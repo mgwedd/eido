@@ -32,14 +32,14 @@ import {
 } from "../lib/access/sentence"
 import {
   accessRules,
-  BOATS,
+  GARDEN,
   NEW,
   ROWAN,
   WRITTEN,
-  YARD,
+  NURSERY,
 } from "./fixtures/access"
 
-const groups = [ROWAN, YARD, BOATS, WRITTEN, NEW]
+const groups = [ROWAN, NURSERY, GARDEN, WRITTEN, NEW]
 const rulesWith = (
   lines: Omit<GateAccessLine, "party">[] = [],
   dial = 3
@@ -68,10 +68,13 @@ describe("combined things", () => {
   const rules = rulesWith()
   test.each([
     ["area:money", "Money"],
-    ["group:boats", "Boats"],
-    ["group:docs/boats", "Boats in Documents"],
-    ["group:boats+rowan-hale", "Boats from Rowan Hale"],
-    ["group:email/boats+written", "Boats from anyone I’ve written to in Email"],
+    ["group:garden", "Garden"],
+    ["group:docs/garden", "Garden in Documents"],
+    ["group:garden+rowan-hale", "Garden from Rowan Hale"],
+    [
+      "group:email/garden+written",
+      "Garden from anyone I’ve written to in Email",
+    ],
     ["item:docs:a:b", "One item in Documents"],
   ])("%s is read and written the same way, and called %s", (thing, name) => {
     const parts = partsOf(rules, thing)
@@ -80,7 +83,7 @@ describe("combined things", () => {
   })
 
   test("one that names a group that is gone is nothing", () => {
-    expect(partsOf(rules, "group:boats+gone")).toBeUndefined()
+    expect(partsOf(rules, "group:garden+gone")).toBeUndefined()
     expect(partsOf(rules, "area:photos")).toBeUndefined()
     expect(thingOf({})).toBeUndefined()
   })
@@ -88,11 +91,11 @@ describe("combined things", () => {
   test("it counts only where each part does, and is looked at there", () => {
     const away = { ...ROWAN, areas: ["docs" as const, "texts" as const] }
     const narrowed = saveGroup(rules, away)
-    expect(areasFor({ topic: BOATS, who: away })).toEqual(["docs"])
-    expect(placeOf(narrowed, "group:boats+rowan-hale", "email")).toEqual({
+    expect(areasFor({ topic: GARDEN, who: away })).toEqual(["docs"])
+    expect(placeOf(narrowed, "group:garden+rowan-hale", "email")).toEqual({
       area: "docs",
       groups: [
-        { id: "boats", sure: 100 },
+        { id: "garden", sure: 100 },
         { id: "rowan-hale", sure: 100 },
       ],
     })
@@ -103,22 +106,22 @@ describe("combined things", () => {
       extrasOf(
         rulesWith([
           { thing: "area:email", act: 0 },
-          { thing: "group:boats", act: 0 },
-          { thing: "group:boats+written", act: 0 },
+          { thing: "group:garden", act: 0 },
+          { thing: "group:garden+written", act: 0 },
         ])
       )
     ).toEqual([
       "group:rowan-hale",
-      "group:example-yard",
-      "group:boats",
+      "group:example-nursery",
+      "group:garden",
       "group:written",
       "group:new",
-      "group:boats+written",
+      "group:garden+written",
     ])
   })
 
   test("only a kind anybody can be never opens", () => {
-    expect(onlyCloses(rules, "group:boats+new")).toBe(true)
+    expect(onlyCloses(rules, "group:garden+new")).toBe(true)
     expect(onlyCloses(rules, "group:written")).toBe(false)
     expect(onlyCloses(rules, "group:rowan-hale")).toBe(false)
   })
@@ -135,24 +138,28 @@ describe("editions", () => {
 
 describe("the sentence of what is on screen", () => {
   test("with no rule of its own, it is about the area it is looked at in", () => {
-    expect(say(rulesWith(), at("group:example-yard", { area: "texts" }))).toBe(
-      "Claude gets who, when and the subject of texts about any topic from Example Yard, with account and other numbers, sensitive subjects, contact details and amounts hidden."
+    expect(
+      say(rulesWith(), at("group:example-nursery", { area: "texts" }))
+    ).toBe(
+      "Claude gets who, when and the subject of texts about any topic from Example Nursery, with account and other numbers, sensitive subjects, contact details and amounts hidden."
     )
   })
 
   test("what a rule for every area leaves out is the usual, not one area's", () => {
-    const acts = rulesWith([{ thing: "group:example-yard", act: 1 }])
-    expect(say(acts, at("group:example-yard"))).toBe(
-      "Claude gets the usual amount of anything about any topic from Example Yard, and asks before every change."
+    const acts = rulesWith([{ thing: "group:example-nursery", act: 1 }])
+    expect(say(acts, at("group:example-nursery"))).toBe(
+      "Claude gets the usual amount of anything about any topic from Example Nursery, and asks before every change."
     )
-    const shut = rulesWith([{ thing: "group:example-yard", act: 0 }], 0)
-    expect(say(shut, at("group:example-yard"))).toBe(
-      "Claude gets the usual amount of anything about any topic from Example Yard, and may change nothing."
+    const shut = rulesWith([{ thing: "group:example-nursery", act: 0 }], 0)
+    expect(say(shut, at("group:example-nursery"))).toBe(
+      "Claude gets the usual amount of anything about any topic from Example Nursery, and may change nothing."
     )
-    const reads = rulesWith([{ thing: "group:example-yard", see: 0, hide: [] }])
-    const parts = sentenceOf(reads, at("group:example-yard"))
+    const reads = rulesWith([
+      { thing: "group:example-nursery", see: 0, hide: [] },
+    ])
+    const parts = sentenceOf(reads, at("group:example-nursery"))
     expect(sentenceText(parts)).toBe(
-      "Claude gets nothing from anything about any topic from Example Yard, and acts as usual."
+      "Claude gets nothing from anything about any topic from Example Nursery, and acts as usual."
     )
     expect(parts.at(-2)).toEqual({
       blank: "act",
@@ -162,8 +169,8 @@ describe("the sentence of what is on screen", () => {
   })
 
   test("in one area it says what is there, whatever half the rule sets", () => {
-    const rules = rulesWith([{ thing: "group:email/example-yard", act: 2 }])
-    expect(say(rules, at("group:email/example-yard"))).toMatch(
+    const rules = rulesWith([{ thing: "group:email/example-nursery", act: 2 }])
+    expect(say(rules, at("group:email/example-nursery"))).toMatch(
       /^Claude gets a short summary of email .* asks only when a change matters\.$/
     )
   })
@@ -188,14 +195,14 @@ describe("filling a blank", () => {
   const LINE = { see: 100, hide: ["numbers" as const], act: 0 as const }
 
   test("a rule moves with everything it says", () => {
-    const rules = rulesWith([{ thing: "group:email/boats", ...LINE }])
-    const next = fill(rules, at("group:email/boats"), {
+    const rules = rulesWith([{ thing: "group:email/garden", ...LINE }])
+    const next = fill(rules, at("group:email/garden"), {
       blank: "who",
       id: "rowan-hale",
     })
-    expect(next.at.thing).toBe("group:email/boats+rowan-hale")
+    expect(next.at.thing).toBe("group:email/garden+rowan-hale")
     expect(next.rules.lines).toEqual([
-      { party: "claude", thing: "group:email/boats+rowan-hale", ...LINE },
+      { party: "claude", thing: "group:email/garden+rowan-hale", ...LINE },
     ])
   })
 
@@ -218,11 +225,11 @@ describe("filling a blank", () => {
     ])
     const topic = fill(rules, at("group:email/written"), {
       blank: "topic",
-      id: "boats",
+      id: "garden",
     })
     // The topic cannot let a step go, so it holds nothing back either.
     expect(topic.rules.lines[0]).toMatchObject({
-      thing: "group:email/boats+written",
+      thing: "group:email/garden+written",
       see: 100,
     })
     expect(topic.rules.lines[0]?.act).toBeUndefined()
@@ -230,17 +237,17 @@ describe("filling a blank", () => {
 
   test("invariant: clearing a blank that lets more through counts as opening", () => {
     const rules = rulesWith([
-      { thing: "group:email/boats+rowan-hale", see: 100, hide: [] },
+      { thing: "group:email/garden+rowan-hale", see: 100, hide: [] },
     ])
     for (const blank of ["who", "topic", "area"] as const) {
-      const next = fill(rules, at("group:email/boats+rowan-hale"), { blank })
+      const next = fill(rules, at("group:email/garden+rowan-hale"), { blank })
       expect(opensAccess([rules], [next.rules], ["claude"]), blank).toBe(true)
     }
   })
 
   test("with every blank cleared it is the area's own rule", () => {
-    const rules = rulesWith([{ thing: "group:boats", ...LINE }])
-    const next = fill(rules, at("group:boats", { area: "docs" }), {
+    const rules = rulesWith([{ thing: "group:garden", ...LINE }])
+    const next = fill(rules, at("group:garden", { area: "docs" }), {
       blank: "topic",
     })
     expect(next.at).toMatchObject({ thing: "area:docs", area: "docs" })
@@ -252,20 +259,20 @@ describe("filling a blank", () => {
 
   test("a default changes nothing by being looked at somewhere else", () => {
     const rules = rulesWith()
-    const area = fill(rules, at("group:example-yard"), {
+    const area = fill(rules, at("group:example-nursery"), {
       blank: "area",
       area: "money",
     })
     expect(area).toEqual({
       rules,
-      at: at("group:example-yard", { area: "money" }),
+      at: at("group:example-nursery", { area: "money" }),
     })
     const party = fill(rules, at("area:email"), {
       blank: "party",
       party: "eido",
     })
     expect(party).toEqual({ rules, at: at("area:email", { party: "eido" }) })
-    expect(fill(rules, at("group:example-yard"), { blank: "who" })).toEqual({
+    expect(fill(rules, at("group:example-nursery"), { blank: "who" })).toEqual({
       rules,
       at: at("area:email"),
     })
@@ -291,22 +298,24 @@ describe("filling a blank", () => {
     expect(
       fill(rules, at("area:email", { party: "eido" }), {
         blank: "topic",
-        id: "boats",
+        id: "garden",
       }).rules.lines
-    ).toEqual([{ party: "eido", thing: "group:email/boats", act: 2 }])
+    ).toEqual([{ party: "eido", thing: "group:email/garden", act: 2 }])
   })
 
   test("one that is there already opens in its place", () => {
-    const rules = rulesWith([{ thing: "group:email/boats", ...LINE }])
+    const rules = rulesWith([{ thing: "group:email/garden", ...LINE }])
     expect(
-      fill(rules, at("area:email"), { blank: "topic", id: "boats" })
-    ).toEqual({ rules, at: at("group:email/boats") })
+      fill(rules, at("area:email"), { blank: "topic", id: "garden" })
+    ).toEqual({ rules, at: at("group:email/garden") })
   })
 
   test("every area at once is a rule of its own", () => {
-    const next = fill(rulesWith(), at("group:example-yard"), { blank: "area" })
+    const next = fill(rulesWith(), at("group:example-nursery"), {
+      blank: "area",
+    })
     expect(next.rules.lines).toMatchObject([
-      { thing: "group:example-yard", see: 45 },
+      { thing: "group:example-nursery", see: 45 },
     ])
   })
 
@@ -335,9 +344,9 @@ describe("filling a blank", () => {
     expect(
       fill(rules, at("group:money/written", { area: "money" }), {
         blank: "topic",
-        id: "boats",
+        id: "garden",
       }).at
-    ).toMatchObject({ thing: "group:boats+written", area: "email" })
+    ).toMatchObject({ thing: "group:garden+written", area: "email" })
   })
 
   test("the 301st group does not go in", () => {
@@ -389,13 +398,13 @@ test("looking somewhere else leaves the rule on screen where it is", () => {
   const placed = placeRule(
     rules,
     at("area:email"),
-    { party: "claude", area: "docs", topic: "boats" },
+    { party: "claude", area: "docs", topic: "garden" },
     { moves: false, draws: true }
   )
   expect(placed?.rules.lines).toMatchObject([
     { thing: "area:email", see: 100 },
     // From what Documents gives, not from the rule that was on screen.
-    { thing: "group:docs/boats", see: 45 },
+    { thing: "group:docs/garden", see: 45 },
   ])
 })
 

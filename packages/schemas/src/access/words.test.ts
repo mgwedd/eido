@@ -9,9 +9,9 @@ const group = (
   name: string
 ): GateAccessGroup => ({ id, kind, name, match: [], about: "", areas: [] })
 const groups = [
-  group("boats", "topic", "Boats"),
+  group("garden", "topic", "Garden"),
   group("known", "sender", "Any business I’ve written to"),
-  group("yard", "company", "Harbor Yachts"),
+  group("nursery", "company", "Green Thumb Nursery"),
 ]
 const say = (
   thing: string,
@@ -32,14 +32,14 @@ describe("ruleSentence", () => {
       "Claude gets a short summary of email about any topic from anyone, with account and other numbers hidden, and asks before every change.",
     ],
     [
-      "group:email/boats+known",
+      "group:email/garden+known",
       { see: 100, hide: [], act: 2 as const },
-      "Claude gets every word of email that looks to be about Boats from any business I’ve written to, with nothing else hidden, and asks only when a change matters.",
+      "Claude gets every word of email that looks to be about Garden from any business I’ve written to, with nothing else hidden, and asks only when a change matters.",
     ],
     [
-      "group:yard",
+      "group:nursery",
       { see: 0, hide: [], act: 0 as const },
-      "Claude gets nothing from anything about any topic from Harbor Yachts, and may change nothing.",
+      "Claude gets nothing from anything about any topic from Green Thumb Nursery, and may change nothing.",
     ],
     [
       "area:money",
@@ -69,7 +69,7 @@ describe("ruleSentence", () => {
         "blank" in part && part.empty === true ? [part.blank] : []
       )
     expect(empty("area:email")).toEqual(["topic", "who"])
-    expect(empty("group:boats+known")).toEqual(["area"])
+    expect(empty("group:garden+known")).toEqual(["area"])
   })
 
   it("says each of the dial's defaults the same way as a rule someone drew", () => {

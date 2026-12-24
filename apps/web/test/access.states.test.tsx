@@ -180,7 +180,7 @@ describeStates("The test bench", [
     {
       selector: RESULT,
       message:
-        "Rowan HaleSurvey on TuesdayThe yard needs a hidden: AmountsSummaryTested.",
+        "Rowan HaleVisit on TuesdayThe nursery needs a hidden: AmountsSummaryTested.",
     }
   ),
   answered(
@@ -188,7 +188,7 @@ describeStates("The test bench", [
     { summarized: false, text: [{ hidden: "secret" }] },
     {
       selector: RESULT,
-      message: "Rowan HaleSurvey on Tuesdayhidden: Password or codeTested.",
+      message: "Rowan HaleVisit on Tuesdayhidden: Password or codeTested.",
     }
   ),
   answered(
@@ -214,9 +214,9 @@ describeStates("The test bench", [
     {
       matches: {
         topics: [
-          { group: "boats", sure: 82 },
+          { group: "garden", sure: 82 },
           { group: "gone", sure: 90 },
-          { group: "example-yard", sure: 12 },
+          { group: "example-nursery", sure: 12 },
         ],
         unjudged: ["rowan-hale"],
       },
@@ -224,7 +224,7 @@ describeStates("The test bench", [
     },
     {
       selector: "[aria-label='Found in it']",
-      message: "Boats · 82% sureRowan Hale · not judged yetSensitive",
+      message: "Garden · 82% sureRowan Hale · not judged yetSensitive",
     }
   ),
   answered(

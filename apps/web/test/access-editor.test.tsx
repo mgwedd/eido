@@ -19,13 +19,13 @@ import {
   ACCESS_HASH,
   accessRules,
   accessView,
-  BOATS,
+  GARDEN,
   NEW,
   ROWAN,
   suggestion,
   tryAnswer,
   WRITTEN,
-  YARD,
+  NURSERY,
 } from "./fixtures/access"
 
 ;(
@@ -178,8 +178,8 @@ describe("the graph answers both questions", () => {
     expect(node("area:calendar").getAttribute("aria-label")).toBe(
       "Calendar, Most of it · asks"
     )
-    expect(node("group:boats").getAttribute("aria-label")).toBe(
-      "Boats, Every word · asks"
+    expect(node("group:garden").getAttribute("aria-label")).toBe(
+      "Garden, Every word · asks"
     )
   })
 
@@ -234,8 +234,8 @@ describe("the main dial", () => {
     expect(document.body.textContent).toContain(
       "One exception goes further than the dial:"
     )
-    await click(button("Boats"))
-    expect(title()).toBe("Boats → Claude")
+    await click(button("Garden"))
+    expect(title()).toBe("Garden → Claude")
   })
 })
 
@@ -563,16 +563,16 @@ describe("the sentence", () => {
   })
 
   test("a topic with a sender makes one combined rule, and clearing a blank shows as opening", async () => {
-    render(undefined, { start: { thing: "group:boats", party: "claude" } })
+    render(undefined, { start: { thing: "group:garden", party: "claude" } })
     expect(sentence()).toBe(
-      "Claude gets every word of anything that looks to be about Boats from anyone, with account and other numbers hidden, and acts as usual."
+      "Claude gets every word of anything that looks to be about Garden from anyone, with account and other numbers hidden, and acts as usual."
     )
     await pickIn("who", "Any business I’ve written to")
     expect(sentence()).toContain(
-      "about Boats from any business I’ve written to"
+      "about Garden from any business I’ve written to"
     )
-    expect(node("group:boats+written-business").getAttribute("title")).toBe(
-      "Boats from any business I’ve written to"
+    expect(node("group:garden+written-business").getAttribute("title")).toBe(
+      "Garden from any business I’ve written to"
     )
     // It says it about fewer items now, so it only closes.
     expect(confirm().textContent).toBe("Close now")
@@ -580,11 +580,11 @@ describe("the sentence", () => {
     expect(draft()).toMatchObject({
       groups: [
         ROWAN,
-        YARD,
-        BOATS,
+        NURSERY,
+        GARDEN,
         { kind: "sender", match: ["written-business"] },
       ],
-      lines: [{ thing: "group:boats+written-business", see: 100 }],
+      lines: [{ thing: "group:garden+written-business", see: 100 }],
     })
 
     await pickIn("topic", "any topic")
@@ -601,7 +601,7 @@ describe("the sentence", () => {
   })
 
   test("from whom leads with the kinds of sender, then companies, then people", async () => {
-    render(undefined, { start: { thing: "group:boats", party: "claude" } })
+    render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await openBlank("who")
     expect(
       all("[data-slot=combobox-content] [data-slot=combobox-label]").map(
@@ -614,7 +614,7 @@ describe("the sentence", () => {
       "Any business I’ve written to",
       "Someone I’ve never written toOnly takes away",
       "Newsletters and automatic mailOnly takes away",
-      "Example Yard",
+      "Example Nursery",
       "Rowan Hale",
       "Add someone…",
     ])
@@ -662,7 +662,7 @@ describe("the sentence", () => {
   })
 
   test("who it is for and which area move a rule that is drawn", async () => {
-    render(undefined, { start: { thing: "group:boats", party: "claude" } })
+    render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await openBlank("area")
     expect(
       options()
@@ -673,7 +673,7 @@ describe("the sentence", () => {
     expect(sentence()).toContain("every word of documents that looks to be")
     await click(confirm())
     expect(draft().lines).toEqual([
-      { ...accessRules().lines[0], thing: "group:docs/boats" },
+      { ...accessRules().lines[0], thing: "group:docs/garden" },
     ])
     await pickIn("party", "Eido")
     expect(sentence()).toMatch(/^Eido works on documents/)
@@ -682,47 +682,47 @@ describe("the sentence", () => {
   })
 
   test("someone who is not in the list yet is added into the blank", async () => {
-    render(undefined, { start: { thing: "group:boats", party: "claude" } })
+    render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await pickIn("who", "Add someone…")
     expect(document.activeElement?.textContent).toBe("Add someone")
     await click(choice("Person"))
     type(field("Name"), "Kai Mercer")
     type(field("Email addresses, domains or phone numbers"), "kai@example.com")
     await click(all("form button[type=submit]")[0] ?? container)
-    expect(sentence()).toContain("about Boats from Kai Mercer")
+    expect(sentence()).toContain("about Garden from Kai Mercer")
     await pickIn("topic", "Add a topic…")
-    type(field("Name"), "Moorings")
+    type(field("Name"), "Seedlings")
     await click(all("form button[type=submit]")[0] ?? container)
-    expect(sentence()).toContain("about Moorings from Kai Mercer")
+    expect(sentence()).toContain("about Seedlings from Kai Mercer")
     await click(confirm())
     expect(draft().lines.map((line) => line.thing)).toEqual([
-      "group:moorings+kai-mercer",
+      "group:seedlings+kai-mercer",
     ])
   })
 
   test("removing the rule leaves the group, which follows the area again", async () => {
-    render(undefined, { start: { thing: "group:boats", party: "claude" } })
+    render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await click(button("Remove rule"))
     expect(has("Remove rule")).toBe(false)
     expect(sentence()).toMatch(
-      /^Claude gets a short summary of email that looks to be about Boats/
+      /^Claude gets a short summary of email that looks to be about Garden/
     )
     await click(confirm())
     expect(draft().lines).toEqual([])
-    expect(draft().groups).toContainEqual(BOATS)
+    expect(draft().groups).toContainEqual(GARDEN)
   })
 })
 
 describe("groups", () => {
   test("where a topic is used can be changed, down to one area", async () => {
-    render(undefined, { start: { thing: "group:boats", party: "claude" } })
+    render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await click(choice("Documents"))
     expect(choice("Email").disabled).toBe(true)
     await click(choice("Money"))
     await click(confirm())
-    expect(draft().groups.find((group) => group.id === "boats")?.areas).toEqual(
-      ["email", "money"]
-    )
+    expect(
+      draft().groups.find((group) => group.id === "garden")?.areas
+    ).toEqual(["email", "money"])
   })
 
   test("a form says what is wrong beside the field, and adds nothing", async () => {
@@ -730,7 +730,7 @@ describe("groups", () => {
     await click(button("Add"))
     expect(document.activeElement?.textContent).toBe("Add to the graph")
     await click(button("Topic"))
-    type(field("Name"), "Moorings")
+    type(field("Name"), "Seedlings")
     await click(choice("Email"))
     await click(choice("Documents"))
     await click(all("form button[type=submit]")[0] ?? container)
@@ -738,23 +738,23 @@ describe("groups", () => {
       "Pick at least one area."
     )
     await click(choice("Documents"))
-    type(field("What belongs to it"), "berths")
+    type(field("What belongs to it"), "trays and pots")
     await click(all("form button[type=submit]")[0] ?? container)
-    expect(title()).toBe("Moorings → Claude")
+    expect(title()).toBe("Seedlings → Claude")
   })
 
   test("one can be changed or removed, with its lines", async () => {
-    render(undefined, { start: { thing: "group:boats", party: "claude" } })
-    await click(button("Change Boats"))
-    type(field("Name"), "Ships")
+    render(undefined, { start: { thing: "group:garden", party: "claude" } })
+    await click(button("Change Garden"))
+    type(field("Name"), "Plants")
     await click(button("Done"))
-    expect(node("group:boats").textContent).toContain("Ships")
-    await click(button("Remove Ships"))
+    expect(node("group:garden").textContent).toContain("Plants")
+    await click(button("Remove Plants"))
     await click(confirm())
     expect(draft().lines).toEqual([])
     expect(draft().groups.map((group) => group.id)).toEqual([
       "rowan-hale",
-      "example-yard",
+      "example-nursery",
     ])
   })
 
@@ -939,11 +939,11 @@ describe("the test", () => {
     expect(lastTry().text).toBe("My own words")
     await click(button("Back to the example"))
     await settle()
-    expect(lastTry().text).toContain("the survey is booked")
+    expect(lastTry().text).toContain("the visit is booked")
   })
 
   test("a group in several areas is tested in the one picked", async () => {
-    render(undefined, { start: { thing: "group:boats", party: "claude" } })
+    render(undefined, { start: { thing: "group:garden", party: "claude" } })
     const select = document.querySelector<HTMLSelectElement>(
       '[aria-label="Example from"]'
     )
@@ -990,7 +990,7 @@ describe("the made-up rule", () => {
     if (select === null) throw new Error("no rule to pick")
     expect([...select.options].map((option) => option.textContent)).toEqual([
       "This rule",
-      "Example: every word about boats",
+      "Example: every word about the garden",
       "Example: nothing about health",
     ])
     const choose = (value: string) =>
@@ -998,12 +998,12 @@ describe("the made-up rule", () => {
         select.value = value
         select.dispatchEvent(new Event("change", { bubbles: true }))
       })
-    choose("example-boats")
+    choose("example-garden")
     await settle()
     expect(lastTry()).toMatchObject({
       party: "example-agent",
       area: "email",
-      rules: { dial: 0, groups: [{ name: "Boats" }, { name: "Health" }] },
+      rules: { dial: 0, groups: [{ name: "Garden" }, { name: "Health" }] },
     })
     expect(document.body.textContent).toContain("What an outside agent gets")
     expect(document.body.textContent).toContain(
@@ -1074,10 +1074,10 @@ describe("the guide", () => {
     await next()
     expect(asked()).toBe("From whom, and about what?")
     await click(choice("Anyone I’ve written to"))
-    await click(choice("Boats"))
+    await click(choice("Garden"))
     await next()
     expect(sentence()).toBe(
-      "Claude gets nothing from documents that looks to be about Boats from anyone I’ve written to."
+      "Claude gets nothing from documents that looks to be about Garden from anyone I’ve written to."
     )
     key(slider("Gets"), "End")
     await click(button("Review change"))
@@ -1087,11 +1087,11 @@ describe("the guide", () => {
     expect(draft()).toEqual(
       accessRules({
         dial: 0,
-        groups: [ROWAN, YARD, BOATS, WRITTEN],
+        groups: [ROWAN, NURSERY, GARDEN, WRITTEN],
         lines: [
           {
             party: "claude",
-            thing: "group:docs/boats+written",
+            thing: "group:docs/garden+written",
             see: 100,
             hide: [
               "numbers",
@@ -1124,8 +1124,8 @@ describe("the guide", () => {
     await click(confirm())
     expect(draft().groups.map((group) => group.id)).toEqual([
       "rowan-hale",
-      "example-yard",
-      "boats",
+      "example-nursery",
+      "garden",
       "bulk",
     ])
     expect(draft().lines).toEqual([
@@ -1140,7 +1140,7 @@ describe("the guide", () => {
     await next()
     await click(choice("Money"))
     await next()
-    expect(choice("Boats").disabled).toBe(true)
+    expect(choice("Garden").disabled).toBe(true)
     await click(button("Back"))
     await click(button("Back"))
     await click(button("Close"))
@@ -1171,7 +1171,7 @@ test("it works inside a dialog, and Escape in the list does not close the dialog
     '[aria-label="Find a person, topic or area"]'
   )
   if (find === null) throw new Error("no search")
-  type(find, "boats")
+  type(find, "garden")
   key(find, "Escape")
   expect(onOpenChange).not.toHaveBeenCalled()
   key(slider("Gets"), "End")

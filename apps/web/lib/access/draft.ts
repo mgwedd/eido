@@ -446,7 +446,7 @@ export const saveStrength = (
 
 const LISTED = 3
 
-/** "Claude in Email, Boats; Eido in Texts", from the things the changes show on. */
+/** "Claude in Email, Garden; Eido in Texts", from the things the changes show on. */
 function whoAndWhere(
   changes: readonly AccessChange[],
   rules: GateAccessRules,
@@ -619,7 +619,7 @@ export const sourceWords = (
     ? "Set here"
     : `From ${from === "dial" ? "the main dial" : nameOf(rules, from)}`
 
-/** "Boats sets reading, Email sets acting." or "Email decides this." */
+/** "Garden sets reading, Email sets acting." or "Email decides this." */
 export function decidedBy(
   rules: GateAccessRules,
   { readFrom, actFrom }: Pick<AccessDecision, "readFrom" | "actFrom">,

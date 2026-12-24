@@ -18,7 +18,7 @@ import {
   groupFrom,
   matchEntry,
 } from "../lib/access/group-draft"
-import { accessRules, NEW, ROWAN, WRITTEN, YARD } from "./fixtures/access"
+import { accessRules, NEW, ROWAN, WRITTEN, NURSERY } from "./fixtures/access"
 
 test.each([
   [" Rowan@Example.COM ", "rowan@example.com"],
@@ -167,7 +167,7 @@ test("the example comes from the sender selected, so their line is the one teste
   const who = (group: GateAccessGroup) =>
     exampleFor("email", { who: group }).who
   expect(who(ROWAN)).toBe("Rowan Hale <rowan@example.com>")
-  expect(who(YARD)).toBe("Example Yard <mail@example.org>")
+  expect(who(NURSERY)).toBe("Example Nursery <mail@example.org>")
   expect(who({ ...ROWAN, match: ["+15555550142"] })).toBe(
     "Rowan Hale <+15555550142>"
   )
@@ -198,7 +198,7 @@ test("the example agent gets every word about one topic and nothing about anothe
   })
   expect(gets).toEqual([
     {
-      says: "An outside agent gets every word of email that looks to be about Boats from anyone, with nothing else hidden, and may change nothing.",
+      says: "An outside agent gets every word of email that looks to be about Garden from anyone, with nothing else hidden, and may change nothing.",
       see: 100,
       hide: 0,
       act: 0,

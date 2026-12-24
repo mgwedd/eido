@@ -31,16 +31,16 @@ import { nextDraft, startDraft } from "../lib/access/state"
 import {
   accessRules,
   accessView,
-  BOATS,
+  GARDEN,
   NEW,
   ROWAN,
   suggestion,
   WRITTEN,
-  YARD,
+  NURSERY,
 } from "./fixtures/access"
 
 const EMAIL = { thing: "area:email", party: "claude" }
-const ON_BOATS = { thing: "group:boats", party: "claude" }
+const ON_GARDEN = { thing: "group:garden", party: "claude" }
 const bare = (dial = 3): GateAccessRules => accessRules({ dial, lines: [] })
 
 describe("lines", () => {
@@ -97,7 +97,7 @@ describe("lines", () => {
       )?.lines
     ).toEqual([{ ...EMAIL, see: 45, hide: ["numbers"], act: 2 }])
     expect(
-      withSuggestion(bare(), { ...ON_BOATS, thing: "group:gone", act: 0 })
+      withSuggestion(bare(), { ...ON_GARDEN, thing: "group:gone", act: 0 })
     ).toBeUndefined()
   })
 })
@@ -105,13 +105,13 @@ describe("lines", () => {
 describe("what a party may do", () => {
   test("invariant: a topic can hold steps back and never lets one go", () => {
     // Balanced lets Claude ask in email; the topic's most is that, whatever is set on it.
-    expect(actLimit(accessRules(), ON_BOATS, "email")).toBe(1)
-    const raised = setAct(accessRules(), ON_BOATS, 2, "email")
+    expect(actLimit(accessRules(), ON_GARDEN, "email")).toBe(1)
+    const raised = setAct(accessRules(), ON_GARDEN, 2, "email")
     expect(raised).toEqual(accessRules())
     expect(
       decide(
-        [setAct(accessRules(), ON_BOATS, 0, "email")],
-        { area: "email", groups: [{ id: "boats", sure: 100 }] },
+        [setAct(accessRules(), ON_GARDEN, 0, "email")],
+        { area: "email", groups: [{ id: "garden", sure: 100 }] },
         "claude"
       ).act
     ).toBe(0)
@@ -138,7 +138,7 @@ describe("what a party may do", () => {
 
 describe("groups", () => {
   test("a topic counts where it says, a person everywhere until narrowed", () => {
-    expect(areasOf(BOATS)).toEqual(["email", "docs"])
+    expect(areasOf(GARDEN)).toEqual(["email", "docs"])
     expect(areasOf(ROWAN)).toHaveLength(6)
     expect(areasOf({ ...ROWAN, areas: ["texts"] })).toEqual(["texts"])
   })
@@ -156,7 +156,7 @@ describe("groups", () => {
     expect(
       narrowed && toggleArea(five, narrowed, "money").groups[0]?.areas
     ).toEqual([])
-    const one = { ...BOATS, areas: ["email" as const] }
+    const one = { ...GARDEN, areas: ["email" as const] }
     const only = saveGroup(bare(), one)
     expect(toggleArea(only, one, "email")).toBe(only)
   })
@@ -164,10 +164,10 @@ describe("groups", () => {
   test("removing a group takes its lines with it, also those it shares", () => {
     const lines = [
       ...accessRules().lines,
-      { ...EMAIL, thing: "group:email/boats+rowan-hale", act: 0 as const },
+      { ...EMAIL, thing: "group:email/garden+rowan-hale", act: 0 as const },
     ]
-    const left = removeGroup(accessRules({ lines }), "boats")
-    expect(left.groups).toEqual([ROWAN, YARD])
+    const left = removeGroup(accessRules({ lines }), "garden")
+    expect(left.groups).toEqual([ROWAN, NURSERY])
     expect(left.lines).toEqual([])
   })
 
@@ -211,17 +211,17 @@ describe("places and names", () => {
   })
 
   test("a topic is looked at in an area it counts in", () => {
-    expect(placeOf(bare(), "group:boats", "docs").area).toBe("docs")
-    expect(placeOf(bare(), "group:boats", "money").area).toBe("email")
+    expect(placeOf(bare(), "group:garden", "docs").area).toBe("docs")
+    expect(placeOf(bare(), "group:garden", "money").area).toBe("email")
   })
 
   test("what decided it is said by name", () => {
     expect(sourceWords(bare(), "dial", "area:email")).toBe("From the main dial")
-    expect(sourceWords(bare(), "area:email", "group:boats")).toBe("From Email")
-    expect(sourceWords(bare(), "group:boats", "group:boats")).toBe("Set here")
+    expect(sourceWords(bare(), "area:email", "group:garden")).toBe("From Email")
+    expect(sourceWords(bare(), "group:garden", "group:garden")).toBe("Set here")
     expect(
-      decidedBy(bare(), { readFrom: "group:boats", actFrom: "dial" }, true)
-    ).toBe("Boats sets reading, the main dial sets acting.")
+      decidedBy(bare(), { readFrom: "group:garden", actFrom: "dial" }, true)
+    ).toBe("Garden sets reading, the main dial sets acting.")
     expect(decidedBy(bare(), { readFrom: "dial", actFrom: "dial" }, true)).toBe(
       "The main dial decides this."
     )
@@ -259,9 +259,9 @@ describe("what a change comes to", () => {
 
   test("a removed group is still named, and a change nobody feels says so", () => {
     const saved = accessRules()
-    const without = removeGroup(saved, "boats")
+    const without = removeGroup(saved, "garden")
     expect(changeWords(saved, without, changesOf(saved, without))).toEqual([
-      "Less for Claude in Boats.",
+      "Less for Claude in Garden.",
     ])
     const added = saveGroup(saved, { ...ROWAN, id: "new", name: "New" })
     expect(changeWords(saved, added, changesOf(saved, added))).toEqual([
@@ -275,7 +275,7 @@ describe("what a change comes to", () => {
       saveStrength(view, changesOf(view.rules, next))
     expect(strength(accessRules({ dial: 4 }))).toBe("passkey")
     expect(strength(accessRules({ dial: 2 }))).toBe("tap")
-    expect(strength(closePair(accessRules(), ON_BOATS, true))).toBe("tap")
+    expect(strength(closePair(accessRules(), ON_GARDEN, true))).toBe("tap")
     // One thing opened among many closed is still an opening.
     expect(
       strength(setAct(accessRules({ dial: 0, lines: [] }), EMAIL, 2, "email"))
@@ -289,13 +289,13 @@ describe("what a change comes to", () => {
   test("only lines that go further than the dial are listed beside it", () => {
     const rules = accessRules({
       lines: [
-        { party: "claude", thing: "group:boats", see: 100, hide: ["numbers"] },
+        { party: "claude", thing: "group:garden", see: 100, hide: ["numbers"] },
         { party: "claude", thing: "area:texts", see: 0, hide: [] },
         { party: "claude", thing: "group:rowan-hale", act: 2 },
       ],
     })
     expect(beyondDial(rules).map((pair) => pair.thing)).toEqual([
-      "group:boats",
+      "group:garden",
       "group:rowan-hale",
     ])
   })
@@ -328,10 +328,10 @@ describe("advice", () => {
 
   test("a guess that opens Money is not recommended, at any depth or from anyone", () => {
     const rules = saveGroup(saveGroup(bare(), WRITTEN), {
-      ...BOATS,
+      ...GARDEN,
       areas: ["money"],
     })
-    for (const thing of ["group:boats", "group:money/boats+written"])
+    for (const thing of ["group:garden", "group:money/garden+written"])
       expect(adviceFor(rules, { thing, party: "claude" }, { see: 15 })).toMatch(
         /^Not recommended/
       )

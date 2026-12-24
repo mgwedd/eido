@@ -241,8 +241,8 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
 
   openGate(accessView())
   act(() => root.render(null))
-  await show({ thing: "group:boats", party: "claude" })
-  expect(sentence()).toContain("that looks to be about Boats")
+  await show({ thing: "group:garden", party: "claude" })
+  expect(sentence()).toContain("that looks to be about Garden")
   act(() => root.render(null))
   await show({ thing: "area:docs", party: "nobody" })
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
