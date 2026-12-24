@@ -61,10 +61,7 @@ const download = async (url: string, dest: string): Promise<void> => {
   )
 }
 
-const infra = join(
-  stableRoot(join(import.meta.dirname, "..", "..")),
-  "infra"
-)
+const infra = join(stableRoot(join(import.meta.dirname, "..", "..")), "infra")
 
 export function llamaEffects(): Deps {
   return {

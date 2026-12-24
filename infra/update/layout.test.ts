@@ -63,7 +63,8 @@ describe("whether app/ can be trusted", () => {
   it("is nothing at all before the first update", () => {
     expect(current({})).toBeUndefined()
     expect(appProblem(layout, () => undefined, 501)).toBeUndefined()
-    const { "/s/app/current": _link, ...unlinked } = good()
+    const unlinked = good()
+    delete unlinked["/s/app/current"]
     expect(current(unlinked)).toBeUndefined()
   })
 

@@ -46,7 +46,8 @@ export function createOffers(now: () => number) {
       )
         return held.offer
       const until = now() + OFFER_MS
-      const { node: _node, ...shown } = found
+      const shown = { ...found }
+      delete shown.node
       const offer: Offer = {
         id: randomBytes(32).toString("base64url"),
         expiresAt: new Date(until).toISOString(),

@@ -103,7 +103,7 @@ export function createWorld(
   /** What runs in memory; a power cut empties it. */
   const memory = {
     /** The version whose gate, core and web run. */
-    stack: from as string | undefined,
+    stack: from,
     trial: undefined as string | undefined,
     agentLoaded: agentInstalled,
     locked: false,

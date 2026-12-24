@@ -169,7 +169,8 @@ export function createRun(mac: Mac) {
     why?: Why
   ): Promise<Outcome> {
     const at = mac.now()
-    const { found: _found, ...before } = history()
+    const before = history()
+    delete before.found
     const last: UpdateLast = {
       from: journal.from ?? journal.commit,
       commit: journal.commit,

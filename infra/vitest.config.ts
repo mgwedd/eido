@@ -38,11 +38,12 @@ export default defineConfig({
         "llama/bin.ts", // entry point: hands process.argv and real files, processes, launchctl, signals and fetch to main()
         "host/bin.ts", // entry point: hands process.argv and the real fdesetup and tailscale to main()
         "update/runner-main.ts", // entry point: hands process.argv, signals and the real Mac to the runner
-        "update/**/test-support.ts", // the fake Mac and the fake repository for the update tests
+        "update/**/*test-support.ts", // the fake Mac and the fake repository for the update tests
         "prereq/bin.ts", // entry point: hands process.argv and the real node, pnpm and corepack to main()
         ...(process.platform === "win32"
           ? [
               "backup/**/*.ts", // macOS-only backup via launchd/Keychain (#629)
+              "update/**/*.ts", // Windows updates in place: no versions, links or runner there (ADR 0024)
               "stack/supervisor-server.ts", // Unix domain sockets not supported on Windows (ADR 0003)
             ]
           : []),

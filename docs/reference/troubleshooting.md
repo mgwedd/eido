@@ -10,11 +10,13 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 - Cause: the gate is not up. With the login agent installed, a process that crashed is started again within about a minute, and after a failed try again 1, 2, 5 and then every 15 minutes later (`heal:` lines in `supervisor.log` say what it did), so a stack that stays down was stopped on purpose or keeps failing to start. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
 - Fix: run `pnpm stack:prod --background`. To start the stack at login on a Mac, run `pnpm stack:install` (`pnpm stack:status` prints "login agent: not installed (pnpm stack:install starts the stack at login)", or "installed but not loaded; pnpm stack:install loads it"). If a process exits at start, the failure line ends with its log path; read that log (see [Log locations](#log-locations)).
 
-## An update stopped with "Kept the version that was running"
+## An update did not go through
 
-- Symptom: `pnpm stack:update` exits 1 with "Kept the version that was running (gate, core, web). Fix that, then run pnpm stack:update again."
-- Cause: a start check or the build of the new version failed. The lines above it name the check and its fix, or are the build's own output. Nothing was stopped.
-- Fix: do what the `fix:` line says (for Tailscale, `open -a Tailscale`) and run `pnpm stack:update` again. If it instead ends with "eido is down", the new version passed its checks and its build but did not come up: run `pnpm stack:doctor`, and read the log the `FAIL` line names.
+- Symptom: the app or `pnpm stack:update` says that the new version was not kept, or that nothing was changed, and why.
+- Cause: the new version could not be downloaded or built, did not pass its trial on your databases, or did not answer. eido put the databases back and started the version before, so nothing was lost. `update.log` has every step ([Log locations](#log-locations)).
+- Fix: for a full disk, free some space (an update needs 6 GB) and update again. For a build or a start that failed, run `pnpm stack:doctor` and fix what it names, then update again; when it names nothing, wait for the next version.
+- If it says that the update did not finish: the new version is in place but does not work, and eido already recorded something only it can read, so going back would lose that. Run `pnpm stack:doctor`. The databases from before are in `app/backup` in the stack directory.
+- If a start says that an update was cut off: the Mac went down in the middle. With the login agent, eido finishes it by itself within a minute. Otherwise run `pnpm stack:update`.
 
 ## The logs have a gap, with `log.lines_dropped`
 
@@ -93,6 +95,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 ## Log locations
 
 - Stack processes (gate, core, web, edge and egress where present): one file per process, `<log dir>/<name>.log`. The log dir is `EIDO_STACK_LOG_DIR`, by default `~/Library/Logs/eido-dev` on macOS, `logs` under the stack directory on Windows, and `$XDG_STATE_HOME/eido-dev/logs` (or `~/.local/state/eido-dev/logs`) on Linux. `pnpm stack:prod --background` prints each process's log path at start.
+- Updates: `update.log` in the same directory, each step and what git, pnpm and the build said.
 - Login agent: `stack.out.log` and `stack.err.log` in the same directory.
 - Messages reader: `~/Library/Logs/eido-dev/messages-reader.err.log`.
 - Plane daemons (split plane): `/Library/Logs/Eido`; `pnpm stack:status` names the log when a daemon is loaded but not running.

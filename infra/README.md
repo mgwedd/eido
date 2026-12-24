@@ -62,16 +62,50 @@ The tailnet host is read from `tailscale status --json`. On macOS, data, sockets
 ```bash
 pnpm stack:install     # writes and loads the LaunchAgent com.eido.stack; it starts the stack now and at every login
 pnpm stack:uninstall   # boots the agent out and removes its plist; the stack keeps running until pnpm stack:stop
-pnpm stack:update      # after a git pull: pnpm install, checks and builds, then swaps the running version for the new one
+pnpm stack:update      # after a git pull: builds this checkout's commit beside the running eido, tries it, then runs it
 ```
 
 The agent runs the stack supervisor (`infra/stack/supervisor-main.ts --start-stack`). The supervisor first runs `stack boot`, which starts the prod stack in the background unless a stack process already runs, and then serves its socket. Every minute after that it runs `stack heal`. A pid file whose process is gone is a crash, since every deliberate stop (`pnpm stack:stop`, Stop on the Admin page) removes the pid file; it looks again 15 seconds later and, if the process is still gone, starts it again. When the gate still runs, only what crashed is started, on the build it already had. When the gate crashed, or that try failed, the checks and the build run beside whatever is still up, and then all three are started. A try that fails is made again after 1, 2, 5 and then every 15 minutes; so is a process that keeps crashing soon after it starts, until the stack has stayed up for 15 minutes. The count is in `run/heal.json`, which `stack:stop` and a start of your own remove. A pid file names a running process only while that pid's command line is the one the stack started. It also records when the process started: when only a process group is left under the number and the record is from before the last boot, `stack:stop` leaves the group alone, since another program may hold it now. Split mode leaves its daemons to launchd. launchd restarts the supervisor when it exits, after 10 seconds, so a start that fails at login (Tailscale not up yet, say) is tried again. The stack's processes run in their own process groups and outlive a supervisor restart. The stack sets `EIDO_GATE_SUPERVISOR_SOCKET` to `run/supervisor/supervisor.sock` (a directory of its own, so the plane split's ACL entry for the gate user reaches the socket and nothing else in `run/`, #783) so the gate can relay the supervisor to the web Admin page (#659): the stack status, doctor and model list with a session, and start, stop, restart and model use or fetch with a step-up. Only core and llama can be started or stopped from there. A gate run without the variable reports the supervisor as unavailable.
 
-`pnpm stack:update` is how a `git pull` reaches the running stack. It runs `pnpm install --frozen-lockfile` (which also regenerates the schema validators), then `stack restart`: with the old version still running it runs the start checks, the build and the serve routes, and only when all of them pass does it stop the old version. When one fails it prints that failure with its fix and "Kept the version that was running", and exits 1. Then, with the agent's plist in place, it loads the agent again, so the supervisor runs the new code and its boot starts prod (the build again, from turbo's cache, then gate, core and web); without the agent it starts prod in the background, and so it does when launchd refuses the agent. It returns once all three answer. When they do not, it says why, which of them do not answer, and to run `pnpm stack:doctor`: as soon as launchd reports the boot failed, or after five minutes. A failed install stops before any of this. The gate and core run from the checkout's source, so code they load for the first time after a `git pull` is already the new version's; run the update soon after the pull. In split mode the plane's daemons keep their installed code. `stack:install` waits for launchd to finish unloading an earlier copy of the agent before it loads the new one, and tries the load up to three times, since launchd refuses it with error 5 while the old job is still going away.
+The plist names `current`, a link to the version that runs, so an update does not have to write it again. `stack:install` waits for launchd to finish unloading an earlier copy of the agent before it loads the new one, and tries the load up to three times, since launchd refuses it with error 5 while the old job is still going away.
 
 The plist is `~/Library/LaunchAgents/com.eido.stack.plist` and the supervisor logs to `~/Library/Logs/eido-dev/stack.out.log` and `stack.err.log`. It passes on `PATH` and `EIDO_STACK_DIR` from the shell that ran `stack:install`; every other setting comes from `stack.env`, so run `stack:install` again after changing `PATH` or the stack dir. `pnpm stack:status` ends with the agent's state from `launchctl print`. `pnpm stack:stop` stops the stack while the agent stays loaded, and says that the next login or supervisor restart starts it again. Windows has no login agent (ADR 0013).
 
 The web Admin page can turn start at login on and off too (#664), through the supervisor's `GET` and `POST /login-item` (a step-up to change it). On writes the same plist as `stack:install` but does not load it, so launchd runs it at the next login and no second supervisor starts beside the running one; `stack:status` then reads "installed but not loaded". Off removes the plist and boots the agent out, unless the loaded agent is the supervisor answering, which keeps running until logout. Off macOS the supervisor refuses with `unsupported` and the gate answers 501 `unsupported_platform`.
+
+### Updates (ADR 0024)
+
+There are two ways to a new version, and both run the same code (`infra/update/`):
+
+- **From the app.** The update card shows what a new `main` changes, and the owner's passkey installs that one commit. A look asks GitHub for `main` and for the test results of its newest commit. It is made when the owner presses the button, or once a day with `EIDO_UPDATE_CHECK=1`. Nothing is installed without a signature.
+- **From the terminal.** `pnpm stack:update` in a checkout installs the commit the checkout is at. Changes that are not committed are left out, and it names them. `pnpm stack:update --older` goes back to an older commit on purpose.
+
+Once a version is installed, eido no longer runs from the checkout. Everything is under `app/` in the stack dir (mode 0700):
+
+| Path                | What it is                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| `repo.git`          | a bare copy of this public repository                                                         |
+| `versions/<commit>` | one directory for each version, with its own `node_modules` and build; the one before is kept |
+| `current`           | a link to the version that runs, which the login agents name                                  |
+| `update.json`       | the update that runs now, written before each step                                            |
+| `updates.json`      | what was found, how the last update ended, and which versions are kept                        |
+| `update.lock`       | held by the updater for as long as it lives; the system lets go of it when the process ends   |
+| `backup/<id>/`      | the gate's and core's databases as they were before the last update                           |
+
+The web app's sign-in settings move to `web.env.local` in the stack dir, taken from the checkout's `apps/web/.env.local` when there is none yet, and every version links to it. Edit that file, then run `pnpm stack:update` again, which also builds with it.
+
+An update goes through these steps. It needs 6 GB free.
+
+1. The new version is fetched, installed from the lockfile and built beside the running one. eido keeps working.
+2. eido stops, and both databases are copied.
+3. The new version runs a trial (`EIDO_TRIAL=1`): it opens and migrates the databases, checks its settings and answers, and does nothing else.
+4. `current` moves to the new version, and it starts.
+
+When a step fails, the databases are put back and the version before starts again. After step 4 they are put back only while the gate's audit log holds nothing but the start; when the new version did not change the databases, going back leaves them as they are. When neither is possible, the new version stays and the app and the terminal say so. A crash or a power cut in the middle is finished by the supervisor before it starts anything: `stack boot`, `prod` and `heal` start nothing until then. The log is `update.log` in the log directory.
+
+A command run in the checkout (`pnpm stack:status`, `stack:stop`, `stack:gate` and the rest) is handed to the installed version, so it matches the eido that runs. `stack:dev` and `stack:update` always use the checkout. Node is not part of an update: a version that needs a newer Node is not offered until the Mac has it.
+
+Windows and the split plane keep the update in place: `stack:update` runs `pnpm install --frozen-lockfile`, then `stack restart`, which checks and builds while the old version runs, and only then stops it. In split mode the plane's daemons keep their installed code ([plane-split.md](plane-split.md)).
 
 ### Settings: `stack.env` (#625)
 

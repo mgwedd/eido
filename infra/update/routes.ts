@@ -136,7 +136,8 @@ export function createUpdateRoutes(deps: UpdateRouteDeps) {
     const { history, journal } = deps.state()
     // The runner writes the history now, and what was found is being installed or out of date.
     if (journal !== undefined) return
-    const { found: before, lookProblem: _problem, ...rest } = history
+    const { found: before, ...rest } = history
+    delete rest.lookProblem
     if (looked.kind === "problem") {
       const unanswered =
         looked.problem === "offline" || looked.problem === "github_refused"

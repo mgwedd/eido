@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { env as shell } from "node:process"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
@@ -132,7 +133,7 @@ function stackOn(options: Parameters<typeof world>[0] = {}) {
     uid,
     env: {
       ...w.deps.env,
-      PATH: process.env["PATH"],
+      PATH: shell["PATH"],
       EIDO_STACK_DIR: stackDir,
       EIDO_STACK_LOG_DIR: dir,
     },

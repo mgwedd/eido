@@ -14,6 +14,7 @@ import {
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { env as shell } from "node:process"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -263,7 +264,7 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
       ...w.deps,
       env: {
         ...w.deps.env,
-        PATH: `${join(dir, "bin")}:${process.env["PATH"] ?? ""}`,
+        PATH: `${join(dir, "bin")}:${shell["PATH"] ?? ""}`,
         HOME: dir,
         EIDO_X: "a setting",
       },
@@ -277,7 +278,7 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
       },
       ...change,
     }
-    process.env["EIDO_X"] = "a setting"
+    vi.stubEnv("EIDO_X", "a setting")
     return {
       w,
       execs,
@@ -290,7 +291,7 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
     }
   }
   afterEach(() => {
-    delete process.env["EIDO_X"]
+    vi.unstubAllEnvs()
   })
   const calls = () => {
     const path = join(dir, "calls")
@@ -339,7 +340,8 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
   it("takes an approved commit from GitHub's mirror only", async () => {
     const { mac: m } = mac()
     expect(await m.fetch(journal({ kind: "app" }))).toBe(false)
-    const { checkout: _none, ...installed } = journal({ kind: "app" })
+    const installed = journal({ kind: "app" })
+    delete installed.checkout
     expect(await m.fetch(installed)).toBe(false)
     await m.fetch(journal())
     expect(await m.fetch(installed)).toBe(true)
@@ -359,7 +361,7 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
         {},
         {
           env: {
-            PATH: `${join(dir, "bin")}:${process.env["PATH"] ?? ""}`,
+            PATH: `${join(dir, "bin")}:${shell["PATH"] ?? ""}`,
             XDG_DATA_HOME: join(dir, "data"),
           },
         }
@@ -407,7 +409,7 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
       home: "/home/u",
       node: join(dir, "bin", "node"),
       repoRoot: root,
-      env: { PATH: `${join(dir, "bin")}:${process.env["PATH"] ?? ""}` },
+      env: { PATH: `${join(dir, "bin")}:${shell["PATH"] ?? ""}` },
     })
 
   it("points the login agent at code that knows of updates while one runs, then at current", async () => {
@@ -552,7 +554,8 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
   it("does nothing about agents that are not installed", async () => {
     const { mac: m, w } = mac()
     await m.fetch(journal())
-    const { from: _unknown, ...first } = journal()
+    const first = journal()
+    delete first.from
     await m.repointAgents(first)
     expect(w.launchctlCalls).toEqual([])
     const { mac: other } = mac({}, { platform: "linux" })

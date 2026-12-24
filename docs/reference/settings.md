@@ -105,9 +105,9 @@ The commit the running web app was started from, shown as Build in Settings, Abo
 
 ### `EIDO_UPDATE_CHECK`
 
-Whether doctor and the Admin Status page also ask GitHub if eido has a newer version. It is off until you turn it on, because it is a request that leaves this Mac. The question is `git ls-remote` for this public repository's `main`, the read that `git pull` starts with. It is asked at most once a day, only when you open one of the two, never on a timer; without an answer they go on without it.
+Whether eido looks once a day for a newer version of itself. It is off until you turn it on, because it is a request that leaves this Mac. The button on the update card looks at any time, also when this is off. Nothing is ever installed without your passkey.
 
-It is not telemetry. It goes only to the repository eido comes from, over https, without your SSH key or a password git has stored, and carries nothing about you, this Mac or how you use eido. GitHub sees what it sees of any git client: your IP address and git's version. Whether the pulled code runs, and whether the dependencies are current, is read on this Mac and is always checked.
+A look fetches this public repository's `main` with git and asks GitHub's API for the test results of its newest commit. It is not telemetry. It goes only to the repository eido comes from, over https, without your SSH key or a password git has stored, and carries nothing about you, this Mac or how you use eido. GitHub sees your IP address and the kind of client. Whether a version you pulled runs yet, and whether the dependencies are current, is read on this Mac and is always checked.
 
 - Default: unset, which is off.
 - Values: `1` (ask) or `0`.
@@ -966,7 +966,7 @@ The owner's sign-in address.
 
 - Default: none.
 - Values: exactly one address, trimmed and lowercased. It cannot also be in `EIDO_ASSISTANT_EMAILS`.
-- Change: `apps/web/.env.local`; restart the web app.
+- Change: `web.env.local` in the stack directory once an update has put a version there, `apps/web/.env.local` in the checkout before that; then `pnpm stack:update`.
 - Risk: high. The app refuses to start on a missing or invalid value, but only when `AUTH0_DOMAIN` is set or this variable is present (otherwise it runs passkey-only, issue 679). Error messages never contain the addresses. See `docs/auth0-setup.md`.
 
 ### `EIDO_ASSISTANT_EMAILS`
@@ -975,7 +975,7 @@ The addresses that may sign in as an assistant.
 
 - Default: none.
 - Values: a comma list of addresses.
-- Change: `apps/web/.env.local`; restart the web app.
+- Change: `web.env.local` in the stack directory once an update has put a version there, `apps/web/.env.local` in the checkout before that; then `pnpm stack:update`.
 - Risk: high; an assistant gets the assistant role.
 
 ### `EIDO_WEB_ROLE_PRIVATE_KEY`
@@ -984,7 +984,7 @@ The key the web app signs core role assertions with (ADR 0010).
 
 - Default: unset, so core does not enforce roles.
 - Values: base64 of an Ed25519 PKCS#8 DER private key. Set it together with core's `EIDO_CORE_ROLE_PUBLIC_KEY`. A set but invalid key makes startup throw. The assertion lasts 10 minutes and travels in the `eido_core_role` cookie.
-- Change: `apps/web/.env.local`; restart.
+- Change: `web.env.local` in the stack directory, or `apps/web/.env.local` before the first update; then `pnpm stack:update`.
 - Risk: high. It is read by the web process only.
 
 ### `EIDO_WEB_SESSION_PUBLIC_KEY`

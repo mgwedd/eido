@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createCommand } from "./command.ts"
 
@@ -33,14 +33,14 @@ const gone = async (pid: number) => {
 describe.skipIf(process.platform === "win32")("a long command", () => {
   it("runs where and with what it is told, and inherits nothing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "eido-command-"))
-    process.env["EIDO_TEST_SECRET"] = "x"
+    vi.stubEnv("EIDO_TEST_SECRET", "x")
     const heard: string[] = []
     const run = await sh(
       'pwd; echo "[$EIDO_TEST_SECRET]"; echo no >&2; exit 3',
       { cwd: dir },
       (text) => heard.push(text)
     )
-    delete process.env["EIDO_TEST_SECRET"]
+    vi.unstubAllEnvs()
     rmSync(dir, { recursive: true })
     expect(run.code).toBe(3)
     expect(run.stdout).toContain(dir)

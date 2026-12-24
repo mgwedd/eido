@@ -1,7 +1,7 @@
 # 0024: eido installs its own updates, on the owner's signature
 
 Status: accepted.
-Built in: `infra/stack/` (the supervisor's offer and the runner), `packages/gate/src/internal/stack-update.ts`, `packages/gate/src/internal/phone/update.ts`, `packages/gate/src/internal/control-assertion.ts`, `packages/gate/src/internal/trial.ts`, `packages/core/src/trial.ts`.
+Built in: `infra/update/` (the offer and the runner), `packages/gate/src/internal/stack-update.ts`, `packages/gate/src/internal/phone/update.ts`, `packages/gate/src/internal/control-assertion.ts`, `packages/gate/src/internal/trial.ts`, `packages/core/src/trial.ts`.
 Related: ADR 0001, 0003, 0005, 0009, 0016, 0018.
 
 ## Context

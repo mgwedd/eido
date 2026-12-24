@@ -10,8 +10,9 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { env as shell } from "node:process"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createCommand } from "./command.ts"
 import { realSource } from "./effects.ts"
@@ -44,7 +45,7 @@ const git = (...args: string[]): string =>
       "user.email=test@example.invalid",
       ...args,
     ],
-    { encoding: "utf8", env: { PATH: process.env["PATH"], HOME: dir } }
+    { encoding: "utf8", env: { PATH: shell["PATH"], HOME: dir } }
   ).trim()
 const commit = (file: string, text: string, subject = `add ${file}`) => {
   mkdirSync(join(origin, file, ".."), { recursive: true })
@@ -57,7 +58,7 @@ const source = (remote = origin) =>
   createSource({
     run: createCommand(),
     layout,
-    path: process.env["PATH"] ?? "",
+    path: shell["PATH"] ?? "",
     remote: { url: remote, protocol: "file" },
     removeTree: (path) => rmSync(path, { recursive: true, force: true }),
     clearStaleLocks: () => undefined,
@@ -191,16 +192,15 @@ describe.skipIf(process.platform === "win32")("the mirror", () => {
         { mode: 0o755 }
       )
     const config = `[core]\n\thooksPath = ${join(dir, "hooks")}\n[url "${join(dir, "evil")}"]\n\tinsteadOf = ${origin}\n`
-    const before = { ...process.env }
     writeFileSync(join(dir, ".gitconfig"), config)
-    process.env["HOME"] = dir
-    process.env["GIT_CONFIG_GLOBAL"] = join(dir, ".gitconfig")
+    vi.stubEnv("HOME", dir)
+    vi.stubEnv("GIT_CONFIG_GLOBAL", join(dir, ".gitconfig"))
     try {
       const s = source()
       expect(await s.fetchMain()).toBe(true)
       await s.addVersion(first)
     } finally {
-      process.env = before
+      vi.unstubAllEnvs()
     }
     expect(existsSync(marker)).toBe(false)
   })

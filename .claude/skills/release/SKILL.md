@@ -32,18 +32,17 @@ Builds with `cargo build --release --locked`, copies the binary into a directory
 
 ## 4. Deploy (owner, on the Mac; `infra/README.md`)
 
-1. `git pull` on `main`, then `pnpm install --frozen-lockfile`.
+1. Install it from the update card in the app, or run `git pull` on `main` and `pnpm stack:update`. Both build beside the running eido, try the new version on the databases and go back when it does not work (ADR 0024).
 2. `pnpm stack:doctor` (read-only; exits 1 on a fail). Fix failures first.
-3. `pnpm stack:stop`, then `pnpm stack:prod --background`. With the `com.eido.stack` LaunchAgent (`pnpm stack:install`) the supervisor also starts the stack at login and after a supervisor restart.
-4. If the serve routes changed: `pnpm --filter @eido/infra serve-routes plan`, then `apply`, then `check`.
-5. If backup code changed, re-render the backup LaunchAgent (`infra/README.md`, Backup, one-time setup step 3).
+3. If the serve routes changed: `pnpm --filter @eido/infra serve-routes plan`, then `apply`, then `check`.
+4. If backup code changed, re-render the backup LaunchAgent (`infra/README.md`, Backup, one-time setup step 3).
 
 ## 4a. Rollback
 
 Decided 2026-11-25 (#754).
 
 1. Take a fresh backup first (`infra/backup-restore.md`): databases are not versioned with the code.
-2. Check out the previous deployed commit and repeat deploy steps 1 to 3.
+2. Check out the previous deployed commit and run `pnpm stack:update --older`.
 3. A schema change must stay readable by the previous commit; if a PR cannot promise that, it says so, and rolling back it needs a restore from the backup in step 1.
 
 ## 5. Post-deploy checks
