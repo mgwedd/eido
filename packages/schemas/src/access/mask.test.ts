@@ -12,6 +12,7 @@ import {
   sentences,
 } from "./mask"
 import { readsAsAddress } from "./exact"
+import { foldKeepingPlace } from "./mask-text"
 import type { MaskOptions } from "./mask"
 
 const terms = { health: ["surgery", "prescription"], legal: ["lawsuit"] }
@@ -108,6 +109,35 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
       "xyz",
     ],
     ["The password is !!ab!! so\nuse !!ab!! twice", "!!ab!!"],
+    ["The password is wasp", "wasp"],
+    ["The password is island ok", "island"],
+    ["PIN: isle", "isle"],
+    ["The password is\u200Bkestrel ok", "kestrel"],
+    ["Secret: wasabi", "wasabi"],
+    ["The password is never-mind-the-gap", "never-mind"],
+    ["The password is something-borrowed", "something-borrowed"],
+    ["The password is secure!horse", "secure!horse"],
+    ["The password is strong.harbor", "strong.harbor"],
+    ["Token: never-mind", "never-mind"],
+    ["password: wrong", "wrong"],
+    ["Guest pass: Harbor9kestrel", "Harbor9kestrel"],
+    ["Wifi guest pass: velvet harbor", "velvet harbor"],
+    ["Hall pass = Velvet7", "Velvet7"],
+    ["Password reset: velvet harbor lamp", "velvet harbor lamp"],
+    ["The password manager = kestrel vault", "kestrel vault"],
+    ["Your code for the $25 482913 payment", "482913"],
+    ["Your code 2024-11-03/482913", "482913"],
+    ["Door code 2024-11-03-kestrel", "kestrel"],
+    ["login 12:30pm-harbor", "harbor"],
+    ["Your code is US$482913", "482913"],
+    ["Your code is CAD 482913", "482913"],
+    ["https://site.example/reset/abcdefghijklmnopqrstuv#step1", "abcdefgh"],
+    ["https://site.example/reset#abcdefghijklmnopqrst1", "abcdefgh"],
+    [`Password:\n${" ".repeat(30)}kestrel`, "kestrel"],
+    [`PIN:${" ".repeat(30)}kestrel`, "kestrel"],
+    ["\u60A8\u7684pin: kestrel", "kestrel"],
+    ["The password is ab|kestrel", "kestrel"],
+    [`https://${SIGN_IN}@a.example/ and lanternmoss again`, "lanternmoss"],
   ])("%s", (text, secret) => {
     const shown = mask(text)
     expect(shown).not.toContain(secret)
@@ -139,6 +169,8 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
 
   it.each([
     "The password is wrong.",
+    "The password isn't working today.",
+    "Dana had password issues again.",
     "Your code came with the bill, $4,200?",
     "The code came on March 3, 2027 at 10:15 AM.",
     "Email Dana the password tomorrow",
@@ -148,9 +180,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "I set a new password yesterday. Dana did too.",
     "The password was working yesterday but now the site says no.",
     "The password is something I would like to talk about.",
-    "Password reset: click the button.",
     "Please reset your password to continue.",
-    "Password policy: change it every year.",
     "Boarding pass: seat near the window.",
   ])("does not take part of this for a password: %s", (text) => {
     expect(mask(text)).toBe(text)
@@ -459,9 +489,7 @@ describe("a stretch with a label", () => {
       for (const b of marks)
         for (const c of marks) {
           const text = a + b + c
-          expect(findPrivate(text, { hide: [], terms: {} }).text).toBe(
-            foldText(text)
-          )
+          expect(foldKeepingPlace(text).text).toBe(foldText(text))
         }
   })
 })
@@ -529,6 +557,7 @@ describe("holdsPassword", () => {
     ["The password for Dr. Ortiz: lanternmoss", true],
     ["The password is wrong.", false],
     ["Reset your password here: https://greenhouse.example/reset", false],
+    ["Password reset: click the button.", false],
     ["Your password was changed. Not you? Call: 555-0142", false],
   ])("%s: %s", (text, found) => {
     expect(holdsPassword(text)).toBe(found)

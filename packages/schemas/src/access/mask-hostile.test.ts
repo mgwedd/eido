@@ -127,6 +127,11 @@ describe("two hundred thousand characters of near-matches", () => {
     quickly(() => findPrivate(text, options))
   })
 
+  it("are read quickly: one key with a long tail", () => {
+    const text = `sk-${"-".repeat(LONG)}at`
+    quickly(() => findPrivate(text, options))
+  })
+
   it("answers a mix of them quickly", () => {
     const text = `${"A1-".repeat(4_000)} ${"at ".repeat(4_000)} ${"password ".repeat(1_000)}`
     quickly(() => maskedText(maskText(text, options)))
