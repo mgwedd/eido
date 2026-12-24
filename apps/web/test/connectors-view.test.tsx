@@ -66,6 +66,14 @@ const respond = (body: unknown, status = 200) =>
 const cards = () => [...container.querySelectorAll('[role="group"]')]
 const cardFor = (title: string) =>
   cards().find((c) => c.querySelector("h2")?.textContent === title)
+/** Opens every card's Details, where the gate's own words are. */
+const openDetails = () =>
+  act(() => {
+    for (const trigger of container.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="collapsible-trigger"]'
+    ))
+      trigger.click()
+  })
 
 test("reads the gate's connector settings and merges them into the catalog", async () => {
   const fetchMock = vi.fn<typeof fetch>(() =>
@@ -86,9 +94,13 @@ test("reads the gate's connector settings and merges them into the catalog", asy
     "Messages",
   ])
   const drive = cardFor("Drive")!
-  expect(drive.textContent).toContain("Degraded")
+  expect(drive.textContent).toContain("Paused")
+  expect(drive.textContent).toContain("Google did not answer. Eido tries again")
+  for (const internal of ["Backing off", "timeout", "Failures", "Manifest"])
+    expect(drive.textContent).not.toContain(internal)
+  openDetails()
   expect(drive.textContent).toContain("Backing off")
-  expect(drive.textContent).toContain("Last error: upstream_timeout")
+  expect(drive.textContent).toContain("Last error: timeout")
   expect(drive.textContent).toContain("Failures1")
   expect(
     drive.querySelector("time[datetime='2026-10-18T12:05:00.000Z']")
@@ -97,17 +109,21 @@ test("reads the gate's connector settings and merges them into the catalog", asy
   expect(cardFor("Gmail")!.textContent).toContain("None scheduled")
 })
 
-test("stopping Bridge shows Proton Mail and Proton Calendar open, the others healthy", async () => {
+test("stopping Bridge shows Proton Mail and Proton Calendar paused, the others healthy", async () => {
   respond({ connectors: sharedBridgeOpen })
   await render()
+  openDetails()
   for (const title of [
     "Proton Mail (Bridge)",
     "Proton Calendar (invitations via Bridge)",
   ]) {
     const card = cardFor(title)!
-    expect(card.textContent).toContain("Open")
+    expect(card.textContent).toContain("Paused")
+    expect(card.textContent).toContain(
+      "Check that Proton Bridge is running on the Mac."
+    )
     expect(card.textContent).toContain("Failures3")
-    expect(card.textContent).toContain("Last error: bridge_handshake_failed")
+    expect(card.textContent).toContain("Last error: handshake_failed")
   }
   expect(cardFor("Gmail")!.textContent).toContain("Healthy")
   expect(cardFor("Drive")!.textContent).toContain("Healthy")
@@ -128,6 +144,41 @@ test("a disabled connector shows as disabled, not healthy", async () => {
   const drive = cardFor("Drive")!
   expect(drive.textContent).toContain("Disabled")
   expect(drive.textContent).not.toContain("Healthy")
+})
+
+test("a refused sign-in says to sign in again, never to pin again", async () => {
+  respond({ connectors: [{ ...driveDisabled, lastError: "auth_failed" }] })
+  await render()
+  const card = cardFor("Drive")!
+  expect(
+    card.querySelector('[data-slot="connector-problem"]')?.textContent
+  ).toBe("Google refused Eido's access. Sign in again.")
+  expect(card.textContent).not.toContain("pin")
+  expect(card.querySelector("a")?.textContent).toBe("Reconnect")
+})
+
+test("a connector whose credential was removed reads Not connected", async () => {
+  respond({ connectors: [{ ...gmail, credentialStored: false }] })
+  await render()
+  expect(cardFor("Gmail")!.textContent).toBe("GmailNot connectedConnect")
+  expect(container.querySelector('[data-slot="count"]')?.textContent).toBe(
+    "0 of 9 connected"
+  )
+})
+
+test("a link to one connector scrolls to its card once the cards are there", async () => {
+  const seen: string[] = []
+  const scroll = vi
+    .spyOn(Element.prototype, "scrollIntoView")
+    .mockImplementation(function (this: Element) {
+      seen.push(this.id)
+    })
+  window.location.hash = "#connector-drive"
+  respond({ connectors: [driveDrifted] })
+  await render()
+  expect(seen).toEqual(["connector-drive"])
+  window.location.hash = ""
+  scroll.mockRestore()
 })
 
 test("with nothing pinned, every catalog connector reads Not connected and reaches its setup", async () => {
@@ -161,7 +212,7 @@ test("with nothing pinned, every catalog connector reads Not connected and reach
   }
   expect(container.querySelector("a")?.textContent).toBe("Connect")
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "0 of 9 connectors pinned"
+    "0 of 9 connected"
   )
   expect(container.textContent).not.toContain("No connectors are configured.")
 })
@@ -186,7 +237,7 @@ test("a connected Things keeps the gate's state and offers Reconnect on its Admi
   respond({ connectors: [thingsUnavailable] })
   await render()
   const things = cardFor("Things")!
-  expect(things.textContent).toContain("Signed out on the Mac")
+  expect(things.textContent).toContain("Your Mac is signed out.")
   const reconnect = things.querySelector("a")!
   expect([reconnect.textContent, reconnect.getAttribute("href")]).toEqual([
     "Reconnect",
@@ -201,12 +252,14 @@ test("a connector the catalog does not know is listed as sent, after the catalog
   expect(cards().at(-1)?.querySelector("a")).toBeNull()
 })
 
-test("the page has no controls other than setup links, Retry and re-pin, and renders no inputs", async () => {
+test("the page has no controls other than setup links, Details, Retry and re-pin, and renders no inputs", async () => {
   respond({ connectors: sharedBridgeOpen })
   await render()
   expect(
-    container.querySelectorAll("button, input, select, textarea")
-  ).toHaveLength(0)
+    [...container.querySelectorAll("button, input, select, textarea")].map(
+      (control) => control.textContent
+    )
+  ).toEqual(["Details", "Details", "Details", "Details"])
   expect(
     [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))
   ).toEqual([
@@ -251,7 +304,7 @@ test("retry reads again", async () => {
 test("offline renders no rows and nothing is written to browser storage", async () => {
   respond({ connectors: sharedBridgeOpen })
   await render()
-  expect(cardFor("Proton Mail (Bridge)")!.textContent).toContain("Open")
+  expect(cardFor("Proton Mail (Bridge)")!.textContent).toContain("Paused")
   expect(localStorage.length).toBe(0)
   expect(sessionStorage.length).toBe(0)
   act(() => root.unmount())
@@ -304,6 +357,7 @@ test("no data time is shown when the gate sends no asOf", async () => {
 test("a healthy connector shows its last sync and manifest hash", async () => {
   respond({ connectors: [gmail] })
   await render()
+  openDetails()
   const card = cardFor("Gmail")!
   expect(
     card.querySelector("time[datetime='2026-10-18T11:28:00.000Z']")?.textContent
@@ -316,6 +370,7 @@ test("a healthy connector shows its last sync and manifest hash", async () => {
 test("a connector without lastSuccessAt shows no last sync", async () => {
   respond({ connectors: [drive] })
   await render()
+  openDetails()
   const card = cardFor("Drive")!
   expect(card.textContent).not.toContain("Last sync")
   expect(card.textContent).toContain(drive.manifestHash)
@@ -324,6 +379,7 @@ test("a connector without lastSuccessAt shows no last sync", async () => {
 test("an open connector shows its manifest hash beside the failure detail", async () => {
   respond({ connectors: sharedBridgeOpen })
   await render()
+  openDetails()
   const card = cardFor("Proton Mail (Bridge)")!
   expect(card.textContent).toContain(protonMailOpen.manifestHash)
   expect(card.textContent).not.toContain("Last sync")
@@ -335,7 +391,7 @@ test("a drift-disabled connector lists added and removed tools and reads unlike 
   await render()
   const card = cardFor("Drive")!
   expect(card.textContent).toContain(
-    "Disabled: the tool manifest changed since it was pinned."
+    "What Drive can do changed since you approved it. Review the change to turn it back on."
   )
   const drift = card.querySelector("section")!
   expect(drift.textContent).toContain("Manifest drift")
@@ -350,7 +406,7 @@ test("a manually disabled connector shows no drift section", async () => {
   const card = cardFor("Drive")!
   expect(card.querySelector("section")).toBeNull()
   expect(card.textContent).toContain(
-    "Disabled: the gate refuses reads from this connector"
+    "Eido turned Drive off. It stays off until its access is approved again."
   )
   expect(card.textContent).not.toContain("tool manifest changed")
 })
@@ -448,6 +504,7 @@ test("an expired session during re-pin sends the owner to unlock", async () => {
     replace,
     pathname: "/connectors",
     search: "",
+    hash: "",
   })
   await render()
   const button = [...container.querySelectorAll("button")].find(
@@ -489,6 +546,7 @@ test("a connector that synced shows core's last sync time and no failure", async
     "/api/core/connectors/sync-status",
     "/api/gate/connector-settings",
   ])
+  openDetails()
   const card = cardFor("Gmail")!
   expect(card.textContent).toContain(
     `Last core sync${formatDateTime(gmailSynced.at)}`
@@ -657,8 +715,15 @@ test("with no entities the question points to Profile and offers no pick", async
   ).toBe("Open Profile")
 })
 
-test("a failed sync with any other reason says so, without an entity question", async () => {
+test("a failed sync adds nothing to a problem that already explains it", async () => {
   respondWith([thingsUnavailable], [thingsRunFailed])
+  await render()
+  expect(cardFor("Things")!.textContent).toContain("Your Mac is signed out.")
+  expect(cardFor("Things")!.textContent).not.toContain("Last sync failed")
+})
+
+test("a failed sync with any other reason says so, without an entity question", async () => {
+  respondWith([{ ...drive, name: "things" }], [thingsRunFailed])
   await render()
   expect(syncLine("Things")).toBe("Last sync failed")
   expect(questionIn("Things")).toBeNull()

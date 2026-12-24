@@ -53,6 +53,7 @@ import {
 } from "./internal/things/things-writers"
 import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
+import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
 import { openControlDb } from "./internal/control-db"
 import { createExecutor, writerLookup } from "./internal/executor"
@@ -1212,6 +1213,11 @@ export async function runGate(
       nativeFiles
     )
     const execute = (id: string) => executor.execute(id)
+    // The owner is waiting on these: a decision or a retry.
+    const executeApproved = async (id: string) => {
+      await recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+      return execute(id)
+    }
     // The data plane and the assistant run only what needs no approval, and drop its result.
     const executeAlone = executeUnasked(db, execute, (outcome) =>
       notifier?.notifyUnaskedExecution(outcome)
@@ -1245,7 +1251,7 @@ export async function runGate(
           allowedHosts,
           basePath: options.basePath,
           now,
-          execute,
+          execute: executeApproved,
           undo: (id) => executor.undo(id),
         })
       let handler = handlerFor([])
@@ -1268,6 +1274,8 @@ export async function runGate(
       egressProxy = await startEgressProxy({
         ...egressOptions,
         port: config.egress.port,
+        reviewedManifest: (connector) =>
+          readReviewedManifest(config.dataDir, connector),
         now: () => now().getTime(),
       })
     }

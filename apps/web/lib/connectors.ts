@@ -113,9 +113,7 @@ export function sessionUnavailable(connector: Connector): boolean {
 export function healthLabel(connector: Connector): string {
   if (!connector.enabled) return "Disabled"
   if (sessionUnavailable(connector)) return "Unavailable"
-  return { healthy: "Healthy", degraded: "Degraded", open: "Open" }[
-    connector.health
-  ]
+  return connector.health === "healthy" ? "Healthy" : "Paused"
 }
 
 /** The breaker follows the gate's health: healthy is closed, degraded backs off, open refuses reads. */
@@ -136,6 +134,14 @@ export function formatDateTime(iso: string): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(iso))
+}
+
+/**
+ * The time a gate answer describes, for telling a coming retry from a past one by the gate's own
+ * clock. An answer without one counts as old, so a retry is then shown with its date.
+ */
+export function statusTime(asOf: string | undefined): Date {
+  return new Date(asOf ?? 0)
 }
 
 export type DriftedConnector = Connector & {

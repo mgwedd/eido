@@ -4,7 +4,6 @@ import {
   catalogConnectorRows,
   connectorRow,
   connectorSummary,
-  formatProbe,
   formatSynced,
 } from "../lib/today-connectors"
 import {
@@ -17,6 +16,7 @@ import {
   sharedBridgeOpen,
   thingsUnavailable,
 } from "./fixtures/connectors"
+import { formatTime } from "../lib/simplefin-sync"
 import { NOW } from "./fixtures/today"
 
 describe("formatSynced", () => {
@@ -39,15 +39,6 @@ describe("formatSynced", () => {
   })
 })
 
-describe("formatProbe", () => {
-  test("counts down to the gate's next attempt", () => {
-    expect(formatProbe("2026-10-18T12:12:00.000Z", NOW)).toBe("Probe in 12 min")
-  })
-  test("says the probe is due once the time has passed", () => {
-    expect(formatProbe("2026-10-18T10:14:00.000Z", NOW)).toBe("Probe due")
-  })
-})
-
 describe("connectorRow", () => {
   test("healthy shows the last sync", () => {
     expect(connectorRow(gmail, NOW)).toEqual({
@@ -55,44 +46,46 @@ describe("connectorRow", () => {
       dot: "healthy",
       status: "Healthy",
       detail: "Synced 32 min ago",
+      link: null,
     })
   })
   test("healthy without a recorded sync does not invent one", () => {
     expect(connectorRow(drive, NOW).detail).toBe("Not synced yet")
   })
-  test("open shows the failures and the probe", () => {
+  test("open says why and what to check", () => {
     expect(connectorRow(protonMailOpen, NOW)).toEqual({
       name: "Proton Mail (Bridge)",
       dot: "open",
-      status: "Open",
-      detail: "Breaker open after 3 failed handshakes · Probe due",
+      status: "Paused",
+      detail:
+        "Proton Bridge is not answering. Check that Proton Bridge is running on the Mac. Eido tries again on its next check.",
+      link: null,
     })
   })
-  test("open without a next attempt omits the probe", () => {
-    const noProbe = { ...protonMailOpen, consecutiveFailures: 1 }
-    delete noProbe.nextAttemptAt
-    expect(connectorRow(noProbe, NOW).detail).toBe(
-      "Breaker open after 1 failed handshake"
-    )
-  })
-  test("degraded shows the backoff", () => {
+  test("degraded says why and when Eido tries again", () => {
     expect(connectorRow(driveDegraded, NOW)).toEqual({
       name: "Drive",
       dot: "degraded",
-      status: "Degraded",
-      detail: "Backing off after 1 failed handshake · Probe in 5 min",
+      status: "Paused",
+      detail: `Google did not answer. Eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
+      link: null,
     })
   })
-  test("disabled by drift says the tool list changed", () => {
-    expect(connectorRow(driveDrifted, NOW).detail).toBe(
-      "Disabled: tool list changed, re-review"
-    )
-  })
-  test("disabled by hand does not claim drift", () => {
-    expect(connectorRow(driveDisabled, NOW)).toMatchObject({
+  test("a refused sign-in links to the sign-in", () => {
+    expect(
+      connectorRow({ ...driveDisabled, lastError: "auth_failed" }, NOW)
+    ).toEqual({
+      name: "Drive",
       dot: "disabled",
       status: "Disabled",
-      detail: "Disabled: pin it again to resume reads",
+      detail: "Google refused Eido's access. Sign in again.",
+      link: { href: "/admin/connectors#connector-drive", label: "Reconnect" },
+    })
+  })
+  test("disabled by drift links to the review", () => {
+    expect(connectorRow(driveDrifted, NOW).link).toEqual({
+      href: "/connectors#connector-drive",
+      label: "Review",
     })
   })
 })
@@ -108,7 +101,8 @@ describe("connectorRow while signed out on the Mac", () => {
       name: "Things",
       dot: "unavailable",
       status: "Unavailable",
-      detail: "Signed out on the Mac",
+      detail: "Your Mac is signed out. Sign in on the Mac.",
+      link: null,
     })
   })
   test("a disabled session-bound connector reads Disabled", () => {
@@ -119,20 +113,19 @@ describe("connectorRow while signed out on the Mac", () => {
 })
 
 describe("connectorSummary", () => {
-  test("counts pinned manifests and open breakers", () => {
-    expect(connectorSummary(sharedBridgeOpen)).toBe(
-      "4 manifests pinned · 2 breakers open"
-    )
+  test("counts the connected ones that work", () => {
+    expect(connectorSummary(sharedBridgeOpen, NOW)).toBe("2 of 4 working")
   })
-  test("uses the singular", () => {
-    expect(connectorSummary([protonMailOpen])).toBe(
-      "1 manifest pinned · 1 breaker open"
-    )
+  test("a disabled connector is not working, and a removed one is not counted", () => {
+    expect(
+      connectorSummary(
+        [gmail, driveDisabled, { ...drive, credentialStored: false }],
+        NOW
+      )
+    ).toBe("1 of 2 working")
   })
-  test("a disabled connector is not counted as an open breaker", () => {
-    expect(connectorSummary([{ ...protonMailOpen, enabled: false }])).toBe(
-      "1 manifest pinned · 0 breakers open"
-    )
+  test("says so when nothing is connected", () => {
+    expect(connectorSummary([], NOW)).toBe("Nothing is connected yet.")
   })
 })
 
@@ -140,7 +133,7 @@ describe("catalogConnectorRows", () => {
   test("a fresh install lists every built-in connector as Not connected, with setup where the web app has one", () => {
     const rows = catalogConnectorRows([], NOW)
     expect(
-      rows.map((row) => [row.name, row.status, row.connect?.href ?? null])
+      rows.map((row) => [row.name, row.status, row.link?.href ?? null])
     ).toEqual([
       ["Gmail", "Not connected", "/admin/connectors#connector-gmail"],
       ["Drive", "Not connected", "/admin/connectors#connector-drive"],
@@ -167,7 +160,7 @@ describe("catalogConnectorRows", () => {
     expect(rows[0]).toMatchObject({
       dot: "not-connected",
       detail: "",
-      connect: {
+      link: {
         href: "/admin/connectors#connector-gmail",
         label: "Connect",
       },
@@ -181,7 +174,15 @@ describe("catalogConnectorRows", () => {
       dot: "healthy",
       status: "Healthy",
       detail: "Synced 32 min ago",
-      connect: null,
+      link: null,
     })
+  })
+  test("a connector whose credential was removed reads Not connected, with the way back", () => {
+    const row = catalogConnectorRows(
+      [{ ...gmail, credentialStored: false }],
+      NOW
+    )[0]
+    expect(row?.status).toBe("Not connected")
+    expect(row?.link?.label).toBe("Connect")
   })
 })

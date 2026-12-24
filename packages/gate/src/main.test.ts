@@ -2185,103 +2185,120 @@ describe("runGate with Bridge", () => {
     }
   })
 
-  it("sends a signed approval through the running gate and records execute", async () => {
-    const c = await bridged(BRIDGE_SECRET)
-    c.phone = {
-      host: "127.0.0.1",
-      port: 0,
-      basePath: "",
-      allowedHosts: [],
-    }
-    const gate = await runGate(c)
-    try {
-      pinProton()
-      const phone = gate.phone
-      if (phone === undefined) throw new Error("phone listener did not start")
-      const host = `127.0.0.1:${String(phone.port)}`
-      const headers = { host, "content-type": "application/json" }
-      const auth = testAuthenticator()
-      runningGate()
-        .db.prepare(
-          "INSERT INTO credentials (credential_id, public_key, sign_count, created_at) VALUES (?, ?, 0, ?)"
-        )
-        .run(auth.credentialId, auth.publicKey, new Date().toISOString())
-      const loginOptions = await send(
-        phone.port,
-        "POST",
-        "/auth/login/options",
-        headers
-      )
-      const challenge =
-        typeof loginOptions.body === "object" &&
-        loginOptions.body !== null &&
-        "challenge" in loginOptions.body
-          ? String(loginOptions.body.challenge)
-          : ""
-      const login = await send(phone.port, "POST", "/auth/login", headers, {
-        assertion: assertion(auth, challenge),
-      })
-      expect(login.status).toBe(200)
-      const cookie = login.headers["set-cookie"]?.[0]?.split(";")[0] ?? ""
-      const client = createIntentClient({ socketPath: c.socketPath })
-      const proposal = await client.propose({
-        intent: sample("email.send", {
-          to: ["guest@example.invalid"],
-          subject: "Agenda",
-          body: "Synthetic agenda",
-        }),
-        origin: "reactive",
-      })
-      expect(proposal).toMatchObject({ tier: "approval", state: "pending" })
-      const prepared = await send(
-        phone.port,
-        "POST",
-        `/approvals/${proposal.id}/nonce`,
-        { ...headers, cookie }
-      )
-      const checked = validateGatePrepareApproval(prepared.body)
-      if (!checked.ok) throw new Error(checked.errors.join("; "))
-      const decision = await send(
-        phone.port,
-        "POST",
-        `/approvals/${proposal.id}/decision`,
-        { ...headers, cookie },
-        {
-          intentId: proposal.id,
-          decision: "approved",
-          nonce: checked.value.nonce,
-          assertion: assertion(
-            auth,
-            deviceChallenge(
-              checked.value.payloadHash,
-              proposal.id,
-              checked.value.nonce
-            )
-          ),
-        }
-      )
-      expect(decision.status).toBe(200)
-      expect(fake?.sent).toEqual([
-        expect.objectContaining({
-          from: USER,
-          to: ["guest@example.invalid"],
-        }),
-      ])
-      expect(await client.status(proposal.id)).toMatchObject({
-        state: "executed",
-      })
-      expect(
+  it.each([
+    ["", null],
+    // The Mac was offline: the breaker opened, and the next read is due but has not been made.
+    [" right after the connector was unreachable", "open"],
+  ])(
+    "sends a signed approval through the running gate and records execute%s",
+    async (_when, breaker) => {
+      const c = await bridged(BRIDGE_SECRET)
+      c.phone = {
+        host: "127.0.0.1",
+        port: 0,
+        basePath: "",
+        allowedHosts: [],
+      }
+      const gate = await runGate(c)
+      try {
+        pinProton()
+        const phone = gate.phone
+        if (phone === undefined) throw new Error("phone listener did not start")
+        const host = `127.0.0.1:${String(phone.port)}`
+        const headers = { host, "content-type": "application/json" }
+        const auth = testAuthenticator()
         runningGate()
           .db.prepare(
-            "SELECT action FROM audit_log WHERE target=? ORDER BY seq"
+            "INSERT INTO credentials (credential_id, public_key, sign_count, created_at) VALUES (?, ?, 0, ?)"
           )
-          .all(proposal.id)
-          .map((row) => row["action"])
-      ).toContain("execute")
-    } finally {
-      await gate.close()
+          .run(auth.credentialId, auth.publicKey, new Date().toISOString())
+        const loginOptions = await send(
+          phone.port,
+          "POST",
+          "/auth/login/options",
+          headers
+        )
+        const challenge =
+          typeof loginOptions.body === "object" &&
+          loginOptions.body !== null &&
+          "challenge" in loginOptions.body
+            ? String(loginOptions.body.challenge)
+            : ""
+        const login = await send(phone.port, "POST", "/auth/login", headers, {
+          assertion: assertion(auth, challenge),
+        })
+        expect(login.status).toBe(200)
+        const cookie = login.headers["set-cookie"]?.[0]?.split(";")[0] ?? ""
+        const client = createIntentClient({ socketPath: c.socketPath })
+        const proposal = await client.propose({
+          intent: sample("email.send", {
+            to: ["guest@example.invalid"],
+            subject: "Agenda",
+            body: "Synthetic agenda",
+          }),
+          origin: "reactive",
+        })
+        expect(proposal).toMatchObject({ tier: "approval", state: "pending" })
+        if (breaker !== null)
+          runningGate()
+            .db.prepare(
+              "UPDATE connectors SET health = ?, consecutive_failures = 3, last_error = 'unavailable', next_attempt_at = ? WHERE name = ?"
+            )
+            .run(
+              breaker,
+              new Date(Date.now() - 1_000).toISOString(),
+              PROTON_CONNECTOR
+            )
+        const prepared = await send(
+          phone.port,
+          "POST",
+          `/approvals/${proposal.id}/nonce`,
+          { ...headers, cookie }
+        )
+        const checked = validateGatePrepareApproval(prepared.body)
+        if (!checked.ok) throw new Error(checked.errors.join("; "))
+        const decision = await send(
+          phone.port,
+          "POST",
+          `/approvals/${proposal.id}/decision`,
+          { ...headers, cookie },
+          {
+            intentId: proposal.id,
+            decision: "approved",
+            nonce: checked.value.nonce,
+            assertion: assertion(
+              auth,
+              deviceChallenge(
+                checked.value.payloadHash,
+                proposal.id,
+                checked.value.nonce
+              )
+            ),
+          }
+        )
+        expect(decision.status).toBe(200)
+        expect(fake?.sent).toEqual([
+          expect.objectContaining({
+            from: USER,
+            to: ["guest@example.invalid"],
+          }),
+        ])
+        expect(await client.status(proposal.id)).toMatchObject({
+          state: "executed",
+        })
+        expect(
+          runningGate()
+            .db.prepare(
+              "SELECT action FROM audit_log WHERE target=? ORDER BY seq"
+            )
+            .all(proposal.id)
+            .map((row) => row["action"])
+        ).toContain("execute")
+      } finally {
+        await gate.close()
+      }
     }
-  })
+  )
 
   it("records a failed Proton write when Bridge is not configured", async () => {
     const c = config()
