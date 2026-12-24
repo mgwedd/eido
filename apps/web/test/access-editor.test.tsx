@@ -936,7 +936,7 @@ describe("the test", () => {
     expect(lastTry().text).toBe("My own words")
     await click(button("Back to the example"))
     await settle()
-    expect(lastTry().text).toContain("the survey is booked")
+    expect(lastTry().text).toContain("the window cleaners will be")
   })
 
   test("a group in several areas is tested in the one picked", async () => {

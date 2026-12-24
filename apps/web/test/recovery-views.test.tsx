@@ -215,7 +215,7 @@ describe("RecoveryKeyCard", () => {
   it("recommends a password manager, and names none", async () => {
     await render(card())
     expect(container.querySelector('[role="note"]')?.textContent).toBe(
-      "Shown once. Save it in your password manager. If your passkey is in the same one, keep a printed copy too."
+      "You see this key once. If your passkey is in the same password manager, keep a printed copy too."
     )
   })
 
@@ -483,7 +483,7 @@ describe("RecoveryCancelView", () => {
         .find((label) => label.textContent.includes("I saved this key"))
         ?.click()
     )
-    await click("Continue")
+    await click("Done")
     expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
     act(() => root.unmount())
     root = createRoot(container)

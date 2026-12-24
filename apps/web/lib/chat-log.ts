@@ -1,6 +1,12 @@
 import type { AskState } from "@/lib/ask"
 import type { KeptCard } from "@/lib/open-cards"
-import { thingKey, type ThingKind, type ThingParams } from "@/lib/things"
+import {
+  lastingParams,
+  thingKey,
+  thingOf,
+  type ThingKind,
+  type ThingParams,
+} from "@/lib/things"
 
 /** A question and whatever became of it: in flight, failed, dropped or answered. */
 export type TurnState = Exclude<AskState, { status: "idle" }>
@@ -97,7 +103,8 @@ function sameParams(a: ThingParams, b: ThingParams): boolean {
 
 /**
  * Appends a card after everything else. The same thing opened before folds into one line where it
- * stood; one it would only repeat, the last entry or an older fold, goes away.
+ * stood; one it would only repeat, the last entry or an older fold, goes away. So do the steps
+ * that led to a signature, once it is given.
  */
 function openCard(
   log: ChatLog,
@@ -120,16 +127,19 @@ function openCard(
   if (full && same !== undefined)
     return { ...log, active: same.id, full: same.id }
   const last = shownEntries(log).at(-1)?.id
+  const over = params["saved"] === undefined ? [] : (thingOf(kind).ends ?? [])
   const before = log.entries.flatMap((entry): ChatEntry[] => {
-    if (
-      !isCard(entry) ||
-      entry.thread !== log.thread ||
-      thingKey(entry.kind, entry.params) !== key
-    )
-      return [entry]
+    if (!isCard(entry) || entry.thread !== log.thread) return [entry]
+    if (over.includes(entry.kind)) return []
+    if (thingKey(entry.kind, entry.params) !== key) return [entry]
+    const fold = {
+      ...entry,
+      params: lastingParams(entry.kind, entry.params),
+      folded: true,
+    }
     // The one the owner has full size stays there, and is a fold once they close it.
-    if (unasked && entry.id === log.full) return [{ ...entry, folded: true }]
-    return entry.folded || entry.id === last ? [] : [{ ...entry, folded: true }]
+    if (unasked && entry.id === log.full) return [fold]
+    return entry.folded || entry.id === last ? [] : [fold]
   })
   const words: ChatEntry[] =
     said === undefined ? [] : [{ type: "said", id: newId(), text: said }]
@@ -187,6 +197,12 @@ export function chatLog(log: ChatLog, action: ChatAction): ChatLog {
     case "full":
       return {
         ...log,
+        // What a full-size card said had just happened has been read once it is left.
+        entries: log.entries.map((entry) =>
+          isCard(entry) && entry.id === log.full && entry.id !== action.id
+            ? { ...entry, params: lastingParams(entry.kind, entry.params) }
+            : entry
+        ),
         full: log.entries.some((entry) => entry.id === action.id)
           ? action.id
           : null,
@@ -230,7 +246,7 @@ export function keptCards(log: ChatLog, thread: string): KeptCard[] {
           {
             id: entry.id,
             kind: entry.kind,
-            params: entry.params,
+            params: lastingParams(entry.kind, entry.params),
             folded: entry.folded,
           },
         ]

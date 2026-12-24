@@ -426,6 +426,9 @@ describe("phoneHandler: push subscriptions", () => {
     }
     const kept = await subscribe("https://web.push.apple.com/kept")
     await subscribe("https://web.push.apple.com/stale")
+    s.db
+      .prepare("UPDATE push_subscriptions SET created_at = ? WHERE id = ?")
+      .run("2026-10-02T09:00:00.000Z", kept)
     // The stand-in for a row stored before the host check: same signed row, other host.
     s.db
       .prepare("UPDATE push_subscriptions SET endpoint = ? WHERE endpoint = ?")
@@ -434,7 +437,7 @@ describe("phoneHandler: push subscriptions", () => {
         "https://web.push.apple.com/stale"
       )
     expect((await call("GET", "/push/subscriptions", { cookie })).body).toEqual(
-      { subscriptions: [{ id: kept }] }
+      { subscriptions: [{ id: kept, addedAt: "2026-10-02T09:00:00.000Z" }] }
     )
   })
 
@@ -503,8 +506,11 @@ describe("phoneHandler: push subscriptions", () => {
     )
       throw new Error("registration did not return an id")
     const id = registered.body.id
+    s.db
+      .prepare("UPDATE push_subscriptions SET created_at = ? WHERE id = ?")
+      .run("2026-10-02T09:00:00.000Z", id)
     expect((await call("GET", "/push/subscriptions", { cookie })).body).toEqual(
-      { subscriptions: [{ id }] }
+      { subscriptions: [{ id, addedAt: "2026-10-02T09:00:00.000Z" }] }
     )
     expect((await call("POST", `/push/${id}/remove`, { cookie })).status).toBe(
       200

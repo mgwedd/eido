@@ -14,7 +14,6 @@ import type {
   CoreApiError,
   CoreApiProfile,
   CoreApiProfileResponse,
-  CoreApiSendFrom,
   GateConnectorHealth,
   GateProposeResult,
   Logger,
@@ -177,8 +176,6 @@ export interface ApiDeps {
   connectorAccounts?: () => readonly KnownAccount[]
   /** Each connector's last sync outcome since core started. Absent: no sync has anything to report. */
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
-  /** The Proton account the assistant sends from. Absent: Proton is not configured. */
-  sendFrom?: string
   /**
    * Host header values core answers to, such as `127.0.0.1:8789`. A request with any other
    * Host gets 421. Core has no auth, so this stops a page that rebinds its own domain to the
@@ -639,12 +636,6 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const body: CoreApiConnectorSyncStatus = {
         connectors: deps.connectorSyncStatus?.() ?? [],
       }
-      return json(body)
-    }
-
-    if (path === "/connectors/send-from") {
-      if (method !== "GET") return notAllowed("GET")
-      const body: CoreApiSendFrom = { address: deps.sendFrom ?? null }
       return json(body)
     }
 

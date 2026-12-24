@@ -33,6 +33,7 @@ import {
   isChatReply,
   sourceCountLabel,
 } from "@/lib/ask"
+import { formatSourceLabel } from "@/lib/documents"
 import { INJECTION_CHIP_LABEL, isInjectionSuspected } from "@/lib/injection"
 import { phishingChipLabel } from "@/lib/mail-signals"
 import { isThingKind, thingHref, thingOf } from "@/lib/things"
@@ -116,7 +117,7 @@ export function PlainReply({
 function CitationMeta({ citation }: { citation: Citation }) {
   return (
     <>
-      {citation.source}
+      {formatSourceLabel(citation.source)}
       {citation.occurredAt && (
         <>
           {" "}
@@ -163,7 +164,7 @@ function InlineCitation({
       </HoverCardTrigger>
       <HoverCardContent className="flex w-64 flex-col gap-1">
         <p className="font-medium break-words">
-          {citation.title || citation.sourceRef}
+          {citation.title || formatSourceLabel(citation.source)}
         </p>
         <p className="text-xs text-muted-foreground">
           <CitationMeta citation={citation} />
@@ -246,7 +247,7 @@ function Sources({
                       {/* The date drops under a long title instead of squeezing it. */}
                       <span className="flex min-w-0 flex-wrap gap-x-2">
                         <TraceTitle className="whitespace-normal text-foreground">
-                          {citation.title || citation.sourceRef}
+                          {citation.title || formatSourceLabel(citation.source)}
                         </TraceTitle>
                         <TraceDescription className="text-muted-foreground">
                           <CitationMeta citation={citation} />

@@ -10,6 +10,7 @@ import {
   type GatePushPrepared,
   type GatePushRegistration,
   type GatePushSubscription,
+  type GatePushSubscriptionRef,
 } from "@eido/schemas"
 import { fromBase64url, toBase64url } from "@/lib/approval/challenge"
 import {
@@ -269,21 +270,21 @@ export async function loadPushStatus(device: PushDevice): Promise<PushStatus> {
   }
   return subscription !== null &&
     stored !== null &&
-    listed.ids.includes(stored.id) &&
+    listed.subscriptions.some(({ id }) => id === stored.id) &&
     subscription.toJSON().endpoint === stored.endpoint
     ? { status: "subscribed", id: stored.id }
     : { status: "unsubscribed" }
 }
 
-/** One browser the gate sends alerts to. The gate gives its id only. */
-export type PushTarget = { id: string; here: boolean }
+/** One browser the gate sends alerts to, and when it was added if the gate says so. */
+export type PushTarget = GatePushSubscriptionRef & { here: boolean }
 
 export type PushTargets =
   | { status: "ready"; targets: PushTarget[] }
   | { status: "offline" | "error" | "unauthenticated" }
 
 async function readSubscriptions(): Promise<
-  | { status: "ready"; ids: string[] }
+  | { status: "ready"; subscriptions: GatePushSubscriptionRef[] }
   | { status: "offline" | "error" | "unauthenticated" }
 > {
   try {
@@ -294,7 +295,7 @@ async function readSubscriptions(): Promise<
     if (!response.ok) return { status: "error" }
     const parsed = validateGatePushSubscriptionList(await response.json())
     return parsed.ok
-      ? { status: "ready", ids: parsed.value.subscriptions.map(({ id }) => id) }
+      ? { status: "ready", subscriptions: parsed.value.subscriptions }
       : { status: "error" }
   } catch (error) {
     return { status: error instanceof TypeError ? "offline" : "error" }
@@ -308,8 +309,8 @@ export async function loadPushTargets(): Promise<PushTargets> {
   const here = storedPushRegistration()?.id
   return {
     status: "ready",
-    targets: read.ids
-      .map((id) => ({ id, here: id === here }))
+    targets: read.subscriptions
+      .map((target) => ({ ...target, here: target.id === here }))
       .sort((a, b) => Number(b.here) - Number(a.here)),
   }
 }

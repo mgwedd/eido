@@ -269,7 +269,7 @@ function OwnTest({
 }: AccessBenchProps) {
   const id = React.useId()
   const parts = partsOf(rules, thing) ?? {}
-  const example = exampleFor(area, parts)
+  const { senderKinds, ...example } = exampleFor(area, parts, rules.groups)
   const [typed, setTyped] = React.useState<Partial<typeof example>>({})
   const sample = { ...example, ...typed }
   const own = Object.keys(typed).length > 0
@@ -277,6 +277,8 @@ function OwnTest({
     {
       area,
       ...(sample.who.trim() === "" ? {} : { who: sample.who }),
+      // Of someone the owner typed, the Mac knows better.
+      ...(typed.who === undefined ? { senderKinds } : {}),
       ...(sample.about.trim() === "" ? {} : { about: sample.about }),
       text: sample.text,
       rules,

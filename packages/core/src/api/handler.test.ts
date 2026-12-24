@@ -794,42 +794,6 @@ describe("connector accounts", () => {
   })
 })
 
-describe("send-from address", () => {
-  const handlerWith = (sendFrom?: string): ApiHandler =>
-    createApiHandler({
-      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
-      allowedHosts: ["core.test"],
-      ...(sendFrom === undefined ? {} : { sendFrom }),
-    })
-
-  test("returns the configured Proton account", async () => {
-    const response = await handlerWith("assistant@example.com")(
-      new Request("http://core.test/connectors/send-from")
-    )
-    expect(await response.json()).toEqual({ address: "assistant@example.com" })
-  })
-
-  test("returns null when Proton is not configured", async () => {
-    const response = await handlerWith()(
-      new Request("http://core.test/connectors/send-from")
-    )
-    expect(await response.json()).toEqual({ address: null })
-  })
-
-  test.each(["PUT", "PATCH", "POST", "DELETE"])(
-    "has no write route (%s is 405)",
-    async (method) => {
-      const response = await handlerWith("assistant@example.com")(
-        new Request("http://core.test/connectors/send-from", { method })
-      )
-      expect([response.status, response.headers.get("allow")]).toEqual([
-        405,
-        "GET",
-      ])
-    }
-  )
-})
-
 describe("routePath", () => {
   test("maps the base path itself to the root", () => {
     expect(routePath("/api/core", "/api/core")).toBe("/")

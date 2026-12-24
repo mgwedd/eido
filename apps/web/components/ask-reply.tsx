@@ -58,7 +58,7 @@ import {
 } from "@/lib/ask-settings"
 import type { FoundItem } from "@/lib/ask-stream"
 import type { TurnState } from "@/lib/chat-log"
-import { displayName } from "@/lib/connectors"
+import { formatSourceLabel } from "@/lib/documents"
 import { saveDraft } from "@/lib/file-roots-draft"
 import { thingHref, thingOf } from "@/lib/things"
 
@@ -321,8 +321,8 @@ function Dropped({
 }
 
 function foundIcon(source: string): LucideIcon {
-  if (source.includes("mail")) return Mail
-  return source.includes("calendar") ? Calendar : FileText
+  if (source === "gmail" || source === "proton") return Mail
+  return source === "apple-eventkit" ? Calendar : FileText
 }
 
 /** What the search found, there to open before the words about it are written. */
@@ -342,7 +342,7 @@ function Found({ items }: { items: readonly FoundItem[] }) {
             >
               <Icon aria-hidden className="text-muted-foreground" />
               <span className="truncate">
-                {item.title ?? displayName(item.source)}
+                {item.title ?? formatSourceLabel(item.source)}
               </span>
             </Link>
           </li>

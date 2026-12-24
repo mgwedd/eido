@@ -93,3 +93,16 @@ test("lines leave one node apart and meet the others in the middle", () => {
   expect(alongLine([0, 0], [100, 40], 0.5)).toEqual([50, 20])
   expect(alongLine([0, 0], [100, 40], 1)).toEqual([100, 40])
 })
+
+test("in a card every row is still a finger high, and the graph is lower", () => {
+  const input = {
+    width: 340,
+    areas: ["a", "b", "c", "d", "e", "f"],
+    groups: ["g", "more"],
+    parties: [{ id: "claude", zone: "outside" as const }],
+  }
+  const full = graphLayout(input)
+  const card = graphLayout({ ...input, compact: true })
+  expect([full.height, card.height]).toEqual([490, 454])
+  expect(Math.min(...[...card.boxes.values()].map(({ h }) => h))).toBe(44)
+})

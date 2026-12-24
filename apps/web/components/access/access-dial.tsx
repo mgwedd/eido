@@ -15,12 +15,15 @@ const NAMED = 3
 export function AccessDial({
   saved,
   draft,
+  compact = false,
   onEdit,
   onRelease,
   onSelect,
 }: {
   saved: GateAccessRules
   draft: GateAccessRules
+  /** In a card: where it stands and the slider, and nothing else. */
+  compact?: boolean
   onEdit: EditRules
   onRelease: () => void
   onSelect: (pair: AccessPair) => void
@@ -35,7 +38,12 @@ export function AccessDial({
   return (
     <section
       aria-labelledby={id}
-      className="grid items-center gap-x-8 gap-y-1 border-y px-4 py-3.5 @2xl/access:grid-cols-[minmax(13rem,20rem)_minmax(0,1fr)] @2xl/access:px-6"
+      className={cn(
+        "grid items-center",
+        compact
+          ? "grid-cols-[6rem_minmax(0,1fr)] gap-x-3 border-b px-4 pb-1"
+          : "gap-x-8 gap-y-1 border-y px-4 py-3.5 @2xl/access:grid-cols-[minmax(13rem,20rem)_minmax(0,1fr)] @2xl/access:px-6"
+      )}
     >
       <div>
         <h2 id={id} className="sr-only">
@@ -49,7 +57,9 @@ export function AccessDial({
         >
           {name}
         </p>
-        <p className="text-sm text-muted-foreground">{tick?.says}</p>
+        {compact ? null : (
+          <p className="text-sm text-muted-foreground">{tick?.says}</p>
+        )}
       </div>
       <div>
         <Slider
@@ -62,7 +72,12 @@ export function AccessDial({
           onValueCommitted={onRelease}
         />
         {/* The slider says all of this to a screen reader and is worked by the arrow keys. */}
-        <div aria-hidden className="hidden justify-between @2xl/access:flex">
+        <div
+          aria-hidden
+          className={
+            compact ? "hidden" : "hidden justify-between @2xl/access:flex"
+          }
+        >
           {dial.map((stop, at) => (
             <button
               key={stop.name}
@@ -79,7 +94,7 @@ export function AccessDial({
           ))}
         </div>
       </div>
-      {beyond.length === 0 ? null : (
+      {compact || beyond.length === 0 ? null : (
         <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground @2xl/access:col-span-2">
           {beyond.length === 1
             ? "Open further than the dial:"

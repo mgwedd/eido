@@ -127,7 +127,7 @@ describe("Proton mail summaries", () => {
         strict
       ).provider
     ).toBe(
-      "OpenAI cannot serve digest.summarize. Pick another vendor or a provider on this Mac."
+      "OpenAI cannot take: Summaries. Pick another vendor or a provider on this Mac."
     )
     expect(
       bucketProblems(
@@ -175,7 +175,7 @@ describe("bucketProblems", () => {
   it("needs a kind, and lets another bucket hold the same one", () => {
     expect(
       bucketProblems(bucket({ kinds: [] }), others, capabilities).kinds
-    ).toBe("Pick at least one task kind.")
+    ).toBe("Pick at least one kind of work.")
     expect(
       bucketProblems(
         bucket({ kinds: ["ask.plan", "ask.answer"] }),
@@ -249,7 +249,7 @@ describe("bucketProblems", () => {
         capabilities
       ).provider
     ).toBe(
-      "A vendor cannot serve propose.intents. Remove the kind or use a provider on this Mac."
+      "Stays on this Mac: Turning requests into steps. Remove it or use a provider on this Mac."
     )
     expect(
       bucketProblems(
@@ -375,7 +375,7 @@ describe("summarize", () => {
         key: "new-x",
         name: "Fresh",
         status: "added",
-        detail: "Apple on-device · propose.intents",
+        detail: "Apple on-device · Turning requests into steps",
       },
       {
         key: "saved-1",
@@ -404,8 +404,8 @@ describe("summarize", () => {
     expect(row?.detail).toBe(
       [
         "Name Summaries → Digests",
-        "kinds extraction.fields added",
-        "kinds conversation.compact removed",
+        "Facts in documents added",
+        "Shortening long chats removed",
         "Max input 8000 → no limit",
         "Provider Anthropic claude-example-1 → Anthropic claude-example-2",
         "step 2 Local model added",
@@ -602,7 +602,7 @@ describe("saveRoutes", () => {
     const { confirm } = confirming()
     expect(await saveRoutes(confirm, none, draft, fields)).toStrictEqual({
       kind: "refused",
-      reason: "Kind ask.plan cannot go to a vendor.",
+      reason: 'Kind "Planning a search" cannot go to a vendor.',
     })
   })
 

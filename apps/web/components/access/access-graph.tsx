@@ -229,6 +229,7 @@ export function AccessGraph({
   parties,
   selection,
   room,
+  compact = false,
   onSelect,
   onConnect,
   onClosePair,
@@ -240,6 +241,7 @@ export function AccessGraph({
   selection: AccessSelection
   /** How many groups and combinations it draws. */
   room: number
+  compact?: boolean
   onSelect: (pick: Pick<AccessSelection, "thing" | "party" | "by">) => void
   /** Draws a line between the two, or opens the one that is there. */
   onConnect: (pair: AccessPair) => void
@@ -286,8 +288,9 @@ export function AccessGraph({
         areas: ACCESS_AREAS.map(areaThing),
         groups: rest > 0 ? [...shown, "more"] : shown,
         parties,
+        compact,
       }),
-    [width, shown, rest, parties]
+    [width, shown, rest, parties, compact]
   )
   const isParty = (node: string) => parties.some((one) => one.id === node)
   const lineAt = (node: string) =>
