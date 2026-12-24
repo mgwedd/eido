@@ -14,7 +14,7 @@ import { openControlDb } from "../control-db"
 import { messagesAllowlist } from "../messages/allowlist"
 import { storeNarrowing } from "../narrowing"
 import { OpensAccess, OwnerTableInvalid } from "../owner-table"
-import { auditRows } from "../test-fixtures"
+import { auditRows, controlAuthorization } from "../test-fixtures"
 import { guardedGate } from "./guarded.test-support"
 import type { GuardedGate } from "./guarded.test-support"
 import {
@@ -403,6 +403,36 @@ describe("the same checks where no protected record is attached", () => {
     expect(
       decide(accessLayers(db), { area: "todos", groups: [] }, "claude")
     ).toMatchObject({ see: 0, act: 0 })
+  })
+
+  it("refuses a closing tied to another signature, or whose hash was changed", () => {
+    accessTable.prepare(db, {
+      rules: rules([]),
+      replaces: accessHash(accessLayers(db)),
+    })
+    db.exec(
+      "UPDATE control_narrowed SET base_approval_id = (SELECT id FROM control_approvals)"
+    )
+    expect(accessState(db).verified).toBe(false)
+    db.exec("UPDATE control_narrowed SET base_approval_id = NULL")
+    expect(accessState(db).verified).toBe(true)
+    db.exec("UPDATE control_narrowed SET payload_hash = 'x'")
+    expect(accessState(db).verified).toBe(false)
+  })
+
+  it("refuses signed rules whose row was deleted", () => {
+    const value = {
+      rules: rules([]),
+      replaces: accessHash(accessLayers(db)),
+    }
+    accessTable.set(
+      db,
+      value,
+      controlAuthorization(db, accessTable.prepare(db, value))
+    )
+    expect(accessState(db)).toMatchObject({ verified: true, chosen: true })
+    db.exec("DELETE FROM approved_access_rules")
+    expect(accessState(db)).toMatchObject({ verified: false, chosen: false })
   })
 })
 

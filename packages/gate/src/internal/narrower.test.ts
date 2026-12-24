@@ -8,10 +8,11 @@ import type {
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { guardedGate } from "./access/guarded.test-support"
 import type { GuardedGate } from "./access/guarded.test-support"
-import { ControlStateError } from "./control-checkpoint"
+import { ControlStateError, controlTransaction } from "./control-checkpoint"
 import { approvedFileRoots, fileRoots } from "./files/file-roots"
 import { inferenceRoutes } from "./inference/assignments"
 import { messagesAllowlist } from "./messages/allowlist"
+import { storeNarrowing } from "./narrowing"
 import { OpensAccess, OwnerTableUnverified } from "./owner-table"
 import type { OwnerTable } from "./owner-table"
 import { passSettings } from "./pass/settings"
@@ -311,6 +312,19 @@ describe("invariant: what the owner closed on a setting stays closed", () => {
       conversations: ["chat-b"],
     })
     expect(driveSettings.approved(gate.db)).toEqual({ folders: [] })
+  })
+
+  it("is not used when it holds more than was signed, even if the gate wrote it", () => {
+    gate.set(messagesAllowlist, { conversations: ["chat-a"] })
+    controlTransaction(gate.db, "narrowing", () => {
+      storeNarrowing(gate.db, "messages-conversations", {
+        conversations: ["chat-a", "chat-b"],
+      })
+    })
+    expect(gate.denied()).toBeUndefined()
+    expect(() => messagesAllowlist.approved(gate.db)).toThrow(
+      OwnerTableUnverified
+    )
   })
 
   it("is refused on a setting whose signature does not verify", () => {
