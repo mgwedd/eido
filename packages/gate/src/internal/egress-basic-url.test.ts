@@ -311,7 +311,7 @@ describe("a read that never connected", () => {
     expect(upstream).toHaveBeenCalledTimes(5)
     expect(health()).toMatchObject({
       requestsToday: 0,
-      lastError: "handshake_failed",
+      lastError: "unreachable",
     })
     offline = false
     setClock(NOON_ISH + 5 * 60_000)
@@ -334,6 +334,8 @@ describe("a read that never connected", () => {
       "ECONNREFUSED",
       "ENETUNREACH",
       "EHOSTUNREACH",
+      "ENETDOWN",
+      "ETIMEDOUT",
     ])
       expect(neverConnected(fetchFailed(failure(code, "connect")))).toBe(true)
     const both = (second: string) =>
@@ -344,13 +346,20 @@ describe("a read that never connected", () => {
         ])
       )
     expect(neverConnected(both("ECONNREFUSED"))).toBe(true)
-    expect(neverConnected(both("ETIMEDOUT"))).toBe(false)
-    expect(neverConnected(fetchFailed(failure("EHOSTUNREACH", "write")))).toBe(
-      false
-    )
+    expect(neverConnected(both("ETIMEDOUT"))).toBe(true)
+    expect(neverConnected(both("ECONNRESET"))).toBe(false)
+    for (const code of ["EHOSTUNREACH", "ETIMEDOUT"])
+      expect(neverConnected(fetchFailed(failure(code, "write")))).toBe(false)
+    // Node's fetch names no system call when it gives up on TCP or TLS; the request was not sent.
     expect(
-      neverConnected(fetchFailed(failure("UND_ERR_CONNECT_TIMEOUT", "connect")))
-    ).toBe(false)
+      neverConnected(
+        fetchFailed(
+          Object.assign(new Error("Connect Timeout Error"), {
+            code: "UND_ERR_CONNECT_TIMEOUT",
+          })
+        )
+      )
+    ).toBe(true)
     expect(neverConnected(new DOMException("aborted", "AbortError"))).toBe(
       false
     )

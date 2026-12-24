@@ -17,6 +17,7 @@ import {
   gmailNoEntity,
   gmailSynced,
   personalEntity,
+  macOfflineConnectors,
   protonMailOpen,
   protonNoEntity,
   rentalEntity,
@@ -109,6 +110,22 @@ test("reads the gate's connector settings and merges them into the catalog", asy
   expect(cardFor("Gmail")!.textContent).toContain("None scheduled")
 })
 
+test("an offline Mac is said once, and the connectors it stops give no reason of their own", async () => {
+  respond({ connectors: [...macOfflineConnectors, protonMailOpen] })
+  await render()
+  const said = container.textContent?.split("Your Mac is offline.").length
+  expect(said).toBe(2)
+  for (const title of ["Gmail", "SimpleFIN"]) {
+    const card = cardFor(title)!
+    expect(card.textContent).toContain("Paused")
+    expect(card.querySelector('[data-slot="connector-problem"]')).toBeNull()
+  }
+  // Bridge is an app on the Mac, so it keeps its own.
+  expect(cardFor("Proton Mail (Bridge)")!.textContent).toContain(
+    "Open Proton Mail Bridge on the Mac."
+  )
+})
+
 test("stopping Bridge shows Proton Mail and Proton Calendar paused, the others healthy", async () => {
   respond({ connectors: sharedBridgeOpen })
   await render()
@@ -119,9 +136,7 @@ test("stopping Bridge shows Proton Mail and Proton Calendar paused, the others h
   ]) {
     const card = cardFor(title)!
     expect(card.textContent).toContain("Paused")
-    expect(card.textContent).toContain(
-      "Check that Proton Bridge is running on the Mac."
-    )
+    expect(card.textContent).toContain("Open Proton Mail Bridge on the Mac.")
     expect(card.textContent).toContain("Failures3")
     expect(card.textContent).toContain("Last error: handshake_failed")
   }

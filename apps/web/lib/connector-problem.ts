@@ -120,6 +120,7 @@ function retries(iso: string | undefined, now: Date): string {
 /** The gate's failure code for a connector, as a sentence. */
 export function failureWhy(name: string, code: string | undefined): string {
   const service = serviceOf(name)
+  if (code === "unreachable") return `The Mac could not reach ${service}.`
   if (code === "auth_failed") return accessRefused(name).why
   if (code === "Daily limit")
     return `Eido used up today's ${displayName(name)} reads.`
@@ -143,11 +144,21 @@ function failing(connector: Connector, now: Date): ConnectorProblem {
       step: `Check your ${serviceOf(name)} account. ${step}`,
       needsOwner: true,
     }
-  // Bridge is an app on the Mac: when it keeps not answering, it is closed or signed out.
+  if (lastError === "unreachable")
+    return {
+      why,
+      step: `If this lasts, check the Mac's internet connection. ${step}`,
+      needsOwner: false,
+    }
+  // Bridge is an app on the Mac: when it keeps not answering, it is closed or signed out. The gate
+  // tries one that refuses the connection again every minute.
   if (isBridge(name) && connector.health === "open")
     return {
       why: "Proton Bridge is not answering.",
-      step: `Check that Proton Bridge is running on the Mac. ${step}`,
+      step:
+        lastError === "handshake_failed"
+          ? "Open Proton Mail Bridge on the Mac. Eido connects again within about a minute."
+          : `Check that Proton Mail Bridge is running on the Mac. ${step}`,
       needsOwner: true,
     }
   return { why, step, needsOwner: false }
@@ -185,6 +196,31 @@ export function connectorProblem(
           needsOwner: true,
         }
   return connector.health === "healthy" ? null : failing(connector, now)
+}
+
+/** The one line that stands for every connector the Mac could not reach. */
+export const MAC_OFFLINE =
+  "Your Mac is offline. Eido catches up by itself when it is back."
+
+/** Whether the line above says it for this connector, so its own reason is left out. */
+export const unreachable = (connector: Connector): boolean =>
+  connector.enabled && connector.lastError === "unreachable"
+
+/**
+ * Whether the Mac itself has no internet, and not one service: it could not reach two of them.
+ * Gmail is read every few minutes, so when it works the others' failures are older than that.
+ */
+export function macOffline(connectors: readonly Connector[]): boolean {
+  const services = new Set(
+    connectors.filter(unreachable).map(({ name }) => serviceOf(name))
+  )
+  return (
+    services.size > 1 &&
+    !connectors.some(
+      ({ name, enabled, health }) =>
+        name === "gmail" && enabled && health === "healthy"
+    )
+  )
 }
 
 export type ConnectorNotice = { text: string; href: string; linkLabel: string }

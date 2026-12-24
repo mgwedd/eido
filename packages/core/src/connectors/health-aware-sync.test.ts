@@ -1,5 +1,43 @@
 import { describe, expect, test } from "vitest"
-import { createHealthAwareSync } from "./health-aware-sync"
+import { createHealthAwareSync, macRetryAt } from "./health-aware-sync"
+
+describe("a failure on this Mac", () => {
+  const NEXT = "2026-11-02T07:31:00.000Z"
+  const retryAt = (name: string, lastError: string) =>
+    macRetryAt(
+      {
+        getConnectorHealth: () =>
+          Promise.resolve([
+            {
+              name,
+              health: "open",
+              consecutiveFailures: 3,
+              lastError,
+              nextAttemptAt: NEXT,
+            },
+          ]),
+      },
+      name
+    )
+
+  test("is no internet, or Bridge not answering, and comes back when the gate allows", async () => {
+    expect(await retryAt("gmail", "unreachable")).toBe(Date.parse(NEXT))
+    expect(await retryAt("proton-mail", "handshake_failed")).toBe(
+      Date.parse(NEXT)
+    )
+  })
+
+  test("is not a service's own failure, which may cost it a request each time", async () => {
+    for (const lastError of [
+      "handshake_failed",
+      "timeout",
+      "unavailable",
+      "payment_required",
+      "rate_limited",
+    ])
+      expect(await retryAt("simplefin", lastError)).toBeUndefined()
+  })
+})
 
 describe("health-aware sync callbacks", () => {
   test("skips an open connector until its persisted retry deadline", async () => {
