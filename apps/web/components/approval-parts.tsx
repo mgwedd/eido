@@ -12,6 +12,7 @@ import {
 } from "@eido/ui/components/trace"
 import type { CardView } from "@/lib/queue/card"
 import type { ChoiceSource } from "@/lib/queue/edit"
+import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { loadChoices, type ChoiceLoad } from "@/lib/queue/edit-choices"
 
 /** A calendar or list by name; its id when core cannot name it. */
@@ -33,8 +34,30 @@ function TargetName({ source, id }: { source: ChoiceSource; id: string }) {
   return named ? named : id
 }
 
-/** The payload the passkey signs, as labelled fields. Nothing else on the card is part of the action. */
-export function PayloadFields({ fields }: { fields: CardView["fields"] }) {
+/** What Things calls the to-do behind an id; nothing when Things has no name for it. */
+function TodoName({ name }: { name: string | undefined }) {
+  if (!name) return null
+  return (
+    <span data-todo-name className="mt-1 block">
+      <span className="font-medium">{name}</span>
+      <span className="block text-xs text-muted-foreground">
+        Its name in Things now · not part of what you sign
+      </span>
+    </span>
+  )
+}
+
+/**
+ * The payload the passkey signs, as labelled fields. The name of a to-do and a remark on a date
+ * are not in it, and say so or stand apart.
+ */
+export function PayloadFields({
+  fields,
+  todos = NO_TODOS,
+}: {
+  fields: CardView["fields"]
+  todos?: ThingsTodos
+}) {
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
       {fields.map((field, index) => (
@@ -52,6 +75,14 @@ export function PayloadFields({ fields }: { fields: CardView["fields"] }) {
             ) : (
               field.value
             )}
+            {field.todo ? (
+              <TodoName name={todos.get(field.value)?.title} />
+            ) : null}
+            {field.remark ? (
+              <span className="block text-xs text-status-warn">
+                {field.remark}
+              </span>
+            ) : null}
           </dd>
         </React.Fragment>
       ))}

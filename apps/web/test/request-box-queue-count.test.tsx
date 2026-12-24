@@ -134,7 +134,7 @@ describe("the Queue count after a decision", () => {
     stubGate(proposedOne)
     await mount()
     expect(queueLinkLabels()).toEqual(["Queue, 1 pending", "Queue, 1 pending"])
-    for (const label of ["Reject", "Skip"]) {
+    for (const label of ["Reject", "Reject without a reason"]) {
       const button = [...document.querySelectorAll("button")]
         .filter((candidate) => candidate.textContent?.startsWith(label))
         .at(-1)

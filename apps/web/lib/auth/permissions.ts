@@ -8,7 +8,7 @@ import { roleFor, type Role, type RoleClaims } from "@/lib/auth/roles"
  * write; the gate checks that on its own.
  */
 export const PERMISSIONS = [
-  "approval:decide", // approve or deny a queued intent, signed with the passkey
+  "approval:decide", // approve or deny a queued intent, signed with the passkey, and read what it is about
   "approval:edit", // change a queued draft's fields before deciding
   "approval:undo", // undo an executed action inside its window
   "passkey:unlock", // start the gate's passkey session
