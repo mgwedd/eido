@@ -285,6 +285,28 @@ describe("to-dos and events", () => {
       plain.ofDocument(sha("event:apple-eventkit:event-1:Haul out"))
     ).toMatchObject({ area: "calendar", id: "event-1" })
   })
+
+  it("says that an event is nobody's only when it is known to have no guests", () => {
+    const plain = createUnitReader(db, () => new Set(), nothingUnasked)
+    const start = "2030-01-04T09:00:00Z"
+    indexEvents(
+      db,
+      [
+        { uid: "own", title: "Swim", start, hasAttendees: false },
+        { uid: "met", title: "Meet", start, hasAttendees: true },
+        { uid: "old", title: "Moor", start },
+      ],
+      entityId
+    )
+    const kinds = (uid: string, title: string) => {
+      const unit = plain.ofDocument(sha(`event:apple-eventkit:${uid}:${title}`))
+      if (unit === undefined) throw new Error("no event")
+      return unit.senderKinds
+    }
+    expect(kinds("own", "Swim")).toEqual([])
+    expect(kinds("met", "Meet")).toBeUndefined()
+    expect(kinds("old", "Moor")).toBeUndefined()
+  })
 })
 
 describe("list", () => {

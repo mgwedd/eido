@@ -194,6 +194,12 @@ export function createUnitReader(
     }
   }
 
+  const guests = db.prepare(
+    "SELECT has_attendees FROM calendar_event_facts WHERE sha256 = ?"
+  )
+  const mayHaveGuests = (sha256: string): boolean =>
+    guests.get(sha256)?.["has_attendees"] !== 0
+
   function ownId(area: AccessArea, row: Row): string {
     const sha256 = String(row["sha256"])
     const facts =
@@ -241,6 +247,9 @@ export function createUnitReader(
       people = mail === undefined ? undefined : mailPeople(mail)
     }
     if (people === undefined) return undefined
+    // Nobody is named on an event, but one with guests may be anyone's, as in the gate.
+    if (area === "calendar" && mayHaveGuests(sha256))
+      people = { ...people, senderKinds: undefined }
     const about = withoutSecrets(string(row["title"]) ?? "").trim()
     return {
       area,
