@@ -99,8 +99,8 @@ describe("sealBridgePassword", () => {
       },
     ])
     expect(shown[0]?.fields).toEqual([
-      ["Connector", "Proton Mail (Bridge)"],
-      ["Pin sha256", "ab12 ab12"],
+      ["Connection", "Proton Mail (Bridge)"],
+      ["Certificate pin", "ab12 ab12"],
     ])
     expect(JSON.stringify(shown)).not.toContain("hunter2-bridge")
     expect(read).toHaveBeenCalledTimes(1)
@@ -325,7 +325,7 @@ describe("connectNoCredential", () => {
       health: thingsHealth,
     })
     expect(shown.map((change) => [change.action, change.fields])).toEqual([
-      ["Connect Things", [["Connector", "Things"]]],
+      ["Connect Things", [["Connection", "Things"]]],
     ])
     expect(gate.calls.map((c) => [c.path, c.body])).toEqual([
       ["/admin/connectors/things/connect/prepare", {}],
@@ -580,8 +580,11 @@ describe("startGoogle", () => {
     })
     expect(navigate).toHaveBeenCalledWith(GOOGLE_URL)
     expect(shown[0]?.fields).toEqual([
-      ["Connector", "Drive"],
-      ["Client", "read"],
+      ["Connection", "Drive"],
+      ["Lets eido", "Read your files"],
+    ])
+    expect(shown[0]?.details).toEqual([
+      ["Google client", "read"],
       ["Google client ID", GOOGLE_CLIENT_ID],
     ])
   })

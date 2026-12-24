@@ -11,6 +11,7 @@ import {
   strengthOf,
   type ApprovalFailure,
 } from "@/lib/approval/sign"
+import { accountIn, restOfFields, type CardField } from "@/lib/queue/card"
 import { exact } from "@/lib/replies/plain"
 import type { Channel } from "@/lib/replies/waiter"
 
@@ -27,13 +28,25 @@ export interface Message {
   /** Only a draft carries its own. */
   subject: string | null
   text: string
+  /** The account it goes out from. Null when none is named, or known. */
+  from: string | null
+  /** Every other part of the payload, the account included. Null when no payload was read yet. */
+  rest: readonly CardField[] | null
+  /** `rest` holds something Send does not ask for, beyond the account and the conversation. */
+  more: boolean
 }
 
-/** What Send on the card means: one person, this text, nobody else. */
+/** The arguments a reply has a place of its own for. */
+const DRAWN = ["to", "cc", "bcc", "replyAll", "subject", "body", "text"]
+/** What says which conversation it belongs to: nothing the owner chooses, so Send expects them. */
+const IDS = ["messageId", "inReplyToMessageId", "conversation", "service"]
+
+/** What Send on the card means: one person, this text, that account, nobody and nothing else. */
 export const messageOnScreen = (
   channel: Channel,
   to: string,
-  text: string
+  text: string,
+  from: string | null
 ): Message => ({
   kind: channel === "mail" ? "email.reply" : "messages.send",
   to: [to],
@@ -41,6 +54,9 @@ export const messageOnScreen = (
   replyAll: false,
   subject: null,
   text,
+  from,
+  rest: null,
+  more: false,
 })
 
 function intentIn(prepared: GatePrepareApproval): Intent | null {
@@ -57,9 +73,19 @@ function intentIn(prepared: GatePrepareApproval): Intent | null {
 /** The reply in the text a signature would cover, or null when it holds something else. */
 export function messageIn(prepared: GatePrepareApproval): Message | null {
   const intent = intentIn(prepared)
+  const { kind, payload } = prepared
+  const from = accountIn(kind, payload)
+  const beside = {
+    from,
+    rest: restOfFields(kind, payload, DRAWN),
+    more:
+      restOfFields(kind, payload, [...DRAWN, ...IDS]).length >
+      (from === null ? 0 : 1),
+  }
   switch (intent?.kind) {
     case "email.reply":
       return {
+        ...beside,
         kind: intent.kind,
         to: intent.args.to,
         copies: intent.args.cc ?? [],
@@ -69,6 +95,7 @@ export function messageIn(prepared: GatePrepareApproval): Message | null {
       }
     case "email.draft":
       return {
+        ...beside,
         kind: intent.kind,
         to: intent.args.to,
         copies: [...(intent.args.cc ?? []), ...(intent.args.bcc ?? [])],
@@ -78,6 +105,7 @@ export function messageIn(prepared: GatePrepareApproval): Message | null {
       }
     case "messages.send":
       return {
+        ...beside,
         kind: intent.kind,
         to: [intent.args.to],
         copies: [],
@@ -94,7 +122,13 @@ const samePeople = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length &&
   a.every((address, i) => address.toLowerCase() === b[i]?.toLowerCase())
 
-export type Difference = "kind" | "recipient" | "text"
+/** The same labels and values; what a payload not read yet cannot say must not be there. */
+const sameRest = (shown: Message, held: Message) =>
+  shown.rest === null
+    ? !held.more
+    : JSON.stringify(shown.rest) === JSON.stringify(held.rest)
+
+export type Difference = "kind" | "recipient" | "account" | "text" | "other"
 
 export function differenceOf(shown: Message, held: Message): Difference | null {
   if (shown.kind !== held.kind) return "kind"
@@ -104,9 +138,9 @@ export function differenceOf(shown: Message, held: Message): Difference | null {
     shown.replyAll !== held.replyAll
   )
     return "recipient"
-  return shown.text === held.text && shown.subject === held.subject
-    ? null
-    : "text"
+  if (shown.from !== held.from) return "account"
+  if (shown.text !== held.text || shown.subject !== held.subject) return "text"
+  return sameRest(shown, held) ? null : "other"
 }
 
 /** Everyone a message goes to, copies too. */
@@ -121,6 +155,10 @@ export function differenceText(difference: Difference, held: Message): string {
   switch (difference) {
     case "recipient":
       return `Nothing was sent. This goes to ${recipients(held)}. Check it, then press again.`
+    case "account":
+      return `Nothing was sent. This goes out from ${held.from === null ? "no named account" : exact(held.from)}. Check it, then press again.`
+    case "other":
+      return "Nothing was sent. The gate holds more than you saw. Check it, then press again."
     case "text":
       return "Nothing was sent. The gate holds this text, not yours. Check it, then press again."
     case "kind":
@@ -172,7 +210,7 @@ export type SignOutcome =
 
 /**
  * Signs a waiting reply, and only when it is the message on screen: same kind, same person, no
- * copies, same text. `confirmStep` hashes that same payload again first, so what was compared here
+ * copies, same account, same text, nothing more. `confirmStep` hashes that same payload again first, so what was compared here
  * is what is approved.
  */
 export async function signMessage(

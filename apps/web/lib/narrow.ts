@@ -9,6 +9,7 @@ import type {
 } from "@eido/schemas"
 import { canonicalize } from "@/lib/approval/canonical"
 import { anyJson, callGate, type GateOutcome } from "@/lib/admin/gate"
+import { managerOf } from "@/lib/password-manager"
 
 // Settings the owner signs whole, when a change only takes something away (ADR 0023): a folder, a
 // conversation, a route, a tool or a key fewer. That needs no passkey, so the page asks for a tap.
@@ -84,6 +85,7 @@ const NARROWER: {
   "settings-tools": tighterTools,
   "proton-drive": (before, after) => subset(before.folders, after.folders),
   "proton-pass": (before, after) =>
+    managerOf(after) === managerOf(before) &&
     subset(before.keys, after.keys) &&
     (after.token === "remove" ||
       (after.token === "keep" &&

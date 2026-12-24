@@ -134,9 +134,6 @@ function useFolderEditor() {
   return { state, ...actions, review }
 }
 
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`
-
 const FIELD_LABELS: Record<DraftField, string> = {
   id: "Id",
   path: "Path",
@@ -223,11 +220,11 @@ function FolderEditorBody({
       const problems = check && !check.ok ? check : undefined
       return (
         <>
-          <p role="status" className="text-sm text-muted-foreground">
-            {folders.length === 0
-              ? "No folders yet."
-              : plural(folders.length, "folder", "folders")}
-          </p>
+          {folders.length === 0 ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              No folders yet.
+            </p>
+          ) : null}
           {problems ? (
             <Alert variant="destructive" role="alert">
               <CircleAlert aria-hidden />

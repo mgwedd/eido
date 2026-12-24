@@ -1,6 +1,7 @@
 "use client"
 
 import { LogOut, Mail, Pencil, Plus, X } from "lucide-react"
+import Link from "next/link"
 import * as React from "react"
 
 import { Badge } from "@eido/ui/components/badge"
@@ -41,6 +42,7 @@ import {
   type Entity,
   type ProfilePageData,
 } from "@/lib/profile"
+import { thingHref } from "@/lib/things"
 
 type ProfileState =
   | { status: "loading" }
@@ -141,23 +143,47 @@ const mailMark = (
   <Mail aria-hidden className="size-4 shrink-0 text-muted-foreground" />
 )
 
-/** The assistant's own address. It is set up on the Mac, so it has no edit control. */
-function SendsAs({ sendFrom }: { sendFrom: ProfilePageData["sendFrom"] }) {
-  return (
-    <li>
+const toConnections = (
+  <Link
+    href={thingHref("connections")}
+    className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+  >
+    Connections
+  </Link>
+)
+
+/** Every account eido sends email from. Connections is where one is added or signed in again. */
+function SendsFrom({ accounts }: { accounts: ProfilePageData["sendsFrom"] }) {
+  if (accounts === null || accounts.length === 0)
+    return (
+      <li>
+        <ThingRow
+          mark={mailMark}
+          title={
+            accounts === null
+              ? "Could not check what sends your email"
+              : "No account sends your email"
+          }
+        >
+          {toConnections}
+        </ThingRow>
+      </li>
+    )
+  return accounts.map(({ name, address, waits }) => (
+    <li key={name}>
       <ThingRow
         mark={mailMark}
-        title={
-          typeof sendFrom === "string"
-            ? sendFrom
-            : sendFrom === null
-              ? "Not configured"
-              : "Unavailable"
+        title={address ?? name}
+        detail={
+          waits
+            ? `${name} waits for you before it can send`
+            : `Sends your email with ${name}`
         }
-        detail="Sends your email"
-      />
+      >
+        {waits ? toConnections : null}
+      </ThingRow>
     </li>
-  )
+  ))
 }
 
 /** Sign out is a plain link, never a prefetched one. */
@@ -570,7 +596,7 @@ function ProfileCards({
                 {profile === null ? <NoProfile /> : null}
                 <ThingRows>
                   <YouRows data={data} />
-                  <SendsAs sendFrom={data.sendFrom} />
+                  <SendsFrom accounts={data.sendsFrom} />
                 </ThingRows>
               </Group>
               {profile === null ? null : (

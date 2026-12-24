@@ -11,6 +11,7 @@ import type {
   GateAccessView,
   GateControlNarrow,
 } from "@eido/schemas"
+import { stillCarried } from "../decisions/places"
 import { stepRules } from "../decisions/step-rules"
 import { fileRoots } from "../files/file-roots"
 import { apiError } from "../http"
@@ -19,7 +20,7 @@ import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
 import { OpensAccess, OwnerTableInvalid } from "../owner-table"
 import { expireAllClosed } from "../intents"
-import { settleToken } from "../pass/routes"
+import { settleTokens } from "../pass/routes"
 import type { PassRouteState } from "../pass/routes"
 import { passSettings } from "../pass/settings"
 import { invalid, jsonBody } from "../phone/shared"
@@ -50,7 +51,8 @@ type AccessRouteState = {
 
 function accessView(db: DatabaseSync, now: number): GateAccessView {
   const state = accessState(db)
-  const { verified, chosen, layers, carried } = state
+  const { verified, chosen, layers } = state
+  const carried = stillCarried(state)
   const [signed, closed] = layers
   const rules = closed ?? signed
   if (rules === undefined) throw new Error("no access rules")
@@ -226,7 +228,7 @@ export async function narrowRoute(
   // The setting is closed from here on. What it no longer needs leaves the vault as well.
   try {
     if (change.target === "proton-drive") await settleLinks(state, change.value)
-    if (change.target === "proton-pass") await settleToken(state, change.value)
+    if (change.target === "proton-pass") await settleTokens(state, change.value)
   } catch {
     return apiError(503, "unavailable", "the vault did not take the change")
   }

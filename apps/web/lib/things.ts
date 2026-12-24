@@ -41,6 +41,10 @@ type ThingRow = {
   /** More words the Everything list finds it by. */
   words?: string
   params?: readonly string[]
+  /** The parameters that say what just happened. They are shown once: no kept card has them. */
+  once?: readonly string[]
+  /** The things whose work is over when this one opens with `saved`: Back never returns to them. */
+  ends?: readonly string[]
   /** It has a full-size form. */
   full?: true
   /** The key after "g". */
@@ -79,7 +83,9 @@ export const THINGS = [
       "what needs me",
       "what needs my approval",
       "approvals",
+      "my approvals",
       "queue",
+      "my queue",
       "show the queue",
       "open the queue",
     ],
@@ -101,6 +107,7 @@ export const THINGS = [
       "what's due",
       "what do i owe",
       "ledger",
+      "my ledger",
     ],
     words: "ledger due obligations pay owe deadlines",
     params: ["obligation", "entity", "status"],
@@ -114,6 +121,7 @@ export const THINGS = [
     icon: Reply,
     phrases: [
       "replies",
+      "my replies",
       "replies i owe",
       "who do i owe a reply",
       "who is waiting for a reply",
@@ -128,7 +136,13 @@ export const THINGS = [
     title: "Documents",
     group: "find",
     icon: FileText,
-    phrases: ["documents", "my documents", "show my documents", "files"],
+    phrases: [
+      "documents",
+      "my documents",
+      "show my documents",
+      "files",
+      "my files",
+    ],
     words: "files search upload lease",
     params: ["entity", "source", "q"],
     full: true,
@@ -138,7 +152,7 @@ export const THINGS = [
     kind: "document",
     title: "Document",
     icon: FileText,
-    params: ["id", "start", "end", "page", "line", "from"],
+    params: ["id", "start", "end", "page", "line"],
     full: true,
   },
   {
@@ -156,7 +170,13 @@ export const THINGS = [
     title: "Money",
     group: "find",
     icon: Banknote,
-    phrases: ["money", "transactions", "show my transactions"],
+    phrases: [
+      "money",
+      "my money",
+      "transactions",
+      "my transactions",
+      "show my transactions",
+    ],
     words: "transactions bank spending",
     params: ["entity", "account"],
     full: true,
@@ -171,7 +191,9 @@ export const THINGS = [
       "what have you done",
       "what eido did",
       "activity",
+      "my activity",
       "history",
+      "my history",
     ],
     words: "activity log undo history audit",
     params: ["intent"],
@@ -183,7 +205,14 @@ export const THINGS = [
     title: "Past chats",
     group: "find",
     icon: MessagesSquare,
-    phrases: ["past chats", "search conversations", "search past chats"],
+    phrases: [
+      "past chats",
+      "my past chats",
+      "my chats",
+      "my conversations",
+      "search conversations",
+      "search past chats",
+    ],
     words: "conversations threads search questions leanings",
     params: ["search", "conversation", "turn"],
     full: true,
@@ -196,7 +225,9 @@ export const THINGS = [
     phrases: [
       "who gets what",
       "access",
+      "my access rules",
       "permissions",
+      "my permissions",
       "what can claude see",
       "claude access",
     ],
@@ -213,6 +244,7 @@ export const THINGS = [
       "clean a text",
       "clean text",
       "clean this text",
+      "my cleaned texts",
       "clean this before i share it",
       "bring back the details",
     ],
@@ -224,9 +256,18 @@ export const THINGS = [
     title: "Connections",
     group: "change",
     icon: Plug,
-    phrases: ["connections", "connectors", "show my connections"],
-    words: "connectors gmail calendar things bank sync sign in",
-    params: ["connector", "google", "connected", "error"],
+    phrases: [
+      "connections",
+      "my connections",
+      "connectors",
+      "my connectors",
+      "show my connections",
+    ],
+    words:
+      "connectors gmail calendar things bank sync sign in folders messages password manager proton drive",
+    params: ["connector", "google", "connected", "error", "saved"],
+    once: ["google", "connected", "error", "saved"],
+    ends: ["folders", "folders-review"],
     full: true,
   },
   {
@@ -247,6 +288,8 @@ export const THINGS = [
     title: "Messages",
     icon: MessageSquare,
     params: ["saved"],
+    once: ["saved"],
+    ends: ["messages-review"],
     full: true,
   },
   {
@@ -255,8 +298,24 @@ export const THINGS = [
     icon: MessageSquare,
     full: true,
   },
-  { kind: "pass", title: "Proton Pass", icon: KeyRound, full: true },
-  { kind: "drive", title: "Proton Drive", icon: HardDrive, full: true },
+  {
+    kind: "pass",
+    title: "Password manager",
+    icon: KeyRound,
+    phrases: [
+      "password manager",
+      "my password manager",
+      "show my password manager",
+    ],
+    full: true,
+  },
+  {
+    kind: "drive",
+    title: "Proton Drive",
+    icon: HardDrive,
+    phrases: ["proton drive", "my proton drive"],
+    full: true,
+  },
   {
     kind: "you",
     title: "You and your accounts",
@@ -272,7 +331,13 @@ export const THINGS = [
     title: "AI model",
     group: "settings",
     icon: Cpu,
-    phrases: ["ai model", "model", "which model are you using"],
+    phrases: [
+      "ai model",
+      "my ai model",
+      "model",
+      "my model",
+      "which model are you using",
+    ],
     words: "inference admin llama provider keys",
     full: true,
   },
@@ -281,7 +346,13 @@ export const THINGS = [
     title: "Passkeys and devices",
     group: "settings",
     icon: Fingerprint,
-    phrases: ["devices", "passkeys", "my devices", "add my phone"],
+    phrases: [
+      "devices",
+      "my devices",
+      "passkeys",
+      "my passkeys",
+      "add my phone",
+    ],
     words: "enroll phone revoke admin code",
     full: true,
   },
@@ -290,7 +361,18 @@ export const THINGS = [
     title: "Look, alerts and shortcuts",
     group: "settings",
     icon: Palette,
-    phrases: ["settings", "notifications", "alerts", "theme", "shortcuts"],
+    phrases: [
+      "settings",
+      "my settings",
+      "notifications",
+      "my notifications",
+      "alerts",
+      "my alerts",
+      "theme",
+      "my theme",
+      "shortcuts",
+      "my shortcuts",
+    ],
     words: "theme dark light notifications keyboard settings",
     full: true,
     key: "s",
@@ -318,7 +400,7 @@ export const THINGS = [
     title: "Recovery",
     group: "settings",
     icon: LifeBuoy,
-    phrases: ["recovery", "recovery key"],
+    phrases: ["recovery", "my recovery", "recovery key", "my recovery key"],
     words: "lost passkey key cancel",
     full: true,
   },
@@ -366,14 +448,30 @@ export function thingHref(
 
 export type OpenThing = { kind: ThingKind; params: ThingParams; full: boolean }
 
-/** Only the parameters the thing's row lists, from an address's query. */
+/**
+ * Only the parameters the thing's row lists, from an address's query. "." and ".." are none: they
+ * are the only values that change the path of a request when they are encoded into it.
+ */
 export function paramsOf(kind: ThingKind, query: URLSearchParams): ThingParams {
   const params: Record<string, string> = {}
   for (const name of thingOf(kind).params ?? []) {
     const value = query.get(name)
-    if (value !== null) params[name] = value
+    if (value !== null && value !== "." && value !== "..") params[name] = value
   }
   return params
+}
+
+/** The parameters that still hold later: what just happened is not one of them. */
+export function lastingParams(
+  kind: ThingKind,
+  params: ThingParams
+): ThingParams {
+  const once = thingOf(kind).once
+  return once === undefined
+    ? params
+    : Object.fromEntries(
+        Object.entries(params).filter(([name]) => !once.includes(name))
+      )
 }
 
 /** The thing an address opens, with only the parameters its row lists. */

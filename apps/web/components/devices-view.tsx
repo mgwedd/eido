@@ -7,7 +7,7 @@ import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Button } from "@eido/ui/components/button"
 import { useAdmin } from "@/components/admin-step-up"
-import { PasskeyManager } from "@/components/passkey-manager"
+import { day, PasskeyManager } from "@/components/passkey-manager"
 import {
   Group,
   LoadingRows,
@@ -150,6 +150,14 @@ function pendingRecovery(
     : null
 }
 
+/** The gate sends alerts through Apple alone (WEB_PUSH_HOSTS), so every other target is one of these. */
+const OTHER_DEVICE = "Another iPhone, iPad or Mac"
+
+const stopLabel = ({ here, addedAt }: PushTarget): string =>
+  here
+    ? "Stop alerts on this device"
+    : `Stop alerts on another device${addedAt === undefined ? "" : `, added ${day(addedAt)}`}`
+
 /** The browsers alerts go to, each with a way to stop them, such as for a phone that is gone. */
 function AlertTargets({
   load,
@@ -195,16 +203,23 @@ function AlertTargets({
             <li key={target.id}>
               <ThingRow
                 mark={<Dot mark="so" />}
-                title={target.here ? "This device" : "Another device"}
+                title={target.here ? "This device" : OTHER_DEVICE}
                 detail={
-                  <span className="font-mono">{target.id.slice(0, 8)}</span>
+                  target.addedAt === undefined ? undefined : (
+                    <>
+                      Added{" "}
+                      <time dateTime={target.addedAt}>
+                        {day(target.addedAt)}
+                      </time>
+                    </>
+                  )
                 }
               >
                 <Button
                   variant="outline"
                   className="min-h-11"
                   disabled={busy}
-                  aria-label={`Stop alerts on ${target.here ? "this device" : target.id.slice(0, 8)}`}
+                  aria-label={stopLabel(target)}
                   onClick={() => void stop(target)}
                 >
                   Stop

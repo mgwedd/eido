@@ -47,6 +47,9 @@ const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
     text: "Your access rules now ask you first, so it did not run. Ask for it again, then approve it.",
     link: ACCESS,
   }),
+  already_again: () => ({
+    text: "It was asked for again meanwhile, so this one was not sent.",
+  }),
   session_unavailable: () => ({
     text: "Your Mac was signed out, so nothing was sent. Sign in, then retry.",
   }),

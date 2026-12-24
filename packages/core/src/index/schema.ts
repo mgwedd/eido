@@ -553,9 +553,10 @@ CREATE TABLE access_topics (
 CREATE TABLE access_summaries (
   item TEXT NOT NULL REFERENCES access_items(item) ON DELETE CASCADE,
   cap INTEGER NOT NULL CHECK (cap > 0),
+  hide TEXT NOT NULL,
   maker TEXT NOT NULL,
   text TEXT NOT NULL CHECK (length(text) > 0),
-  PRIMARY KEY (item, cap)
+  PRIMARY KEY (item, cap, hide)
 );
 CREATE TABLE password_finds (
   document_id TEXT PRIMARY KEY,

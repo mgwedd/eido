@@ -635,6 +635,106 @@ describe("refusals send nothing to the vendor", () => {
   }, 30_000)
 })
 
+/** How an owner may write a secret down in a question, each with the words that must not go. */
+const SECRET_QUESTIONS: [
+  string,
+  { role: string; content: string }[],
+  string,
+][] = [
+  [
+    "a password",
+    [
+      {
+        role: "user",
+        content: "my wifi password is Maple7Lantern, who sent it",
+      },
+    ],
+    "Maple7Lantern",
+  ],
+  [
+    "a phrase",
+    [{ role: "user", content: "Password: correct horse battery\nWhere from?" }],
+    "correct horse",
+  ],
+  [
+    "a sign-in code",
+    [{ role: "user", content: "Who sent me the sign-in code 482913?" }],
+    "482913",
+  ],
+  [
+    "a code after the turn that asked for it",
+    [
+      { role: "assistant", content: "What is the door code?" },
+      { role: "user", content: "It is 77 31 90, find the mail" },
+    ],
+    "77 31 90",
+  ],
+  [
+    "a code with characters nobody sees in it",
+    [{ role: "user", content: "the sign\u200B-in code is 48\u200B2913" }],
+    "2913",
+  ],
+]
+
+describe("a password or a sign-in code in what the owner typed", () => {
+  const open: FakeHeadroom[] = []
+  afterEach(async () => {
+    await Promise.all(open.splice(0).map((server) => server.close()))
+  })
+
+  it.each(SECRET_QUESTIONS)(
+    "invariant: %s goes to no vendor, whatever the owner signed",
+    async (_, messages, secret) => {
+      for (const vendor of ["anthropic", "openai", "gemini"] as const)
+        for (const headroomProxy of [false, true]) {
+          const server = await fakeHeadroom(() => ({
+            status: 200,
+            body: JSON.stringify(VENDOR_REPLY[vendor]("ok")),
+          }))
+          open.push(server)
+          const rigged = await withKey(
+            rig({
+              routes: routesFor(vendor, { headroomProxy }),
+              headroom: server.address,
+            }),
+            vendor
+          )
+          const reply = await rigged.call({ ...REQUEST, messages })
+          expect(errorOf(reply)).toEqual({
+            code: "remote_refused",
+            reason: "sensitive",
+          })
+          expect([rigged.sent, server.seen]).toEqual([[], []])
+          expect(stored(rigged.db) + rigged.logged.join()).not.toContain(secret)
+          // The same request without the secret does go.
+          expect((await rigged.call(REQUEST)).status).toBe(200)
+        }
+    }
+  )
+
+  it("invariant: nor in the system text or the shape asked for", async () => {
+    const rigged = await withKey(rig(), "anthropic")
+    for (const extra of [
+      { system: "The password is Maple7Lantern." },
+      { jsonSchema: { description: "The password is Maple7Lantern." } },
+    ])
+      expect(errorOf(await rigged.call({ ...REQUEST, ...extra })).reason).toBe(
+        "sensitive"
+      )
+    expect(rigged.sent).toEqual([])
+  })
+
+  it.each([
+    "Find the mail about my password reset",
+    "Which code did the landlord send for the gate?",
+    "How many invoices came in 2026?",
+  ])("still sends a question that only speaks of one: %s", async (content) => {
+    const rigged = await withKey(rig(), "anthropic")
+    const messages = [{ role: "user", content }]
+    expect((await rigged.call({ ...REQUEST, messages })).status).toBe(200)
+  })
+})
+
 describe("a request that is not a valid remote request", () => {
   it.each([
     ["an object as content", { role: "user", content: { text: PROMPT } }],

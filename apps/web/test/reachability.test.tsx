@@ -121,6 +121,27 @@ test("registers the service worker in production", async () => {
   expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/" })
 })
 
+test("a registration the browser refuses breaks nothing", async () => {
+  const unhandled = vi.fn()
+  process.on("unhandledRejection", unhandled)
+  let asked = 0
+  // No vi.fn here: it would handle the rejection itself.
+  const register = () => {
+    asked += 1
+    return Promise.reject(new DOMException("blocked", "SecurityError"))
+  }
+  vi.stubGlobal("navigator", { serviceWorker: { register } })
+  vi.stubEnv("NODE_ENV", "production")
+  vi.useRealTimers()
+  await act(async () => {
+    root.render(<ServiceWorkerRegister />)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  })
+  process.off("unhandledRejection", unhandled)
+  expect(asked).toBe(1)
+  expect(unhandled).not.toHaveBeenCalled()
+})
+
 test("does not register outside production", async () => {
   const register = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal("navigator", { serviceWorker: { register } })

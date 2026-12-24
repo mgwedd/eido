@@ -216,7 +216,7 @@ describe("places and names", () => {
   })
 
   test("what decided it is said by name", () => {
-    expect(sourceWords(bare(), "dial", "area:email")).toBe("From the main dial")
+    expect(sourceWords(bare(), "dial", "area:email")).toBeNull()
     expect(sourceWords(bare(), "area:email", "group:boats")).toBe("From Email")
     expect(sourceWords(bare(), "group:boats", "group:boats")).toBe("Set here")
     expect(

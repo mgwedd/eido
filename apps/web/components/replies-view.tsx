@@ -384,7 +384,7 @@ export function RepliesView({
     closing.finish(closable)
   }
 
-  const keys = useCardKeys(root, "j k Escape d", (event) => {
+  const keys = useCardKeys(root, "j k Escape m", (event) => {
     const buttons = rowButtons()
     const key =
       document.activeElement?.closest<HTMLElement>("[data-reply-item]")
@@ -403,7 +403,7 @@ export function RepliesView({
       event.preventDefault()
       setOpened(null)
       focusRow(open.key)
-    } else if (event.key === "d" && !event.repeat) {
+    } else if (event.key === "m" && !event.repeat) {
       const line = all.find((candidate) => candidate.key === key)
       if (line?.closable === undefined) return
       event.preventDefault()

@@ -115,6 +115,10 @@ describe("safeEnrolNext and enrolUrl", () => {
   it("falls back to Today for unsafe or self-referencing targets", () => {
     expect(safeEnrolNext("https://evil.example")).toBe("/")
     expect(safeEnrolNext("//evil.example")).toBe("/")
+    expect(safeEnrolNext("/.//evil.example")).toBe("/")
+    expect(safeEnrolNext("/a/..//evil.example")).toBe("/")
+    expect(safeEnrolNext("/./\\evil.example")).toBe("/")
+    expect(safeEnrolNext("/./enroll")).toBe("/")
     expect(safeEnrolNext("/enroll?next=/queue")).toBe("/")
     expect(safeEnrolNext("/unlock")).toBe("/")
     expect(safeEnrolNext("/queue?x=1")).toBe("/queue?x=1")

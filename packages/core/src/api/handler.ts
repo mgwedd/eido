@@ -14,7 +14,6 @@ import type {
   CoreApiError,
   CoreApiProfile,
   CoreApiProfileResponse,
-  CoreApiSendFrom,
   GateConnectorHealth,
   GateProposeResult,
   Logger,
@@ -183,8 +182,6 @@ export interface ApiDeps {
   connectorAccounts?: () => readonly KnownAccount[]
   /** Each connector's last sync outcome since core started. Absent: no sync has anything to report. */
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
-  /** The Proton account the assistant sends from. Absent: Proton is not configured. */
-  sendFrom?: string
   /**
    * Host header values core answers to, such as `127.0.0.1:8789`. A request with any other
    * Host gets 421. Core has no auth, so this stops a page that rebinds its own domain to the
@@ -211,7 +208,8 @@ export interface ApiDeps {
       onFound?: AskDeps["onFound"]
       /**
        * Aborts when the caller stops the question (`POST /ask/stop`), and when the caller of a
-       * plain JSON ask goes away. The ask then rejects and stores no answer.
+       * plain JSON ask goes away. The ask then rejects and stores no answer, unless the gate had
+       * accepted a change it proposed: that one ends and is stored as any other.
        */
       signal: AbortSignal
       /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
@@ -354,8 +352,9 @@ function wantsStream(request: Request): boolean {
  * with their status; once the stream has started the status is already 200, so a failure is an
  * `error` event, with no text from the cause.
  *
- * A question stopped with `POST /ask/stop` ends its stream with no further event. A caller that
- * only goes away stops nothing: a locked phone finds the answer in the thread.
+ * A question stopped with `POST /ask/stop` ends its stream with no further event, but for one that
+ * had already proposed a change or ended: its `final` still comes, since its answer is stored. A
+ * caller that only goes away stops nothing: a locked phone finds the answer in the thread.
  */
 function askEventStream(
   signal: AbortSignal,
@@ -367,8 +366,8 @@ function askEventStream(
   let open = true
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (event: string, data: unknown): void => {
-        if (open && !signal.aborted)
+      const send = (event: string, data: unknown, stored = false): void => {
+        if (open && (stored || !signal.aborted))
           controller.enqueue(
             encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
           )
@@ -379,7 +378,7 @@ function askEventStream(
             onText: (text) => send("delta", { text }),
             onFound: (items) => send("found", { items } satisfies AskFound),
           })
-          send("final", result)
+          send("final", result, true)
         } catch {
           const error: CoreApiError = {
             error: { code: "busy", message: "ask is temporarily unavailable" },
@@ -645,12 +644,6 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const body: CoreApiConnectorSyncStatus = {
         connectors: deps.connectorSyncStatus?.() ?? [],
       }
-      return json(body)
-    }
-
-    if (path === "/connectors/send-from") {
-      if (method !== "GET") return notAllowed("GET")
-      const body: CoreApiSendFrom = { address: deps.sendFrom ?? null }
       return json(body)
     }
 

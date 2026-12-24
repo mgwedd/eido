@@ -304,10 +304,7 @@ export function DocumentsUpload({
       {queued.length > 0 ? (
         <div className="flex items-center gap-3 rounded-lg border border-dashed border-wait px-3 py-2.5 text-sm">
           <div role="alert" className="flex min-w-0 flex-1 flex-col">
-            <b className="font-medium text-foreground">Choose a business</b>{" "}
-            <span className="text-muted-foreground">
-              Whose are these? Pick one, then upload them again.
-            </span>
+            Choose a business, then upload again.
           </div>
           <Button
             type="button"

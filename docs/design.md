@@ -25,7 +25,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `connections`   | Connections; opens the cards of the folders, messages, pass and drive |
 | `folders`       | The folders eido reads; `folders-review` signs a change to them       |
 | `messages`      | The Messages chats eido reads; `messages-review` signs a change       |
-| `pass`, `drive` | Proton Pass and Proton Drive                                          |
+| `pass`, `drive` | Password manager and Proton Drive                                     |
 | `you`           | You and your accounts, and Sign out                                   |
 | `model`         | AI model: the local model, routes and provider keys                   |
 | `devices`       | Passkeys and devices                                                  |
@@ -41,15 +41,15 @@ To add a card, add a row to `THINGS` in `apps/web/lib/things.ts` (its kind, titl
 - A card opens after what is there and is scrolled to. The same thing opened before folds into one line that opens it again.
 - The tab keeps which cards are open, by kind and parameters only, and a reload brings them back. Signing out clears them.
 - Full size covers the chat with the same card, so what was typed in it stays. Back, Esc and the X close it.
-- Single-key shortcuts act on one card: the full-size one, else the one touched or opened last.
+- Single-key shortcuts act on one card: the full-size one, else the one touched or opened last. A key that decides something needs the focus in that card; only `j` and `k` do without it. A card that opens by itself, such as what waits after an answer, takes neither the focus nor the full size.
 - A card that breaks says so in its own place. The chat and the other cards go on.
 - An address from before the chat (`/queue`, `/settings/recovery` and the rest) redirects to its card. The table is `apps/web/lib/old-addresses.ts`.
 
 ## Approval queue behavior
 
 - One row for each proposal, oldest first: what it is, who asked and when. A row opens in place, one at a time. Full size on a wide screen shows the list beside the open one.
-- The open one shows a dashed line to where it goes, every field of the signed payload, its files and text, then the action named by its verb, Edit, Turn down and Skip. Who asked, why it waits, what it is based on, the history and the payload hash are folded under it.
-- A long text shows its first lines and a list of people its first five. What is folded is named again beside the button ("Not shown above: Message, 12 more lines"). Full size shows texts whole.
+- The open one shows a dashed line to where it goes, every field of the signed payload, its files and text, then the action named by its verb, Edit, Turn down and Skip. One person it goes to stands whole on the line and is not repeated in a row. Who asked, why it waits, what it is based on, the history and the payload hash are folded under it.
+- A long text shows its first lines and a list of people its first five. What is folded is named again beside the button ("Not shown above: Message, 12 more lines"), and counted only there. A character nobody can see shows as a mark. Full size shows texts whole.
 - Touch: drag the open one right past 110px to approve, left past 110px to turn down.
 - After a decision its row stays, with a solid or a stopped line and what happened, and Undo when the gate has one. The next one opens.
 - A kind of change gets a body of its own with one line in `BODIES` (`apps/web/components/queue-bodies.tsx`); any other kind shows all of its fields. `apps/web/test/queue-every-field.test.tsx` fails when a payload field does not reach the screen.

@@ -21,6 +21,7 @@ import {
   fakeModel,
   layer,
   line,
+  nothingUnasked,
   personGroup,
   senderGroup,
   topicGroup,
@@ -67,7 +68,7 @@ const handlerFor = (model: FakeModel | undefined) =>
               body,
               model,
               SENSITIVE_TERMS,
-              createSenderReader(fixture.db, () => new Set()),
+              createSenderReader(fixture.db, () => new Set(), nothingUnasked),
               signal
             ),
         }),
@@ -213,6 +214,27 @@ describe("POST /access/try", () => {
     expect(await see("dana@example.com <eve@example.org>")).toBe(0)
   })
 
+  it("takes a made-up example for the kind of sender it stands for", async () => {
+    const rules = layer(
+      [
+        line("area:email", 45),
+        line("group:known", 100),
+        line("group:stranger", 0),
+      ],
+      [senderGroup("known", ["written"]), senderGroup("stranger", ["new"])]
+    )
+    const see = async (senderKinds: string[]) =>
+      (
+        await answer(
+          fakeModel(),
+          request(rules, { who: "Someone <hello@friend.example>", senderKinds })
+        )
+      ).see
+    expect(await see(["written"])).toBe(100)
+    expect(await see(["new"])).toBe(0)
+    expect(await see([])).toBe(45)
+  })
+
   it.each<[string, number, AccessHide[], Partial<AccessTryAnswer>]>([
     ["only a count", 8, [], { gets: "count" }],
     ["who and when", 15, [], { gets: "view", summarized: false }],
@@ -238,6 +260,23 @@ describe("POST /access/try", () => {
     expect(said(got.text)).toBe(
       "survey booked survey booked survey booked survey booked survey booked survey"
     )
+  })
+
+  it("hides before the model writes the summary, as a reader's look does", async () => {
+    const model = fakeModel({ summary: (item) => item.slice(-200) })
+    const got = await answer(
+      model,
+      request(layer([line("area:email", 60, ["numbers", "contact"])]), {
+        text: "The survey is paid to account 4471 2290. Write to eve@example.org.",
+      })
+    )
+    expect(model.summarized()).toBe(1)
+    // The judging before it reads the whole item, and gives only how sure it is.
+    const written = model.prompts.at(-1)
+    expect(written).toContain("The survey is paid to")
+    expect(written).not.toMatch(/4471|eve@example/)
+    expect(got.summarized).toBe(true)
+    expect(JSON.stringify(got)).not.toMatch(/4471|eve@example/)
   })
 
   it("gives a payment as its own line, and says what a text is about", async () => {

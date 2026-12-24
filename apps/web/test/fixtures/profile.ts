@@ -75,7 +75,7 @@ export const populated: ProfilePageData = {
   assignments: [gmailToPersonal, calendarToRental],
   defaultEntityId: null,
   accounts: [gmailAccount, calendarAccount, driveAccount],
-  sendFrom: SEND_FROM,
+  sendsFrom: [{ name: "Gmail", address: SEND_FROM }],
 }
 
 export const noEntities: ProfilePageData = {
@@ -84,5 +84,5 @@ export const noEntities: ProfilePageData = {
   assignments: [],
   defaultEntityId: null,
   accounts: [],
-  sendFrom: SEND_FROM,
+  sendsFrom: [{ name: "Gmail", address: SEND_FROM }],
 }

@@ -83,6 +83,9 @@ export function formatWhen(iso: string): string {
   })
 }
 
+/** The user name a password manager keeps the recovery key under. */
+export const RECOVERY_KEY_ACCOUNT = "eido recovery key"
+
 const KEY_GROUPS_PER_LINE = 4
 
 /** The key as two lines of four dash-joined groups, for display. */

@@ -29,29 +29,33 @@ const ROUTES_PATH = "/inference/routes"
 const CAPABILITIES_PATH = "/inference/capabilities"
 
 /**
- * Every task kind the gate's schema names. A record keyed by the schema's union, so a kind added
- * to the schema without an entry here fails to compile; the order is the order shown.
+ * What the owner calls each kind of work. A record keyed by the schema's union, so a kind added
+ * to the schema without a name here fails to compile; the order is the order shown.
  */
-const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
-  "ask.plan": true,
-  "ask.answer": true,
-  "ask.settings": true,
-  "ask.route": true,
-  "ask.chat": true,
-  "choice.resolve": true,
-  "conversation.compact": true,
-  "digest.summarize": true,
-  "extraction.fields": true,
-  "extraction.document_type": true,
-  "propose.intents": true,
-  "propose.sensitivity": true,
-  "reply.prepare": true,
-  "voice.turn": true,
-  "clean.names": true,
+export const KIND_NAMES: Readonly<Record<InferenceTaskKind, string>> = {
+  "ask.plan": "Planning a search",
+  "ask.answer": "Answering questions",
+  "ask.settings": "Questions about settings",
+  "ask.route": "Reading what you ask",
+  "ask.chat": "Small talk",
+  "choice.resolve": "Picking an account or calendar",
+  "conversation.compact": "Shortening long chats",
+  "digest.summarize": "Summaries",
+  "extraction.fields": "Facts in documents",
+  "extraction.document_type": "Document types",
+  "propose.intents": "Turning requests into steps",
+  "propose.sensitivity": "Spotting private words",
+  "reply.prepare": "Preparing replies",
+  "voice.turn": "Voice",
+  "clean.names": "Names in a text you clean",
 }
 
+/** "Planning a search, Voice": several kinds as the owner reads them. */
+export const kindNames = (kinds: Iterable<InferenceTaskKind>): string =>
+  [...kinds].map((kind) => KIND_NAMES[kind]).join(", ")
+
 export const TASK_KINDS: readonly InferenceTaskKind[] = Object.keys(
-  TASK_KIND_SET
+  KIND_NAMES
 ).flatMap((name) => {
   const kind = validateInferenceTaskKind(name)
   return kind.ok ? [kind.value] : []
@@ -299,7 +303,8 @@ export function bucketProblems(
   else if (others.some((other) => other.name === bucket.name))
     problems.name = "Another bucket already has this name."
 
-  if (bucket.kinds.length === 0) problems.kinds = "Pick at least one task kind."
+  if (bucket.kinds.length === 0)
+    problems.kinds = "Pick at least one kind of work."
 
   const limit = bucket.maxInputTokens.trim()
   if (limit !== "") {
@@ -315,12 +320,12 @@ export function bucketProblems(
 
   const blocked = localOnlyKinds(bucket.kinds, capabilities)
   if (blocked.length > 0 && vendorProviders(bucket).length > 0)
-    problems.provider ??= `A vendor cannot serve ${blocked.join(", ")}. Remove the kind or use a provider on this Mac.`
+    problems.provider ??= `Stays on this Mac: ${kindNames(blocked)}. Remove it or use a provider on this Mac.`
   const refused = vendorProviders(bucket).find(
     ({ vendor }) => !vendorsFor(bucket.kinds, capabilities).includes(vendor)
   )
   if (blocked.length === 0 && bucket.kinds.length > 0 && refused !== undefined)
-    problems.provider ??= `${VENDOR_LABELS[refused.vendor]} cannot serve ${bucket.kinds.join(", ")}. Pick another vendor or a provider on this Mac.`
+    problems.provider ??= `${VENDOR_LABELS[refused.vendor]} cannot take: ${kindNames(bucket.kinds)}. Pick another vendor or a provider on this Mac.`
   if (
     vendorProviders(bucket).some(
       ({ vendor, headroomProxy }) => vendor === "lumo" && headroomProxy
@@ -492,8 +497,8 @@ function describeChange(before: DraftBucket, after: DraftBucket): string[] {
     out.push(`Name ${before.name} → ${after.name}`)
   const added = after.kinds.filter((kind) => !before.kinds.includes(kind))
   const dropped = before.kinds.filter((kind) => !after.kinds.includes(kind))
-  if (added.length > 0) out.push(`kinds ${added.join(", ")} added`)
-  if (dropped.length > 0) out.push(`kinds ${dropped.join(", ")} removed`)
+  if (added.length > 0) out.push(`${kindNames(added)} added`)
+  if (dropped.length > 0) out.push(`${kindNames(dropped)} removed`)
   if (before.maxInputTokens.trim() !== after.maxInputTokens.trim())
     out.push(
       `Max input ${limitText(before.maxInputTokens)} → ${limitText(after.maxInputTokens)}`
@@ -526,7 +531,7 @@ export function summarize(
         key: bucket.key,
         name: bucket.name,
         status: "added",
-        detail: `${providerLabel(bucket.provider)} · ${bucket.kinds.join(", ")}`,
+        detail: `${providerLabel(bucket.provider)} · ${kindNames(bucket.kinds)}`,
       }
     const parts = describeChange(before, bucket)
     const from = savedRank.indexOf(bucket.key)
@@ -596,6 +601,13 @@ export type SaveResult =
   | { kind: "expired" }
   | { kind: "refused"; reason: string }
 
+/** The gate's own words, with each kind of work under the name the owner knows. */
+const inPlainKinds = (message: string): string =>
+  TASK_KINDS.reduce(
+    (text, kind) => text.replaceAll(kind, `"${KIND_NAMES[kind]}"`),
+    message
+  )
+
 /** The gate's own words for a refusal, or ours when it gave none. */
 function reasonOf(
   outcome: Exclude<
@@ -610,7 +622,7 @@ function reasonOf(
     case "expired":
       return "the sign-in ended"
     case "step-up":
-      return "the gate asked for a fresh step-up"
+      return "the gate asked for your passkey again"
     case "invalid":
       return "the gate's answer was not understood"
     case "mismatch":
@@ -618,7 +630,9 @@ function reasonOf(
     case "refused":
       if (outcome.code === "verification_failed")
         return "the passkey signature was refused"
-      return outcome.message ?? `the gate refused it (${outcome.code})`
+      return outcome.message === undefined
+        ? `the gate refused it (${outcome.code})`
+        : inPlainKinds(outcome.message)
   }
 }
 

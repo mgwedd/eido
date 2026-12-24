@@ -476,7 +476,8 @@ describe("ConfirmField Card in Queue", () => {
 
   test("keyboard shortcuts: c confirms", async () => {
     const { fetchCalls } = setupMocks()
-    await renderQueue()
+    const view = await renderQueue()
+    act(() => view.querySelector<HTMLElement>("article")?.focus())
 
     // Press 'c' to confirm
     act(() => {
@@ -493,6 +494,7 @@ describe("ConfirmField Card in Queue", () => {
   test("keyboard shortcut e toggles edit mode", async () => {
     setupMocks()
     const view = await renderQueue()
+    act(() => view.querySelector<HTMLElement>("article")?.focus())
 
     // Press 'e' to toggle edit on
     act(() => {

@@ -94,7 +94,7 @@ unix("createAssistantWorkClient", () => {
     const client = createAssistantWorkClient({ socketPath: await gate(work) })
     const asked = work.ask({
       kind: "look_texts",
-      items: [{ id: "m1", part: "every", cap: 0 }],
+      items: [{ id: "m1", part: "every", cap: 0, hide: [] }],
     })
     const [job] = await client.next()
     const texts = {

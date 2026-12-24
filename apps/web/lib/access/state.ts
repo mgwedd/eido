@@ -51,9 +51,18 @@ export function nextDraft(state: DraftState, event: DraftEvent): DraftState {
     }
     case "discard":
       return { view, draft: view.rules, past: [...past, draft] }
-    case "adopt":
-      return event.keep
-        ? { ...state, view: event.view }
-        : startDraft(event.view)
+    case "adopt": {
+      if (!event.keep) return startDraft(event.view)
+      // What ended since does not come back with a draft from before.
+      const { linesOnly } = event.view.rules
+      const since = (rules: GateAccessRules): GateAccessRules =>
+        linesOnly === undefined ? rules : { ...rules, linesOnly }
+      return {
+        ...state,
+        view: event.view,
+        draft: since(draft),
+        past: past.map(since),
+      }
+    }
   }
 }

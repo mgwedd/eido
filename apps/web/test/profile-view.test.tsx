@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { OpenThingProvider } from "../components/things/context"
 import { ProfileView } from "../components/profile-view"
+import { connector } from "./fixtures/connections"
 import {
   calendarToRental,
   gmailAccount,
@@ -61,7 +62,13 @@ beforeEach(() => {
         },
         "GET /default-entity": { entityId: null },
         "GET /connectors/accounts": { accounts: [gmailAccount] },
-        "GET /connectors/send-from": { address: SEND_FROM },
+        "GET /api/gate/connector-settings": {
+          connectors: [
+            connector("gmail", { accountEmail: SEND_FROM }),
+            connector("proton-mail"),
+            connector("drive"),
+          ],
+        },
         "PATCH /profile": { profile: owner },
       }
       const body = served[key]
@@ -146,8 +153,51 @@ test("the assistant address has no control", async () => {
   const row = [...container.querySelectorAll("li")].find((li) =>
     li.textContent?.includes(SEND_FROM)
   )
-  expect(row?.textContent).toBe(`${SEND_FROM}Sends your email`)
+  expect(row?.textContent).toBe(`${SEND_FROM}Sends your email with Gmail`)
   expect(row?.querySelectorAll("input, textarea, button, a")).toHaveLength(0)
+  expect(container.textContent).toContain(
+    "Proton MailSends your email with Proton Mail"
+  )
+})
+
+test("a mail connection with a newer setup waiting leads to it", async () => {
+  overrides["GET /api/gate/connector-settings"] = () =>
+    Response.json({
+      connectors: [
+        connector("gmail", {
+          update: { manifestHash: "a".repeat(64), added: ["x"], removed: [] },
+        }),
+      ],
+    })
+  await render()
+  const row = [...container.querySelectorAll("li")].find((li) =>
+    li.textContent?.includes("Gmail waits for you before it can send")
+  )
+  expect(row?.querySelector("a")?.getAttribute("href")).toBe(
+    "/?open=connections"
+  )
+})
+
+test.each([
+  [
+    "none is connected",
+    () => Response.json({ connectors: [connector("drive")] }),
+    "No account sends your email",
+  ],
+  [
+    "the gate does not answer",
+    () => failing(),
+    "Could not check what sends your email",
+  ],
+])("when %s it says so and leads to Connections", async (_, answer, line) => {
+  overrides["GET /api/gate/connector-settings"] = answer
+  await render()
+  const row = [...container.querySelectorAll("li")].find((li) =>
+    li.textContent?.includes(line)
+  )
+  expect(row?.querySelector("a")?.getAttribute("href")).toBe(
+    "/?open=connections"
+  )
 })
 
 test("the page asks for no credential and has no working-hours control", async () => {

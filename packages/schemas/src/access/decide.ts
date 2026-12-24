@@ -637,7 +637,12 @@ export function opensAccess(
   after: readonly GateAccessRules[],
   parties: readonly string[]
 ): boolean {
-  return accessChanges(before, after, parties).some((change) => change.wider)
+  const ended = (layers: readonly GateAccessRules[]) =>
+    layers.some((rules) => rules.linesOnly === true)
+  return (
+    (ended(before) && !ended(after)) ||
+    accessChanges(before, after, parties).some((change) => change.wider)
+  )
 }
 
 /** What is wrong with a rules document that its schema cannot say, or undefined. */

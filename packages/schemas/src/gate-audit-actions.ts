@@ -57,8 +57,7 @@ const LABELS = {
     "An email from Claude was let go without asking: you have approved email to this address before",
   "intent.email_rule.business":
     "An email from Claude was let go without asking: it goes to a business address",
-  "intent.remote_policy_tier":
-    "A change from Claude followed your permission settings",
+  "intent.remote_policy_tier": "A change from Claude followed your rules",
   "intent.duplicate_proposal": "Suggested again, already waiting for you",
   "intent.tier_escalated": "Held for your approval",
   "intent.transition": "A suggested change moved on",
@@ -81,7 +80,7 @@ const LABELS = {
   egress_allowed: "Fetched data from a connected service",
   egress_refused: "Blocked a request to a service",
   "inference.remote": "Asked a remote AI model",
-  "pass.read": "Looked up an AI model key in Proton Pass",
+  "pass.read": "Looked up an AI model key in your password manager",
   // Connectors.
   "connector.connected": "Connected",
   "connector.enable": "You turned a connector on",
@@ -119,7 +118,7 @@ const LABELS = {
   "clean.restored": "Put the real details back into an answer you pasted",
   "access.rules.changed": "You changed who gets what",
   "access.narrowed": "You took some access away",
-  "pass.settings.changed": "You changed the Proton Pass settings",
+  "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "inference.routes.changed": "You changed which AI models are used",
   "inference.key.set": "You saved an AI model key",

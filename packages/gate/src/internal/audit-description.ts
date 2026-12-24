@@ -1,6 +1,11 @@
 import { validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
-import { RESOLVED_HAPPENED, RESOLVED_NOT_HAPPENED } from "./resolve-unknown"
+import {
+  AGAIN_REASON,
+  CLOSED_REASON,
+  RESOLVED_HAPPENED,
+  RESOLVED_NOT_HAPPENED,
+} from "./intents"
 import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
@@ -117,10 +122,16 @@ export function describeTransition(
     case "pending":
       return "Asked for your approval"
     case "approved":
-      return yours ? "You approved it" : "Allowed by your permission settings"
+      return yours ? "You approved it" : "Allowed by your rules"
     case "rejected":
       if (reason === "edited") return "Replaced by your edit"
       if (yours) return "You rejected it"
+      if (reason === CLOSED_REASON)
+        return actor === "policy"
+          ? "Not allowed by your rules"
+          : "Your rules no longer let this be done, so eido let it go"
+      if (reason === AGAIN_REASON)
+        return "Asked for again meanwhile, so eido let this one go"
       if (isSettledReason(reason)) return SETTLED_REASONS[reason]
       return actor === "policy"
         ? "Not allowed by eido's rules"

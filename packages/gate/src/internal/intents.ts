@@ -555,22 +555,26 @@ export function partyOf(db: DatabaseSync, intentId: string): string {
   return remote ? (party ?? REMOTE_ASSISTANT) : EIDO
 }
 
+/** The altered intent that this one, or the one it is an edit of, puts up again. */
+function alteredBehind(db: DatabaseSync, intentId: string): string | undefined {
+  const row = db
+    .prepare(
+      `WITH RECURSIVE made (id) AS (
+         SELECT ? UNION
+         SELECT i.edited_from FROM intents i JOIN made m ON i.id = m.id
+         WHERE i.edited_from IS NOT NULL)
+       SELECT r.original_id FROM altered_resends r JOIN made m ON r.intent_id = m.id`
+    )
+    .get(intentId)
+  return row === undefined ? undefined : String(row["original_id"])
+}
+
 /**
  * Whether an intent is what the owner had approved of an altered one, put up again, or an edit of
  * that: it takes a new signature, whatever its kind (ADR 0024).
  */
 export function putUpAgain(db: DatabaseSync, intentId: string): boolean {
-  return (
-    db
-      .prepare(
-        `WITH RECURSIVE made (id) AS (
-           SELECT ? UNION
-           SELECT i.edited_from FROM intents i JOIN made m ON i.id = m.id
-           WHERE i.edited_from IS NOT NULL)
-         SELECT 1 FROM altered_resends r JOIN made m ON r.intent_id = m.id`
-      )
-      .get(intentId) !== undefined
-  )
+  return alteredBehind(db, intentId) !== undefined
 }
 
 /** Whether a connector outside the Mac proposed this intent. */
@@ -637,13 +641,24 @@ function proposalHash(intent: Intent): string {
   })
 }
 
+/** Whether a payload is the same proposal; one that cannot be read is not. */
+const holdsSame = (intent: Intent) => {
+  const hash = proposalHash(intent)
+  return (json: unknown): boolean => {
+    if (typeof json !== "string") return false
+    try {
+      const other = validateIntent(JSON.parse(json))
+      return other.ok && proposalHash(other.value) === hash
+    } catch {
+      return false
+    }
+  }
+}
+
 /** Whether a row, with its payload, holds the same proposal. */
 const isSameProposal = (intent: Intent) => {
-  const hash = proposalHash(intent)
-  return (row: Record<string, unknown>) => {
-    const other = validateIntent(JSON.parse(String(row["payload_json"])))
-    return other.ok && proposalHash(other.value) === hash
-  }
+  const same = holdsSame(intent)
+  return (row: Record<string, unknown>) => same(row["payload_json"])
 }
 
 /** The oldest intent this party already has waiting that is the same proposal. */
@@ -1194,26 +1209,81 @@ export function recordAlteredDiscarded(
   })
 }
 
+/** The reasons the owner's answer about an unknown outcome leaves on the intent's history row. */
+export const RESOLVED_HAPPENED = "owner_resolved_happened"
+export const RESOLVED_NOT_HAPPENED = "owner_resolved_not_happened"
+
+/** Why a resend ended when the same change was asked for again. */
+export const AGAIN_REASON = "already_again"
+
 /**
- * The live or finished intent that is the same proposal as `originalId` was when it was signed, and
- * was stored after it: someone asked again. Proposing it once more would do it twice.
+ * Whether the same proposal as `signedJson` was stored after `originalId` and waits, runs, ran or
+ * may have run: someone asked again, and doing it once more would do it twice. A failed one counts
+ * once its write was claimed, unless the owner said that it did not happen. It is compared by what
+ * was approved too, since a write can fail because its row was altered while the call was out.
+ * `exceptId` is the resend that is being checked.
  */
 export function proposedAgain(
   db: DatabaseSync,
   originalId: string,
-  signedJson: string
+  signedJson: string,
+  exceptId?: string
 ): boolean {
   const checked = check(JSON.parse(signedJson))
   if (!checked.ok) return false
+  const same = holdsSame(checked.intent)
   return db
     .prepare(
-      `SELECT payload_json FROM intents
-       WHERE kind = ? AND state IN ('proposed', 'pending', 'approved', 'executed')
-         AND json_valid(payload_json)
-         AND rowid > (SELECT rowid FROM intents WHERE id = ?)`
+      `SELECT i.payload_json, i.payload_hash, s.payload_json AS approved_json
+       FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id
+       WHERE i.kind = ? AND i.id IS NOT ?
+         AND i.rowid > (SELECT rowid FROM intents WHERE id = ?)
+         AND (i.state IN ('proposed', 'pending', 'approved', 'executed')
+           OR (i.state = 'failed'
+             AND EXISTS (SELECT 1 FROM execution_attempts x
+                         WHERE x.intent_id = i.id AND x.direction = 'execute')
+             AND NOT EXISTS (SELECT 1 FROM intent_events e
+                             WHERE e.intent_id = i.id AND e.reason = '${RESOLVED_NOT_HAPPENED}')))`
     )
-    .all(checked.intent.kind, originalId)
-    .some(isSameProposal(checked.intent))
+    .all(checked.intent.kind, exceptId ?? null, originalId)
+    .some(
+      (row) =>
+        row["payload_hash"] === checked.hash ||
+        same(row["payload_json"]) ||
+        same(row["approved_json"])
+    )
+}
+
+/**
+ * Whether an intent puts up an altered change again that was asked for again meanwhile: checked
+ * when it is approved and before it runs, since days may lie between.
+ */
+export function askedAgain(db: DatabaseSync, intentId: string): boolean {
+  const original = alteredBehind(db, intentId)
+  const own = db
+    .prepare("SELECT payload_json FROM intents WHERE id = ?")
+    .get(intentId)?.["payload_json"]
+  return (
+    original !== undefined &&
+    typeof own === "string" &&
+    proposedAgain(db, original, own, intentId)
+  )
+}
+
+/**
+ * Lets go of a waiting resend when the same change was asked for again, and says whether it did:
+ * that one waits, went out or may have, so this one must not (ADR 0024).
+ */
+export function expireAgain(db: DatabaseSync, intentId: string): boolean {
+  return atomically(
+    db,
+    () =>
+      stored(db, intentId)?.state === "pending" &&
+      askedAgain(db, intentId) &&
+      decidePending(db, intentId, "rejected", "system", {
+        reason: AGAIN_REASON,
+      }) !== undefined
+  )
 }
 
 /**

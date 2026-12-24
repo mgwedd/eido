@@ -36,7 +36,7 @@ export function renderReport(report: Report): string[] {
   for (const row of c.byTierAndState)
     lines.push(`  tier ${row.tier} state ${row.state}: ${row.count}`)
   lines.push(
-    `  decisions: approved=${c.decisions.approved} rejected=${c.decisions.rejected}`
+    `  decisions: approved=${c.decisions.approved} tapped=${c.decisions.tapped} rejected=${c.decisions.rejected}`
   )
   lines.push(`  rejected by reason: ${pairs(c.rejectedByReason)}`)
   lines.push(

@@ -303,7 +303,7 @@ function GooglePanel({
       {full && readClient?.clientIdConfigured === true ? (
         <>
           <ThingRow
-            title="Read-only client"
+            title="Read-only sign-in"
             detail={
               (readClient.credentialStored ?? setUp)
                 ? "Signed in"
@@ -407,10 +407,7 @@ function ProtonPanel(props: PanelProps) {
         </CredentialField>
       ) : null}
       {connection.connectors.some(invitationsWait) ? (
-        <p className="text-sm">
-          Invitations wait while Bridge is paused. They are sent when it
-          recovers.
-        </p>
+        <p className="text-sm">Invitations are sent once Bridge recovers.</p>
       ) : null}
       <Review {...props} />
       <Question {...props} />
@@ -630,12 +627,12 @@ function PassPanel({ connection, data, full }: PanelProps) {
         <OpenButton
           connection={connection}
           label={connection.mark === "none" ? "Connect" : "Choose"}
-          what={connection.mark === "none" ? "Proton Pass" : "keys"}
+          what={connection.mark === "none" ? "a password manager" : "keys"}
           onOpen={choose}
         />
       </Standing>
       <Options
-        label="Keys read from Proton Pass"
+        label={`Keys read from ${connection.name}`}
         rows={
           data.pass.status === "ready"
             ? data.pass.view.settings.keys.map((key) => ({

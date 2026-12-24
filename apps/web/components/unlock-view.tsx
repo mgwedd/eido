@@ -102,14 +102,7 @@ function UnlockCard({
       <p className="text-sm font-semibold tracking-wide">Eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
-          <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Locked
-            </p>
-            <h1 className="text-xl font-semibold tracking-tight">
-              Unlock Eido
-            </h1>
-          </header>
+          <h1 className="text-xl font-semibold tracking-tight">Unlock Eido</h1>
 
           {host !== null ? (
             <div className="flex flex-col gap-1 rounded-lg border p-3">

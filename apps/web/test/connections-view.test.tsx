@@ -172,6 +172,14 @@ const rowsOf = (label: string) =>
     (row) => row.textContent
   )
 
+test("after the folders are signed the connection says so", async () => {
+  serve([connector("files")])
+  await render({ connector: "files", saved: "folders" }, "full")
+  expect(
+    [...document.querySelectorAll("[role=status]")].map((el) => el.textContent)
+  ).toContain("Allowed folders updated.")
+})
+
 describe("the graph", () => {
   test("names every connection with its state in words, and draws a line only for a connected one", async () => {
     serve([
@@ -192,9 +200,13 @@ describe("the graph", () => {
       "Things Waits for you",
       "Calendar at",
       "Messages Not connected",
-      "Proton Pass Not connected",
+      "Password manager Not connected",
       "Proton Drive Not connected",
     ])
+    // One that has stopped is not counted as connected.
+    expect(document.querySelector("[data-slot=count]")?.textContent).toBe(
+      "1 of 10 connected, 1 waits for you, 2 stopped"
+    )
     // Each connection is drawn twice, for a narrow and a wide card; a stopped one in two pieces.
     expect(wires("gmail")).toHaveLength(4)
     expect(wires("gmail").every((c) => c.includes("destructive"))).toBe(true)
@@ -330,7 +342,7 @@ describe("one connection", () => {
     expect(chosen()).toBe("Proton Mail Stopped")
     expect(panel().textContent).toContain("Open Proton Mail Bridge on the Mac.")
     expect(panel().textContent).toContain(
-      "Invitations wait while Bridge is paused."
+      "Invitations are sent once Bridge recovers."
     )
   })
 
@@ -481,12 +493,12 @@ describe("folders, conversations, keys and shared folders", () => {
     expect(reads).not.toContain("/api/gate/messages/conversations")
   })
 
-  test("Proton Pass lists the keys it hands over, Proton Drive its folders", async () => {
+  test("a password manager lists the keys it hands over, Proton Drive its folders", async () => {
     serve([], {
       "/api/gate/pass": passSet,
       "/api/gate/proton-drive": { ...driveSet, locked: ["trips"] },
     })
-    await render({ connector: "proton-pass" })
+    await render({ connector: "password-manager" })
     expect(rowsOf("Keys read from Proton Pass")).toEqual(["OpenAIWork key"])
     await click("Choose keys")
     expect(open).toHaveBeenLastCalledWith("pass", {}, { full: true })
@@ -498,8 +510,8 @@ describe("folders, conversations, keys and shared folders", () => {
 
   test("a Proton service that is not connected offers just that", async () => {
     serve([])
-    await render({ connector: "proton-pass" })
-    expect(button("Connect Proton Pass")).toBeTruthy()
+    await render({ connector: "password-manager" })
+    expect(button("Connect a password manager")).toBeTruthy()
     await render({ connector: "proton-drive" })
     expect(button("Add a folder")).toBeTruthy()
   })
@@ -509,7 +521,7 @@ describe("the things that open from here", () => {
   const all: [string, React.ReactElement, string][] = [
     ["folders", <FoldersCard key="f" params={{}} size="card" />, "Folders"],
     ["messages", <MessagesCard key="m" params={{}} size="card" />, "Messages"],
-    ["pass", <PassCard key="p" params={{}} size="card" />, "Proton Pass"],
+    ["pass", <PassCard key="p" params={{}} size="card" />, "Password manager"],
     ["drive", <DriveCard key="d" params={{}} size="card" />, "Proton Drive"],
   ]
   test.each(all)(
@@ -592,9 +604,7 @@ describe("re-pin", () => {
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     const section = panel().querySelector('section[aria-label^="New setup"]')
-    expect(section?.textContent).toContain(
-      "Gmail keeps working as it is. These changes start once you approve."
-    )
+    expect(section?.textContent).toContain("What would change")
     expect(
       [...(section?.querySelectorAll("li") ?? [])].map((li) => li.textContent)
     ).toEqual(["+ send: POST mail.example.invalid/send", "- label"])

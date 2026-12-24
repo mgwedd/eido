@@ -135,6 +135,35 @@ describe("settingProblem", () => {
     )
   })
 
+  it("checks where a password manager's command connects as the gate and the pf plan would", () => {
+    expect(
+      settingProblem("EIDO_OP_ACCOUNT_HOST", "example.1password.eu")
+    ).toBeUndefined()
+    expect(settingProblem("EIDO_OP_ACCOUNT_HOST", "example.invalid")).toMatch(
+      /under 1password\.com/
+    )
+    expect(
+      settingProblem("EIDO_BWS_SERVER_URL", "https://vault.bitwarden.eu")
+    ).toBeUndefined()
+    expect(
+      settingProblem("EIDO_BWS_SERVER_URL", "http://vault.example.invalid")
+    ).toMatch(/must be https/)
+    expect(settingProblem("EIDO_OP_CLI_PATH", "op")).toBe(
+      "EIDO_OP_CLI_PATH must be an absolute path"
+    )
+  })
+
+  it.each([
+    "EIDO_OP_CLI_PATH",
+    "EIDO_OP_CLI_SHA256",
+    "EIDO_OP_ACCOUNT_HOST",
+    "EIDO_BWS_CLI_PATH",
+    "EIDO_BWS_CLI_SHA256",
+    "EIDO_BWS_SERVER_URL",
+  ])("keeps %s to a terminal on the Mac", (key) => {
+    expect(apiSettingProblem(key, "")).toMatch(/settings endpoint/)
+  })
+
   it("refuses a value it cannot write back on one line", () => {
     expect(settingProblem("EIDO_BRIDGE_USERNAME", "a\nb")).toBe(
       "EIDO_BRIDGE_USERNAME must be one line"

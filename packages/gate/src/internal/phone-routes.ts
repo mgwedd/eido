@@ -41,7 +41,10 @@ import {
   getMessagesConversations,
   prepareMessagesConversationsRoute,
 } from "./messages/routes"
-import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
+import {
+  listPushSubscriptions,
+  removePushSubscription,
+} from "./push-subscriptions"
 import {
   completeSettingsToolsRoute,
   getSettingsTools,
@@ -482,11 +485,7 @@ function route(
       return request.method === "GET"
         ? {
             status: 200,
-            body: {
-              subscriptions: pushSubscriptions(state.db).map(({ id }) => ({
-                id,
-              })),
-            },
+            body: { subscriptions: listPushSubscriptions(state.db) },
           }
         : registerPush(state, request)
     case "/push/prepare":
@@ -577,7 +576,7 @@ function route(
       return declineSuggestionRoute(request, state, now)
     case "/control/narrow":
       return narrowRoute(request, state)
-    // Proton Pass (ADR 0021): the signed list of vendor keys read from Pass and the access token.
+    // The owner's password manager (ADR 0021): the signed list of vendor keys read from it and its access token.
     // Listing titles and testing a read reach Proton, so both ask for a fresh passkey step-up.
     case "/pass":
       return getPass(state)

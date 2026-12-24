@@ -20,6 +20,7 @@ import {
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import { nothingUnasked } from "./access.test-support"
 import { createUnitReader } from "./units"
 import type { UnitReader } from "./units"
 
@@ -33,7 +34,7 @@ beforeEach(async () => {
   const fixture = await ledgerFixture()
   db = fixture.db
   entityId = fixture.property.id
-  reader = createUnitReader(db, () => new Set([OWNER]))
+  reader = createUnitReader(db, () => new Set([OWNER]), nothingUnasked)
 })
 
 const store = (...documents: IndexedDocument[]): string[] =>
@@ -264,7 +265,7 @@ describe("a transaction", () => {
 
 describe("to-dos and events", () => {
   it("go by the id their own app gave them, as the gate knows them", () => {
-    const plain = createUnitReader(db, () => new Set())
+    const plain = createUnitReader(db, () => new Set(), nothingUnasked)
     const documents = [
       { spec: { id: "todo-1", title: "Call the yard" }, area: "todos" },
     ]
@@ -283,6 +284,28 @@ describe("to-dos and events", () => {
     expect(
       plain.ofDocument(sha("event:apple-eventkit:event-1:Haul out"))
     ).toMatchObject({ area: "calendar", id: "event-1" })
+  })
+
+  it("says that an event is nobody's only when it is known to have no guests", () => {
+    const plain = createUnitReader(db, () => new Set(), nothingUnasked)
+    const start = "2030-01-04T09:00:00Z"
+    indexEvents(
+      db,
+      [
+        { uid: "own", title: "Swim", start, hasAttendees: false },
+        { uid: "met", title: "Meet", start, hasAttendees: true },
+        { uid: "old", title: "Moor", start },
+      ],
+      entityId
+    )
+    const kinds = (uid: string, title: string) => {
+      const unit = plain.ofDocument(sha(`event:apple-eventkit:${uid}:${title}`))
+      if (unit === undefined) throw new Error("no event")
+      return unit.senderKinds
+    }
+    expect(kinds("own", "Swim")).toEqual([])
+    expect(kinds("met", "Meet")).toBeUndefined()
+    expect(kinds("old", "Moor")).toBeUndefined()
   })
 })
 

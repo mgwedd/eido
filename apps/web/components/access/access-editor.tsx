@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Plus, Search, ShieldAlert, Undo2 } from "lucide-react"
+import { ChevronRight, Plus, Search, ShieldAlert, Undo2 } from "lucide-react"
 
 import {
   areaThing,
@@ -19,6 +19,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "@eido/ui/components/input-group"
+import { cn } from "@eido/ui/lib/utils"
 import {
   AccessBar,
   noticeOf,
@@ -36,7 +37,11 @@ import {
   AccessGroupList,
   findThings,
 } from "@/components/access/access-group-list"
-import { AccessGuide, AccessPanel } from "@/components/access/access-panel"
+import {
+  AccessGuide,
+  AccessLine,
+  AccessPanel,
+} from "@/components/access/access-panel"
 import { AccessPromises } from "@/components/access/access-promises"
 import { AccessSuggestions } from "@/components/access/access-suggestions"
 import { InfoTip } from "@/components/info-tip"
@@ -75,6 +80,11 @@ type Side =
   /** `fills`: the blank of the sentence that what is added goes into. */
   | { kind: "group"; editing?: GateAccessGroup; fills?: "topic" | "who" }
 
+const DONE: BarNotice = {
+  role: "status",
+  text: "Done. It took effect at once.",
+}
+
 const pairKey = ({ thing, party }: AccessPair) => `${thing} ${party}`
 
 export type AccessEditorProps = {
@@ -83,8 +93,13 @@ export type AccessEditorProps = {
    * read shows at once, under a draft that is not lost.
    */
   view: GateAccessView
-  /** A card in the chat shows fewer groups on the graph; the rest are in the list. */
+  /**
+   * A card in the chat holds the dial, the graph, the rule selected and what is not saved yet.
+   * Everything else is at full size, over the same draft.
+   */
   size?: "card" | "full"
+  /** From a card: the same editor, full size. */
+  onOpenFull?: () => void
   /** The line to open on, for a card or a chat message about one. */
   start?: AccessPair
   onSave: (
@@ -106,10 +121,12 @@ export function AccessEditor({
   view: read,
   size = "full",
   start,
+  onOpenFull,
   onSave,
   onDecline,
   onTry,
 }: AccessEditorProps) {
+  const compact = size === "card"
   const [{ view, draft, past }, dispatch] = React.useReducer(
     nextDraft,
     read,
@@ -230,13 +247,9 @@ export function AccessEditor({
       dispatch({ type: "adopt", view: outcome.view, keep: false })
       setAdvice(null)
       setAdvised(new Set())
-      setNotice({
-        role: "status",
-        text:
-          asked === "passkey"
-            ? "Opened with your passkey. It’s in force."
-            : "Done. It took effect at once.",
-      })
+      setNotice(
+        asked === "passkey" ? { role: "status", text: "Opened." } : DONE
+      )
       return
     }
     if (outcome.status === "stale")
@@ -288,95 +301,116 @@ export function AccessEditor({
         </Alert>
       )}
       <AccessSuggestions
-        suggestions={view.suggestions}
+        suggestions={compact ? view.suggestions.slice(0, 1) : view.suggestions}
         onApply={apply}
         onDecline={decline}
       />
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3 @2xl/access:px-6">
-        <InputGroup className="h-11 max-w-72 flex-[1_1_11rem]">
-          <InputGroupAddon>
-            <Search aria-hidden />
-          </InputGroupAddon>
-          <InputGroupInput
-            ref={find}
-            aria-label="Find a person, topic or area"
-            placeholder="Find"
-            autoComplete="off"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && listOpen) {
-                event.stopPropagation()
-                setQuery("")
-                setListed(false)
-              }
-              if (event.key !== "Enter") return
-              event.preventDefault()
-              const first = findThings(draft, query)[0]?.things[0]
-              if (query.trim() !== "" && first !== undefined)
-                open({ thing: first, party: party.id })
-            }}
-          />
-        </InputGroup>
-        <Button
-          variant="outline"
-          className="min-h-11"
-          onClick={() => setSide({ kind: "group" })}
-        >
-          <Plus aria-hidden />
-          Add
-        </Button>
-        <div className="ml-auto flex gap-2">
-          <Button
-            variant="ghost"
-            className="min-h-11"
-            disabled={past.length === 0}
-            onClick={() => {
-              setNotice(null)
-              dispatch({ type: "undo" })
-            }}
-          >
-            <Undo2 aria-hidden />
-            Undo
-          </Button>
+      {compact ? null : (
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3 @2xl/access:px-6">
+          <InputGroup className="h-11 max-w-72 flex-[1_1_11rem]">
+            <InputGroupAddon>
+              <Search aria-hidden />
+            </InputGroupAddon>
+            <InputGroupInput
+              ref={find}
+              aria-label="Find a person, topic or area"
+              placeholder="Find"
+              autoComplete="off"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && listOpen) {
+                  event.stopPropagation()
+                  setQuery("")
+                  setListed(false)
+                }
+                if (event.key !== "Enter") return
+                event.preventDefault()
+                const first = findThings(draft, query)[0]?.things[0]
+                if (query.trim() !== "" && first !== undefined)
+                  open({ thing: first, party: party.id })
+              }}
+            />
+          </InputGroup>
           <Button
             variant="outline"
             className="min-h-11"
-            onClick={() => setSide({ kind: "guide" })}
+            onClick={() => setSide({ kind: "group" })}
           >
-            Guide me
+            <Plus aria-hidden />
+            Add
           </Button>
+          <div className="ml-auto flex gap-2">
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              disabled={past.length === 0}
+              onClick={() => {
+                setNotice(null)
+                dispatch({ type: "undo" })
+              }}
+            >
+              <Undo2 aria-hidden />
+              Undo
+            </Button>
+            <Button
+              variant="outline"
+              className="min-h-11"
+              onClick={() => setSide({ kind: "guide" })}
+            >
+              Guide me
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
       <AccessDial
         saved={saved}
         draft={draft}
+        compact={compact}
         onEdit={edit}
         onRelease={common.onRelease}
         onSelect={open}
       />
-      {view.verified && !view.chosen ? (
+      {view.verified &&
+      ((view.carried ?? []).length > 0 || (!view.chosen && !compact)) ? (
         <div className="flex flex-col border-b px-4 pb-1 @2xl/access:px-6">
-          <p className="flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
-            Your earlier settings
-            <InfoTip label="About your earlier settings">
-              These rules match what you had set before, and open nothing new.
-            </InfoTip>
-          </p>
+          {compact ? null : (
+            <p className="flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
+              Your earlier settings
+              <InfoTip label="About your earlier settings">
+                These rules match what you had set before, and open nothing new.
+              </InfoTip>
+            </p>
+          )}
           <AccessCarried
-            carried={view.carried}
-            ends="This ends once you sign rules here or answer the new defaults."
+            view={view}
+            ends="This goes on until you end it or sign rules here."
+            onSave={onSave}
+            onEnded={(next) => {
+              dispatch({ type: "adopt", view: next, keep: edited })
+              setNotice(DONE)
+            }}
+            onStale={(next) =>
+              dispatch({ type: "adopt", view: next, keep: true })
+            }
           />
         </div>
       ) : null}
-      <div className="grid @4xl/access:grid-cols-[minmax(0,1fr)_23rem]">
+      <div
+        className={
+          compact
+            ? undefined
+            : "grid @4xl/access:grid-cols-[minmax(0,1fr)_23rem]"
+        }
+      >
         <div className="relative">
           <AccessGraph
             saved={saved}
             draft={draft}
             parties={parties}
             selection={shown}
-            room={size === "card" ? 3 : 5}
+            room={compact ? 1 : 5}
+            compact={compact}
             onSelect={(pick) => {
               setSide({ kind: "pair" })
               select({ ...shown, ...pick })
@@ -394,10 +428,11 @@ export function AccessEditor({
             }}
             onMore={() => {
               setListed(true)
-              find.current?.focus()
+              if (compact) onOpenFull?.()
+              else find.current?.focus()
             }}
           />
-          {listOpen ? (
+          {listOpen && !compact ? (
             <AccessGroupList
               rules={draft}
               query={query}
@@ -418,9 +453,16 @@ export function AccessEditor({
         <div
           role="region"
           aria-label="Selected line"
-          className="flex flex-col gap-4 border-t px-4 py-4 @4xl/access:border-t-0 @4xl/access:border-l @4xl/access:px-5"
+          className={cn(
+            "flex flex-col border-t px-4",
+            compact
+              ? "gap-2 py-3"
+              : "gap-4 py-4 @4xl/access:border-t-0 @4xl/access:border-l @4xl/access:px-5"
+          )}
         >
-          {side.kind === "guide" ? (
+          {compact && side.kind !== "group" ? (
+            <AccessLine {...common} />
+          ) : side.kind === "guide" ? (
             <AccessGuide
               {...common}
               onPlace={(pick, again) => {
@@ -486,7 +528,18 @@ export function AccessEditor({
           )}
         </div>
       </div>
-      <AccessPromises />
+      {compact ? (
+        <Button
+          variant="ghost"
+          className="mx-1.5 mb-1 min-h-11 self-start text-muted-foreground"
+          onClick={onOpenFull}
+        >
+          All controls, people and topics
+          <ChevronRight aria-hidden />
+        </Button>
+      ) : (
+        <AccessPromises />
+      )}
       <AccessBar
         words={
           !pending

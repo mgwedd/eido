@@ -268,7 +268,7 @@ describe("loading", () => {
     await click(container, "Add bucket")
     expect(field("Name").value).toBe("")
     expect(text()).toContain("Bucket 1 of 1")
-    expect(text()).toContain("Task kinds")
+    expect(text()).toContain("Kinds of work")
   })
 
   it("says when the gate cannot be reached and reads again on Retry", async () => {
@@ -303,14 +303,14 @@ describe("loading", () => {
   it("shows the editor only after a bucket is picked on a phone, and goes back", async () => {
     stubGate()
     await render(true)
-    expect(container.textContent).not.toContain("Task kinds")
+    expect(container.textContent).not.toContain("Kinds of work")
     expect(text()).toContain("Vendor keys")
     await pick("2, Private asks")
     expect(field("Name").value).toBe("Private asks")
     expect(has(container, "Add bucket")).toBe(false)
     await click(container, "Buckets")
     expect(bucketNames()).toHaveLength(3)
-    expect(text()).not.toContain("Task kinds")
+    expect(text()).not.toContain("Kinds of work")
   })
 })
 
@@ -371,13 +371,13 @@ describe("editing a bucket", () => {
     await render()
     const chip = (kind: string) => button(container, kind)
     // Summaries holds a vendor, so only remote-eligible kinds are open to it.
-    expect(chip("ask.plan").disabled).toBe(true)
-    expect(chip("ask.plan").title).toBe(
+    expect(chip("Planning a search").disabled).toBe(true)
+    expect(chip("Planning a search").title).toBe(
       "Stays on this Mac while a vendor is in the chain."
     )
-    expect(chip("extraction.fields").disabled).toBe(false)
-    expect(chip("extraction.fields").title).toBe("")
-    expect(chip("digest.summarize").getAttribute("aria-pressed")).toBe("true")
+    expect(chip("Facts in documents").disabled).toBe(false)
+    expect(chip("Facts in documents").title).toBe("")
+    expect(chip("Summaries").getAttribute("aria-pressed")).toBe("true")
   })
 
   it("lets a later bucket take a kind an earlier one holds, and says it is a fall-through", async () => {
@@ -386,13 +386,13 @@ describe("editing a bucket", () => {
     expect(text()).not.toContain("An earlier bucket")
     expect(text()).not.toContain("also sits in")
     await pick("3, Extraction")
-    await click(container, "digest.summarize")
+    await click(container, "Summaries")
     expect(text()).toContain(
-      "digest.summarize also sits in Summaries, which comes first."
+      "Summaries also sits in Summaries, which comes first."
     )
     await apply()
     expect(text()).not.toContain("Another bucket")
-    expect(text()).toContain("An earlier bucket also takes digest.summarize")
+    expect(text()).toContain("An earlier bucket also takes Summaries")
     await pick("1, Summaries")
     expect(text()).not.toContain("also sits in")
     await click(container, "Review and save")
@@ -408,7 +408,7 @@ describe("editing a bucket", () => {
     const gate = stubGate()
     await render()
     await pick("3, Extraction")
-    await click(container, "propose.intents")
+    await click(container, "Turning requests into steps")
     await apply()
     await click(container, "Review and save")
     await sign()
@@ -416,10 +416,10 @@ describe("editing a bucket", () => {
       "extraction.fields",
       "propose.intents",
     ])
-    await click(container, "extraction.fields")
-    await click(container, "propose.intents")
+    await click(container, "Facts in documents")
+    await click(container, "Turning requests into steps")
     await apply()
-    expect(text()).toContain("Pick at least one task kind.")
+    expect(text()).toContain("Pick at least one kind of work.")
   })
 
   it("switches the provider and sends a vendor with its model and Headroom setting", async () => {
@@ -560,7 +560,7 @@ describe("editing a bucket", () => {
     await render()
     await click(container, "Add bucket")
     typeInto(field("Name"), "Proton mail")
-    await click(container, "digest.summarize")
+    await click(container, "Summaries")
     expect(text()).not.toContain("Sends mail from Proton Mail only")
     await click(container, "Vendor")
     await openVendors()
@@ -569,8 +569,8 @@ describe("editing a bucket", () => {
     expect(text()).toContain("Sends mail from Proton Mail only")
     expect(text()).toContain("Headroom cannot reach Lumo.")
     // A second kind would widen what the signature covers, so none can join it.
-    expect(button(container, "ask.plan").disabled).toBe(true)
-    expect(button(container, "ask.answer").disabled).toBe(true)
+    expect(button(container, "Planning a search").disabled).toBe(true)
+    expect(button(container, "Answering questions").disabled).toBe(true)
     typeInto(field("Model"), "lumo-example")
     await apply()
     await click(container, "Review and save")
@@ -610,7 +610,7 @@ describe("editing a bucket", () => {
     await pick("1, Summaries")
     typeInto(field("Name"), "Changed")
     await click(container, "Discard")
-    expect(text()).not.toContain("Task kinds")
+    expect(text()).not.toContain("Kinds of work")
     expect(bucketNames()[0]).toBe("Bucket 1, Summaries")
   })
 })
@@ -621,7 +621,7 @@ describe("the list", () => {
     await render()
     await click(container, "Add bucket")
     typeInto(field("Name"), "Fresh intents")
-    await click(container, "propose.intents")
+    await click(container, "Turning requests into steps")
     await apply()
     expect(bucketNames()).toHaveLength(4)
     expect(button(container, "Add bucket").disabled).toBe(true)
@@ -643,10 +643,10 @@ describe("the list", () => {
     await render(true)
     await click(container, "Add bucket")
     typeInto(field("Name"), "Fresh")
-    await click(container, "propose.intents")
+    await click(container, "Turning requests into steps")
     await apply()
     expect(bucketNames()).toHaveLength(4)
-    expect(text()).not.toContain("Task kinds")
+    expect(text()).not.toContain("Kinds of work")
   })
 
   it("deletes a bucket on a tap that says what goes", async () => {
@@ -875,6 +875,7 @@ describe("vendor keys", () => {
     const typed = keyField()
     if (typed === null) throw new Error("no key field")
     expect(typed.type).toBe("password")
+    expect(typed.autocomplete).toBe("new-password")
     typeInto(typed, KEY)
     await act(async () => {
       button(card(), "Sign and save key").click()

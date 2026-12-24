@@ -526,7 +526,16 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     )
   })
 
-  it("whatever was drawn before and after, whatever an item is", () => {
+  it("counts letting earlier settings speak again as opening, and ending them as closing", () => {
+    const before = rules([line("area:todos", { act: 1 })])
+    const ended = { ...before, linesOnly: true as const }
+    expect(opensAccess([before], [ended], parties)).toBe(false)
+    expect(opensAccess([before, ended], [ended], parties)).toBe(false)
+    expect(opensAccess([before, ended], [before], parties)).toBe(true)
+  })
+
+  describe("whatever was drawn before and after, whatever an item is", () => {
+    const SETS = 8
     const next = random(11)
     const pick = <T>(list: readonly T[]): T => {
       const one = list[next(list.length)]
@@ -590,39 +599,54 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
       ["strangers"],
       ["yard", "kai", "known"],
     ]
-    let quiet = 0
-    let needless = 0
-    for (let run = 0; run < 4_000; run++) {
-      const before = draw()
-      const after = draw(before)
-      let wider: unknown
-      for (const sure of [0, 55, 100])
-        for (const people of senders)
-          for (const item of [undefined, "m1", "m2"]) {
-            const place = at(
-              [
-                ["boats", sure],
-                ...people.map((id): [string, number] => [id, 100]),
-              ],
-              "email",
-              item
-            )
+    const places = [0, 55, 100].flatMap((sure) =>
+      senders.flatMap((people) =>
+        [undefined, "m1", "m2"].map((item) =>
+          at(
+            [
+              ["boats", sure],
+              ...people.map((id): [string, number] => [id, 100]),
+            ],
+            "email",
+            item
+          )
+        )
+      )
+    )
+    const sets = Array.from({ length: SETS }, () =>
+      Array.from({ length: 4_000 / SETS }, () => {
+        const before = draw()
+        return { before, after: draw(before) }
+      })
+    )
+
+    // Thousands of rules take a busy machine a while, so each set has a time limit of its own.
+    it.each(sets.map((set, index) => ({ set, name: index + 1 })))(
+      "set $name",
+      ({ set }) => {
+        let quiet = 0
+        let needless = 0
+        for (const { before, after } of set) {
+          let wider: unknown
+          for (const place of places) {
             const was = decide([before], place, "claude")
             const is = decide([after], place, "claude")
             if (!noWider(is, was) || is.act > was.act)
               wider ??= { place, was, is }
           }
-      const opens = opensAccess([before], [after], parties)
-      if (wider !== undefined && !opens)
-        throw new Error(JSON.stringify({ before, after, wider }))
-      if (!opens) quiet++
-      else if (wider === undefined) needless++
-    }
-    expect(quiet).toBeGreaterThan(500)
-    // It may ask for the passkey where nothing opens, but seldom.
-    expect(needless).toBeLessThan(400)
-    // It tries thousands of rules, which takes longer than a test may on a busy machine.
-  }, 30_000)
+          const opens = opensAccess([before], [after], parties)
+          if (wider !== undefined && !opens)
+            throw new Error(JSON.stringify({ before, after, wider }))
+          if (!opens) quiet++
+          else if (wider === undefined) needless++
+        }
+        expect(quiet).toBeGreaterThan(500 / SETS)
+        // It may ask for the passkey where nothing opens, but seldom.
+        expect(needless).toBeLessThan(400 / SETS)
+      },
+      30_000
+    )
+  })
 })
 
 describe("accessRulesProblem", () => {

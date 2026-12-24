@@ -94,8 +94,17 @@ import {
   vapidPublicKey,
 } from "./internal/push-crypto"
 import { APNS_KEY, createApnsSender, isApnsKey } from "./internal/push-apns"
-import { parseAssistantSetting } from "@eido/schemas"
-import type { ApnsEnvironment, AssistantSetting } from "@eido/schemas"
+import {
+  parseAssistantSetting,
+  parseBitwardenServer,
+  PASS_MANAGER_NAMES,
+  PASS_MANAGERS,
+} from "@eido/schemas"
+import type {
+  ApnsEnvironment,
+  AssistantSetting,
+  PassManager,
+} from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
@@ -105,6 +114,7 @@ import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
 import { createAssistantWork, workAccess } from "./internal/assistant/work"
+import { mailsSentUnasked } from "./internal/mail-unasked"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -129,11 +139,16 @@ import { createFileReads } from "./internal/files/file-reads"
 import { assertFileHelperInstall } from "./internal/files/file-install"
 import { installFileHelperCopy } from "./internal/files/file-helper-copy"
 import {
-  installPassCli,
-  PASS_DIR,
-  passCliConfig,
+  installPassCommand,
+  PASS_DIRS,
+  passCommandsConfig,
 } from "./internal/pass/install"
+import type { PassCommands } from "./internal/pass/install"
+import { createBwsCli } from "./internal/pass/bws-cli"
+import { createOpCli } from "./internal/pass/op-cli"
 import { createPassCli } from "./internal/pass/pass-cli"
+import type { PassReaders } from "./internal/pass/reader"
+import type { PassCommandStates } from "./internal/pass/routes"
 import { vendorKey } from "./internal/pass/vendor-keys"
 import { CLEAN_DB_FILE, openCleanStore } from "./internal/clean/store"
 import type { CleanStore } from "./internal/clean/store"
@@ -329,9 +344,11 @@ export type GateConfig = {
    * Unix socket, never another host, or `gateConfig` throws. Unused by buckets without it.
    */
   headroom?: HeadroomAddress
-  /** The owner's pinned Proton Pass CLI (ADR 0021); absent leaves Pass off. */
-  passCli?: { path: string; sha256: string }
-  /** The gate vault the web app's connector secret routes seal into (#661). */
+  /** The owner's pinned password manager commands (ADR 0021); a manager without one is off. */
+  passCommands?: PassCommands
+  /** The Bitwarden server `bws` signs in to; absent for Bitwarden's own. */
+  bitwardenServerUrl?: string
+  /** The gate vault the Admin page's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /**
    * The remote assistant relay the gate dials out to (#1186, ADR 0018): its loopback agent port
@@ -545,9 +562,15 @@ export function gateConfig(
     throw new Error("EIDO_FILE_HELPER_SHA256 must be a lowercase SHA-256 pin")
   if (fileHelperPath !== "" && !isAbsolute(fileHelperPath))
     throw new Error("EIDO_FILE_HELPER_PATH must be an absolute path")
-  const passCli = passCliConfig(env)
-  if (passCli !== undefined && vault === undefined)
-    throw new Error("EIDO_PASS_CLI_PATH needs a configured gate vault")
+  const passCommands = passCommandsConfig(env)
+  const passManagers = PASS_MANAGER_NAMES.filter(
+    (manager) => passCommands[manager] !== undefined
+  )
+  if (passManagers[0] !== undefined && vault === undefined)
+    throw new Error(
+      `${PASS_MANAGERS[passManagers[0]].pathEnv} needs a configured gate vault`
+    )
+  const bitwardenServer = parseBitwardenServer(env)
   const requireVault = (service: string): VaultConfig => {
     if (vault === undefined)
       throw new Error(
@@ -602,7 +625,10 @@ export function gateConfig(
     ...(fileHelperPath === ""
       ? {}
       : { fileHelper: { path: fileHelperPath, sha256: fileHelperSha256 } }),
-    ...(passCli === undefined ? {} : { passCli }),
+    ...(passManagers.length === 0 ? {} : { passCommands }),
+    ...(bitwardenServer.url === undefined
+      ? {}
+      : { bitwardenServerUrl: bitwardenServer.url }),
     ...(vault === undefined ? {} : { vault, profileAudit: { vault, epoch } }),
     ...(vault?.kind === "keychain"
       ? {
@@ -849,7 +875,7 @@ export async function runGate(
   let assistantAgent: AssistantAgent | undefined
   let assistantWork: AssistantWork | undefined
   let helperCopy: FileHelperCopy | undefined
-  let passCopy: FileHelperCopy | undefined
+  const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
   let clean: CleanStore | undefined
   let cleanSweep: NodeJS.Timeout | undefined
@@ -956,14 +982,18 @@ export async function runGate(
         config.dataDir
       )
     }
-    if (config.passCli !== undefined) {
-      // The owner's own copy updates itself, so a pin that no longer matches is expected. Pass is
-      // then off until the pin is renewed; it is no reason for the gate not to start (ADR 0021).
-      passCopy = await installPassCli(
-        config.passCli,
-        join(config.dataDir, PASS_DIR)
+    for (const manager of PASS_MANAGER_NAMES) {
+      const command = config.passCommands?.[manager]
+      if (command === undefined) continue
+      // The owner's own copy updates itself, so a pin that no longer matches is expected. That
+      // manager is then off until the pin is renewed; it is no reason for the gate not to start
+      // (ADR 0021).
+      const copy = await installPassCommand(
+        command,
+        join(config.dataDir, PASS_DIRS[manager])
       )
-      if (passCopy === undefined) log("pass_cli_refused", {})
+      if (copy === undefined) log("pass_cli_refused", { manager })
+      else passCopies.set(manager, copy)
     }
     // No fallback: with a bridge configured, a call it cannot carry fails.
     const sessionBridge =
@@ -1120,15 +1150,36 @@ export async function runGate(
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
     const gate = runningGate()
-    const passBinary = passCopy
-    const pass =
-      passBinary === undefined || secretVault === undefined
+    // A manager with no copy still has its reader, which can run nothing but can drop a session.
+    const readerOptions = (manager: PassManager, vault: Vault) => ({
+      binary: async () => passCopies.get(manager)?.verified(),
+      vault,
+      sessionDir: join(config.dataDir, PASS_DIRS[manager], "session"),
+    })
+    const pass: PassReaders | undefined =
+      secretVault === undefined
         ? undefined
-        : createPassCli({
-            binary: () => passBinary.verified(),
-            vault: secretVault,
-            sessionDir: join(config.dataDir, PASS_DIR, "session"),
-          })
+        : {
+            proton_pass: createPassCli(
+              readerOptions("proton_pass", secretVault)
+            ),
+            onepassword: createOpCli(readerOptions("onepassword", secretVault)),
+            bitwarden: createBwsCli({
+              ...readerOptions("bitwarden", secretVault),
+              server:
+                config.bitwardenServerUrl === undefined
+                  ? {}
+                  : { url: config.bitwardenServerUrl },
+            }),
+          }
+    const passCommands: PassCommandStates = Object.fromEntries(
+      PASS_MANAGER_NAMES.filter(
+        (manager) => config.passCommands?.[manager] !== undefined
+      ).map((manager) => [
+        manager,
+        passCopies.has(manager) ? "ready" : "refused",
+      ])
+    )
     // Starts no process until a signed folder is read (ADR 0022).
     drive =
       secretVault === undefined
@@ -1183,7 +1234,7 @@ export async function runGate(
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       ...(bridge === undefined ? {} : { bridge }),
       ...(pass === undefined ? {} : { pass }),
-      passConfigured: config.passCli !== undefined,
+      passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
       ...(cleanStore === undefined ? {} : { clean: cleanStore }),
       fileHelper: nativeFiles,
@@ -1272,11 +1323,13 @@ export async function runGate(
     // assistant, so GET /assistant/work answers 404 and core's poller backs off.
     if (config.assistant !== undefined)
       assistantWork = createAssistantWork({
-        access: () => {
+        access: (asOf) => {
           const { db: current, policy } = state()
+          const mails = mailsSentUnasked(current)
           return workAccess(
             accessState(current).layers,
-            policy.sensitivity.terms
+            policy.sensitivity.terms,
+            mails === undefined ? undefined : { asOf, mails }
           )
         },
       })
@@ -1415,7 +1468,7 @@ export async function runGate(
     checkpoint?.close()
     db.close()
     await helperCopy?.remove()
-    await passCopy?.remove()
+    for (const copy of passCopies.values()) await copy.remove()
     drive?.close()
     clearInterval(cleanSweep)
     clean?.close()
@@ -1436,7 +1489,7 @@ export async function runGate(
       checkpoint?.close()
       db.close()
       await helperCopy?.remove()
-      await passCopy?.remove()
+      for (const copy of passCopies.values()) await copy.remove()
       drive?.close()
       clearInterval(cleanSweep)
       clean?.close()

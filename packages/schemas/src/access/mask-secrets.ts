@@ -36,10 +36,10 @@ const SAID_BESIDE =
 /** "I changed the password to x", but not "reset your password to continue". */
 const SAID_SET =
   /\b(?:chang|set|reset|updat)\p{L}{0,4} (?:[\p{L}-]{1,20} ){0,4}pass(?:word|code|phrase) to\s{1,5}(?!(?:continue|log|sign|get|gain|regain|access|use|start|proceed|keep|make|avoid|protect|be|something|one|a|an|the|your|my|our)\b)(?=\S)/giu
-/** "wifi Harbor, password x." in a list of what to know. */
+/** "wifi Orchard, password x." in a list of what to know. */
 const SAID_LISTED =
   /[,;(][ \t]{0,5}(?:and[ \t]{1,5})?pass(?:word|code)[ \t]{1,5}(?:\([^()\n]{1,20}\)[ \t]{1,5})?(?=\S{3,80}?[ \t]{0,5}(?:[.,;)\n]|$))/giu
-/** "temp password VelvetHarbor2": a word that looks made up, with no sign before it. */
+/** "temp password VelvetOrchard2": a word that looks made up, with no sign before it. */
 const SAID_BARE =
   /(?:[Pp]ass(?:word|code|phrase)|PASSWORD|[Pp]asswd|\b[Pp]wd|\b[Pp][Ww]|\bPIN|\bpin|\b[Cc][Vv][CcVv]2?)[ \t]{1,20}(?:\([^()\n]{1,20}\)[ \t]{1,5})?(?=\S)/gu
 /** What stands after these is the secret whole, spaces and all. */
@@ -251,13 +251,18 @@ function secretsBeside(text: string, under: string): Span[] {
 const RUNS = /[\p{L}\p{N}]+|[^\p{L}\p{N}\s]+/gu
 const isWordChar = (char: string) => /[\p{L}\p{N}]/u.test(char)
 
-/** A value without the signs around it. */
-function bare(value: string): string {
-  let from = 0
-  let to = value.length
-  while (from < to && !isWordChar(value.charAt(from))) from++
-  while (to > from && !isWordChar(value.charAt(to - 1))) to--
-  return value.slice(from, to)
+/**
+ * A value from its first word to its last. The words are walked, since a pattern for the signs at
+ * the end starts again at every sign of a long run inside.
+ */
+function withoutEnds(value: string): string {
+  let start = value.length
+  let end = value.length
+  for (const { 0: word, index } of value.matchAll(/[\p{L}\p{N}]+/gu)) {
+    start = Math.min(start, index)
+    end = index + word.length
+  }
+  return value.slice(start, end)
 }
 
 /**
@@ -270,7 +275,7 @@ function repeats(text: string, found: readonly Span[]): Span[] {
     found
       .flatMap(({ start, end }) => {
         const value = text.slice(start, end)
-        return [value, bare(value)]
+        return [value, withoutEnds(value)]
       })
       .filter(
         (value) =>

@@ -16,10 +16,12 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@eido/ui/components/collapsible"
-import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
+import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { FlatCard as Card } from "@/components/flat-card"
+import { InfoTip } from "@/components/info-tip"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import {
   closeSetting,
   outcomeMessage,
@@ -122,9 +124,7 @@ function FolderCard({
         <h3 id={id} className="min-w-0 truncate text-base font-semibold">
           {folder.name}
         </h3>
-        <Badge variant={locked ? "outline" : "secondary"}>
-          {locked ? "No link" : "Signed"}
-        </Badge>
+        {locked ? <Badge variant="outline">No link</Badge> : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {locked ? (
@@ -217,16 +217,7 @@ function AddFolder({
     }
   }
 
-  const secret = {
-    type: "password",
-    autoComplete: "off",
-    autoCorrect: "off",
-    autoCapitalize: "off",
-    spellCheck: false,
-    "data-1p-ignore": true,
-    "data-lpignore": "true",
-    disabled: busy,
-  } as const
+  const secret = { ...SECRET_INPUT, disabled: busy }
   return (
     <Card role="group" aria-labelledby={`${id}-title`}>
       <CardHeader>
@@ -239,11 +230,6 @@ function AddFolder({
           className="flex flex-col gap-4"
           onSubmit={(event) => void submit(event)}
         >
-          <p className="text-sm text-muted-foreground">
-            In Proton Drive, share the folder with a link that lets people view
-            only, then paste the link here. The gate refuses a link that lets
-            people edit.
-          </p>
           <Field>
             <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
             <Input
@@ -255,11 +241,16 @@ function AddFolder({
             />
           </Field>
           <Field data-invalid={problem !== null || undefined}>
-            <FieldLabel htmlFor={`${id}-link`}>Share link</FieldLabel>
+            <SavedAs name="eido Proton Drive link" />
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={`${id}-link`}>View-only link</FieldLabel>
+              <InfoTip label="How to get a view-only link">
+                In Proton Drive, share the folder with a link that only lets
+                people view; one that lets them edit is refused. The link stays
+                on your Mac and is not shown again.
+              </InfoTip>
+            </div>
             <Input ref={link} id={`${id}-link`} {...secret} />
-            <FieldDescription>
-              Kept in the gate&apos;s vault and never shown again.
-            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor={`${id}-password`}>

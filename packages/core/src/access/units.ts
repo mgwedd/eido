@@ -11,7 +11,7 @@ import { looksLikeRoleSender } from "../obligations/senders"
 import { parseAddress } from "../propose/draft-recipients"
 import { areaOf, sourcesOf } from "./areas"
 import { createSenderReader, directHandle } from "./senders"
-import type { SenderKinds, SenderReader } from "./senders"
+import type { SenderKinds, SenderReader, UnaskedMail } from "./senders"
 import { MAX_TEXT, stillFound, withoutSecrets } from "./text"
 
 // The items the owner's access rules are about (ADR 0023), read from the index: one mail, one
@@ -122,10 +122,12 @@ function addressNames(address: string): string[] {
 export function createUnitReader(
   db: DatabaseSync,
   /** The owner's own addresses. They are on everything, so they say nothing about an item. */
-  own: () => ReadonlySet<string>
+  own: () => ReadonlySet<string>,
+  /** The mails eido sent unasked, as the gate last said. */
+  unasked: () => UnaskedMail | undefined
 ): UnitReader {
   const nameOf = counterpartyReader(db)
-  const senders = createSenderReader(db, own)
+  const senders = createSenderReader(db, own, unasked)
   const placeholders = (list: readonly string[]): string =>
     list.map(() => "?").join(", ")
 
@@ -192,6 +194,12 @@ export function createUnitReader(
     }
   }
 
+  const guests = db.prepare(
+    "SELECT has_attendees FROM calendar_event_facts WHERE sha256 = ?"
+  )
+  const mayHaveGuests = (sha256: string): boolean =>
+    guests.get(sha256)?.["has_attendees"] !== 0
+
   function ownId(area: AccessArea, row: Row): string {
     const sha256 = String(row["sha256"])
     const facts =
@@ -239,6 +247,9 @@ export function createUnitReader(
       people = mail === undefined ? undefined : mailPeople(mail)
     }
     if (people === undefined) return undefined
+    // Nobody is named on an event, but one with guests may be anyone's, as in the gate.
+    if (area === "calendar" && mayHaveGuests(sha256))
+      people = { ...people, senderKinds: undefined }
     const about = withoutSecrets(string(row["title"]) ?? "").trim()
     return {
       area,

@@ -138,7 +138,7 @@ describe("adding a folder", () => {
     const stop = onConnectionsChanged(changed)
     const calls = await open(ONE)
     type("Name", "Home papers")
-    type("Share link", NEW_LINK)
+    type("View-only link", NEW_LINK)
     type("Password on the link", "own words")
     await press("Add with passkey")
     const settings = {
@@ -156,7 +156,7 @@ describe("adding a folder", () => {
         ],
       },
     ])
-    expect(field("Share link").value).toBe("")
+    expect(field("View-only link").value).toBe("")
     expect(field("Password on the link").value).toBe("")
     expect(text()).toContain("Signed and saved.")
     expect(changed).toHaveBeenCalledOnce()
@@ -167,20 +167,26 @@ describe("adding a folder", () => {
   test("sends no password when there is none", async () => {
     const calls = await open(EMPTY)
     type("Name", "Trips")
-    type("Share link", NEW_LINK)
+    type("View-only link", NEW_LINK)
     await press("Add with passkey")
     expect(sent(calls, "/proton-drive/complete")).toMatchObject([
       { secrets: [{ id: "trips", key: "link-secret" }] },
     ])
   })
 
+  test("keeps a browser from filling a saved login into either secret", async () => {
+    await open(EMPTY)
+    expect(field("View-only link").autocomplete).toBe("new-password")
+    expect(field("Password on the link").autocomplete).toBe("new-password")
+  })
+
   test("asks for a name and for a whole share link before anything is sent", async () => {
     const calls = await open(EMPTY)
-    type("Share link", NEW_LINK)
+    type("View-only link", NEW_LINK)
     await press("Add with passkey")
     expect(text()).toContain("Give the folder a name.")
     type("Name", "Trips")
-    type("Share link", "https://drive.proton.me/urls/TOKEN2")
+    type("View-only link", "https://drive.proton.me/urls/TOKEN2")
     await press("Add with passkey")
     expect(text()).toContain("That is not a Proton Drive share link.")
     expect(calls).toHaveLength(1)
@@ -212,7 +218,7 @@ describe("a signed folder", () => {
       { target: "proton-drive", value: { folders: [] } },
     ])
     expect(passkey).not.toHaveBeenCalled()
-    expect(text()).toContain("Done. It took effect at once.")
+    expect(text()).toContain("Done.")
   })
 
   test("stays, and says why, when the gate does not take the removal", async () => {
@@ -298,7 +304,7 @@ describe("what stops it", () => {
     const calls = await open(ONE)
     stubPasskey(() => Promise.reject(new DOMException("no", "NotAllowedError")))
     type("Name", "Home papers")
-    type("Share link", NEW_LINK)
+    type("View-only link", NEW_LINK)
     await press("Add with passkey")
     expect(text()).toContain("Nothing changed.")
     expect(sent(calls, "/proton-drive/complete")).toEqual([])

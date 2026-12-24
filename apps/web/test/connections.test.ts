@@ -17,6 +17,7 @@ import {
   signedOut,
   TODAY,
 } from "./fixtures/connections"
+import { passCommands } from "./pass-commands"
 
 const read = (from: ConnectionsData) => connectionsFrom(from, TODAY)
 const one = (from: ConnectionsData, id: string) => {
@@ -38,7 +39,7 @@ describe("connectionsFrom", () => {
       ["things", "Things", "none", "Not connected"],
       ["apple-eventkit", "Calendar", "none", "Not connected"],
       ["messages", "Messages", "none", "Not connected"],
-      ["proton-pass", "Proton Pass", "none", "Not connected"],
+      ["password-manager", "Password manager", "none", "Not connected"],
       ["proton-drive", "Proton Drive", "none", "Not connected"],
     ])
   })
@@ -215,7 +216,7 @@ describe("connectionsFrom", () => {
     [{}, "so", "1 key"],
     [{ tokenSet: false }, "none", "Not connected"],
     [{ verified: false }, "stopped", "Stopped"],
-    [{ cli: "refused" }, "stopped", "Stopped"],
+    [{ commands: passCommands("refused") }, "stopped", "Stopped"],
     [
       { settings: { ...passSet.settings, tokenExpiresOn: "2026-10-20" } },
       "waits",
@@ -226,11 +227,22 @@ describe("connectionsFrom", () => {
       "stopped",
       "Stopped",
     ],
-  ] as const)("Proton Pass with %j is %s", (change, mark, status) => {
+  ] as const)("A password manager with %j is %s", (change, mark, status) => {
     const view = { ...passSet, ...change } as typeof passSet
     expect(
-      one(data({ pass: { status: "ready", view } }), "proton-pass")
+      one(data({ pass: { status: "ready", view } }), "password-manager")
     ).toMatchObject({ mark, status })
+  })
+
+  it("the manager goes by its own name once it is connected", () => {
+    const named = (view: typeof passSet) =>
+      one(data({ pass: { status: "ready", view } }), "password-manager").name
+    expect(named(passSet)).toBe("Proton Pass")
+    const settings = { ...passSet.settings, manager: "onepassword" as const }
+    expect(named({ ...passSet, settings })).toBe("1Password")
+    expect(named({ ...passSet, settings, tokenSet: false })).toBe(
+      "Password manager"
+    )
   })
 
   it.each([
@@ -250,10 +262,10 @@ describe("connectionsFrom", () => {
       pass: { status: "unreachable" },
       drive: { status: "error" },
     })
-    expect(one(away, "proton-pass")).toMatchObject({
+    expect(one(away, "password-manager")).toMatchObject({
       mark: "stopped",
       needsYou: false,
-      why: "Proton Pass could not be read from the gate.",
+      why: "The password manager could not be read from the gate.",
     })
     expect(one(away, "proton-drive").why).toBe(
       "Proton Drive could not be read from the gate."

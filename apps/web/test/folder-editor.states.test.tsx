@@ -44,19 +44,6 @@ describeStates("Allowed folders edit", [
     message: "Reading the allowed folders…",
   },
   {
-    state: "editing",
-    render: body({
-      status: "editing",
-      checked: false,
-      folders: draftRows([
-        ["notes", "/Users/owner.example/Notes", ".eido-trash"],
-        ["studio", "/Users/owner.example/Studio", ".eido-trash"],
-      ]),
-    }),
-    role: "status",
-    message: "2 folders",
-  },
-  {
     state: "empty",
     render: body({ status: "editing", checked: false, folders: [] }),
     role: "status",

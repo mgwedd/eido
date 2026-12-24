@@ -66,7 +66,7 @@ import {
 } from "./control-checkpoint"
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
-import { pendingIntents, propose } from "./intents"
+import { pendingIntents, propose, transition } from "./intents"
 import type { ProposeInput } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
@@ -426,6 +426,9 @@ describe("phoneHandler: push subscriptions", () => {
     }
     const kept = await subscribe("https://web.push.apple.com/kept")
     await subscribe("https://web.push.apple.com/stale")
+    s.db
+      .prepare("UPDATE push_subscriptions SET created_at = ? WHERE id = ?")
+      .run("2026-10-02T09:00:00.000Z", kept)
     // The stand-in for a row stored before the host check: same signed row, other host.
     s.db
       .prepare("UPDATE push_subscriptions SET endpoint = ? WHERE endpoint = ?")
@@ -434,7 +437,7 @@ describe("phoneHandler: push subscriptions", () => {
         "https://web.push.apple.com/stale"
       )
     expect((await call("GET", "/push/subscriptions", { cookie })).body).toEqual(
-      { subscriptions: [{ id: kept }] }
+      { subscriptions: [{ id: kept, addedAt: "2026-10-02T09:00:00.000Z" }] }
     )
   })
 
@@ -503,8 +506,11 @@ describe("phoneHandler: push subscriptions", () => {
     )
       throw new Error("registration did not return an id")
     const id = registered.body.id
+    s.db
+      .prepare("UPDATE push_subscriptions SET created_at = ? WHERE id = ?")
+      .run("2026-10-02T09:00:00.000Z", id)
     expect((await call("GET", "/push/subscriptions", { cookie })).body).toEqual(
-      { subscriptions: [{ id }] }
+      { subscriptions: [{ id, addedAt: "2026-10-02T09:00:00.000Z" }] }
     )
     expect((await call("POST", `/push/${id}/remove`, { cookie })).status).toBe(
       200
@@ -1325,7 +1331,7 @@ describe("phoneHandler: authenticated settings reads", () => {
             entry.seq !== executed.seq && entry.description !== undefined
         )
         .map((entry) => [entry.action, entry.description])
-    ).toEqual([["intent.transition", "Allowed by your permission settings"]])
+    ).toEqual([["intent.transition", "Allowed by your rules"]])
   })
 
   it("rejects malformed and unsupported audit page query parameters", async () => {
@@ -1960,11 +1966,99 @@ describe("phoneHandler: approvals", () => {
       [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
       [capture]: { title: "Order seeds", thingsTodoId: undefined },
       [reminder]: { title: "Return the ladder", thingsTodoId: undefined },
-      [mail]: { title: undefined, thingsTodoId: undefined },
+      [mail]: {
+        title: "Email to someone@example.com",
+        thingsTodoId: undefined,
+      },
     })
+    expect(JSON.stringify(reply.body)).not.toContain("Not in the list")
     // Core's list, over the data socket, carries none of it.
     expect(JSON.stringify(pendingIntents(s.db))).not.toMatch(
-      /todo-7|blue paint|Order seeds|ladder/
+      /todo-7|blue paint|Order seeds|ladder|someone@example/
+    )
+  })
+
+  it("says who a waiting email goes to and which file it is, and only on the phone's list", async () => {
+    const DANA = "Dana Whitlock <dana@example.invalid>"
+    const others = ["b@example.invalid", "c@example.invalid"]
+    const words = { subject: "Secret plan", body: "Whisper this" }
+    const long = `${"n".repeat(280)}@example.invalid`
+    const cases: [Intent, string | undefined][] = [
+      [
+        { kind: "email.send", args: { to: [DANA, ...others], ...words } },
+        `Email to ${DANA} and 2 more`,
+      ],
+      [
+        { kind: "email.draft", args: { to: [DANA], ...words } },
+        `Draft to ${DANA}`,
+      ],
+      [{ kind: "email.draft", args: { to: [], ...words } }, undefined],
+      [
+        sample("email.reply", { to: ["b\u202e@example.invalid"] }),
+        "Reply to b\ufffd@example.invalid",
+      ],
+      [
+        sample("email.forward", { to: [long] }),
+        `Forward to ${"n".repeat(200)}\u2026`,
+      ],
+      [
+        sample("file.create", {
+          path: "notes/plan.md",
+          content: "Hush",
+        }),
+        "Create plan.md",
+      ],
+      [
+        sample("file.rename", {
+          path: "in/scan\u200b.pdf",
+          newName: "Tax letter.pdf",
+        }),
+        "Rename scan\ufffd.pdf",
+      ],
+      [
+        sample("file.move", {
+          path: "in/bill.pdf",
+          toPath: "2026/bill.pdf",
+        }),
+        "Move bill.pdf",
+      ],
+      [sample("file.delete", { path: "in/old.pdf" }), "Move old.pdf to trash"],
+    ]
+    await signedFileRoots(s.db, {
+      roots: [
+        {
+          id: "notes",
+          root: { path: "/synthetic", dev: "1", ino: "2", trashDir: ".trash" },
+        },
+      ],
+    })
+    const ids = cases.map(([intent]) => {
+      const result = propose(s.db, s.policy, {
+        intent,
+        origin: "reactive",
+        // Everything waits with one of these, a draft too.
+        injection: { reasons: ["fence-tag"] },
+      })
+      if (!result.ok || result.state !== "pending")
+        throw new Error("not pending")
+      return result.intentId
+    })
+    const reply = await call("GET", "/approvals", { cookie })
+    const parsed = validateGatePendingIntentList(reply.body)
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+    const titles = new Map(
+      parsed.value.intents.map(({ id, title }) => [id, title])
+    )
+    expect(ids.map((id) => titles.get(id))).toEqual(
+      cases.map(([, title]) => title)
+    )
+    // What it says and what a file becomes are read in the approval.
+    expect(JSON.stringify(reply.body)).not.toMatch(
+      /Secret plan|Whisper|Hush|Tax letter|2026\/bill/
+    )
+    // Core's list names only a file to be trashed, as it did before.
+    expect(JSON.stringify(pendingIntents(s.db))).not.toMatch(
+      /example\.invalid|scan|bill\.pdf|plan\.md/
     )
   })
 
@@ -2890,9 +2984,15 @@ describe("phoneHandler: approvals", () => {
   describe("GET /executions/not-run (#989)", () => {
     const HASH = "0".repeat(64)
 
+    /** What the owner's approval leaves in the log, which a row is named by. */
+    const approve = (id: string) => {
+      if (intentState(id) === "pending")
+        transition(s.db, id, "approved", "approver")
+    }
+
     function approvedIntent(): string {
       const id = pendingSend()
-      s.db.prepare("UPDATE intents SET state = 'approved' WHERE id = ?").run(id)
+      approve(id)
       return id
     }
 
@@ -2948,6 +3048,7 @@ describe("phoneHandler: approvals", () => {
       const failed = (intent: Intent) => {
         const result = propose(s.db, s.policy, { intent, origin: "proactive" })
         if (!result.ok) throw new Error("not proposed")
+        approve(result.intentId)
         attempt(result.intentId, "execute.failed.upstream_error")
         setState(result.intentId, "failed")
         return result.intentId
@@ -3309,7 +3410,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!things.ok) throw new Error("not proposed")
-      setState(things.intentId, "approved")
+      approve(things.intentId)
       attempt(things.intentId, "execute.refused.connector_unavailable")
       signedPin(s.db, manifest("gmail", MAIL_OPS))
       const pinned = propose(s.db, s.policy, {
@@ -3317,7 +3418,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!pinned.ok) throw new Error("not proposed")
-      setState(pinned.intentId, "approved")
+      approve(pinned.intentId)
       attempt(pinned.intentId, "execute.refused.connector_unavailable")
       const reply = await call("GET", "/executions/not-run", { cookie })
       const parsed = validateGateNotRunList(reply.body)
@@ -3345,7 +3446,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!things.ok) throw new Error("not proposed")
-      setState(things.intentId, "approved")
+      approve(things.intentId)
       attempt(things.intentId, "execute.refused.connector_unavailable")
       signedPin(s.db, manifest("things-two", THINGS_OPS))
       const reply = await call("GET", "/executions/not-run", { cookie })

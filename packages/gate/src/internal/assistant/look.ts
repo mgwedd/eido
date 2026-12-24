@@ -131,6 +131,21 @@ function tellsHidden(
   }).some((part) => "hidden" in part)
 }
 
+/** What core read from the item itself, without what the model on the Mac wrote about it. */
+function withoutModelText(area: LookArea, text: Text): Text {
+  const { id, who, names, when, about, length } = text
+  return {
+    id,
+    ...(who === undefined ? {} : { who }),
+    ...(names === undefined ? {} : { names }),
+    ...(when === undefined ? {} : { when }),
+    // A text conversation has no subject, so its line is the model's.
+    ...(about === undefined || area === "texts" ? {} : { about }),
+    ...(text.text === undefined ? {} : { text: text.text }),
+    ...(length === undefined ? {} : { length }),
+  }
+}
+
 /** A second look for addresses, in the disguises `address.ts` knows, line by line. */
 function withoutAddresses(text: string): string {
   const lines = text
@@ -260,6 +275,7 @@ export async function look(
                       ? PARTS.who
                       : PARTS[zone],
                   cap: summaryCap(level.see, fact.length),
+                  hide: [...level.hide],
                 }
               }),
             },
@@ -272,11 +288,15 @@ export async function look(
   const items: Record<string, string | boolean>[] = []
   let length = 0
   let more = decided.length > given.length
-  for (const { fact } of readable) {
-    const text = texts?.value.items.find((entry) => entry.id === fact.id)
+  for (const { fact, level: asked } of readable) {
+    const found = texts?.value.items.find((entry) => entry.id === fact.id)
     // Decided again: the owner may have closed it while core was writing.
     const level = decideFact(context, area, fact)
-    if (text === undefined || level.see <= 10) continue
+    if (found === undefined || level.see <= 10) continue
+    // What the model wrote was hidden from as the rules were when it was asked.
+    const text = level.hide.every((hide) => asked.hide.includes(hide))
+      ? found
+      : withoutModelText(area, found)
     const view = itemView(context, { fact, level }, text, about)
     if (view === undefined) continue
     length += JSON.stringify(view).length

@@ -354,10 +354,6 @@ function Viewer({
                 />
               </div>
             )}
-            <p className="text-xs text-muted-foreground">
-              Past answers are shown as they were given. Proposals from them are
-              not offered again.
-            </p>
           </CardContent>
         </Card>
       )}

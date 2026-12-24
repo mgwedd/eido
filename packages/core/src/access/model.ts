@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite"
 import type { InferenceQueue } from "../inference/queue"
 import type { ModelClient } from "../inference/types"
 import { readSummary, readTopics, writeSummary, writeTopics } from "./cache"
-import { summarize } from "./summary"
+import { summarize, withoutHidden } from "./summary"
+import type { HiddenFrom } from "./summary"
 import { judgeTopics } from "./topics"
 import type { AccessTopic } from "./topics"
 import type { AccessUnit } from "./units"
@@ -45,17 +46,26 @@ export async function judgeUnit(
   return new Map([...known, ...judged])
 }
 
-/** A summary in at most `length` characters, or undefined when the model gave none to use. */
+/**
+ * A summary in at most `length` characters for a reader this is hidden from, or undefined when the
+ * model gave none to use.
+ */
 export async function summarizeUnit(
   asking: Asking,
   unit: AccessUnit,
-  length: number
+  length: number,
+  hidden: HiddenFrom
 ): Promise<string | undefined> {
   const { db, client, model } = asking
-  const stored = readSummary(db, unit, length, model.modelId)
+  const stored = readSummary(db, unit, length, hidden, model.modelId)
   if (stored?.cap === length) return stored.text
-  const text = await summarize(client, unit, length, limits(asking))
+  const text = await summarize(
+    client,
+    withoutHidden(unit, hidden),
+    length,
+    limits(asking)
+  )
   if (text !== undefined)
-    await writeSummary(db, unit, length, text, model.modelId)
+    await writeSummary(db, unit, length, text, hidden, model.modelId)
   return text
 }

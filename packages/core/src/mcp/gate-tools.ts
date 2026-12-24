@@ -1,10 +1,10 @@
 import type { SettingsClient } from "@eido/gate"
+import { isForbiddenSettingsTool } from "@eido/schemas"
 import type { GateSettingsTools } from "@eido/schemas"
 import type { ToolAuditSink } from "./audit"
 import {
   APPROVAL_RANK,
   DEFAULTS_BY_KIND,
-  FORBIDDEN_TOOLS,
   effectiveConfig,
   type Approval,
   type ParsedArgs,
@@ -246,7 +246,7 @@ export function createToolLimitPrepareTool(deps: {
           "needs tool (a tool name), enabled (true or false) and approval (none, step-up or signed)",
       }
     const tool = args.tool
-    if (FORBIDDEN_TOOLS.some((forbidden) => forbidden === tool))
+    if (isForbiddenSettingsTool(tool))
       return { ok: false, reason: "that capability is never offered" }
     const kind = deps.kinds().get(tool)
     if (kind === undefined)

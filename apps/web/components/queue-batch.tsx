@@ -16,6 +16,7 @@ import {
   RoomProvider,
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Exact } from "@/components/exact"
 import { ApprovalBody, QueueFactsProvider } from "@/components/queue-bodies"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
@@ -46,6 +47,7 @@ import {
 } from "@/lib/queue/batch"
 import { buildCard, type CardView } from "@/lib/queue/card"
 import { NO_TODOS, settledNote, type ThingsTodos } from "@/lib/queue/todos"
+import { exact } from "@/lib/replies/plain"
 import { describeKind, pendingLabel, type PendingIntent } from "@/lib/today"
 
 /** One proposal as reviewed: the gate's prepared approval and the fields read from its payload. */
@@ -61,7 +63,8 @@ type Phase =
   | { step: "signing"; items: Reviewed[] }
   | {
       step: "done"
-      items: Reviewed[]
+      /** What each was called when it was approved: the list lets go of them after. */
+      names: ReadonlyMap<string, string>
       results: GateBatchDecisionResult["items"]
     }
   | { step: "stopped"; message: string }
@@ -98,10 +101,12 @@ function Selection({
                     onCheckedChange={(next) => onToggle(intent.id, next)}
                   />
                 }
-                title={title}
+                title={<Exact>{title}</Exact>}
                 detail={
                   <>
-                    <span className="block">{detail}</span>
+                    <span className="block">
+                      <Exact>{detail}</Exact>
+                    </span>
                     {alone || (!joins && chosen.length < mostWith(chosen)) ? (
                       <span className="block">
                         {alone ? aloneText(intent) : apartText(intent)}
@@ -124,7 +129,7 @@ function nameOf(
   id?: string
 ): string | undefined {
   const item = items.find((i) => i.prepared.intentId === id)
-  return item && itemName(item.view, todos)
+  return item && exact(itemName(item.view, todos))
 }
 
 /** Every field of one proposal, as its own approval shows them. */
@@ -156,7 +161,7 @@ function ReviewedItem({
             {position} of {count} · {view.heading}
           </p>
           <h3 id={id} className="text-base font-semibold break-words">
-            {view.title}
+            <Exact>{view.title}</Exact>
           </h3>
         </div>
         {settled ? <p className="text-sm">{settled}</p> : null}
@@ -184,6 +189,7 @@ function QueueBatch({
   now,
   todos = NO_TODOS,
   offline,
+  onSettled,
   onClose,
   onUnauthenticated,
 }: {
@@ -192,6 +198,8 @@ function QueueBatch({
   /** What Things calls the to-dos proposals name by id. */
   todos?: ThingsTodos
   offline: boolean
+  /** The gate answered: these no longer wait, or none is known to when it did not approve them. */
+  onSettled: (approved: readonly string[]) => void
   /** Leaves batch mode; the queue is read again. */
   onClose: () => void
   onUnauthenticated: () => void
@@ -272,11 +280,20 @@ function QueueBatch({
     const outcome = await (strength === "tap"
       ? tapBatch(prepared)
       : signBatch(prepared))
+    if (outcome.status === "approved")
+      onSettled(outcome.result.items.map(({ intentId }) => intentId))
+    if (outcome.status === "refused" || outcome.status === "unconfirmed")
+      onSettled([])
     switch (outcome.status) {
       case "approved":
         return setPhase({
           step: "done",
-          items,
+          names: new Map(
+            items.map(({ prepared: { intentId } }) => [
+              intentId,
+              nameOf(items, todos, intentId) ?? "",
+            ])
+          ),
           results: outcome.result.items,
         })
       case "cancelled":
@@ -340,7 +357,7 @@ function QueueBatch({
                     }
                   />
                 }
-                title={nameOf(phase.items, todos, intentId)}
+                title={<bdi>{phase.names.get(intentId)}</bdi>}
                 detail={itemText(execution)}
               />
             </li>

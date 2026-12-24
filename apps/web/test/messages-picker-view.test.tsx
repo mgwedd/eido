@@ -223,7 +223,7 @@ describe("a change waiting for a signature", () => {
     await render()
     expect(
       container.querySelector('[data-slot="alert-title"]')?.textContent
-    ).toBe("A change is waiting for your passkey")
+    ).toBe("Waiting for your passkey")
     expect(locked(checkbox("Allow +1 555 0105"))).toBe(true)
     expect(rowText("Allow +1 555 0102, +1 555 0103, +1 555 0104")).toContain(
       "Adding"
