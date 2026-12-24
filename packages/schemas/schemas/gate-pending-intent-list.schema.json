@@ -48,6 +48,10 @@
             "maxLength": 2000,
             "description": "The agent's note on why it proposed the intent; display-only, not part of the payload hash. Absent when the proposal had none."
           },
+          "rationaleFrom": {
+            "description": "`gate` when a remote assistant proposed it, so the list can say who asked. Sent by the phone listener only.",
+            "const": "gate"
+          },
           "title": {
             "type": "string",
             "minLength": 1,

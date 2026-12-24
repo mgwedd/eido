@@ -1,18 +1,23 @@
 "use client"
 
-import Link from "next/link"
 import * as React from "react"
-import { CircleCheck, CircleSlash } from "lucide-react"
+import { CircleCheck, CircleSlash, Fingerprint } from "lucide-react"
 
 import type {
   GateBatchDecisionResult,
   GatePrepareApproval,
 } from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
-import { Item, ItemContent, ItemTitle } from "@eido/ui/components/item"
-import { ModelNote, PayloadFields } from "@/components/approval-parts"
+import {
+  AskedBy,
+  Folds,
+  NotShown,
+  RoomProvider,
+} from "@/components/approval-parts"
+import { ApprovalBody, QueueFactsProvider } from "@/components/queue-bodies"
+import { useOpenThing } from "@/components/things/context"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import {
   BATCH_MAX,
@@ -20,7 +25,8 @@ import {
   prepareBatch,
   signBatch,
 } from "@/lib/approval/batch"
-import { shortHash } from "@/lib/approval/challenge"
+import { formatDayTime } from "@/lib/activity"
+import { whoAsked } from "@/lib/queue/acts"
 import {
   UNCONFIRMED_TEXT,
   aloneText,
@@ -37,6 +43,9 @@ import { describeKind, pendingLabel, type PendingIntent } from "@/lib/today"
 
 /** One proposal as reviewed: the gate's prepared approval and the fields read from its payload. */
 type Reviewed = { prepared: GatePrepareApproval; view: CardView }
+
+/** Several share one button, so none of them opens full size on its own. */
+const IN_BATCH = { whole: false }
 
 type Phase =
   | { step: "selecting"; problem?: string }
@@ -64,41 +73,40 @@ function Selection({
   onToggle: (id: string, checked: boolean) => void
 }) {
   return (
-    <ul className="flex flex-col gap-2">
+    <ThingRows>
       {intents.map((intent) => {
         const eligible = intent.batchEligible === true
         const checked = chosen.has(intent.id)
         const { title, detail } = pendingLabel(intent, now, todos)
         return (
           <li key={intent.id}>
-            <Item
-              variant="outline"
-              size="sm"
-              className="min-h-11 flex-nowrap"
-              render={<label />}
-            >
-              <Checkbox
-                data-batch-item={intent.id}
-                checked={checked}
-                disabled={!eligible || (!checked && chosen.size >= BATCH_MAX)}
-                onCheckedChange={(next) => onToggle(intent.id, next)}
+            <label className="block cursor-pointer has-disabled:cursor-default">
+              <ThingRow
+                mark={
+                  <Checkbox
+                    data-batch-item={intent.id}
+                    checked={checked}
+                    disabled={
+                      !eligible || (!checked && chosen.size >= BATCH_MAX)
+                    }
+                    onCheckedChange={(next) => onToggle(intent.id, next)}
+                  />
+                }
+                title={title}
+                detail={
+                  <>
+                    <span className="block">{detail}</span>
+                    {eligible ? null : (
+                      <span className="block">{aloneText(intent)}</span>
+                    )}
+                  </>
+                }
               />
-              <ItemContent className="min-w-0">
-                <ItemTitle className="line-clamp-none break-words">
-                  {title}
-                </ItemTitle>
-                <span className="text-xs text-muted-foreground">{detail}</span>
-                {eligible ? null : (
-                  <span className="text-xs text-muted-foreground">
-                    {aloneText(intent)}
-                  </span>
-                )}
-              </ItemContent>
-            </Item>
+            </label>
           </li>
         )
       })}
-    </ul>
+    </ThingRows>
   )
 }
 
@@ -111,14 +119,18 @@ function nameOf(
   return item && itemName(item.view, todos)
 }
 
-/** Every field of one proposal, as its own approval card shows them. */
+/** Every field of one proposal, as its own approval shows them. */
 function ReviewedItem({
   item,
+  intent,
+  now,
   todos,
   position,
   count,
 }: {
   item: Reviewed
+  intent: PendingIntent | undefined
+  now: Date
   todos: ThingsTodos
   position: number
   count: number
@@ -129,31 +141,26 @@ function ReviewedItem({
     view.todoId === undefined ? undefined : todos.get(view.todoId)
   )
   return (
-    <li>
-      <article aria-labelledby={id}>
-        <Item
-          variant="outline"
-          className="flex-col flex-nowrap items-stretch gap-3 bg-card"
-        >
+    <li className="py-3">
+      <article aria-labelledby={id} className="flex min-w-0 flex-col gap-3">
+        <div>
           <p className="text-sm text-muted-foreground">
             {position} of {count} · {view.heading}
           </p>
           <h3 id={id} className="text-base font-semibold break-words">
             {view.title}
           </h3>
-          {settled ? <p className="text-sm">{settled}</p> : null}
-          <PayloadFields fields={view.fields} todos={todos} />
-          {prepared.rationale ? (
-            <ModelNote
-              id={`${id}-note`}
-              note={prepared.rationale}
-              from={prepared.rationaleFrom}
-            />
-          ) : null}
-          <p className="text-xs text-muted-foreground">
-            Payload hash · <code>{shortHash(prepared.payloadHash)}</code>
-          </p>
-        </Item>
+        </div>
+        {settled ? <p className="text-sm">{settled}</p> : null}
+        <ApprovalBody intent={prepared} />
+        <AskedBy
+          summary={
+            intent === undefined
+              ? whoAsked(prepared)
+              : `${whoAsked(prepared)}, ${formatDayTime(intent.createdAt, now)}`
+          }
+          of={prepared}
+        />
       </article>
     </li>
   )
@@ -185,6 +192,8 @@ function QueueBatch({
     () => new Set()
   )
   const controller = React.useRef<AbortController>(null)
+  const openThing = useOpenThing()
+  const facts = React.useMemo(() => ({ now, todos }), [now, todos])
   React.useEffect(() => () => controller.current?.abort(), [])
 
   // Queue order, and only proposals that are still waiting and still eligible.
@@ -286,11 +295,9 @@ function QueueBatch({
         aria-label="Batch approval"
         className="flex flex-col items-start gap-3"
       >
-        <Alert variant="destructive">
-          <AlertDescription>{phase.message}</AlertDescription>
-        </Alert>
+        <OutcomeLine role="alert">{phase.message}</OutcomeLine>
         <Button variant="outline" className="min-h-11" onClick={onClose}>
-          Back to queue
+          Back to the list
         </Button>
       </section>
     )
@@ -305,30 +312,38 @@ function QueueBatch({
         >
           {summary.text}
         </OutcomeLine>
-        <ul className="flex flex-col gap-2">
-          {phase.results.map((result) => (
-            <li
-              key={result.intentId}
-              data-execution={result.execution ?? "approved"}
-              className="flex flex-col gap-1 rounded-lg border p-3 text-sm"
-            >
-              <span className="font-medium break-words">
-                {nameOf(phase.items, todos, result.intentId)}
-              </span>
-              <span>{itemText(result.execution)}</span>
+        <ThingRows>
+          {phase.results.map(({ intentId, execution }) => (
+            <li key={intentId} data-execution={execution ?? "approved"}>
+              <ThingRow
+                mark={
+                  <Dot
+                    mark={
+                      execution === undefined || execution === "executed"
+                        ? "so"
+                        : execution === "running"
+                          ? "past"
+                          : "stopped"
+                    }
+                  />
+                }
+                title={nameOf(phase.items, todos, intentId)}
+                detail={itemText(execution)}
+              />
             </li>
           ))}
-        </ul>
-        <div className="flex flex-wrap items-center gap-4">
+        </ThingRows>
+        <div className="flex flex-wrap gap-2">
           <Button className="min-h-11" onClick={onClose}>
-            Back to queue
+            Back to the list
           </Button>
-          <Link
-            href="/activity"
-            className="inline-flex min-h-11 items-center text-sm underline underline-offset-2"
+          <Button
+            variant="ghost"
+            className="min-h-11 text-muted-foreground"
+            onClick={() => openThing("done")}
           >
-            Activity
-          </Link>
+            What eido did
+          </Button>
         </div>
       </section>
     )
@@ -339,43 +354,55 @@ function QueueBatch({
     const count = phase.items.length
     return (
       <section aria-label="Batch approval" className="flex flex-col gap-3">
-        <h2 className="text-base font-semibold">Review {count} proposals</h2>
-        <ol className="flex flex-col gap-3">
-          {phase.items.map((item, index) => (
-            <ReviewedItem
-              key={item.prepared.intentId}
-              item={item}
-              todos={todos}
-              position={index + 1}
-              count={count}
-            />
-          ))}
-        </ol>
-        {busy ? <RunningLine label="Waiting for your passkey" /> : null}
-        {phase.step === "reviewing" && phase.cancelled ? (
-          <OutcomeLine role="status" icon={<CircleSlash />}>
-            Signing cancelled · nothing was sent
-          </OutcomeLine>
-        ) : null}
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            variant="outline"
-            size="lg"
-            className="min-h-11"
-            disabled={busy}
-            onClick={() => setPhase({ step: "selecting" })}
-          >
-            Back
-          </Button>
-          <Button
-            size="lg"
-            className="min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
-            disabled={busy || offline}
-            onClick={() => void approve(phase.items)}
-          >
-            Approve {count} with passkey
-          </Button>
-        </div>
+        <Folds>
+          <QueueFactsProvider value={facts}>
+            <RoomProvider value={IN_BATCH}>
+              <ol className="flex flex-col divide-y">
+                {phase.items.map((item, index) => (
+                  <ReviewedItem
+                    key={item.prepared.intentId}
+                    item={item}
+                    intent={intents.find(
+                      ({ id }) => id === item.prepared.intentId
+                    )}
+                    now={now}
+                    todos={todos}
+                    position={index + 1}
+                    count={count}
+                  />
+                ))}
+              </ol>
+            </RoomProvider>
+          </QueueFactsProvider>
+          {busy ? <RunningLine label="Waiting for your passkey" /> : null}
+          {phase.step === "reviewing" && phase.cancelled ? (
+            <OutcomeLine role="status" icon={<CircleSlash />}>
+              Cancelled. Nothing was sent.
+            </OutcomeLine>
+          ) : null}
+          <NotShown />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              className="min-h-11 px-4"
+              disabled={busy || offline}
+              onClick={() => void approve(phase.items)}
+            >
+              <Fingerprint aria-hidden />
+              <span>
+                Approve {count}
+                <span className="sr-only"> with passkey</span>
+              </span>
+            </Button>
+            <Button
+              variant="outline"
+              className="min-h-11 px-4"
+              disabled={busy}
+              onClick={() => setPhase({ step: "selecting" })}
+            >
+              Back
+            </Button>
+          </div>
+        </Folds>
       </section>
     )
   }
@@ -418,20 +445,20 @@ function QueueBatch({
         chosen={chosen}
         onToggle={toggle}
       />
-      {preparing ? <RunningLine label="Loading the payloads…" /> : null}
+      {preparing ? <RunningLine label="Reading them…" /> : null}
       {phase.step === "selecting" && phase.problem ? (
         <OutcomeLine role="alert">{phase.problem}</OutcomeLine>
       ) : null}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" className="min-h-11" onClick={onClose}>
-          Cancel
-        </Button>
+      <div className="flex flex-wrap gap-2">
         <Button
-          className="min-h-11 flex-1"
+          className="min-h-11 px-4"
           disabled={preparing || offline || chosenIds.length < BATCH_MIN}
           onClick={() => void review()}
         >
           Review {chosenIds.length} selected
+        </Button>
+        <Button variant="outline" className="min-h-11 px-4" onClick={onClose}>
+          Cancel
         </Button>
       </div>
     </section>

@@ -8,17 +8,20 @@ export type BatchGate = {
   nonce?: "ok" | "never" | "unreachable" | "hash-mismatch"
   /** What the pending list holds; the default has two proposals that may be batched. */
   intents?: readonly PendingIntent[]
+  /** Payload texts by intent, instead of the fixtures' own. */
+  payloads?: Readonly<Record<string, string>>
 }
 
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
+
 export function hashOf(intentId: string): string {
-  return createHash("sha256")
-    .update(PAYLOADS[intentId] ?? "")
-    .digest("hex")
+  return sha256(PAYLOADS[intentId] ?? "")
 }
 
 export function stubBatchGate({
   nonce = "ok",
   intents = batchQueue,
+  payloads = {},
 }: BatchGate = {}) {
   const impl = (url: string) => {
     if (url.endsWith("/passkey/status"))
@@ -32,13 +35,15 @@ export function stubBatchGate({
       if (nonce === "never") return new Promise<Response>(() => {})
       if (nonce === "unreachable")
         return Promise.reject(new TypeError("network"))
+      const payload = payloads[prepare] ?? PAYLOADS[prepare] ?? "{}"
       return Promise.resolve(
-        Response.json(
-          batchPrepared(
+        Response.json({
+          ...batchPrepared(
             prepare,
-            nonce === "hash-mismatch" ? "0".repeat(64) : hashOf(prepare)
-          )
-        )
+            nonce === "hash-mismatch" ? "0".repeat(64) : sha256(payload)
+          ),
+          payload,
+        })
       )
     }
     return Promise.resolve(new Response(null, { status: 404 }))
@@ -50,10 +55,10 @@ export function stubBatchGate({
 
 const find = (container: HTMLElement, text: string) =>
   [...container.querySelectorAll("button")].find((button) =>
-    button.textContent?.startsWith(text)
+    button.textContent?.includes(text)
   )
 
-/** True once a button whose text starts so is on screen and enabled. */
+/** True once a button whose text holds this is on screen and enabled. */
 export const ready = (container: HTMLElement, text: string) =>
   find(container, text)?.hasAttribute("disabled") === false
 

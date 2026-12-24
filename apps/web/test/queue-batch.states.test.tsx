@@ -135,7 +135,7 @@ describeStates("Queue batch approval", [
     },
     role: "status",
     selector: `${batch} ul ~ [role=status]`,
-    message: "Loading the payloads…",
+    message: "Reading them…",
   },
   {
     state: "gate unreachable",
@@ -157,8 +157,8 @@ describeStates("Queue batch approval", [
     render: render(),
     settle: reviewing,
     role: "status",
-    selector: `${batch} h2`,
-    message: "Review 2 proposals",
+    selector: `${batch} ol h3`,
+    message: "Call the plumber",
   },
   {
     state: "signing",
@@ -172,7 +172,7 @@ describeStates("Queue batch approval", [
     render: render({}, () => Promise.resolve({ status: "cancelled" })),
     settle: signed,
     role: "status",
-    message: "Signing cancelled · nothing was sent",
+    message: "Cancelled. Nothing was sent.",
   },
   {
     state: "all approved and run",
@@ -209,6 +209,6 @@ describeStates("Queue batch approval", [
     settle: signed,
     role: "alert",
     message:
-      "The gate's answer did not arrive, so the proposals may or may not be approved. Check the queue and Activity before trying again. Nothing runs twice.",
+      "The gate's answer did not arrive, so the proposals may or may not be approved. Look at the list and What eido did before trying again. Nothing runs twice.",
   },
 ])

@@ -1,0 +1,129 @@
+import { describe, expect, test } from "vitest"
+import { actOf, waitsBecause, whoAsked } from "../lib/queue/acts"
+import { FULL_INTENTS } from "./fixtures/approvals"
+
+const act = (kind: string, rest: object) => {
+  const { verb, to, done, sends } = actOf(
+    kind,
+    JSON.stringify({ kind, ...rest })
+  )
+  return [verb, to, done, sends]
+}
+
+describe("actOf", () => {
+  test.each(
+    Object.entries({
+      "email.send": [
+        "Send",
+        "dana@yard.example.invalid and 1 more",
+        "Sent to dana@yard.example.invalid and 1 more",
+        true,
+      ],
+      "email.reply": [
+        "Send",
+        "office@yard.example.invalid",
+        "Sent to office@yard.example.invalid",
+        true,
+      ],
+      "email.forward": [
+        "Forward",
+        "books@example.invalid",
+        "Forwarded to books@example.invalid",
+        true,
+      ],
+      "email.draft": ["Save draft", "Drafts", "Saved in Drafts", false],
+      "email.label": ["Label", "Gmail", "Labelled", false],
+      "email.archive": ["Archive", "Gmail", "Archived", false],
+      "email.markRead": ["Mark unread", "Gmail", "Marked unread", false],
+      "email.trash": ["Move to trash", "Gmail", "Moved to trash", false],
+      "email.untrash": ["Restore", "Gmail", "Restored", false],
+      "messages.send": ["Send", "+15550100", "Sent to +15550100", true],
+      "calendar.create": [
+        "Add and invite",
+        "guest@yard.example.invalid",
+        "Invited guest@yard.example.invalid",
+        true,
+      ],
+      "calendar.edit": [
+        "Change event",
+        "crew@example.invalid",
+        "Changed",
+        true,
+      ],
+      "calendar.delete": ["Cancel event", "Your calendar", "Cancelled", true],
+      "reminder.create": ["Add reminder", "Reminders", "Added", false],
+      "apple.event_create": ["Add event", "Apple Calendar", "Added", false],
+      "apple.event_update": [
+        "Change event",
+        "Apple Calendar",
+        "Changed",
+        false,
+      ],
+      "apple.reminder_create": ["Add reminder", "Reminders", "Added", false],
+      "apple.reminder_complete": ["Complete", "Reminders", "Completed", false],
+      "things.add_todo": ["Add to-do", "Things", "Added", false],
+      "things.update_todo": ["Change to-do", "Things", "Changed", false],
+      "things.schedule_todo": ["Schedule", "Things", "Scheduled", false],
+      "things.complete_todo": ["Complete", "Things", "Completed", false],
+      "things.cancel_todo": ["Cancel to-do", "Things", "Cancelled", false],
+      "things.add_project": ["Add project", "Things", "Added", false],
+      "file.create": ["Create file", "Documents", "Created", false],
+      "file.rename": [
+        "Rename",
+        "Desktop",
+        "Renamed to Slip lease 2027.pdf",
+        false,
+      ],
+      "file.move": ["Move", "Archive", "Moved to Leases/a.pdf", false],
+      "file.delete": ["Move to trash", "Downloads", "Moved to trash", false],
+      "confirm.field": ["Confirm", "Your records", "Confirmed", false],
+    } satisfies Record<
+      keyof typeof FULL_INTENTS,
+      [verb: string, to: string, done: string, sends: boolean]
+    >)
+  )("%s", (kind, words) => {
+    expect(act(kind, FULL_INTENTS[kind as keyof typeof FULL_INTENTS])).toEqual(
+      words
+    )
+  })
+
+  test("words follow the payload where it leaves something out", () => {
+    expect(act("email.archive", { args: {} })[1]).toBe("Your mailbox")
+    expect(act("email.markRead", { args: { read: true } })[0]).toBe("Mark read")
+    expect(act("calendar.create", { args: { guests: [] } })).toEqual([
+      "Add",
+      "Your calendar",
+      "Added",
+      true,
+    ])
+    expect(act("calendar.edit", { args: {} })[1]).toBe("Your calendar")
+    expect(act("file.delete", { args: {} })[1]).toBe("Your folder")
+  })
+
+  test("a kind this version does not know is approved by its own name", () => {
+    expect(act("lights.dim", { args: { level: 40 } })).toEqual([
+      "Approve",
+      "lights.dim",
+      "Done",
+      false,
+    ])
+    expect(act("lights.dim", { connector: "gmail" })[1]).toBe("Gmail")
+    expect(actOf("lights.dim", "not json").verb).toBe("Approve")
+  })
+})
+
+test("who asked comes from what the gate says about the proposal", () => {
+  expect(whoAsked({ origin: "reactive", rationaleFrom: "gate" })).toBe(
+    "Claude asked"
+  )
+  expect(whoAsked({ origin: "reactive" })).toBe("You asked")
+  expect(whoAsked({ origin: "proactive" })).toBe("eido suggests it")
+  expect(whoAsked({ origin: "task" })).toBe("eido suggests it")
+})
+
+test("a kind without a reason of its own waits because the owner approves it", () => {
+  expect(waitsBecause("file.rename")).toBe("It changes your files.")
+  expect(waitsBecause("things.add_todo")).toBe(
+    "You approve this kind of change yourself."
+  )
+})

@@ -168,7 +168,7 @@ describe("InjectionFlag component", () => {
 })
 
 describe("Approval card injection flag & actions", () => {
-  test("flagged intent shows chip and never disables Approve, Edit, or Reject", async () => {
+  test("flagged intent shows chip and never disables Send, Edit or Turn down", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL) => {
@@ -202,34 +202,30 @@ describe("Approval card injection flag & actions", () => {
     })
     await settle()
 
-    // Flag chip is present beside heading
+    // Flag chip is present
     const chip = container.querySelector('[data-slot="injection-flag"] button')
     expect(chip).not.toBeNull()
     expect(chip?.textContent?.trim()).toBe("Possible injection")
 
-    // Heading exists
-    const h2 = container.querySelector("article h2")
-    expect(h2).not.toBeNull()
-
-    // Acceptance criterion: The flag never disables Approve, Edit or Reject
-    const approveBtn = [...container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Approve")
+    // Acceptance criterion: The flag never disables Send, Edit or Turn down
+    const sendBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("Send")
     )
     const editBtn = [...container.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Edit")
     )
-    const rejectBtn = [...container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Reject")
+    const turnDownBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Turn down")
     )
 
-    expect(approveBtn).toBeDefined()
-    expect(approveBtn?.disabled).toBe(false)
+    expect(sendBtn).toBeDefined()
+    expect(sendBtn?.disabled).toBe(false)
 
     expect(editBtn).toBeDefined()
     expect(editBtn?.disabled).toBe(false)
 
-    expect(rejectBtn).toBeDefined()
-    expect(rejectBtn?.disabled).toBe(false)
+    expect(turnDownBtn).toBeDefined()
+    expect(turnDownBtn?.disabled).toBe(false)
   })
 
   test("clean intent in queue shows no injection flag chip", async () => {
