@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "vitest"
-import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
+import type { IntentProposal } from "@eido/gate"
 import { attachment, ingest, mail } from "../context/context.test-support"
 import { proposeIntents } from "./propose"
 import type { ProposalRequest } from "./propose"
@@ -593,8 +598,47 @@ describe("proposeIntents", () => {
       }
       await expect(
         proposeIntents(request, { ...h.deps, gate })
-      ).rejects.toThrow(GateUnavailableError)
+      ).rejects.toMatchObject({ name: "GateUnavailableError" })
       expect(h.completions()).toHaveLength(1)
+    })
+
+    test("a gate that goes away after it took one intent leaves the request unconfirmed", async () => {
+      const second = {
+        kind: "email.archive",
+        args: { messageIds: ["nl-2"] },
+      }
+      const { h, request } = await setup({
+        replies: [reply([ARCHIVE, second])],
+      })
+      const gate = {
+        propose: (proposal: IntentProposal) =>
+          h.gate.proposals.length === 0
+            ? h.gate.propose(proposal)
+            : Promise.reject(new GateUnavailableError("down")),
+      }
+      await expect(
+        proposeIntents(request, { ...h.deps, gate })
+      ).rejects.toThrow(GateUnconfirmedError)
+    })
+
+    test("a gate that goes away after it refused one intent leaves nothing behind", async () => {
+      const second = {
+        kind: "email.archive",
+        args: { messageIds: ["nl-2"] },
+      }
+      const { h, request } = await setup({
+        replies: [reply([ARCHIVE, second])],
+        gate: [{ id: "int_1", tier: "forbidden", state: "rejected" }],
+      })
+      const gate = {
+        propose: (proposal: IntentProposal) =>
+          h.gate.proposals.length === 0
+            ? h.gate.propose(proposal)
+            : Promise.reject(new GateUnavailableError("down")),
+      }
+      await expect(
+        proposeIntents(request, { ...h.deps, gate })
+      ).rejects.toMatchObject({ name: "GateUnavailableError" })
     })
 
     test("a model server error rejects instead of retrying", async () => {

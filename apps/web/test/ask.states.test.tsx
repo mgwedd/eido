@@ -108,6 +108,18 @@ describeStates("Ask designed states", [
     message: "The local model is not responding. Check the Mac.Retry",
   },
   {
+    state: "error: a change that may have been made",
+    render: () =>
+      render({
+        status: "error",
+        question: "Find invoice",
+        reason: "unconfirmed",
+      }),
+    role: "alert",
+    message:
+      "This may have gone through. Look at Activity before you ask again.",
+  },
+  {
     state: "error: anything else",
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "other" }),

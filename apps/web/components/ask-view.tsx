@@ -87,6 +87,7 @@ import {
   screenState,
   submitFollowUp,
   MODEL_DOWN_TEXT,
+  UNCONFIRMED_TEXT,
   type AskState,
   type AskTurn,
   type PendingAsk,
@@ -113,6 +114,12 @@ import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
 
 export type { AskState }
 export type ProposalState = ProposalLoad | { status: "proposing" }
+
+const FAILURE_TEXT = {
+  busy: MODEL_DOWN_TEXT,
+  unconfirmed: UNCONFIRMED_TEXT,
+  other: "Eido couldn't answer this. Try again.",
+} satisfies Record<Extract<PendingAsk, { status: "error" }>["reason"], string>
 
 /** Hands the proposed folder list to the review page, which shows what the Mac finds before signing. */
 function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
@@ -550,18 +557,16 @@ export function AskScreen({
                               <MessageContent>
                                 <Alert variant="destructive">
                                   <AlertDescription>
-                                    <p>
-                                      {state.reason === "busy"
-                                        ? MODEL_DOWN_TEXT
-                                        : "Eido couldn't answer this. Try again."}
-                                    </p>
-                                    <Button
-                                      variant="outline"
-                                      className="min-h-11 self-start"
-                                      onClick={onRetry}
-                                    >
-                                      Retry
-                                    </Button>
+                                    <p>{FAILURE_TEXT[state.reason]}</p>
+                                    {state.reason === "unconfirmed" ? null : (
+                                      <Button
+                                        variant="outline"
+                                        className="min-h-11 self-start"
+                                        onClick={onRetry}
+                                      >
+                                        Retry
+                                      </Button>
+                                    )}
                                   </AlertDescription>
                                 </Alert>
                               </MessageContent>

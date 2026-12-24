@@ -3,6 +3,8 @@ import { GateRequestError } from "@eido/gate"
 import type { IntentClient } from "@eido/gate"
 import type { CoreApiConfirmCardResponse, CoreApiError } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
+import { notedGate } from "../propose/noted"
+import type { Note } from "../propose/noted"
 import { confirmFieldProposal } from "../triage/cards"
 import type { TriageConfig } from "../triage/config"
 import {
@@ -103,6 +105,34 @@ async function resolve(
   )
 }
 
+/** `deferred_confirm_cards` holds the one intent a field's card is. */
+const noteFor = (
+  deps: ConfirmCardDeps,
+  extractionId: number,
+  field: Field
+): Note => ({
+  store: (intentId) =>
+    writeQueueFor(deps.db).run(() => {
+      deps.db.exec(CREATE_TABLE)
+      deps.db
+        .prepare(
+          "INSERT INTO deferred_confirm_cards (extraction_id, field, intent_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (extraction_id, field) DO UPDATE SET intent_id = excluded.intent_id, created_at = excluded.created_at"
+        )
+        .run(
+          extractionId,
+          field,
+          intentId,
+          (deps.now?.() ?? new Date()).toISOString()
+        )
+    }),
+  forget: (intentId) =>
+    writeQueueFor(deps.db).run(() => {
+      deps.db
+        .prepare("DELETE FROM deferred_confirm_cards WHERE intent_id = ?")
+        .run(intentId)
+    }),
+})
+
 async function cardFor(
   deps: ConfirmCardDeps,
   extractionId: number,
@@ -131,7 +161,10 @@ async function cardFor(
   if (proposal === undefined) return notFound
   let stored: Awaited<ReturnType<IntentClient["propose"]>>
   try {
-    stored = await deps.gate.propose({ ...proposal, origin: "proactive" })
+    stored = await notedGate(
+      deps.gate,
+      noteFor(deps, extractionId, field)
+    ).propose({ ...proposal, origin: "proactive" })
   } catch (error) {
     if (error instanceof GateRequestError)
       return {
@@ -148,15 +181,6 @@ async function cardFor(
       message: "the gate's policy refused the confirm card",
     }
 
-  const createdAt = (deps.now?.() ?? new Date()).toISOString()
-  await writeQueueFor(deps.db).run(() => {
-    deps.db.exec(CREATE_TABLE)
-    deps.db
-      .prepare(
-        "INSERT INTO deferred_confirm_cards (extraction_id, field, intent_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (extraction_id, field) DO UPDATE SET intent_id = excluded.intent_id, created_at = excluded.created_at"
-      )
-      .run(extractionId, field, stored.id, createdAt)
-  })
   return {
     ok: true,
     status: 201,
@@ -172,9 +196,9 @@ async function cardFor(
 /**
  * The POST /extractions/confirm-card work. Errors: not_found (no such extraction, or nothing in
  * it left to confirm; nothing is proposed), gate_refused (the gate or its policy refused the card)
- * and, thrown for the handler to answer, GateUnavailableError. Calls for one field, and triage
- * ticks proposing a card for it, run one at a time (`withConfirmFieldGuard`), so a second call
- * sees the card the first one proposed.
+ * and, thrown for the handler to answer, GateUnavailableError and GateUnconfirmedError. Calls for
+ * one field, and triage ticks proposing a card for it, run one at a time (`withConfirmFieldGuard`),
+ * so a second call sees the card the first one proposed, also when its answer was lost.
  */
 export function createConfirmCardResolver(
   deps: ConfirmCardDeps

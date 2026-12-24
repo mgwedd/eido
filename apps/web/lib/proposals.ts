@@ -26,6 +26,8 @@ export type ProposeResult =
   | { status: "answered"; response: CoreApiProposalResponse }
   | { status: "unauthenticated" }
   | { status: "unreachable" }
+  /** Core lost the gate's answer: a change may wait, or may have been made. */
+  | { status: "unconfirmed" }
   /** Core could not get an answer from the local model. */
   | { status: "model_down" }
   /** Core takes no more requests this hour. */
@@ -37,7 +39,8 @@ const UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 504])
 
 /**
  * Sends the owner's request to core's POST /proposals. A throwing fetch, a 502 or 504 from the
- * proxy and core's gate_unavailable all mean nothing reached the gate (unreachable); core's busy
+ * proxy and core's gate_unavailable all mean nothing reached the gate (unreachable), core's
+ * unconfirmed that something may have; core's busy
  * means the local model gave no answer, and rate_limited that this hour's requests are used up. Every
  * other failure, including a reply that does not match the schema, is a plain error. `picks` are the
  * choices the owner made after core answered `needs_connector` or `needs_choice`.
@@ -81,6 +84,8 @@ export async function requestProposals(
   switch (error.value.error.code) {
     case "gate_unavailable":
       return { status: "unreachable" }
+    case "unconfirmed":
+      return { status: "unconfirmed" }
     case "busy":
       return { status: "model_down" }
     case "rate_limited":
@@ -139,13 +144,16 @@ export async function proposeTodo(
   if (response.status === 401) return { status: "unauthenticated" }
   const body: unknown = await response.json().catch(() => null)
   if (!response.ok) {
+    if (UNREACHABLE_STATUSES.has(response.status))
+      return { status: "unreachable" }
     const error = validateCoreApiError(body)
-    return {
-      status:
-        UNREACHABLE_STATUSES.has(response.status) ||
-        (error.ok && error.value.error.code === "gate_unavailable")
-          ? "unreachable"
-          : "error",
+    switch (error.ok ? error.value.error.code : undefined) {
+      case "gate_unavailable":
+        return { status: "unreachable" }
+      case "unconfirmed":
+        return { status: "unconfirmed" }
+      default:
+        return { status: "error" }
     }
   }
   const stored = validateGateProposeResult(body)

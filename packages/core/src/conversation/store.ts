@@ -40,6 +40,8 @@ export interface ConversationStore {
    * turn. An assistant turn may carry the `route` Ask took.
    */
   appendTurn(conversationId: string, turn: RawTurn): Promise<void>
+  /** Whether a turn with this id is stored, in any conversation. */
+  hasTurn(turnId: string): boolean
   /** The raw turns of a conversation in order; empty when it does not exist. */
   getTurns(conversationId: string): RawTurn[]
   /**
@@ -298,6 +300,14 @@ export function createConversationStore(
         seq,
         text: turn.text,
       })
+    },
+
+    hasTurn(turnId) {
+      return (
+        db
+          .prepare("SELECT 1 FROM conversation_turns WHERE id = ?")
+          .get(turnId) !== undefined
+      )
     },
 
     getTurns,

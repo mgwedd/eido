@@ -353,6 +353,100 @@ describe("a change asked for in Ask", () => {
       },
     ])
   })
+
+  describe("sent again", () => {
+    const ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    const ASKED = { question: "Add a to-do to water the plants", askId: ID }
+
+    /** Core's API over a plane whose model writes `replies`; `restart` forgets what it remembers. */
+    async function served(replies: string[]) {
+      gate = await startFakeGate([])
+      const local = await startLocalModel(replies)
+      model = local.model
+      const env = {
+        EIDO_GATE_SOCKET: gate.socketPath,
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: local.port,
+      }
+      const config = dataPlaneConfig({
+        EIDO_DATA_DIR: join(dir, "data"),
+        EIDO_CORE_PORT: "0",
+        ...env,
+      })
+      const running = (plane = runDataPlane(config, env))
+      let api = await serveDataPlane(running, config.api)
+      return {
+        turns: () => running.conversation?.getTurns("ask") ?? [],
+        restart: async () => {
+          await api.close()
+          api = await serveDataPlane(running, config.api)
+        },
+        close: () => api.close(),
+        post: async (path: string, body: object) => {
+          const url = `http://127.0.0.1:${String(api.port)}${path}`
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+          const answer: unknown = await response.json()
+          return { status: response.status, answer }
+        },
+      }
+    }
+
+    const PROPOSE = JSON.stringify({ route: "propose" })
+    const PROPOSED = JSON.stringify({ result: "intents", intents: [TODO] })
+
+    it("with its askId proposes once, and is unconfirmed after a restart", async () => {
+      const core = await served([PROPOSE, PROPOSED, PROPOSE, PROPOSED])
+      const first = await core.post("/ask", ASKED)
+      expect(first.status).toBe(200)
+      expect(await core.post("/ask", ASKED)).toEqual(first)
+      await core.restart()
+      expect(await core.post("/ask", ASKED)).toMatchObject({
+        status: 503,
+        answer: { error: { code: "unconfirmed" } },
+      })
+      expect(gate?.proposals).toHaveLength(1)
+      expect(core.turns().map(({ id, role }) => [role, id === ID])).toEqual([
+        ["user", true],
+        ["assistant", false],
+      ])
+      await core.close()
+    })
+
+    it("after a failure that proposed nothing runs again, with the question in the thread once", async () => {
+      const core = await served([PROPOSE, PROPOSED, PROPOSE, PROPOSED])
+      await gate?.close()
+      expect(await core.post("/ask", ASKED)).toMatchObject({
+        status: 503,
+        answer: { error: { code: "gate_unavailable" } },
+      })
+      gate = await startFakeGate([])
+      expect((await core.post("/ask", ASKED)).status).toBe(200)
+      expect(gate.proposals).toHaveLength(1)
+      expect(core.turns().map(({ role }) => role)).toEqual([
+        "user",
+        "assistant",
+      ])
+      const [, , routed] = model?.completions() ?? []
+      const said = JSON.stringify(routed?.turns).split(ASKED.question)
+      expect(said).toHaveLength(2)
+      await core.close()
+    })
+
+    it("as a request with a pick keeps the mark that it was said aloud", async () => {
+      const core = await served([PROPOSED])
+      await core.post("/proposals", {
+        text: ASKED.question,
+        picks: { thingsList: "inbox" },
+        spoken: true,
+      })
+      expect(gate?.proposals).toMatchObject([{ spoken: true }])
+      await core.close()
+    })
+  })
 })
 
 describe("prepared replies", () => {

@@ -198,6 +198,8 @@ export function draftFailureMessage(reason: DraftReplyFailure): string {
       return "Too many drafts this hour. Try again later."
     case "gate_unavailable":
       return "Gate unreachable. Nothing was saved. Try again."
+    case "unconfirmed":
+      return "This may have been saved. Try again to see: Eido does not draft it twice."
     case "invalid_transition":
       return "This reply is no longer open. Reload the page."
     case "invalid":

@@ -231,6 +231,7 @@ describe("lib/replies", () => {
       [422, "no_draft"],
       [503, "busy"],
       [503, "gate_unavailable"],
+      [503, "unconfirmed"],
       [403, "forbidden"],
     ] as const)(
       "%i %s is a failure carrying core's code",

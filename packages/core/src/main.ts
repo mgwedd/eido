@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { DatabaseSync } from "node:sqlite"
 import {
+  GateUnconfirmedError,
   createAssistantWorkClient,
   createAuditClient,
   createInferenceClient,
@@ -2101,12 +2102,13 @@ export async function serveDataPlane(
             onText?: (delta: string) => void
             conversationId: string
             spoken: boolean
+            askId?: string
           }
         ) => {
           const propose: AskProposer | undefined =
             proposeFromText === undefined
               ? undefined
-              : (text) => proposeFromText(text, {}, caller.spoken)
+              : (text) => proposeFromText(text, {}, { spoken: caller.spoken })
           const onText =
             caller.onText === undefined ? {} : { onText: caller.onText }
           const settings: AskSettingsDeps = {
@@ -2140,7 +2142,7 @@ export async function serveDataPlane(
             })
           }
           const queue = await getQueue()
-          const { conversationId } = caller
+          const { conversationId, askId = randomUUID() } = caller
           const collectionId =
             conversation.getConversation(conversationId)?.collectionId ?? null
           const askBudgetTokens = Math.max(
@@ -2163,15 +2165,19 @@ export async function serveDataPlane(
             return compactAskResult(command.reply)
           }
           await plane.freshen()
-          const priorTurns = conversation.getTurns(conversationId)
+          // A question asked again after a failure is stored already, with no answer.
+          const priorTurns = conversation
+            .getTurns(conversationId)
+            .filter((turn) => turn.id !== askId)
           const digest = conversation.getConversationDigest(conversationId)
-          await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
-            role: "user",
-            text: question,
-            at: new Date().toISOString(),
-            sources: [],
-          })
+          if (!conversation.hasTurn(askId))
+            await conversation.appendTurn(conversationId, {
+              id: askId,
+              role: "user",
+              text: question,
+              at: new Date().toISOString(),
+              sources: [],
+            })
           const compacted = await compactConversation(
             priorTurns,
             compactOptions,
@@ -2205,14 +2211,21 @@ export async function serveDataPlane(
             ...(collectionId === null ? {} : { collectionId }),
             ...onText,
           })
-          await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
-            role: "assistant",
-            text: result.answer,
-            at: new Date().toISOString(),
-            sources: result.citations.map((citation) => citation.tag),
-            ...(result.route === undefined ? {} : { route: result.route }),
-          })
+          try {
+            await conversation.appendTurn(conversationId, {
+              id: randomUUID(),
+              role: "assistant",
+              text: result.answer,
+              at: new Date().toISOString(),
+              sources: result.citations.map((citation) => citation.tag),
+              ...(result.route === undefined ? {} : { route: result.route }),
+            })
+          } catch (error) {
+            // The change was proposed all the same: only the answer that says so is lost.
+            throw result.route === "propose"
+              ? new GateUnconfirmedError("the answer was not stored")
+              : error
+          }
           return result
         }
   // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).
@@ -2352,9 +2365,9 @@ export async function serveDataPlane(
       ? {}
       : {
           // The request box; Ask's own propose route has freshened already.
-          proposeFromText: async (text, picks) => {
+          proposeFromText: async (text, picks, options) => {
             await plane.freshen()
-            return proposeFromText(text, picks)
+            return proposeFromText(text, picks, options)
           },
         }),
     confirmCard: plane.confirmCard,

@@ -113,6 +113,13 @@ describe("readAskStream", () => {
     expect(end).toEqual({ status: "error", reason: "busy" })
   })
 
+  test("an unconfirmed change keeps its own reason", async () => {
+    const unconfirmed = { error: { code: "unconfirmed", message: "x" } }
+    expect(
+      await readAskStream(body([event("error", unconfirmed)]), collect().onText)
+    ).toEqual({ status: "error", reason: "unconfirmed" })
+  })
+
   test("only core's busy code says the model is not answering", async () => {
     const reasonFor = async (data: unknown) =>
       readAskStream(body([event("error", data)]), collect().onText)

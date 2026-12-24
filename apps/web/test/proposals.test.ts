@@ -140,6 +140,7 @@ describe("requestProposals", () => {
   test.each([
     ["the local model gave no answer", "busy", 503, "model_down"],
     ["this hour's requests are used up", "rate_limited", 429, "limited"],
+    ["the change may have been made", "unconfirmed", 503, "unconfirmed"],
   ])("tells when %s", async (_, code, status, result) => {
     vi.stubGlobal(
       "fetch",
@@ -225,6 +226,17 @@ describe("proposeTodo", () => {
           )
         ),
       "unreachable",
+    ],
+    [
+      "the gate's answer lost",
+      () =>
+        Promise.resolve(
+          Response.json(
+            { error: { code: "unconfirmed", message: "x" } },
+            { status: 503 }
+          )
+        ),
+      "unconfirmed",
     ],
     [
       "an ended session",

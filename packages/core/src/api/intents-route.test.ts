@@ -1,4 +1,8 @@
-import { GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
 import type { IntentClient } from "@eido/gate"
 import type { GateProposeResult } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -60,14 +64,51 @@ describe("POST /intents", () => {
     expect(await response.json()).toEqual(RESULT)
     expect(propose).toHaveBeenCalledWith({
       ...PROPOSAL,
+      waits: true,
       sensitivity: "sensitive",
     })
   })
 
-  test("always forwards sensitivity sensitive, so nothing over HTTP runs on the auto tier", async () => {
-    const response = await call({ ...PROPOSAL, extra: undefined })
-    expect(response.status).toBe(200)
-    expect(propose.mock.calls[0]?.[0].sensitivity).toBe("sensitive")
+  test("keeps the mark of a spoken proposal", async () => {
+    await call({ ...PROPOSAL, spoken: true })
+    expect(propose.mock.calls[0]?.[0]).toMatchObject({
+      spoken: true,
+      waits: true,
+    })
+  })
+
+  test("a proposal the gate refuses is gate_refused, not a failure of core", async () => {
+    propose.mockRejectedValue(
+      new GateRequestError(422, "invalid_payload", "$.args.to: private words")
+    )
+    const response = await call(PROPOSAL)
+    expect(response.status).toBe(422)
+    expect(await response.json()).toEqual({
+      error: {
+        code: "gate_refused",
+        message: "the gate refused the proposal",
+      },
+    })
+  })
+
+  test("a gate that cannot take proposals now is gate_unavailable", async () => {
+    propose.mockRejectedValue(
+      new GateRequestError(500, "unavailable", "locked")
+    )
+    const response = await call(PROPOSAL)
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({
+      error: { code: "gate_unavailable" },
+    })
+  })
+
+  test("a proposal whose answer was lost is unconfirmed", async () => {
+    propose.mockRejectedValue(new GateUnconfirmedError("no answer"))
+    const response = await call(PROPOSAL)
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({
+      error: { code: "unconfirmed", message: "a change may have been made" },
+    })
   })
 
   test("refuses a cross-site browser request before calling the gate", async () => {

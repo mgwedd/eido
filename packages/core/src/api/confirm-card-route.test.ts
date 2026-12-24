@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "vitest"
-import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
 import type { IntentProposal, IntentStatus, ProposeResult } from "@eido/gate"
 import {
   validateCoreApiConfirmCardResponse,
@@ -266,6 +270,25 @@ describe("confirm-card resolver", () => {
     expect(await resolver(id)).toMatchObject({
       body: { intentId: "int_2", created: true },
     })
+  })
+
+  test("a card whose answer was lost is found by the next call", async () => {
+    const statuses: Record<string, StatusAnswer> = {}
+    const gate = gateFake({
+      propose: () => new GateUnconfirmedError("no answer"),
+      statuses,
+    })
+    const { db, doc, resolver } = await setup(gate)
+    const id = await extraction(db, doc, { action: 0.5 })
+    await expect(resolver(id)).rejects.toThrow(GateUnconfirmedError)
+    const card = gate.proposals[0]?.id ?? ""
+    statuses[card] = {}
+    expect(await resolver(id)).toMatchObject({
+      ok: true,
+      status: 200,
+      body: { intentId: card, created: false },
+    })
+    expect(gate.proposals).toHaveLength(1)
   })
 
   test("a missing extraction is not found and proposes nothing", async () => {
