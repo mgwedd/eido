@@ -1,9 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
 import { validateGateUndoRunRequest } from "@eido/schemas"
-import type { GateUndoResult, GateUndoRunResult } from "@eido/schemas"
+import type {
+  GateApiError,
+  GateUndoResult,
+  GateUndoRunResult,
+} from "@eido/schemas"
 import type { ExecutionResult } from "../executor"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
+import { heldBefore } from "../things/things-undo"
 import { BATCH_REPLY_MS, forAWhile } from "./batch"
 import { notRunOutcome } from "./execution-outcome"
 import { invalid, jsonBody } from "./shared"
@@ -45,10 +50,18 @@ export async function undo(
     )
   }
   try {
-    const outcome = await undoOne(state.db, id, executeUndo)
-    if (outcome !== "undone") return UNDO_REFUSALS[outcome]
-    const response: GateUndoResult = { id, undone: true }
-    return { status: 200, body: response }
+    const { outcome, ...rest } = await undoOne(state.db, id, executeUndo)
+    if (outcome === "undone") {
+      const response: GateUndoResult = { id, undone: true, ...rest }
+      return { status: 200, body: response }
+    }
+    if (rest.notPutBack === undefined) return UNDO_REFUSALS[outcome]
+    const changed: GateApiError = {
+      code: "changed_since",
+      notPutBack: rest.notPutBack,
+      message: "it was changed again since, so eido left it as it is",
+    }
+    return { status: 409, body: changed }
   } finally {
     claimed.release(id)
   }
@@ -83,7 +96,7 @@ export async function undoRun(
     state.db,
     [...ids].sort((a, b) => (seq.get(b) ?? 0) - (seq.get(a) ?? 0))
   )
-  const outcomes = new Map<string, UndoOutcome>()
+  const outcomes = new Map<string, Undone>()
   const work = async () => {
     try {
       for (const id of claimed.ids) {
@@ -96,7 +109,10 @@ export async function undoRun(
   }
   await forAWhile(work(), replyMs)
   const result: GateUndoRunResult = {
-    items: ids.map((id) => ({ id, outcome: shown(outcomes.get(id)) })),
+    items: ids.map((id) => {
+      const { outcome, ...rest } = outcomes.get(id) ?? {}
+      return { id, outcome: shown(outcome), ...rest }
+    }),
   }
   return { status: 200, body: result }
 }
@@ -108,6 +124,25 @@ type UndoOutcome =
   | "cannot"
   | "unavailable"
   | "unknown"
+
+/** How one undo ended, and what of the item it left as it is. */
+type Undone = { outcome: UndoOutcome; notPutBack?: NotPutBack }
+type NotPutBack = NonNullable<GateUndoResult["notPutBack"]>
+
+/** The parts an undo left, each with what stood there before, for the owner alone. */
+function leftAsIs(
+  db: DatabaseSync,
+  id: string,
+  fields: unknown
+): Pick<Undone, "notPutBack"> {
+  if (!Array.isArray(fields) || fields.length === 0) return {}
+  const stored = db
+    .prepare("SELECT inverse_op FROM executions WHERE intent_id = ?")
+    .get(id)?.["inverse_op"]
+  if (typeof stored !== "string") return {}
+  const [first, ...rest] = heldBefore(JSON.parse(stored), fields)
+  return first === undefined ? {} : { notPutBack: [first, ...rest] }
+}
 
 const shown = (
   outcome: UndoOutcome | undefined
@@ -157,29 +192,49 @@ async function undoOne(
   db: DatabaseSync,
   id: string,
   executeUndo: (id: string) => Promise<ExecutionResult>
-): Promise<UndoOutcome> {
+): Promise<Undone> {
   if (
     db.prepare("SELECT 1 FROM execution_undos WHERE intent_id=?").get(id) !==
     undefined
   )
-    return "already_undone"
+    return { outcome: "already_undone" }
   let result: ExecutionResult
   try {
     result = await executeUndo(id)
   } catch {
-    return "unknown"
+    return { outcome: "unknown" }
   }
-  if (result.ok) return "undone"
-  if (result.code === "not_found") return "not_found"
+  if (result.ok)
+    return {
+      outcome: "undone",
+      ...leftAsIs(
+        db,
+        id,
+        typeof result.result === "object" &&
+          result.result !== null &&
+          "notPutBack" in result.result
+          ? result.result.notPutBack
+          : undefined
+      ),
+    }
+  return {
+    outcome: refusedAs(result.code),
+    ...leftAsIs(db, id, result.notPutBack),
+  }
+}
+
+function refusedAs(code: string): Exclude<UndoOutcome, "undone"> {
+  if (code === "not_found") return "not_found"
   // The undo may have run: the same rule that reports an execute as `unknown` (#922). It is never
   // "cannot be undone", which tells the owner nothing moved; the claim is kept, so a retry answers
   // the same and the attempt is never repeated.
-  if (notRunOutcome(result.code, null) === "unknown") return "unknown"
-  return result.code === "upstream_error" ||
-    result.code === "session_unavailable" ||
-    result.code === "connector_unavailable" ||
-    result.code === "connector_misconfigured" ||
-    result.code === "unknown_writer"
+  if (notRunOutcome(code, null) === "unknown") return "unknown"
+  return code === "upstream_error" ||
+    code === "session_unavailable" ||
+    code === "connector_unavailable" ||
+    code === "connector_misconfigured" ||
+    code === "item_unreadable" ||
+    code === "unknown_writer"
     ? "unavailable"
     : "cannot"
 }

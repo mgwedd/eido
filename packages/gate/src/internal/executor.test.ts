@@ -1,3 +1,4 @@
+import { withState } from "./things/fake-things.test-support"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -1159,8 +1160,8 @@ describe("executor", () => {
       tamper?: (real: UpstreamWriter) => UpstreamWriter
     ) {
       s = setup([thingsManifest()])
-      const runner = vi.fn<ThingsScriptRunner>(() =>
-        Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n")
+      const runner = vi.fn<ThingsScriptRunner>(
+        withState(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n"))
       )
       const writers = THINGS_WRITERS.map((w) =>
         tamper !== undefined && w.kind === kind ? tamper(w) : w

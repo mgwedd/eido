@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { validateGateAuditPage } from "@eido/schemas"
-import type { ConnectorManifest, Intent } from "@eido/schemas"
+import { validateGateApiError, validateGateAuditPage } from "@eido/schemas"
+import type { ConnectorManifest, GateUndoResult, Intent } from "@eido/schemas"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { verifyChain } from "../audit"
 import { createExecutor } from "../executor"
 import { editIntent, propose } from "../intents"
 import { auditPage } from "../phone/pages"
+import { undo } from "../phone/undo"
 import {
   THINGS_OPS,
   auditRows,
@@ -118,6 +119,17 @@ function offered(id: string) {
   )?.undo
 }
 
+/** What the phone is told of an Undo. */
+const undone = (f: ReturnType<typeof ready>) =>
+  undo(
+    { db: f.db } as Parameters<typeof undo>[0],
+    {
+      body: () => Promise.resolve({ ok: true, text: "{}" }),
+    } as unknown as Parameters<typeof undo>[1],
+    f.id,
+    (id) => f.executor.undo(id)
+  )
+
 /** What the person sees of an item: everything but the clock-like modification counter. */
 const seen = (item: FakeItem) => ({ ...item, modified: 0 })
 
@@ -161,6 +173,14 @@ const CHANGES: {
     },
   },
   {
+    name: "schedule from Today",
+    before: { today: true, activation: TODAY },
+    intent: {
+      kind: "things.schedule_todo",
+      args: { id: ITEM_ID, when: "2027-01-15" },
+    },
+  },
+  {
     name: "update of every text field and the deadline, one of them empty before",
     before: { notes: "", tags: "Home", due: "2027-03-01", inbox: true },
     intent: {
@@ -200,10 +220,8 @@ describe.each(["approval", "auto"] as const)("undo of a %s change", (tier) => {
       expect(seen(things.item(ITEM_ID))).toEqual(original)
       expect(offered(f.id)).not.toBe("available")
       const restore = things.calls.at(-1)
-      expect([restore?.script, restore?.key]).toEqual([
-        "restore-item",
-        `${f.id}:undo`,
-      ])
+      expect(restore?.script).toBe("restore-item")
+      expect(restore?.key).toMatch(new RegExp(`^${f.id}:undo:[0-9a-f]{16}$`))
       expect(verifyChain(f.db).ok).toBe(true)
     }
   )
@@ -248,33 +266,218 @@ describe("only what the change altered is put back", () => {
 })
 
 describe("an item changed after eido's write", () => {
-  it.each([
-    ["its title", { name: "Edited by hand" }],
-    ["its status", { status: "completed" }],
-    ["nothing visible but its modification date", {}],
-  ] as const)(
-    "is not touched when the change is %s, and the refusal says so",
-    async (_name, edit) => {
+  const update: Intent = {
+    kind: "things.update_todo",
+    args: {
+      id: ITEM_ID,
+      title: "New title",
+      notes: "New notes",
+      tags: ["Work"],
+      deadline: "2027-03-01",
+      when: "2027-01-15",
+      project: PROJECT_ID,
+    },
+  }
+  const before = {
+    tags: "Home",
+    due: "2027-02-01",
+    someday: true,
+    areaId: AREA_ID,
+  }
+  /** Each part of the item, as the owner might change it later, and what the undo says of it. */
+  const LATER: [string, Partial<FakeItem>, object][] = [
+    ["its title", { name: "Mine" }, { field: "title", before: "Old title" }],
+    ["its notes", { notes: "Mine" }, { field: "notes", before: "Old notes" }],
+    ["its tags", { tags: "Mine" }, { field: "tags", before: "Home" }],
+    [
+      "its deadline",
+      { due: "2028-01-01" },
+      { field: "deadline", before: "2027-02-01" },
+    ],
+    ["its day", { activation: "2028-01-01" }, { field: "place" }],
+    ["its project", { projectId: "" }, { field: "project" }],
+    [
+      "its place, by moving it to the Trash",
+      { trashed: true },
+      { field: "place" },
+    ],
+  ]
+
+  it.each(LATER)(
+    "invariant: %s stays as the owner made it, and all the rest is put back",
+    async (_, edit, says) => {
+      const things = fakeThings({ [ITEM_ID]: fakeItem(before) })
+      const original = seen(things.item(ITEM_ID))
+      const f = ready(update, things.run, "auto")
+      await f.executor.execute(f.id)
+      things.touch(ITEM_ID, edit)
+      const reply = await undone(f)
+      expect(reply.status).toBe(200)
+      const { notPutBack } = reply.body as GateUndoResult
+      expect(notPutBack).toEqual(expect.arrayContaining([says]))
+      const now = seen(things.item(ITEM_ID))
+      if (!("trashed" in edit)) {
+        expect(notPutBack).toHaveLength(1)
+        // A day moved by hand keeps the to-do out of Someday, where it was.
+        expect(now).toEqual({
+          ...original,
+          ...edit,
+          ...("activation" in edit ? { someday: false } : {}),
+          ...("projectId" in edit ? { areaId: "" } : {}),
+        })
+      }
+      expect(now).toMatchObject(edit)
+    }
+  )
+
+  it("puts the rest back when it was only touched, finished or renamed", async () => {
+    for (const edit of [
+      {},
+      { status: "completed" },
+      { name: "Mine" },
+    ] as const) {
       const things = fakeThings({ [ITEM_ID]: fakeItem({ inbox: true }) })
       const f = ready(
-        {
-          kind: "things.update_todo",
-          args: { id: ITEM_ID, notes: "From eido" },
-        },
+        { kind: "things.update_todo", args: { id: ITEM_ID, notes: "eido's" } },
         things.run
       )
       await f.executor.execute(f.id)
       things.touch(ITEM_ID, edit)
-      const edited = { ...things.item(ITEM_ID) }
-
-      const refused = { ok: false, code: "item_changed" }
-      expect(await f.executor.undo(f.id)).toEqual(refused)
-      expect(things.item(ITEM_ID)).toEqual(edited)
-      expect(f.actions()).toContain("undo.refused.item_changed")
-      // Asking again answers the same, never that the Undo may have run.
-      expect(await f.executor.undo(f.id)).toEqual(refused)
+      expect(await undone(f)).toEqual({
+        status: 200,
+        body: { id: f.id, undone: true },
+      })
+      expect(things.item(ITEM_ID)).toMatchObject({
+        ...edit,
+        notes: "Old notes",
+      })
+      s?.cleanup()
+      s = undefined
     }
-  )
+  })
+
+  it("invariant: gives the old words back in the answer when nothing can be put back, and looks again when asked again", async () => {
+    const things = fakeThings({ [ITEM_ID]: fakeItem({ inbox: true }) })
+    const f = ready(
+      { kind: "things.update_todo", args: { id: ITEM_ID, notes: "eido's" } },
+      things.run
+    )
+    await f.executor.execute(f.id)
+    things.touch(ITEM_ID, { notes: "Mine" })
+    const edited = { ...things.item(ITEM_ID) }
+    const reply = await undone(f)
+    expect(reply).toEqual({
+      status: 409,
+      body: {
+        code: "changed_since",
+        notPutBack: [{ field: "notes", before: "Old notes" }],
+        message: "it was changed again since, so eido left it as it is",
+      },
+    })
+    expect(validateGateApiError(reply.body).ok).toBe(true)
+    expect(things.item(ITEM_ID)).toEqual(edited)
+    expect(f.actions()).toContain("undo.refused.item_changed")
+    expect(await undone(f)).toEqual(reply)
+    // The owner puts eido's words back, and Undo works.
+    things.touch(ITEM_ID, { notes: "eido's" })
+    expect((await undone(f)).status).toBe(200)
+    expect(things.item(ITEM_ID).notes).toBe("Old notes")
+  })
+
+  it("takes two changes of one to-do back in either order", async () => {
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const things = fakeThings({ [ITEM_ID]: fakeItem() })
+      const changes = [
+        { id: ITEM_ID, notes: "eido's" },
+        { id: ITEM_ID, title: "eido's" },
+      ].map((args) =>
+        ready({ kind: "things.update_todo", args }, things.run, "auto")
+      )
+      for (const one of changes) await one.executor.execute(one.id)
+      for (const at of order) {
+        const one = changes[at]
+        if (one === undefined) throw new Error("no change")
+        expect((await undone(one)).body).toEqual({ id: one.id, undone: true })
+      }
+      expect(things.item(ITEM_ID)).toMatchObject({
+        name: "Old title",
+        notes: "Old notes",
+      })
+      s?.cleanup()
+      s = undefined
+    }
+  })
+
+  it("does not take back a word someone else wrote while eido was writing", async () => {
+    const things = fakeThings({ [ITEM_ID]: fakeItem() })
+    const f = ready(
+      { kind: "things.update_todo", args: { id: ITEM_ID, notes: "eido's" } },
+      async (script, argv, options) => {
+        const out = await things.run(script, argv, options)
+        if (script === "update-todo") things.touch(ITEM_ID, { notes: "Mine" })
+        return out
+      }
+    )
+    await f.executor.execute(f.id)
+    expect((await undone(f)).body).toMatchObject({
+      notPutBack: [{ field: "notes", before: "Old notes" }],
+    })
+    expect(things.item(ITEM_ID).notes).toBe("Mine")
+  })
+
+  it("puts nothing back when it changes again between the read and the write", async () => {
+    const things = fakeThings({ [ITEM_ID]: fakeItem() })
+    const f = ready(
+      { kind: "things.update_todo", args: { id: ITEM_ID, notes: "eido's" } },
+      (script, argv, options) => {
+        if (script === "restore-item") things.touch(ITEM_ID, { name: "Mine" })
+        return things.run(script, argv, options)
+      }
+    )
+    await f.executor.execute(f.id)
+    expect((await undone(f)).body).toMatchObject({
+      code: "changed_since",
+      notPutBack: [{ field: "notes", before: "Old notes" }],
+    })
+    expect(things.item(ITEM_ID)).toMatchObject({
+      name: "Mine",
+      notes: "eido's",
+    })
+  })
+
+  it("can be asked again when the item could not be read or the bridge was down", async () => {
+    const things = fakeThings({ [ITEM_ID]: fakeItem() })
+    let error: Error | undefined
+    const f = ready(
+      { kind: "things.update_todo", args: { id: ITEM_ID, notes: "eido's" } },
+      (script, argv, options) =>
+        error === undefined
+          ? things.run(script, argv, options)
+          : Promise.reject(error)
+    )
+    await f.executor.execute(f.id)
+    for (error of [new Error("timeout"), new SessionUnavailableError()])
+      expect((await undone(f)).body).toMatchObject({ code: "unavailable" })
+    error = undefined
+    expect((await undone(f)).status).toBe(200)
+  })
+
+  it("cancels an added to-do only while it is as eido made it", async () => {
+    const things = fakeThings()
+    const f = ready(
+      { kind: "things.add_todo", args: { title: "New one" } },
+      things.run
+    )
+    await f.executor.execute(f.id)
+    things.touch(ITEM_ID, { notes: "Mine" })
+    expect((await undone(f)).body).toMatchObject({
+      notPutBack: [{ field: "status" }],
+    })
+    expect(things.item(ITEM_ID).status).toBe("open")
+  })
 
   it("is not reopened when an open to-do of the same name has appeared", async () => {
     const things = fakeThings({ [ITEM_ID]: fakeItem() })
@@ -284,11 +487,123 @@ describe("an item changed after eido's write", () => {
     )
     await f.executor.execute(f.id)
     things.store.set("Zz9yXw8vUt7sRq6pOn5mLk", fakeItem())
-    expect(await f.executor.undo(f.id)).toEqual({
-      ok: false,
-      code: "item_changed",
+    expect((await undone(f)).body).toMatchObject({
+      code: "changed_since",
+      notPutBack: [{ field: "status" }],
     })
     expect(things.item(ITEM_ID).status).toBe("completed")
+  })
+})
+
+describe("what cannot be put back is told, and the rest still is", () => {
+  it.each([
+    [
+      "a day with a time comes back without it",
+      { activation: "2027-02-01T09:30" },
+      { when: "2027-01-15" },
+      { activation: "2027-02-01" },
+      [{ field: "time" }],
+    ],
+    [
+      "a day that has passed does not come back",
+      { activation: "2026-01-01" },
+      { when: "2027-01-15", title: "New" },
+      { name: "Old title", activation: "2027-01-15" },
+      [{ field: "place" }],
+    ],
+  ] as const)("%s", async (_, from, args, then, says) => {
+    const things = fakeThings({ [ITEM_ID]: fakeItem(from) })
+    const f = ready(
+      { kind: "things.update_todo", args: { id: ITEM_ID, ...args } },
+      things.run
+    )
+    await f.executor.execute(f.id)
+    expect(offered(f.id)).toBe("available")
+    expect((await undone(f)).body).toEqual({
+      id: f.id,
+      undone: true,
+      notPutBack: says,
+    })
+    expect(things.item(ITEM_ID)).toMatchObject(then)
+  })
+})
+
+describe("invariant: a change that would replace the owner's words is not made while they cannot be kept", () => {
+  const words: [string, Partial<FakeItem>, object][] = [
+    [
+      "notes longer than an undo can hold",
+      { notes: "n".repeat(20_001) },
+      { notes: "short" },
+    ],
+    ["a title", {}, { title: "New" }],
+    ["tags", { tags: "Home" }, { tags: [] }],
+  ]
+  it.each(words)("%s", async (_, before, args) => {
+    const things = fakeThings({ [ITEM_ID]: fakeItem(before) })
+    const long = (before.notes?.length ?? 0) > 0
+    const f = ready(
+      { kind: "things.update_todo", args: { id: ITEM_ID, ...args } },
+      long ? things.run : withoutReads(things.run),
+      "auto"
+    )
+    const original = { ...things.item(ITEM_ID) }
+    expect(await f.executor.execute(f.id)).toEqual({
+      ok: false,
+      code: "old_text_not_kept",
+    })
+    expect(things.item(ITEM_ID)).toEqual(original)
+  })
+
+  it("keeps them from what was asked when the to-do cannot be read after the change", async () => {
+    for (const [args, before] of [
+      [
+        { title: "New", notes: "New", tags: ["a", "b"], deadline: "clear" },
+        { due: "2027-01-01" },
+      ],
+      [{ notes: "New", when: "today" }, { someday: true }],
+      [{ notes: "New", when: "tomorrow", area: AREA_ID }, { inbox: true }],
+      [{ notes: "New", when: "someday" }, { activation: "2027-02-01" }],
+      [
+        { notes: "New", when: "2027-01-15", project: PROJECT_ID },
+        { inbox: true },
+      ],
+    ] as const) {
+      const things = fakeThings({ [ITEM_ID]: fakeItem(before) })
+      const original = seen(things.item(ITEM_ID))
+      let wrote = false
+      const f = ready(
+        {
+          kind: "things.update_todo",
+          args: { id: ITEM_ID, ...args },
+        } as Intent,
+        (script, argv, options) => {
+          if (wrote && script === "read-item-state") {
+            wrote = false
+            return Promise.reject(new Error("timeout"))
+          }
+          wrote = script === "update-todo"
+          return things.run(script, argv, options)
+        }
+      )
+      await f.executor.execute(f.id)
+      expect((await undone(f)).body).toEqual({ id: f.id, undone: true })
+      expect(seen(things.item(ITEM_ID))).toEqual(original)
+      s?.cleanup()
+      s = undefined
+    }
+  })
+
+  it("waits for the bridge when the read before the change does not reach it", async () => {
+    const things = fakeThings({ [ITEM_ID]: fakeItem() })
+    const f = ready(
+      { kind: "things.update_todo", args: { id: ITEM_ID, notes: "New" } },
+      withoutReads(things.run, new SessionUnavailableError())
+    )
+    expect(await f.executor.execute(f.id)).toEqual({
+      ok: false,
+      code: "session_unavailable",
+    })
+    expect(things.scripts()).toEqual([])
   })
 })
 
@@ -302,31 +617,13 @@ describe("a prior state that cannot be put back offers no undo", () => {
     args: { id: ITEM_ID },
   }
   const cases: [string, Partial<FakeItem>, Intent][] = [
-    [
-      "a to-do in Today, which may be This Evening",
-      { today: true, activation: TODAY },
-      schedule,
-    ],
     ["a completed to-do being rescheduled", { status: "completed" }, schedule],
     ["a to-do already completed", { status: "completed" }, complete],
     ["a to-do in the Trash", { trashed: true }, complete],
     [
-      "a move to the Logbook",
-      { inbox: true },
-      {
-        kind: "things.update_todo",
-        args: { id: ITEM_ID, title: "x", list: "Logbook" },
-      },
-    ],
-    [
       "a state too long to pass back to the restore script",
       { notes: "n".repeat(70_000), inbox: true },
       complete,
-    ],
-    [
-      "prior notes longer than an undo can hold",
-      { notes: "n".repeat(20_001) },
-      { kind: "things.update_todo", args: { id: ITEM_ID, notes: "short" } },
     ],
   ]
 
@@ -368,7 +665,11 @@ describe("a prior state that cannot be put back offers no undo", () => {
 })
 
 describe("a bridge that refuses the new read script", () => {
-  it.each(CHANGES)(
+  const kept = ({ intent }: (typeof CHANGES)[number]) =>
+    intent.kind !== "things.update_todo" ||
+    ["title", "notes", "tags"].every((field) => !(field in intent.args))
+
+  it.each(CHANGES.filter(kept))(
     "runs $name as before, with no undo",
     async ({ before, intent }) => {
       const things = fakeThings({ [ITEM_ID]: fakeItem(before) })
@@ -541,7 +842,7 @@ describe("parseItemState", () => {
   })
 })
 
-it("no restore target is named for a day with a time, a past day or an unclear place", async () => {
+it("names where an item sat, and what of that no script can put back", async () => {
   const things = fakeThings({ [ITEM_ID]: fakeItem({ inbox: true }) })
   const state = parseItemState(await things.run("read-item-state", [ITEM_ID]))
   if (state === undefined) throw new Error("no state")
@@ -552,7 +853,18 @@ it("no restore target is named for a day with a time, a past day or an unclear p
     at({ activation: "2026-01-01" }),
     at({}),
     at({ activation: "2027-01-01" }),
-  ]).toEqual([undefined, undefined, undefined, "2027-01-01"])
+    at({ inToday: true, activation: "2026-01-01" }),
+    at({ someday: true }),
+    at({ inAnytime: true }),
+  ]).toEqual([
+    { placement: "2027-01-01", lost: ["time"] },
+    { lost: ["place"] },
+    { lost: ["place"] },
+    { placement: "2027-01-01" },
+    { placement: "today" },
+    { placement: "someday" },
+    { placement: "anytime" },
+  ])
 })
 
 describe("an edit of a waiting Things proposal", () => {
