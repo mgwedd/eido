@@ -4,7 +4,7 @@ import type { StackSetup } from "../generated/types"
 import { validateGateSetup } from "../generated/validators"
 import { composeSetup } from "./compose"
 import { FEATURES } from "./features/index"
-import { fact } from "./index"
+import { fact } from "./facts"
 import type { Fact, SetupFeature } from "./model"
 
 const features: readonly SetupFeature[] = FEATURES

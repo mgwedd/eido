@@ -109,6 +109,7 @@ export const phoneAccess = defineFeature({
     },
     {
       id: "phone-access.address",
+      after: ["phone-access.tailscale"],
       codes: {
         ok: { level: "ok", says: "eido answers at its own address." },
         missing: {

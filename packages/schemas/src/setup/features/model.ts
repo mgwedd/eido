@@ -73,6 +73,7 @@ export const model = defineFeature({
     },
     {
       id: "model.server",
+      after: ["model.file"],
       codes: {
         answering: { level: "ok", says: "The model is ready to answer." },
         loading: {

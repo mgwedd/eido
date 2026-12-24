@@ -6,6 +6,7 @@ import type {
   GatePassSettings,
   GatePassView,
 } from "@eido/schemas"
+import type { Seen } from "../health/seen"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { OwnerTableInvalid } from "../owner-table"
@@ -29,6 +30,8 @@ export type PassRouteState = {
   pass?: PassCli
   /** Whether a CLI is configured at all, to tell "not set up" from "refused". */
   passConfigured?: boolean
+  /** Keeps how the last read from Pass went. */
+  seen?: Pick<Seen, "pass">
 }
 
 const MESSAGES: Readonly<Record<PassFailure, string>> = {

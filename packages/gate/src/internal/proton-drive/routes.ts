@@ -15,6 +15,7 @@ import type {
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
+import type { Seen } from "../health/seen"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { OwnerTableInvalid } from "../owner-table"
@@ -36,6 +37,8 @@ export type DriveRouteState = {
   vault?: Vault
   webAuthn?: WebAuthnConfig
   drive?: DriveReader
+  /** Keeps how each folder's last read went. */
+  seen?: Pick<Seen, "drive">
 }
 
 const MESSAGES: Readonly<Record<DriveFailure, string>> = {
@@ -61,10 +64,16 @@ const failed = (error: unknown): Reply => {
   return apiError(code === "timeout" ? 504 : 503, "unavailable", MESSAGES[code])
 }
 
+const ABOUT_ONE_FILE: readonly DriveFailure[] = [
+  "not_listed",
+  "too_large",
+  "unreadable",
+]
+
 /** 404 when it is about this one file, so core goes on to the next; otherwise as `failed`. */
 const fileFailed = (error: unknown): Reply =>
   error instanceof DriveError &&
-  ["not_listed", "too_large", "unreadable"].includes(error.code)
+  ABOUT_ONE_FILE.includes(error.code)
     ? apiError(404, "not_found", MESSAGES[error.code])
     : failed(error)
 
@@ -83,7 +92,7 @@ async function withFolder<T>(
     .approved(state.db)
     .folders.find((known) => known.id === id)
   if (folder === undefined) return undefined
-  let failure: string | undefined
+  let failure: DriveFailure | undefined
   try {
     if (state.vault === undefined || state.drive === undefined)
       throw new DriveError("no_link")
@@ -94,6 +103,9 @@ async function withFolder<T>(
     failure = error instanceof DriveError ? error.code : "reader_failed"
     throw error
   } finally {
+    // A failure of one file says nothing about the folder.
+    if (failure === undefined || !ABOUT_ONE_FILE.includes(failure))
+      state.seen?.drive.set(id, failure ?? "ok")
     append(state.db, {
       actor,
       action:

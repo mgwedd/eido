@@ -166,7 +166,14 @@ export const mac = defineFeature({
     },
     {
       id: "mac.processes",
-      symptom: true,
+      after: [
+        "mac.node",
+        "mac.parts",
+        "mac.settings",
+        "mac.volume",
+        "mac.ports",
+        "vault.keychain",
+      ],
       codes: {
         running: { level: "ok", says: "eido is running." },
         stopped: {

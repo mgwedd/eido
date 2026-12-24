@@ -73,6 +73,7 @@ export const protonPass = defineFeature({
     },
     {
       id: "proton-pass.token",
+      after: ["vault.checkpoint"],
       codes: {
         set: { level: "ok", says: "eido has an access token." },
         none: { level: "off", says: "No access token is set." },
@@ -98,6 +99,7 @@ export const protonPass = defineFeature({
     },
     {
       id: "proton-pass.keys",
+      after: ["vault.checkpoint"],
       codes: {
         readable: { level: "ok", says: "eido can read the keys you chose." },
         none: { level: "off", says: "No key is read from Proton Pass." },

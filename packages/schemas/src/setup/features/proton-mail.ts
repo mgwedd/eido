@@ -170,6 +170,7 @@ export const protonMail = defineFeature({
       name: "Proton Mail",
       lost,
       again: enterPassword,
+      after: ["proton-mail.bridge", "proton-mail.account"],
       refused: {
         level: "warn",
         says: "Bridge refused the password eido has.",

@@ -47,6 +47,7 @@ export const alerts = defineFeature({
   checks: [
     {
       id: "alerts.sender",
+      after: ["vault.checkpoint"],
       codes: {
         set: { level: "ok", says: "eido can send alerts." },
         off: { level: "off", says: "Alerts are not set up." },
@@ -76,12 +77,18 @@ export const alerts = defineFeature({
     },
     {
       id: "alerts.delivery",
+      after: ["alerts.sender", "alerts.devices"],
       codes: {
         ok: { level: "ok", says: "The last alert was delivered." },
         retrying: {
           level: "note",
           says: "The last alert has not gone out yet.",
           means: "eido keeps trying. The Mac may be offline.",
+        },
+        unreliable: {
+          level: "note",
+          says: "In the delivery test, alerts came late or not at all.",
+          means: "Look in eido now and then for what waits for you.",
         },
         failing: {
           level: "warn",

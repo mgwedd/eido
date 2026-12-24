@@ -37,7 +37,7 @@ const core: SetupFeature = {
   checks: [
     {
       id: "core.running",
-      symptom: true,
+      after: ["core.agent"],
       codes: {
         yes: { level: "ok", says: "Runs." },
         no: { level: "stop", says: "Does not run.", fix: card },
@@ -349,29 +349,35 @@ describe("when something stops working", () => {
 })
 
 describe("problems", () => {
-  test("what blocks comes first, then what eido needs, causes before symptoms", () => {
+  test("what blocks comes first, then what eido needs, then the order of the list", () => {
     const now = facts({
       "mail.connection": "refused",
       "core.running": "no",
-      "core.agent": "broken",
+      "core.agent": "off",
       "mail.app": "nonsense",
     })
     expect(
       problems([mail, core], now).map(({ check, level }) => [check, level])
     ).toEqual([
-      ["core.agent", "stop"],
       ["core.running", "stop"],
+      ["core.agent", "warn"],
       ["mail.app", "warn"],
       ["mail.connection", "warn"],
     ])
-    const softer = facts({
-      "mail.connection": "offline",
-      "core.agent": "off",
-    })
-    expect(problems([mail, core], softer).map(({ level }) => level)).toEqual([
-      "warn",
-      "note",
-    ])
+    expect(
+      problems(features, facts({ "mail.connection": "offline" }))
+    ).toMatchObject([{ level: "note" }])
+  })
+
+  test("a problem is left out while its cause is one at least as bad", () => {
+    const both = (agent: string) =>
+      problems(
+        features,
+        facts({ "core.running": "no", "core.agent": agent })
+      ).map(({ check }) => check)
+    expect(both("broken")).toEqual(["core.agent"])
+    expect(both("off")).toEqual(["core.running", "core.agent"])
+    expect(both("on")).toEqual(["core.running"])
   })
 
   test("what works or was never turned on is not a problem", () => {

@@ -124,6 +124,7 @@ export const claude = defineFeature({
     {
       // The state of the gate's own link to the relay, as its agent last saw it.
       id: "claude.link",
+      after: ["claude.relay", "vault.checkpoint"],
       codes: {
         connected: { level: "ok", says: "eido and the relay are linked." },
         off: { level: "off", says: "eido is not linked to Claude." },
@@ -159,6 +160,7 @@ export const claude = defineFeature({
     },
     {
       id: "claude.tools",
+      after: ["claude.link", "vault.checkpoint"],
       codes: {
         chosen: { level: "ok", says: "You chose what Claude can do." },
         suggested: {
@@ -182,6 +184,7 @@ export const claude = defineFeature({
     },
     {
       id: "claude.last-call",
+      after: ["claude.link"],
       codes: {
         called: { level: "ok", says: "Claude last asked eido on {detail}." },
         never: {

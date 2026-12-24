@@ -80,6 +80,7 @@ export const files = defineFeature({
     },
     {
       id: "files.folders",
+      after: ["vault.checkpoint"],
       codes: {
         some: { level: "ok", says: "eido may use {detail} of your folders." },
         none: { level: "off", says: "No folder is picked." },
@@ -115,6 +116,7 @@ export const files = defineFeature({
       name: "The folder reader",
       lost,
       again: choose,
+      after: ["files.helper"],
       refused: {
         level: "warn",
         says: "macOS does not let eido open one of your folders.",

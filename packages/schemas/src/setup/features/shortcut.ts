@@ -47,6 +47,7 @@ export const shortcut = defineFeature({
   checks: [
     {
       id: "shortcut.address",
+      after: ["phone-access.tailscale"],
       codes: {
         on: { level: "ok", says: "The short address works." },
         off: { level: "off", says: "There is no short address." },

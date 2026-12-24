@@ -70,6 +70,7 @@ export const aiCompanies = defineFeature({
     },
     {
       id: "ai-companies.rules",
+      after: ["vault.checkpoint"],
       codes: {
         signed: {
           level: "ok",

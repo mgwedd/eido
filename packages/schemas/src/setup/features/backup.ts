@@ -123,6 +123,7 @@ export const backup = defineFeature({
     },
     {
       id: "backup.last",
+      after: ["backup.setup"],
       codes: {
         fresh: { level: "ok", says: "The last backup is from {detail}." },
         never: {

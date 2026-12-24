@@ -5,6 +5,7 @@ import type {
   CheckWords,
   Fact,
   SetupAction,
+  SetupCheck,
   SetupFeature,
   SetupFor,
   SetupStep,
@@ -237,32 +238,50 @@ const UNKNOWN: CheckWords = {
   },
 }
 
+/** The words for what is so now, or undefined while nothing reported on this check. */
+function wordsFor(
+  check: SetupCheck,
+  known: ReadonlyMap<string, Fact>
+): CheckWords | undefined {
+  const code = known.get(check.id)?.code
+  if (code === undefined) return undefined
+  return Object.hasOwn(check.codes, code) ? check.codes[code] : UNKNOWN
+}
+
 /**
  * The problems: what does not work before what will stop working and what is only worth knowing;
- * then what eido needs, causes before symptoms, and the list's order.
+ * then what eido needs, then the list's order. One whose cause is in the list is left out.
  */
 export function problems(
   features: readonly SetupFeature[],
   facts: readonly Fact[]
 ): Problem[] {
   const known = byCheck(facts)
+  const levels = new Map(
+    features.flatMap((feature) =>
+      feature.checks.flatMap((check) => {
+        const level = wordsFor(check, known)?.level
+        return level === "stop" || level === "warn"
+          ? [[check.id, LEVELS[level]] as const]
+          : []
+      })
+    )
+  )
+  const explained = (check: SetupCheck, level: number): boolean =>
+    (check.after ?? []).some(
+      (cause) => (levels.get(cause) ?? Infinity) <= level
+    )
   const found: { rank: readonly number[]; problem: Problem }[] = []
   for (const [order, feature] of features.entries())
     for (const check of feature.checks) {
       const fact = known.get(check.id)
-      if (fact === undefined) continue
-      const words = Object.hasOwn(check.codes, fact.code)
-        ? (check.codes[fact.code] ?? UNKNOWN)
-        : UNKNOWN
+      const words = wordsFor(check, known)
+      if (fact === undefined || words === undefined) continue
       const { level } = words
       if (level === "ok" || level === "off") continue
+      if (explained(check, LEVELS[level])) continue
       found.push({
-        rank: [
-          LEVELS[level],
-          feature.needed === true ? 0 : 1,
-          check.symptom === true ? 1 : 0,
-          order,
-        ],
+        rank: [LEVELS[level], feature.needed === true ? 0 : 1, order],
         problem: {
           check: check.id,
           code: fact.code,
