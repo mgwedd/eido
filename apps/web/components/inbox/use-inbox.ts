@@ -22,6 +22,7 @@ import {
 } from "@/lib/inbox/api"
 import {
   coversExactly,
+  namesSenders,
   sameApprovals,
   waitingApproval,
   type SortApproval,
@@ -56,7 +57,13 @@ type Load =
 type Phase =
   | { step: "idle" }
   | { step: "preparing" }
-  | { step: "approval"; approvals: SortApproval[]; signing: boolean }
+  | {
+      step: "approval"
+      approvals: SortApproval[]
+      /** What the gate read from their lists. Without it there is no Approve and no prompt. */
+      lists?: GateMailSortStatus[]
+      signing: boolean
+    }
 
 export function goToUnlock(): void {
   window.location.replace(
@@ -319,9 +326,13 @@ export function useInbox() {
   const waiting = statuses.filter(({ state }) => state === "waiting")
   const approval =
     phase.step === "approval"
-      ? { approvals: phase.approvals, signing: phase.signing }
+      ? phase
       : phase.step === "idle" && waiting.length > 0
-        ? { approvals: waiting.map(waitingApproval), signing: false }
+        ? {
+            approvals: waiting.map(waitingApproval),
+            lists: waiting.every(namesSenders) ? waiting : undefined,
+            signing: false,
+          }
         : undefined
 
   const refreshAll = React.useCallback(async () => {
@@ -382,6 +393,12 @@ export function useInbox() {
           : { text: "Not signed. Nothing was cleared.", quiet: true }
       )
     }
+    if (outcome.status === "unlisted")
+      return setPhase({
+        step: "approval",
+        approvals: outcome.approvals,
+        signing: false,
+      })
     setPhase({ step: "idle" })
     const [now] = await Promise.all([refreshSorts(approvals), refresh()])
     // An answer that was lost matters only where the gate does not show the batch under way.
@@ -402,6 +419,12 @@ export function useInbox() {
     setDropped((current) => new Set([...current, ...gone]))
     return gone.length === approvals.length
   }
+
+  /** Puts what is about to be signed on screen, under the prompt. */
+  const showSigning = (
+    approvals: SortApproval[],
+    lists: GateMailSortStatus[]
+  ) => setPhase({ step: "approval", approvals, lists, signing: true })
 
   const clear = async () => {
     if (data === undefined || phase.step !== "idle") return
@@ -439,11 +462,11 @@ export function useInbox() {
     }
     const intentIds = result.value.intents.map(({ intentId }) => intentId)
     setProposed((current) => [...intentIds, ...current])
-    const outcome = await signSort(intentIds, (approvals) => {
-      if (!coversExactly(approvals, shown)) return false
-      setPhase({ step: "approval", approvals: [...approvals], signing: true })
-      return true
-    })
+    const outcome = await signSort(
+      intentIds,
+      (approvals) => coversExactly(approvals, shown),
+      showSigning
+    )
     if (outcome.status === "mismatch") await drop(intentIds)
     await settle(outcome, intentIds)
   }
@@ -451,12 +474,16 @@ export function useInbox() {
   /** Asks for the signature again, for exactly the approval on screen. */
   const approve = async () => {
     if (approval === undefined || approval.signing) return
-    const { approvals } = approval
+    const { approvals, lists } = approval
     const intentIds = approvals.map(({ intentId }) => intentId)
     setNotice(undefined)
-    setPhase({ step: "approval", approvals, signing: true })
+    setPhase({ step: "approval", approvals, lists, signing: true })
     await settle(
-      await signSort(intentIds, (now) => sameApprovals(now, approvals)),
+      await signSort(
+        intentIds,
+        (now) => sameApprovals(now, approvals),
+        showSigning
+      ),
       intentIds
     )
   }

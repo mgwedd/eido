@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import type {
   CoreApiCatchUp,
   CoreApiCatchUpMessages,
+  GateMailSortSenders,
   GateMailSortStatus,
 } from "@eido/schemas"
 import { afterEach, expect, test, vi } from "vitest"
@@ -11,6 +12,7 @@ import {
   loadCatchUp,
   loadGroup,
   loadSort,
+  loadSortSenders,
   readInbox,
   requestClear,
   signSort,
@@ -93,6 +95,23 @@ async function documentsOf(group: string): Promise<string[]> {
         found.push(...messages.map(({ documentId }) => documentId))
       })
   })
+  return found
+}
+
+/** Everyone a group's mail is from, as the gate reads it from the signed list. */
+async function listedSenders(
+  intentId: string,
+  group: number
+): Promise<GateMailSortSenders["senders"]> {
+  const found: GateMailSortSenders["senders"] = []
+  let offset: number | null = 0
+  while (offset !== null) {
+    const page: GateMailSortSenders = value(
+      await loadSortSenders(intentId, group, offset)
+    )
+    found.push(...page.senders)
+    offset = page.next
+  }
   return found
 }
 
@@ -273,7 +292,12 @@ test(
     expectNothingLost(before, 1)
 
     // --- Clear -------------------------------------------------------------------------------
-    const wanted = shown.map(({ id, count, change }) => ({ id, count, change }))
+    const wanted = shown.map(({ id, count, change, digest }) => ({
+      id,
+      count,
+      change,
+      digest,
+    }))
     const { intents } = value(await requestClear({ groups: wanted }))
     expect(intents).toHaveLength(1)
     const intentId = intents[0]?.intentId ?? ""
@@ -284,6 +308,22 @@ test(
       0,
     ])
     expect(changes(await eido.look())).toEqual([])
+    // Every sender on the list that is signed can be looked at, and starred mail stays.
+    expect(
+      await Promise.all(
+        waiting.groups.map(async ({ name, starred }, index) => {
+          const listed = await listedSenders(intentId, index)
+          return [
+            name,
+            starred,
+            new Set(listed.map(({ address }) => address)).size,
+            listed.reduce((sum, { count }) => sum + count, 0),
+          ]
+        })
+      )
+    ).toEqual(
+      shown.map(({ name, senderCount, count }) => [name, 0, senderCount, count])
+    )
     lap("propose")
 
     /** A message in the middle of a group, or `beside` that many after it. */
@@ -342,9 +382,15 @@ test(
       ]
     )
     const prompts = eido.prompts()
+    const onScreen: GateMailSortStatus[] = []
     expect(
-      await signSort([intentId], (approvals) => coversExactly(approvals, shown))
+      await signSort(
+        [intentId],
+        (approvals) => coversExactly(approvals, shown),
+        (_, lists) => onScreen.push(...lists)
+      )
     ).toEqual({ status: "unconfirmed" })
+    expect(onScreen).toEqual([waiting])
     expect(eido.prompts()).toBe(prompts + 1)
     await eido.gateEnds()
     expect(await loadSort(intentId)).toEqual({ ok: false, reason: "offline" })
@@ -415,7 +461,13 @@ test(
       )
 
     // --- Once is enough ----------------------------------------------------------------------
-    expect(await signSort([intentId], () => true)).toEqual({
+    expect(
+      await signSort(
+        [intentId],
+        () => true,
+        () => undefined
+      )
+    ).toEqual({
       status: "decided",
     })
     expect(eido.prompts()).toBe(prompts + 1)

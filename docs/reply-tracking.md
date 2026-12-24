@@ -90,7 +90,7 @@ What is left is sorted by the first of these: the group the owner moved the send
 
 - `GET /catch-up/groups/:id` pages through a group, or one sender in it.
 - `PUT /catch-up` renames a group, turns it off, changes what clearing it does, or moves a sender. The groups for what stays cannot be cleared.
-- `POST /catch-up/clear` proposes one `email.sort` per account, with exactly the messages of the groups shown and their count. Each group comes with a `digest` of exactly which messages it holds, and the request sends it back: it answers `changed` when a group is no longer what was shown, also when as many other messages took the place of those. Nothing runs before the owner's passkey, nothing is deleted or moved to Trash or Spam, and the change can be undone.
+- `POST /catch-up/clear` proposes one `email.sort` per account, with exactly the messages of the groups shown and their count. Each group comes with a `digest` of exactly which messages it holds, and the request sends it back: it answers `changed` when a group is no longer what was shown, also when as many other messages took the place of those. The approval names the senders of each group as the gate reads them from the list that is signed, not as core says, and without them there is no passkey prompt. Nothing runs before the owner's passkey, nothing is deleted or moved to Trash or Spam, and the change can be undone.
 - `email.sort` is not offered to a model, and `POST /intents` refuses it.
 
 ## Settings

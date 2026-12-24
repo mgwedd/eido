@@ -362,6 +362,12 @@ function ApprovalCard({
   const [rejectOpen, setRejectOpen] = React.useState(false)
   const [editOpen, setEditOpen] = React.useState(false)
   const [editError, setEditError] = React.useState<EditRefusal | null>(null)
+  /** An email.sort can be approved once its senders are on screen. */
+  const [sortShown, setSortShown] = React.useState(false)
+  const showSort = React.useCallback(
+    (_: string, shown: boolean) => setSortShown(shown),
+    []
+  )
   const [reloads, setReloads] = React.useState(0)
   const [historyReloads, setHistoryReloads] = React.useState(0)
   const [dx, setDx] = React.useState(0)
@@ -453,6 +459,7 @@ function ApprovalCard({
   const canApprove =
     card.status === "ready" &&
     view !== undefined &&
+    (card.prepared.kind !== "email.sort" || sortShown) &&
     !busy &&
     !offline &&
     passkeyEnrolled
@@ -862,7 +869,7 @@ function ApprovalCard({
               </OutcomeLine>
             ) : null}
             {card.status === "ready" && card.prepared.kind === "email.sort" ? (
-              <SortApprovalBody intent={card.prepared} />
+              <SortApprovalBody intent={card.prepared} onShown={showSort} />
             ) : (
               <PayloadFields fields={view.fields} todos={todos} />
             )}

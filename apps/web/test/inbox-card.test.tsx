@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { CoreApiCatchUp, GateMailSortStatus } from "@eido/schemas"
 import InboxCard from "../components/inbox/inbox-card"
 import {
+  digestOf,
   example,
   finished,
   group,
@@ -113,8 +114,8 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       await open()
       expect(text()).toContain("612 stay4,812 to clear")
       expect(items("Groups")).toEqual([
-        "NewslettersArchive, label Newsletters, mark read2,900",
-        "ReceiptsArchive, label Receipts, mark read1,912",
+        "NewslettersArchive, label “Newsletters”, mark read2,900",
+        "ReceiptsArchive, label “Receipts”, mark read1,912",
       ])
       expect(control(container, "7 replies wait").getAttribute("href")).toBe(
         "/ledger/replies"
@@ -248,7 +249,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
           groups: [newsletters, { ...receipts, on: false }, people],
         })
       }
-      await press("Clear Receipts")
+      await press("Clear “Receipts”")
       expect(has(container, "Clear 2,900 emails")).toBe(true)
       expect(items("Groups")[1]).toBe("ReceiptsStays1,912")
       expect(server.bodies(PUT)).toEqual([
@@ -258,7 +259,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
 
     test("switching on a group that does nothing gives it something to do", async () => {
       await open(inbox(), { size: "full" })
-      await press("Clear People")
+      await press("Clear “People”")
       expect(server.bodies(PUT)).toEqual([
         {
           group: {
@@ -282,7 +283,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
         })
       )
       await openGroup("Social")
-      await choose(container, "Where Social goes", "stay")
+      await choose(container, "Where “Social” goes", "stay")
       expect(server.bodies(PUT)).toEqual([
         {
           group: {
@@ -297,8 +298,8 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     test("the blanks set the folder, the label and read", async () => {
       await open()
       await openGroup("Receipts")
-      await choose(container, "Where Receipts goes", "folder:Travel")
-      await choose(container, "Label for Receipts", "none")
+      await choose(container, "Where “Receipts” goes", "folder:Travel")
+      await choose(container, "Label for “Receipts”", "none")
       expect(server.bodies(PUT)).toEqual([
         {
           group: {
@@ -339,7 +340,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     test("a new label is typed in place; a name the mailbox keeps is refused", async () => {
       await open()
       await openGroup("Receipts")
-      await choose(container, "Label for Receipts", "new")
+      await choose(container, "Label for “Receipts”", "new")
       const input = container.querySelector<HTMLInputElement>(
         'input[placeholder="New label"]'
       )
@@ -359,14 +360,14 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
         },
       ])
       expect(document.activeElement?.getAttribute("aria-label")).toBe(
-        "Label for Receipts"
+        "Label for “Receipts”"
       )
     })
 
     test("a new folder is typed the same way, and Escape leaves it", async () => {
       await open()
       await openGroup("Receipts")
-      await choose(container, "Where Receipts goes", "new")
+      await choose(container, "Where “Receipts” goes", "new")
       const field = () =>
         container.querySelector<HTMLInputElement>(
           'input[placeholder="New folder"]'
@@ -377,7 +378,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
         )
       )
       expect(field()).toBeNull()
-      await choose(container, "Where Receipts goes", "new")
+      await choose(container, "Where “Receipts” goes", "new")
       const input = field()
       if (input === null) throw new Error("no field")
       await type(input, "Papers")
@@ -400,7 +401,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     test("a group is renamed, and the button gets the focus back", async () => {
       await open()
       await openGroup("Receipts")
-      await press("Rename Receipts")
+      await press("Rename “Receipts”")
       const input = container.querySelector<HTMLInputElement>(
         'input[placeholder="Group name"]'
       )
@@ -419,13 +420,13 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       expect(server.bodies(PUT)).toEqual([
         { group: { id: "receipts", name: "Bills" } },
       ])
-      expect(document.activeElement).toBe(control(container, "Rename Bills"))
+      expect(document.activeElement).toBe(control(container, "Rename “Bills”"))
     })
 
     test("an edit that was not saved says so and shows what holds", async () => {
       await open()
       server.answer(PUT, coreError(503, "busy"))
-      await press("Clear Receipts")
+      await press("Clear “Receipts”")
       await shows("That change was not saved. Try again.")
       expect(has(container, CLEAR)).toBe(true)
     })
@@ -436,7 +437,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       await open()
       await openGroup("Newsletters")
       expect(text()).toContain("41 are eido's guess")
-      expect(items("Senders in Newsletters")).toEqual([
+      expect(items("Senders in “Newsletters”")).toEqual([
         "Trail Newsweekly@trailnews.example.com480Keep",
         "The Bakery Digesteido's guess · digest@bakery.example.org212Keep",
         "list@orchard.example.org96Keep",
@@ -444,7 +445,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       expect(
         [
           ...container.querySelectorAll(
-            'ul[aria-label="Latest in Newsletters"] a'
+            'ul[aria-label="Latest in “Newsletters”"] a'
           ),
         ].map((link) => [link.getAttribute("href"), link.textContent])
       ).toEqual([
@@ -479,7 +480,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       await openGroup("Newsletters")
       await press("Keep The Bakery Digest in the inbox")
       expect(has(container, "Clear 4,600 emails")).toBe(true)
-      expect(items("Senders in Newsletters")[1]).toContain("KeptUndo")
+      expect(items("Senders in “Newsletters”")[1]).toContain("KeptUndo")
       expect(document.activeElement).toBe(
         control(container, "Undo: The Bakery Digest")
       )
@@ -520,7 +521,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       expect(server.bodies(PUT)).toEqual([
         { sender: { address: "robin@orchard.example.org", to: "receipts" } },
       ])
-      expect(text()).toContain("In Receipts")
+      expect(text()).toContain("In “Receipts”")
     })
 
     test("hundreds of senders come a page at a time, and none is skipped after a Keep", async () => {
@@ -539,13 +540,13 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       await openGroup("Newsletters")
       await press("All 312 senders")
       await waitUntil(
-        () => items("Senders in Newsletters").length === 100,
+        () => items("Senders in “Newsletters”").length === 100,
         "the first page never came"
       )
       await press("Keep s7@list.example.org in the inbox")
       await press("More senders")
       await waitUntil(
-        () => items("Senders in Newsletters").length === 120,
+        () => items("Senders in “Newsletters”").length === 120,
         "the second page never came"
       )
       expect(has(container, "More senders")).toBe(false)
@@ -585,11 +586,9 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       await shows("0 of 4,812")
       expect(server.bodies(POST_CLEAR)).toEqual([
         {
-          groups: [newsletters, receipts].map(({ id, count, change }) => ({
-            id,
-            count,
-            change,
-          })),
+          groups: [newsletters, receipts].map(
+            ({ id, count, change, digest }) => ({ id, count, change, digest })
+          ),
         },
       ])
       expect(prompt).toHaveBeenCalledTimes(1)
@@ -598,6 +597,137 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       ).toHaveLength(1)
       // The groups still count what is on its way out, so they are not offered now.
       expect(text()).not.toContain(CLEAR)
+    })
+
+    const GATE_SORT = "GET /api/gate/mail/sort/sort-1"
+
+    test("the prompt goes up over the senders the gate read, and the stars", async () => {
+      let seen = ""
+      const prompt = stubPasskey(() => {
+        seen = container.querySelector("section")?.textContent ?? ""
+        return Promise.reject(new Error("NotAllowedError"))
+      })
+      await open()
+      await press(CLEAR)
+      await shows("Not signed.")
+      expect(prompt).toHaveBeenCalledTimes(1)
+      expect(seen).toContain(
+        "NewslettersArchive, label “Newsletters”, mark read2,9002 starred" +
+          "weekly@trailnews.example.com480No sender3312 senders"
+      )
+      expect(seen).toContain("1,912orders@hardware.example.com1,912")
+      expect(seen.match(/starred/g)).toHaveLength(1)
+    })
+
+    test("without the senders there is no prompt and no Approve, and Retry goes on", async () => {
+      const prompt = stubPasskey()
+      await open()
+      server.answer(GATE_SORT, "offline", "offline", "offline")
+      await press(CLEAR)
+      await shows("Could not load the senders.")
+      expect(has(container, "Approve")).toBe(false)
+      expect(prompt).not.toHaveBeenCalled()
+      server.answer(GATE_SORT, "offline")
+      await press("Retry")
+      await shows("Could not load the senders.")
+      expect(prompt).not.toHaveBeenCalled()
+      server.answer(GATE_SORT)
+      await press("Retry")
+      await shows("0 of 4,812")
+      expect(prompt).toHaveBeenCalledTimes(1)
+      expect(server.bodies(POST_CLEAR)).toHaveLength(1)
+    })
+
+    test("senders of another list are never put under this approval", async () => {
+      const prompt = stubPasskey()
+      await open()
+      server.answer(GATE_SORT, () =>
+        Response.json(sortStatus("sort-1", { connector: "gmail" }))
+      )
+      await press(CLEAR)
+      await shows("What eido prepared is not what this card shows")
+      expect(prompt).not.toHaveBeenCalled()
+    })
+
+    test("a group that holds other messages than the ones shown is not cleared", async () => {
+      const prompt = stubPasskey()
+      await open()
+      server.data = inbox({
+        groups: [newsletters, { ...receipts, digest: digestOf("receipts", 1) }],
+      })
+      await press(CLEAR)
+      await shows("Your inbox changed. Nothing was cleared.")
+      expect(prompt).not.toHaveBeenCalled()
+      // The card shows what core has now, so the next press is for that.
+      await press(CLEAR)
+      await shows("0 of 4,812")
+    })
+
+    /** Core once the bakery's mail was kept: fewer messages, so another digest. */
+    const withoutBakery = inbox({
+      groups: [
+        {
+          ...newsletters,
+          count: 2_688,
+          digest: digestOf("newsletters", 1),
+          senders: newsletters.senders.slice(0, 1),
+        },
+        receipts,
+      ],
+    })
+    const keepBakery = async () => {
+      await openGroup("Newsletters")
+      await press("Keep The Bakery Digest in the inbox")
+    }
+
+    test("Clear right after a sender was kept asks for the messages core then has", async () => {
+      stubPasskey()
+      await open()
+      server.onUpdate = () => {
+        server.data = withoutBakery
+      }
+      let answer: () => void = () => {}
+      // The edit is saved, and core's own numbers are still on their way.
+      server.answer(
+        "GET /api/core/catch-up",
+        () =>
+          new Promise((resolve) => {
+            answer = () => resolve(Response.json(withoutBakery))
+          })
+      )
+      await keepBakery()
+      await press("Clear 4,600 emails")
+      expect(server.bodies(POST_CLEAR)).toEqual([])
+      await step(() => answer())
+      await shows("0 of 4,600")
+      expect(server.bodies(POST_CLEAR)).toHaveLength(1)
+    })
+
+    test("when those never came, Clear asks again, and says when it cannot", async () => {
+      stubPasskey()
+      await open()
+      server.onUpdate = () => {
+        server.data = withoutBakery
+      }
+      server.answer("GET /api/core/catch-up", "offline", "offline")
+      await keepBakery()
+      await press("Clear 4,600 emails")
+      await shows("Can't reach eido. Nothing was cleared.")
+      expect(server.bodies(POST_CLEAR)).toEqual([])
+      await press("Clear 4,600 emails")
+      await shows("0 of 4,600")
+    })
+
+    test("a group that is gone when an edit is saved is not asked for", async () => {
+      await open()
+      server.onUpdate = () => {
+        server.data = inbox({ groups: [receipts] })
+      }
+      server.answer("GET /api/core/catch-up", "offline")
+      await keepBakery()
+      await press("Clear 4,600 emails")
+      await shows("“Newsletters”: no longer included")
+      expect(server.bodies(POST_CLEAR)).toEqual([])
     })
 
     test("two accounts take one passkey, and each is named with its own numbers", async () => {
@@ -616,7 +746,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       const panel = container.querySelector("section")?.textContent
       expect(panel).toContain(`${PROTON}2,000`)
       expect(panel).toContain(`${GMAIL}2,812`)
-      expect(panel).toContain("ReceiptsArchive, label Receipts, mark read912")
+      expect(panel).toContain("ReceiptsArchive, label “Receipts”, mark read912")
       await waitUntil(() => prompt.mock.calls.length > 0, "no prompt")
       expect(prompt).toHaveBeenCalledTimes(1)
     })
@@ -707,9 +837,9 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       })
       await press(CLEAR)
       await shows("Your inbox changed. Nothing was cleared.")
-      expect(text()).toContain("Newsletters: 2,931, was 2,900")
+      expect(text()).toContain("“Newsletters”: 2,931, was 2,900")
       expect(has(container, "Clear 4,843 emails")).toBe(true)
-      expect(has(container, "Where Receipts goes")).toBe(true)
+      expect(has(container, "Where “Receipts” goes")).toBe(true)
     })
 
     test("more than one approval can hold says so", async () => {
@@ -726,7 +856,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       await open()
       let answer: (response: Response) => void = () => {}
       server.answer(PUT, () => new Promise((resolve) => (answer = resolve)))
-      await press("Clear Receipts")
+      await press("Clear “Receipts”")
       await press("Clear 2,900 emails")
       expect(server.bodies(POST_CLEAR)).toEqual([])
       await step(() => answer(new Response(null, { status: 204 })))
@@ -741,6 +871,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
               id: "newsletters",
               count: 2_900,
               change: newsletters.change,
+              digest: newsletters.digest,
             },
           ],
         },
@@ -752,7 +883,7 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       await open()
       let answer: (response: Response) => void = () => {}
       server.answer(PUT, () => new Promise((resolve) => (answer = resolve)))
-      await press("Clear Receipts")
+      await press("Clear “Receipts”")
       await press("Clear 2,900 emails")
       await step(() => answer(coreError(503, "busy")))
       await shows("That change was not saved. Try again.")
@@ -817,6 +948,94 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       })
       await press(CLEAR)
       await shows("0 of 4,812")
+    })
+  })
+
+  describe("the senders of an approval", () => {
+    const waiting = () =>
+      open(inbox(), { prepare: (fake) => fake.has(sortStatus("s")) })
+    const PATH = "/api/gate/mail/sort/s/senders?group=0&offset="
+    const page = (from: number, to: number, next: number | null) => ({
+      senders: senders(from, to).map(({ address, count }) => ({
+        address,
+        count,
+      })),
+      next,
+    })
+    /** The rows of the opened list, without the senders named above it. */
+    const opened = () =>
+      [
+        ...container.querySelectorAll('[data-slot="collapsible-content"] li'),
+      ].map((row) => row.textContent)
+
+    test("open in place, a page at a time, each sender once", async () => {
+      await waiting()
+      await shows("312 senders")
+      server.senderPages.set(`${PATH}0`, {
+        ...page(0, 98, 100),
+        senders: [
+          { address: "weekly@trailnews.example.com", count: 480 },
+          { address: "", count: 3 },
+          ...page(0, 98, 100).senders,
+        ],
+      })
+      server.senderPages.set(`${PATH}100`, page(98, 100, null))
+      await press("312 senders in “Newsletters”")
+      await waitUntil(() => opened().length === 98, "the list never came")
+      expect(opened()[0]).toBe("s0@list.example.org1")
+      await press("More senders")
+      await waitUntil(() => opened().length === 100, "no second page")
+      expect(opened()[99]).toBe("s99@list.example.org1")
+      expect(has(container, "More senders")).toBe(false)
+      // A group with no more senders than are named has nothing to open.
+      expect(text()).not.toContain("1 senders")
+    })
+
+    test("one that waits and names nobody cannot be approved yet", async () => {
+      const status = sortStatus("s")
+      await open(inbox(), {
+        prepare: (fake) =>
+          fake.has({
+            ...status,
+            groups: status.groups.map((group) => ({
+              ...group,
+              senders: [],
+              senderCount: 0,
+            })),
+          }),
+      })
+      await shows("Could not load the senders.")
+      expect(has(container, "Approve")).toBe(false)
+    })
+
+    test("a page that fails can be tried again", async () => {
+      await waiting()
+      await shows("312 senders")
+      server.answer(`GET ${PATH}0`, "offline")
+      server.senderPages.set(`${PATH}0`, page(0, 2, null))
+      await press("312 senders in “Newsletters”")
+      await shows("Could not load more.")
+      await press("Retry")
+      await waitUntil(() => opened().length === 2, "the list never came")
+    })
+
+    test("an address is text, whatever is in it", async () => {
+      const status = sortStatus("s")
+      const [group, ...rest] = status.groups
+      if (group === undefined) throw new Error("no group")
+      const address = "<img src=x>\u202emoc.knab@evil.example"
+      await open(inbox(), {
+        prepare: (fake) =>
+          fake.has({
+            ...status,
+            groups: [{ ...group, senders: [{ address, count: 1 }] }, ...rest],
+          }),
+      })
+      await shows("312 senders")
+      expect(container.querySelector("img")).toBeNull()
+      expect(
+        [...container.querySelectorAll("bdi")].map((bdi) => bdi.textContent)
+      ).toContain(address)
     })
   })
 
@@ -917,11 +1136,11 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
           index === 1 ? { ...part, undone: 1_912 } : part
         ),
       })
-      await press("Undo Receipts")
+      await press("Undo “Receipts”")
       expect(server.bodies(UNDO)).toEqual([{ group: 1 }])
       await shows("1,912 put back")
-      expect(has(container, "Undo Receipts")).toBe(false)
-      expect(has(container, "Undo Newsletters")).toBe(true)
+      expect(has(container, "Undo “Receipts”")).toBe(false)
+      expect(has(container, "Undo “Newsletters”")).toBe(true)
     })
 
     test("an Undo the gate refused says so", async () => {

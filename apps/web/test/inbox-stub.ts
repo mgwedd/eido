@@ -9,6 +9,7 @@ import {
   type CoreApiCatchUpMessages,
   type CoreApiCatchUpUpdate,
   type CoreApiError,
+  type GateMailSortSenders,
   type GateMailSortStatus,
   type GatePrepareApproval,
 } from "@eido/schemas"
@@ -40,6 +41,8 @@ export class FakeInbox {
   readonly answers = new Map<string, Answer[]>()
   private readonly routes = new Map<string, () => Response>()
   readonly pages = new Map<string, CoreApiCatchUpMessages>()
+  /** The gate's pages of a batch's senders, by path. */
+  readonly senderPages = new Map<string, GateMailSortSenders>()
   /** The accounts a clear is split over: each part becomes one approval. */
   split: (groups: Part) => { connector: string; groups: Part }[] = (groups) => [
     { connector: "proton-mail", groups },
@@ -170,6 +173,8 @@ export class FakeInbox {
     const sort = /^GET \/api\/gate\/mail\/sort\/([^/]+)$/.exec(route)?.[1]
     const status = sort === undefined ? undefined : this.sorts.get(sort)
     if (status !== undefined) return Response.json(status)
+    const listed = this.senderPages.get(route.replace(/^GET /, ""))
+    if (listed !== undefined) return Response.json(listed)
     if (/^POST \/api\/gate\/mail\/sort\/[^/]+\/(stop|undo)$/.test(route))
       return Response.json({}, { status: 202 })
     return new Response(null, { status: 404 })
@@ -178,6 +183,9 @@ export class FakeInbox {
   private clear(body: unknown): Response {
     const request = validateCoreApiCatchUpClearRequest(body)
     if (!request.ok) return coreError(400, "invalid")
+    for (const { id, digest } of request.value.groups)
+      if (this.data.groups.find((g) => g.id === id)?.digest !== digest)
+        return coreError(409, "changed")
     const groups = request.value.groups.map(({ id, count, change }) => ({
       name: this.data.groups.find((group) => group.id === id)?.name ?? id,
       count,
