@@ -1,5 +1,10 @@
 import { displayName } from "@/lib/connectors"
-import { OUTCOME_LABEL, type NotRun, type NotRunItem } from "@/lib/exec-outcome"
+import {
+  OUTCOME_LABEL,
+  canSettle,
+  type NotRun,
+  type NotRunItem,
+} from "@/lib/exec-outcome"
 
 /** What the "Did not run" list says about one write: what happened and the next step. */
 export type NotRunCopy = {
@@ -143,7 +148,7 @@ export function notRunCopy(
       : displayName(item.connector)
   if (item.outcome === "unknown") {
     // The gate marked this one failed before it could learn more, so it takes no answer.
-    const closed = item.code === "changed_during_execution"
+    const closed = !canSettle(item)
     return {
       label: OUTCOME_LABEL.unknown,
       text: closed

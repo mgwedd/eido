@@ -2586,6 +2586,38 @@ describe("phoneHandler: approvals", () => {
       expect(transport).not.toHaveBeenCalled()
     })
 
+    it("names the owner's own to-dos, and never a mail", async () => {
+      const failed = (intent: Intent) => {
+        const result = propose(s.db, s.policy, { intent, origin: "proactive" })
+        if (!result.ok) throw new Error("not proposed")
+        attempt(result.intentId, "execute.failed.upstream_error")
+        setState(result.intentId, "failed")
+        return result.intentId
+      }
+      const complete = failed(sample("things.complete_todo", { id: "todo-7" }))
+      const rename = failed(
+        sample("things.update_todo", { id: "todo-8", title: "Buy blue paint" })
+      )
+      const mail = pendingSend({ subject: "Not in the list" })
+      attempt(mail, "execute.failed.upstream_error")
+      setState(mail, "failed")
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      expect(
+        Object.fromEntries(
+          parsed.value.items.map(({ id, title, thingsTodoId }) => [
+            id,
+            { title, thingsTodoId },
+          ])
+        )
+      ).toEqual({
+        [complete]: { title: undefined, thingsTodoId: "todo-7" },
+        [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
+        [mail]: { title: undefined, thingsTodoId: undefined },
+      })
+    })
+
     it("lists a failure when the executor moved the intent to failed", async () => {
       const id = approvedIntent()
       attempt(id, "execute.failed.upstream_error")

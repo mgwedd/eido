@@ -17,10 +17,16 @@ function titleOf(args: Intent["args"]): string | undefined {
   return line.trim().slice(0, MAX_TITLE_CHARS) || undefined
 }
 
-/** The display fields of one stored payload; none when it no longer checks out. */
-function displayOf(
+/**
+ * What a list may call one stored intent: the title in its payload and the to-do it is about, only
+ * for the owner's own to-dos, reminders and events (`BATCH_KINDS`). None when the payload no longer
+ * checks out.
+ */
+export function displayOf(
+  intentKind: string,
   payloadJson: string
 ): Pick<Summary, "title" | "thingsTodoId"> {
+  if (!BATCH_KINDS.has(intentKind)) return {}
   let checked: ReturnType<typeof validateIntent>
   try {
     checked = validateIntent(JSON.parse(payloadJson))
@@ -53,8 +59,8 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
   )
   return pendingIntents(db).map((summary) => {
     const payload = payloads.get(summary.id)
-    return BATCH_KINDS.has(summary.kind) && payload !== undefined
-      ? { ...summary, ...displayOf(payload) }
-      : summary
+    return payload === undefined
+      ? summary
+      : { ...summary, ...displayOf(summary.kind, payload) }
   })
 }

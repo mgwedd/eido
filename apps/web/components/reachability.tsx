@@ -1,7 +1,18 @@
 "use client"
 
-import { tracedFetch } from "@/lib/traced-fetch"
 import * as React from "react"
+
+import {
+  BACKEND_PROBE,
+  backendsDown,
+  isDown,
+  onBackendHeard,
+  setBackend,
+  subscribeBackends,
+  type Backend,
+  type BackendsDown,
+} from "@/lib/backends"
+import { tracedFetch } from "@/lib/traced-fetch"
 
 type Reachability = "reachable" | "unreachable"
 
@@ -9,41 +20,129 @@ const ReachabilityContext = React.createContext<Reachability>("reachable")
 
 const PROBE_URL = "/healthz"
 const RETRY_MS = 15_000
+const BACKENDS: readonly Backend[] = ["core", "gate"]
+
+const isVisible = () => document.visibilityState === "visible"
+
+/** Which of core and the gate do not answer while the web server does. */
+function useBackendsDown(): BackendsDown {
+  return React.useSyncExternalStore<BackendsDown>(
+    subscribeBackends,
+    backendsDown,
+    () => "none"
+  )
+}
+
+/**
+ * Notices from the app's own requests that core or the gate is down, asks once more to be sure, and
+ * then asks every 15 s, only while the page is visible, until it answers. Nothing is asked while
+ * both answer. `probeWeb` says whether the web server answers: when it does not, the device is
+ * offline or the Mac is away, which the other banner says.
+ */
+function useBackendWatch(probeWeb: () => Promise<boolean>) {
+  const down = useBackendsDown()
+
+  React.useEffect(() => {
+    const checking = new Set<Backend>()
+    // Every request reports here, the probe included, so a probe needs no reading of its own.
+    const ask = (backend: Backend) =>
+      tracedFetch(BACKEND_PROBE[backend], { cache: "no-store" }).then(
+        () => undefined,
+        () => undefined
+      )
+    return onBackendHeard((backend, heard) => {
+      if (heard === "answered") {
+        checking.delete(backend)
+        setBackend(backend, true)
+        return
+      }
+      if (isDown(backendsDown(), backend)) return
+      if (checking.has(backend)) return
+      checking.add(backend)
+      void (async () => {
+        const webAnswers = heard === "proxy-error" || (await probeWeb())
+        if (webAnswers) {
+          await ask(backend)
+          // An answer has taken it off the list by now.
+          if (checking.has(backend)) setBackend(backend, false)
+        }
+        checking.delete(backend)
+      })()
+    })
+  }, [probeWeb])
+
+  React.useEffect(() => {
+    if (down === "none") return
+    const ask = () => {
+      if (!isVisible()) return
+      for (const backend of BACKENDS)
+        if (isDown(down, backend))
+          tracedFetch(BACKEND_PROBE[backend], { cache: "no-store" }).catch(
+            () => undefined
+          )
+    }
+    const timer = window.setInterval(ask, RETRY_MS)
+    document.addEventListener("visibilitychange", ask)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", ask)
+    }
+  }, [down])
+
+  // What is known here ends with the page.
+  React.useEffect(
+    () => () => {
+      for (const backend of BACKENDS) setBackend(backend, true)
+    },
+    []
+  )
+}
 
 /**
  * Tracks whether this device can reach Eido: the browser reports offline, or the
- * same-origin health probe fails (for example Tailscale is disconnected).
+ * same-origin health probe fails (for example Tailscale is disconnected). It also watches whether
+ * core and the gate answer behind it (`useBackendsDown`).
  */
 function ReachabilityProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<Reachability>("reachable")
 
-  const probe = React.useCallback(() => {
-    tracedFetch(PROBE_URL, { cache: "no-store" }).then(
-      (response) => setState(response.ok ? "reachable" : "unreachable"),
-      () => setState("unreachable")
-    )
-  }, [])
+  const probe = React.useCallback(
+    () =>
+      tracedFetch(PROBE_URL, { cache: "no-store" }).then(
+        (response) => {
+          setState(response.ok ? "reachable" : "unreachable")
+          return response.ok
+        },
+        () => {
+          setState("unreachable")
+          return false
+        }
+      ),
+    []
+  )
+  useBackendWatch(probe)
 
   React.useEffect(() => {
+    const check = () => void probe()
     const onVisible = () => {
-      if (document.visibilityState === "visible") probe()
+      if (isVisible()) check()
     }
-    probe()
-    window.addEventListener("online", probe)
-    window.addEventListener("offline", probe)
-    window.addEventListener("focus", probe)
+    check()
+    window.addEventListener("online", check)
+    window.addEventListener("offline", check)
+    window.addEventListener("focus", check)
     document.addEventListener("visibilitychange", onVisible)
     return () => {
-      window.removeEventListener("online", probe)
-      window.removeEventListener("offline", probe)
-      window.removeEventListener("focus", probe)
+      window.removeEventListener("online", check)
+      window.removeEventListener("offline", check)
+      window.removeEventListener("focus", check)
       document.removeEventListener("visibilitychange", onVisible)
     }
   }, [probe])
 
   React.useEffect(() => {
     if (state !== "unreachable") return
-    const timer = window.setInterval(probe, RETRY_MS)
+    const timer = window.setInterval(() => void probe(), RETRY_MS)
     return () => window.clearInterval(timer)
   }, [state, probe])
 
@@ -59,4 +158,4 @@ function useReachability(): Reachability {
   return React.useContext(ReachabilityContext)
 }
 
-export { ReachabilityProvider, useReachability }
+export { ReachabilityProvider, useBackendsDown, useReachability }

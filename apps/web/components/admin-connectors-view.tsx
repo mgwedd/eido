@@ -42,6 +42,7 @@ import { AdminConnectorsSkeleton } from "@/components/skeletons"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { AdminSecretField } from "@/components/admin-secret-field"
 import { AdminError, AdminUnreachable } from "@/components/admin-shell"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { DriftReview } from "@/components/connector-drift-review"
 import { TierChip, useAdmin } from "@/components/admin-step-up"
 import {
@@ -1151,6 +1152,10 @@ export function AdminConnectorsView({
     setState({ status: "loading" })
     reload()
   }, [reload])
+  useRetryOnReturn(
+    state.status === "unreachable" || state.status === "error",
+    retry
+  )
 
   const actions = React.useMemo<ConnectorActions>(() => {
     const reloaded = async (result: Promise<SecretResult>) => {

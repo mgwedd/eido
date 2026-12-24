@@ -15,6 +15,10 @@ import { isInjectionSuspected } from "@/lib/injection"
 /** One finished exchange in the Ask transcript. */
 export type AskTurn = { question: string; result: CoreApiAskResponse }
 
+/** Why Ask or the request box got no answer when core said the model failed, and where to look. */
+export const MODEL_DOWN_TEXT =
+  "The local model is not responding. Check the Mac."
+
 /** The turn in flight, the one that failed, or the one whose connection dropped, after the finished turns. */
 export type PendingAsk =
   | { status: "running"; question: string; text?: string }

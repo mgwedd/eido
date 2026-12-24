@@ -2,6 +2,12 @@
 
 import * as React from "react"
 import { useReachability } from "@/components/reachability"
+import {
+  backendsDown,
+  isDown,
+  subscribeBackends,
+  type BackendsDown,
+} from "@/lib/backends"
 
 /** What the service worker posts to a window it brings forward (public/sw.js). */
 export const REFRESH_MESSAGE = "eido:refresh"
@@ -13,8 +19,8 @@ const SAME_RETURN_MS = 1_000
 
 /**
  * Calls `refresh` when the owner comes back to the page: it becomes visible, it gets focus, a
- * tapped notification brings it forward, or the Mac can be reached again. Mounting counts as the
- * first read. A plain return within 30 s of the last one is ignored; a tap and a reconnection
+ * tapped notification brings it forward, the Mac can be reached again, or core or the gate answers
+ * again after being down. Mounting counts as the first read. A plain return within 30 s of the last one is ignored; a tap and a reconnection
  * never are, since they say something changed or the last read may have failed.
  *
  * While `paused` nothing is refreshed: a passkey sheet closing also gives focus. A tap or a
@@ -73,6 +79,25 @@ export function useRefreshOnReturn(
       come(true)
     before.current = reachability
   }, [reachability, come])
+
+  React.useEffect(() => {
+    let was: BackendsDown = backendsDown()
+    return subscribeBackends(() => {
+      const now = backendsDown()
+      const back = (["core", "gate"] as const).some(
+        (backend) => isDown(was, backend) && !isDown(now, backend)
+      )
+      was = now
+      if (back) come(true)
+    })
+  }, [come])
+}
+
+/** For a page that is not read again on every return: only its error is, so it does not stay. */
+export function useRetryOnReturn(failed: boolean, retry: () => void): void {
+  useRefreshOnReturn(() => {
+    if (failed) retry()
+  })
 }
 
 const FAILED: ReadonlySet<string> = new Set(["error", "offline", "unreachable"])

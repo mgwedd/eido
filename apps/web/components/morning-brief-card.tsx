@@ -32,6 +32,8 @@ import { documentSpanUrl } from "@/lib/today-due-soon"
 interface MorningBriefCardProps {
   state: BriefState
   now: Date
+  /** The owner's time zone, for the time it was made; absent, this device's. */
+  timeZone?: string
   onRetry: () => void
   /** Opens the queue at a pending confirm card (an extraction line). */
   onOpenQueue: (href: string) => void
@@ -55,6 +57,7 @@ function NotOpened({ status }: { status: "confirmed" | "failed" }) {
 export function MorningBriefCard({
   state,
   now,
+  timeZone,
   onRetry,
   onOpenQueue,
   onSignedOut,
@@ -94,7 +97,9 @@ export function MorningBriefCard({
     else setNotOpened({ id: extractionId, status: outcome.status })
   }
 
-  const headerMeta = readyBrief ? formatBriefHeaderMeta(readyBrief, now) : null
+  const headerMeta = readyBrief
+    ? formatBriefHeaderMeta(readyBrief, now, timeZone)
+    : null
 
   return (
     <Card role="region" aria-labelledby="morning-brief-heading">

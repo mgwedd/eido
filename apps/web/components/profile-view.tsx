@@ -18,6 +18,7 @@ import {
 import { ProfileSkeleton } from "@/components/skeletons"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { InfoTip } from "@/components/info-tip"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { interceptSignOut } from "@/lib/auth/sign-out"
 import {
   AddressDialog,
@@ -65,6 +66,7 @@ function useProfilePage(): {
   }, [])
   /** Reads again without the loading skeleton, after a write. */
   const refresh = React.useCallback(() => setAttempt((n) => n + 1), [])
+  useRetryOnReturn(state.status === "unreachable", retry)
   return { state, retry, refresh }
 }
 

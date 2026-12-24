@@ -20,6 +20,18 @@
             "maxLength": 64,
             "description": "The connector the write goes through. Absent when the intent names none and no single enabled connector binds its kind."
           },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "The title in the payload of a to-do, reminder or event. Absent for every other kind and when the payload has none."
+          },
+          "thingsTodoId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The Things to-do the write is about, for the to-do kinds that name one by id."
+          },
           "outcome": {
             "type": "string",
             "enum": ["refused", "failed", "unknown"],
