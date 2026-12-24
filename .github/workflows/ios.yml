@@ -49,7 +49,7 @@ jobs:
           xcodebuild build-for-testing \
             -project Eido.xcodeproj -scheme Eido \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -derivedDataPath build/derived CODE_SIGN_IDENTITY=- 2>&1 \
+            -derivedDataPath build/derived CODE_SIGN_IDENTITY=- -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
       - name: Test
         run: |
@@ -58,4 +58,24 @@ jobs:
             -project Eido.xcodeproj -scheme Eido \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/derived -resultBundlePath build/Eido.xcresult CODE_SIGN_IDENTITY=- 2>&1 \
-            | tee test.log | grep -E "error:|failed|✘|\*\* |Executed|Test run" || { tail -80 test.log; exit 1; }
+            | tee test.log | grep -E "error:|failed|✘|AUDIT|\*\* |Executed|Test run" || { tail -80 test.log; exit 1; }
+      - name: Gather the pictures
+        if: ${{ !cancelled() }}
+        run: |
+          test -d build/Eido.xcresult || exit 0
+          xcrun xcresulttool export attachments --path build/Eido.xcresult --output-path build/exported
+          mkdir -p build/pictures
+          # Each picture goes by the name its test gave it, not the id the result bundle uses.
+          jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' \
+            build/exported/manifest.json | while IFS=$'\t' read -r file name; do
+            cp "build/exported/$file" "build/pictures/${name%%_*}.png"
+          done
+          ls build/pictures
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: iphone-pictures
+          path: apps/ios/build/pictures
+          if-no-files-found: ignore
+          retention-days: 14

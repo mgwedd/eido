@@ -14,7 +14,7 @@ struct ConfirmFieldView: View {
 
     var body: some View {
         if let field = ConfirmField(approval) {
-            ConfirmFieldCard(session: session, field: field, isFlagged: approval.prepared.injection != nil, onDone: onDone)
+            ConfirmFieldCard(session: session, approval: approval, field: field, onDone: onDone)
                 // What was typed belongs to one card and never carries over to the next.
                 .id(approval.intentId)
         } else {
@@ -27,16 +27,16 @@ private struct ConfirmFieldCard: View {
     let session: Session
     let field: ConfirmField
     /// The document holds text that tried to pass as instructions.
-    let isFlagged: Bool
+    private let isFlagged: Bool
     let onDone: () -> Void
     @State private var model: ConfirmFieldModel
 
-    init(session: Session, field: ConfirmField, isFlagged: Bool, onDone: @escaping () -> Void) {
+    init(session: Session, approval: CheckedApproval, field: ConfirmField, onDone: @escaping () -> Void) {
         self.session = session
         self.field = field
-        self.isFlagged = isFlagged
+        isFlagged = approval.prepared.injection != nil
         self.onDone = onDone
-        _model = State(initialValue: ConfirmFieldModel(session: session, field: field))
+        _model = State(initialValue: ConfirmFieldModel(session: session, approval: approval, field: field))
     }
 
     var body: some View {

@@ -13,11 +13,11 @@ func editHash(_ text: String) -> String {
 }
 
 /// A proposal as the gate sends it, with the hash computed here.
-func editChecked(_ payload: String, id: String = "edit-1") throws -> CheckedApproval {
+func editChecked(_ payload: String, id: String = "edit-1", confirm: String? = nil) throws -> CheckedApproval {
     let kind = try #require(try editJSON(payload)["kind"]?.string)
     return try CheckedApproval(PreparedApproval(
         intentId: id, kind: kind, origin: "task", payload: payload, payloadHash: editHash(payload), nonce: "n",
-        documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil, injection: nil))
+        documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil, injection: nil, confirm: confirm))
 }
 
 /// Plays the gate and core for the edit form and the confirm card, and keeps what it was sent.

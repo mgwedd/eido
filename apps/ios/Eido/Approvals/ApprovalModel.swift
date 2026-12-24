@@ -149,7 +149,7 @@ final class ApprovalModel {
     /// A preparation that failed. What is on screen stays readable, but can't be approved.
     private func stop(at problem: ApprovalProblem, notice: Notice?) async {
         switch problem {
-        case .alreadyDecided, .notFound:
+        case .alreadyDecided, .notFound, .closed:
             step = .gone(problem)
             changed()
         case .changed, .unreadable:
@@ -187,7 +187,9 @@ final class ApprovalModel {
 
     // MARK: - Deciding
 
-    /// Face ID over the payload on screen. It is sent once, whatever comes back.
+    var needsFace: Bool { approval?.needsFace ?? true }
+
+    /// Approves the payload on screen, after Face ID unless a tap is enough. It is sent once, whatever comes back.
     func approve() async {
         guard canApprove, let approval, let content else { return }
         work = .approving
@@ -205,7 +207,7 @@ final class ApprovalModel {
 
     private func stopApproving(at problem: ApprovalProblem) async {
         switch problem {
-        case .alreadyDecided, .notFound:
+        case .alreadyDecided, .notFound, .closed:
             step = .gone(problem)
             changed()
         case .unconfirmed:

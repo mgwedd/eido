@@ -53,6 +53,7 @@ enum DemoApprovals {
         if request.matches("POST", "/api/gate/approvals/*/decision") {
             return changing(request, &world) { proposal, world in decide(proposal, request.body, &world) }
         }
+        if request.matches("POST", "/api/gate/intents/*/tap") { return changing(request, &world, tap) }
         if request.matches("POST", "/api/gate/approvals/*/edit") {
             return changing(request, &world) { proposal, world in edit(proposal, request.body, &world) }
         }
@@ -234,7 +235,21 @@ enum DemoApprovals {
         prepared["editedFrom"] = proposal.editedFrom.map(JSONValue.string)
         prepared["rationale"] = proposal.rationale.map(JSONValue.string)
         if proposal.isFromGate { prepared["rationaleFrom"] = "gate" }
+        prepared["confirm"] = tapped.contains(proposal.kind) ? "tap" : "passkey"
         return .object(prepared)
+    }
+
+    /// The kinds the gate takes a tap for: eido can undo them and nobody else is told.
+    private static let tapped: Set<String> = [
+        "email.draft", "email.label", "email.archive", "email.markRead", "file.create", "file.rename", "file.move",
+        "things.add_todo", "things.update_todo", "things.schedule_todo", "things.complete_todo", "things.cancel_todo",
+        "things.add_project", "confirm.field",
+    ]
+
+    private static func tap(_ proposal: Proposal, _ world: inout DemoWorld) -> DemoReply {
+        guard tapped.contains(proposal.kind) else { return refuse(403, "verification_failed") }
+        settle(proposal, isApproved: true, reason: nil, &world)
+        return .ok(["intentId": .string(proposal.id), "state": "approved", "nudge": false, "execution": "executed"])
     }
 
     private static func settle(_ proposal: Proposal, isApproved: Bool, reason: String?, _ world: inout DemoWorld) {

@@ -1,0 +1,93 @@
+import XCTest
+
+/// Walks through the demo and keeps a picture of every main screen, in light, in dark and in large
+/// text. CI saves them with the run, so a change to how the app looks can be seen before it merges.
+@MainActor
+final class PictureTests: XCTestCase {
+    private var look = DemoApp.Look.light
+    private var count = 0
+
+    override func setUp() async throws { continueAfterFailure = true }
+
+    func testLight() { walk(.light) }
+    func testDark() { walk(.dark) }
+    func testLargeText() { walk(.large) }
+
+    private func walk(_ look: DemoApp.Look) {
+        self.look = look
+        let demo = DemoApp.launch(look)
+        XCTAssertTrue(demo.app.navigationBars["Set up this iPhone"].waitForExistence(timeout: 20))
+        keep("setup")
+        demo.enter()
+        keep("chat")
+        demo.openFull()
+        keepAll("day", demo)
+        demo.close()
+
+        demo.open("Waiting for you")
+        keep("waiting")
+        for (index, row) in demo.waitingRows.enumerated() {
+            demo.tapRow(row)
+            keepAll("approval-\(index + 1)", demo)
+            demo.close()
+        }
+        if demo.app.buttons["Approve several"].firstMatch.exists {
+            demo.app.buttons["Approve several"].firstMatch.tap()
+            demo.settle()
+            keepAll("approve-several", demo)
+            demo.close()
+        }
+
+        for (title, name) in [("Bills and dates", "bills"), ("Replies you owe", "replies"), ("Documents", "documents"),
+                              ("Money", "money"), ("Past chats", "chats"), ("You and your accounts", "you"),
+                              ("Passkeys and devices", "devices"), ("Look and alerts", "look"),
+                              ("Is eido healthy", "health"), ("Recovery", "recovery")] {
+            demo.open(title)
+            keep(name)
+        }
+        for (title, name) in [("What eido did", "did"), ("Clean a text", "clean"), ("Connections", "connections")] {
+            demo.open(title)
+            keep(name)
+            demo.openFull()
+            keepAll("\(name)-full", demo)
+            demo.close()
+        }
+
+        demo.app.buttons["Everything"].firstMatch.tap()
+        demo.settle()
+        keep("everything")
+        demo.close()
+
+        let message = demo.app.textFields["Message eido"].exists
+            ? demo.app.textFields["Message eido"] : demo.app.textViews["Message eido"]
+        message.tap()
+        message.typeText("When is the workshop?")
+        demo.app.buttons["Send"].firstMatch.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        keep("answer")
+    }
+
+    /// The screen, and once more after scrolling when there is more of it.
+    private func keepAll(_ name: String, _ demo: DemoApp) {
+        let top = keep(name)
+        demo.app.swipeUp()
+        demo.settle()
+        let below = XCUIScreen.main.screenshot()
+        if below.pngRepresentation != top.pngRepresentation { attach(below, "\(name)-more") }
+    }
+
+    @discardableResult
+    private func keep(_ name: String) -> XCUIScreenshot {
+        let picture = XCUIScreen.main.screenshot()
+        attach(picture, name)
+        return picture
+    }
+
+    private func attach(_ picture: XCUIScreenshot, _ name: String) {
+        count += 1
+        let attachment = XCTAttachment(screenshot: picture)
+        attachment.name = String(format: "%@-%02d-%@", look.rawValue, count, name)
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

@@ -22,12 +22,20 @@ final class FakeApprovalGate: @unchecked Sendable {
     private var _approved = 0
     private var _rejections: [String?] = []
     private var _reachableForDecision = true
+    /// What the gate says is enough, and what it holds a tap to.
+    private var said: String?
+    private var enough = "passkey"
+    private var _taps = 0
 
     init(signer: SoftwareSigner, stored: String = FakeApprovalGate.mail) throws {
         spki = try #require(WireFormat.spki(x963PublicKey: signer.publicKey()))
         self.stored = stored
         shown = stored
     }
+
+    var taps: Int { lock.withLock { _taps } }
+    /// `said` is what the phone is told. The gate itself goes by `enough`.
+    func confirm(said: String?, enough: String) { lock.withLock { (self.said, self.enough) = (said, enough) } }
 
     var approved: Int { lock.withLock { _approved } }
     var rejections: [String?] { lock.withLock { _rejections } }
@@ -58,6 +66,11 @@ final class FakeApprovalGate: @unchecked Sendable {
             guard verifies(body) else { return json(403, ["error": ["code": "verification_failed", "message": "No."]]) }
             _approved += 1
             return json(200, ["intentId": Self.intent, "state": "approved", "execution": "executed"])
+        case "/api/gate/intents/\(Self.intent)/tap":
+            _taps += 1
+            guard enough == "tap", body.isEmpty else { return json(403, ["code": "verification_failed", "message": "No."]) }
+            _approved += 1
+            return json(200, ["intentId": Self.intent, "state": "approved", "execution": "executed"])
         default:
             return (404, Data())
         }
@@ -70,10 +83,12 @@ final class FakeApprovalGate: @unchecked Sendable {
     }
 
     private func prepared() -> [String: Any] {
-        [
+        var fields: [String: Any] = [
             "intentId": Self.intent, "kind": kind, "origin": "task", "state": "pending", "payload": shown,
             "payloadHash": hash(stored), "nonce": currentNonce, "documentIds": [String](),
         ]
+        fields["confirm"] = said
+        return fields
     }
 
     private func verifies(_ body: [String: Any]) -> Bool {
@@ -132,6 +147,37 @@ struct ApproverTests {
         #expect(result.execution == .executed)
         #expect(t.gate.approved == 1)
         #expect(t.signer.signCount == 1)
+    }
+
+    @Test("what the gate takes a tap for is approved without Face ID")
+    func taps() async throws {
+        let t = try Self()
+        t.gate.confirm(said: "tap", enough: "tap")
+        let approval = try await t.prepare()
+        #expect(!approval.needsFace)
+        #expect(try await t.approver.approve(approval, reason: "Archive").execution == .executed)
+        #expect(t.gate.taps == 1)
+        #expect(t.signer.signCount == 0)
+    }
+
+    @Test("anything but a clear tap from the gate asks for Face ID", arguments: [nil, "passkey", "Tap", "nothing"])
+    func signsUnlessTap(said: String?) async throws {
+        let t = try Self()
+        t.gate.confirm(said: said, enough: "tap")
+        let approval = try await t.prepare()
+        #expect(approval.needsFace)
+        _ = try await t.approver.approve(approval, reason: "Send")
+        #expect(t.gate.taps == 0)
+        #expect(t.signer.signCount == 1)
+    }
+
+    @Test("a tap for something that needs a signature approves nothing")
+    func tapRefused() async throws {
+        let t = try Self()
+        t.gate.confirm(said: "tap", enough: "passkey")
+        let approval = try await t.prepare()
+        #expect(await t.problem { _ = try await t.approver.approve(approval, reason: "Send") } == .refused)
+        #expect(t.gate.approved == 0)
     }
 
     @Test("a payload that is not the one its hash names is never shown or signed")

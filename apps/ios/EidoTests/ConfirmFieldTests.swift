@@ -33,9 +33,13 @@ struct ConfirmFieldTests {
     }
 
     private func openModel(
-        _ name: String, _ value: String, server: EditServer, signer: SoftwareSigner = SoftwareSigner(hasKey: true)
+        _ name: String, _ value: String, server: EditServer, signer: SoftwareSigner = SoftwareSigner(hasKey: true),
+        confirm: String? = "tap"
     ) throws -> ConfirmFieldModel {
-        ConfirmFieldModel(session: try editSession(server.transport, signer: signer), field: try parsed(name, value))
+        let approval = try editChecked(payload(name, value), confirm: confirm)
+        return ConfirmFieldModel(
+            session: try editSession(server.transport, signer: signer), approval: approval,
+            field: try #require(ConfirmField(approval)))
     }
 
     // MARK: What it shows
@@ -71,6 +75,17 @@ struct ConfirmFieldTests {
         #expect(try server.writes.first?.body == editJSON(#"{"field":"amount"}"#))
         #expect(try server.writes.last?.body == editJSON(#"{"intentId":"edit-1","decision":"approved"}"#))
         #expect(signer.signCount == 0)
+    }
+
+    @Test("a card whose document was flagged is closed with a signature")
+    func flagged() async throws {
+        let server = EditServer()
+        let signer = SoftwareSigner(hasKey: true)
+        let model = try openModel("amount", amountRead, server: server, signer: signer, confirm: "passkey")
+        #expect(await model.confirm())
+        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.decisionPath])
+        #expect(server.writes.last?.body["assertion"]?.members != nil)
+        #expect(signer.signCount == 1)
     }
 
     @Test("a correction is sent as it was typed, and a due date as its day")

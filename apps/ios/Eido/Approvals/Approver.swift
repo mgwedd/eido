@@ -22,7 +22,7 @@ enum RejectReason: String, CaseIterable, Encodable, Sendable {
 }
 
 /// Prepares, approves, turns down and edits proposals. Approving takes Face ID over the exact
-/// payload that was shown; nothing else here signs.
+/// payload that was shown, or a tap for what the gate says a tap is enough for.
 @MainActor
 struct Approver {
     let gate: GateClient
@@ -34,12 +34,18 @@ struct Approver {
         try CheckedApproval(try await gate.prepareApproval(intentId))
     }
 
-    /// Face ID over `approval`, then the decision. `reason` is what the Face ID prompt says.
+    /// Face ID over `approval`, or none when a tap is enough, then the decision. `reason` is what
+    /// the Face ID prompt says.
     func approve(_ approval: CheckedApproval, reason: String) async throws -> DecisionResult {
-        let assertion = try await signer.sign(challenge: approval.challenge, reason: reason)
+        let assertion = approval.needsFace
+            ? try await signer.sign(challenge: approval.challenge, reason: reason) : nil
         do {
-            let result = try await gate.decide(ApproveBody(
-                intentId: approval.intentId, nonce: approval.prepared.nonce, assertion: assertion))
+            let result = if let assertion {
+                try await gate.decide(ApproveBody(
+                    intentId: approval.intentId, nonce: approval.prepared.nonce, assertion: assertion))
+            } else {
+                try await gate.tap(approval.intentId)
+            }
             guard result.intentId == approval.intentId, result.state == .approved else {
                 throw ApprovalProblem.unconfirmed
             }
@@ -90,6 +96,12 @@ extension GateClient {
     /// The gate runs an approved write before it answers, so this waits longer than a read.
     func decide(_ body: ApproveBody) async throws -> DecisionResult {
         try await api.post(Self.approvalPath(body.intentId, "decision"), body: body, timeout: 90)
+    }
+
+    /// Approves what the owner tapped, with no signature. The gate refuses this for anything that is
+    /// sent, seen by others or can't be undone.
+    func tap(_ intentId: String) async throws -> DecisionResult {
+        try await api.post("/api/gate/intents/\(CoreClient.encode(intentId))/tap", body: NoFields(), timeout: 90)
     }
 
     func decide(_ body: RejectBody) async throws -> DecisionResult {

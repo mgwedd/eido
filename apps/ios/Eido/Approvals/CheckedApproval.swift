@@ -20,6 +20,9 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     /// `gate` when the gate wrote the rationale itself. Absent when the model did.
     let rationaleFrom: String?
     let injection: InjectionFlag?
+    /// `tap` when the gate takes the owner's tap for this one: eido can undo it and nobody else is
+    /// told. Anything else, or nothing, is signed.
+    var confirm: String?
 }
 
 /// A proposal whose payload this iPhone checked: the text hashes to what the gate said, it has one
@@ -35,6 +38,8 @@ struct CheckedApproval: Equatable, Sendable {
     var intentId: String { prepared.intentId }
     var kind: String { prepared.kind }
     var args: JSONValue { payload["args"] ?? .object([:]) }
+    /// Only the gate can say that a tap is enough, and it checks again when the tap arrives.
+    var needsFace: Bool { prepared.confirm != "tap" }
 
     /// Throws `ApprovalProblem.changed` when the payload is not what its hash says.
     init(_ prepared: PreparedApproval) throws {
@@ -71,6 +76,8 @@ enum ApprovalProblem: Error, Equatable, Sendable {
     case unreadable
     case alreadyDecided
     case notFound
+    /// The owner's rules no longer let eido do this, so the gate let it go.
+    case closed
     /// An edit that would need another kind of approval, so the gate did not keep it.
     case tierChanged
     /// The gate refused the edited values, in its own words.
@@ -83,7 +90,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
     case unconfirmed
     case refused
 
-    /// `sent` is true once a signed decision left the phone.
+    /// `sent` is true once a decision left the phone.
     init(_ error: any Error, sent: Bool = false) {
         switch error {
         case let problem as ApprovalProblem: self = problem
@@ -98,6 +105,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
             switch code {
             case "already_decided": self = .alreadyDecided
             case "not_found": self = .notFound
+            case "forbidden" where sent: self = .closed
             case "tier_changed": self = .tierChanged
             case "invalid_request": self = .invalid
             case "approval_mismatch", "hash_mismatch": self = .changed
@@ -113,6 +121,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
         case .unreadable: "Eido can't show all of this, so it can't be approved here. You can still turn it down."
         case .alreadyDecided: "This was already decided."
         case .notFound: "This is no longer waiting."
+        case .closed: "Your rules no longer let eido do this, so it was let go."
         case .tierChanged: "This change needs a different kind of approval, so it was not saved. Turn it down and ask again."
         case .invalid: "Eido could not accept these changes."
         case .cancelled: "Nothing was approved."

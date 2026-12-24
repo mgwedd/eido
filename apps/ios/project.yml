@@ -51,6 +51,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.eido.EidoTests
         GENERATE_INFOPLIST_FILE: YES
+  EidoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: EidoUITests
+    dependencies:
+      - target: Eido
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.eido.EidoUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Eido
 schemes:
   Eido:
     build:
@@ -59,3 +71,4 @@ schemes:
     test:
       targets:
         - EidoTests
+        - EidoUITests

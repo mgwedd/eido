@@ -82,7 +82,7 @@ struct ApprovalBar: View {
             HStack(spacing: 8) {
                 if model.work == .approving {
                     ProgressView()
-                } else {
+                } else if model.needsFace {
                     Image(systemName: "faceid").accessibilityHidden(true)
                 }
                 Text(verbatim: model.content?.button ?? "Approve")
@@ -90,7 +90,7 @@ struct ApprovalBar: View {
         }
         .buttonStyle(EidoButtonStyle(weight: turnDownFirst ? .outline : .primary, wide: true))
         .disabled(!model.canApprove)
-        .accessibilityHint("Asks for Face ID")
+        .accessibilityHint(model.needsFace ? "Asks for Face ID" : "")
     }
 
     private var editButton: some View {

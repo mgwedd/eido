@@ -125,14 +125,16 @@ final class ConfirmFieldModel {
     /// A correction left the phone, so core may hold it in place of what was read.
     private var sentCorrection = false
     private let session: Session
+    private let approval: CheckedApproval
 
     enum Answer: Equatable, Sendable {
         case asRead
         case corrected(String)
     }
 
-    init(session: Session, field: ConfirmField, now: Date = Date()) {
+    init(session: Session, approval: CheckedApproval, field: ConfirmField, now: Date = Date()) {
         self.session = session
+        self.approval = approval
         self.field = field
         isCorrecting = field.isNotUnderstood
         text = field.correction
@@ -183,7 +185,7 @@ final class ConfirmFieldModel {
             return false
         }
         do {
-            try await session.gate.confirm(field)
+            try await close()
         } catch where Self.isClosed(error) {
             // The value is saved, and the card is closed.
         } catch {
@@ -193,6 +195,12 @@ final class ConfirmFieldModel {
         }
         session.changed()
         return true
+    }
+
+    /// A tap closes the card, unless its document was flagged: then the gate wants a signature.
+    private func close() async throws {
+        guard approval.prepared.confirm == "passkey" else { return try await session.gate.confirm(field) }
+        _ = try await session.approver.approve(approval, reason: "Confirm the \(field.label.lowercased())")
     }
 
     /// Turns down a card whose reading is gone, so it stops waiting. True when it is.
@@ -226,8 +234,11 @@ final class ConfirmFieldModel {
 
     /// Someone decided it in the meantime.
     private static func isClosed(_ error: any Error) -> Bool {
-        guard case APIError.http(_, let code) = error else { return false }
-        return code == "already_decided" || code == "not_found"
+        switch error {
+        case APIError.http(_, let code): code == "already_decided" || code == "not_found"
+        case let problem as ApprovalProblem: problem == .alreadyDecided || problem == .notFound
+        default: false
+        }
     }
 
     private func notSaved(_ error: any Error) -> ConfirmFieldProblem {
