@@ -43,6 +43,7 @@ function setup(
     env: options.env ?? {},
     trust: {
       listeners: () => Promise.reject(new Error("lsof failed")),
+      codesign: () => Promise.reject(new Error("not asked")),
       certificate: () => Promise.reject(new Error("not asked")),
       write: () => undefined,
       certificatePath: "/stack/bridge-cert.pem",

@@ -51,15 +51,9 @@ process.exitCode = await main(process.argv.slice(2), {
   },
   env: settings.applyStackSettings(process.env, saved),
   trust: {
-    listeners: async (port) => {
-      const found = await listenersOn(stack.exec, port, stack.platform)
-      const lines = await Promise.all(
-        found.map(({ pid }) =>
-          stack.exec("ps", ["-o", "args=", "-p", String(pid)])
-        )
-      )
-      return lines.map(({ stdout }) => stdout.trim())
-    },
+    listeners: (port) => listenersOn(stack.exec, port, stack.platform),
+    // Apple's own, whatever the path says.
+    codesign: (args) => stack.exec("/usr/bin/codesign", args),
     certificate: (port) => startTlsCertificate(port),
     write: stack.files.replace,
     certificatePath: join(
