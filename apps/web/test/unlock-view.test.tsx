@@ -195,7 +195,7 @@ describe("UnlockView", () => {
     })
     await render("/queue")
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "This passkey was revoked. Re-enroll this device from the Mac."
+      "This passkey was revoked. Set up this device again from the Mac."
     )
     expect(container.querySelector("a")).toBeNull()
     expect(button()).toBeNull()
@@ -221,7 +221,7 @@ describe("UnlockView", () => {
     await press()
     expect(replace).not.toHaveBeenCalled()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The passkey prompt was cancelled. Eido is still locked."
+      "The passkey prompt was cancelled."
     )
     expect(button()?.disabled).toBe(false)
   })
@@ -243,7 +243,7 @@ describe("UnlockView", () => {
     setup({ hostname: "192.168.1.5" })
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Open Eido from its Tailscale address to unlock."
+      "Open eido at its Tailscale address to unlock."
     )
     expect(button()).toBeNull()
     expect(vi.mocked(fetch)).not.toHaveBeenCalled()
@@ -261,7 +261,7 @@ describe("UnlockView", () => {
     setup({ status: { nope: 1 } })
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Couldn't check this device with the gate."
+      "Couldn't check this device."
     )
     setup({})
     await press()

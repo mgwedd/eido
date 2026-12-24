@@ -26,7 +26,7 @@ vi.mock("next/link", () => ({
 }))
 
 const WHY =
-  'Eido couldn\'t make this request: "Email Sam". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?'
+  'eido couldn\'t make this request: "Email Sam". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?'
 const refusedTurn = {
   ...answered,
   answer: "Proposed 1 change for your approval: email.send.",
@@ -127,7 +127,7 @@ test("a request the gate refuses whole is followed, once, by the question why", 
     )
   ).toEqual(["Email Sam", WHY])
   expect(
-    container.querySelector('[aria-label="Eido\'s answer"]')
+    container.querySelector('[aria-label="eido\'s answer"]')
   ).not.toBeNull()
   expect(container.querySelector('[data-thing="waiting"]')).toBeNull()
 })
@@ -159,7 +159,7 @@ test("the refused request can be proposed again under the answer, and what then 
   await settle()
   expect(proposals(fetcher)).toHaveLength(1)
   expect(proposals(fetcher)[0]?.[1]?.body).toBe('{"text":"Email Sam"}')
-  expect(container.textContent).toContain("1 sent for your approval")
+  expect(container.textContent).toContain("Sent for your approval")
   expect(
     container.querySelector('[data-thing="waiting"]')?.textContent
   ).toContain('{"intent":"intent-approval-1"}')
@@ -188,5 +188,5 @@ test("a retry core answers with a mail connector question sends the request agai
     '{"text":"Email Sam"}',
     '{"text":"Email Sam","connector":"proton-mail"}',
   ])
-  expect(container.textContent).toContain("1 sent for your approval")
+  expect(container.textContent).toContain("Sent for your approval")
 })

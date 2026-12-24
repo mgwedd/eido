@@ -58,7 +58,8 @@ export type ViewerState =
   | { status: "gone" }
   | { status: "error" }
 
-export const SEARCH_OFFLINE_MESSAGE = "Search needs a connection to the host."
+export const SEARCH_OFFLINE_MESSAGE =
+  "Search needs the Mac, which is out of reach."
 
 function statusMessage(list: SearchListState, offline: boolean): string {
   if (offline) return SEARCH_OFFLINE_MESSAGE
@@ -68,7 +69,7 @@ function statusMessage(list: SearchListState, offline: boolean): string {
     case "results":
       return matchCountLabel(list.hits.length)
     case "none":
-      return `No conversations match "${list.query}".`
+      return `No chats about “${list.query}”.`
     case "empty":
     case "error":
       return ""
@@ -145,7 +146,7 @@ function ResultList({
                 <Badge
                   variant={hit.kind === "digest" ? "outline" : "secondary"}
                 >
-                  {hit.kind === "digest" ? "Digest" : "Turn"}
+                  {hit.kind === "digest" ? "Summary" : "Message"}
                 </Badge>
                 {threadNames?.get(hit.conversationId) !== undefined && (
                   <Badge variant="outline">
@@ -273,7 +274,7 @@ function Viewer({
         <Card>
           <CardContent
             role="status"
-            aria-label="Loading conversation"
+            aria-label="Loading the chat"
             aria-busy="true"
             className="flex flex-col gap-3"
           >
@@ -284,7 +285,7 @@ function Viewer({
       {viewer.status === "gone" && (
         <Alert>
           <AlertDescription>
-            <p>This conversation is no longer stored.</p>
+            <p>This chat is no longer kept.</p>
             <Button
               variant="outline"
               className="min-h-11 self-start"
@@ -298,7 +299,7 @@ function Viewer({
       {viewer.status === "error" && (
         <Alert variant="destructive">
           <AlertDescription>
-            <p>Search is not responding. Check the host.</p>
+            <p>Couldn&apos;t load this chat.</p>
             <Button
               variant="outline"
               className="min-h-11 self-start"
@@ -315,7 +316,7 @@ function Viewer({
             <header className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex flex-col gap-0.5">
                 <h3 className="font-semibold tabular-nums">
-                  {conversationDate(viewer.conversation) ?? "Conversation"}
+                  {conversationDate(viewer.conversation) ?? "Chat"}
                 </h3>
                 <p className="text-xs text-muted-foreground tabular-nums">
                   {turnCountLabel(viewer.conversation.turns.length)}
@@ -345,11 +346,7 @@ function Viewer({
                 )}
               >
                 <CondensedText
-                  label={`Digest · covers ${viewer.conversation.digest.coveredTurns.toLocaleString()} ${
-                    viewer.conversation.digest.coveredTurns === 1
-                      ? "turn"
-                      : "turns"
-                  }`}
+                  label={`Summary of ${turnCountLabel(viewer.conversation.digest.coveredTurns)}`}
                   text={viewer.conversation.digest.text}
                 />
               </div>
@@ -420,8 +417,8 @@ export function AskSearchScreen({
           </InputGroupAddon>
           <InputGroupInput
             type="search"
-            aria-label="Search past conversations"
-            placeholder="Search past conversations"
+            aria-label="Search past chats"
+            placeholder="Search past chats"
             value={text}
             maxLength={MAX_QUERY_LENGTH}
             disabled={offline}
@@ -470,7 +467,7 @@ export function AskSearchScreen({
                 key={filter.value}
                 value={filter.value}
                 disabled={offline}
-                className="min-h-11 px-4 aria-pressed:bg-foreground aria-pressed:text-background"
+                className="min-h-11 px-3 aria-pressed:bg-foreground aria-pressed:text-background @xs:px-4"
               >
                 {filter.label}
               </ToggleGroupItem>
@@ -483,7 +480,7 @@ export function AskSearchScreen({
         {!offline && list.status === "error" && (
           <Alert variant="destructive">
             <AlertDescription>
-              <p>Search is not responding. Check the host.</p>
+              <p>Search is not answering. Check the Mac.</p>
               <Button
                 variant="outline"
                 className="min-h-11 self-start"
@@ -493,15 +490,6 @@ export function AskSearchScreen({
               </Button>
             </AlertDescription>
           </Alert>
-        )}
-        {!offline && list.status === "none" && (
-          <Button
-            variant="outline"
-            className="min-h-11 self-start"
-            onClick={onClearText}
-          >
-            Clear search
-          </Button>
         )}
         {!offline && shown.length > 0 && (
           <ResultList

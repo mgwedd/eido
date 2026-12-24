@@ -18,7 +18,7 @@ import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   browserPushDevice,
   loadPushStatus,
@@ -29,11 +29,6 @@ import {
   type PushStatus,
 } from "@/lib/push"
 import { legendGroups } from "@/lib/shortcuts"
-
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
 
 const subscribeNever = () => () => undefined
 
@@ -107,7 +102,7 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
     let live = true
     void loadPushStatus(push).then((next) => {
       if (!live) return
-      if (next.status === "unauthenticated") toUnlock()
+      if (next.status === "unauthenticated") goToUnlock()
       else
         setStatus((current) =>
           current === null ? next : keepShown<PushStatus>(next)(current)
@@ -141,7 +136,7 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
       if (result.ok) {
         setStatus(result.value)
         tellOthers()
-      } else if ("expired" in result) toUnlock()
+      } else if ("expired" in result) goToUnlock()
       else setProblem(result.message)
       setBusy(false)
     })
@@ -153,7 +148,7 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
     setTested(null)
     void sendTestAlert().then((result) => {
       if (result.ok) setTested(testLine(result.value))
-      else if ("expired" in result) toUnlock()
+      else if ("expired" in result) goToUnlock()
       else setProblem(result.message)
       setBusy(false)
     })
@@ -167,7 +162,7 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
         message={
           status.status === "offline"
             ? UNREACHABLE
-            : "Could not read whether alerts are on."
+            : "Alerts could not be checked."
         }
         onRetry={retry}
       />
@@ -179,8 +174,9 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
           <span className="flex items-center gap-1">
             Alerts on this device
             <InfoTip label="About alerts">
-              When something waits for you, a step did not run, a connection
-              stops or a recovery starts. An alert never says what it is about.
+              When something waits for you, did not run or stopped, when many
+              things change at once, and when a recovery starts. No names or
+              contents show.
             </InfoTip>
           </span>
         }
@@ -191,8 +187,9 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
               : PUSH_STATUS_LABELS[status.status]}
           </span>
         }
-      >
-        {ready ? (
+      />
+      {ready ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-2">
           <ConfirmButton
             strength={status.status === "subscribed" ? "tap" : "passkey"}
             action={
@@ -205,26 +202,26 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
             className="min-h-11"
             onConfirm={toggle}
           />
-        ) : null}
-      </ThingRow>
-      {status?.status === "subscribed" ? (
-        <div className="flex flex-wrap items-center gap-3 pb-2">
-          <Button
-            variant="outline"
-            className="min-h-11"
-            disabled={busy}
-            onClick={test}
-          >
-            <Bell aria-hidden />
-            Send a test alert
-          </Button>
-          <span
-            role="status"
-            data-slot="test-alert"
-            className="text-sm text-muted-foreground"
-          >
-            {tested}
-          </span>
+          {status.status === "subscribed" ? (
+            <>
+              <Button
+                variant="outline"
+                className="min-h-11"
+                disabled={busy}
+                onClick={test}
+              >
+                <Bell aria-hidden />
+                Send a test alert
+              </Button>
+              <span
+                role="status"
+                data-slot="test-alert"
+                className="text-sm text-muted-foreground"
+              >
+                {tested}
+              </span>
+            </>
+          ) : null}
         </div>
       ) : null}
       {problem === null ? null : (

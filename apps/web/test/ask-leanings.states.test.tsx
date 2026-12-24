@@ -32,7 +32,7 @@ describeStates("Ask leanings designed states", [
     state: "empty",
     render: () => render({ status: "ready", value: uncounted }),
     role: "status",
-    message: "No questions counted yet",
+    message: "No questions counted yet.",
   },
   {
     state: "confirm",
@@ -40,7 +40,7 @@ describeStates("Ask leanings designed states", [
       render({ status: "ready", value: counted }, { confirming: true }),
     role: "status",
     message:
-      "Reset leanings?Counts start again from now. Your conversations are kept.CancelReset leanings",
+      "Reset leanings?Counting starts over. Your chats are kept.CancelReset leanings",
   },
   {
     state: "reset done",
@@ -53,7 +53,7 @@ describeStates("Ask leanings designed states", [
     state: "load failed",
     render: () => render({ status: "error" }),
     role: "alert",
-    message: "Couldn't load leanings. Try again.Retry",
+    message: "Couldn't load leanings.Retry",
   },
   {
     state: "reset failed",

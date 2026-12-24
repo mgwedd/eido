@@ -152,7 +152,7 @@ describe("the documents card", () => {
   test("a file that waits to be moved says so", async () => {
     core(undefined, waitingToGo)
     await page.show(<DocumentsView size="card" />)
-    expect(rows()[0]).toContain("Waiting for you to approve its move")
+    expect(rows()[0]).toContain("Move to Eido Trash waits for you")
     expect(rows()[1]).not.toContain("Waiting for you")
   })
 })

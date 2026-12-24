@@ -23,9 +23,9 @@ export type DraftProblem =
   "tooMany" | "badId" | "duplicateId" | "noPath" | "badTrash"
 
 export const DRAFT_MESSAGES = {
-  tooMany: "Eido allows at most 32 folders.",
-  badId: "Ids use lowercase letters, digits and dashes.",
-  duplicateId: "Each folder needs its own id.",
+  tooMany: "32 folders is the most.",
+  badId: "Names use lowercase letters, digits and dashes.",
+  duplicateId: "Each folder needs its own name.",
   noPath: "Every folder needs a path.",
   badTrash:
     "Trash names use letters, digits, dots, dashes and underscores, and don't end in a dot.",

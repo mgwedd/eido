@@ -5,12 +5,7 @@ import { ChevronLeft, CircleAlert, Info } from "lucide-react"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@eido/ui/components/card"
+import { Card, CardContent } from "@eido/ui/components/card"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import {
   areaLabel,
@@ -32,70 +27,76 @@ export type LeaningsNotice = "reset" | "reset-failed"
 const ROUTES = [
   ["search", "Search"],
   ["read", "Read"],
-  ["propose", "Propose"],
+  ["propose", "Act"],
   ["chat", "Chat"],
 ] as const
 
 const AREAS = ["email", "calendar", "files", "things"] as const
 
-function CountCard({
+/** How often each came up, as a bar beside its number. */
+function CountBars({
   title,
   rows,
 }: {
   title: string
   rows: readonly { label: string; count: number }[]
 }) {
+  const id = React.useId()
+  const most = Math.max(1, ...rows.map(({ count }) => count))
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h4>{title}</h4>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <dl className="flex flex-col gap-1.5 text-sm">
-          {rows.map((row) => (
-            <div key={row.label} className="flex items-center justify-between">
-              <dt>{row.label}</dt>
-              <dd className="font-semibold tabular-nums">
-                {row.count.toLocaleString("en-US")}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </CardContent>
-    </Card>
+    <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
+      <h4 id={id} className="text-sm font-medium text-muted-foreground">
+        {title}
+      </h4>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 text-sm">
+        {rows.map(({ label, count }) => (
+          <React.Fragment key={label}>
+            <dt>{label}</dt>
+            <dd className="flex items-center gap-2 font-semibold tabular-nums">
+              <span className="min-w-0 flex-1">
+                <span
+                  aria-hidden
+                  className="block h-1.5 rounded-full bg-flow"
+                  style={{ width: `${String((count / most) * 100)}%` }}
+                />
+              </span>
+              {count.toLocaleString("en-US")}
+            </dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </section>
   )
 }
 
-function CapabilityOrder({
+/** Where core looks first, once enough questions were counted. */
+function LooksFirst({
   order,
   isDefault,
 }: {
   order: Leanings["order"]
   isDefault: boolean
 }) {
+  const id = React.useId()
   return (
-    <Card>
-      <CardHeader className="flex items-center justify-between gap-2">
-        <CardTitle>
-          <h4>Capability order</h4>
-        </CardTitle>
-        {isDefault && <Badge variant="secondary">Default order</Badge>}
-      </CardHeader>
-      <CardContent>
-        <ol className="flex flex-wrap gap-1.5">
-          {order.map((area, index) => (
-            <li key={area}>
-              <Badge variant="outline">
-                <span className="tabular-nums">{index + 1}</span>{" "}
-                {areaLabel(area)}
-              </Badge>
-            </li>
-          ))}
-        </ol>
-      </CardContent>
-    </Card>
+    <section aria-labelledby={id} className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <h4 id={id} className="text-sm font-medium text-muted-foreground">
+          Looks here first
+        </h4>
+        {isDefault && <Badge variant="secondary">Default</Badge>}
+      </div>
+      <ol className="flex flex-wrap gap-1.5">
+        {order.map((area, index) => (
+          <li key={area}>
+            <Badge variant="outline">
+              <span className="tabular-nums">{index + 1}</span>{" "}
+              {areaLabel(area)}
+            </Badge>
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }
 
@@ -107,14 +108,9 @@ function LoadingSkeleton() {
       aria-busy="true"
       className="flex flex-col gap-3"
     >
-      {[0, 1, 2].map((key) => (
-        <Card key={key}>
-          <CardContent className="flex flex-col gap-2">
-            <Skeleton className="h-4 w-[55%]" />
-            <Skeleton className="h-4 w-[35%]" />
-          </CardContent>
-        </Card>
-      ))}
+      <Skeleton className="h-6 w-[35%]" />
+      <Skeleton className="h-24 w-full" />
+      <Skeleton className="h-4 w-[55%]" />
     </div>
   )
 }
@@ -144,29 +140,44 @@ function Counts({
   return (
     <>
       {empty ? (
-        <Card role="status">
-          <CardContent className="font-semibold">
-            No questions counted yet
-          </CardContent>
-        </Card>
+        <p role="status" className="text-muted-foreground">
+          No questions counted yet.
+        </p>
       ) : (
-        <Card>
-          <CardContent className="flex flex-col gap-1">
-            <span className="text-sm text-muted-foreground tabular-nums">
-              {sinceLabel(value.since, now)}
-            </span>
-            <span className="text-xl font-semibold tabular-nums">
-              {questionsLabel(value.questions)}
-            </span>
-          </CardContent>
-        </Card>
+        <p className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
+          <span className="text-xl font-semibold">
+            {questionsLabel(value.questions)}
+          </span>
+          <span className="text-sm text-muted-foreground">
+            {sinceLabel(value.since, now)}
+          </span>
+        </p>
       )}
-      {confirming && (
+      {!empty && (
+        <div className="grid gap-6 @xl:grid-cols-2">
+          <CountBars
+            title="How you ask"
+            rows={ROUTES.map(([key, label]) => ({
+              label,
+              count: value.routes[key],
+            }))}
+          />
+          <CountBars
+            title="What you ask about"
+            rows={AREAS.map((key) => ({
+              label: areaLabel(key),
+              count: value.areas[key],
+            }))}
+          />
+        </div>
+      )}
+      <LooksFirst order={value.order} isDefault={empty} />
+      {confirming ? (
         <Card role="status" className="border-destructive">
           <CardContent className="flex flex-col gap-3">
             <p className="font-semibold">Reset leanings?</p>
             <p className="text-sm">
-              Counts start again from now. Your conversations are kept.
+              Counting starts over. Your chats are kept.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -189,36 +200,16 @@ function Counts({
             </div>
           </CardContent>
         </Card>
-      )}
-      {!empty && (
-        <div className="grid gap-3 @xl:grid-cols-2">
-          <CountCard
-            title="Routes"
-            rows={ROUTES.map(([key, label]) => ({
-              label,
-              count: value.routes[key],
-            }))}
-          />
-          <CountCard
-            title="Areas"
-            rows={AREAS.map((key) => ({
-              label: areaLabel(key),
-              count: value.areas[key],
-            }))}
-          />
-        </div>
-      )}
-      <CapabilityOrder order={value.order} isDefault={empty} />
-      <div>
+      ) : (
         <Button
-          variant="destructive"
-          className="min-h-11"
-          disabled={empty || resetting}
+          variant="outline"
+          className="min-h-11 self-start"
+          disabled={empty}
           onClick={onAskReset}
         >
           Reset leanings
         </Button>
-      </div>
+      )}
     </>
   )
 }
@@ -282,7 +273,7 @@ export function LeaningsScreen({
         <Alert variant="destructive">
           <CircleAlert aria-hidden />
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>Couldn&apos;t load leanings. Try again.</span>
+            <span>Couldn&apos;t load leanings.</span>
             <Button variant="outline" className="min-h-11" onClick={onRetry}>
               Retry
             </Button>

@@ -8,7 +8,7 @@ import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { useOpenThing } from "@/components/things/context"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import { FILE_ROOTS_MESSAGES } from "@/lib/file-roots"
 import {
   checkDraft,
@@ -31,11 +31,6 @@ type FolderEditorState =
   | { status: "editing"; folders: readonly DraftFolder[]; checked: boolean }
   | { status: "failed"; message: string; unreachable: boolean }
 
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
-
 /** Starts from the list kept for review, else the signed list; checks and hands it to review. */
 function useFolderEditor() {
   const open = useOpenThing()
@@ -57,7 +52,7 @@ function useFolderEditor() {
       const signed = await loadFileRoots(controller.signal)
       switch (signed.status) {
         case "unauthenticated":
-          toUnlock()
+          goToUnlock()
           return undefined
         case "offline":
           return {
@@ -135,7 +130,7 @@ function useFolderEditor() {
 }
 
 const FIELD_LABELS: Record<DraftField, string> = {
-  id: "Id",
+  id: "Name",
   path: "Path",
   trashDir: "Trash name",
 }
@@ -193,7 +188,7 @@ function FolderEditorBody({
     case "loading":
       return (
         <p role="status" className="text-sm text-muted-foreground">
-          Reading the allowed folders…
+          Loading the allowed folders…
         </p>
       )
     case "failed":
@@ -210,7 +205,7 @@ function FolderEditorBody({
             className="min-h-11 self-start"
             onClick={onRetry}
           >
-            Try again
+            Retry
           </Button>
         </>
       )

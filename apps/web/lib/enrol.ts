@@ -155,14 +155,14 @@ export async function enrol(code: string, rpId: string): Promise<EnrolResult> {
     ) {
       return { ok: false, reason: "cancelled", message: "" }
     }
-    return rejected("This device could not create a passkey.")
+    return rejected("This device couldn't create a passkey.")
   }
   const registration =
     credential instanceof PublicKeyCredential
       ? toRegistration(credential)
       : undefined
   if (registration === undefined) {
-    return rejected("This device could not create a passkey.")
+    return rejected("This device couldn't create a passkey.")
   }
 
   const response = await postJson(`${GATE_URL}/passkey/enroll`, {

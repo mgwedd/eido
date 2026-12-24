@@ -398,7 +398,7 @@ describe("subscribePush", () => {
     const browser = fakeBrowser({ permission: "default", answer: "default" })
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
-      message: "Notifications were not allowed.",
+      message: "This browser was not allowed to show alerts.",
     })
     expect(browser.subscribeOptions).toEqual([])
   })

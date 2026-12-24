@@ -193,9 +193,7 @@ test("the tooltip says when an alert comes and that it names nothing", async () 
     '[aria-label="About alerts"]'
   )!
   act(() => trigger.click())
-  expect(document.body.textContent).toContain(
-    "An alert never says what it is about."
-  )
+  expect(document.body.textContent).toContain("No names or contents show.")
 })
 
 const testButton = () =>
@@ -262,7 +260,7 @@ test("a failed read offers a retry that brings the button back", async () => {
       ++reads === 1 ? new Response("{}", { status: 500 }) : list([])(),
   })
   await render(fakeBrowser())
-  expect(alert()).toBe("Could not read whether alerts are on.")
+  expect(alert()).toBe("Alerts could not be checked.")
   expect(toggle()).toBeNull()
 
   act(() => {

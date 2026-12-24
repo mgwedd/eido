@@ -119,7 +119,7 @@ describe("starting", () => {
     const labels = [
       ...container.querySelectorAll("li")[0]!.querySelectorAll("label"),
     ].map((label) => label.textContent)
-    expect(labels).toEqual(["Id", "Path", "Trash name"])
+    expect(labels).toEqual(["Name", "Path", "Trash name"])
   })
 
   test("a list kept for review comes back without asking the gate", async () => {
@@ -146,13 +146,13 @@ describe("starting", () => {
   })
 })
 
-test("a list that could not be read is read again on Try again", async () => {
+test("a list that could not be read is read again on Retry", async () => {
   let up = false
   gate(() => (up ? json(signedRoots)() : json({}, 500)()))
   await render()
   expect(alertText()).toBe("The allowed folders could not be read.")
   up = true
-  await click(button(/^Try again$/))
+  await click(button(/^Retry$/))
   await act(settle)
   expect(rows()).toHaveLength(2)
 })
@@ -209,7 +209,7 @@ describe("reviewing", () => {
     await click(button(/^Review$/))
     expect(open).not.toHaveBeenCalled()
     expect(readDraft()).toBeUndefined()
-    expect(alertText()).toBe("Ids use lowercase letters, digits and dashes.")
+    expect(alertText()).toBe("Names use lowercase letters, digits and dashes.")
     expect(
       [inputs(0)[0], inputs(1)[0]].map((input) =>
         input?.getAttribute("aria-invalid")

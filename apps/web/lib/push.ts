@@ -114,7 +114,7 @@ const MESSAGES = {
   hostRefused:
     "This browser cannot get alerts. Use Safari or the Home Screen app.",
   unreadable: "eido's answer could not be read.",
-  notAllowed: "Notifications were not allowed.",
+  notAllowed: "This browser was not allowed to show alerts.",
   browser: "This browser could not turn alerts on.",
   storage: "This browser could not turn alerts on.",
   mismatch:

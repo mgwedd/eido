@@ -116,10 +116,10 @@ test("until something is searched for, what the card lists shows and the filter 
   stubApi()
   await mount()
   expect(container.textContent).toContain("the conversations")
-  expect(button("Turns").closest(".hidden")).not.toBeNull()
+  expect(button("Messages").closest(".hidden")).not.toBeNull()
   await openSearchAndType("roof")
   expect(container.textContent).not.toContain("the conversations")
-  expect(button("Turns").closest(".hidden")).toBeNull()
+  expect(button("Messages").closest(".hidden")).toBeNull()
 })
 
 test("typing searches after 250 ms with at least 2 characters", async () => {
@@ -150,9 +150,9 @@ test("results show a kind badge and the snippet with matches in mark; hostile ma
   )
   const rows = [...container.querySelectorAll("ul button")]
   expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual([
-    "Turn",
-    "Digest",
-    "Turn",
+    "Message",
+    "Summary",
+    "Message",
   ])
   expect(
     [...(rows[0]?.querySelectorAll("mark") ?? [])].map((m) => m.textContent)
@@ -161,12 +161,12 @@ test("results show a kind badge and the snippet with matches in mark; hostile ma
   expect(container.querySelector("img")).toBeNull()
 })
 
-test("the kind filter narrows the same query: All, Turns, Digests map to any, raw, digest", async () => {
+test("the kind filter narrows the same query: All, Messages, Summaries map to any, raw, digest", async () => {
   const fetchMock = stubApi()
   await mount()
   await openSearchAndType("roof")
-  await flush(() => button("Turns").click())
-  await flush(() => button("Digests").click())
+  await flush(() => button("Messages").click())
+  await flush(() => button("Summaries").click())
   expect(searchCalls(fetchMock)).toEqual([
     "/api/core/conversations/search?q=roof&limit=20&kind=any",
     "/api/core/conversations/search?q=roof&limit=20&kind=raw",
@@ -175,14 +175,14 @@ test("the kind filter narrows the same query: All, Turns, Digests map to any, ra
   expect(searchInput().value).toBe("roof")
 })
 
-test("no hits says so and Clear search empties the field", async () => {
+test("no hits says so and Clear empties the field", async () => {
   stubApi({ search: () => Response.json({ hits: [] }) })
   await mount()
   await openSearchAndType("zebra")
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    'No conversations match "zebra".'
+    "No chats about “zebra”."
   )
-  await flush(() => button("Clear search").click())
+  await flush(() => button("Clear").click())
   expect(searchInput().value).toBe("")
 })
 
@@ -197,7 +197,7 @@ test("a failed search shows the error and Retry searches again", async () => {
   await mount()
   await openSearchAndType("roof")
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Search is not responding. Check the host.Retry"
+    "Search is not answering. Check the Mac.Retry"
   )
   failing = false
   await flush(() => button("Retry").click())
@@ -219,12 +219,12 @@ test("opening a turn hit loads the conversation and outlines and scrolls to that
   )
   const viewer = container.querySelector('[aria-label="Conversation"]')
   expect(viewer?.querySelector("h3")?.textContent).toBe("Oct 28, 2030")
-  expect(viewer?.textContent).toContain("3 turns · read only")
+  expect(viewer?.textContent).toContain("3 messages")
   const target = viewer?.querySelector('[data-target="true"]')
   expect(target?.getAttribute("data-turn-id")).toBe("turn-3")
   expect(viewer?.querySelectorAll('[data-target="true"]')).toHaveLength(1)
   expect(scrollIntoView).toHaveBeenCalledOnce()
-  expect(viewer?.textContent).toContain("Digest · covers 2 turns")
+  expect(viewer?.textContent).toContain("Summary of 2 messages")
   expect(viewer?.textContent).toContain("M1")
   const labels = [...(viewer?.querySelectorAll("button") ?? [])].map(
     (b) => b.textContent
@@ -241,7 +241,7 @@ test("a digest hit opens at the digest", async () => {
   if (!second) throw new Error("no result")
   await flush(() => second.click())
   const target = container.querySelector('[data-target="true"]')
-  expect(target?.textContent).toContain("Digest · covers 2 turns")
+  expect(target?.textContent).toContain("Summary of 2 messages")
 })
 
 test("a missing conversation says it is no longer stored", async () => {
@@ -252,7 +252,7 @@ test("a missing conversation says it is no longer stored", async () => {
   if (!first) throw new Error("no result")
   await flush(() => first.click())
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "This conversation is no longer stored.Back"
+    "This chat is no longer kept.Back"
   )
 })
 

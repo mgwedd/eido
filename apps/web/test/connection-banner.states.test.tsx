@@ -24,13 +24,13 @@ describeStates("connection banner", [
     render: banner,
     fetch: reachabilityProbes.unreachable,
     role: "status",
-    message: "Can't reach Eido. Check that Tailscale is connected.",
+    message: "Can't reach eido. Check that Tailscale is connected.",
   },
   {
     state: "gate unreachable, probe returns 503",
     render: banner,
     fetch: reachabilityProbes.unhealthy,
     role: "status",
-    message: "Can't reach Eido. Check that Tailscale is connected.",
+    message: "Can't reach eido. Check that Tailscale is connected.",
   },
 ])

@@ -70,6 +70,6 @@ describeStates("Alerts on this device", [
     render: section({}),
     fetch: { kind: "response", status: 500 },
     role: "alert",
-    message: "Could not read whether alerts are on.",
+    message: "Alerts could not be checked.",
   },
 ])

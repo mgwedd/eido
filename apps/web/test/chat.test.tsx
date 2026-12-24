@@ -267,9 +267,7 @@ describe("a request that core needs a choice for", () => {
       .mockResolvedValueOnce(Response.json(proposedOne))
     await mount()
     await send("Lunch with Cleo on Friday")
-    expect(container.textContent).toContain(
-      "Which calendar should this event go on?"
-    )
+    expect(container.textContent).toContain("Which calendar?")
     expect(container.textContent).not.toContain("Nothing was proposed")
     act(() => box().focus())
     await press("Work")
@@ -300,7 +298,7 @@ describe("a request that core needs a choice for", () => {
     expect(document.activeElement).toBe(box())
   })
 
-  test("a change that reached the gate before Cancel is shown, and its words leave the box", async () => {
+  test("a change that reached the gate before Stop is shown, and its words leave the box", async () => {
     let answer: (response: Response) => void = () => undefined
     asks.mockReturnValueOnce(
       new Promise<Response>((resolve) => {
@@ -309,7 +307,7 @@ describe("a request that core needs a choice for", () => {
     )
     await mount()
     await send("Remind me to buy paper")
-    await press("Cancel")
+    await press("Stop")
     expect(box().value).toBe("Remind me to buy paper")
     expect(cards()).toEqual(["day"])
     await act(async () => {
@@ -400,7 +398,7 @@ describe("what the search found", () => {
     ])
     await event("delta", { text: "In March" })
     expect(
-      container.querySelector('[aria-label="Eido\'s answer so far"]')
+      container.querySelector('[aria-label="eido\'s answer so far"]')
         ?.textContent
     ).toBe("In March")
     await settle(() =>
@@ -618,7 +616,7 @@ test("where core says a change is made is a link to its card, and no other addre
   )
   await mount()
   await send("Change my recovery code")
-  const reply = container.querySelector('[aria-label="Eido\'s answer"]')
+  const reply = container.querySelector('[aria-label="eido\'s answer"]')
   expect(reply?.textContent).toBe(
     "Do it at Recovery (Open). Not at (/?open=nonsense) or (/?open=waiting&intent=1)."
   )
