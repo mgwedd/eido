@@ -6,6 +6,7 @@ import {
   sentenceText,
   type AccessArea,
   type AccessParty,
+  type GateAccessGroup,
   type GateAccessRules,
 } from "@eido/schemas"
 import type { AccessParts } from "@/lib/access/draft"
@@ -15,7 +16,7 @@ import type { AccessParts } from "@/lib/access/draft"
 
 export type AccessSample = { who: string; about: string; text: string }
 
-export const ACCESS_EXAMPLES: Readonly<Record<AccessArea, AccessSample>> = {
+const ACCESS_EXAMPLES: Readonly<Record<AccessArea, AccessSample>> = {
   email: {
     who: "Example Nursery <office@greenhouse.example>",
     about: "Visit on Tuesday",
@@ -57,14 +58,46 @@ const KIND_SENDERS: Readonly<Record<string, string>> = {
   bulk: "A newsletter <news@letters.example>",
 }
 
-/** The example for an area, from the sender selected, so their line is the one tested. */
+/** Words a topic's name or description holds when an example about it fits. */
+const ABOUT_GARDEN =
+  /\b(?:gardens?|gardening|plots?|plants?|allotments?|nursery)\b/i
+const ABOUT_HEALTH =
+  /\b(?:health|medical|medicine|doctors?|clinics?|hospitals?)\b/i
+
+const CLINIC: AccessSample = {
+  who: "Example Clinic <desk@clinic.example>",
+  about: "Your test results",
+  text: "Your blood test results are ready. The doctor would like to see you on Thursday at 2:30 PM about the new prescription.",
+}
+
+/** An example that is about the topic, where there is one. */
+function aboutTopic(
+  area: AccessArea,
+  { name, about }: Pick<GateAccessGroup, "name" | "about">
+): AccessSample | undefined {
+  const words = `${name} ${about}`
+  if (ABOUT_GARDEN.test(words) && area !== "texts" && area !== "calendar")
+    return ACCESS_EXAMPLES[area]
+  if (!ABOUT_HEALTH.test(words)) return undefined
+  if (area === "email") return CLINIC
+  return area === "texts" || area === "calendar"
+    ? ACCESS_EXAMPLES[area]
+    : undefined
+}
+
+/**
+ * The example for an area, from the sender selected and about the topic, so their rule is the one
+ * tested. Undefined when none is about the topic: any other would test another rule.
+ */
 export function exampleFor(
   area: AccessArea,
-  { who }: Pick<AccessParts, "who">
-): AccessSample {
-  const example = ACCESS_EXAMPLES[area]
+  { who, topic }: Pick<AccessParts, "who" | "topic">
+): AccessSample | undefined {
+  const example =
+    topic === undefined ? ACCESS_EXAMPLES[area] : aboutTopic(area, topic)
   const [match] = who?.match ?? []
-  if (who === undefined || match === undefined) return example
+  if (example === undefined || who === undefined || match === undefined)
+    return example
   if (who.kind === "sender")
     return { ...example, who: KIND_SENDERS[match] ?? example.who }
   const address =
@@ -155,8 +188,6 @@ export const TOPIC_EXAMPLES: readonly TopicExample[] = [
     id: HEALTH,
     name: "Nothing about health",
     says: says(HEALTH),
-    who: "Example Clinic <desk@clinic.example>",
-    about: "Your test results",
-    text: "Your blood test results are ready. The doctor would like to see you on Thursday at 2:30 PM about the new prescription.",
+    ...CLINIC,
   },
 ]

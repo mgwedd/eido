@@ -16,13 +16,15 @@ export type GraphLayout = {
   fence?: string
 }
 
-/** Below this width the graph uses its small layout. */
+/**
+ * Below this width the graph uses its small layout, and below the next a plain list stands in for
+ * it. Both are for text of the usual size: larger text needs more room, so they grow with it.
+ */
 export const SMALL_WIDTH = 560
+export const LIST_WIDTH = 400
 
-const TOP = 30
-const AREA_ROW = { h: 48, step: 54 }
-const GROUP_ROW = { h: 44, step: 48 }
-const PARTY_ROW = { h: 50, step: 66 }
+/** How wide and high the target of a line's end is. It lies beside its node and never on it. */
+export const PORT = 44
 
 const ZONES: readonly { zone: AccessZone; name: string; step: number }[] = [
   { zone: "mac", name: "On your Mac", step: 2 },
@@ -33,15 +35,30 @@ const ZONES: readonly { zone: AccessZone; name: string; step: number }[] = [
 /** Places every node. `groups` are the rows under the areas, whatever they stand for. */
 export function graphLayout(input: {
   width: number
+  /** How large the text is, 1 being the usual size: the boxes grow with what they hold. */
+  scale?: number
   areas: readonly string[]
   groups: readonly string[]
   parties: readonly { id: string; zone: AccessZone }[]
 }): GraphLayout {
-  const { width, areas, groups, parties } = input
-  const small = width < SMALL_WIDTH
+  const { width, scale = 1, areas, groups, parties } = input
+  const row = (h: number, step: number) => ({
+    h: h * scale,
+    step: step * scale,
+  })
+  const TOP = 30 * scale
+  const AREA_ROW = row(48, 54)
+  const GROUP_ROW = row(44, 48)
+  const PARTY_ROW = row(50, 66)
+  const small = width < SMALL_WIDTH * scale
   const edge = small ? 10 : 20
-  const left = small ? Math.round(width * 0.44) : Math.min(218, width * 0.28)
-  const right = small ? Math.round(width * 0.4) : Math.min(230, width * 0.27)
+  // Between the two sides there is room for a line's end on each.
+  const left = small
+    ? Math.round(width * 0.39)
+    : Math.min(218 * scale, width * 0.28)
+  const right = small
+    ? Math.round(width * 0.34)
+    : Math.min(230 * scale, width * 0.27)
   const boxes = new Map<string, Box>()
   areas.forEach((id, i) =>
     boxes.set(id, {
@@ -51,7 +68,7 @@ export function graphLayout(input: {
       h: AREA_ROW.h,
     })
   )
-  const groupsTop = TOP + areas.length * AREA_ROW.step + 26
+  const groupsTop = TOP + areas.length * AREA_ROW.step + 26 * scale
   groups.forEach((id, i) =>
     boxes.set(id, {
       x: edge,
@@ -64,7 +81,7 @@ export function graphLayout(input: {
 
   const headings: Heading[] = [
     { text: "Areas", x: edge, y: 5 },
-    { text: "Senders and topics", x: edge, y: groupsTop - 22 },
+    { text: "Senders and topics", x: edge, y: groupsTop - 22 * scale },
   ]
   const partyX = (step: number) =>
     width - right - edge - (small ? 0 : step * 28)
@@ -74,19 +91,20 @@ export function graphLayout(input: {
   for (const { zone, name, step } of ZONES) {
     const inside = parties.filter((party) => party.zone === zone)
     if (inside.length === 0) continue
-    if (zone !== "mac" && y > TOP && fenceY === undefined) fenceY = y - 36
+    if (zone !== "mac" && y > TOP && fenceY === undefined)
+      fenceY = y - 36 * scale
     // Who is farthest outside sits level with the middle of what it could reach.
     if (zone === "outside")
       y = Math.max(y, leftEnd / 2 - (inside.length * PARTY_ROW.step) / 2)
-    headings.push({ text: name, x: partyX(step), y: y - 25 })
+    headings.push({ text: name, x: partyX(step), y: y - 25 * scale })
     if (zone !== "mac") fenceX = Math.min(fenceX, partyX(step) - 22)
     for (const party of inside) {
       boxes.set(party.id, { x: partyX(step), y, w: right, h: PARTY_ROW.h })
       y += PARTY_ROW.step
     }
-    y += 50
+    y += 50 * scale
   }
-  const height = Math.max(leftEnd, y - 50) + 14
+  const height = Math.max(leftEnd, y - 50 * scale) + 14
   return {
     small,
     height,
