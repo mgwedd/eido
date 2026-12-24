@@ -27,6 +27,7 @@ import { useRefreshQueueCount } from "@/components/queue-count"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { rejectionSeed, setAskSeed } from "@/lib/ask-seed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { useTextDraft } from "@/lib/text-draft"
 import {
   proposedMessage,
   rejectionMessage,
@@ -387,7 +388,7 @@ export function useProposalRequest(
 export function RequestBox({ onProposed }: { onProposed: () => void }) {
   const refreshQueueCount = useRefreshQueueCount()
   const router = useRouter()
-  const [text, setText] = React.useState("")
+  const { text, setText, sent, keep } = useTextDraft("request")
   const { state, submit } = useProposalRequest((request, response) => {
     if (response.status !== "proposed") return
     setText("")
@@ -400,13 +401,25 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
     router.push("/ask")
   })
 
+  // A reply that left the request in the box keeps it: a failure, a question or a refusal.
+  const keepText = React.useEffectEvent(keep)
+  React.useEffect(() => {
+    if (state.status === "done") keepText()
+  }, [state])
+
   return (
     <RequestScreen
       state={state}
       text={text}
       onText={setText}
-      onSubmit={() => submit(text)}
-      onChoose={(pick) => submit(text, pick)}
+      onSubmit={() => {
+        sent()
+        submit(text)
+      }}
+      onChoose={(pick) => {
+        sent()
+        submit(text, pick)
+      }}
     />
   )
 }
