@@ -3218,7 +3218,7 @@ describe("createThingsSyncRuntime", () => {
     let committed = 0
     let todos = [thingsTodo("t-1"), thingsTodo("t-2")]
     let getItem: ThingsClient["getItem"] = () =>
-      Promise.reject(new GateRequestError(404, "not_found", "no such item"))
+      Promise.resolve({ ...thingsTodo("t-1"), status: "canceled" })
     const sync = createThingsSyncRuntime({
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
