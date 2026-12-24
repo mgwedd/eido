@@ -881,6 +881,7 @@ describe("stopping a background job for a foreground one", () => {
     const { model, q } = setup()
     const first = q.run("foreground", (c) => ask(c, "step1"))
     const background = q.run("background", (c) => ask(c, "bg"))
+    await vi.advanceTimersByTimeAsync(0)
     await model.finish()
     await first
     await vi.advanceTimersByTimeAsync(FOREGROUND_HOLD_MS - 1)

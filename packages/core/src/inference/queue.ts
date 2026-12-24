@@ -139,10 +139,8 @@ interface Entry {
   queuedAt: number
   /** How often this job has been stopped. */
   stops: number
-  /** Runs the job once. `again` means it was stopped and has to be queued once more. */
-  start: (stop: AbortSignal) => Promise<"done" | "again">
-  /** Listens for the caller's abort while the job is queued. */
-  watch: () => void
+  /** Runs the job once. A stopped job puts itself back at the front of its lane. */
+  start: (stop: AbortSignal) => Promise<void>
 }
 
 /**
@@ -245,13 +243,9 @@ export function createInferenceQueue(
         lane: entry.lane,
         waitMs: String(waited(entry)),
       })
-    void entry.start(stop.signal).then((end) => {
+    void entry.start(stop.signal).then(() => {
       running = undefined
       if (entry.lane === "foreground") holdUntil = performance.now() + holdMs
-      if (end === "again") {
-        lanes.background.unshift(entry)
-        entry.watch()
-      }
       pump()
       armStop()
     })
@@ -279,9 +273,6 @@ export function createInferenceQueue(
         lane,
         queuedAt: performance.now(),
         stops: 0,
-        watch: () => {
-          signal?.addEventListener("abort", onAbort, { once: true })
-        },
         start: async (stop) => {
           signal?.removeEventListener("abort", onAbort)
           let stopped = false
@@ -291,29 +282,29 @@ export function createInferenceQueue(
                   stopped = true
                 })
               : jobClient
-          let settle: () => void
+          const outcome = Promise.resolve().then(() => job(given))
+          let failure: { error: unknown } | undefined
           try {
-            const value = await job(given)
-            settle = () => {
-              resolve(value)
-            }
+            await outcome
           } catch (error) {
-            settle = () => {
-              onFailure?.(error)
-              reject(error)
-            }
+            failure = { error }
           }
           if (stopped) {
-            if (signal?.aborted !== true) return "again"
-            // The caller gave up while the job was being stopped.
-            reject(abortError())
-          } else {
-            settle()
+            if (signal?.aborted === true) {
+              // The caller gave up while the job was being stopped.
+              reject(abortError())
+              return
+            }
+            lanes[lane].unshift(entry)
+            signal?.addEventListener("abort", onAbort, { once: true })
+            return
           }
-          return "done"
+          if (failure !== undefined) onFailure?.(failure.error)
+          // Resolving with the job's promise passes its rejection through unchanged.
+          resolve(outcome)
         },
       }
-      entry.watch()
+      signal?.addEventListener("abort", onAbort, { once: true })
       lanes[lane].push(entry)
       pump()
       armStop()
