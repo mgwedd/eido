@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  hideSecrets,
   validateGateAppleCalendarList,
   validateGateAppleEventList,
   validateGateAppleReminderList,
@@ -9,7 +10,12 @@ import {
   validateGateThingsTodoItem,
   validateGateThingsTodoList,
 } from "@eido/schemas"
-import type { AssistantSurface, GateThingsTodoItem } from "@eido/schemas"
+import type {
+  AssistantSurface,
+  GateAppleEventList,
+  GateThingsTodoItem,
+  MaskedItem,
+} from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { PROTON_CONNECTOR } from "../bridge/config"
 import { getConnectorHealth } from "../connector-health"
@@ -261,16 +267,62 @@ function sensitive(
   )
 }
 
+/**
+ * Every part of an item, also the notes a tool does not give: they can say that a word in its
+ * title is a password, and so can the name of what it is in. `under` is what its title stands
+ * under, `names` are the other names shown with it.
+ */
+const wholeItem = (
+  title: string,
+  notes: readonly (string | null | undefined)[],
+  { under = "", names = [] }: { under?: string; names?: readonly string[] } = {}
+): MaskedItem => [
+  { text: title, under },
+  ...notes.map((text) => ({ text: text ?? "", under: `${under}\n${title}` })),
+  ...[...under.split("\n"), ...names].map((text) => ({ text })),
+]
+
+/** What a to-do is filed under: in a project named "Passwords", its title may be one. */
+const filedUnder = (item: { project?: string | null; area?: string | null }) =>
+  `${item.project ?? ""}\n${item.area ?? ""}`
+
+const wholeTodo = (item: GateThingsTodoItem): MaskedItem =>
+  wholeItem(item.name, [item.notes], {
+    under: filedUnder(item),
+    names: item.tags,
+  })
+
+type CalendarEvent = GateAppleEventList["events"][number]
+
+const wholeEvent = (event: CalendarEvent, calendar: string): MaskedItem =>
+  wholeItem(event.title, [event.location, event.notes], { names: [calendar] })
+
+const hideIn = (
+  value: string | null | undefined,
+  item: MaskedItem,
+  under = ""
+): string | null =>
+  value === null || value === undefined
+    ? null
+    : hideSecrets(value, { item, under })
+
+const NOT_SHOWN_WHOLE: ToolResult = {
+  outcome: "refused",
+  message:
+    "part of what this would replace is hidden from you, so it cannot be replaced; leave that field out",
+}
+
 function todoView(context: AssistantContext, item: GateThingsTodoItem) {
   const shown = [item.name, item.project ?? "", item.area ?? "", ...item.tags]
   if (sensitive(context, shown)) return { id: item.id, withheld: true }
+  const whole = wholeTodo(item)
   return {
     id: item.id,
-    title: item.name,
+    title: hideIn(item.name, whole, filedUnder(item)),
     status: item.status,
-    project: item.project,
-    area: item.area,
-    tags: item.tags,
+    project: hideIn(item.project, whole),
+    area: hideIn(item.area, whole),
+    tags: item.tags.map((tag) => hideIn(tag, whole)),
     deadline: item.dueDate,
   }
 }
@@ -375,6 +427,7 @@ async function calendarEvents(
     if (!parsed.ok) return failed("Calendar returned an unexpected list")
     for (const event of parsed.value.events) {
       const place = event.location ?? null
+      const whole = wholeEvent(event, calendar.title)
       events.push({
         at: Date.parse(event.start),
         view: sensitive(context, [event.title, place ?? ""])
@@ -382,12 +435,12 @@ async function calendarEvents(
           : {
               id: event.id,
               calendarId: calendar.id,
-              title: event.title,
+              title: hideIn(event.title, whole),
               start: event.start,
               end: event.end,
               allDay: event.allDay,
-              place,
-              calendar: calendar.title,
+              place: hideIn(place, whole, event.title),
+              calendar: hideIn(calendar.title, whole),
             },
       })
     }
@@ -535,6 +588,14 @@ async function proposeEventUpdate(
       message:
         "Calendar does not report when this event last changed, so an update could overwrite a later edit",
     }
+  // It cannot keep what it does not know is there.
+  const whole = wholeEvent(event, calendar.calendar.title)
+  if (
+    (title !== undefined && hideIn(event.title, whole) !== event.title) ||
+    (location !== undefined &&
+      hideIn(event.location, whole, event.title) !== (event.location ?? null))
+  )
+    return NOT_SHOWN_WHOLE
   // What the assistant leaves out keeps its current value. The notes are never shown to the
   // assistant and are carried over unchanged.
   const place = location ?? event.location ?? undefined
@@ -617,14 +678,17 @@ async function remindersList(
     if (!items.ok) return failed("Reminders returned an unexpected list")
     for (const reminder of items.value.reminders) {
       if (reminder.completed) continue
+      const whole = wholeItem(reminder.title, [reminder.notes], {
+        under: list.title,
+      })
       reminders.push(
         sensitive(context, [reminder.title, list.title])
           ? { id: reminder.id, withheld: true }
           : {
               id: reminder.id,
-              title: reminder.title,
+              title: hideIn(reminder.title, whole, list.title),
               due: reminder.due,
-              list: list.title,
+              list: hideIn(list.title, whole),
               listId: list.id,
             }
       )
@@ -636,7 +700,7 @@ async function remindersList(
     value: {
       lists: readLists
         .filter((list) => !sensitive(context, [list.title]))
-        .map((list) => ({ id: list.id, title: list.title })),
+        .map((list) => ({ id: list.id, title: hideSecrets(list.title) })),
       reminders: shown,
       ...(reminders.length > shown.length
         ? { truncated: reminders.length - shown.length }
@@ -883,6 +947,13 @@ async function unknownArea(
       }
 }
 
+/** A to-do's notes as things_todo gives them, before they are cut. */
+const notesShown = (item: GateThingsTodoItem): string =>
+  hideSecrets(item.notes ?? "", {
+    under: `${filedUnder(item)}\n${item.name}`,
+    item: wholeTodo(item),
+  })
+
 async function proposeThingsUpdate(
   args: Args,
   context: AssistantContext
@@ -918,16 +989,27 @@ async function proposeThingsUpdate(
   const todo = await changeableTodo(context, id)
   if (!todo.ok) return todo.result
   // New notes replace the old ones, so only notes things_todo shows in full may be replaced.
-  const current = todo.item.notes ?? ""
+  const { item } = todo
+  const current = item.notes ?? ""
   if (
     changes.notes !== undefined &&
-    (current.length > MAX_NOTES || sensitive(context, [current]))
+    (current.length > MAX_NOTES ||
+      sensitive(context, [current]) ||
+      notesShown(item) !== current)
   )
     return {
       outcome: "refused",
       message:
         "things_todo does not show this to-do's notes in full, so they cannot be replaced; leave notes out",
     }
+  const whole = wholeTodo(item)
+  if (
+    (title !== undefined &&
+      hideIn(item.name, whole, filedUnder(item)) !== item.name) ||
+    (changes.tags !== undefined &&
+      item.tags.some((tag) => hideIn(tag, whole) !== tag))
+  )
+    return NOT_SHOWN_WHOLE
   const unknown =
     project !== undefined
       ? await unknownProject(context, project)
@@ -1185,7 +1267,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         value: {
           ...view,
           when: todo.activationDate,
-          notes: notes.slice(0, MAX_NOTES),
+          notes: notesShown(todo).slice(0, MAX_NOTES),
         },
       }
     },
@@ -1214,17 +1296,19 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       return {
         outcome: "ok",
         value: {
-          projects: shown.map((project) =>
-            sensitive(context, [project.name, project.area ?? ""])
-              ? { id: project.id, withheld: true }
-              : {
-                  id: project.id,
-                  title: project.name,
-                  area: project.area,
-                  deadline: project.dueDate ?? null,
-                  todos: project.todoCount ?? null,
-                }
-          ),
+          projects: shown.map((project) => {
+            if (sensitive(context, [project.name, project.area ?? ""]))
+              return { id: project.id, withheld: true }
+            const under = filedUnder({ area: project.area })
+            const whole = wholeItem(project.name, [project.notes], { under })
+            return {
+              id: project.id,
+              title: hideIn(project.name, whole, under),
+              area: hideIn(project.area, whole),
+              deadline: project.dueDate ?? null,
+              todos: project.todoCount ?? null,
+            }
+          }),
           ...(open.length > shown.length
             ? { truncated: open.length - shown.length }
             : {}),
@@ -1259,10 +1343,11 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
           areas: areaList.value.areas
             .filter((area) => !sensitive(context, [area.name]))
             .slice(0, MAX_LISTED)
-            .map((area) => ({ id: area.id, title: area.name })),
+            .map((area) => ({ id: area.id, title: hideSecrets(area.name) })),
           tags: tagList.value.tags
             .filter((tag) => !sensitive(context, [tag]))
-            .slice(0, MAX_LISTED),
+            .slice(0, MAX_LISTED)
+            .map((tag) => hideSecrets(tag)),
         },
       }
     },
@@ -1306,7 +1391,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         value: {
           calendars: shown.calendars.map((calendar) => ({
             id: calendar.id,
-            title: calendar.title,
+            title: hideSecrets(calendar.title),
             writable: calendar.writable,
           })),
         },

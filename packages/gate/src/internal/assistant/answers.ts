@@ -1,4 +1,6 @@
 import {
+  askedFor,
+  hideSecrets,
   validateGateAssistantAskAnswer,
   validateGateAssistantWorkFailure,
 } from "@eido/schemas"
@@ -114,10 +116,11 @@ export async function askLocal(
       outcome: "failed",
       message: "eido answered in an unexpected shape",
     }
-  const { status, answer } = parsed.value
+  const { status } = parsed.value
   if (status === "no_match") return { outcome: "withheld", reason: "no_match" }
   if (status === "refused") return { outcome: "withheld", reason: "declined" }
   if (status === "withheld") return { outcome: "withheld", reason: "verbatim" }
+  const answer = hideSecrets(parsed.value.answer, { under: askedFor(question) })
   const reason = withholdReason(answer, sensitivity)
   if (reason !== null) return { outcome: "withheld", reason }
   return { outcome: "ok", value: { status: "answered", answer } }

@@ -1,4 +1,5 @@
 import { ASK_TIMEOUT_MS } from "@eido/gate"
+import { askedFor, hideSecrets } from "@eido/schemas"
 import type { GateAssistantAskAnswer } from "@eido/schemas"
 import { ask } from "../ask/ask"
 import type { AskDeps } from "../ask/types"
@@ -88,7 +89,13 @@ export async function assistantAsk(
       return { status: result.status, answer: "" }
     if (repeatsMaterial(result.answer, material))
       return { status: "withheld", answer: "" }
-    return { status: "answered", answer: result.answer.slice(0, ANSWER_MAX) }
+    // The model read the mail as it is, so whatever that gives away is hidden in the answer.
+    const under = askedFor(question)
+    const answer = hideSecrets(result.answer, {
+      under,
+      item: [{ text: material }],
+    })
+    return { status: "answered", answer: answer.slice(0, ANSWER_MAX) }
   } finally {
     clearTimeout(timer)
     options.signal?.removeEventListener("abort", stop)
