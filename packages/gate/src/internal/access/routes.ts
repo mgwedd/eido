@@ -11,7 +11,6 @@ import type {
   GateAccessView,
   GateControlNarrow,
 } from "@eido/schemas"
-import { stillCarried } from "../decisions/places"
 import { stepRules } from "../decisions/step-rules"
 import { fileRoots } from "../files/file-roots"
 import { apiError } from "../http"
@@ -51,8 +50,7 @@ type AccessRouteState = {
 
 function accessView(db: DatabaseSync, now: number): GateAccessView {
   const state = accessState(db)
-  const { verified, chosen, layers } = state
-  const carried = stillCarried(state)
+  const { verified, chosen, layers, carried } = state
   const [signed, closed] = layers
   const rules = closed ?? signed
   if (rules === undefined) throw new Error("no access rules")

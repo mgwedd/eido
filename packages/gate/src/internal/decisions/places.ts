@@ -13,6 +13,7 @@ import type {
   AccessDecision,
   AccessFacts,
   AccessTopicMatches,
+  GateAccessLine,
   GateAccessRules,
   Intent,
 } from "@eido/schemas"
@@ -169,28 +170,17 @@ function decidePlace(
 
 const TODOS = areaThing("todos")
 
-const todosLine = (rules: GateAccessRules | undefined) =>
-  rules?.lines.find(
+/** The line for all of the remote assistant's to-dos, which earlier settings stand in for. */
+export const todosLine = (rules: GateAccessRules): GateAccessLine | undefined =>
+  rules.lines.find(
     (line) => line.party === REMOTE_ASSISTANT && line.thing === TODOS
   )
 
 /**
- * What still does as an earlier setting said, for the screen. Nothing does once the owner changed
- * the to-do line since: that line is then the whole answer.
- */
-export function stillCarried({
-  layers,
-  carried,
-}: Pick<StepRules, "layers" | "carried">): CarriedActs | undefined {
-  const [signed, ...since] = layers.map((layer) => todosLine(layer)?.act)
-  return since.every((act) => act === signed) ? carried : undefined
-}
-
-/**
  * The rules as they stand for one kind of step. One setting per tool came before one line for all
- * to-dos, so a tool the owner had set apart keeps doing exactly what it did until they sign rules
- * or end it with a tap (`first-rules.ts`, `linesOnly`). It counts in the to-do line alone: whatever else the owner closes since, and
- * that line itself once they lower it, holds for the tool as well.
+ * to-dos, so a tool the owner had set apart does exactly what it did until they sign rules or close
+ * anything about to-dos (`access/layers.ts`). It counts in the to-do line alone: whatever else the
+ * owner closes since holds for the tool as well.
  */
 export function layersFor(
   { layers, carried }: StepRules,
@@ -198,18 +188,13 @@ export function layersFor(
   kind: Intent["kind"]
 ): Layers {
   const act = party === REMOTE_ASSISTANT ? carried?.get(kind) : undefined
-  const signed = todosLine(layers[0])?.act
-  if (act === undefined || signed === undefined) return layers
+  if (act === undefined) return layers
   return layers.map((layer) => {
     const own = todosLine(layer)
-    return own?.act !== signed
-      ? layer
-      : {
-          ...layer,
-          lines: layer.lines.map((line) =>
-            line === own ? { ...own, act } : line
-          ),
-        }
+    return {
+      ...layer,
+      lines: layer.lines.map((line) => (line === own ? { ...own, act } : line)),
+    }
   })
 }
 

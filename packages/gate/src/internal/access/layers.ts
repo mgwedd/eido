@@ -32,6 +32,7 @@ import {
   ownerTable,
   OwnerTableUnverified,
 } from "../owner-table"
+import { decideItem, REMOTE_ASSISTANT, todosLine } from "../decisions/places"
 import type { CarriedActs } from "../decisions/places"
 import { firstRules } from "./first-rules"
 
@@ -103,8 +104,8 @@ export type AccessState = {
   /** The rules are what the owner's earlier settings came to: they have signed none of their own. */
   carriedOver?: true
   /**
-   * To-do changes that still do as an earlier setting said, until the owner signs rules or ends
-   * it with a tap (`linesOnly`).
+   * To-do changes that still do as an earlier setting said. They end when the owner signs rules, or
+   * closes anything about to-dos (`linesOnly`).
    */
   carried?: CarriedActs
 }
@@ -153,7 +154,7 @@ type Known = {
 
 const known = new WeakMap<DatabaseSync, Known>()
 
-const same = <T extends object>(a: T, b: T): boolean =>
+const unmoved = <T extends object>(a: T, b: T): boolean =>
   [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
     (key) => Reflect.get(a, key) === Reflect.get(b, key)
   )
@@ -168,8 +169,8 @@ export function accessState(db: DatabaseSync): AccessState {
   const last = known.get(db)
   if (
     last !== undefined &&
-    same(last.database, now.database) &&
-    same(last.control, now.control)
+    unmoved(last.database, now.database) &&
+    unmoved(last.control, now.control)
   )
     return last.state
   const state = readState(db)
@@ -212,6 +213,22 @@ export function partiesIn(layers: readonly GateAccessRules[]): string[] {
 }
 
 /**
+ * Whether a closing is about to-dos for the party whose tools were once set one by one: its line for
+ * them, what one that no line names gets, or the whole dial turned down.
+ */
+function touchesTodos(
+  before: GateAccessRules,
+  after: GateAccessRules
+): boolean {
+  const own = (rules: GateAccessRules) =>
+    payloadHash([
+      todosLine(rules) ?? null,
+      decideItem([rules], REMOTE_ASSISTANT, { area: "todos" }),
+    ])
+  return after.dial < before.dial || own(before) !== own(after)
+}
+
+/**
  * Puts rules in force that only take access away, with no signature. Refused when they would let
  * any party get or do more anywhere than the rules in force. They are kept beside the signed rules,
  * not in their place, so even one that got past this check could not let more through than those.
@@ -222,16 +239,26 @@ export function closeAccess(db: DatabaseSync, value: unknown): void {
     throw new OwnerTableInvalid(
       `invalid access rules: ${parsed.errors.slice(0, 3).join("; ")}`
     )
-  const rules = checkedRules(parsed.value.rules)
-  const current = accessState(db).layers
+  const sent = checkedRules(parsed.value.rules)
+  const current = accessState(db)
+  const same = (layers: readonly GateAccessRules[]) =>
+    payloadHash(sent) === payloadHash(layers.at(-1))
   if (
-    parsed.value.replaces === accessHash(current) &&
-    payloadHash(rules) === payloadHash(current.at(-1))
+    parsed.value.replaces === accessHash(current.layers) &&
+    same(current.layers) &&
+    current.carried === undefined
   )
     return
   controlTransaction(db, "narrowing", () => {
-    const { layers } = verifiedState(db)
+    const { layers, carried } = verifiedState(db)
     if (parsed.value.replaces !== accessHash(layers)) throw new AccessStale()
+    const last = layers.at(-1)
+    // Any closing about to-dos ends what earlier settings let run there. So does sending the rules
+    // as they stand: a to-do line that allows nothing already has nothing left to turn down.
+    const ends =
+      carried !== undefined &&
+      (last === undefined || same(layers) || touchesTodos(last, sent))
+    const rules: GateAccessRules = ends ? { ...sent, linesOnly: true } : sent
     if (opensAccess(layers, [rules], partiesIn([...layers, rules])))
       throw new OpensAccess("access rules")
     storeNarrowing(db, ACCESS_TARGET, rules)
