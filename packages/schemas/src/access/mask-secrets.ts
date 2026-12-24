@@ -262,7 +262,8 @@ function bare(value: string): string {
 
 /**
  * The same passwords wherever else the text has them, in any case. A value is looked for only where
- * the rarest of its words stands, since a text can hold thousands of passwords.
+ * the rarest of its words stands, and only near what is not found yet, since a text can hold
+ * thousands of passwords.
  */
 function repeats(text: string, found: readonly Span[]): Span[] {
   const values = new Set(
@@ -281,8 +282,19 @@ function repeats(text: string, found: readonly Span[]): Span[] {
   // Some letters change length in lower case, and places would shift.
   const lower = text.toLowerCase()
   const searched = lower.length === text.length ? lower : text
+  const open = new Uint8Array(text.length).fill(1)
+  for (const { start, end } of found) open.fill(0, start, end)
+  // How many characters before each place are not found yet.
+  const openBefore = new Uint32Array(text.length + 1)
+  open.forEach((one, at) => {
+    openBefore[at + 1] = (openBefore[at] ?? 0) + one
+  })
+  const longest = [...values].reduce((a, b) => Math.max(a, b.length), 0)
   const places = new Map<string, number[]>()
   for (const { 0: run, index } of searched.matchAll(RUNS)) {
+    const from = Math.max(0, index - longest)
+    const to = Math.min(text.length, index + longest)
+    if (openBefore[from] === openBefore[to]) continue
     const held = places.get(run)
     if (held === undefined) places.set(run, [index])
     else held.push(index)
