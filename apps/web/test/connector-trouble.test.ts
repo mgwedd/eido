@@ -13,6 +13,8 @@ import { drive, gmail, thingsUnavailable } from "./fixtures/connectors"
 import { setup, told } from "./fixtures/setup"
 import { NOW } from "./fixtures/today"
 
+const like = (words: RegExp): unknown => expect.stringMatching(words)
+
 afterEach(() => vi.unstubAllGlobals())
 
 const SOON = "2026-10-18T12:05:00.000Z"
@@ -111,7 +113,7 @@ describe("connectorTrouble", () => {
       )
     ).toMatchObject({
       needsOwner: true,
-      why: expect.stringMatching(/Full Disk Access/),
+      why: like(/Full Disk Access/),
       fix: { kind: "mac", pane: "full-disk-access" },
     })
   })

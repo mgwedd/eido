@@ -1,11 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { fact } from "@eido/schemas"
-import type {
-  AssistantSurface,
-  CheckCode,
-  Fact,
-  InferenceVendor,
-} from "@eido/schemas"
+import type { CheckCode, Fact, InferenceVendor } from "@eido/schemas"
 import { ControlStateError } from "../control-checkpoint"
 import { approvedFileRoots } from "../files/file-roots"
 import { approvedInferenceRoutes } from "../inference/assignments"

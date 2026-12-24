@@ -22,6 +22,8 @@ import { formatTime } from "../lib/simplefin-sync"
 import { told } from "./fixtures/setup"
 import { NOW } from "./fixtures/today"
 
+const like = (words: RegExp): unknown => expect.stringMatching(words)
+
 describe("formatSynced", () => {
   test("names whole minutes", () => {
     expect(formatSynced("2026-10-18T11:56:00.000Z", NOW)).toBe(
@@ -190,7 +192,7 @@ describe("stoppedConnections", () => {
     ).toEqual([
       {
         names: "Gmail",
-        why: expect.stringMatching(/^Google .+ eido/),
+        why: like(/^Google .+ eido/),
         href: "/?open=connections&connector=gmail",
       },
       {

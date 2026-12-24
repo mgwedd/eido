@@ -20,6 +20,8 @@ import {
 } from "./fixtures/connections"
 import { told } from "./fixtures/setup"
 
+const like = (words: RegExp): unknown => expect.stringMatching(words)
+
 const read = (from: ConnectionsData) => connectionsFrom(from, TODAY)
 const one = (from: ConnectionsData, id: string) => {
   const found = read(from).find((connection) => connection.id === id)
@@ -86,7 +88,7 @@ describe("connectionsFrom", () => {
         mark: "stopped",
         needsYou: true,
         status: "Stopped",
-        why: expect.stringMatching(/^Google .+ eido/),
+        why: like(/^Google .+ eido/),
       })
     )
     // Its own card has the sign-in, so no second button is asked for.
@@ -142,7 +144,7 @@ describe("connectionsFrom", () => {
       )
     ).toMatchObject({
       mark: "waits",
-      why: expect.stringMatching(/^eido does not know whose files/),
+      why: like(/^eido does not know whose files/),
       fix: { kind: "open", thing: "you" },
     })
   })
@@ -154,7 +156,7 @@ describe("connectionsFrom", () => {
     })
     expect(one(failed, "things")).toMatchObject({
       mark: "waits",
-      why: expect.stringMatching(/^eido reaches Things, but/),
+      why: like(/^eido reaches Things, but/),
       fix: { kind: "repair", repair: "restart-core" },
     })
   })

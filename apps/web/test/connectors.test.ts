@@ -10,10 +10,6 @@ import {
 } from "../lib/connectors"
 import {
   AS_OF,
-  appleUnavailable,
-  driveDegraded,
-  filesUnavailable,
-  thingsUnavailable,
   driveDisabled,
   driveDrifted,
   gmail,
