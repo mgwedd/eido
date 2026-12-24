@@ -504,6 +504,17 @@ const VALID: Record<string, unknown> = {
   "email.label": { messageIds: ["m1"], add: ["work"], remove: ["old"] },
   "email.archive": { messageIds: ["m1"] },
   "email.markRead": { messageIds: ["m1"], read: false },
+  "email.sort": {
+    listSha256: "ab".repeat(32),
+    count: 2,
+    groups: [
+      {
+        name: "Receipts",
+        count: 2,
+        change: { to: "archive", label: "Receipts", read: true },
+      },
+    ],
+  },
   "email.send": {
     to: ["a@example.com"],
     subject: "Hi",
@@ -598,7 +609,10 @@ VALID["messages.send"] = {
 const EXPECTED_KINDS = Object.keys(VALID)
 
 function intent(kind: string, args: unknown = VALID[kind]) {
-  return { kind, args }
+  // The one kind that never goes without a connector.
+  return kind === "email.sort"
+    ? { kind, connector: "gmail", args }
+    : { kind, args }
 }
 
 function errorsOf(value: unknown): string[] {
@@ -851,6 +865,24 @@ describe("verbs", () => {
   test.each(EXPECTED_KINDS)("%s: a valid payload is accepted", (kind) => {
     const result = validateIntent(intent(kind))
     expect(result).toEqual({ ok: true, value: intent(kind) })
+  })
+
+  test("email.sort names its connector and the hash of its list", () => {
+    const { connector, ...noConnector } = intent("email.sort")
+    expect(connector).toBe("gmail")
+    expect(errorsOf(noConnector)).toEqual(["$.connector: required"])
+    expect(
+      errorsOf(
+        intent("email.sort", {
+          listSha256: "Z".repeat(64),
+          count: 1,
+          groups: [],
+        })
+      )
+    ).toEqual([
+      "$.args.listSha256: does not match pattern ^[0-9a-f]{64}$",
+      "$.args.groups: needs at least 1 items",
+    ])
   })
 
   test("email.markRead carries messageIds and read; calendar verbs carry entity and category", () => {

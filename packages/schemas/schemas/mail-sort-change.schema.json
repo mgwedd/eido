@@ -6,7 +6,8 @@
   "properties": {
     "to": {
       "type": "string",
-      "enum": ["stay", "archive", "folder"]
+      "enum": ["stay", "archive", "folder"],
+      "maxLength": 20
     },
     "folder": {
       "type": "string",

@@ -36,6 +36,7 @@ describe("gateAuditActionLabel", () => {
       "Not undone: the item changed in Things since eido changed it",
     ],
     ["execute.failed.upstream_error", "Did not work"],
+    ["execute.failed.mailbox_refused", "Did not work: the mailbox refused it"],
     ["egress_allowed.failed.503", "A connected service answered with an error"],
   ])("says that %s did not work, and why when it can", (action, label) => {
     expect(gateAuditActionLabel(action)).toBe(label)
