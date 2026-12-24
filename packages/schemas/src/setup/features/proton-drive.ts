@@ -42,6 +42,7 @@ export const protonDrive = defineFeature({
   checks: [
     {
       id: "proton-drive.folders",
+      after: ["vault.checkpoint"],
       codes: {
         some: {
           level: "ok",

@@ -1,5 +1,5 @@
 import { defineFeature } from "../model"
-import { connection, openConnection, sync } from "./shared"
+import { connection, openConnection } from "./shared"
 
 const lost = "Invitations sent to your Proton address wait."
 
@@ -30,6 +30,7 @@ export const protonCalendar = defineFeature({
       name: "Proton Calendar",
       lost,
       again: enterPassword,
+      after: ["proton-mail.bridge", "proton-mail.connection"],
       refused: {
         level: "warn",
         says: "Bridge refused the password eido has for invitations.",
@@ -46,11 +47,6 @@ export const protonCalendar = defineFeature({
           command: "pnpm --filter @eido/infra bridge install",
         },
       },
-    }),
-    sync({
-      id: "proton-calendar",
-      name: "Proton Calendar",
-      what: "invitations",
     }),
   ],
 })

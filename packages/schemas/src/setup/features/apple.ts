@@ -97,6 +97,7 @@ export const apple = defineFeature({
       name: "Apple Calendar and Reminders",
       lost,
       again: connect,
+      after: ["apple.helper"],
       refused: {
         level: "warn",
         says: "macOS does not let eido see Calendar and Reminders.",

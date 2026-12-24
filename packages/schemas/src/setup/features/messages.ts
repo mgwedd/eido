@@ -100,6 +100,7 @@ export const messages = defineFeature({
     },
     {
       id: "messages.conversations",
+      after: ["vault.checkpoint"],
       codes: {
         some: {
           level: "ok",
@@ -125,6 +126,7 @@ export const messages = defineFeature({
       name: "Messages",
       lost,
       again: connect,
+      after: ["messages.reader"],
       refused: {
         level: "warn",
         says: "macOS does not let eido read your texts.",

@@ -109,6 +109,7 @@ export const vault = defineFeature({
     {
       // The gate's reasons, as GateControlDenyReason names them, with dashes.
       id: "vault.checkpoint",
+      after: ["vault.keychain"],
       codes: {
         verified: {
           level: "ok",

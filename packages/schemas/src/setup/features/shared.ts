@@ -54,6 +54,8 @@ export function connection<
   /** What to do when nothing answers; the connection's card when left out. */
   notAnswering?: CheckWords
   extra?: Readonly<Record<Extra, CheckWords>>
+  /** What else can be the reason it does not work, besides eido's own keychain and signatures. */
+  after?: readonly string[]
 }) {
   const { id, name, lost, again } = input
   const words: Record<ConnectionCode, CheckWords> = {
@@ -113,9 +115,11 @@ export function connection<
   }
   return {
     id: `${id}.connection`,
+    after: ["vault.checkpoint", ...(input.after ?? [])],
     codes: { ...words, ...input.extra },
   } as {
     id: `${Id}.connection`
+    after: readonly string[]
     codes: Readonly<Record<ConnectionCode | Extra, CheckWords>>
   } satisfies SetupCheck
 }
@@ -157,8 +161,13 @@ export function sync<const Id extends string>(input: {
       },
     },
   } as const satisfies Record<string, CheckWords>
-  return { id: `${id}.sync` as const, codes } as {
+  return {
+    id: `${id}.sync` as const,
+    after: ["profile.person", `${id}.connection`],
+    codes,
+  } as {
     id: `${Id}.sync`
+    after: readonly string[]
     codes: Readonly<Record<keyof typeof codes, CheckWords>>
   } satisfies SetupCheck
 }

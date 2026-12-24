@@ -81,7 +81,19 @@ export const gmail = defineFeature({
       name: "Gmail",
       lost,
       again: signIn,
+      after: ["gmail.sign-in"],
       refused: refusedByGoogle(lost, signIn),
+      // Gmail has two sign-ins, and Google can end one of them. eido then turns Gmail off.
+      extra: {
+        "reading-refused": {
+          ...refusedByGoogle(lost, signIn),
+          says: "Google ended the sign-in eido reads Gmail with.",
+        },
+        "writing-refused": {
+          ...refusedByGoogle(lost, signIn),
+          says: "Google ended the sign-in eido drafts and sends with.",
+        },
+      },
     }),
     { id: "gmail.sign-in-lasts", codes: signInLasts },
     sync({ id: "gmail", name: "Gmail", what: "emails" }),
