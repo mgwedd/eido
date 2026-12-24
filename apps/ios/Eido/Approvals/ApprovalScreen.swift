@@ -28,6 +28,7 @@ private struct ApprovalPane: View {
     @State private var upcoming: String?
     @State private var wasListed = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(session: Session, intent: String, open: @escaping (String) -> Void) {
         self.session = session
@@ -47,6 +48,9 @@ private struct ApprovalPane: View {
         return WaitingQueue.ordered(items).first?.id
     }
 
+    /// How many still wait after this one, once it is decided and the list came back without it.
+    private var left: Int? { model.step.isOver ? session.waiting.left(after: [model.intentId]) : nil }
+
     /// The to-do is already settled in Things, so turning this down comes first. A finished to-do
     /// can still be changed, unless Things no longer has it.
     private var settled: String? {
@@ -62,6 +66,14 @@ private struct ApprovalPane: View {
         }
     }
 
+    /// What was approved and still runs has not arrived, so nothing is seen to arrive.
+    private var isStillRunning: Bool {
+        if case .decided(let outcome) = model.step { outcome.isRunning } else { false }
+    }
+
+    /// Only what comes after a decision moves into place. What can be approved is there at once.
+    private var settling: Animation? { model.step.isOver ? Motion.settle(reduceMotion) : nil }
+
     var body: some View {
         ScrollView {
             page.padding(20).frame(maxWidth: .infinity, alignment: .topLeading)
@@ -70,8 +82,10 @@ private struct ApprovalPane: View {
         .id("\(model.version) \(reading?.id ?? "")")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ApprovalBar(
-                model: model, session: session, next: next, turnDownFirst: settled != nil,
+                model: model, session: session, next: next, left: left, turnDownFirst: settled != nil,
                 turnDown: { isTurningDown = true }, edit: { isEditing = true }, open: open, close: { dismiss() })
+                .animation(settling, value: model.step.isOver)
+                .animation(settling, value: left)
         }
         .toolbar {
             if canSkip, let next {
@@ -93,6 +107,7 @@ private struct ApprovalPane: View {
         .onChange(of: model.version) { reading = nil }
         .onChange(of: model.notice) { _, notice in if let notice { say(notice.text) } }
         .onChange(of: model.step) { _, step in announce(step) }
+        .sensoryFeedback(trigger: model.step) { before, step in step.feedback(after: before) }
         .sheet(isPresented: $isTurningDown) {
             TurnDownSheet { reason in
                 isTurningDown = false
@@ -148,6 +163,7 @@ private struct ApprovalPane: View {
             ApprovalBody(
                 content: content, names: names, state: state, session: session, original: model.original
             ) { reading = $0 }
+                .environment(\.flowIsDrawn, !isStillRunning)
             ApprovalOrigin(approval: approval, waited: waited, session: session)
         }
     }

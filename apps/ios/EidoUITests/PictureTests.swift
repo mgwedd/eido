@@ -37,6 +37,7 @@ final class PictureTests: XCTestCase {
             keepAll("approve-several", demo)
             demo.close()
         }
+        keepDecision(demo)
 
         for (title, name) in [("Bills and dates", "bills"), ("Replies you owe", "replies"), ("Documents", "documents"),
                               ("Money", "money"), ("Past chats", "chats"), ("You and your accounts", "you"),
@@ -61,6 +62,23 @@ final class PictureTests: XCTestCase {
 
         demo.ask("When is the workshop?")
         keep("answer")
+    }
+
+    /// Approves the email that waits, and keeps how that ends. Six wait in the demo.
+    private func keepDecision(_ demo: DemoApp) {
+        demo.open("Waiting for you")
+        guard let row = demo.waitingRows.first(where: { $0.localizedCaseInsensitiveContains("email") }) else {
+            return XCTFail("No email waits")
+        }
+        demo.tapRow(row)
+        // The chat behind it has a Send of its own, out of reach.
+        guard let send = demo.app.buttons.matching(identifier: "Send").allElementsBoundByIndex.last(where: { $0.isHittable })
+        else { return XCTFail("The email can't be approved") }
+        send.tap()
+        XCTAssertTrue(demo.app.buttons["Next, 5 left"].waitForExistence(timeout: 10), "What is left is not said")
+        demo.settle()
+        keep("decided")
+        demo.close()
     }
 
     /// The screen, and once more after scrolling when there is more of it.

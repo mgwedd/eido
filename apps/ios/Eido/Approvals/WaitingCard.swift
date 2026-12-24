@@ -42,11 +42,15 @@ struct WaitingRows: View {
             } else if !waiting.hasLoaded {
                 LoadingNote(isSlow: isSlow)
             } else if items.isEmpty {
-                Text(only == nil ? "Nothing waits for you." : "This is no longer waiting.")
-                    .foregroundStyle(Palette.secondary)
+                if only == nil {
+                    NothingWaits()
+                } else {
+                    Text("This is no longer waiting.").foregroundStyle(Palette.secondary)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .settles(on: items.map(\.id))
         .thingTitle(only == nil ? WaitingQueue.title(count: items.count) : nil)
         .task { await waiting.refresh() }
         .task(id: waiting.hasLoaded) {
@@ -82,11 +86,19 @@ struct WaitingRows: View {
         let detail = WaitingQueue.detail(item, todo: todo, now: Date())
         return ThingRow(
             title: WaitingQueue.name(item, todo: todo),
-            detail: isFlagged ? "\(detail) \u{00B7} Contains flagged text" : detail,
+            detail: isFlagged ? "Contains flagged text \u{00B7} \(detail)" : detail,
             detailColor: isFlagged ? Palette.stopped : Palette.muted, opens: true,
             spokenState: FlowState.waiting.spoken, action: { review(item.id) },
             leading: { StateDot(state: .waiting) })
     }
 
     private func review(_ id: String) { session.chat.show(ThingRef(.waiting, ["intent": id])) }
+}
+
+/// The line at rest: all of it is done, and nothing is asked of the owner.
+struct NothingWaits: View {
+    var body: some View {
+        FlowEnd(state: .done) { Text("Nothing waits for you.").foregroundStyle(Palette.secondary) }
+            .accessibilityElement(children: .combine)
+    }
 }
