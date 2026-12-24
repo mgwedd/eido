@@ -29,7 +29,7 @@ struct SearchView: View {
         case .failed(let offline):
             VStack(spacing: 12) {
                 Text(offline ? "Search needs a connection to the Mac." : "Search failed. Try again.")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Palette.stopped)
                 Button("Retry", action: search.retry)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -127,6 +127,7 @@ final class MemorySettings: SettingsStore, @unchecked Sendable {
     private var _origin: ServerOrigin?
     private var _isEnrolled = false
     private var _loss: EnrolmentLoss?
+    private var _appearance = Appearance.system
 
     init(origin: ServerOrigin? = nil, isEnrolled: Bool = false, loss: EnrolmentLoss? = nil) {
         _origin = origin
@@ -145,6 +146,10 @@ final class MemorySettings: SettingsStore, @unchecked Sendable {
     var loss: EnrolmentLoss? {
         get { lock.withLock { _loss } }
         set { lock.withLock { _loss = newValue } }
+    }
+    var appearance: Appearance {
+        get { lock.withLock { _appearance } }
+        set { lock.withLock { _appearance = newValue } }
     }
 }
 
@@ -250,6 +255,9 @@ final class FakeServer: @unchecked Sendable {
         case ("POST", "/api/gate/passkey/recover/start"): return recoverStart(body)
         case ("POST", "/api/gate/passkey/recover/options"): return recoverOptions(body)
         case ("POST", "/api/gate/passkey/recover/complete"): return recoverComplete(body)
+        case ("POST", "/api/gate/auth/logout"):
+            lock.withLock { _sessionEndsAt = nil }
+            return json(200, ["ok": true])
         case ("POST", "/api/core/ask"): return ask(body)
         case ("POST", "/api/gate/push/apns/remove"): return body.isEmpty ? json(200, ["removed": 1]) : (400, Data())
         default: return (404, Data())

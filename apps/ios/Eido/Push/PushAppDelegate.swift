@@ -1,8 +1,7 @@
 import UIKit
 import UserNotifications
 
-/// The live system for push: notification permission, the APNs registration, and Safari for the
-/// web app's approval card.
+/// The live system for push: notification permission and the APNs registration.
 @MainActor
 final class LivePushSystem: PushSystem {
     func requestAuthorization() async -> Bool {
@@ -17,8 +16,6 @@ final class LivePushSystem: PushSystem {
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
-
-    func open(_ url: URL) { UIApplication.shared.open(url) }
 }
 
 /// Hands what the system delivers to the coordinator. The system can call the app delegate
@@ -41,7 +38,8 @@ final class PushBridge {
         }
     }
 
-    var queue: QueueBadge?
+    /// Reads the open session's waiting list again.
+    var refreshWaiting: (() async -> Void)?
 
     private var waitingToken: Data?
     private var waitingTap: PushEvent?
@@ -54,10 +52,10 @@ final class PushBridge {
         Task { await coordinator.tokenReceived(data) }
     }
 
-    /// A push arrived while the app is in front: a new approval changes the queue's count.
+    /// A push arrived while the app is in front: a new approval changes what waits.
     func delivered(_ event: PushEvent) {
-        guard event.category == .approvalWaiting, let queue else { return }
-        Task { await queue.refresh() }
+        guard event.category == .approvalWaiting, let refreshWaiting else { return }
+        Task { await refreshWaiting() }
     }
 
     func tapped(_ event: PushEvent?) {

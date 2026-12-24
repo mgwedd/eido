@@ -1,0 +1,75 @@
+import Foundation
+import Observation
+
+/// One proposal waiting in the gate, as `GET /api/gate/approvals` lists it. It names what waits;
+/// the payload to read and approve comes from preparing it.
+struct WaitingItem: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let kind: String
+    let origin: String
+    let createdAt: String
+    /// The proposal this one was edited from.
+    let editedFrom: String?
+    let title: String?
+    let subtitle: String?
+    let rationale: String?
+    let injection: InjectionFlag?
+    /// The gate allows it to be approved together with others.
+    let batchEligible: Bool?
+    let thingsTodoId: String?
+}
+
+/// Everything that waits for the owner, shared by the chat's shortcut, the day and the waiting card.
+/// It lives in memory only and is gone when the session ends.
+@MainActor
+@Observable
+final class WaitingList {
+    private(set) var items: [WaitingItem] = []
+    private(set) var hasLoaded = false
+    private(set) var problem: LoadProblem?
+
+    var count: Int { items.count }
+
+    private let gate: GateClient
+    private let sessionRefused: () async -> Void
+    private var generation = 0
+
+    init(gate: GateClient, sessionRefused: @escaping () async -> Void) {
+        self.gate = gate
+        self.sessionRefused = sessionRefused
+    }
+
+    /// Reads the list again: when the session opens, when the app comes to the front, when a push
+    /// about an approval arrives, and after a decision. A Mac that can't be reached leaves the last
+    /// list in place and says so.
+    func refresh() async {
+        generation += 1
+        let current = generation
+        do {
+            let waiting = try await gate.waitingApprovals()
+            guard current == generation else { return }
+            items = waiting
+            hasLoaded = true
+            problem = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard current == generation else { return }
+            let found = LoadProblem(error)
+            problem = found
+            if found == .refused {
+                items = []
+                hasLoaded = false
+                await sessionRefused()
+            }
+        }
+    }
+}
+
+extension GateClient {
+    func waitingApprovals() async throws -> [WaitingItem] {
+        struct List: Decodable { let intents: [WaitingItem] }
+        let list: List = try await api.get("/api/gate/approvals")
+        return list.intents
+    }
+}

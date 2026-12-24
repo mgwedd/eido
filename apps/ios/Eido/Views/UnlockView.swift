@@ -14,7 +14,7 @@ struct UnlockView: View {
             }
             if let message = Self.message(model.lockNotice) {
                 Text(message)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Palette.stopped)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
             }

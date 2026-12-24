@@ -378,7 +378,7 @@ struct AppModelTests {
             makeRecognizer: { [recognizer = t.recognizer] in recognizer },
             makeSynthesizer: { [synthesizer = t.synthesizer] in synthesizer }))
         let push = PushCoordinator(
-            gate: { [weak model] in model?.gateClient() }, origin: { [weak model] in model?.origin },
+            gate: { [weak model] in model?.gateClient() }, open: { _ in },
             system: FakePushSystem(), sessionRefused: {})
         model.signingOut = { await push.signOut() }
         await model.start()
@@ -386,6 +386,84 @@ struct AppModelTests {
         let removals = transport.requests.filter { $0.url?.path == removalPath }
         #expect(removals.map { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } } == ["{}"])
         #expect(forgotAfterRemoval.value == 1)
+    }
+
+    @Test("locking ends the gate's session, drops everything read, and forgets the cookies")
+    func locksNow() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        await model.start()
+        #expect(model.session != nil)
+        await model.lockNow()
+        #expect(model.phase == .locked)
+        #expect(model.session == nil)
+        #expect(t.server.transport.requests.last?.url?.path == "/api/gate/auth/logout")
+        #expect(t.forgotten.value == 1)
+        #expect(t.signer.hasKey())
+    }
+
+    @Test("locking works when the Mac can't be reached")
+    func locksOffline() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        await model.start()
+        t.server.configure(reachable: false)
+        await model.lockNow()
+        #expect(model.phase == .locked)
+        #expect(t.forgotten.value == 1)
+    }
+
+    @Test("taking this iPhone off eido forgets its key, its session and the address")
+    func forgetsDevice() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        await model.start()
+        await model.forgetDevice()
+        #expect(model.phase == .enrolment)
+        #expect(model.loss == nil)
+        #expect(!t.signer.hasKey())
+        #expect(!t.store.isEnrolled)
+        #expect(t.store.origin == nil)
+        #expect(model.session == nil)
+    }
+
+    @Test("the demo opens a session that never touches the gate, the device key or what is stored")
+    func demo() async throws {
+        let t = try Self(); let model = t.appModel()
+        await model.start()
+        model.openDemo()
+        let session = try #require(model.session)
+        #expect(session.isDemo)
+        #expect(session.origin.host.hasSuffix(".invalid"))
+        await session.waiting.refresh()
+        #expect(session.waiting.hasLoaded)
+        // What the app does on its own while it is open: come back to the front, and lock.
+        await model.refreshSession()
+        #expect(model.session === session)
+        await model.lockNow()
+        #expect(model.phase == .enrolment)
+        #expect(model.session == nil)
+        #expect(t.server.transport.requests.isEmpty)
+        #expect(!t.signer.hasKey())
+        #expect(!t.store.isEnrolled)
+        #expect(t.store.origin == nil)
+    }
+
+    @Test("the demo opens only from the setup screen")
+    func demoOnlyFromSetup() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        await model.start()
+        #expect(model.phase == .locked)
+        model.openDemo()
+        #expect(model.phase == .locked)
+        #expect(model.session == nil)
+    }
+
+    @Test("the chosen look is kept for the next launch")
+    func appearanceIsKept() throws {
+        let t = try Self()
+        t.appModel().appearance = .light
+        #expect(t.appModel().appearance == .light)
     }
 
     @Test("cancelling or failing Face ID at unlock keeps the lock screen with a notice")

@@ -52,23 +52,22 @@ enum AskPresentation {
         result.status == .answered ? result.followUps ?? [] : []
     }
 
-    /// The web screen that shows a proposed intent: the approval queue when the owner must sign
-    /// it, Activity when the gate ran it on its own policy. Nil for a forbidden intent, which was
-    /// not stored and has nothing to open.
-    static func destination(for result: IntentProposalResult) -> WebDestination? {
+    /// What became of a proposed intent: it waits for the owner, or the gate ran it on its own
+    /// policy. A forbidden intent was not stored, so there is nothing to open.
+    static func outcome(of result: IntentProposalResult) -> AskModel.Proposal {
         switch result.tier {
-        case .approval: .queue
-        case .auto: .activity
-        case .forbidden: nil
+        case .approval: .waiting(result.id)
+        case .auto: .ran(result.id)
+        case .forbidden: .failed
         }
     }
 
     /// The plain sentence for a failed question, shown and spoken.
     static func message(for failure: AskModel.Failure) -> String {
         switch failure {
-        case .offline: "Ask needs a connection to the Mac."
-        case .modelUnavailable: "Ask could not reach the local model. Check the Mac and try again."
-        case .refused: "Eido refused this question. Try again."
+        case .offline: "Can't reach your Mac."
+        case .modelUnavailable: "eido could not answer. The AI on your Mac may still be starting."
+        case .refused: "eido turned this question down. Try again."
         }
     }
 

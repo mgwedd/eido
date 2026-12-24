@@ -53,7 +53,7 @@ struct RecoveryView: View {
                 }
             }
             if let message = Self.message(model.recoveryNotice) {
-                Section { Text(message).foregroundStyle(.red) }
+                Section { Text(message).foregroundStyle(Palette.stopped) }
                     .accessibilityLabel("Recovery problem: \(message)")
             }
         }

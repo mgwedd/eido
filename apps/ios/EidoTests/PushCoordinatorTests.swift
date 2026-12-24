@@ -11,7 +11,6 @@ final class FakePushSystem: PushSystem {
     private(set) var registrations = 0
     private(set) var unregistrations = 0
     private(set) var clears = 0
-    private(set) var opened: [URL] = []
 
     func requestAuthorization() async -> Bool {
         authorizationRequests += 1
@@ -20,7 +19,12 @@ final class FakePushSystem: PushSystem {
     func registerForRemoteNotifications() { registrations += 1 }
     func unregisterForRemoteNotifications() { unregistrations += 1 }
     func clearDeliveredNotifications() { clears += 1 }
-    func open(_ url: URL) { opened.append(url) }
+}
+
+/// The cards a tap opened, in order.
+@MainActor
+final class Opened {
+    var things: [ThingRef] = []
 }
 
 /// A gate that answers the routes push uses, and checks the bodies the way the gate does:
@@ -64,7 +68,10 @@ final class FakePushGate: @unchecked Sendable {
         case ("GET", "/api/gate/approvals"):
             let (status, pending) = lock.withLock { (_approvalsStatus, _pending) }
             guard status == 200 else { return (status, Data()) }
-            let intents = pending.map { ["id": $0, "kind": "mail.send", "state": "pending", "tier": "approval"] }
+            let intents = pending.map { [
+                "id": $0, "kind": "email.send", "state": "pending", "tier": "approval", "origin": "task",
+                "createdAt": "2026-12-01T09:00:00.000Z",
+            ] }
             return (200, (try? JSONSerialization.data(withJSONObject: ["intents": intents])) ?? Data())
         case ("POST", "/api/gate/push/apns"):
             let status = lock.withLock { _apnsStatus }
@@ -98,20 +105,20 @@ final class FakePushGate: @unchecked Sendable {
 
 @MainActor
 struct PushCoordinatorTests {
-    private let origin: ServerOrigin
     private let gate = FakePushGate()
     private let system = FakePushSystem()
     private let refused = Counter()
+    private let opened = Opened()
     private let coordinator: PushCoordinator
 
     private init() throws {
         let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid:8443"))
-        self.origin = origin
         let client = GateClient(api: APIClient(origin: origin, transport: gate.transport))
         let system = system
         let refused = refused
+        let opened = opened
         coordinator = PushCoordinator(
-            gate: { client }, origin: { origin }, system: system, sessionRefused: { refused.increment() })
+            gate: { client }, open: { opened.things.append($0) }, system: system, sessionRefused: { refused.increment() })
     }
 
     private static let ready = Phase.ready(until: Date(timeIntervalSince1970: 4_000_000_000))
@@ -219,7 +226,7 @@ struct PushCoordinatorTests {
         let t = try Self()
         await t.coordinator.phaseChanged(.enrolment)
         await t.coordinator.tapped(try t.event(.approvalWaiting))
-        #expect(t.system.opened.isEmpty)
+        #expect(t.opened.things.isEmpty)
         #expect(t.gate.transport.requests.isEmpty)
     }
 
@@ -280,9 +287,7 @@ struct PushCoordinatorTests {
         t.gate.configure(pending: ["a1d0e6f4-0000-4000-8000-000000000001", named, "c9b8a7f6-0000-4000-8000-000000000003"])
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tapped(try t.event(.approvalWaiting, id: named))
-        #expect(t.system.opened.map(\.absoluteString) == [
-            "https://eido.example.invalid:8443/queue?intent=5e0c7a52-2b1f-4c3d-8e9a-0f1b2c3d4e5f",
-        ])
+        #expect(t.opened.things == [ThingRef(.waiting, ["intent": named])])
         #expect(t.gate.approvalReads == 1)
     }
 
@@ -292,16 +297,16 @@ struct PushCoordinatorTests {
         t.gate.configure(pending: ["intent-a"])
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tapped(try t.event(.approvalWaiting, id: "9d1c-fresh-event"))
-        #expect(t.system.opened.map(\.absoluteString) == ["https://eido.example.invalid:8443/queue?intent=intent-a"])
+        #expect(t.opened.things == [ThingRef(.waiting, ["intent": "intent-a"])])
     }
 
-    @Test("with several waiting and none the one the push names, the tap opens the queue")
+    @Test("with several waiting and none the one the push names, the tap opens the whole list")
     func opensTheQueue() async throws {
         let t = try Self()
         t.gate.configure(pending: ["intent-a", "intent-b"])
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tapped(try t.event(.approvalWaiting, id: "9d1c-fresh-event"))
-        #expect(t.system.opened.map(\.absoluteString) == ["https://eido.example.invalid:8443/queue"])
+        #expect(t.opened.things == [ThingRef(.waiting)])
     }
 
     @Test("an approval that is no longer waiting shows a plain message and opens nothing")
@@ -311,7 +316,7 @@ struct PushCoordinatorTests {
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tapped(try t.event(.approvalWaiting))
         #expect(t.coordinator.notice == .nothingWaiting)
-        #expect(t.system.opened.isEmpty)
+        #expect(t.opened.things.isEmpty)
         t.coordinator.dismissNotice()
         #expect(t.coordinator.notice == nil)
     }
@@ -323,7 +328,7 @@ struct PushCoordinatorTests {
         t.gate.configure(reachable: false)
         await t.coordinator.tapped(try t.event(.approvalWaiting))
         #expect(t.coordinator.notice == .unreachable)
-        #expect(t.system.opened.isEmpty)
+        #expect(t.opened.things.isEmpty)
     }
 
     @Test("an ended session shows a message and asks the app to check the session")
@@ -342,24 +347,20 @@ struct PushCoordinatorTests {
         t.gate.configure(pending: ["intent-a"])
         await t.coordinator.phaseChanged(.locked)
         await t.coordinator.tapped(try t.event(.approvalWaiting))
-        #expect(t.system.opened.isEmpty)
+        #expect(t.opened.things.isEmpty)
         #expect(t.gate.approvalReads == 0)
         await t.coordinator.phaseChanged(Self.ready)
-        #expect(t.system.opened.map(\.absoluteString) == ["https://eido.example.invalid:8443/queue?intent=intent-a"])
+        #expect(t.opened.things == [ThingRef(.waiting, ["intent": "intent-a"])])
     }
 
-    @Test("each other notification opens its own page: recovery, Activity and Connectors")
+    @Test("each other notification opens its own card: recovery, what eido did, and connections")
     func otherCategories() async throws {
         let t = try Self()
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tapped(try t.event(.recoveryStarted))
         await t.coordinator.tapped(try t.event(.executionNotRun))
         await t.coordinator.tapped(try t.event(.connectorStopped))
-        #expect(t.system.opened.map(\.absoluteString) == [
-            "https://eido.example.invalid:8443/settings/recovery",
-            "https://eido.example.invalid:8443/activity",
-            "https://eido.example.invalid:8443/connectors",
-        ])
+        #expect(t.opened.things == [ThingRef(.recovery), ThingRef(.done), ThingRef(.connections)])
     }
 
     @Test("a payload that is not id-only does nothing, not even a request to the gate")
@@ -371,7 +372,7 @@ struct PushCoordinatorTests {
             "v": 1, "category": "approval_waiting", "id": "evt-1", "intent": "Pay Ana 500",
         ])
         await t.coordinator.tapped(foreign)
-        #expect(t.system.opened.isEmpty)
+        #expect(t.opened.things.isEmpty)
         #expect(t.coordinator.notice == nil)
         #expect(t.gate.approvalReads == 0)
     }

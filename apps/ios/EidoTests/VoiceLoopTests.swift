@@ -92,7 +92,7 @@ struct VoiceLoopTests {
         t.server.configure(reachable: false)
         await t.askAloud("q")
         #expect(await waitUntil { t.loop.state == .speaking })
-        #expect(t.synthesizer.spoken == ["Ask needs a connection to the Mac."])
+        #expect(t.synthesizer.spoken == ["Can't reach your Mac."])
         t.synthesizer.finishSpeaking()
         #expect(t.loop.state == .listening(heard: ""))
     }

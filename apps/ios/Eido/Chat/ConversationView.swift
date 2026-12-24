@@ -32,7 +32,7 @@ struct ConversationView: View {
             case .failed(let offline):
                 VStack(spacing: 12) {
                     Text(offline ? "This conversation needs a connection to the Mac." : "This conversation could not be loaded.")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Palette.stopped)
                     Button("Retry") { Task { await fetch() } }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

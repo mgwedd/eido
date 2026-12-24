@@ -1,0 +1,124 @@
+import Foundation
+
+/// Text in a proposal that tried to pass as instructions, as the gate flagged it.
+struct InjectionFlag: Decodable, Equatable, Sendable {
+    let reasons: [String]
+}
+
+/// A proposal the gate prepared for the owner to decide (`GatePrepareApproval`): the exact payload,
+/// its hash and a single-use nonce. Preparing again replaces the nonce.
+struct PreparedApproval: Decodable, Equatable, Sendable {
+    let intentId: String
+    let kind: String
+    let origin: String
+    let payload: String
+    let payloadHash: String
+    let nonce: String
+    let documentIds: [String]
+    let editedFrom: String?
+    let rationale: String?
+    /// `gate` when the gate wrote the rationale itself. Absent when the model did.
+    let rationaleFrom: String?
+    let injection: InjectionFlag?
+}
+
+/// A proposal whose payload this iPhone checked: the text hashes to what the gate said, it has one
+/// reading, and it is of the kind the gate named.
+///
+/// Screens draw an approval only from `payload`, and `Approver` signs only a `CheckedApproval`, so
+/// what is shown and what is signed come from the same bytes.
+struct CheckedApproval: Equatable, Sendable {
+    let prepared: PreparedApproval
+    /// The whole signed payload: `kind`, `args`, and what stands beside them.
+    let payload: JSONValue
+
+    var intentId: String { prepared.intentId }
+    var kind: String { prepared.kind }
+    var args: JSONValue { payload["args"] ?? .object([:]) }
+
+    /// Throws `ApprovalProblem.changed` when the payload is not what its hash says.
+    init(_ prepared: PreparedApproval) throws {
+        guard ApprovalChallenge.hash(of: prepared.payload) == prepared.payloadHash else {
+            throw ApprovalProblem.changed
+        }
+        guard let payload = try? StrictJSON.parse(prepared.payload),
+              payload["kind"]?.string == prepared.kind, payload["args"]?.members != nil
+        else { throw ApprovalProblem.unreadable }
+        self.prepared = prepared
+        self.payload = payload
+    }
+
+    fileprivate var challengeItem: ApprovalChallenge.Item {
+        ApprovalChallenge.Item(
+            payloadHash: ApprovalChallenge.hash(of: prepared.payload), intentId: prepared.intentId,
+            nonce: prepared.nonce)
+    }
+
+    /// The challenge that approves this one proposal.
+    var challenge: String { ApprovalChallenge.single(challengeItem) }
+
+    /// The challenge that approves several, in the order shown.
+    static func batchChallenge(_ approvals: [CheckedApproval]) -> String {
+        ApprovalChallenge.batch(approvals.map(\.challengeItem))
+    }
+}
+
+/// Why an approval step did not complete.
+enum ApprovalProblem: Error, Equatable, Sendable {
+    /// The payload is not the one its hash names. Nothing was signed.
+    case changed
+    /// The payload has no single reading, or is not of the kind named. Nothing was signed.
+    case unreadable
+    case alreadyDecided
+    case notFound
+    /// An edit that would need another kind of approval, so the gate did not keep it.
+    case tierChanged
+    /// The gate refused the edited values, in its own words.
+    case invalid
+    case cancelled
+    case faceNotMatched
+    case keyMissing
+    case offline
+    /// The decision was sent and no answer came back, so it may or may not have been taken.
+    case unconfirmed
+    case refused
+
+    /// `sent` is true once a signed decision left the phone.
+    init(_ error: any Error, sent: Bool = false) {
+        switch error {
+        case let problem as ApprovalProblem: self = problem
+        case DeviceKeyError.cancelled, is OwnerSigner.Busy, is CancellationError: self = sent ? .unconfirmed : .cancelled
+        case DeviceKeyError.biometryFailed: self = .faceNotMatched
+        case DeviceKeyError.keyMissing: self = .keyMissing
+        case APIError.unreachable: self = sent ? .unconfirmed : .offline
+        case APIError.invalidResponse: self = sent ? .unconfirmed : .refused
+        case APIError.http(_, let code):
+            switch code {
+            case "already_decided": self = .alreadyDecided
+            case "not_found": self = .notFound
+            case "tier_changed": self = .tierChanged
+            case "invalid_request": self = .invalid
+            case "approval_mismatch", "hash_mismatch": self = .changed
+            default: self = .refused
+            }
+        default: self = .refused
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .changed: "This is not what eido was going to do any more. Nothing was approved."
+        case .unreadable: "Eido can't show all of this, so it can't be approved here. You can still turn it down."
+        case .alreadyDecided: "This was already decided."
+        case .notFound: "This is no longer waiting."
+        case .tierChanged: "This change needs a different kind of approval, so it was not saved. Turn it down and ask again."
+        case .invalid: "Eido could not accept these changes."
+        case .cancelled: "Nothing was approved."
+        case .faceNotMatched: "Face ID did not match. Nothing was approved."
+        case .keyMissing: "This iPhone can no longer approve. Set it up again from the Mac."
+        case .offline: "Can't reach your Mac. Nothing was approved."
+        case .unconfirmed: "No answer came back, so this may or may not be approved. It never runs twice. Check What eido did."
+        case .refused: "Eido refused this. Nothing was approved."
+        }
+    }
+}

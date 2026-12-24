@@ -12,7 +12,7 @@ struct EnrolmentView: View {
         NavigationStack {
             Form {
                 if let message = Self.lossMessage(model.loss) {
-                    Section { Text(message).foregroundStyle(.red) }
+                    Section { Text(message).foregroundStyle(Palette.stopped) }
                         .accessibilityLabel("Enrolment problem: \(message)")
                 }
                 Section("Eido address") {
@@ -40,7 +40,7 @@ struct EnrolmentView: View {
                 }
                 if let message = Self.failureMessage(model.enrolmentFailure) {
                     Section {
-                        Text(message).foregroundStyle(.red)
+                        Text(message).foregroundStyle(Palette.stopped)
                     }
                     .accessibilityLabel("Enrolment failed: \(message)")
                 }
@@ -58,8 +58,13 @@ struct EnrolmentView: View {
                 } footer: {
                     Text("For when no enrolled device can make a code.")
                 }
+                Section {
+                    Button("Try the demo", action: model.openDemo)
+                } footer: {
+                    Text("Made-up data on this iPhone only. No Mac needed.")
+                }
             }
-            .navigationTitle("Set up this device")
+            .navigationTitle("Set up this iPhone")
             .onAppear { if server.isEmpty, let origin = model.origin { server = origin.string } }
         }
     }

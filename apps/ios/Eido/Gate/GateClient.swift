@@ -71,11 +71,16 @@ struct GateClient: Sendable {
     }
 
     func loginOptions() async throws -> GateChallenge {
-        try await api.post("/api/gate/auth/login/options", body: EmptyBody())
+        try await api.post("/api/gate/auth/login/options", body: NoFields())
     }
 
     func login(assertion: DeviceAssertion) async throws -> GateSession {
         try await api.post("/api/gate/auth/login", body: LoginBody(assertion: assertion))
+    }
+
+    /// Ends this device's session on the gate.
+    func logOut() async throws {
+        let _: LoggedOut = try await api.post("/api/gate/auth/logout", body: NoFields(), timeout: 5)
     }
 
     /// Starts the recovery delay. The gate answers one generic 403 for any refusal.
@@ -108,5 +113,5 @@ struct GateClient: Sendable {
         let registration: DeviceRegistration
     }
     private struct LoginBody: Encodable { let assertion: DeviceAssertion }
-    private struct EmptyBody: Encodable {}
+    private struct LoggedOut: Decodable {}
 }

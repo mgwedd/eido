@@ -85,21 +85,14 @@ struct AskProposalTests {
         #expect((sentIntent["args"] as? [String: Any])?["messageIds"] as? [String] == ["gm-1", "gm-2"])
     }
 
-    @Test("the web screen for a proposal follows the tier, and a forbidden one has none")
-    func destinations() {
-        #expect(AskPresentation.destination(for: .init(id: "i", tier: .approval)) == .queue)
-        #expect(AskPresentation.destination(for: .init(id: "i", tier: .auto)) == .activity)
-        #expect(AskPresentation.destination(for: .init(id: "i", tier: .forbidden)) == nil)
-    }
-
     // MARK: Proposing
 
-    @Test("proposing sends the intent to core as a reactive proposal and points at the queue")
+    @Test("proposing sends the intent to core as a reactive proposal, and it waits under the id the gate gave it")
     func proposesToTheQueue() async throws {
         let (ask, transport) = try await answered(intents: Self.stored(tier: "approval"))
         let id = try #require(ask.entries.first?.id)
         await ask.propose(id, followUp: 0)
-        #expect(ask.entries.first?.proposals == [0: .proposed(.queue)])
+        #expect(ask.entries.first?.proposals == [0: .waiting("intent-1")])
         let request = try #require(transport.requests.last)
         #expect(request.httpMethod == "POST")
         #expect(request.url?.path == "/api/core/intents")
@@ -109,11 +102,11 @@ struct AskProposalTests {
         #expect((body["intent"] as? [String: Any])?["kind"] as? String == "email.archive")
     }
 
-    @Test("an intent the gate runs on its own policy points at Activity")
+    @Test("an intent the gate runs on its own policy reads as done, not as waiting")
     func proposesToActivity() async throws {
         let (ask, _) = try await answered(intents: Self.stored(tier: "auto"))
         await ask.propose(try #require(ask.entries.first?.id), followUp: 0)
-        #expect(ask.entries.first?.proposals == [0: .proposed(.activity)])
+        #expect(ask.entries.first?.proposals == [0: .ran("intent-1")])
     }
 
     @Test("a forbidden intent, a core error and an unreadable answer all read as not confirmed")

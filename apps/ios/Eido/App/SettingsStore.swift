@@ -9,13 +9,19 @@ enum EnrolmentLoss: String, Equatable, Sendable {
     case keyLost
 }
 
+/// Light, dark, or as the iPhone is set.
+enum Appearance: String, CaseIterable, Sendable {
+    case system, light, dark
+}
+
 /// What the app remembers between launches. None of it is secret: the server address, whether
-/// this device is enrolled, and why it is not. The key is in the Secure Enclave and the session
+/// this device is enrolled, why it is not, and how the app looks. The key is in the Secure Enclave and the session
 /// cookies are in the system's cookie storage.
 protocol SettingsStore: AnyObject, Sendable {
     var origin: ServerOrigin? { get set }
     var isEnrolled: Bool { get set }
     var loss: EnrolmentLoss? { get set }
+    var appearance: Appearance { get set }
 }
 
 final class UserDefaultsSettings: SettingsStore, @unchecked Sendable {
@@ -36,5 +42,10 @@ final class UserDefaultsSettings: SettingsStore, @unchecked Sendable {
     var loss: EnrolmentLoss? {
         get { defaults.string(forKey: "loss").flatMap(EnrolmentLoss.init(rawValue:)) }
         set { defaults.set(newValue?.rawValue, forKey: "loss") }
+    }
+
+    var appearance: Appearance {
+        get { defaults.string(forKey: "appearance").flatMap(Appearance.init(rawValue:)) ?? .system }
+        set { defaults.set(newValue.rawValue, forKey: "appearance") }
     }
 }

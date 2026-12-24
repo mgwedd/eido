@@ -9,9 +9,16 @@ struct VoiceButton: View {
         Button {
             Task { await voice.toggle() }
         } label: {
-            Image(systemName: voice.isActive ? "stop.circle.fill" : "mic.circle.fill").font(.title)
+            Image(systemName: voice.isActive ? "waveform" : "mic")
+                .font(.body.weight(.medium))
+                .foregroundStyle(voice.isActive ? Palette.background : Palette.ink)
+                .frame(width: 36, height: 36)
+                .background(voice.isActive ? Palette.ink : .clear, in: Circle())
+                .frame(width: 44, height: 46)
+                .contentShape(Rectangle())
         }
-        .accessibilityLabel(voice.isActive ? "Stop" : "Talk")
+        .buttonStyle(.plain)
+        .accessibilityLabel(voice.isActive ? "Stop talking" : "Talk")
     }
 }
 
@@ -23,7 +30,7 @@ struct VoiceStatus: View {
     var body: some View {
         if let notice = voice.notice {
             VStack(alignment: .leading, spacing: 8) {
-                Text(Self.message(notice)).foregroundStyle(.red)
+                Text(Self.message(notice)).foregroundStyle(Palette.stopped)
                 if notice.canOpenSettings {
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -51,7 +58,7 @@ struct VoiceStatus: View {
         switch state {
         case .idle: ""
         case .listening(let heard): heard.isEmpty ? "Listening…" : heard
-        case .thinking: "Reading your mail…"
+        case .thinking: "Thinking…"
         case .speaking: "Speaking. Talk to interrupt."
         }
     }

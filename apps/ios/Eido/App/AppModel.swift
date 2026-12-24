@@ -97,8 +97,8 @@ struct AppDependencies: Sendable {
     }
 }
 
-/// The app's state machine: enrolment, unlock with Face ID, and a ready session. It decides
-/// which screen shows and owns the Ask model while a session is open.
+/// The app's state machine: enrolment, unlock with Face ID, and an open session. It decides which
+/// screen shows and holds the session while it is open.
 @MainActor
 @Observable
 final class AppModel {
@@ -112,10 +112,17 @@ final class AppModel {
     private(set) var recoveryOrigin: ServerOrigin?
     private(set) var recoveryNotice: RecoveryNotice?
     private(set) var isBusy = false
-    /// Present only while a session is open: the thread leaves memory when the session ends.
-    private(set) var ask: AskModel?
-    /// The hands-free voice loop over `ask`, present exactly while `ask` is.
-    private(set) var voice: VoiceLoop?
+    /// Present only while a session is open: everything read from the Mac leaves memory with it.
+    private(set) var session: Session?
+
+    var ask: AskModel? { session?.ask }
+    var voice: VoiceLoop? { session?.voice }
+    var isDemo: Bool { session?.isDemo ?? false }
+
+    /// Light, dark or as the iPhone is set. Kept across launches.
+    var appearance: Appearance {
+        didSet { dependencies.store.appearance = appearance }
+    }
 
     /// Runs as the device signs out, before its session cookies are dropped: push removes this
     /// device's token from the gate with it.
@@ -127,6 +134,7 @@ final class AppModel {
         self.dependencies = dependencies
         origin = dependencies.store.origin
         loss = dependencies.store.loss
+        appearance = dependencies.store.appearance
     }
 
     // MARK: Launch and session
@@ -149,6 +157,8 @@ final class AppModel {
     /// Asks the gate whether the session cookie is still valid. Called on launch, when the app
     /// returns to the foreground, and when core turns a request away.
     func refreshSession(whenUnreachable notice: LockNotice? = nil) async {
+        // The demo has no session on a gate.
+        guard !isDemo else { return }
         switch phase {
         case .launching, .locked, .ready: break
         case .enrolment, .recoveryKey: return
@@ -435,14 +445,43 @@ final class AppModel {
         return true
     }
 
+    /// The gate of the Mac this iPhone is set up with. The demo's stands apart, in its session.
     func gateClient() -> GateClient? {
         guard let origin else { return nil }
         return GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
     }
 
-    func coreClient() -> CoreClient? {
-        guard let origin else { return nil }
-        return CoreClient(api: APIClient(origin: origin, transport: dependencies.transport))
+    /// Opens the demo from the setup screen: made-up data answered inside the app, a key that lives
+    /// in memory, and no network. The device key, the stored settings and the gate are not touched.
+    func openDemo() {
+        guard phase == .enrolment, !isBusy else { return }
+        session = Session(
+            origin: DemoServer.origin, transport: DemoServer(), signer: DemoSigner(), isDemo: true,
+            recognizer: dependencies.makeRecognizer(), synthesizer: dependencies.makeSynthesizer(),
+            refused: { false })
+        phase = .ready(until: .distantFuture)
+    }
+
+    /// The owner locks the app: the gate ends the session, and the next open asks for Face ID. In
+    /// the demo it goes back to the setup screen.
+    func lockNow() async {
+        guard case .ready = phase, let session else { return }
+        if session.isDemo {
+            show(.enrolment)
+            return
+        }
+        // The screen locks even when the Mac can't be reached; the gate ends the session by itself.
+        lock(nil)
+        try? await session.gate.logOut()
+        dependencies.forgetSession(session.origin)
+    }
+
+    /// The owner took this iPhone off eido: forget the key, the session and the address.
+    func forgetDevice() async {
+        guard !isDemo else { return }
+        await forget(because: nil)
+        dependencies.store.origin = nil
+        origin = nil
     }
 
     private func open(until ends: Date) {
@@ -451,20 +490,19 @@ final class AppModel {
             phase = .ready(until: ends)
             return
         }
-        if let core = coreClient() {
-            let ask = AskModel(core: core, onRefused: { [weak self] in await self?.coreRefusedRequest() ?? true })
-            self.ask = ask
-            voice = VoiceLoop(
-                recognizer: dependencies.makeRecognizer(), synthesizer: dependencies.makeSynthesizer(), ask: ask)
+        if let origin {
+            session = Session(
+                origin: origin, transport: dependencies.transport, signer: dependencies.signer, isDemo: false,
+                recognizer: dependencies.makeRecognizer(), synthesizer: dependencies.makeSynthesizer(),
+                refused: { [weak self] in await self?.coreRefusedRequest() ?? true })
         }
         phase = .ready(until: ends)
     }
 
-    /// The thread and the voice loop leave memory together; the microphone closes first.
+    /// The session leaves memory whole; the microphone closes first.
     private func dropSession() {
         voice?.stop()
-        voice = nil
-        ask = nil
+        session = nil
     }
 
     /// The app left the screen: the microphone closes and the loop ends.
@@ -481,6 +519,10 @@ final class AppModel {
     /// The device can no longer sign in: forget the key and the session, remember why, and go
     /// back to enrolment.
     private func lose(_ reason: EnrolmentLoss) async {
+        await forget(because: reason)
+    }
+
+    private func forget(because reason: EnrolmentLoss?) async {
         await signingOut?()
         dependencies.signer.deleteKey()
         if let origin { dependencies.forgetSession(origin) }

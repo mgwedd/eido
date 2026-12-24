@@ -38,11 +38,13 @@ final class AskModel {
         }
     }
 
-    /// Where one follow-up proposal stands. The app only proposes: the owner signs in the web app.
+    /// Where one follow-up proposal stands. Proposing approves nothing: that is a step of its own.
     enum Proposal: Equatable {
         case proposing
-        /// The gate stored the intent. `destination` is the web screen that shows it.
-        case proposed(WebDestination)
+        /// The gate stored the intent with this id, and it waits for the owner.
+        case waiting(String)
+        /// The gate ran the intent with this id on its own policy.
+        case ran(String)
         /// The proposal could not be confirmed. It may still have reached the gate, so the owner
         /// checks Activity; there is no retry that could propose it twice.
         case failed
@@ -150,8 +152,8 @@ final class AskModel {
         return entries.first { $0.id == entry.id }?.state
     }
 
-    /// Proposes follow-up `index` of an answered turn to core, once. The intent waits in the gate's
-    /// approval queue; opening it in the web app and signing there is the owner's step.
+    /// Proposes follow-up `index` of an answered turn to core, once. The intent waits in the gate
+    /// until the owner approves it with Face ID, unless the gate's own policy runs it.
     func propose(_ id: Entry.ID, followUp index: Int) async {
         guard let position = entries.firstIndex(where: { $0.id == id }),
               case .answered(let answer) = entries[position].state,
@@ -163,7 +165,7 @@ final class AskModel {
         let outcome: Proposal
         do {
             let result = try await core.propose(followUp.intent)
-            outcome = AskPresentation.destination(for: result).map(Proposal.proposed) ?? .failed
+            outcome = AskPresentation.outcome(of: result)
         } catch APIError.http(let status, _) where status == 401 || status == 403 {
             _ = await onRefused()
             outcome = .failed

@@ -1,0 +1,57 @@
+import Foundation
+import Observation
+
+/// Everything one open session holds: the clients, the chat, the voice loop and what waits. It is
+/// made when Face ID unlocks the app and dropped when the session ends, and everything read from
+/// the Mac leaves memory with it.
+@MainActor
+@Observable
+final class Session {
+    let origin: ServerOrigin
+    let gate: GateClient
+    let core: CoreClient
+    let signer: OwnerSigner
+    let ask: AskModel
+    let voice: VoiceLoop
+    let waiting: WaitingList
+    let chat: ChatModel
+    /// The demo on made-up data. Nothing in it reaches a Mac.
+    let isDemo: Bool
+    /// Bumped when something changed, so every card on screen reads again.
+    private(set) var revision = 0
+
+    /// Asks the gate whether the session still holds, after a request was turned away. True when it
+    /// has ended and the app is back at the unlock screen.
+    let refused: @MainActor () async -> Bool
+
+    init(
+        origin: ServerOrigin, transport: any HTTPTransport, signer: any DeviceSigner, isDemo: Bool,
+        recognizer: any SpeechRecognizing, synthesizer: any SpeechSynthesizing,
+        refused: @escaping @MainActor () async -> Bool
+    ) {
+        let api = APIClient(origin: origin, transport: transport)
+        self.origin = origin
+        self.isDemo = isDemo
+        self.refused = refused
+        gate = GateClient(api: api)
+        core = CoreClient(api: api)
+        self.signer = OwnerSigner(signer: signer, origin: origin)
+        ask = AskModel(core: core, onRefused: refused)
+        voice = VoiceLoop(recognizer: recognizer, synthesizer: synthesizer, ask: ask)
+        waiting = WaitingList(gate: gate, sessionRefused: { _ = await refused() })
+        chat = ChatModel(ask: ask)
+    }
+
+    var approver: Approver { Approver(gate: gate, signer: signer) }
+
+    /// Something was decided, undone or changed: what waits and every card on screen read again.
+    func changed() {
+        revision += 1
+        Task { await waiting.refresh() }
+    }
+
+    /// A loader that checks the session when the server turns a read away.
+    func loader<Value>(_ fetch: @escaping @MainActor () async throws -> Value) -> Loader<Value> {
+        Loader(onRefused: refused, fetch: fetch)
+    }
+}
