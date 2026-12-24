@@ -15,7 +15,7 @@ import {
   RowLink,
 } from "@/components/list-parts"
 import { Note, Said } from "@/components/replies/parts"
-import { usePrepared } from "@/components/replies/use-conversation"
+import { usePrepared, type Read } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
 import { FlowLine, ThingRow, ThingRows } from "@/components/things/marks"
 import { TAP_EFFECT } from "@/lib/approval/sign"
@@ -24,7 +24,7 @@ import { recipients, type Held } from "@/lib/replies/approve"
 import type { PreparedReply } from "@/lib/replies/core"
 import { endText, isOpenEnded, markOf, type Phase } from "@/lib/replies/phase"
 import { exact, gapsIn, isUnfinished, oneLine } from "@/lib/replies/plain"
-import { dayText, type Waiter } from "@/lib/replies/waiter"
+import { dayText, type Answerable, type Waiter } from "@/lib/replies/waiter"
 import { thingHref } from "@/lib/things"
 import { documentParams } from "@/lib/viewer-url"
 
@@ -79,7 +79,7 @@ export function ApproveButton({
   )
 }
 
-const returnTo = ({ doc }: Waiter) => thingHref("replies", { doc })
+const returnTo = ({ doc }: Answerable) => thingHref("replies", { doc })
 
 /** Who it goes to, always the address and not only a name. */
 function To({ children }: { children: string }) {
@@ -137,48 +137,7 @@ function CopyButton({ text, disabled }: { text: string; disabled: boolean }) {
   )
 }
 
-/**
- * A reply to a text that no reply is owed on. Core sends only what an owed reply is about, so this
- * one is the owner's to copy.
- */
-export function CopyReply({
-  id,
-  who,
-  to,
-  replies,
-  done,
-}: {
-  /** What the text in the box is kept by. */
-  id: string
-  who: string
-  /** The one person it is for; null in a group. */
-  to: string | null
-  replies: Replies
-  /** The button that sorts this without an answer. */
-  done: React.ReactNode
-}) {
-  const { choice, edits } = replies.writtenOf({ id })
-  const text = edits[choice] ?? ""
-  return (
-    <div role="group" aria-label="Your reply" className="flex flex-col gap-3">
-      {to === null ? null : <To>{exact(to)}</To>}
-      <Note>{COPY_ONLY[to === null ? "group" : "service"]}</Note>
-      <Textarea
-        aria-label={`Reply to ${who}`}
-        placeholder="Write a reply"
-        className="min-h-24"
-        value={text}
-        onChange={(event) => replies.edit({ id }, event.target.value)}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <CopyButton key={text} text={text} disabled={isUnfinished(text)} />
-        {done}
-      </div>
-    </div>
-  )
-}
-
-/** The prepared text, editable, with what can be done with it. */
+/** The prepared text or an empty box, editable, with what can be done with it. */
 function WriteReply({
   waiter,
   replies,
@@ -188,7 +147,7 @@ function WriteReply({
   full,
   done,
 }: {
-  waiter: Waiter
+  waiter: Answerable
   replies: Replies
   phase: Extract<Phase, { step: "write" | "working" }>
   prepared: PreparedReply | null
@@ -208,9 +167,11 @@ function WriteReply({
   const gaps = gapsIn(text)
   const notReady = working || isUnfinished(text)
   const note = prepared === null ? null : preparedNote(prepared)
+  /** Only mail has drafts to save, and there a reply is always owed. */
+  const mail =
+    waiter.obligationId !== null && waiter.channel === "mail" ? waiter : null
   // eido can be asked for a draft again only where it could write one.
   const canDraft =
-    waiter.channel === "mail" &&
     preparation === null &&
     prepared?.state === "failed" &&
     prepared.failure?.reason !== "no_reply_address"
@@ -231,13 +192,12 @@ function WriteReply({
           onChange={(value) => replies.choose(waiter, Number(value))}
         />
       ) : null}
-      {copyOnly !== null ? (
-        <Note>{COPY_ONLY[copyOnly]}</Note>
-      ) : to === null ? (
+      {copyOnly === "group" ? null : to === null ? (
         <Note alert>This message names no address to answer.</Note>
       ) : (
         <To>{exact(to)}</To>
       )}
+      {copyOnly === null ? null : <Note>{COPY_ONLY[copyOnly]}</Note>}
       <Textarea
         ref={box}
         aria-label={`Reply to ${waiter.who}`}
@@ -295,22 +255,22 @@ function WriteReply({
             }}
           />
         )}
-        {full && waiter.channel === "mail" ? (
+        {full && mail !== null ? (
           <Button
             variant="outline"
             className={ACTION}
             disabled={notReady || to === null || signing.offline}
-            onClick={() => replies.save(waiter, text)}
+            onClick={() => replies.save(mail, text)}
           >
             Save as draft
           </Button>
         ) : null}
-        {canDraft && text === "" ? (
+        {mail !== null && canDraft && text === "" ? (
           <Button
             variant="outline"
             className={ACTION}
             disabled={working || signing.offline}
-            onClick={() => replies.save(waiter)}
+            onClick={() => replies.save(mail)}
           >
             Let eido draft it
           </Button>
@@ -330,7 +290,7 @@ function HeldReply({
   onApprove,
   onDiscard,
 }: {
-  waiter: Waiter
+  waiter: Answerable
   held: Held
   note: React.ReactNode
   signing: Signing
@@ -395,7 +355,7 @@ function Outcome({
   replies,
   phase,
 }: {
-  waiter: Waiter
+  waiter: Answerable
   replies: Replies
   phase: Extract<Phase, { step: "done" }>
 }) {
@@ -501,17 +461,7 @@ function Related({
   )
 }
 
-/** One reply, from the prepared text to what the gate says became of it. */
-export function ReplyBox({
-  waiter,
-  replies,
-  signing,
-  full,
-  done,
-  now,
-  children,
-}: {
-  waiter: Waiter
+interface ReplyBoxProps {
   replies: Replies
   signing: Signing
   full: boolean
@@ -520,10 +470,25 @@ export function ReplyBox({
   now: Date
   /** The conversation, between the line and the reply. */
   children: React.ReactNode
+}
+
+/** One reply, from the prepared text to what the gate says became of it. */
+export function ReplyBox({
+  waiter,
+  prepared,
+  replies,
+  signing,
+  full,
+  done,
+  now,
+  children,
+}: ReplyBoxProps & {
+  waiter: Answerable
+  /** What core prepared, for a reply that is owed. */
+  prepared?: { read: Read<PreparedReply>; retry: () => void }
 }) {
-  const [prepared, retry] = usePrepared(waiter)
-  const preparation =
-    full && prepared.status === "ready" ? prepared.value.preparation : null
+  const ready = prepared?.read.status === "ready" ? prepared.read.value : null
+  const preparation = full ? (ready?.preparation ?? null) : null
   const phase = replies.phaseOf(waiter)
   const reply = React.useRef<HTMLDivElement>(null)
   const before = React.useRef(phase.step)
@@ -559,21 +524,21 @@ export function ReplyBox({
             signing={signing}
           />
         ) : phase.step === "write" || phase.step === "working" ? (
-          prepared.status === "loading" ? (
+          prepared?.read.status === "loading" ? (
             <LoadingRows label="Loading the prepared reply…" rows={2} />
           ) : (
             <>
-              {prepared.status === "failed" ? (
+              {prepared?.read.status === "failed" ? (
                 <LoadFailed
                   message="Couldn't load the prepared reply."
-                  onRetry={retry}
+                  onRetry={prepared.retry}
                 />
               ) : null}
               <WriteReply
                 waiter={waiter}
                 replies={replies}
                 phase={phase}
-                prepared={prepared.status === "ready" ? prepared.value : null}
+                prepared={ready}
                 signing={signing}
                 full={full}
                 done={done}
@@ -631,4 +596,10 @@ export function ReplyBox({
       )}
     </>
   )
+}
+
+/** A reply that is owed, with what core prepared for it. */
+export function OwedReplyBox(props: ReplyBoxProps & { waiter: Waiter }) {
+  const [read, retry] = usePrepared(props.waiter)
+  return <ReplyBox {...props} prepared={{ read, retry }} />
 }

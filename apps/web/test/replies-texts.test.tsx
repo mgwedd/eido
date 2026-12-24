@@ -5,6 +5,7 @@ import { ReachabilityProvider } from "../components/reachability"
 import { RepliesView } from "../components/replies-view"
 import RepliesThing from "../components/things/replies"
 import { joinTexts, textName } from "../lib/replies/texts"
+import { waiterOf } from "../lib/replies/waiter"
 import { NOW } from "./fixtures/ledger"
 import {
   averyText,
@@ -361,13 +362,193 @@ describe("one text conversation", () => {
     expect(server.to(PROPOSE)[0]?.body).toMatchObject({ obligationId: 31 })
   })
 
-  test("one without drafts shows its texts and the number, and what is written can only be copied", async () => {
-    const copy = vi.fn(() => Promise.resolve())
-    vi.stubGlobal("navigator", { clipboard: { writeText: copy } })
-    const server = await show("card", only([mira]))
+  /** `mira` as the gate holds a reply to it, or as one that went out. */
+  const withLive = (state: "pending" | "executed"): Waiting => ({
+    ...mira,
+    live: {
+      intentId: "i-1",
+      kind: "messages.send",
+      tier: "approval",
+      state,
+    },
+  })
+
+  test("one without an owed reply is sent what the owner writes, and nothing is prepared for it", async () => {
+    signs()
+    const server = await show(
+      "card",
+      only([mira], {
+        [PROPOSE]: proposed({ kind: "messages.send" }),
+        [NONCE]: waits(textIntent("See you there", MIRA)),
+        [DECIDE]: decided("executed"),
+      })
+    )
     await openRow("Mira Holt")
     expect(server.to(THREAD)[0]?.query["doc"]).toBe(mira.documentId)
     expect(page.text()).toContain("Did you see this?")
+    expect(page.text()).toContain(`To ${MIRA}`)
+    expect(page.text()).not.toContain("eido cannot send here")
+    expect(page.find("Copy")).toHaveLength(0)
+    expect(page.find("Save as draft")).toHaveLength(0)
+    expect(page.get(SEND).hasAttribute("disabled")).toBe(true)
+    await write("See you there")
+    await openRow("Mira Holt")
+    await openRow("Mira Holt")
+    expect(field().value).toBe("See you there")
+    await page.press(SEND)
+    await waitUntil(() => page.text().includes(`Sent to ${MIRA}.`), "not sent")
+    expect(server.to(PROPOSE).map(({ body }) => body)).toEqual([
+      { chat: mira.chat, body: "See you there" },
+    ])
+    expect(server.to(PREPARED)).toEqual([])
+    // It has the line of an answered one, and is no more for Clear to take.
+    expect(names()[0]).toContain("by text, sent")
+    expect(page.find("Select texts")).toHaveLength(0)
+  })
+
+  test("nothing is signed when the gate holds a text to someone else", async () => {
+    signs()
+    const server = await show(
+      "card",
+      only([mira], {
+        [PROPOSE]: proposed({ kind: "messages.send" }),
+        [NONCE]: waits(textIntent("Hi", STRANGER)),
+        [DECIDE]: decided("executed"),
+      })
+    )
+    await openRow("Mira Holt")
+    await write("Hi")
+    await page.press(SEND)
+    await waitUntil(() => page.alert() !== null, "nothing was said")
+    expect(page.alert()).toBe(
+      `Nothing was sent. This goes to ${STRANGER}. Check it, then press again.`
+    )
+    expect(server.to(DECIDE)).toEqual([])
+  })
+
+  test("one whose reply waits in the gate says so in its row, and opens on that reply", async () => {
+    signs()
+    const server = await show(
+      "card",
+      only([withLive("pending"), club], {
+        [NONCE]: waits(textIntent("See you there", MIRA)),
+        [DECIDE]: decided("executed"),
+      })
+    )
+    expect(names()[0]).toContain("by text, waits for your OK")
+    expect(page.find("Clear: Mira Holt")).toHaveLength(0)
+    expect(page.find("Clear: Boat club")).toHaveLength(1)
+    await openRow("Mira Holt")
+    expect(page.text()).toContain("Not sent yet: it waits for you.")
+    expect(page.text()).toContain("See you there")
+    expect(page.el().querySelector("textarea")).toBeNull()
+    await page.press(SEND)
+    await waitUntil(() => page.text().includes(`Sent to ${MIRA}.`), "not sent")
+    expect(server.to(PROPOSE)).toEqual([])
+  })
+
+  test("a reply already there is shown in place of a second one", async () => {
+    await show(
+      "card",
+      only([mira], {
+        [PROPOSE]: Response.json(
+          {
+            error: {
+              code: "draft_exists",
+              message: "for the log",
+              live: withLive("pending").live,
+            },
+          },
+          { status: 409 }
+        ),
+        [NONCE]: waits(textIntent("From before", MIRA)),
+      })
+    )
+    await openRow("Mira Holt")
+    await write("Another")
+    await page.press(SEND)
+    await page.settle()
+    await page.settle()
+    expect(page.alert()).toBe(
+      "This conversation already had a reply. Yours was not added."
+    )
+    expect(page.text()).toContain("From before")
+  })
+
+  test("a conversation that closed meanwhile keeps what was written", async () => {
+    await show("card", only([mira], { [PROPOSE]: refusal("not_found", 404) }))
+    await openRow("Mira Holt")
+    await write("Hello")
+    await page.press(SEND)
+    await page.settle()
+    expect(page.alert()).toBe("This is no longer open. Nothing was sent.")
+    expect(field().value).toBe("Hello")
+  })
+
+  test("one core knows as sent leaves the card, and stays in full size until it is read back", async () => {
+    const asked = { ...stranger, live: withLive("executed").live }
+    const sent = only([withLive("executed"), asked, club])
+    await show("card", sent)
+    expect(people()).toEqual(["Boat club"])
+    expect(page.title()).toBe("You owe no replies")
+    await show("full", sent)
+    expect(people()).toEqual([STRANGER, "Mira Holt", "Boat club"])
+    expect(row("Mira Holt").textContent).toContain("sent")
+    expect(row("Boat club").getAttribute("aria-expanded")).toBe("true")
+  })
+
+  test("words begun before a reply was owed are still there once one is", async () => {
+    const early = { ...averyText, obligationId: null, drafts: 0 }
+    let owed = false
+    await show("card", {
+      ...prepared,
+      [LIST]: () => (owed ? { ...emptyList, needsReply: [text] } : emptyList),
+      [TEXTS]: () => waitingTexts([owed ? averyText : early]),
+    })
+    await openRow("Avery Quinn")
+    await write("Home by 8")
+    owed = true
+    await page.comeBack()
+    expect(people()).toEqual(["Avery Quinn"])
+    expect(row("Avery Quinn").getAttribute("aria-expanded")).toBe("true")
+    expect(field().value).toBe("Home by 8")
+  })
+
+  test("the next text after an answer begins with an empty box", async () => {
+    signs()
+    let now = mira
+    await show("card", {
+      ...only([]),
+      [TEXTS]: () => waitingTexts([now]),
+      [PROPOSE]: proposed({ kind: "messages.send" }),
+      [NONCE]: waits(textIntent("Yes", MIRA)),
+      [DECIDE]: decided("executed"),
+    })
+    await openRow("Mira Holt")
+    await write("Yes")
+    await page.press(SEND)
+    await waitUntil(() => page.text().includes(`Sent to ${MIRA}.`), "not sent")
+    now = {
+      ...mira,
+      documentId: "7".repeat(64),
+      since: on(22),
+      newestAt: on(22),
+    }
+    await page.comeBack()
+    expect(names()[0]).toContain("by text, today")
+    await openRow("Mira Holt")
+    expect(field().value).toBe("")
+    expect(page.find(SEND)).toHaveLength(1)
+  })
+
+  test.each<[string, Partial<Waiting>]>([
+    ["is on another service", { copyOnly: "service" }],
+    ["core has no local model, and so takes no reply", { preparation: null }],
+  ])("where it %s, the text can only be copied", async (_why, over) => {
+    const copy = vi.fn(() => Promise.resolve())
+    vi.stubGlobal("navigator", { clipboard: { writeText: copy } })
+    await show("card", only([{ ...mira, ...over }]))
+    await openRow("Mira Holt")
     expect(page.text()).toContain(`To ${MIRA}`)
     expect(page.text()).toContain(
       "eido cannot send here. Copy the text and send it yourself."
@@ -375,12 +556,8 @@ describe("one text conversation", () => {
     expect(page.find(SEND)).toHaveLength(0)
     expect(page.get("Copy").hasAttribute("disabled")).toBe(true)
     await write("See you there")
-    await openRow("Mira Holt")
-    await openRow("Mira Holt")
-    expect(field().value).toBe("See you there")
     await page.press("Copy")
     expect(copy).toHaveBeenCalledWith("See you there")
-    expect(server.to(PREPARED)).toEqual([])
   })
 
   test("a group names no one person to send to", async () => {
@@ -421,7 +598,16 @@ describe("one text conversation", () => {
     await show(
       "full",
       withTexts([group], {
-        [LIST]: { ...emptyList, needsReply: [{ ...text, copyOnly: "group" }] },
+        [LIST]: {
+          ...emptyList,
+          needsReply: [
+            {
+              ...text,
+              row: { ...text.row, chat: group.chat },
+              copyOnly: "group",
+            },
+          ],
+        },
         [PREPARED]: {
           replies: [
             preparedFor(31, {
@@ -670,19 +856,38 @@ describe("who a conversation is with", () => {
   })
 })
 
-test("the same moment from someone else is another conversation", () => {
-  const joined = joinTexts(
-    [],
-    [
-      personRow(mira, "Mine"),
-      personRow({ ...stranger, newestAt: mira.newestAt }, "Not mine"),
-      { ...personRow(mira, "A mail"), kind: "mail" },
-    ],
-    [mira],
-    { loose: true }
-  )
-  expect(joined.people.map(({ subject }) => subject)).toEqual([
-    "Not mine",
-    "A mail",
-  ])
+describe("a conversation is in one list only, by its id", () => {
+  test("not by who wrote last or when", () => {
+    const { people, quiet } = joinTexts(
+      [],
+      [
+        personRow(
+          { ...mira, newestAt: on(1), people: club.people },
+          "Its newest"
+        ),
+        personRow({ ...mira, chat: "SMS;-;+15550108" }, "Same person and time"),
+        mailList.people[0] ?? personRow(club, "No mail"),
+      ],
+      [mira],
+      { loose: true }
+    )
+    expect(quiet.map(({ newest }) => newest)).toEqual(["Its newest"])
+    expect(people.map(({ subject }) => subject)).toEqual([
+      "Same person and time",
+      "Photos from the weekend",
+    ])
+  })
+
+  test("also when only the mail list knows by now that a reply is owed", () => {
+    const joined = joinTexts(
+      [waiterOf(text, new Map())],
+      [],
+      [{ ...averyText, obligationId: null }],
+      { loose: true }
+    )
+    expect(joined.waiters).toMatchObject([
+      { obligationId: 31, text: { chat: averyText.chat } },
+    ])
+    expect([...joined.asking, ...joined.quiet]).toEqual([])
+  })
 })
