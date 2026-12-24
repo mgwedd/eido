@@ -554,6 +554,9 @@ describe("Queue card", () => {
         .querySelector("[data-decided] div[data-mark]")
         ?.getAttribute("data-mark")
     ).toBe("so")
+    expect(
+      view.querySelector("[data-decided] .motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(view.querySelector('[role="alert"]')).toBeNull()
   })
 

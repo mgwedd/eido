@@ -227,7 +227,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
         ) : null}
       </ThingRow>
       {latest && decision.kind === "approved" ? (
-        <FlowLine from="You" to={decision.act.to} mark={mark} />
+        <FlowLine from="You" to={decision.act.to} mark={mark} waited />
       ) : null}
     </div>
   )

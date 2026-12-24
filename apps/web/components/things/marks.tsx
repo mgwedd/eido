@@ -33,10 +33,13 @@ export function FlowLine({
   from,
   to,
   mark,
+  waited = false,
 }: {
   from: string
   to: string
   mark: Mark
+  /** The owner saw it wait just now: when it is so, the dashes fill in from left to right. */
+  waited?: boolean
 }) {
   const end =
     "rounded-2xl border bg-card px-3.5 py-1.5 [overflow-wrap:anywhere]"
@@ -50,6 +53,11 @@ export function FlowLine({
         <span aria-hidden className="flex min-w-14 flex-1 gap-3">
           <span className={`${line} border-destructive`} />
           <span className={`${line} border-destructive`} />
+        </span>
+      ) : mark === "so" && waited ? (
+        <span aria-hidden className="relative min-w-6 flex-1">
+          <span className="block border-t-2 border-flow motion-safe:animate-line-drawn" />
+          <span className="absolute inset-x-0 top-0 hidden border-t-2 border-dashed border-wait motion-safe:block motion-safe:animate-line-gone" />
         </span>
       ) : (
         <span
