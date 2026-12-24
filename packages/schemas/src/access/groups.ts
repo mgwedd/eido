@@ -3,13 +3,20 @@ import type {
   GateAccessGroup,
   GateAccessRules,
 } from "../generated/types"
-import type { AccessMatch } from "./decide"
 import { foldText } from "./mask"
 
 // Which of the owner's people, companies, kinds of sender and topics an item belongs to
 // (ADR 0023). Gate and core both call this before `decide`, so neither can match an address the
 // other would not. A person or company is matched exactly, on what the item itself says. A kind of
 // sender is a fact eido holds. A topic is a guess the model on the Mac made.
+
+/** A group an item is in. */
+export type AccessMatch = {
+  /** A group's id. */
+  id: string
+  /** How sure eido is, 0 to 100. A person or company who sent it is 100. */
+  sure: number
+}
 
 /**
  * Who an item is from and with, as facts. Anyone can write a mail, copy someone in on it, or start a

@@ -427,7 +427,6 @@ export {
 export type {
   AccessChange,
   AccessDecision,
-  AccessMatch,
   AccessPlace,
   AccessThing,
 } from "./access/decide"
@@ -438,7 +437,7 @@ export {
   lacksCountryCode,
   matchEntry,
 } from "./access/groups"
-export type { AccessFacts } from "./access/groups"
+export type { AccessFacts, AccessMatch } from "./access/groups"
 export {
   findPrivate,
   flaggedText,

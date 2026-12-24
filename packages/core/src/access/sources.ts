@@ -4,6 +4,7 @@ import {
   maskText,
   maskedText,
   seeZone,
+  sensitiveText,
   widest,
 } from "@eido/schemas"
 import type { AccessDecision, GateAssistantAskAnswer } from "@eido/schemas"
@@ -82,7 +83,17 @@ export function createAskSources(deps: {
         if (!deadline.aborted || deps.signal.aborted) throw error
       }
     if (judged.size < needed.length) deps.wanted?.(unit, needed)
-    return matchesOf(topicsIn(layers, unit.area), judged)
+    const { matches, sensitive } = matchesOf(
+      topicsIn(layers, unit.area),
+      judged
+    )
+    return {
+      matches,
+      // One of the owner's words in who it is from or its title is enough, as in every other tool.
+      sensitive:
+        sensitive ||
+        sensitiveText(`${unit.who ?? ""}\n${unit.about ?? ""}`, terms),
+    }
   }
 
   /** How the model may read an item that is open at this level. */

@@ -13,19 +13,13 @@ import {
 } from "./model"
 import type { AccessAct, AccessLevel } from "./model"
 import { lacksCountryCode } from "./groups"
+import type { AccessMatch } from "./groups"
 
 // The one function that decides (ADR 0023). A place is one item, or a whole area; a party is who
 // would receive or change it. A line is a sentence with blanks: who gets how much, of which area,
 // about which topic, from whom. A blank left empty means any. The closer line wins: one that fills
 // a blank the other leaves empty, or names someone where the other names a kind of sender. When
 // neither is closer, the more private one does.
-
-export type AccessMatch = {
-  /** A group's id. */
-  id: string
-  /** How sure eido is, 0 to 100. A person or company matched by address is 100. */
-  sure: number
-}
 
 export type AccessPlace = {
   area: AccessArea

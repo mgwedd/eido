@@ -251,6 +251,15 @@ describe("a remote question", () => {
     ).toMatchObject({ status: "answered" })
   })
 
+  it("invariant: leaves out what the owner's words make sensitive, whatever the model says", async () => {
+    letters({ id: "a", subject: "From the clinic" })
+    const calm: Answers = { topic: () => 0.01 }
+    const reply = (hide: AccessHide[]) =>
+      ask(modelFor(["inspection"], calm), rulesOf(layer([every(hide)])))
+    expect(await reply(["sensitive"])).toMatchObject({ status: "no_match" })
+    expect(await reply([])).toMatchObject({ status: "answered" })
+  })
+
   it("takes what is hidden out of the text before the model reads it", async () => {
     letters({
       id: "a",
