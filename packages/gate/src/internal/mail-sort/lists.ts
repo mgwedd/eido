@@ -7,7 +7,7 @@ import type {
 } from "@eido/schemas"
 import { canonicalize, hashCanonicalString } from "../canonical"
 import { intentBindings } from "../connectors"
-import { changeProblem } from "./change"
+import { changeProblem, unseenProblem } from "./change"
 
 // The lists of messages that an `email.sort` names by hash. A list is stored as canonical JSON
 // under its own SHA-256, the hash the owner signs, and is hashed again on every use: a row that
@@ -102,10 +102,17 @@ export function listMismatch(
   list: GateMailSortList
 ): string | undefined {
   const { args } = intent
-  for (const [index, group] of args.groups.entries()) {
-    const problem = changeProblem(group.change)
-    if (problem !== undefined)
-      return `$.args.groups[${String(index)}].change.${problem}`
+  const names = new Set<string>()
+  for (const [index, { name, change }] of args.groups.entries()) {
+    const at = `$.args.groups[${String(index)}]`
+    const plain = name.normalize("NFC").toLowerCase()
+    const unseen = names.has(plain)
+      ? "is the name of two groups"
+      : unseenProblem(name)
+    if (unseen !== undefined) return `${at}.name: ${unseen}`
+    names.add(plain)
+    const problem = changeProblem(change)
+    if (problem !== undefined) return `${at}.change.${problem}`
   }
   if (list.connector !== intent.connector)
     return "$.connector: the list is of another connector"

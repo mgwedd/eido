@@ -44,12 +44,22 @@ const RESERVED: ReadonlySet<string> = new Set([
 const RESERVED_START =
   /^(recovered messages|category_|\[gmail\]|\[google mail\]|\[imap\])/
 
-/** Control, format (zero-width, direction) and line separator characters, and lone surrogates. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u
+/**
+ * Control, format (zero-width, direction) and line separator characters, lone surrogates, and what
+ * a screen shows as nothing: fillers, joiners, variation selectors and the empty Braille pattern.
+ */
+const HIDDEN =
+  /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u
+
+/** Why the owner would not see a name as it is; undefined when they would. */
+export function unseenProblem(name: string): string | undefined {
+  if (name.trim() !== name || name === "") return "has space around it"
+  return HIDDEN.test(name) ? "has a character that cannot be seen" : undefined
+}
 
 function nameProblem(name: string): string | undefined {
-  if (name.trim() !== name || name === "") return "has space around it"
-  if (HIDDEN.test(name)) return "has a character that cannot be seen"
+  const unseen = unseenProblem(name)
+  if (unseen !== undefined) return unseen
   if (name.includes("/")) return "has a slash"
   // Full-width letters, doubled spaces and capitals would otherwise pass as another name.
   const plain = name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim()

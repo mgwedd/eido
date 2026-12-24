@@ -44,6 +44,13 @@ describe("what a change may ask for", () => {
     ["Ne\nws", "has a character that cannot be seen"],
     ["Tra\u200bsh", "has a character that cannot be seen"],
     ["\u202eswen", "has a character that cannot be seen"],
+    // Hangul fillers, a grapheme joiner, a variation selector and an empty Braille pattern.
+    ["\u3164", "has a character that cannot be seen"],
+    ["Ne\uffa0ws", "has a character that cannot be seen"],
+    ["Tra\u034fsh", "has a character that cannot be seen"],
+    ["News\ufe0f", "has a character that cannot be seen"],
+    ["\u2800", "has a character that cannot be seen"],
+    ["   ", "has space around it"],
   ])("refuses %j as a label and as a folder", (name, problem) => {
     expect(changeProblem({ to: "archive", label: name, read: false })).toBe(
       `label: ${problem}`

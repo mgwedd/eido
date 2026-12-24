@@ -386,6 +386,29 @@ describe("proposing a batch", () => {
     })
   })
 
+  it.each([
+    ["Ne\u3164ws", "has a character that cannot be seen"],
+    ["\u202eswen", "has a character that cannot be seen"],
+    ["   ", "has space around it"],
+    ["News ", "has space around it"],
+    // The other group is called Receipts.
+    ["RECEIPTS", "is the name of two groups"],
+  ])("is refused with a group called %j", (name, problem) => {
+    const intent = payload(proposed(w, twoGroups(45, 5)))
+    const [first, second] = intent.args.groups
+    const groups = [first, { ...second, name }]
+    expect(
+      propose(w.db, w.s.policy, {
+        intent: { ...intent, args: { ...intent.args, groups } },
+        origin: "reactive",
+      })
+    ).toEqual({
+      ok: false,
+      code: "invalid_payload",
+      errors: [`$.args.groups[1].name: ${problem}`],
+    })
+  })
+
   it("cannot be edited, and stays as it was", () => {
     const id = proposed(w, twoGroups(45, 5))
     expect(
