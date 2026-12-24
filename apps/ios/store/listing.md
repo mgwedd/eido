@@ -49,4 +49,4 @@ What App Store Connect asks for, ready to paste. Character limits are Apple's.
 
 **App privacy**: Data Not Collected.
 
-**Screenshots**: made from the demo by `EidoUITests/StorePictureTests`, at 1320 x 2868 and 1206 x 2622.
+**Screenshots**: six, made from the demo by `EidoUITests/StorePictureTests` at 1320 x 2868, the size of the largest iPhone. They are the pictures named `store-` in the `iphone-pictures` artifact of the `ios` workflow. App Store Connect scales them for smaller iPhones.

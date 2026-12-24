@@ -137,7 +137,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 ## The chat
 
-- The chat is the whole app. A message that is only the name of something eido shows ("what's waiting", "my bills") opens its card at once and goes to no model. Everything else is a question or a request.
+- The chat is the whole app, on the web and in Eido for iPhone, which has its own screens and most of the cards (`apps/ios/README.md`). A message that is only the name of something eido shows ("what's waiting", "my bills") opens its card at once and goes to no model. Everything else is a question or a request.
 - It answers from your local index with the local model. It cites the items it used.
 - While an answer is being written, the chat first shows what the search found: up to five items, best match first. The answer may use others. An item whose text looks like an injection attempt is listed without its title. The assistant role gets the answer and its sources, not this list.
 - The words appear as the local model writes them, for a search, a question about a to-do or a calendar item, and plain conversation. Settings answers and proposals come whole. The checked answer replaces the words.
