@@ -39,3 +39,23 @@ test("a long text without a code is read quickly", () => {
   expect(holdsOneTimeCode(`${"a1".repeat(9000)}/x`)).toBe(false)
   expect(performance.now() - started).toBeLessThan(2000)
 })
+
+test("a long list of links is read quickly", () => {
+  const links = "https://photos.example.org/a1b2c3d4e5f6a7b8 ".repeat(1000)
+  const started = performance.now()
+  expect(holdsOneTimeCode(links)).toBe(false)
+  expect(performance.now() - started).toBeLessThan(2000)
+})
+
+test("a request to keep a number to oneself counts only near it", () => {
+  const gap = "lorem ".repeat(14)
+  expect(holdsOneTimeCode(`Do not share this. ${gap} See you 1930`)).toBe(false)
+  expect(
+    holdsOneTimeCode(`Do not share this. ${gap} 4829, never share it`)
+  ).toBe(true)
+})
+
+test("a text of capitals is not taken for a code", () => {
+  expect(holdsOneTimeCode("THE CODE IS BROKEN, CALL ME")).toBe(false)
+  expect(holdsOneTimeCode("YOUR CODE: ABCDEF")).toBe(true)
+})
