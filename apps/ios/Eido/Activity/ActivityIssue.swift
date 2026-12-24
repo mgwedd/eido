@@ -43,6 +43,32 @@ struct ActivityIssue: Equatable, Sendable {
         connection = reason?.needs == .connector ? item.connector : reason?.needs?.fixed
     }
 
+    /// The page of the web app with the rule that stopped it, for a change that a rule stopped.
+    static func rulePage(_ item: ActivityNotRun) -> String? {
+        guard ["closed", "asks_now"].contains(item.code), !item.isAltered, let area = accessArea(item.kind)
+        else { return nil }
+        // Only for these can Claude have asked, and it can have for each.
+        let isClaudes = item.kind.hasPrefix("things.")
+            || ["email.send", "apple.event_create", "apple.event_update", "apple.reminder_create",
+                "apple.reminder_complete"].contains(item.kind)
+        return "/?open=access&thing=area:\(area)&party=\(isClaudes ? "claude" : "eido")"
+    }
+
+    /// The part of the rules that decides about a kind of change.
+    private static func accessArea(_ kind: String) -> String? {
+        switch kind {
+        case "messages.send": "texts"
+        case "confirm.field": "docs"
+        case "reminder.create", "apple.reminder_create", "apple.reminder_complete": "todos"
+        case "apple.event_create", "apple.event_update": "calendar"
+        case _ where kind.hasPrefix("email."): "email"
+        case _ where kind.hasPrefix("calendar."): "calendar"
+        case _ where kind.hasPrefix("things."): "todos"
+        case _ where kind.hasPrefix("file."): "docs"
+        default: nil
+        }
+    }
+
     static func remedy(_ item: ActivityNotRun) -> Remedy {
         if item.isAltered { return .settleAltered }
         switch item.ending {
@@ -123,6 +149,8 @@ struct ActivityIssue: Equatable, Sendable {
             Reason(text: "Your rules now ask you first, so it did not run. Ask for it again, then approve it.")
         case "closed":
             Reason(text: "Your rules no longer let this be done, so it was let go. Nothing was done.")
+        case "already_again":
+            Reason(text: "It was asked for again meanwhile, so this one was not sent.")
         case "session_unavailable":
             Reason(text: "Your Mac was signed out, so nothing was sent. Sign in there, then try again.")
         case "connector_unavailable":
