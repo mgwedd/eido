@@ -76,12 +76,13 @@ describeStates("SimpleFIN sync row", [
   {
     state: "refused: sync failed",
     render: row(
-      json(health({ lastError: "Upstream returned an error." })),
+      json(health({ lastError: "unavailable" })),
       json(refused("sync_failed"), 409)
     ),
     interact: click,
     role: "alert",
-    message: "Sync failed. Nothing was synced.Upstream returned an error.",
+    message:
+      "Sync failed. Nothing was synced.SimpleFIN is not working right now.",
   },
   {
     state: "request failed",

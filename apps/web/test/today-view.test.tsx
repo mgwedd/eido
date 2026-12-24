@@ -294,3 +294,26 @@ test("opening a deferred confirm card from the brief navigates in the app, not w
   )
   expect(assign).not.toHaveBeenCalled()
 })
+
+test("on a phone what needs you leads and the connector list ends the page", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(null, { status: 404 }))
+    )
+  )
+  await render()
+  /** The place of a card on a phone: the order class of the grid item it is in. */
+  const place = (heading: string) => {
+    const item = container
+      .querySelector(`[aria-labelledby="${heading}"]`)
+      ?.closest('[class*="order-"]:not(.contents)')
+    return Number(/(?:^| )order-(\d)/.exec(item?.className ?? "")?.[1])
+  }
+  const headings = [
+    "needs-you-heading",
+    "morning-brief-heading",
+    "today-connectors-heading",
+  ]
+  expect(headings.map(place)).toEqual([1, 2, 3])
+})
