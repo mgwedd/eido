@@ -182,6 +182,11 @@ describe("the secret stays in the field", () => {
     )
   })
 
+  test("the field takes no login the browser saved for this address", () => {
+    stubGate(() => json(201, sealedHealth))
+    expect(input(mount()).autocomplete).toBe("new-password")
+  })
+
   test("the field has no reveal control and never leaves password type", () => {
     stubGate(() => json(201, sealedHealth))
     const container = mount()

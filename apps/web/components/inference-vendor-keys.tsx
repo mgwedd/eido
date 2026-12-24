@@ -66,7 +66,7 @@ function KeyForm({
           ref={input}
           id={id}
           type="password"
-          autoComplete="off"
+          autoComplete="new-password"
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}

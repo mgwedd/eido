@@ -83,6 +83,13 @@ export function formatWhen(iso: string): string {
   })
 }
 
+/**
+ * The user name a password manager keeps the recovery key under. eido has no other password, so
+ * every other secret field on this origin is `new-password`: a browser fills a saved login into
+ * any password field that does not say so, and would put this key where an API key goes.
+ */
+export const RECOVERY_KEY_ACCOUNT = "eido recovery key"
+
 const KEY_GROUPS_PER_LINE = 4
 
 /** The key as two lines of four dash-joined groups, for display. */

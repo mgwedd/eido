@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateGatePassCompletion } from "@eido/schemas"
+import { PASS_MANAGER_NAMES, validateGatePassCompletion } from "@eido/schemas"
 import type {
   GatePassPrepared,
   GatePassSaved,
   GatePassSettings,
   GatePassView,
+  PassManager,
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
@@ -12,31 +13,45 @@ import { OwnerTableInvalid } from "../owner-table"
 import { jsonBody } from "../phone/shared"
 import type { Vault } from "../vault/vault"
 import type { WebAuthnConfig } from "../webauthn"
-import { PASS_TOKEN_KEY, PassError } from "./pass-cli"
-import type { PassCli, PassFailure } from "./pass-cli"
+import { managerOf, PassError, passTokenKey } from "./reader"
+import type { PassFailure, PassReaders } from "./reader"
 import { PASS_TARGET, passSettings } from "./settings"
 import { checkPassKeys } from "./vendor-keys"
 
-// The phone listener's side of Proton Pass (ADR 0021). The settings are one signed policy.set
-// ceremony. The access token travels once, in the completion body, into the gate vault. No route
-// returns the token or a value read from Pass.
+// The phone listener's side of the owner's password manager (ADR 0021). The settings are one signed
+// policy.set ceremony. The access token travels once, in the completion body, into the gate vault.
+// No route returns the token or a value read from a manager.
 
 export type PassRouteState = {
   db: DatabaseSync
   vault?: Vault
   webAuthn?: WebAuthnConfig
-  /** The pinned CLI; undefined when none is configured or its pin did not match at start. */
-  pass?: PassCli
-  /** Whether a CLI is configured at all, to tell "not set up" from "refused". */
-  passConfigured?: boolean
+  /** The managers whose pinned command can run. */
+  pass?: PassReaders
+  /** The managers the Mac names a command for, to tell "not set up" from "refused". */
+  passConfigured?: readonly PassManager[]
 }
 
-const MESSAGES: Readonly<Record<PassFailure, string>> = {
-  no_token: "no Proton Pass access token is stored",
-  sign_in_failed: "Proton Pass refused the access token",
-  not_readable: "Proton Pass could not be read",
-  cli_unavailable: "the Proton Pass command is not set up on the Mac",
-  timeout: "Proton Pass did not answer in time",
+const NAMES: Readonly<Record<PassManager, string>> = {
+  proton_pass: "Proton Pass",
+  onepassword: "1Password",
+  bitwarden: "Bitwarden",
+}
+
+const MESSAGES: Readonly<Record<PassFailure, (name: string) => string>> = {
+  no_token: (name) => `no ${name} access token is stored`,
+  sign_in_failed: (name) =>
+    `${name} refused the access token or could not be reached`,
+  not_readable: (name) => `${name} could not be read`,
+  cli_unavailable: (name) => `the ${name} command is not set up on the Mac`,
+  timeout: (name) => `${name} did not answer in time`,
+}
+
+/** How each manager starts a token. A token of another's is refused before anything is signed. */
+const TOKEN_START: Readonly<Record<PassManager, string>> = {
+  proton_pass: "pst_",
+  onepassword: "ops_",
+  bitwarden: "0.",
 }
 
 /** `GET /pass`: what is set up and signed. A vault that cannot be read is 503, not "no token". */
@@ -48,15 +63,22 @@ export async function getPass(state: PassRouteState): Promise<Reply> {
   } catch {
     verified = false
   }
+  const command = (manager: PassManager) =>
+    state.pass?.[manager] !== undefined
+      ? "ready"
+      : state.passConfigured?.includes(manager) === true
+        ? "refused"
+        : "not_set_up"
   try {
     const body: GatePassView = {
-      cli:
-        state.pass !== undefined
-          ? "ready"
-          : state.passConfigured === true
-            ? "refused"
-            : "not_set_up",
-      tokenSet: (await state.vault?.get(PASS_TOKEN_KEY)) !== undefined,
+      commands: {
+        proton_pass: command("proton_pass"),
+        onepassword: command("onepassword"),
+        bitwarden: command("bitwarden"),
+      },
+      tokenSet:
+        (await state.vault?.get(passTokenKey(managerOf(settings)))) !==
+        undefined,
       verified,
       settings,
     }
@@ -91,7 +113,8 @@ export async function preparePassRoute(
 
 /**
  * `POST /pass/complete`: stores the settings only inside a verified, single-use passkey assertion
- * over exactly these settings, then does to the token what they say.
+ * over exactly these settings, then does to the token what they say. One manager is read at a time:
+ * a token and a session left from another are deleted.
  */
 export async function completePassRoute(
   request: GateRequest,
@@ -105,7 +128,7 @@ export async function completePassRoute(
     return apiError(
       400,
       "invalid_request",
-      "the request must contain settings, authorization and, for a new token, a token that starts with pst_"
+      "the request must contain settings, authorization and, for a new token, a token in the form the password manager made it"
     )
   const { settings, token, authorization } = completion.value
   if ((settings.token === "set") !== (token !== undefined))
@@ -113,6 +136,13 @@ export async function completePassRoute(
       400,
       "invalid_request",
       "a token is sent exactly when the settings set one"
+    )
+  const manager = managerOf(settings)
+  if (token !== undefined && !token.startsWith(TOKEN_START[manager]))
+    return apiError(
+      400,
+      "invalid_request",
+      `that is not a ${NAMES[manager]} access token`
     )
   if (state.vault === undefined)
     return apiError(503, "unavailable", "the gate has no vault configured")
@@ -129,10 +159,14 @@ export async function completePassRoute(
     return apiError(409, "already_decided", "the change was refused")
   }
   try {
-    if (token !== undefined) await state.vault.set(PASS_TOKEN_KEY, token)
-    if (settings.token === "remove") await state.vault.delete(PASS_TOKEN_KEY)
-    // The next read signs in with the new token, and a removed one leaves no session behind.
-    if (settings.token !== "keep") await state.pass?.forget()
+    for (const other of PASS_MANAGER_NAMES) {
+      const key = passTokenKey(other)
+      const kept = other === manager && settings.token !== "remove"
+      if (!kept) await state.vault.delete(key)
+      else if (token !== undefined) await state.vault.set(key, token)
+      // The next read signs in with the new token, and a removed one leaves no session behind.
+      if (!kept || token !== undefined) await state.pass?.[other]?.forget()
+    }
   } catch {
     // The page reads `tokenSet` again, so the owner sees what the vault holds now.
     return apiError(503, "unavailable", "the vault did not take the change")
@@ -141,18 +175,30 @@ export async function completePassRoute(
   return { status: 200, body }
 }
 
-const failed = (error: unknown) => {
+const failed = (manager: PassManager, error: unknown) => {
   const code = error instanceof PassError ? error.code : "not_readable"
-  return apiError(code === "timeout" ? 504 : 503, "unavailable", MESSAGES[code])
+  return apiError(
+    code === "timeout" ? 504 : 503,
+    "unavailable",
+    MESSAGES[code](NAMES[manager])
+  )
 }
 
 /** `POST /pass/items`: the titles the token can see, for the owner to pick from. */
 export async function passItemsRoute(state: PassRouteState): Promise<Reply> {
-  if (state.pass === undefined) return failed(new PassError("cli_unavailable"))
+  let manager: PassManager
   try {
-    return { status: 200, body: await state.pass.items() }
+    manager = managerOf(passSettings.approved(state.db))
+  } catch {
+    return apiError(503, "unavailable", "the settings cannot be verified")
+  }
+  const reader = state.pass?.[manager]
+  if (reader === undefined)
+    return failed(manager, new PassError("cli_unavailable"))
+  try {
+    return { status: 200, body: await reader.items() }
   } catch (error) {
-    return failed(error)
+    return failed(manager, error)
   }
 }
 

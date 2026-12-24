@@ -10,10 +10,9 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
-import { Input } from "@eido/ui/components/input"
-import { Label } from "@eido/ui/components/label"
 import { AuthenticatorIcon } from "@/components/authenticator-icon"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
+import { RecoveryKeyField } from "@/components/recovery-key-field"
 import {
   DelayProgress,
   PendingHeader,
@@ -209,25 +208,15 @@ function RecoverCard({
                   onStart()
               }}
             >
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="recovery-key">Recovery key</Label>
-                <Input
-                  id="recovery-key"
-                  value={recoveryKey}
-                  onChange={(event) => onKeyChange(event.target.value)}
-                  disabled={starting}
-                  aria-invalid={
-                    state.status === "ready" && state.notice === "refused"
-                  }
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  data-1p-ignore
-                  data-lpignore="true"
-                  className="h-12 rounded-xl font-mono text-base"
-                />
-              </div>
+              <RecoveryKeyField
+                purpose="fill"
+                value={recoveryKey}
+                onChange={(event) => onKeyChange(event.target.value)}
+                disabled={starting}
+                aria-invalid={
+                  state.status === "ready" && state.notice === "refused"
+                }
+              />
               <Button
                 type="submit"
                 size="lg"
@@ -256,21 +245,11 @@ function RecoverCard({
               </div>
               <WindowTimes window={window} showReady={false} />
               {needsKey ? (
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="recovery-key">Recovery key</Label>
-                  <Input
-                    id="recovery-key"
-                    value={recoveryKey}
-                    onChange={(event) => onKeyChange(event.target.value)}
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    data-1p-ignore
-                    data-lpignore="true"
-                    className="h-12 rounded-xl font-mono text-base"
-                  />
-                </div>
+                <RecoveryKeyField
+                  purpose="fill"
+                  value={recoveryKey}
+                  onChange={(event) => onKeyChange(event.target.value)}
+                />
               ) : null}
             </>
           ) : null}

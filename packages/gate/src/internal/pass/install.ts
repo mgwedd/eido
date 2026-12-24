@@ -1,37 +1,50 @@
 import { chmod, mkdir } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
+import { PASS_MANAGER_NAMES, PASS_MANAGERS } from "@eido/schemas"
+import type { PassManager } from "@eido/schemas"
 import { installFileHelperCopy } from "../files/file-helper-copy"
 import type { FileHelperCopy } from "../files/file-helper-copy"
 import { assertFileHelperInstall } from "../files/file-install"
 
-/** Under the gate's data directory: the private copy of the CLI and its session files. */
-export const PASS_DIR = "proton-pass"
+/** Under the gate's data directory, per manager: the private copy of its command and its session. */
+export const PASS_DIRS: Readonly<Record<PassManager, string>> = {
+  proton_pass: "proton-pass",
+  onepassword: "onepassword",
+  bitwarden: "bitwarden",
+}
 
-/** The owner's pinned `pass-cli`, or undefined when none is set. Throws on half a setting. */
-export function passCliConfig(
+type Pinned = { path: string; sha256: string }
+/** The managers whose command the Mac names. */
+export type PassCommands = Readonly<Partial<Record<PassManager, Pinned>>>
+
+/** The owner's pinned commands. Throws on half a setting. */
+export function passCommandsConfig(
   env: Readonly<Record<string, string | undefined>>
-): { path: string; sha256: string } | undefined {
-  const path = env["EIDO_PASS_CLI_PATH"] ?? ""
-  const sha256 = env["EIDO_PASS_CLI_SHA256"] ?? ""
-  if (path === "" && sha256 === "") return undefined
-  if (path === "" || sha256 === "")
-    throw new Error(
-      "EIDO_PASS_CLI_PATH and EIDO_PASS_CLI_SHA256 must be set together"
-    )
-  if (!isAbsolute(path))
-    throw new Error("EIDO_PASS_CLI_PATH must be an absolute path")
-  if (!/^[a-f0-9]{64}$/.test(sha256))
-    throw new Error("EIDO_PASS_CLI_SHA256 must be a lowercase SHA-256 pin")
-  return { path, sha256 }
+): PassCommands {
+  const commands: Partial<Record<PassManager, Pinned>> = {}
+  for (const manager of PASS_MANAGER_NAMES) {
+    const { pathEnv, sha256Env } = PASS_MANAGERS[manager]
+    const path = env[pathEnv] ?? ""
+    const sha256 = env[sha256Env] ?? ""
+    if (path === "" && sha256 === "") continue
+    if (path === "" || sha256 === "")
+      throw new Error(`${pathEnv} and ${sha256Env} must be set together`)
+    if (!isAbsolute(path))
+      throw new Error(`${pathEnv} must be an absolute path`)
+    if (!/^[a-f0-9]{64}$/.test(sha256))
+      throw new Error(`${sha256Env} must be a lowercase SHA-256 pin`)
+    commands[manager] = { path, sha256 }
+  }
+  return commands
 }
 
 /**
- * Installs the gate's private copy of the pinned CLI, the way it does the file helper's (#903).
+ * Installs the gate's private copy of a pinned command, the way it does the file helper's (#903).
  * Undefined when the file is missing, is not the owner's own regular executable, or no longer has
- * the pinned bytes: the gate then runs without Pass.
+ * the pinned bytes: the gate then runs without that manager.
  */
-export async function installPassCli(
-  source: { path: string; sha256: string },
+export async function installPassCommand(
+  source: Pinned,
   directory: string
 ): Promise<FileHelperCopy | undefined> {
   try {

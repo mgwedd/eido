@@ -89,6 +89,8 @@ export const OVERRIDES = [
   "EIDO_CORE_ALLOWED_HOSTS",
   // `1`: doctor and the Admin page also ask GitHub for a newer version (update-check.ts).
   "EIDO_UPDATE_CHECK",
+  // The one 1Password host `host plane` lets the gate reach (`infra/host/egress.ts`).
+  "EIDO_OP_ACCOUNT_HOST",
 ] as const
 
 /**
@@ -103,6 +105,12 @@ export const PASS_THROUGH = {
     // Proton's `pass-cli`, which the gate runs to read a vendor's key (ADR 0021).
     "EIDO_PASS_CLI_PATH",
     "EIDO_PASS_CLI_SHA256",
+    // The same for 1Password's `op` and Bitwarden's `bws`.
+    "EIDO_OP_CLI_PATH",
+    "EIDO_OP_CLI_SHA256",
+    "EIDO_BWS_CLI_PATH",
+    "EIDO_BWS_CLI_SHA256",
+    "EIDO_BWS_SERVER_URL",
     // Web Push turns on in the gate when a subject is set; it also needs the Keychain vault.
     "EIDO_PUSH_VAPID_SUBJECT",
     "EIDO_PUSH_WINDOW_MS",

@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { InMemoryVault } from "../vault/vault"
 import { fakePass, FAKE_TOKEN } from "./fake-pass-cli.test-support"
 import type { FakePass } from "./fake-pass-cli.test-support"
-import { createPassCli, PASS_TOKEN_KEY, PassError } from "./pass-cli"
-import type { PassCli } from "./pass-cli"
+import { createPassCli } from "./pass-cli"
+import { PassError, passTokenKey } from "./reader"
+import type { PassReader } from "./reader"
 
 // Each call starts a real process, which is slow on a loaded machine.
 vi.setConfig({ testTimeout: 30_000 })
@@ -20,13 +21,13 @@ const unix = process.platform === "win32" ? describe.skip : describe
 let fake: FakePass
 let vault: InMemoryVault
 let sessionDir: string
-let pass: PassCli
+let pass: PassReader
 
 beforeEach(async () => {
   fake = fakePass()
   fake.setFields({ "share-1/item-1/password": SECRET })
   vault = new InMemoryVault()
-  await vault.set(PASS_TOKEN_KEY, FAKE_TOKEN)
+  await vault.set(passTokenKey("proton_pass"), FAKE_TOKEN)
   sessionDir = join(fake.dir, "session")
   pass = createPassCli({
     binary: () => Promise.resolve(fake.path),
@@ -104,7 +105,7 @@ unix("reading a field", () => {
   it("runs nothing with no token stored, even while a session is live", async () => {
     await pass.read(REFERENCE, "why")
     const before = fake.calls().length
-    await vault.delete(PASS_TOKEN_KEY)
+    await vault.delete(passTokenKey("proton_pass"))
     expect(await failure(pass.read(REFERENCE, "why"))).toBe("no_token")
     expect(fake.calls()).toHaveLength(before)
   })
@@ -115,7 +116,7 @@ unix("reading a field", () => {
     ).toBe("not_readable")
     fake.setFields({ "share-1/item-1/password": "" })
     expect(await failure(pass.read(REFERENCE, "why"))).toBe("not_readable")
-    await vault.set(PASS_TOKEN_KEY, "pst_revoked::key-0123456789")
+    await vault.set(passTokenKey("proton_pass"), "pst_revoked::key-0123456789")
     await pass.forget()
     expect(await failure(pass.read(REFERENCE, "why"))).toBe("sign_in_failed")
   })
@@ -177,12 +178,14 @@ unix("listing items", () => {
           itemId: "item-1",
           vault: "eido",
           title: "Lumo API",
+          field: "password",
         },
         {
           shareId: "share-1",
           itemId: "item-2",
           vault: "eido",
           title: "(no name)",
+          field: "password",
         },
       ],
     })

@@ -213,7 +213,7 @@ function AddFolder({
 
   const secret = {
     type: "password",
-    autoComplete: "off",
+    autoComplete: "new-password",
     autoCorrect: "off",
     autoCapitalize: "off",
     spellCheck: false,
