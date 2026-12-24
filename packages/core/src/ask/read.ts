@@ -21,6 +21,7 @@ import {
   formatCount,
   substitutePlaceholders,
 } from "./answer"
+import { createProvisionalStream } from "./stream"
 import type { AskResult } from "./types"
 
 // The read route of a routed Ask turn (#1295): the router said the owner asks to open one item in
@@ -152,12 +153,16 @@ function readResult(
 /**
  * Answers a read turn from `read`. No match is answered by code; otherwise one local `ask.answer`
  * call reads the fenced items and the question. An answer that claims something is absent is
- * replaced by code, as the search's is.
+ * replaced by code, as the search's is. `onText` hears the answer while the local model writes it.
  */
 export async function readTurn(
   question: string,
   read: AreaRead,
-  options: { budgetTokens: number; charsPerToken?: number },
+  options: {
+    budgetTokens: number
+    charsPerToken?: number
+    onText?: (delta: string) => void
+  },
   client: ModelClient
 ): Promise<AskResult> {
   const noun = NOUN[read.area]
@@ -181,26 +186,34 @@ export async function readTurn(
       reason: "the items and the question do not fit the model's context",
     })
   if (tokens > options.budgetTokens) return tooLarge()
+  const shown = read.lines.length
+  const facts = {
+    matches: read.matched,
+    read: shown,
+    searched: read.searched,
+  }
+  const stream =
+    options.onText === undefined
+      ? undefined
+      : createProvisionalStream(facts, options.onText)
   let answered
   try {
-    answered = await client.complete({
-      kind: "ask.answer",
-      system: READ_SYSTEM,
-      messages: [{ role: "user", content }],
-      temperature: 0,
-    })
+    answered = await client.complete(
+      {
+        kind: "ask.answer",
+        system: READ_SYSTEM,
+        messages: [{ role: "user", content }],
+        temperature: 0,
+      },
+      stream === undefined ? undefined : { onText: stream.push }
+    )
   } catch (error) {
     if (error instanceof PromptTooLargeError) return tooLarge()
     throw error
   }
-  const shown = read.lines.length
   // No item carries a tag, so every tag the model writes is invented and removed.
   const checked = checkTags(
-    substitutePlaceholders(answered.text, {
-      matches: read.matched,
-      read: shown,
-      searched: read.searched,
-    }),
+    substitutePlaceholders(answered.text, facts),
     new Set<string>()
   )
   return readResult(

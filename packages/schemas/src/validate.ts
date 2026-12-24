@@ -33,7 +33,7 @@ const RFC_3339 =
 
 /** RFC 3339 syntax on a real calendar day. Leap seconds and impossible days such as
  * February 31 are refused, as the EventKit Helper refuses them, instead of rolling over. */
-function isDateTime(value: string): boolean {
+export function isDateTime(value: string): boolean {
   if (!RFC_3339.test(value)) return false
   const year = Number(value.slice(0, 4))
   const month = Number(value.slice(5, 7))

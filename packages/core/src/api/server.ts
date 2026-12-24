@@ -116,10 +116,16 @@ export function createApiServer(
         new Request(url, {
           method,
           headers,
+          signal: gone.signal,
           ...(body ? { body: new Uint8Array(body) } : {}),
         })
       )
     }
+    // Aborts when the caller goes away before its answer is out.
+    const gone = new AbortController()
+    res.once("close", () => {
+      if (!res.writableFinished) gone.abort()
+    })
     const end = (status: number) =>
       log("request.end", {
         method,

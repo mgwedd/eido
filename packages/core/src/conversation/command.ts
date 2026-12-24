@@ -1,4 +1,5 @@
 import { compactConversation } from "./compact"
+import { storedSummary } from "./digest"
 import type { CompactDeps } from "./compact"
 import type { ConversationStore } from "./store"
 import type { CompactOptions, CompactResult } from "./types"
@@ -6,21 +7,25 @@ import type { CompactOptions, CompactResult } from "./types"
 export type CompactCommandContext = CompactDeps & {
   store: ConversationStore
   options?: CompactOptions
+  now?: () => Date
 }
 
 /**
- * Load the conversation and compact it for the model, in flight: the result is returned and
+ * Load the conversation and compact it for the model. The summary is kept for the next question;
  * nothing is written back over the raw turns.
  */
 export function runCompactCommand(
   conversationId: string,
   ctx: CompactCommandContext
 ): Promise<CompactResult> {
-  return compactConversation(
-    ctx.store.getTurns(conversationId),
-    ctx.options,
-    ctx
-  )
+  return compactConversation(ctx.store.getTurns(conversationId), ctx.options, {
+    ...ctx,
+    stored: storedSummary(
+      ctx.store,
+      conversationId,
+      ctx.now ?? (() => new Date())
+    ),
+  })
 }
 
 export type CommandOutcome =

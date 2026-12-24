@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { AppleClient, IntentClient } from "@eido/gate"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import type { AppleCalendarSelection } from "../connectors/apple-calendar/config"
+import { abortable } from "../inference/abortable"
 import type { InferenceQueue } from "../inference/queue"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
@@ -66,19 +67,35 @@ export interface ProposalPicks {
   thingsList?: string
 }
 
+/** With `signal`, a stopped request proposes nothing more: what already reached the gate stays there. */
 export type Proposer = (
   text: string,
-  picks?: ProposalPicks
+  picks?: ProposalPicks,
+  signal?: AbortSignal
 ) => Promise<ProposalOutcome>
 
+/** `gate` that refuses to be asked once `signal` aborts. */
+function untilStopped(
+  gate: Pick<IntentClient, "propose">,
+  signal: AbortSignal
+): Pick<IntentClient, "propose"> {
+  return {
+    propose: async (...args) => {
+      signal.throwIfAborted()
+      return gate.propose(...args)
+    },
+  }
+}
+
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text, picks = {}) => {
+  return async (text, picks = {}, signal) => {
     const { connector, appleCalendar, appleReminderList, thingsList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
       if (!choices.some((choice) => choice.connector === connector))
         return { limited: false, unknownConnector: true }
     }
+    const queue = await deps.queue()
     const result = await proposeIntents(
       {
         id: `proposal-${randomUUID()}`,
@@ -90,8 +107,9 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
       },
       {
         db: deps.db,
-        queue: await deps.queue(),
-        gate: deps.gate,
+        queue: signal === undefined ? queue : abortable(queue, signal),
+        gate:
+          signal === undefined ? deps.gate : untilStopped(deps.gate, signal),
         limiter: deps.limiter,
         config: {
           budgetTokens: deps.budgetTokens(),

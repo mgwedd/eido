@@ -16,6 +16,13 @@
       "maxLength": 100,
       "pattern": "\\S",
       "description": "The Ask thread this question continues. Omitted, the question continues the default thread, \"ask\"."
+    },
+    "askId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "The caller's own id for this question, a random UUID. POST /ask/stop names it to stop the question."
     }
   },
   "required": ["question"],
