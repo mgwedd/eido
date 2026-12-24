@@ -954,7 +954,8 @@ Replies are `{"ok":true,"result":...}` or `{"ok":false,"code":...}` with code
 
 The reader takes the given name, family name, nickname, organization, phone numbers
 and email addresses from Contacts, and no other field; only `handle` and `name` leave
-it. It keeps them in memory until Contacts changes or five minutes pass.
+it. It keeps them in memory until Contacts changes or five minutes pass, and then forgets
+them.
 
 - An email address matches without regard to case.
 - A number saved with a `+` matches only a handle with the same digits.

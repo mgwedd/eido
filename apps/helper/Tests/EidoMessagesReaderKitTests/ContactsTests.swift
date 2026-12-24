@@ -239,6 +239,34 @@ final class ContactsDirectoryTests: XCTestCase {
     XCTAssertEqual(try names.names(of: [handle]).1.map(\.name), ["Alex"])
   }
 
+  func testNamesAreForgottenWhenTheirTimeIsUpWithoutAnotherCall() throws {
+    let contacts = FakeContacts(.granted, cards: [sam])
+    let timer = TestTimer()
+    // The clock stands still, so only the timer can end the keeping.
+    let names = ContactsDirectory(
+      source: contacts, region: { "US" }, now: { Date(timeIntervalSince1970: 0) },
+      after: { timer.start($0, $1) })
+    _ = try names.names(of: [handle])
+    _ = try names.names(of: [handle])
+    XCTAssertEqual(timer.started, [ContactsDirectory.keepSeconds])
+    XCTAssertEqual(contacts.reads, 1)
+    timer.fire()
+    _ = try names.names(of: [handle])
+    XCTAssertEqual(contacts.reads, 2)
+  }
+
+  func testAWaitingTimerDoesNotKeepTheDirectory() throws {
+    let timer = TestTimer()
+    var names: ContactsDirectory? = ContactsDirectory(
+      source: FakeContacts(.granted, cards: [sam]), region: { "US" },
+      after: { timer.start($0, $1) })
+    _ = try names?.names(of: [handle])
+    weak var left = names
+    names = nil
+    XCTAssertNil(left)
+    timer.fire()
+  }
+
   func testAskingAnswersWhatTheOwnerChose() {
     XCTAssertEqual(directory(FakeContacts(answer: .granted)).ask(within: 5), .granted)
     XCTAssertEqual(directory(FakeContacts(answer: .denied)).ask(within: 5), .denied)
@@ -274,4 +302,26 @@ private final class TestClock: @unchecked Sendable {
   private var current = Date(timeIntervalSince1970: 0)
   var time: Date { lock.withLock { current } }
   func advance(_ seconds: TimeInterval) { lock.withLock { current.addTimeInterval(seconds) } }
+}
+
+/// A timer that ends when the test says so.
+private final class TestTimer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var waits: [TimeInterval] = []
+  private var work: [@Sendable () -> Void] = []
+  var started: [TimeInterval] { lock.withLock { waits } }
+  func start(_ seconds: TimeInterval, _ then: @escaping @Sendable () -> Void) {
+    lock.withLock {
+      waits.append(seconds)
+      work.append(then)
+    }
+  }
+  func fire() {
+    let due: [@Sendable () -> Void] = lock.withLock {
+      let due = work
+      work = []
+      return due
+    }
+    for then in due { then() }
+  }
 }
