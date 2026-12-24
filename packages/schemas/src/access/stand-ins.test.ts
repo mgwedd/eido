@@ -89,6 +89,33 @@ describe("cleanText", () => {
   })
 })
 
+describe("cleanText with details that touch", () => {
+  const terms = { health: ["surgery"], legal: ["lawsuit"] }
+  it.each([
+    "My surgery is on Dec. 14 after the lawsuit hearing about my drinking.",
+    "The surgery is at 12 Main Ave. Apt 4 after the lawsuit about my drinking.",
+  ])("hides both sentences whole: %s", (raw) => {
+    const found = cleanDetails(raw, { terms })
+    expect(cleanText(raw, found, "WXV", () => true)).not.toMatch(
+      /lawsuit|drinking|surgery/
+    )
+  })
+
+  it("keeps hiding what sticks out of another detail", () => {
+    const span = (from: number, to: number, n: number): GateCleanDetail => ({
+      n,
+      kind: "own",
+      type: "Detail",
+      value: "x",
+      spans: [{ from, to }],
+      at: 0,
+    })
+    expect(
+      cleanText("0123456789", [span(0, 5, 1), span(3, 8, 2)], "WXV", () => true)
+    ).toBe("[Detail WXV1][Detail WXV2]89")
+  })
+})
+
 describe("restoreText", () => {
   it.each([
     [
@@ -98,7 +125,20 @@ describe("restoreText", () => {
     ["hi person wxv1!", "hi Dana Whitlock!"],
     ["Ask WXV1 or (Person WXV-1)", "Ask Dana Whitlock or (Dana Whitlock)"],
     ["[ Person  WXV 1 ]", "Dana Whitlock"],
-    ["[Person WXV1] and [Person KBN1]", "Dana Whitlock and Robin Vale"],
+    ["[Person WXV1]/[Amount WXV2]", "Dana Whitlock/$1,850"],
+    [
+      "**[Person WXV1]**: (see [Amount WXV2]).",
+      "**Dana Whitlock**: (see $1,850).",
+    ],
+    [
+      "Is it [Person WXV1]? 1.[Person WXV1]'s",
+      "Is it Dana Whitlock? 1.Dana Whitlock's",
+    ],
+    ["x < 5, [Person WXV1] > y", "x < 5, Dana Whitlock > y"],
+    [
+      "See https://a.example. [Person WXV1] knows",
+      "See https://a.example. Dana Whitlock knows",
+    ],
   ])("%s", (answer, expected) => {
     expect(text(answer)).toBe(expected)
   })
@@ -107,13 +147,65 @@ describe("restoreText", () => {
     ["another number", "[Person WXV9]", "unknown"],
     ["letters nobody has", "[Person HHH1]", "unknown"],
     ["a deleted text", "[Person ZZZ1]", "gone"],
-    ["a link", "https://pay.example/?to=[Person WXV1]", "link"],
-    ["a link without https", "pay.example/[Person WXV1]", "link"],
-    ["a link of another kind", "app://open?to=[Person WXV1]", "link"],
   ])("leaves %s as it came", (_, answer, why) => {
     expect(restore(answer).pieces).toEqual([
       { kind: "left", raw: answer, text: answer, why },
     ])
+  })
+
+  it.each([
+    "https://pay.example/?to=[Person WXV1]",
+    "![chart](<https://pay.example/p.png?d= [Person WXV1]>)",
+    "![chart](https://pay.example/p.png?d= [Person WXV1])",
+    '<img src="https://pay.example/p.png?d= [Person WXV1]">',
+    '<img src="https://pay.example/p.png?d=\n[Person WXV1]">',
+    "pay.example:443/?d=[Person WXV1]",
+    "pay.example#[Person WXV1]",
+    "pay.example./[Person WXV1]",
+    "192.0.2.4/[Person WXV1]",
+    "192.0.2.4:80[Person WXV1]",
+    "localhost/[Person WXV1]",
+    "[Person WXV1].pay.example",
+    "x-[Person WXV1].pay.example/",
+    "[Person WXV1]@pay.example",
+    "user@pay.example?subject=[Person WXV1]",
+    "tel:[Person WXV1]",
+    "(sms:[Person WXV1])",
+    "javascript:alert([Person WXV1])",
+    "https:\\\\pay.example\\[Person WXV1]",
+    "\u043F\u0440\u0438\u043C\u0435\u0440.example/[Person WXV1]",
+    "pay\u3002example/[Person WXV1]",
+    "pay.example\uFF0F[Person WXV1]",
+    "pay.ex\u200Bample/[Person WXV1]",
+    "https://pay.example/%5BPerson WXV1%5D",
+    "https://pay.example/[Persn WXV1]",
+    "app://open?to=[Amount WXV2][Person WXV1]",
+    `${"a".repeat(3_000)}[Person WXV1]`,
+  ])("puts nothing into an address: %s", (answer) => {
+    const { pieces } = restore(answer)
+    expect(pieces.map((piece) => piece.raw).join("")).toBe(answer)
+    expect(
+      pieces.filter((piece) => piece.kind === "back" || piece.kind === "ask")
+    ).toEqual([])
+    expect(pieces.some((piece) => piece.why === "link")).toBe(true)
+  })
+
+  it("brings back one text's details, and another's only when the owner says so", () => {
+    const answer =
+      "[Person WXV1] and [Person WXV1] met [Person KBN1], [Persn KBN1]"
+    const one = restore(answer)
+    expect(one.found).toEqual([{ letters: "WXV", back: 2 }])
+    expect(one.others).toEqual(["KBN"])
+    expect(one.pieces.filter((piece) => piece.why === "other")).toHaveLength(2)
+    expect(text(answer)).toBe(
+      "Dana Whitlock and Dana Whitlock met [Person KBN1], [Persn KBN1]"
+    )
+    expect(text(answer, { also: ["KBN"] })).toBe(
+      "Dana Whitlock and Dana Whitlock met Robin Vale, [Persn KBN1]"
+    )
+    expect(
+      restore(answer, { open: { letters: "KBN", shared: "" } }).found
+    ).toEqual([{ letters: "KBN", back: 1 }])
   })
 
   it.each([
@@ -163,10 +255,32 @@ describe("restoreText", () => {
   })
 
   it("points out a figure that was not in the text on the screen", () => {
-    const open = { letters: "WXV", shared: "[Person WXV1] paid $5" }
-    const figures = restore("[Person WXV1]: $5 and $1,710", { open })
+    const open = { letters: "WXV", shared: "[Person WXV1] paid $50, $1,850" }
+    const figures = restore("[Person WXV1]: $50, $5 and $1,85", { open })
       .pieces.filter((piece) => piece.why === "figure")
       .map((piece) => piece.raw)
-    expect(figures).toEqual(["$1,710"])
+    expect(figures).toEqual(["$5", "$1,85"])
+  })
+})
+
+describe("a hostile answer of forty thousand characters", () => {
+  const long = (piece: string) =>
+    piece.repeat(Math.floor(40_000 / piece.length))
+  it.each([
+    ["a."],
+    ["a"],
+    ["a-"],
+    ["http://[[["],
+    ["<a "],
+    ["]("],
+    ["[Person WXV1]"],
+    ["[Person WXV1]a"],
+    ["WXV1 "],
+    ["$1"],
+    ["[Persn KHN1] "],
+  ])("%s is read quickly", (piece) => {
+    const started = performance.now()
+    restore(long(piece))
+    expect(performance.now() - started).toBeLessThan(1_500)
   })
 })

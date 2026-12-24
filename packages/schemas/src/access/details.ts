@@ -66,8 +66,8 @@ const DATE_WORD =
 const STREET =
   /\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle|square|sq)\b|^p\.? ?o\.? box/iu
 const HAS_WORD = /[\p{L}\p{N}]/u
-const EDGE_START = /^[^\p{L}\p{N}\p{Sc}+(]+/u
-const EDGE_END = /[^\p{L}\p{N}%)]+$/u
+const EDGE_START = /[\p{L}\p{N}\p{Sc}+(]/u
+const EDGE_END = /[\p{L}\p{N}\p{M}%)]/u
 
 const fold = (value: string) =>
   value.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim()
@@ -77,11 +77,21 @@ const plainWord = (word: string) =>
     .replaceAll("\u2019", "'")
     .replace(/[^\p{L}\p{N}']/gu, "")
 
-/** Cuts what is not part of the value off both ends. */
+/** Cuts what is not part of the value off both ends, one character at a time. */
 function trimmed(raw: string, from: number, to: number): [number, number] {
-  const start = EDGE_START.exec(raw.slice(from, to))?.[0].length ?? 0
-  const end = EDGE_END.exec(raw.slice(from + start, to))?.[0].length ?? 0
-  return [from + start, to - end]
+  let start = from
+  let end = to
+  while (start < end) {
+    const first = String.fromCodePoint(raw.codePointAt(start) ?? 0)
+    if (EDGE_START.test(first)) break
+    start += first.length
+  }
+  while (end > start) {
+    const pair = /[\uDC00-\uDFFF]/.test(raw.charAt(end - 1)) ? 2 : 1
+    if (EDGE_END.test(raw.slice(end - pair, end))) break
+    end -= pair
+  }
+  return [start, end]
 }
 
 /** A run of capitalised words without the ones that are nobody's name, one run per line. */
@@ -174,18 +184,73 @@ function typed(
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-/** Every place a value stands as whole words, in any case. */
-function places(raw: string, value: string): [number, number][] {
-  const words = value.trim().split(/\s+/u).filter(Boolean)
-  if (words.length === 0) return []
-  const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}])${words.map(escape).join("\\s+")}(?![\\p{L}\\p{N}])`,
-    "giu"
+type Word = { key: string; from: number; to: number }
+
+/** A word as names are compared: no case, no accents, no look-alikes. */
+const wordKey = (word: string) =>
+  word.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+const wordsOf = (text: string): Word[] =>
+  [...text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)].flatMap((match) => {
+    const key = wordKey(match[0])
+    return key === ""
+      ? []
+      : [{ key, from: match.index, to: match.index + match[0].length }]
+  })
+
+/**
+ * Finds where values stand in a text as whole words, whatever their case, accents and punctuation.
+ * The text is read once, so many names cost no more than one.
+ */
+function wordFinder(raw: string): (value: string) => [number, number][] {
+  const words = wordsOf(raw)
+  const at = new Map<string, number[]>()
+  words.forEach(({ key }, index) => {
+    const held = at.get(key)
+    if (held === undefined) at.set(key, [index])
+    else held.push(index)
+  })
+  const beside = (index: number) => {
+    const word = words[index]
+    const next = words[index + 1]
+    return (
+      word !== undefined &&
+      next !== undefined &&
+      next.from - word.to <= 3 &&
+      !raw.slice(word.to, next.from).includes("\n")
+    )
+  }
+  return (value) => {
+    const wanted = wordsOf(value).map(({ key }) => key)
+    const [first] = wanted
+    if (first === undefined) return []
+    return (at.get(first) ?? []).flatMap((index) => {
+      const fits = wanted.every(
+        (key, i) =>
+          words[index + i]?.key === key && (i === 0 || beside(index + i - 1))
+      )
+      const start = words[index]
+      const end = words[index + wanted.length - 1]
+      return fits && start !== undefined && end !== undefined
+        ? [[start.from, end.to]]
+        : []
+    })
+  }
+}
+
+/**
+ * Where the owner's own word stands: as a whole word, or inside one when it never stands alone,
+ * as in a script that is written without spaces.
+ */
+function ownPlaces(
+  raw: string,
+  word: string,
+  find: ReturnType<typeof wordFinder>
+): [number, number][] {
+  const whole = find(word)
+  if (whole.length > 0) return whole
+  return [...raw.matchAll(new RegExp(escape(word.trim()), "giu"))].map(
+    (match) => [match.index, match.index + match[0].length]
   )
-  return [...raw.matchAll(pattern)].map((match) => [
-    match.index,
-    match.index + match[0].length,
-  ])
 }
 
 const NAME_KIND: Readonly<Record<GateCleanName["type"], AccessHide>> = {
@@ -211,9 +276,11 @@ function settle(raw: string, pieces: readonly Piece[]): Piece[] {
     let end = i + 1
     while (end < raw.length && owner[end] === piece) end++
     if (piece !== undefined) {
-      const whole = piece.from === i && piece.to === end
+      // A password is never cut down: its last characters are part of it.
+      const whole =
+        piece.kind === "secret" || (piece.from === i && piece.to === end)
       const [a, b] = whole ? [i, end] : trimmed(raw, i, end)
-      if (b > a && HAS_WORD.test(raw.slice(a, b)))
+      if (b > a && (piece.kind === "secret" || HAS_WORD.test(raw.slice(a, b))))
         settled.push({ ...piece, from: a, to: b })
     }
     i = end
@@ -221,17 +288,25 @@ function settle(raw: string, pieces: readonly Piece[]): Piece[] {
   return settled
 }
 
-/** Whole sentences about a sensitive subject, stretched over any detail that crosses their edge. */
+/**
+ * Whole sentences about a sensitive subject, stretched over any detail that crosses their edge.
+ * Two that then touch are one, so neither can be left out for the other.
+ */
 function sentencesOf(marks: readonly Piece[], details: readonly Piece[]) {
-  return marks.map((mark) => {
-    const { ...one } = mark
+  const joined: Piece[] = []
+  for (const mark of [...marks].sort((x, y) => x.from - y.from)) {
+    const one = { ...mark }
     for (const detail of details)
       if (detail.from < one.to && detail.to > one.from) {
         one.from = Math.min(one.from, detail.from)
         one.to = Math.max(one.to, detail.to)
       }
-    return one
-  })
+    const last = joined.at(-1)
+    if (last !== undefined && one.from < last.to)
+      last.to = Math.max(last.to, one.to)
+    else joined.push(one)
+  }
+  return joined
 }
 
 /** A sentence as it may be kept: the passwords in it are cut out. */
@@ -251,6 +326,7 @@ export function cleanDetails(
   raw: string,
   options: CleanDetailOptions
 ): GateCleanDetail[] {
+  const find = wordFinder(raw)
   const pieces: Piece[] = []
   const private_: Piece[] = []
   for (const mark of findDetails(raw, {
@@ -265,10 +341,10 @@ export function cleanDetails(
       )
   }
   for (const word of options.words ?? [])
-    for (const [from, to] of places(raw, word))
+    for (const [from, to] of ownPlaces(raw, word, find))
       pieces.push({ kind: "own", type: "Detail", from, to, rank: 1 })
   for (const name of options.names ?? [])
-    for (const [from, to] of places(raw, name.value))
+    for (const [from, to] of find(name.value))
       pieces.push({
         kind: NAME_KIND[name.type],
         type: name.type,
@@ -285,7 +361,7 @@ export function cleanDetails(
       .filter((word) => !TITLE.test(word) && !NOT_PRIVATE.has(plainWord(word)))
   )
   for (const word of said)
-    for (const [from, to] of places(raw, word))
+    for (const [from, to] of find(word))
       if (STARTS_CAPITAL.test(raw.slice(from, to)))
         pieces.push({ kind: "people", type: "Person", from, to, rank: 11 })
   const settled = settle(raw, pieces)

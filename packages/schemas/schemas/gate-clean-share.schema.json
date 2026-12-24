@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateCleanShare",
-  "description": "One saved text as the list shows it.",
+  "description": "One saved text as the list shows it. While the Mac's keychain is locked its details can't be read: `count` is then 0 and `preview` empty.",
   "type": "object",
   "properties": {
     "letters": {
@@ -18,7 +18,7 @@
     },
     "count": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 0
     },
     "preview": {
       "type": "array",

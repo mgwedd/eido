@@ -17,7 +17,7 @@
     },
     "shared": {
       "type": "string",
-      "maxLength": 40000
+      "maxLength": 400000
     }
   },
   "required": ["letters", "items", "shared"],

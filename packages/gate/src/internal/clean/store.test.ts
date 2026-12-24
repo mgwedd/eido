@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -154,13 +160,69 @@ describe("deleting", () => {
   })
 })
 
+describe("opening the file", () => {
+  it("deletes what ran out while the gate was off", async () => {
+    await store.save({ letters: "WXV", days: 1, items: [DANA] })
+    store.close()
+    time += DAY
+    store = open()
+    const reader = new DatabaseSync(path, { readOnly: true })
+    expect(reader.prepare("SELECT count(*) AS n FROM saved").get()).toEqual({
+      n: 0,
+    })
+    reader.close()
+  })
+
+  it("starts over when the file is no longer a database", async () => {
+    store.close()
+    writeFileSync(path, "this is not a database, and it is long enough to tell")
+    store = open()
+    expect(await store.saved()).toEqual([])
+  })
+
+  it("leaves a file from a newer eido alone", () => {
+    store.close()
+    const newer = new DatabaseSync(path)
+    newer.exec("PRAGMA user_version = 2")
+    newer.close()
+    expect(() => open()).toThrow("newer")
+    const again = new DatabaseSync(path)
+    again.exec("PRAGMA user_version = 1")
+    again.close()
+    store = open()
+  })
+})
+
 describe("the seal", () => {
-  it("does not open under another key, and what can't come back is not kept", async () => {
+  it("keeps every text while its key is missing, and still lets one be deleted", async () => {
     await store.save({ letters: "WXV", days: 7, items: [DANA] })
+    await store.save({ letters: "KBN", days: 7, items: [OWED] })
+    store.close()
+    const empty = new InMemoryVault()
+    store = open(empty)
+    await expect(store.saved()).rejects.toThrow("missing")
+    expect(await store.shares()).toMatchObject([
+      { letters: "KBN", count: 0, preview: [] },
+      { letters: "WXV", count: 0, preview: [] },
+    ])
+    expect(store.remove("KBN")).toBe(true)
+    store.close()
+    store = open()
+    expect(await store.saved()).toMatchObject([
+      { letters: "WXV", items: [DANA] },
+    ])
+  })
+
+  it("makes a new key only once the old texts have run out", async () => {
+    await store.save({ letters: "WXV", days: 1, items: [DANA] })
     store.close()
     store = open(new InMemoryVault())
-    expect(await store.saved()).toEqual([])
-    expect(store.gone()).toMatchObject([{ letters: "WXV" }])
+    const again = { letters: "KBN", days: 1, items: [OWED] } as const
+    await expect(store.save({ ...again, items: [OWED] })).rejects.toThrow()
+    time += DAY
+    store.sweep()
+    await store.save({ ...again, items: [OWED] })
+    expect(await store.saved()).toMatchObject([{ letters: "KBN" }])
   })
 
   it("does not open a row whose dates were changed", async () => {

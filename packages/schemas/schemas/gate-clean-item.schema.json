@@ -15,7 +15,7 @@
     "value": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 4000
+      "maxLength": 40100
     }
   },
   "required": ["n", "type", "value"],

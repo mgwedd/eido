@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateCleanRestored",
-  "description": "The answer to POST /clean/restore. `found` names each text the answer belongs to, `gone` the deleted ones, `unused` the details the answer does not mention. `pick` says that stand-ins are there but none kept its letters.",
+  "description": "The answer to POST /clean/restore. `found` names the text the answer belongs to, and any in `also`, `others` are other saved texts it names, whose details stay out until the request lists them in `also`, `gone` the deleted ones, `unused` the details the answer does not mention. `pick` says that stand-ins are there but none kept its letters.",
   "type": "object",
   "properties": {
     "pieces": {
@@ -54,8 +54,14 @@
     },
     "pick": {
       "type": "boolean"
+    },
+    "others": {
+      "type": "array",
+      "items": {
+        "$ref": "gate-clean-share.schema.json"
+      }
     }
   },
-  "required": ["pieces", "found", "gone", "unused", "pick"],
+  "required": ["pieces", "found", "gone", "unused", "pick", "others"],
   "additionalProperties": false
 }

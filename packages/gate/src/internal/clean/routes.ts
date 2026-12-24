@@ -66,17 +66,7 @@ const audit = (
   })
 
 async function shares(store: CleanStore): Promise<Reply> {
-  const body: GateCleanShares = {
-    shares: (await store.saved()).map(
-      ({ letters, savedAt, expiresAt, count, preview }) => ({
-        letters,
-        savedAt,
-        expiresAt,
-        count,
-        preview,
-      })
-    ),
-  }
+  const body: GateCleanShares = { shares: await store.shares() }
   return { status: 200, body }
 }
 
@@ -150,9 +140,13 @@ export async function cleanRestoreRoute(
   if (!json.ok) return json.reply
   const checked = validateGateCleanRestoreRequest(json.value)
   if (!checked.ok) return invalid("an answer to restore", checked.errors)
-  const { text, picked, open } = checked.value
+  const { text, picked, also, open } = checked.value
   return withStore(state, async (store) => {
-    const saved = await store.saved()
+    // The text on the screen needs nothing that is saved, so it comes back while that is locked.
+    const saved = await store.saved().catch((error: unknown) => {
+      if (open === undefined) throw error
+      return []
+    })
     const gone = store.gone()
     const held = saved.find((one) => one.letters === open?.letters)
     const tables = [
@@ -172,6 +166,7 @@ export async function cleanRestoreRoute(
       gone.map((one) => one.letters),
       {
         ...(picked === undefined ? {} : { picked }),
+        ...(also === undefined ? {} : { also }),
         ...(open === undefined ? {} : { open }),
       }
     )
@@ -188,6 +183,9 @@ export async function cleanRestoreRoute(
           ...(savedAt === undefined ? {} : { savedAt }),
         }
       }),
+      others: (await store.shares()).filter((one) =>
+        restored.others.includes(one.letters)
+      ),
       gone: gone.filter((one) => restored.gone.includes(one.letters)),
     }
     const back = restored.found.filter((one) => one.back > 0)

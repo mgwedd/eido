@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { CLEAN_DIAL_MAX, cleanDetails } from "./details"
 import type { CleanDetailOptions } from "./details"
+import { cleanText } from "./stand-ins"
 
 const terms = { health: ["surgery"], legal: ["lawsuit"] }
 const find = (text: string, options: Omit<CleanDetailOptions, "terms"> = {}) =>
@@ -81,6 +82,30 @@ describe("cleanDetails", () => {
     ])
   })
 
+  it.each([
+    [
+      "The password is Maple7Lantern.\nThanks\nI typed Maple7Lantern before my surgery and it failed.",
+      "Maple7Lantern",
+    ],
+    [
+      "The password is Maple7Lantern. Thanks. Maple7Lantern did not work",
+      "Maple7Lantern",
+    ],
+    ["password:Tr0ub4dor&3,#! ok", "#!"],
+    ["password: \u201Clantern moss\u201D ok", "moss"],
+    ["pass: lantern ok", "lantern"],
+    ["pw: Maple7Lantern ok", "7Lantern"],
+    ["Username dana password hunter ok", "hunter"],
+    ["The passphrase is correct horse battery staple\nok", "staple"],
+    ["The password is correct horse", "correct"],
+  ])("hides a password whole and wherever it is repeated: %s", (text, part) => {
+    const found = find(text)
+    expect(cleanText(text, found, "WXV", (one) => one.at === 0)).not.toContain(
+      part
+    )
+    expect(JSON.stringify(found)).not.toContain(part)
+  })
+
   it("cuts a password out of a sensitive sentence it is part of", () => {
     const [sentence] = find(
       "My surgery portal password is Maple7Lantern today."
@@ -119,6 +144,34 @@ describe("cleanDetails", () => {
     ).toEqual(["Person: robin", "Company: northwind", "Place: porto"])
   })
 
+  it("finds a name whatever its accents, apostrophes and case", () => {
+    const names = ["Jose Alvarez", "O'Brien", "Rene\u0301e"].map((value) => ({
+      type: "Person" as const,
+      value,
+    }))
+    expect(
+      list("i saw jos\u00E9 \u00E1lvarez, o\u2019brien and ren\u00E9e there", {
+        names,
+      })
+    ).toEqual([
+      "Person: jos\u00E9 \u00E1lvarez",
+      "Person: o\u2019brien",
+      "Person: ren\u00E9e",
+    ])
+  })
+
+  it("hides the owner's word inside another only when it never stands alone", () => {
+    expect(list("we met whitlocks there", { words: ["whitlock"] })).toEqual([
+      "Detail: whitlock",
+    ])
+    expect(
+      find("\u7530\u4E2D\u3055\u3093\u306F\u6765\u307E\u3059", {
+        words: ["\u7530\u4E2D"],
+      })[0]?.spans
+    ).toEqual([{ from: 0, to: 2 }])
+    expect(find("a boat, boats", { words: ["boat"] })[0]?.spans).toHaveLength(1)
+  })
+
   it("points into the text as it was written, look-alikes and hidden characters included", () => {
     const text = "\u200Bﬁne: pay ＄20 to D\u200Bana Whitlock"
     const shown = find(text).map(({ spans: [span] }) =>
@@ -154,10 +207,31 @@ describe("cleanDetails", () => {
     ])
   })
 
-  it("answers a long hostile text quickly", () => {
-    const text = `${"A1-".repeat(3_000)} ${"Dana ".repeat(4_000)} ${"password ".repeat(1_000)}`
+  it.each([
+    [
+      "distinct names",
+      Array.from(
+        { length: 6_000 },
+        (_, i) =>
+          `A${"abcdefghij"[i % 10] ?? ""}${"klmnopqrst"[Math.floor(i / 10) % 10] ?? ""}${"uvwxyzabcd"[Math.floor(i / 100) % 10] ?? ""}${"efghijklmn"[Math.floor(i / 1000)] ?? ""}`
+      ).join(" "),
+    ],
+    ["dots", ".".repeat(40_000)],
+    ["question marks and spaces", "? ".repeat(20_000)],
+    ["one long link", `https://${"a".repeat(39_990)}`],
+    ["single letters", "a ".repeat(20_000)],
+    ["passwords", "password ".repeat(4_400)],
+    ["surgery sentences", "surgery. ".repeat(4_400)],
+    ["digits", "1".repeat(40_000)],
+    ["digits and dashes", "A1-".repeat(13_000)],
+    ["at signs", "a@".repeat(20_000)],
+  ])("answers forty thousand characters quickly: %s", (_, text) => {
+    const names = Array.from({ length: 400 }, (_name, i) => ({
+      type: "Person" as const,
+      value: `a a a a a a a ${String(i)}`,
+    }))
     const started = performance.now()
-    find(text)
-    expect(performance.now() - started).toBeLessThan(3_000)
+    find(text, { names })
+    expect(performance.now() - started).toBeLessThan(1_500)
   })
 })

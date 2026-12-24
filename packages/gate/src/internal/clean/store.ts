@@ -4,7 +4,7 @@ import {
   randomBytes,
   randomInt,
 } from "node:crypto"
-import { chmodSync } from "node:fs"
+import { chmodSync, rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { lettersApart, newLetters, validateGateCleanItem } from "@eido/schemas"
 import type {
@@ -51,7 +51,10 @@ export type SavedText = GateCleanShare & { items: GateCleanItem[] }
 export type CleanStore = {
   /** Letters for a new text, far enough from every saved and deleted one. */
   letters(text: string): string
+  /** Every saved text with its details; throws while the key can't be read. */
   saved(): Promise<SavedText[]>
+  /** The list for the owner's screen. Without the key it still says which texts there are. */
+  shares(): Promise<GateCleanShare[]>
   gone(): GateCleanGone[]
   save(request: GateCleanSaveRequest): Promise<void>
   /** False when no saved text has these letters. */
@@ -116,13 +119,11 @@ function unseal(
 const boundTo = (letters: string, savedAt: string, expiresAt: string) =>
   JSON.stringify(["eido.clean.v1", letters, savedAt, expiresAt])
 
-export function openCleanStore(options: {
-  path: string
-  vault: Vault
-  now: () => Date
-}): CleanStore {
-  const { vault, now } = options
-  const db = new DatabaseSync(options.path)
+/** SQLITE_CORRUPT and SQLITE_NOTADB. */
+const BROKEN = new Set([11, 26])
+
+function openFile(path: string): DatabaseSync {
+  const db = new DatabaseSync(path)
   // Deleted pages are overwritten, and no log file keeps an older copy of them.
   db.exec("PRAGMA secure_delete = ON")
   db.exec("PRAGMA journal_mode = DELETE")
@@ -146,12 +147,45 @@ export function openCleanStore(options: {
     ) STRICT;
     PRAGMA user_version = 1;
     COMMIT;`)
-  chmodSync(options.path, 0o600)
+  chmodSync(path, 0o600)
+  return db
+}
+
+/** A file that is no longer a database can bring nothing back, so a new one takes its place. */
+function openOrReplace(path: string): DatabaseSync {
+  try {
+    return openFile(path)
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !("errcode" in error) ||
+      typeof error.errcode !== "number" ||
+      !BROKEN.has(error.errcode)
+    )
+      throw error
+    rmSync(path)
+    return openFile(path)
+  }
+}
+
+export function openCleanStore(options: {
+  path: string
+  vault: Vault
+  now: () => Date
+}): CleanStore {
+  const { vault, now } = options
+  const db = openOrReplace(options.path)
+
+  const count = () =>
+    Number(db.prepare("SELECT count(*) AS n FROM saved").get()?.["n"] ?? 0)
 
   let sealingKey: Promise<Buffer> | undefined
   const readKey = async (): Promise<Buffer> => {
     let secret = await vault.get(KEY)
     if (secret === undefined) {
+      // A key that is missing for a moment must not cost the owner what it sealed. If it is gone
+      // for good, the texts run out by themselves and a new key is made then.
+      if (count() > 0) throw new Error("the sealing key is missing")
       secret = randomBytes(32).toString("hex")
       await vault.set(KEY, secret)
     }
@@ -211,9 +245,8 @@ export function openCleanStore(options: {
         sealed instanceof Uint8Array
           ? unseal(sealing, boundTo(letters, savedAt, expiresAt), sealed)
           : undefined
-      // A row this Mac's key cannot open can never come back, so it is not kept.
-      if (items === undefined) drop(letters, savedAt, now().toISOString())
-      else
+      // A row this key did not seal is left for its day to come; reading never deletes.
+      if (items !== undefined)
         out.push({
           letters,
           savedAt,
@@ -225,6 +258,9 @@ export function openCleanStore(options: {
     }
     return out
   }
+
+  // A gate that was off on a text's last day deletes it as soon as it is back.
+  sweep()
 
   return {
     letters(source) {
@@ -246,6 +282,28 @@ export function openCleanStore(options: {
       }
     },
     saved: async () => readAll(await key()),
+    async shares() {
+      const opened = await key()
+        .then(readAll)
+        .catch(() => [])
+      sweep()
+      const known = new Map(opened.map((one) => [one.letters, one]))
+      return db
+        .prepare(
+          "SELECT letters, saved_at, expires_at FROM saved ORDER BY saved_at DESC, letters"
+        )
+        .all()
+        .map((row) => {
+          const letters = text(row, "letters")
+          return {
+            letters,
+            savedAt: text(row, "saved_at"),
+            expiresAt: text(row, "expires_at"),
+            count: known.get(letters)?.count ?? 0,
+            preview: known.get(letters)?.preview ?? [],
+          }
+        })
+    },
     gone: () =>
       db
         .prepare("SELECT * FROM gone ORDER BY ended_at DESC")
@@ -260,10 +318,10 @@ export function openCleanStore(options: {
       const all = readAll(sealing)
       const before = all.find((one) => one.letters === request.letters)
       if (before === undefined) {
-        const others = [...all.map((one) => one.letters), ...lettersIn("gone")]
+        const others = [...lettersIn("saved"), ...lettersIn("gone")]
         if (others.some((other) => lettersApart(other, request.letters) < 2))
           throw new CleanStoreError("taken")
-        if (all.length >= MAX_SAVED) throw new CleanStoreError("full")
+        if (count() >= MAX_SAVED) throw new CleanStoreError("full")
       }
       const items = new Map(before?.items.map((item) => [item.n, item]))
       for (const item of request.items) {

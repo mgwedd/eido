@@ -29,7 +29,6 @@ const TEXT = "Dana Whitlock wants $1,850. The surgery is soon."
 
 let s: Setup
 let dir: string
-let vault: InMemoryVault
 let store: CleanStore
 let state: PhoneState
 let handler: Handler
@@ -62,10 +61,9 @@ const call = (
 beforeEach(async () => {
   s = setup([])
   dir = mkdtempSync(join(tmpdir(), "eido-clean-"))
-  vault = new InMemoryVault()
   store = openCleanStore({
     path: join(dir, CLEAN_DB_FILE),
-    vault,
+    vault: new InMemoryVault(),
     now: () => START,
   })
   state = { db: s.db, policy: s.policy, webAuthn: WEBAUTHN, clean: store }
@@ -240,6 +238,24 @@ describe("cleaning a text and bringing the answer back", () => {
     expect(after.found).toMatchObject([{ letters: "WXV", back: 2 }])
   })
 
+  it("holds back another saved text's details until the owner says so", async () => {
+    for (const [letters, value] of [
+      ["WXV", "Dana"],
+      ["KBN", "Robin"],
+    ])
+      await call("/clean/save", {
+        letters,
+        days: 1,
+        items: [{ n: 1, type: "Person", value }],
+      })
+    const text = "[Person WXV1], [Person WXV1] and [Person KBN1]"
+    const first = await restored({ text })
+    expect(first.others).toMatchObject([{ letters: "KBN", preview: ["Robin"] }])
+    expect(JSON.stringify(first.pieces)).not.toContain("Robin")
+    const both = await restored({ text, also: ["KBN"] })
+    expect(both.pieces.at(-1)).toMatchObject({ kind: "back", text: "Robin" })
+  })
+
   it("uses the text the owner picked", async () => {
     await call("/clean/save", {
       letters: "WXV",
@@ -293,9 +309,33 @@ describe("when it can't", () => {
     })
   })
 
-  it("answers 503 without a vault, or while it is locked", async () => {
-    vault.get = () => Promise.reject(new KeychainLockedError())
-    expect((await call("/clean/saved")).status).toBe(503)
+  it("still lists, deletes and restores the open text while the keychain is locked", async () => {
+    await call("/clean/save", { letters: "WXV", days: 1, items })
+    store.close()
+    const locked = new InMemoryVault()
+    locked.get = () => Promise.reject(new KeychainLockedError())
+    store = openCleanStore({
+      path: join(dir, CLEAN_DB_FILE),
+      vault: locked,
+      now: () => START,
+    })
+    state = { ...state, clean: store }
+    expect(await call("/clean/saved")).toMatchObject({
+      status: 200,
+      body: { shares: [{ letters: "WXV", count: 0, preview: [] }] },
+    })
+    const answer = { text: "Hi [Person KBN1]" }
+    expect((await call("/clean/restore", answer)).status).toBe(503)
+    const open = { letters: "KBN", items, shared: "[Person KBN1]" }
+    expect((await restored({ ...answer, open })).pieces.at(-1)).toMatchObject({
+      text: "Dana",
+    })
+    expect((await call("/clean/delete", { letters: "WXV" })).body).toEqual({
+      shares: [],
+    })
+  })
+
+  it("answers 503 without a vault", async () => {
     state = { db: s.db, policy: s.policy, webAuthn: WEBAUTHN }
     expect((await call("/clean/saved")).status).toBe(503)
   })

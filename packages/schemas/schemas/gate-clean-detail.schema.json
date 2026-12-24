@@ -27,7 +27,7 @@
     },
     "value": {
       "type": "string",
-      "maxLength": 4000
+      "maxLength": 40100
     },
     "spans": {
       "type": "array",

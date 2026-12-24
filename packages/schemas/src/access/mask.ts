@@ -55,7 +55,7 @@ function foldWithPlaces(raw: string): {
 /** Sentences, each with the space after it. A title such as "Dr." does not end one. */
 export function sentences(text: string): { at: number; text: string }[] {
   const found: { at: number; text: string }[] = []
-  const ends = /(?:[.!?]+["')\]]*\s+|\n+)/g
+  const ends = /(?:(?<![.!?])[.!?]+["')\]]{0,8}\s+|\n+)/g
   let start = 0
   for (const end of text.matchAll(ends)) {
     const stop = end.index + end[0].length
@@ -95,18 +95,101 @@ const SECRET_WORD =
 /** A value a secret word points at: digits, spaced or not, or a word with a digit in it. */
 const SECRET_VALUE =
   /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,60}|\b\d(?:[ -]?\d){3,11}\b/gu
-const SECRET_SAID =
-  /\b(?:pass ?(?:word|code|phrase)|pwd|pin|secret|token|recovery key)\b(?:\s+(?:for|to)\s+[^\n:=]{1,40}?)?\s*(?:is|are|was|:|=|-|\u2013|\u2014)+\s*(?:(?:still|now|just|currently)\s+)?["'\u201C]?([^\s"'\u201D]{3,80})/giu
-/** What is said about a password, not a password: "the password is wrong". */
+const SAID_IS =
+  /\b(?:pass ?(?:word|code|phrase)|passwd|pwd|pin|secret|token|recovery (?:key|phrase)|seed phrase)\b(?:\s+(?:for|to)\s+[^\n:=]{1,40}?)?\s*(?:is|are|was|:|=|-|\u2013|\u2014)+\s*(?:(?:still|now|just|currently)\s+)?(?=\S)/giu
+/** "pass: x" and "pw = x": too short a word to trust without the sign after it. */
+const SAID_SHORT = /\b(?:pass|pw)\s*[:=]\s*(?=\S)/giu
+/** "username dana password x": said with no sign at all, next to who it is for. */
+const SAID_BESIDE =
+  /\b(?:user(?:name)?|login|email)\b[^\n]{1,80}?\bpass(?:word|code)?\s+(?=\S)/giu
+const PHRASE_WORD = /\b(?:pass ?phrase|recovery phrase|seed phrase)\b/iu
+const QUOTES: Readonly<Record<string, string>> = {
+  '"': '"',
+  "'": "'",
+  "\u201C": "\u201D",
+  "\u201E": "\u201C",
+  "\u2018": "\u2019",
+  "`": "`",
+  "\u00AB": "\u00BB",
+}
+/** What is said about a password, not a password: "the password is wrong". Only at a sentence's end. */
 const ABOUT_SECRET =
-  /^(?:the|not|wrong|right|correct|incorrect|invalid|expired|required|needed|missing|different|the same|too|always|never|being|safe|secure|weak|strong|reset|changed|gone|stored|saved|hidden)[.,;:!?)]*$/iu
+  /^(?:the same|not (?:right|correct|working|valid|safe)|wrong|right|correct|incorrect|invalid|expired|required|needed|missing|different|safe|secure|weak|strong|reset|changed|gone|stored|saved|hidden)(?=\s*(?:[.,;:!?)]|\n|$))/iu
+
+type Span = { from: number; to: number }
+
+/** Every password someone wrote down as one, whole: a quoted one to its closing quote. */
+function secretsSaid(text: string): (Span & { said: string })[] {
+  return [SAID_IS, SAID_SHORT, SAID_BESIDE].flatMap((pattern) =>
+    [...text.matchAll(pattern)].flatMap((match) => {
+      const from = match.index + match[0].length
+      const rest = text.slice(from, from + 200)
+      if (ABOUT_SECRET.test(rest)) return []
+      const close = QUOTES[rest.charAt(0)]
+      const quoted = close === undefined ? -1 : rest.indexOf(close, 1)
+      const line = rest.split("\n", 1)[0] ?? ""
+      const length =
+        quoted > 1
+          ? quoted + 1
+          : PHRASE_WORD.test(match[0])
+            ? line.trimEnd().length
+            : (/^\S+/u.exec(rest)?.[0].length ?? 0)
+      return length < 3 ? [] : [{ from, to: from + length, said: match[0] }]
+    })
+  )
+}
+
+/** Links with a long random part, which sign someone in or reset something. */
+function signInLinks(text: string): Span[] {
+  return [...text.matchAll(/\bhttps?:\/\/[^\s<>"']+/giu)].flatMap((match) =>
+    match[0]
+      .split(/[/?&=#]/u)
+      .some((part) => /[\w-]{16}/u.test(part) && /\d/u.test(part))
+      ? [{ from: match.index, to: match.index + match[0].length }]
+      : []
+  )
+}
+
+/** The same password anywhere else in the text, and marks that touch as one. */
+function wholeSecrets(text: string, found: readonly Span[]): Span[] {
+  const values = new Set(
+    found
+      .map(({ from, to }) =>
+        text.slice(from, to).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+      )
+      .filter((value) => value.length >= 4)
+  )
+  const again =
+    values.size === 0
+      ? []
+      : [
+          ...text.matchAll(
+            new RegExp(
+              `(?<![\\p{L}\\p{N}])(?:${[...values]
+                .sort((a, b) => b.length - a.length)
+                .map(escape)
+                .join("|")})(?![\\p{L}\\p{N}])`,
+              "gu"
+            )
+          ),
+        ].map((match) => ({
+          from: match.index,
+          to: match.index + match[0].length,
+        }))
+  const joined: Span[] = []
+  for (const one of [...found, ...again].sort((a, b) => a.from - b.from)) {
+    const last = joined.at(-1)
+    if (last !== undefined && one.from <= last.to)
+      last.to = Math.max(last.to, one.to)
+    else joined.push({ from: one.from, to: one.to })
+  }
+  return joined
+}
 
 const SECRETS: readonly RegExp[] = [
   /-----BEGIN [A-Z ]{3,40}-----[\s\S]{0,8000}?(?:-----END [A-Z ]{3,40}-----|$)/g,
   /\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[abprs]|AKIA|AIza|eyJ)[-_A-Za-z0-9.]{12,}/g,
   /\b\d{3}-\d{2}-\d{4}\b/g,
-  // A link that carries a long random part signs someone in or resets something.
-  /\bhttps?:\/\/[^\s<>"']*(?=[^\s<>"'/?&=]*\d)[A-Za-z0-9_-]{16,}[^\s<>"']*/gi,
 ]
 
 const NUMBERS: readonly RegExp[] = [
@@ -160,6 +243,16 @@ const WHEN: readonly RegExp[] = [
   /(?<=\b(?:in|at|near|from|to|outside|behind)\s)\p{Lu}[\p{L}'\u2019-]+(?:\s+\p{Lu}[\p{L}'\u2019-]+){0,3}/gu,
 ]
 
+const PLAIN_FIGURES: readonly RegExp[] = [
+  MONEY,
+  new RegExp(
+    `\\b(?:${MONTH})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b|\\b\\d{1,2}\\s+(?:${MONTH})\\s+\\d{4}\\b`,
+    "giu"
+  ),
+  /\b(?:19|20)\d{2}-\d{2}-\d{2}\b/g,
+  /\b\d{1,2}:\d{2}\s?[ap]\.?m\b/giu,
+]
+
 // Day and month names are not people, apart from the few that also are (April, May, June, August).
 const NOT_NAMES =
   "Mon|Monday|Tue|Tues|Tuesday|Wed|Wednesday|Thu|Thurs|Thursday|Fri|Friday|Sat|Saturday|Sun|Sunday|January|February|March|July|September|October|November|December"
@@ -194,7 +287,8 @@ function nameParts(names: readonly string[]): RegExp[] {
   })
 }
 
-const PASSWORD_SAID = /\b(?:pass ?(?:word|code|phrase)|pwd|recovery key)\b/iu
+const PASSWORD_SAID =
+  /\b(?:pass(?: ?(?:word|code|phrase)|wd)?|pwd?|recovery (?:key|phrase)|seed phrase)\b/iu
 
 /**
  * Whether a text holds a password someone wrote down: what the password manager advice is shown
@@ -202,9 +296,7 @@ const PASSWORD_SAID = /\b(?:pass ?(?:word|code|phrase)|pwd|recovery key)\b/iu
  * not one: it is gone in minutes.
  */
 export function holdsPassword(raw: string): boolean {
-  return [...foldText(raw).matchAll(SECRET_SAID)].some((match) =>
-    PASSWORD_SAID.test(match[0])
-  )
+  return secretsSaid(foldText(raw)).some(({ said }) => PASSWORD_SAID.test(said))
 }
 
 /** The kinds in the order a stretch is named when two of them cover it. */
@@ -232,18 +324,23 @@ function findMarks(text: string, options: MaskOptions): DetailMark[] {
         mark(kind, match.index, match.index + match[0].length)
   }
 
-  markAll("secret", SECRETS)
-  for (const match of text.matchAll(SECRET_SAID)) {
-    const value = match[1] ?? ""
-    if (ABOUT_SECRET.test(value)) continue
-    const from = match.index + match[0].lastIndexOf(value)
-    mark("secret", from, from + value.length)
-  }
-  // An amount beside the word "code" is an amount: half of it must not be taken for the code.
-  const amounts = [...text.matchAll(MONEY)].map((match) => ({
-    from: match.index,
-    to: match.index + match[0].length,
-  }))
+  const secrets: Span[] = [
+    ...secretsSaid(text),
+    ...signInLinks(text),
+    ...SECRETS.flatMap((pattern) =>
+      [...text.matchAll(pattern)].map((match) => ({
+        from: match.index,
+        to: match.index + match[0].length,
+      }))
+    ),
+  ]
+  // An amount or a full date beside the word "code" is just that: no part of it is the code.
+  const plain = PLAIN_FIGURES.flatMap((pattern) =>
+    [...text.matchAll(pattern)].map((match) => ({
+      from: match.index,
+      to: match.index + match[0].length,
+    }))
+  )
   const parts = sentences(text)
   parts.forEach((part, index) => {
     // The value often stands on the next line.
@@ -253,10 +350,12 @@ function findMarks(text: string, options: MaskOptions): DetailMark[] {
     if (!near) return
     for (const match of part.text.matchAll(SECRET_VALUE)) {
       const from = part.at + match.index
-      if (!amounts.some((one) => from >= one.from && from < one.to))
-        mark("secret", from, from + match[0].length)
+      if (!plain.some((one) => from >= one.from && from < one.to))
+        secrets.push({ from, to: from + match[0].length })
     }
   })
+  for (const { from, to } of wholeSecrets(text, secrets))
+    mark("secret", from, to)
 
   const hidden = new Set<AccessHide>(options.hide)
   if (hidden.has("sensitive"))
