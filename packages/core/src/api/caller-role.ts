@@ -142,6 +142,18 @@ const ROUTE_PERMISSIONS: readonly {
   { methods: ["POST"], path: /^\/voice\/turn$/, anyOf: ["ask:query"] },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },
   { methods: ["POST"], path: /^\/mail\/archive$/, anyOf: ["draft:create"] },
+  // Clearing the inbox: a read asks the mailboxes again, a change is core's own data, and what is
+  // proposed waits for the owner's passkey.
+  {
+    methods: ["PUT"],
+    path: /^\/catch-up$/,
+    anyOf: ["draft:create"],
+  },
+  {
+    methods: ["POST"],
+    path: /^\/catch-up\/(read|clear)$/,
+    anyOf: ["draft:create"],
+  },
   {
     // A mark dismisses the sender's open owed replies.
     methods: ["PUT"],

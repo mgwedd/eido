@@ -27,10 +27,12 @@ import {
   validateGateEnrolmentCode,
   validateGateIntentHistory,
   validateGateIntentStatus,
+  validateGateMailEntries,
   validateGateMailFlagList,
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
+  validateGateMailSortListSaved,
   validateGateMessagesPresent,
   validateGateMessagesSyncPage,
   validateGatePasskeyList,
@@ -65,8 +67,11 @@ import type {
   GateIntentHistory,
   GateIntentProposal,
   GateIntentStatus,
+  GateMailEntries,
   GateMailFlagList,
   GateMailFolderState,
+  GateMailSortList,
+  GateMailSortListSaved,
   GateMessagesPresent,
   GateMessagesPresentRequest,
   GateMessagesSyncPage,
@@ -346,6 +351,12 @@ export type ProtonMailClient = {
   }>
   /** Message-IDs and read state since a `YYYY-MM-DD` day, newest first; the gate caps the list. */
   listFlags: (folder: string, since: string) => Promise<GateMailFlagList>
+  /** Who and where, for the messages of a folder from a UID on; the gate caps `limit` at 500. */
+  listEntries: (
+    folder: string,
+    fromUid: number,
+    limit: number
+  ) => Promise<GateMailEntries>
 }
 
 // Above the gate's own waits on Bridge, so the client never gives up on a read the gate is still
@@ -411,6 +422,49 @@ export function createProtonMailClient(
         [200],
         validateGateMailFlagList,
         "GateMailFlagList"
+      ),
+    listEntries: async (folder, fromUid, limit) => {
+      const query = new URLSearchParams({
+        fromUid: String(fromUid),
+        limit: String(limit),
+      })
+      return expect(
+        await call(
+          resolved,
+          "GET",
+          `${folderPath(folder)}/entries?${query.toString()}`
+        ),
+        [200],
+        validateGateMailEntries,
+        "GateMailEntries"
+      )
+    },
+  }
+}
+
+/** Hands the gate the messages an `email.sort` names; the intent then names the list by its hash. */
+export type MailSortClient = {
+  saveList: (list: GateMailSortList) => Promise<GateMailSortListSaved>
+}
+
+/** A list can name 20,000 messages, which the gate checks and hashes before it answers. */
+const SORT_LIST_TIMEOUT_MS = 30_000
+
+/** A client for POST /mail/sort/lists on the gate's data-plane listener at `socketPath`. */
+export function createMailSortClient(
+  options: IntentClientOptions
+): MailSortClient {
+  const resolved = {
+    socketPath: options.socketPath,
+    timeoutMs: options.timeoutMs ?? SORT_LIST_TIMEOUT_MS,
+  }
+  return {
+    saveList: async (list) =>
+      expect(
+        await call(resolved, "POST", "/mail/sort/lists", list),
+        [200, 201],
+        validateGateMailSortListSaved,
+        "GateMailSortListSaved"
       ),
   }
 }

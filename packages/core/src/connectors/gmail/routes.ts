@@ -21,6 +21,7 @@ export const READ_PATHS = {
   message: `${USER}/messages/{id}`,
   thread: `${USER}/threads/{id}`,
   history: `${USER}/history`,
+  labels: `${USER}/labels`,
 } as const
 
 /** Write endpoints pinned for the gate's approved Gmail API calls. */
