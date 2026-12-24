@@ -425,6 +425,7 @@ test("when eido cannot install by itself, the offer shows what to do in place of
   await open({ "/update": json({ ...offered(), blocked: "disk_full" }) })
   expect(card.text()).toContain("Batches")
   expect(card.button("Install with passkey")).toBeUndefined()
-  expect(card.region("blocked")).toContain("Make room on the Mac")
+  expect(card.text()).toContain("Make room on the Mac")
+  expect(card.text()).toContain("Storage")
   expect(card.button("Look again")).toBeDefined()
 })
