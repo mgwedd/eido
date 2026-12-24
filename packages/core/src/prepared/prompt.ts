@@ -19,7 +19,7 @@ import type { StyleSample } from "./style"
 import type { ReplyTarget, ThreadMail } from "./thread"
 
 /** Bumped whenever the prompt or the checks change, which makes stored preparations be redone. */
-export const REPLY_PREPARATION_VERSION = "reply-prepare-v2"
+export const REPLY_PREPARATION_VERSION = "reply-prepare-v3"
 
 export const MAX_OPTIONS = 3
 export const MAX_SHORT_OPTIONS = 2
@@ -118,8 +118,8 @@ export interface ReplyPrompt {
   refs: ReadonlyMap<string, { sha256: string; body: string }>
   /** Everything the reply may take a fact from, as the model saw it. */
   shown: string
-  /** Names only an example of the owner's writing holds, by word: no draft may use one. */
-  foreignNames: ReadonlySet<string>
+  /** The examples of the owner's writing in it, which no draft may take a fact from. */
+  examples: readonly StyleSample[]
   injectionReasons: InjectionReason[]
 }
 
@@ -224,7 +224,7 @@ export function replyPrompt(input: {
   refs: ReplyPrompt["refs"]
   reasons: Iterable<InjectionReason>
   short: boolean
-  foreignNames?: ReadonlySet<string>
+  examples?: readonly StyleSample[]
 }): ReplyPrompt {
   const reasons = new Set(input.reasons)
   for (const block of input.blocks)
@@ -240,7 +240,7 @@ export function replyPrompt(input: {
     },
     refs: input.refs,
     shown: plainContent(input.blocks, ESTIMATE_BOUNDARY),
-    foreignNames: input.foreignNames ?? new Set(),
+    examples: input.examples ?? [],
     injectionReasons: [...reasons],
   }
 }
@@ -301,27 +301,35 @@ export function buildReplyPrompt(
   for (const { block } of kept) show(block)
 
   // Kept out of `blocks`: what only an example says is not something a draft may say.
-  const examples: FencedBlock[] = []
-  const foreignNames = new Set<string>()
+  const examples: StyleSample[] = []
+  const shownExamples: FencedBlock[] = []
+  // Material that tries to steer the model gets no chance to ask for what the owner told others.
+  const steered =
+    reasons.size > 0 ||
+    [
+      ...blocks,
+      ...relatedBlocks(input.related, Infinity, RELATED_SOURCES),
+    ].some(({ injectionSuspected }) => injectionSuspected)
   let styleBudget = Math.floor(options.budgetTokens * STYLE_SHARE)
   if (!options.short && options.refused.length === 0)
-    for (const { text, names } of input.style ?? []) {
+    for (const sample of input.style ?? []) {
+      if (steered && sample.foreign) continue
       const block = fence(
-        toMaterial(text, {
+        toMaterial(sample.text, {
           source: "mail",
           ref: `w${String(examples.length + 1)}`,
         })
       )
       styleBudget -= tokensOf([block])
       if (styleBudget < 0) break
-      examples.push(block)
-      for (const name of names) foreignNames.add(name)
+      examples.push(sample)
+      shownExamples.push(block)
     }
   if (examples.length > 0)
     parts.push(
       "\n\nThe owner's own mails from other conversations, only to show how they write:"
     )
-  for (const block of examples) parts.push("\n\n", block)
+  for (const block of shownExamples) parts.push("\n\n", block)
 
   // Message text stays on this Mac (ADR 0017), and a reply is mail: a related text is listed for
   // the owner, but nothing in a draft may come from it, so it has no source here.
@@ -351,6 +359,6 @@ export function buildReplyPrompt(
     refs,
     reasons,
     short: options.short,
-    foreignNames,
+    examples,
   })
 }
