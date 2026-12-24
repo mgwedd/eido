@@ -417,7 +417,7 @@ describe("DocumentsUpload", () => {
         expect(rowStatus()).toEqual(["No business chosen"])
         expect(chips()).toEqual(["Needs a business"])
         expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-          "Choose a business Whose are these? Pick one, then upload them again."
+          "Choose a business, then upload again."
         )
         expect(button(container, "Upload").disabled).toBe(true)
       },

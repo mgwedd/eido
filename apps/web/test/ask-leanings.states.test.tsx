@@ -47,7 +47,7 @@ describeStates("Ask leanings designed states", [
     render: () =>
       render({ status: "ready", value: uncounted }, { notice: "reset" }),
     role: "status",
-    message: "Leanings reset. Counting from now.",
+    message: "Leanings reset.",
   },
   {
     state: "load failed",

@@ -174,12 +174,12 @@ export function TransactionsBody({
   if (rows.length === 0)
     return Object.keys(filters).length === 0 ? (
       <ListNote>
-        No transactions yet. They come in once a bank is connected.{" "}
+        No transactions yet.{" "}
         <Link
           href={thingHref("connections")}
           className="underline underline-offset-4"
         >
-          Connections
+          Connect a bank
         </Link>
       </ListNote>
     ) : (

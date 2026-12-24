@@ -216,7 +216,7 @@ describe("documents, full size", () => {
     await drop(page.el(), [new File(["%PDF"], "lease.pdf")])
     await settleAfter(() => FakeXhr.last().respond(201, indexedResult))
     expect(reads(asked)).toHaveLength(2)
-    await page.press("Ask about themA chat about only these documents.")
+    await page.press("Ask about them")
     await page.type("Collection name", "Rental taxes")
     await page.press("Start the chat")
     await page.settle()

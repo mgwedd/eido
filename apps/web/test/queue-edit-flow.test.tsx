@@ -294,7 +294,7 @@ describe("Edit before approving", () => {
     await press("e")
     await press("r")
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
-    expect(dialog()?.textContent).not.toContain("Why? You can skip this.")
+    expect(dialog()?.textContent).not.toContain("Why?")
   })
 
   test("Approve stays off until a value changes", async () => {

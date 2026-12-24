@@ -100,7 +100,7 @@ export function CollectionsView({
           <ListNote>
             {archived === null
               ? "This collection is not here."
-              : `${archived.name} archived. Its chats stay readable.`}
+              : `${archived.name} archived.`}
           </ListNote>
         ) : (
           <CollectionDetail
@@ -128,9 +128,7 @@ export function CollectionsView({
   if (collections.length === 0)
     return (
       <>
-        <ListNote>
-          No collections yet. Upload documents to put them in one.
-        </ListNote>
+        <ListNote>No collections yet.</ListNote>
         <CardFoot>
           <OpenButton kind="documents">Upload</OpenButton>
         </CardFoot>
