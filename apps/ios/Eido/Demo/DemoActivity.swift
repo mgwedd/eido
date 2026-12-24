@@ -1,9 +1,328 @@
 import Foundation
 
+/// The demo's record of what eido did: two weeks of made-up changes, the few that need Sam, and
+/// what each route about them answers. Undoing, trying again and settling change it.
 enum DemoActivity {
     struct State {
-        init(now: Date) {}
+        fileprivate struct Row {
+            let seq: Int
+            let at: Date
+            let actor: String
+            let shown: String
+            let action: String
+            let target: String
+            var description: String?
+            var title: String?
+            var undo = "none"
+        }
+
+        fileprivate struct Step {
+            let at: Date
+            let from: String?
+            let to: String
+            let actor: String
+            var reason: String?
+        }
+
+        fileprivate struct Stopped {
+            let id: String
+            let kind: String
+            let connector: String
+            let title: String?
+            let outcome: String
+            let code: String
+            let at: Date
+        }
+
+        /// Oldest first, as they were written.
+        fileprivate var rows: [Row] = []
+        fileprivate var steps: [String: [Step]] = [:]
+        fileprivate var stopped: [Stopped] = []
+        fileprivate var proposals = 0
+
+        init(now: Date) {
+            for days in stride(from: 14, through: 3, by: -1) { quietDay(now.addingTimeInterval(TimeInterval(-days) * 86_400), days) }
+            for days in [2, 1] { fullDay(now.addingTimeInterval(TimeInterval(-days) * 86_400), days) }
+            today(now)
+        }
+
+        // MARK: What happened
+
+        /// A change eido made on its own, which can be undone.
+        private mutating func alone(_ id: String, _ description: String, title: String? = nil, at: Date) {
+            suggest(id, title: title, at: at)
+            step(id, from: "proposed", to: "approved", "policy", "auto", "Allowed by your permission settings", title: title, at: at)
+            step(id, from: "approved", to: "executed", "executor", "auto", description, title: title, at: at, undo: "available")
+        }
+
+        /// A change Sam approved and that ran.
+        mutating func approved(_ id: String, _ description: String, title: String? = nil, at: Date, undo: String = "none") {
+            ask(id, title: title, at: at)
+            step(id, from: "pending", to: "approved", "approver", "you", "You approved it", title: title, at: at)
+            step(id, from: "approved", to: "executed", "executor", "you", description, title: title, at: at, undo: undo)
+        }
+
+        /// A change Sam said no to.
+        mutating func rejected(_ id: String, title: String? = nil, reason: String? = nil, at: Date) {
+            ask(id, title: title, at: at)
+            step(
+                id, from: "pending", to: "rejected", "approver", "you", "You rejected it", title: title, at: at,
+                reason: reason)
+        }
+
+        /// A change Sam approved and that did not run.
+        private mutating func stop(_ item: Stopped) {
+            ask(item.id, title: item.title, at: item.at.addingTimeInterval(-120))
+            step(
+                item.id, from: "pending", to: "approved", "approver", "you", "You approved it", title: item.title,
+                at: item.at.addingTimeInterval(-1))
+            let action = item.code == "hash_mismatch" ? "alert.hash_mismatch"
+                : item.outcome == "unknown" ? "execute.outcome_unknown" : "execute.\(item.outcome).\(item.code)"
+            write(action, item.id, "executor", "you", title: item.title, at: item.at)
+            if item.outcome == "failed" {
+                steps[item.id, default: []].append(
+                    Step(at: item.at, from: "approved", to: "failed", actor: "executor", reason: item.code))
+            }
+            stopped.append(item)
+        }
+
+        private mutating func suggest(_ id: String, title: String?, at: Date) {
+            write("intent.proposed", id, "data-plane", "auto", title: title, at: at)
+            steps[id] = [Step(at: at, from: nil, to: "proposed", actor: "data-plane")]
+        }
+
+        private mutating func ask(_ id: String, title: String?, at: Date) {
+            suggest(id, title: title, at: at.addingTimeInterval(-600))
+            step(
+                id, from: "proposed", to: "pending", "policy", "auto", "Asked for your approval", title: title,
+                at: at.addingTimeInterval(-600))
+        }
+
+        fileprivate mutating func step(
+            _ id: String, from: String, to: String, _ actor: String, _ shown: String, _ description: String?,
+            title: String?, at: Date, reason: String? = nil, undo: String = "none"
+        ) {
+            write(
+                to == "executed" && actor == "executor" ? "execute" : "intent.transition", id, actor, shown,
+                description: description, title: title, at: at, undo: undo)
+            steps[id, default: []].append(Step(at: at, from: from, to: to, actor: actor, reason: reason))
+        }
+
+        fileprivate mutating func write(
+            _ action: String, _ target: String, _ actor: String, _ shown: String, description: String? = nil,
+            title: String? = nil, at: Date, undo: String = "none"
+        ) {
+            rows.append(Row(
+                seq: rows.count + 1, at: at, actor: actor, shown: shown, action: action, target: target,
+                description: description, title: title, undo: undo))
+        }
+
+        // MARK: The days
+
+        private mutating func quietDay(_ day: Date, _ days: Int) {
+            write("session.created", "demo-iphone", "gate", "gate", at: day.addingTimeInterval(-7200))
+            write("things.read.lists", "things", "data-plane", "auto", at: day.addingTimeInterval(-7000))
+            alone("demo-archive-\(days)", "Archived \(days) messages in Gmail", at: day.addingTimeInterval(-6000))
+            if days.isMultiple(of: 3) {
+                approved(
+                    "demo-old-\(days)", "Added an event in Apple Calendar", title: "Check the lines on slip 22",
+                    at: day.addingTimeInterval(-3000))
+            }
+        }
+
+        private mutating func fullDay(_ day: Date, _ days: Int) {
+            write("session.created", "demo-iphone", "gate", "gate", at: day.addingTimeInterval(-9000))
+            write("mail.read.messages", "proton-mail", "data-plane", "auto", at: day.addingTimeInterval(-8900))
+            alone("demo-read-\(days)", "Marked \(days + 2) messages read in Gmail", at: day.addingTimeInterval(-8000))
+            if days == 1 {
+                approved("demo-draft", "Saved an email draft in Gmail", at: day.addingTimeInterval(-7000))
+                approved(
+                    "demo-file", "Moved a file to eido's trash", at: day.addingTimeInterval(-5000), undo: "available")
+            } else {
+                approved("demo-reply", "Replied to an email", at: day.addingTimeInterval(-7000))
+                write("policy.changed", "policy", "owner", "you", at: day.addingTimeInterval(-6000))
+            }
+            alone(
+                "demo-tidy-\(days)", "Scheduled a to-do in Things", title: days == 1 ? "Order dock lines" : "Call Kai back",
+                at: day.addingTimeInterval(-4000))
+        }
+
+        private mutating func today(_ now: Date) {
+            func ago(_ minutes: Int) -> Date { now.addingTimeInterval(TimeInterval(-minutes) * 60) }
+            write("session.created", "demo-iphone", "gate", "gate", at: ago(200))
+            alone("demo-camera", "Added a to-do in Things", title: "Charge the camera", at: ago(190))
+            rejected("demo-labels", title: "Print desk labels", reason: "not_needed", at: ago(170))
+            stop(Stopped(
+                id: "demo-unsure", kind: "email.reply", connector: "gmail", title: nil, outcome: "unknown",
+                code: "outcome_unknown", at: ago(160)))
+            stop(Stopped(
+                id: "demo-altered", kind: "email.send", connector: "gmail", title: nil, outcome: "failed",
+                code: "hash_mismatch", at: ago(140)))
+            write("things.read.items", "things", "data-plane", "auto", at: ago(130))
+            write("apple.read.list_events", "apple-eventkit", "data-plane", "auto", at: ago(129))
+            alone("demo-marked", "Marked 3 messages read in Gmail", at: ago(110))
+            stop(Stopped(
+                id: "demo-failed", kind: "things.add_todo", connector: "things", title: "Renew the slip 22 lease",
+                outcome: "refused", code: "session_unavailable", at: ago(90)))
+            ask("demo-books", title: "Return the library books", at: ago(70))
+            step(
+                "demo-books", from: "pending", to: "rejected", "gate", "gate", "Already done in Things, so eido let it go",
+                title: "Return the library books", at: ago(70), reason: "todo_completed")
+            approved("demo-sent", "Sent an email from Gmail", at: ago(45))
+            write("egress_allowed", "gmail", "gate", "gate", at: ago(30))
+            alone("demo-plants", "Added a to-do in Things", title: "Water the plants", at: ago(20))
+        }
     }
 
-    static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? { nil }
+    // MARK: Answers
+
+    static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
+        if request.matches("GET", "/api/gate/audit") { return page(request, world.activity) }
+        if request.matches("GET", "/api/gate/audit/chain") {
+            return .ok(["ok": true, "rows": .number(Double(world.activity.rows.count))])
+        }
+        if request.matches("GET", "/api/gate/executions/not-run") {
+            return .ok(["items": .array(world.activity.stopped.reversed().map(item))])
+        }
+        if request.matches("GET", "/api/gate/approvals/*/history") { return history(request.path[3], world.activity) }
+        if request.matches("GET", "/api/gate/approvals/*/kept") { return kept(request.path[3], world) }
+        if request.matches("POST", "/api/gate/approvals/*/again") { return again(request.path[3], &world) }
+        if request.matches("POST", "/api/gate/executions/*/undo") { return undo(request.path[3], &world) }
+        if request.matches("POST", "/api/gate/executions/*/retry") { return retry(request.path[3], &world) }
+        if request.matches("POST", "/api/gate/executions/*/discard-draft") { return discardDraft(request.path[3], &world) }
+        if request.matches("POST", "/api/gate/executions/*/resolve") {
+            return resolve(request.path[3], happened: request.body["happened"]?.bool ?? false, &world)
+        }
+        return nil
+    }
+
+    private static func page(_ request: DemoRequest, _ state: State) -> DemoReply {
+        let before = request.query["before"].flatMap { Int($0) } ?? Int.max
+        let limit = request.query["limit"].flatMap { Int($0) } ?? 50
+        let everything = request.query["view"] == nil
+        let found = state.rows.reversed().filter { row in
+            row.seq < before && (everything || !ActivityWords.isRead(row.action))
+        }
+        var reply: [String: JSONValue] = ["entries": .array(found.prefix(limit).map(entry))]
+        if found.count > limit { reply["nextBefore"] = .number(Double(found[limit - 1].seq)) }
+        return .ok(.object(reply))
+    }
+
+    private static func entry(_ row: State.Row) -> JSONValue {
+        var entry: [String: JSONValue] = [
+            "seq": .number(Double(row.seq)), "ts": demoStamp(row.at), "actor": .string(row.actor),
+            "displayActor": .string(row.shown), "undo": .string(row.undo), "action": .string(row.action),
+            "target": .string(row.target), "detailHash": .string(ApprovalChallenge.hash(of: "demo row \(row.seq)")),
+        ]
+        if let description = row.description { entry["description"] = .string(description) }
+        if let title = row.title { entry["title"] = .string(title) }
+        return .object(entry)
+    }
+
+    private static func item(_ stopped: State.Stopped) -> JSONValue {
+        var item: [String: JSONValue] = [
+            "id": .string(stopped.id), "kind": .string(stopped.kind), "connector": .string(stopped.connector),
+            "outcome": .string(stopped.outcome), "code": .string(stopped.code), "at": demoStamp(stopped.at),
+        ]
+        if let title = stopped.title { item["title"] = .string(title) }
+        return .object(item)
+    }
+
+    private static func history(_ id: String, _ state: State) -> DemoReply {
+        guard let steps = state.steps[id] else { return .refuse(404, "not_found") }
+        let entries = steps.map { step -> JSONValue in
+            var entry: [String: JSONValue] = [
+                "at": demoStamp(step.at), "from": step.from.map(JSONValue.string) ?? .null, "to": .string(step.to),
+                "actor": .string(step.actor),
+            ]
+            if let reason = step.reason { entry["reason"] = .string(reason) }
+            return .object(entry)
+        }
+        return .ok(["intentId": .string(id), "entries": .array(entries)])
+    }
+
+    private static func undo(_ id: String, _ world: inout DemoWorld) -> DemoReply {
+        guard let index = world.activity.rows.firstIndex(where: { $0.target == id && $0.undo == "available" })
+        else { return .refuse(409, "already_decided") }
+        world.activity.rows[index].undo = "done"
+        world.activity.write("undo", id, "executor", "auto", at: Date())
+        world.activity.steps[id, default: []].append(
+            State.Step(at: Date(), from: "executed", to: "executed", actor: "executor", reason: "undone"))
+        return .ok(["id": .string(id), "undone": true])
+    }
+
+    private static func retry(_ id: String, _ world: inout DemoWorld) -> DemoReply {
+        guard let item = world.activity.stopped.first(where: { $0.id == id && $0.outcome == "refused" })
+        else { return .refuse(409, "already_decided") }
+        world.activity.stopped.removeAll { $0.id == id }
+        world.activity.step(
+            id, from: "approved", to: "executed", "executor", "you", "Added a to-do in Things", title: item.title,
+            at: Date(), undo: "available")
+        return .ok(["id": .string(id), "execution": "executed"])
+    }
+
+    private static func resolve(_ id: String, happened: Bool, _ world: inout DemoWorld) -> DemoReply {
+        guard let item = world.activity.stopped.first(where: { $0.id == id && $0.outcome != "refused" })
+        else { return .refuse(409, "outcome_not_unknown") }
+        settle(item, happened: happened, &world)
+        return .ok(["id": .string(id), "state": happened ? "executed" : "failed"])
+    }
+
+    private static func settle(_ item: State.Stopped, happened: Bool, _ world: inout DemoWorld) {
+        world.activity.stopped.removeAll { $0.id == item.id }
+        world.activity.step(
+            item.id, from: item.outcome == "failed" ? "failed" : "approved", to: happened ? "executed" : "failed",
+            "approver", "you", happened ? "You said that it went through" : "You said that it did not go through",
+            title: item.title, at: Date(),
+            reason: happened ? "owner_resolved_happened" : "owner_resolved_not_happened")
+    }
+
+    // MARK: The altered email
+
+    private static func kept(_ id: String, _ world: DemoWorld) -> DemoReply {
+        guard let item = world.activity.stopped.first(where: { $0.id == id && $0.code == "hash_mismatch" })
+        else { return .refuse(404, "not_found") }
+        let approved = marinaEmail(price: "$412.80")
+        return .ok([
+            "intentId": .string(id), "kind": .string(item.kind), "state": "failed", "approved": .string(approved),
+            "approvedHash": .string(ApprovalChallenge.hash(of: approved)),
+            "current": .string(marinaEmail(price: "$912.80")), "happenedAt": demoStamp(item.at),
+        ])
+    }
+
+    /// A new proposal from the approved copy.
+    private static func again(_ id: String, _ world: inout DemoWorld) -> DemoReply {
+        guard let item = world.activity.stopped.first(where: { $0.id == id && $0.code == "hash_mismatch" })
+        else { return .refuse(404, "not_found") }
+        settle(item, happened: false, &world)
+        return .ok(propose("\(id)-again", kind: item.kind, payload: marinaEmail(price: "$412.80"), &world))
+    }
+
+    /// Moving the draft to the trash is a change of its own, so it waits for Sam too.
+    private static func discardDraft(_ id: String, _ world: inout DemoWorld) -> DemoReply {
+        guard id == "demo-draft" else { return .refuse(409, "unavailable") }
+        let payload = #"{"args":{"messageIds":["demo-draft-message"]},"connector":"gmail","kind":"email.trash"}"#
+        let made = propose("\(id)-discard", kind: "email.trash", payload: payload, &world)
+        return .ok(["id": made["intentId"] ?? "", "tier": "approval", "state": "pending"])
+    }
+
+    /// A proposal that waits for Sam, prepared as the gate prepares one.
+    private static func propose(
+        _ name: String, kind: String, payload: String, _ world: inout DemoWorld
+    ) -> JSONValue {
+        world.activity.proposals += 1
+        let nonce = Data(repeating: UInt8(truncatingIfNeeded: world.activity.proposals), count: 32)
+        return [
+            "intentId": .string("\(name)-\(world.activity.proposals)"), "kind": .string(kind), "origin": "reactive",
+            "state": "pending", "payload": .string(payload),
+            "payloadHash": .string(ApprovalChallenge.hash(of: payload)), "nonce": .string(Base64URL.encode(nonce)),
+            "documentIds": [],
+        ]
+    }
+
+    /// The email as the gate stores it: canonical JSON, its keys in order.
+    private static func marinaEmail(price: String) -> String {
+        let body = "Hi there,\n\nSlip 22 is fine at \(price) a month from January. Please send the new lease and I'll sign it.\n\nSam"
+        return #"{"args":{"body":\#(ApprovalChallenge.quoted(body)),"subject":"Slip 22 for next year","to":["office@harbormarina.example.com"]},"connector":"gmail","kind":"email.send"}"#
+    }
 }
