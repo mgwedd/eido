@@ -7,7 +7,7 @@ struct DemoApp {
 
     let app: XCUIApplication
 
-    /// Starts the app at its setup screen.
+    /// Starts the app at its first screen.
     static func launch(_ look: Look) -> DemoApp {
         XCUIDevice.shared.appearance = look == .dark ? .dark : .light
         let app = XCUIApplication()
@@ -19,11 +19,30 @@ struct DemoApp {
         return DemoApp(app: app)
     }
 
-    /// Opens the demo from the setup screen. The day is the first card in the chat.
-    func enter() {
-        let button = app.buttons["Try the demo"]
+    /// Taps a button of the first screen. In large text it can be further down.
+    func tapFirst(_ title: String) {
+        let button = app.buttons[title]
         for _ in 0..<4 where !(button.waitForExistence(timeout: 10) && button.isHittable) { app.swipeUp() }
         button.tap()
+    }
+
+    /// Opens a page from the first screen, and waits for its title.
+    func openPage(_ button: String, title: String) {
+        tapFirst(button)
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10), "\(title) did not open")
+        settle()
+    }
+
+    /// Back to the first screen from the page with this title.
+    func goBack(from title: String) {
+        app.navigationBars[title].buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Try the demo"].waitForExistence(timeout: 10), "\(title) did not close")
+        settle()
+    }
+
+    /// Opens the demo from the first screen. The day is the first card in the chat.
+    func enter() {
+        tapFirst("Try the demo")
         XCTAssertTrue(app.buttons["Everything"].waitForExistence(timeout: 10), "The demo did not open")
         settle()
     }

@@ -1,126 +1,188 @@
 import SwiftUI
 
-/// Recovery with the owner's recovery key, reached from the enrolment screen. Starting it opens
-/// a 24-hour delay on the gate; after that, this iPhone enrols a new Secure Enclave key. Cancelling
+/// Recovery with the owner's recovery key, reached from the first screen or the setup form. Starting it
+/// opens a 24-hour delay on the gate; after that, this iPhone enrols a new Secure Enclave key. Cancelling
 /// is done from another enrolled device or the web Admin page.
 struct RecoveryView: View {
     let model: AppModel
     @State private var server = ""
     @State private var recoveryKey = ""
-    @FocusState private var focus: Field?
+    @State private var isWorking = false
+    @FocusState private var focus: SetupPlace?
     @Environment(\.scenePhase) private var scenePhase
-
-    private enum Field { case server, key }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Form {
-            Section("Eido address") {
-                TextField("eido.tailnet-name.ts.net:8443", text: $server)
-                    .textContentType(.URL)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.next)
-                    .focused($focus, equals: .server)
-                    .onSubmit { focus = .key }
-                    .disabled(model.recoveryWindow != nil)
+        ScrollViewReader { proxy in
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                page(model.recoveryWindow, stage: model.recoveryWindow?.stage(at: context.date))
             }
-            Section {
-                SecureField("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", text: $recoveryKey)
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .font(.body.monospaced())
-                    .submitLabel(.go)
-                    .focused($focus, equals: .key)
-            } header: {
-                Text("Recovery key")
-            }
-            if let window = model.recoveryWindow {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    pending(window, stage: window.stage(at: context.date))
-                }
-            } else {
-                Section {
-                    Button(action: start) {
-                        HStack {
-                            Text("Start recovery")
-                            if model.isBusy { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(model.isBusy || server.isEmpty || recoveryKey.isEmpty)
-                } footer: {
-                    Text("Recovery waits 24 hours before this iPhone can finish it. Your other devices are alerted.")
+            .onChange(of: model.recoveryNotice) { _, notice in
+                guard let notice else { return }
+                withAnimation(Motion.settle(reduceMotion)) {
+                    proxy.scrollTo(Self.place(of: notice, isPending: model.recoveryWindow != nil), anchor: .center)
                 }
             }
-            if let message = Self.message(model.recoveryNotice) {
-                Section { Text(message).foregroundStyle(Palette.stopped) }
-                    .accessibilityLabel("Recovery problem: \(message)")
-            }
-            if model.unsettled == .recovery { SetupCheck(model: model) }
         }
         .navigationTitle("Recover")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear { if server.isEmpty, let origin = model.recoveryOrigin ?? model.origin { server = origin.string } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refreshRecovery() } }
         }
     }
 
+    private func page(_ window: RecoveryWindow?, stage: RecoveryWindow.Stage?) -> some View {
+        FootedPage {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let message = problem(at: .page) { SetupProblem(text: message) }
+                    if let window, let stage {
+                        pending(window, stage: stage)
+                    } else {
+                        Text("Recovery waits 24 hours before this iPhone can finish it. Your other devices are alerted.")
+                            .foregroundStyle(Palette.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id(SetupPlace.page)
+                if window == nil {
+                    AddressField(text: $server, problem: problem(at: .address), focus: $focus)
+                }
+                // Asked for only where it is used: to start, and to finish.
+                if stage == nil || stage == .ready { keyField }
+            }
+        } foot: {
+            let isUnsettled = model.unsettled == .recovery
+            if isUnsettled { SetupCheck(model: model) }
+            if stage == nil {
+                SetupButton(
+                    title: "Start recovery", isWorking: isWorking, isMain: !isUnsettled, symbol: nil, model: model,
+                    action: start)
+            }
+            if stage == .ready {
+                SetupButton(
+                    title: "Finish recovery with Face ID", isWorking: isWorking, isMain: !isUnsettled, model: model,
+                    action: finish)
+            }
+            if stage != nil, !isUnsettled {
+                Button("Check status") { Task { await model.refreshRecovery() } }
+                    .buttonStyle(.outlineWide)
+                    .disabled(model.isBusy)
+            }
+        }
+    }
+
+    private var keyField: some View {
+        SetupField(title: "Recovery key", problem: problem(at: .secret)) {
+            SecureField(
+                "Recovery key", text: $recoveryKey,
+                prompt: Text(verbatim: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX").foregroundStyle(Palette.muted)
+            )
+            .textInputAutocapitalization(.characters)
+            .font(.body.monospaced())
+            .submitLabel(.done)
+            .focused($focus, equals: .secret)
+        }
+        .onTapGesture { focus = .secret }
+        .id(SetupPlace.secret)
+    }
+
     @ViewBuilder
     private func pending(_ window: RecoveryWindow, stage: RecoveryWindow.Stage) -> some View {
-        Section {
-            LabeledContent("Started", value: window.startedAt.formatted(date: .abbreviated, time: .shortened))
-            LabeledContent("Ready from", value: window.maturesAt.formatted(date: .abbreviated, time: .shortened))
-            LabeledContent("Ends", value: window.expiresAt.formatted(date: .abbreviated, time: .shortened))
-        } header: {
-            Text("Recovery pending")
-        } footer: {
-            Text("To cancel, use another enrolled device or the web Admin page.")
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            StateDot(state: Self.mark(stage))
+            Text(Self.stageTitle(stage)).font(.headline).foregroundStyle(Palette.ink)
         }
-        Section {
-            Button(action: complete) {
-                HStack {
-                    Text("Complete recovery with Face ID")
-                    if model.isBusy { Spacer(); ProgressView() }
-                }
-            }
-            .disabled(model.isBusy || stage != .ready || recoveryKey.isEmpty)
-            Button("Check status") { Task { await model.refreshRecovery() } }
-                .disabled(model.isBusy)
-        } footer: {
-            Text(Self.stageMessage(stage))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        Text(Self.stageMessage(stage)).foregroundStyle(Palette.secondary)
+        ThingRows {
+            moment("Started", window.startedAt)
+            moment("Ready from", window.maturesAt)
+            moment("Ends", window.expiresAt)
         }
+        if stage != .expired {
+            Text("To cancel, use another device that is set up or the web Admin page.").modifier(Aside())
+        }
+    }
+
+    private func moment(_ title: String, _ date: Date) -> some View {
+        ThingRow(title: title, detail: date.formatted(date: .abbreviated, time: .shortened)) { EmptyView() }
     }
 
     private func start() {
-        focus = nil
-        Task { await model.startRecovery(server: server, recoveryKey: recoveryKey) }
+        work { await model.startRecovery(server: SetupText.address(server), recoveryKey: recoveryKey) }
     }
 
-    private func complete() {
+    private func finish() {
+        work { await model.completeRecovery(recoveryKey: recoveryKey) }
+    }
+
+    private func work(_ step: @escaping @MainActor () async -> Void) {
         focus = nil
-        Task { await model.completeRecovery(recoveryKey: recoveryKey) }
+        Task {
+            isWorking = true
+            await step()
+            isWorking = false
+        }
+    }
+
+    private func problem(at place: SetupPlace) -> String? {
+        if let notice = model.recoveryNotice, Self.place(of: notice, isPending: model.recoveryWindow != nil) == place {
+            return Self.message(notice)
+        }
+        // Still so while it is being checked, and beside a mistyped key.
+        return place == .page && model.unsettled == .recovery ? SetupCheck.unconfirmed : nil
+    }
+
+    /// Where a notice is said: beside what caused it. While a recovery is pending there is no address
+    /// to change.
+    static func place(of notice: RecoveryNotice, isPending: Bool) -> SetupPlace {
+        switch notice {
+        case .invalidServer, .offline: isPending ? .page : .address
+        case .invalidKey: .secret
+        case .refused, .ended, .notReady, .secureEnclaveUnavailable, .cancelled, .biometryFailed, .unconfirmed, .notSetUp,
+             .failed: .page
+        }
+    }
+
+    private static func mark(_ stage: RecoveryWindow.Stage) -> FlowState {
+        switch stage {
+        case .waiting: .done
+        case .ready: .waiting
+        case .expired: .stopped
+        }
+    }
+
+    private static func stageTitle(_ stage: RecoveryWindow.Stage) -> String {
+        switch stage {
+        case .waiting: "Recovery pending"
+        case .ready: "Ready to finish"
+        case .expired: "This recovery lapsed"
+        }
     }
 
     static func stageMessage(_ stage: RecoveryWindow.Stage) -> String {
         switch stage {
-        case .waiting: "Complete recovery opens when the 24-hour delay ends."
-        case .ready: "The delay is over. Completing makes a new key on this iPhone and shows a new recovery key."
-        case .expired: "This recovery lapsed. Start again with your recovery key."
+        case .waiting: "You can finish it here when the 24 hours are over."
+        case .ready: "The 24 hours are over. Finishing makes a new key on this iPhone and shows a new recovery key."
+        case .expired: "Check the status, then start again with your recovery key."
         }
     }
 
     static func message(_ notice: RecoveryNotice?) -> String? {
         switch notice {
         case nil: nil
-        case .invalidServer: "That is not an Eido address. Use the https address from your tailnet, port included."
-        case .invalidKey: "Enter the recovery key you stored when Eido was first set up."
+        case .invalidServer: "That is not an eido address. Use the https address your Mac shows, port included."
+        case .invalidKey: "Enter the recovery key you stored when eido was first set up."
         case .refused:
             "Recovery refused. The key may be wrong or already replaced, or the recovery is not ready or has lapsed."
         case .ended: "This recovery is no longer pending. It was cancelled from another device, or it lapsed."
         case .notReady: "The 24-hour delay has not ended, or this recovery has lapsed."
-        case .offline: "Can't reach Eido. Check that Tailscale is connected."
+        case .offline: "Can't reach eido. Check that Tailscale is connected."
         case .secureEnclaveUnavailable:
-            "This device cannot make a Secure Enclave key. Eido needs an iPhone with Face ID and a passcode."
+            "This device can't make a Secure Enclave key. eido needs an iPhone with Face ID and a passcode."
         case .cancelled: "Face ID was cancelled. Recovery is still pending."
         case .biometryFailed: "Face ID did not match. Recovery is still pending."
         case .unconfirmed: SetupCheck.unconfirmed
