@@ -1,5 +1,5 @@
 import {
-  INTENT_KINDS,
+  MODEL_INTENT_KINDS,
   REVIEWED_MANIFESTS,
   validateConnectorManifest,
 } from "@eido/schemas"
@@ -21,7 +21,7 @@ const tool = (name: string): ToolDef => ({
 
 // The intent verbs from the schemas, plus read verbs a caller adds for lookups.
 const READS = ["index.search", "email.read", "calendar.list"]
-const CATALOG: ToolDef[] = [...INTENT_KINDS, ...READS].map(tool)
+const CATALOG: ToolDef[] = [...MODEL_INTENT_KINDS, ...READS].map(tool)
 const names = (tools: ToolDef[]) => tools.map((t) => t.function.name)
 
 describe("selectTools", () => {
@@ -285,7 +285,7 @@ describe("selectTools", () => {
     expect(offered("add a todo to call the dentist")).toEqual([])
     expect(offered("cancel the meeting with Ana")).toEqual([])
     expect(offered("cancel my passport todo", "ask")).toEqual([])
-    expect(INTENT_KINDS).toEqual(
+    expect(MODEL_INTENT_KINDS).toEqual(
       expect.arrayContaining([...ID_DEPENDENT_THINGS_KINDS])
     )
   })

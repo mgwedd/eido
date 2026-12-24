@@ -70,6 +70,8 @@ import { BRIEF_PATH, briefRoute } from "./brief-route"
 import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
 import type { CallerRole, RoleGuard } from "./caller-role"
+import { catchUpRoute } from "./catch-up-route"
+import type { CatchUpDeps } from "./catch-up-route"
 import {
   MAIL_ARCHIVE_PATH,
   MAIL_COUNT_PATH,
@@ -220,6 +222,8 @@ export interface ApiDeps {
   documents?: DocumentsDeps
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
+  /** The catch-up: the whole inbox in groups, and clearing them. When absent, `/catch-up` is not served. */
+  catchUp?: CatchUpDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
@@ -266,6 +270,7 @@ const STATUS: Record<ErrorCode, number> = {
   gate_unavailable: 503,
   gate_refused: 422,
   connector_paused: 409,
+  changed: 409,
   draft_exists: 409,
   no_draft: 422,
   unauthenticated: 401,
@@ -816,6 +821,14 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: toFieldErrors(intent.errors),
         })
       }
+      // Its groups and their names must be the ones core made, so only the catch-up proposes one.
+      if (intent.value.kind === "email.sort") {
+        return failure("invalid", "invalid input", {
+          fields: [
+            { field: "intent.kind", message: "is proposed by /catch-up/clear" },
+          ],
+        })
+      }
       const proposal: IntentProposal = {
         ...validation.value,
         intent: intent.value,
@@ -1158,6 +1171,32 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await mailArchiveRoute(deps.mail, validation.value.address)
       if (result.ok) return json(result.body, 201)
       return failure(result.code, result.message)
+    }
+
+    if (deps.catchUp !== undefined) {
+      const answer = await catchUpRoute(
+        deps.catchUp,
+        {
+          method,
+          path,
+          params: url.searchParams,
+          json: () => readJson(request),
+        },
+        deps.now?.() ?? new Date()
+      )
+      if (answer !== undefined) {
+        if (answer.ok) return json(answer.body, answer.status)
+        if (answer.allow !== undefined) return notAllowed(...answer.allow)
+        if (answer.issues !== undefined)
+          return failure("invalid", "invalid input", {
+            fields: toFieldErrors(answer.issues),
+          })
+        return failure(
+          answer.code,
+          answer.message,
+          answer.fields === undefined ? {} : { fields: answer.fields }
+        )
+      }
     }
 
     const mailSignalsMatch = MAIL_SIGNALS_PATH.exec(path)

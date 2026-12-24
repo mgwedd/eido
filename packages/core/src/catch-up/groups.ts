@@ -1,0 +1,255 @@
+import { createHash } from "node:crypto"
+import type { DatabaseSync } from "node:sqlite"
+import type {
+  CoreApiCatchUpGroup,
+  CoreApiCatchUpMessages,
+  CoreApiCatchUpSender,
+  MailSortChange,
+} from "@eido/schemas"
+import { messageReader, shortAddress } from "../mail/threads"
+import { defaultChange } from "./change"
+import type { InboxMessage } from "./facts"
+import type { OwnMailbox, Place } from "./sort"
+import type { OwnerEdits } from "./store"
+import { isCategory, KEPT, STUCK } from "./types"
+import type { FiledEntry } from "./types"
+
+// The groups of the catch-up, from the place of every message and what the owner changed. Each
+// message is in exactly one, so together they are the inbox.
+
+const TOP_SENDERS = 5
+const EXAMPLES = 3
+const PAGE = 100
+const MAX_SUBJECT = 300
+const MAX_NAME = 60
+
+/** The groups in the order they are shown: what is cleared, then what stays. */
+const NAMES: readonly (readonly [string, string])[] = [
+  ["newsletters", "Newsletters"],
+  ["notices", "Notices"],
+  ["receipts", "Receipts"],
+  ["accounts", "Accounts"],
+  ["travel", "Travel"],
+  ["events", "Events"],
+  ["social", "Social"],
+  ["shopping", "Shopping"],
+  ["replies", "Replies"],
+  ["dates", "Dates"],
+  ["people", "People"],
+  ["starred", "Starred"],
+  ["recent", "Last 3 days"],
+  ["suspicious", "Suspicious"],
+  ["unsure", "Not sure"],
+  [KEPT, "Kept"],
+  [STUCK, "Cannot be moved"],
+]
+const ORDER = new Map(NAMES.map(([id], index) => [id, index]))
+const NAME_OF = new Map(NAMES)
+
+/** Groups that are never cleared, so the owner cannot turn them on. */
+export const isLocked = (id: string): boolean => id === KEPT || id === STUCK
+
+/** The id of the group made from one of the owner's labels or folders. */
+const mailboxId = (kind: FiledEntry["kind"], name: string): string =>
+  `label-${createHash("sha256").update(`${kind}\0${name}`).digest("hex").slice(0, 16)}`
+
+export function ownMailboxes(db: DatabaseSync): Map<string, OwnMailbox> {
+  return new Map(
+    db
+      .prepare("SELECT DISTINCT kind, name FROM catch_up_labels")
+      .all()
+      .map((row) => {
+        const kind = row["kind"] === "folder" ? "folder" : "label"
+        const name = String(row["name"])
+        const id = mailboxId(kind, name)
+        return [id, { id, kind, name }]
+      })
+  )
+}
+
+export interface Group {
+  id: string
+  name: string
+  kind: CoreApiCatchUpGroup["kind"]
+  on: boolean
+  change: MailSortChange
+  messages: InboxMessage[]
+  why: ReadonlyMap<InboxMessage, Place["why"]>
+}
+
+/** The address a sender is shown and counted under. */
+const UNKNOWN = "unknown"
+const addressOf = ({ sender }: InboxMessage): string =>
+  sender === "" ? UNKNOWN : shortAddress(sender)
+
+const dateOf = ({ date, mail }: InboxMessage): string | null =>
+  date ?? mail?.date ?? null
+const time = (message: InboxMessage): number => {
+  const at = Date.parse(dateOf(message) ?? "")
+  return Number.isNaN(at) ? 0 : at
+}
+
+export function groupInbox(
+  messages: readonly InboxMessage[],
+  places: readonly Place[],
+  { groups: edits }: OwnerEdits
+): Group[] {
+  const found = new Map<
+    string,
+    {
+      place: Place
+      messages: InboxMessage[]
+      why: Map<InboxMessage, Place["why"]>
+    }
+  >()
+  for (const [index, message] of messages.entries()) {
+    const place = places[index]
+    if (place === undefined) continue
+    const known = found.get(place.group)
+    if (known === undefined)
+      found.set(place.group, {
+        place,
+        messages: [message],
+        why: new Map([[message, place.why]]),
+      })
+    else {
+      known.messages.push(message)
+      known.why.set(message, place.why)
+    }
+  }
+  return [...found]
+    .map(([id, { place, messages: held, why }]): Group => {
+      const edit = isLocked(id) ? undefined : edits.get(id)
+      const first = (NAME_OF.get(id) ?? place.own?.name ?? id).slice(
+        0,
+        MAX_NAME
+      )
+      const name = edit?.name ?? first
+      return {
+        id,
+        name,
+        kind: place.kind,
+        on:
+          edit?.on ??
+          (!isLocked(id) && (isCategory(place.kind) || place.kind === "label")),
+        change:
+          edit?.change ?? defaultChange(place.kind, name, first, place.own),
+        // Newest first; the sort is stable, so equal dates keep the mailbox's order.
+        messages: held.sort((a, b) => time(b) - time(a)),
+        why,
+      }
+    })
+    .sort(
+      (a, b) =>
+        // The owner's own labels come after the categories, before what stays.
+        rank(a) - rank(b) || b.messages.length - a.messages.length
+    )
+}
+
+const FIRST_THAT_STAYS = ORDER.get("replies") ?? 0
+const rank = ({ id }: Group): number => ORDER.get(id) ?? FIRST_THAT_STAYS - 0.5
+
+type Reader = ReturnType<typeof messageReader>
+
+function sendersOf(
+  group: Group,
+  from: number,
+  count: number,
+  read: Reader
+): { all: number; page: CoreApiCatchUpSender[] } {
+  const senders = new Map<string, InboxMessage[]>()
+  for (const message of group.messages) {
+    const address = addressOf(message)
+    const known = senders.get(address)
+    if (known === undefined) senders.set(address, [message])
+    else known.push(message)
+  }
+  const page = [...senders]
+    .sort(
+      ([a, x], [b, y]) => y.length - x.length || (a < b ? -1 : a > b ? 1 : 0)
+    )
+    .slice(from, from + count)
+    .map(([address, messages]): CoreApiCatchUpSender => {
+      const [newest] = messages
+      const mail = messages.find((message) => message.mail !== undefined)?.mail
+      return {
+        address,
+        name:
+          mail === undefined
+            ? null
+            : read.party({ sha256: mail.sha256, sender: mail.sender }).name,
+        count: messages.length,
+        group: group.id,
+        why:
+          (newest === undefined ? undefined : group.why.get(newest)) ??
+          "unsure",
+      }
+    })
+  return { all: senders.size, page }
+}
+
+/** What is shown of a message. One that is not indexed has no subject, and nothing to open. */
+const example = (message: InboxMessage): CoreApiCatchUpMessages["messages"] =>
+  message.mail === undefined
+    ? []
+    : [
+        {
+          documentId: message.mail.sha256,
+          from: addressOf(message),
+          subject: message.mail.subject.slice(0, MAX_SUBJECT) || null,
+          date: dateOf(message),
+        },
+      ]
+
+export function describeGroup(
+  db: DatabaseSync,
+  group: Group
+): CoreApiCatchUpGroup {
+  const { all, page } = sendersOf(
+    group,
+    0,
+    TOP_SENDERS,
+    messageReader(db, null)
+  )
+  return {
+    id: group.id,
+    name: group.name,
+    kind: group.kind,
+    count: group.messages.length,
+    unread: group.messages.filter(({ unread }) => unread).length,
+    on: group.on,
+    change: group.change,
+    guessed: [...group.why.values()].filter((why) => why === "model").length,
+    senders: page,
+    senderCount: all,
+    examples: group.messages.flatMap(example).slice(0, EXAMPLES),
+  }
+}
+
+/** A group's senders, most mail first, or with a sender the mail from it, newest first. */
+export function groupPage(
+  db: DatabaseSync,
+  group: Group,
+  { sender, offset }: { sender: string | null; offset: number }
+): CoreApiCatchUpMessages {
+  const next = (all: number): number | null =>
+    offset + PAGE < all ? offset + PAGE : null
+  if (sender === null) {
+    const { all, page } = sendersOf(
+      group,
+      offset,
+      PAGE,
+      messageReader(db, null)
+    )
+    return { senders: page, messages: [], next: next(all) }
+  }
+  const wanted = sender.trim().toLowerCase()
+  const messages = group.messages
+    .filter((message) => addressOf(message) === wanted)
+    .flatMap(example)
+  return {
+    senders: [],
+    messages: messages.slice(offset, offset + PAGE),
+    next: next(messages.length),
+  }
+}

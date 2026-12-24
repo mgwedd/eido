@@ -407,6 +407,73 @@ export async function syncGmail(
   return results
 }
 
+/** The stream of `indexGmailMessages`: its cursor says only that it ran. */
+const BACKFILL_STREAM = "backfill"
+const BACKFILL_BATCH = 40
+/** Each read is one message; Gmail allows about 50 of them a second. */
+const BACKFILL_AT_ONCE = 4
+
+/**
+ * Indexes the named messages that are not in the index yet: the ones a label's full sync left out,
+ * which stops at `fullSyncLimit`. Each batch commits on its own, so a run cut off goes on where it
+ * stopped. A message Gmail no longer has, or one over the gate's size limit, is left out. Attached
+ * PDFs are stored with no text: this can be thousands of old messages, and only their mail is wanted.
+ */
+export async function indexGmailMessages(
+  db: DatabaseSync,
+  client: Pick<GmailClient, "getMessage">,
+  ids: readonly string[],
+  account: IngestAccount,
+  options: {
+    signal?: AbortSignal
+    onProgress?: (done: number) => void
+    onBatchCommitted?: () => void
+  } = {}
+): Promise<void> {
+  const entityId = await ingestEntityId(GMAIL_CONNECTOR, account)
+  const mailboxId = account.accountRef
+  const known = db.prepare(
+    `SELECT 1 FROM documents d JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
+     WHERE d.source = ? AND d.source_ref = ? AND m.mailbox_id = ? LIMIT 1`
+  )
+  const wanted = ids.filter(
+    (id) =>
+      known.get(GMAIL_SOURCE, id, mailboxId.trim().toLowerCase()) === undefined
+  )
+  const read = async (id: string): Promise<IndexedDocument[]> => {
+    try {
+      const message = await client.getMessage(id)
+      return await toDocuments(message, entityId, undefined, mailboxId)
+    } catch (error) {
+      if (
+        error instanceof GmailError &&
+        (error.code === "not_found" || error.code === "too_large")
+      )
+        return []
+      throw error
+    }
+  }
+  for (let start = 0; start < wanted.length; start += BACKFILL_BATCH) {
+    const batch = wanted.slice(start, start + BACKFILL_BATCH)
+    const documents: IndexedDocument[] = []
+    for (let at = 0; at < batch.length; at += BACKFILL_AT_ONCE) {
+      if (options.signal?.aborted === true) return
+      const some = batch.slice(at, at + BACKFILL_AT_ONCE)
+      documents.push(...(await Promise.all(some.map(read))).flat())
+    }
+    await writeQueueFor(db).run(() =>
+      ingestBatch(db, {
+        connector: GMAIL_CONNECTOR,
+        stream: BACKFILL_STREAM,
+        documents,
+        nextCursor: String(start + batch.length),
+      })
+    )
+    options.onProgress?.(ids.length - wanted.length + start + batch.length)
+  }
+  if (wanted.length > 0) options.onBatchCommitted?.()
+}
+
 /** Runs Gmail's existing cursor-safe sync only while the gate says the connector may be tried. */
 export async function syncGmailWithHealth(
   gate: ConnectorHealthReader,

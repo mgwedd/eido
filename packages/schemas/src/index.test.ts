@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import {
   INTENT_KINDS,
+  MODEL_INTENT_KINDS,
   INTENT_PROMPT_TEXT,
   INTENT_RESULT_JSON_SCHEMA,
   DOCUMENT_TYPE_LABELS,
@@ -608,6 +609,9 @@ VALID["messages.send"] = {
 
 const EXPECTED_KINDS = Object.keys(VALID)
 
+const isOffered = (kind: string): boolean =>
+  MODEL_INTENT_KINDS.some((offered) => offered === kind)
+
 function intent(kind: string, args: unknown = VALID[kind]) {
   // The one kind that never goes without a connector.
   return kind === "email.sort"
@@ -844,6 +848,26 @@ describe("verbs", () => {
 
   test("INTENT_KINDS is exactly the specified verb list", () => {
     expect([...INTENT_KINDS].sort()).toEqual([...EXPECTED_KINDS].sort())
+  })
+
+  test("a sort is a valid intent that no model is offered or can answer with", () => {
+    const sort = intent("email.sort")
+    expect(validateIntent(sort).ok).toBe(true)
+    expect(validateIntent({ ...sort, connector: undefined }).ok).toBe(false)
+    expect(INTENT_KINDS.filter((kind) => kind === "email.sort")).toEqual([
+      "email.sort",
+    ])
+    expect(INTENT_KINDS.filter((kind) => !isOffered(kind))).toEqual([
+      "email.sort",
+    ])
+    expect(INTENT_PROMPT_TEXT).not.toContain("email.sort")
+    expect(JSON.stringify(INTENT_RESULT_JSON_SCHEMA)).not.toContain(
+      "email.sort"
+    )
+    const reply = (intents: unknown[]) =>
+      validateIntentResult({ result: "intents", intents }).ok
+    expect(reply([intent("email.archive")])).toBe(true)
+    expect(reply([intent("email.archive"), sort])).toBe(false)
   })
 
   test("one schema file per verb, named intent-<area>-<verb>.schema.json", () => {

@@ -5,6 +5,7 @@ export const SCHEMA_VERSION = 0
 export * from "./generated/types"
 export {
   INTENT_KINDS,
+  MODEL_INTENT_KINDS,
   INTENT_PROMPT_TEXT,
   INTENT_RESULT_JSON_SCHEMA,
   extractionCandidatesJsonSchema,
@@ -96,6 +97,7 @@ export {
   validateGateMailFlagList,
   validateGateMailEntries,
   validateGateMailSortList,
+  validateMailSortChange,
   validateGateMailSortListSaved,
   validateGateMailSortStatus,
   validateGateMailSortUndoRequest,
