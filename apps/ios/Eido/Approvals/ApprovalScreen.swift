@@ -27,6 +27,8 @@ private struct ApprovalPane: View {
     /// Where to go after this one, kept while this one was still in the list.
     @State private var upcoming: String?
     @State private var wasListed = false
+    /// The list held this one once, so a list without it is one that was read after the decision.
+    @State private var wasSeen = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -49,7 +51,7 @@ private struct ApprovalPane: View {
     }
 
     /// How many still wait after this one, once it is decided and the list came back without it.
-    private var left: Int? { model.step.isOver ? session.waiting.left(after: [model.intentId]) : nil }
+    private var left: Int? { model.step.isOver && wasSeen ? session.waiting.left(after: [model.intentId]) : nil }
 
     /// The to-do is already settled in Things, so turning this down comes first. A finished to-do
     /// can still be changed, unless Things no longer has it.
@@ -197,6 +199,7 @@ private struct ApprovalPane: View {
             ApprovalEditor(session: session, approval: approval) { fresh in
                 isEditing = false
                 wasListed = false
+                wasSeen = false
                 model.edited(fresh)
             }
         }
@@ -207,6 +210,7 @@ private struct ApprovalPane: View {
     private func follow(_ items: [WaitingItem]) {
         if items.contains(where: { $0.id == model.intentId }) {
             wasListed = true
+            wasSeen = true
             upcoming = WaitingQueue.next(after: model.intentId, in: items)
         } else if wasListed, session.waiting.problem == nil, !isEditing, !model.isConfirm {
             wasListed = false

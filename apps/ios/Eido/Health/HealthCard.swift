@@ -24,8 +24,9 @@ struct HealthCard: View {
                 if page.isMacAway { macAway }
                 problems(page.wrong, opensFirst: true)
                 problems(page.notes, opensFirst: false)
-                // With the Mac out of reach these only say again that they could not be read.
-                if model.loader.problem != .offline { proof }
+                // With the Mac out of reach these only say again that they could not be read. A record that
+                // does not add up is said whenever it is known.
+                if model.loader.problem != .offline || model.proof.value?.isRecordBroken == true { proof }
                 parts
                 if !page.repaired.isEmpty { repaired(page.repaired) }
                 checkNow

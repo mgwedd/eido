@@ -16,16 +16,33 @@ struct MoneyCard: View {
     }
 
     var body: some View {
+        let trouble = LoadTrouble([(list.problem, list.readAt), (model.bank.problem, model.bank.readAt)])
         VStack(alignment: .leading, spacing: 18) {
+            // Over the balances, so nobody reads one before they learn that it is old.
+            if let trouble {
+                TroubleNote(
+                    trouble: trouble, isReading: list.isLoading || model.bank.isLoading, again: { readAgain() })
+            }
             accounts
             VStack(alignment: .leading, spacing: 8) {
                 if !model.choices.isEmpty { choice }
-                Loaded(loader: model.list.loader, others: [model.bank], rows: 5) { _ in rows }
+                if list.value != nil {
+                    rows
+                } else if trouble == nil {
+                    LoadingRows(count: 5, isSlow: list.isSlow)
+                }
             }
         }
-        .settles(on: model.bank.value == nil)
+        .settles(on: [model.bank.value == nil, list.value == nil, trouble == nil])
         .reads(model.bank, in: session)
         .task(id: ReadKey(revision: session.revision, account: model.account)) { await model.list.refresh() }
+    }
+
+    private var list: Loader<ListPage<BankTransaction>> { model.list.loader }
+
+    private func readAgain() {
+        Task { await model.bank.refresh() }
+        Task { await model.list.refresh() }
     }
 
     @ViewBuilder

@@ -36,7 +36,7 @@ struct RecoveryView: View {
         FootedPage {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 14) {
-                    if let message = problem(at: .page) { SetupProblem(text: message) }
+                    if let message = problem(at: .page) { SetupTrouble(text: message) }
                     if let window, let stage {
                         pending(window, stage: stage)
                     } else {
@@ -91,7 +91,7 @@ struct RecoveryView: View {
     @ViewBuilder
     private func pending(_ window: RecoveryWindow, stage: RecoveryWindow.Stage) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            StateDot(state: Self.mark(stage))
+            StateDot(state: Self.mark(stage), isOpen: stage == .waiting)
             Text(Self.stageTitle(stage)).font(.headline).foregroundStyle(Palette.ink)
         }
         .accessibilityElement(children: .combine)

@@ -34,12 +34,16 @@ struct RepliesCard: View {
         .reads(model.connections, in: session)
     }
 
+    private var isMailRead: Bool {
+        model.connections.value != nil && model.connections.problem == nil && model.missingMail == nil
+    }
+
     @ViewBuilder
     private var owedRows: some View {
         let rows = model.owedRows
         if rows.isEmpty {
-            // With a mail connection stopped, somebody may be.
-            EmptyNote(text: "Nobody is waiting to hear from you.", isDone: model.missingMail == nil)
+            // With a mail connection stopped, or not known to work, somebody may be.
+            EmptyNote(text: "Nobody is waiting to hear from you.", isDone: isMailRead)
         } else if let today {
             ThingRows {
                 ForEach(rows) { reply in

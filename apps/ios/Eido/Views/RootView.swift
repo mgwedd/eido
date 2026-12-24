@@ -12,7 +12,7 @@ struct RootView: View {
             case .launching:
                 LaunchView()
             case .enrolment:
-                EnrolmentView(model: model)
+                EnrolmentView(model: model).transition(.identity)
             case .recoveryKey(let key):
                 RecoveryKeyView(recoveryKey: key, onSaved: model.recoveryKeySaved).transition(.identity)
             case .locked:

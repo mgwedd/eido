@@ -31,7 +31,7 @@ enum SetupText {
 }
 
 /// What went wrong at setup.
-struct SetupProblem: View {
+struct SetupTrouble: View {
     let text: String
 
     var body: some View {
@@ -72,7 +72,7 @@ struct SetupField<Input: View>: View {
                     }
             }
             if let problem {
-                SetupProblem(text: problem)
+                SetupTrouble(text: problem)
             } else if let note {
                 Text(note).modifier(Aside())
             }

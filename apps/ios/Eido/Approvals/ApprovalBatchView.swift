@@ -38,8 +38,10 @@ struct BatchScreen: View {
 
     private var isSigning: Bool { if case .signing = model.phase { true } else { false } }
 
-    /// Nothing is left to choose from.
-    private var isEmpty: Bool { model.phase == .choosing && items.isEmpty }
+    /// Nothing is left to choose from, as far as the last answer goes.
+    private var isEmpty: Bool {
+        model.phase == .choosing && items.isEmpty && session.waiting.hasLoaded && session.waiting.problem == nil
+    }
 
     private func announce(_ phase: ApprovalBatchModel.Phase) {
         switch phase {

@@ -125,8 +125,8 @@ private struct SetupForm: View {
 
     private var about: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let message = EnrolmentView.lossMessage(model.loss) { SetupProblem(text: message) }
-            if let message = problem(at: .page) { SetupProblem(text: message) }
+            if let message = EnrolmentView.lossMessage(model.loss) { SetupTrouble(text: message) }
+            if let message = problem(at: .page) { SetupTrouble(text: message) }
             if model.isReplacingKey {
                 Text("The new key replaces the one on this iPhone.").foregroundStyle(Palette.secondary)
             } else if model.loss == nil, model.unsettled == nil {
