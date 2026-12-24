@@ -17,6 +17,7 @@ import {
   sharedBridgeOpen,
   thingsUnavailable,
 } from "./fixtures/connectors"
+import type { Connector } from "../lib/connectors"
 import { formatTime } from "../lib/simplefin-sync"
 import { NOW } from "./fixtures/today"
 
@@ -80,11 +81,17 @@ describe("connectorRow", () => {
       mark: "stopped",
       status: "Disabled",
       detail: "Google refused Eido's access. Sign in again.",
-      action: "Reconnect",
+      action: {
+        label: "Reconnect",
+        href: "/?open=connections&connector=drive",
+      },
     })
   })
   test("disabled by drift offers the review", () => {
-    expect(connectorRow(driveDrifted, NOW).action).toBe("Review")
+    expect(connectorRow(driveDrifted, NOW).action).toEqual({
+      label: "Review",
+      href: "/?open=connections&connector=drive",
+    })
   })
   test("one that eido turned off, with nothing for the owner to do, is off and not stopped", () => {
     expect(connectorRow(driveDisabled, NOW)).toMatchObject({
@@ -137,7 +144,9 @@ describe("connectorSummary", () => {
 describe("catalogConnectorRows", () => {
   test("a fresh install lists every built-in connector as Not connected, with setup where the web app has one", () => {
     const rows = catalogConnectorRows([], NOW)
-    expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
+    expect(
+      rows.map((row) => [row.name, row.status, row.action?.label])
+    ).toEqual([
       ["Gmail", "Not connected", "Connect"],
       ["Drive", "Not connected", "Connect"],
       ["Proton Mail (Bridge)", "Not connected", "Connect"],
@@ -146,8 +155,9 @@ describe("catalogConnectorRows", () => {
       ["Local folders", "Not connected", "Connect"],
       ["Things", "Not connected", "Connect"],
       ["Apple Calendar & Reminders", "Not connected", "Connect"],
-      ["Messages", "Not connected", null],
+      ["Messages", "Not connected", "Connect"],
     ])
+    expect(rows.at(-1)?.action?.href).toBe("/?open=messages")
     expect(rows[0]).toMatchObject({
       mark: "past",
       detail: "",
@@ -170,7 +180,7 @@ describe("catalogConnectorRows", () => {
       NOW
     )[0]
     expect(row?.status).toBe("Not connected")
-    expect(row?.action).toBe("Connect")
+    expect(row?.action?.label).toBe("Connect")
   })
 })
 
@@ -199,6 +209,17 @@ describe("stoppedConnections", () => {
         why: "Your Mac is signed out.",
         href: "/?open=connections",
       },
+    ])
+  })
+  test("Messages alone leads to its own card, and to the review when its setup changed", () => {
+    const refused = { ...gmail, name: "messages", enabled: false }
+    const hrefs = (connector: Connector) =>
+      stoppedConnections([connector], NOW).map(({ href }) => href)
+    expect(hrefs({ ...refused, lastError: "auth_failed" })).toEqual([
+      "/?open=messages",
+    ])
+    expect(hrefs({ ...refused, drift: driveDrifted.drift })).toEqual([
+      "/?open=connections&connector=messages",
     ])
   })
 })

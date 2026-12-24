@@ -34,7 +34,7 @@ const SERVICES: Readonly<Record<string, string>> = {
 const serviceOf = (name: string) => SERVICES[name] ?? displayName(name)
 const isBridge = (name: string) => SERVICES[name] === "Proton Bridge"
 
-/** Connections, opened where it is signed in again; nothing for one set up on the Mac only. */
+/** Where it is set up or signed in again; nothing for a connector the catalog does not know. */
 function reconnect(
   name: string,
   linkLabel: string
@@ -48,7 +48,7 @@ function accessRefused(name: string): ConnectorProblem {
   if (name === "messages")
     return {
       why: "The Messages reader is not allowed to read your messages.",
-      step: "Allow the Messages reader Full Disk Access on the Mac, then run “pnpm stack:gate connect messages” there.",
+      step: "Give it Full Disk Access on the Mac.",
       ...reconnect(name, "Set up"),
       needsOwner: true,
     }
