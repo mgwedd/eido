@@ -105,7 +105,7 @@ describeStates("Queue batch approval", [
     settle: opened,
     role: "status",
     selector: `${batch} [role=status]`,
-    message: "Choose 2 to 10",
+    message: "Choose 2 or more",
   },
   {
     state: "selecting",
@@ -124,7 +124,7 @@ describeStates("Queue batch approval", [
     },
     role: "status",
     selector: `${batch} [role=status]`,
-    message: "Choose 2 to 10",
+    message: "Choose 2 or more",
   },
   {
     state: "loading the payloads",

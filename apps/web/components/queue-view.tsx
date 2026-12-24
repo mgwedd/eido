@@ -64,7 +64,6 @@ import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
-import { BATCH_MIN } from "@/lib/approval/batch"
 import { shortHash } from "@/lib/approval/challenge"
 import {
   prepareApproval,
@@ -83,7 +82,7 @@ import {
   loadQueue,
   rejectIntent,
 } from "@/lib/queue/api"
-import { batchEligible } from "@/lib/queue/batch"
+import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import {
   REJECT_REASONS,
   buildCard,
@@ -1260,8 +1259,7 @@ function QueueView({ initialId }: { initialId?: string }) {
     reload()
   }
 
-  const canBatch =
-    passkeyEnrolled !== false && batchEligible(intents).length >= BATCH_MIN
+  const canBatch = passkeyEnrolled !== false && enoughToBatch(intents)
 
   const closeBatch = () => {
     setBatching(false)

@@ -16,6 +16,11 @@ const step = (intentId: string): GatePrepareApproval => ({
   nonce: "N".repeat(43),
   documentIds: [],
 })
+const hashOf = (item: GatePrepareApproval) => ({
+  intentId: item.intentId,
+  payloadHash: item.payloadHash,
+})
+const TAP_ALL = "/intents/tap"
 const approved = (intentId: string) =>
   json(200, { intentId, state: "approved", nudge: false })
 
@@ -34,13 +39,13 @@ describe("how a step is confirmed", () => {
     expect(strengthOf({ kind: "things.add_todo" })).toBe("tap")
   })
 
-  test("material that tried to give orders is signed, whatever the step", () => {
-    expect(
-      strengthOf({
-        kind: "things.add_todo",
-        injection: { reasons: ["fence-tag"] },
-      })
-    ).toBe("passkey")
+  test("material that tried to give orders is signed, except in the owner's own to-dos", () => {
+    const injection: GatePrepareApproval["injection"] = {
+      reasons: ["fence-tag"],
+    }
+    expect(strengthOf({ kind: "email.draft" })).toBe("tap")
+    expect(strengthOf({ kind: "email.draft", injection })).toBe("passkey")
+    expect(strengthOf({ kind: "things.add_todo", injection })).toBe("tap")
   })
 
   test("one signed step in a batch signs the batch", () => {
@@ -72,36 +77,22 @@ describe("a tap", () => {
 })
 
 describe("several taps", () => {
-  test("go one after another, in the order shown", async () => {
+  test("invariant: go as one request that names the payload each step showed", async () => {
+    const items = [{ intentId: "a", execution: "executed" }, { intentId: "b" }]
     const calls = stubOwnerGate({
-      "/intents/a/tap": approved("a"),
-      "/intents/b/tap": approved("b"),
+      [TAP_ALL]: json(200, { state: "approved", nudge: false, items }),
     })
-    expect(await tapBatch([step("a"), step("b")])).toEqual({
+    expect(await tapBatch([step("a"), step("b")])).toMatchObject({
       status: "approved",
-      result: { items: [{ intentId: "a" }, { intentId: "b" }] },
+      result: { items },
     })
-    expect(calls.map((call) => call.path)).toEqual([
-      "/intents/a/tap",
-      "/intents/b/tap",
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        path: TAP_ALL,
+        body: { items: [hashOf(step("a")), hashOf(step("b"))] },
+      },
     ])
-  })
-
-  test("stop at the first refusal, and say which one", async () => {
-    const calls = stubOwnerGate({
-      "/intents/a/tap": approved("a"),
-      "/intents/b/tap": json(403, {
-        code: "verification_failed",
-        message: "this one is approved with your passkey",
-      }),
-      "/intents/c/tap": approved("c"),
-    })
-    expect(await tapBatch([step("a"), step("b"), step("c")])).toMatchObject({
-      status: "approved",
-      result: { items: [{ intentId: "a" }] },
-      stopped: { intentId: "b" },
-    })
-    expect(calls).toHaveLength(2)
   })
 
   test.each([
@@ -111,26 +102,48 @@ describe("several taps", () => {
       { status: "unauthenticated" },
     ],
     [
-      "the gate refused the first",
-      json(409, { code: "already_decided", message: "decided" }),
-      { status: "refused", intentId: "a" },
+      "one is no longer waiting",
+      json(409, {
+        code: "batch_refused",
+        message: "nothing was approved",
+        reason: "not_pending",
+        intentId: "b",
+      }),
+      { status: "refused", reason: "not_pending", intentId: "b" },
+    ],
+    [
+      "one does not exist",
+      json(404, { code: "not_found", message: "no such intent" }),
+      { status: "refused", reason: "not_found" },
+    ],
+    [
+      "the gate failed, which says nothing about what it took",
+      json(500, { code: "internal", message: "failed" }),
+      { status: "unconfirmed" },
+    ],
+    [
+      "the answer cannot be read",
+      json(200, { state: "approved" }),
+      { status: "unconfirmed" },
     ],
   ])("%s", async (_, answer, outcome) => {
-    stubOwnerGate({ "/intents/a/tap": answer })
+    stubOwnerGate({ [TAP_ALL]: answer })
     expect(await tapBatch([step("a"), step("b")])).toEqual(outcome)
   })
 
-  test("no answer leaves open whether the first ran", async () => {
-    stubOwnerGate({})
+  test("no answer leaves open whether they ran", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("network")))
+    )
     expect(await tapBatch([step("a")])).toEqual({ status: "unconfirmed" })
   })
 
   test("a changed payload names its step and sends nothing", async () => {
     const calls = stubOwnerGate({})
-    expect(await tapBatch([{ ...step("a"), payload: "{}" }])).toEqual({
-      status: "payload_changed",
-      intentId: "a",
-    })
+    expect(
+      await tapBatch([step("a"), { ...step("b"), payload: "{}" }])
+    ).toEqual({ status: "payload_changed", intentId: "b" })
     expect(calls).toEqual([])
   })
 })

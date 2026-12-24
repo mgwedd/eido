@@ -213,7 +213,7 @@ async function sendDecision(
 /** What a tap does, said beside the button before it is pressed. */
 export const TAP_EFFECT = "Takes effect at once. You can undo it after."
 
-/** How this waiting step is confirmed. Material that tried to give eido orders is always signed. */
+/** How this waiting step is confirmed, given whether its material tried to give eido orders. */
 export const strengthOf = (
   step: Pick<GatePrepareApproval, "kind" | "injection">
 ): AccessConfirm => confirmFor(step.kind, step.injection !== undefined)
