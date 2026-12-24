@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantLookFact",
+  "description": "What the gate decides on for one item (ADR 0023): facts about it and no content.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "addresses": {
+      "type": "array",
+      "maxItems": 60,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 254
+      }
+    },
+    "matches": {
+      "$ref": "access-topic-matches.schema.json"
+    },
+    "sensitive": {
+      "type": "boolean"
+    },
+    "length": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000000
+    },
+    "senderKinds": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
+    }
+  },
+  "required": ["id", "addresses", "matches", "sensitive", "length"],
+  "additionalProperties": false
+}

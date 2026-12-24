@@ -136,7 +136,7 @@ describe("editions", () => {
 describe("the sentence of what is on screen", () => {
   test("with no rule of its own, it is about the area it is looked at in", () => {
     expect(say(rulesWith(), at("group:example-yard", { area: "texts" }))).toBe(
-      "Claude gets who, when and the subject of texts about any topic from Example Yard, with account and other numbers, sensitive subjects, contact details and amounts hidden."
+      "Claude gets who, when and the subject of texts about any topic from Example Yard, with account and other numbers, sensitive subjects, contact details and amounts hidden, and may change nothing."
     )
   })
 

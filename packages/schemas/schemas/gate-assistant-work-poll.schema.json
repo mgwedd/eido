@@ -117,11 +117,15 @@
               },
               {
                 "title": "GateAssistantLookTextsJob",
-                "description": "The parts of these items the gate has decided to let through: who and when, what about, a summary of at most `cap` characters, or every word.",
+                "description": "The parts of these items the gate has decided to let through: who and when, what about, a summary of at most `cap` characters, or every word. `about` is what the agent looked for: core leaves out an item that holds none of its words once what `hide` names is taken out, so that finding it confirms nothing hidden.",
                 "type": "object",
                 "properties": {
                   "kind": {
                     "const": "look_texts"
+                  },
+                  "about": {
+                    "type": "string",
+                    "maxLength": 200
                   },
                   "items": {
                     "type": "array",
@@ -144,14 +148,65 @@
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 4000
+                        },
+                        "hide": {
+                          "type": "array",
+                          "maxItems": 6,
+                          "items": {
+                            "$ref": "access-hide.schema.json"
+                          },
+                          "description": "What is hidden from the agent in this item."
                         }
                       },
-                      "required": ["id", "part", "cap"],
+                      "required": ["id", "part", "cap", "hide"],
                       "additionalProperties": false
                     }
                   }
                 },
                 "required": ["kind", "items"],
+                "additionalProperties": false
+              },
+              {
+                "title": "GateAssistantTextTargetJob",
+                "description": "Who a text about one item would go to (ADR 0017): the id of a texts item a look gave, from the agent, and the topics to judge it for. It never carries the text.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "text_target"
+                  },
+                  "item": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "topics": {
+                    "type": "array",
+                    "maxItems": 300,
+                    "items": {
+                      "title": "AccessTopic",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "about": {
+                          "type": "string",
+                          "maxLength": 300
+                        }
+                      },
+                      "required": ["id", "name", "about"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["kind", "item", "topics"],
                 "additionalProperties": false
               }
             ]
