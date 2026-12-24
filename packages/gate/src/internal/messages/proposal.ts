@@ -11,24 +11,34 @@ export type MessagesSendCheck =
   | { refusal?: undefined; name?: string }
 
 /**
- * The checks of a proposed text that need the Messages reader, always on a fresh list of
- * conversations. Throws when the reader does not list them; names that cannot be read are left out,
- * because the text goes to the handle, which the card always shows.
+ * Why the text cannot be sent now, always from a fresh list of conversations. Throws when the reader
+ * does not list them.
+ */
+export async function sendRefusalNow(
+  db: DatabaseSync,
+  reader: MessagesReader,
+  args: MessagesSendArgs
+): Promise<MessagesSendRefusalCode | undefined> {
+  const before = signedChoice(db)
+  if (before === undefined) return "conversation_not_allowed"
+  const conversations = await listNow(reader, before)
+  // Read again: the owner may have signed another choice while the reader answered.
+  const choice = signedChoice(db)
+  return choice === undefined
+    ? "conversation_not_allowed"
+    : messagesSendRefusal(args, choice, conversations)
+}
+
+/**
+ * The checks of a proposed text that need the Messages reader. Names that cannot be read are left
+ * out, because the text goes to the handle, which the card always shows.
  */
 export async function checkProposedSend(
   db: DatabaseSync,
   reader: MessagesReader,
   args: MessagesSendArgs
 ): Promise<MessagesSendCheck> {
-  const before = signedChoice(db)
-  if (before === undefined) return { refusal: "conversation_not_allowed" }
-  const conversations = await listNow(reader, before)
-  // Read again: the owner may have signed another choice while the reader answered.
-  const choice = signedChoice(db)
-  const refusal =
-    choice === undefined
-      ? "conversation_not_allowed"
-      : messagesSendRefusal(args, choice, conversations)
+  const refusal = await sendRefusalNow(db, reader, args)
   if (refusal !== undefined) return { refusal }
   try {
     const found = await reader.names([args.to])

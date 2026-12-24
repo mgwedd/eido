@@ -17,6 +17,7 @@ import { fence, plainContent, toMaterial } from "../inference/fence"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { compareUnits, matchingPassages, termHits } from "./passages"
 import type { Passage, RankedUnit } from "./passages"
+import type { SourceView } from "./types"
 import type { ZoomItem } from "./zoom"
 
 export interface AskPackArgs {
@@ -33,6 +34,8 @@ export interface AskFocus {
   terms: ReadonlySet<string>
   /** Each hit's search score by sha256; a hit without one scores 0. */
   searchScores: ReadonlyMap<string, number>
+  /** For a reader outside the Mac, how each hit may be read (ADR 0023). */
+  views?: ReadonlyMap<string, SourceView>
 }
 
 interface FocusDoc {
@@ -45,7 +48,11 @@ interface FocusDoc {
   attachment: boolean
 }
 
-function focusDoc(db: DatabaseSync, sha256: string): FocusDoc {
+export function focusDoc(
+  db: DatabaseSync,
+  sha256: string,
+  view?: SourceView
+): FocusDoc {
   const row = db
     .prepare(
       `SELECT d.source, t.title, t.body, t.occurred_at, t.attachment_of,
@@ -58,13 +65,17 @@ function focusDoc(db: DatabaseSync, sha256: string): FocusDoc {
   if (row === undefined) throw new Error("a pack entry is not in the index")
   const text = (value: unknown): string =>
     typeof value === "string" ? value : ""
-  const sender = text(row["sender"]) || (messageSender(db, sha256) ?? "")
+  const sender =
+    view?.people === false
+      ? ""
+      : text(row["sender"]) || (messageSender(db, sha256) ?? "")
+  const shown = view?.text ?? ((value: string): string => value)
   return {
     sha256,
     label: String(row["source"]),
-    title: text(row["title"]),
-    body: String(row["body"]),
-    occurredAt: text(row["occurred_at"]),
+    title: shown(text(row["title"])),
+    body: shown(String(row["body"])),
+    occurredAt: view?.when === false ? "" : text(row["occurred_at"]),
     from: sender === "" ? undefined : sender,
     attachment: text(row["attachment_of"]) !== "",
   }
@@ -127,9 +138,11 @@ async function buildFocusedPack(
 ): Promise<ContextPack | ContextRefusal> {
   const docs = new Map<string, FocusDoc>()
   const units: { unit: RankedUnit; doc: FocusDoc }[] = []
+  const viewOf = (doc: FocusDoc): SourceView | undefined =>
+    focus.views?.get(doc.sha256)
   for (const sha256 of hits) {
     if (docs.has(sha256)) continue
-    const doc = focusDoc(db, sha256)
+    const doc = focusDoc(db, sha256, focus.views?.get(sha256))
     docs.set(sha256, doc)
     const base = {
       sha256,
@@ -170,7 +183,8 @@ async function buildFocusedPack(
         : [...(previous?.passages ?? []), unit.passage].sort(byStart)
     const tokens =
       passages === null
-        ? packEntry(db, doc.sha256, widestTag, charsPerToken).member.tokens
+        ? packEntry(db, doc.sha256, widestTag, charsPerToken, viewOf(doc))
+            .member.tokens
         : entryTokens(excerptEntry(doc, passages, widestTag), charsPerToken)
     const added = tokens - (previous?.tokens ?? 0)
     if (used + added > budgetTokens) {
@@ -192,7 +206,13 @@ async function buildFocusedPack(
   for (const { doc, passages } of chosen.values()) {
     const tag = `[M${String(members.length + 1)}]`
     if (passages === null) {
-      const { entry, member } = packEntry(db, doc.sha256, tag, charsPerToken)
+      const { entry, member } = packEntry(
+        db,
+        doc.sha256,
+        tag,
+        charsPerToken,
+        viewOf(doc)
+      )
       blocks.push(entry)
       members.push(member)
       continue

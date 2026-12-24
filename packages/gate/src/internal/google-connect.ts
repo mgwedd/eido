@@ -66,8 +66,8 @@ export const FLOW_TTL_MS = 10 * 60_000
 const MAX_PENDING = 8
 /** The callback path below the phone listener's base path. */
 export const GOOGLE_CALLBACK_PATH = "/connect/google/callback"
-/** Where the browser lands after the callback: the web Admin page's connectors list. */
-const ADMIN_CONNECTORS_PATH = "/admin/connectors"
+/** Where the browser lands after the callback: the web chat, with Connections open. */
+const CONNECTIONS_ADDRESS = "/?open=connections"
 
 export type FlowFailure = NonNullable<GateGoogleConnectFlow["reason"]>
 
@@ -362,7 +362,7 @@ async function begin(
   return { status: 200, body }
 }
 
-/** POST /admin/connectors/google/start: the signed start from the Admin page. */
+/** POST /admin/connectors/google/start: the signed start from the web app. */
 export async function startGoogleConnect(
   google: GoogleConnect,
   input: {
@@ -412,12 +412,12 @@ export function googleFlowRoute(
     : { status: 200, body: outcome }
 }
 
-function backToAdmin(google: GoogleConnect, query: string): Reply {
+function backToConnections(google: GoogleConnect, query: string): Reply {
   return {
     status: 303,
     body: {},
     headers: {
-      location: `${google.webOrigin}${ADMIN_CONNECTORS_PATH}?${query}`,
+      location: `${google.webOrigin}${CONNECTIONS_ADDRESS}&${query}`,
     },
   }
 }
@@ -430,7 +430,7 @@ const failed = (
 ): Reply => {
   google.flows.finish(pending.flow, { status: "failed", reason }, now)
   audit(google.db, "connector.oauth.failed", pending.target, { reason })
-  return backToAdmin(
+  return backToConnections(
     google,
     new URLSearchParams({ google: pending.target, error: reason }).toString()
   )
@@ -449,7 +449,7 @@ export async function googleCallback(
   now: () => number
 ): Promise<Reply> {
   const pending = google.flows.take(query.get("state") ?? "", now())
-  if (pending === undefined) return backToAdmin(google, "error=expired")
+  if (pending === undefined) return backToConnections(google, "error=expired")
   if (query.has("error")) return failed(google, pending, "denied", now())
   const code = query.get("code") ?? ""
   if (!CODE.test(code))
@@ -499,7 +499,7 @@ export async function googleCallback(
     ),
   }
   google.flows.finish(pending.flow, { status: "connected", health }, now())
-  return backToAdmin(
+  return backToConnections(
     google,
     new URLSearchParams({
       google: pending.target,

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
-import { messagesScope, personHandle } from "./index"
-import type { MessagesConversation } from "./index"
+import { messagesScope, opensNoMore, personHandle } from "./index"
+import type { GateMessagesAllowlist, MessagesConversation } from "./index"
 
 const chat = (
   guid: string,
@@ -135,4 +135,62 @@ test.each([
   ["a b@example.org", false],
 ])("personHandle(%s) is %s", (handle, person) => {
   expect(personHandle(handle)).toBe(person)
+})
+
+const rule = (over: Partial<GateMessagesAllowlist> = {}) => ({
+  conversations: [],
+  everyoneWrittenTo: true as const,
+  ...over,
+})
+
+test.each<[string, GateMessagesAllowlist, GateMessagesAllowlist, boolean]>([
+  [
+    "a pick less",
+    { conversations: ["a", "b"] },
+    { conversations: ["b"] },
+    true,
+  ],
+  ["another pick", { conversations: ["a"] }, { conversations: ["b"] }, false],
+  ["the rule", { conversations: ["a"] }, rule(), false],
+  ["the rule taken off", rule(), { conversations: [] }, true],
+  ["an exception more", rule(), rule({ except: ["a"] }), true],
+  [
+    "an exception less",
+    rule({ except: ["a", "b"] }),
+    rule({ except: ["b"] }),
+    false,
+  ],
+  ["a pick in place of the rule", rule(), { conversations: ["a"] }, false],
+])("%s", (_name, before, after, less) => {
+  expect(opensNoMore(before, after)).toBe(less)
+})
+
+test("what opens no more never opens a conversation that was closed", () => {
+  const listed = [
+    chat("iMessage;-;+15555550101"),
+    chat("SMS;-;5555550101", { participants: ["5555550101"] }),
+    chat("iMessage;-;sam@example.org", { participants: ["sam@example.org"] }),
+    chat("iMessage;-;lee@example.org", {
+      participants: ["lee@example.org"],
+      writtenTo: false,
+    }),
+  ]
+  const guids = listed.map(({ guid }) => guid)
+  const subsets = guids.reduce<string[][]>(
+    (all, guid) => [...all, ...all.map((some) => [...some, guid])],
+    [[]]
+  )
+  const choices: GateMessagesAllowlist[] = subsets.flatMap((conversations) => [
+    { conversations },
+    ...subsets
+      .filter((except) => !except.some((guid) => conversations.includes(guid)))
+      .map((except) => rule({ conversations, except })),
+  ])
+  for (const before of choices)
+    for (const after of choices) {
+      if (!opensNoMore(before, after)) continue
+      const open = messagesScope(before, listed)
+      for (const guid of messagesScope(after, listed).keys())
+        if (!open.has(guid)) throw new Error(`${guid} was closed`)
+    }
 })

@@ -1,0 +1,167 @@
+"use client"
+
+import * as React from "react"
+
+import { accessOffers, type GateAccessView } from "@eido/schemas"
+import { Button } from "@eido/ui/components/button"
+import { SignInLink } from "@/components/access/access-bar"
+import { AccessEditor } from "@/components/access/access-editor"
+import { AccessReview } from "@/components/access/access-review"
+import { PasswordRemindersOff } from "@/components/password-notice"
+import { AccessEditorSkeleton } from "@/components/skeletons"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import {
+  declineSuggestion,
+  loadAccess,
+  saveAccess,
+  tryAccess,
+} from "@/lib/access/api"
+import { partiesOf, partsOf, type AccessPair } from "@/lib/access/draft"
+import type { ViewLoad } from "@/lib/owner-settings"
+
+type Load = ViewLoad<GateAccessView> | { status: "loading" }
+
+/** The rule a link names, when these rules have it. */
+function startAt(
+  { rules }: GateAccessView,
+  { thing, party }: Readonly<Record<string, string>>
+): AccessPair | undefined {
+  if (thing === undefined || partsOf(rules, thing) === undefined)
+    return undefined
+  const known = partiesOf(rules).find((one) => one.id === (party ?? "claude"))
+  return known === undefined ? undefined : { thing, party: known.id }
+}
+
+/**
+ * Who gets what, on its own: a card in the chat, or full size on its page. `params.review` "1"
+ * opens the list of what the newest defaults would open; `params.thing` and `params.party` open
+ * the editor on one rule. It says no title, because what holds it does.
+ */
+export default function AccessCard({
+  params,
+  size,
+}: {
+  params: Readonly<Record<string, string>>
+  size: "card" | "full"
+}) {
+  const [load, setLoad] = React.useState<Load>({ status: "loading" })
+  const [attempt, setAttempt] = React.useState(0)
+  /** The list was answered or put off, so the rules show. */
+  const [past, setPast] = React.useState(false)
+  /** Counts the changes sent, so that a read from before one is not taken for what is in force. */
+  const sent = React.useRef(0)
+  React.useEffect(() => {
+    const controller = new AbortController()
+    const before = sent.current
+    loadAccess(controller.signal).then(
+      (next) => {
+        if (sent.current !== before) return
+        // A read that fails behind the rules leaves them, and any draft over them, on screen.
+        setLoad((current) =>
+          current.status === "ready" && next.status !== "ready" ? current : next
+        )
+      },
+      () => {
+        // Aborted on unmount; nothing to show.
+      }
+    )
+    return () => controller.abort()
+  }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
+
+  const save: typeof saveAccess = async (value, strength) => {
+    sent.current += 1
+    const outcome = await saveAccess(value, strength)
+    sent.current += 1
+    return outcome
+  }
+
+  switch (load.status) {
+    case "loading":
+      return (
+        <>
+          <p role="status" className="sr-only">
+            Loading who gets what…
+          </p>
+          <AccessEditorSkeleton />
+        </>
+      )
+    case "expired":
+      return (
+        <div className="flex flex-wrap items-center gap-x-3 px-4 py-3">
+          <p role="alert" className="text-sm">
+            Your session ended.
+          </p>
+          <SignInLink />
+        </div>
+      )
+    case "ready": {
+      const { view } = load
+      const adopt = (next: GateAccessView) =>
+        setLoad({ status: "ready", view: next })
+      const asked = params["review"] === "1"
+      const due = !past && view.verified && (asked || view.review)
+      const start = startAt(view, params)
+      if (
+        due &&
+        accessOffers(
+          view.rules,
+          view.chosen,
+          partiesOf(view.rules).map((party) => party.id)
+        ).length > 0
+      )
+        return (
+          <AccessReview
+            view={view}
+            onSave={save}
+            onDone={(next) => {
+              adopt(next)
+              setPast(true)
+            }}
+            onStale={adopt}
+            onSkip={() => setPast(true)}
+          />
+        )
+      return (
+        <div className="flex flex-col">
+          {due && asked ? (
+            <p role="status" className="px-4 py-3 text-sm">
+              Nothing new to open.
+            </p>
+          ) : null}
+          <AccessEditor
+            view={view}
+            size={size}
+            {...(start === undefined ? {} : { start })}
+            onSave={save}
+            onDecline={declineSuggestion}
+            onTry={tryAccess}
+          />
+          <div className="px-4 empty:hidden">
+            <PasswordRemindersOff />
+          </div>
+        </div>
+      )
+    }
+    default:
+      return (
+        <div className="flex flex-col gap-3 px-4 py-3">
+          <p role="alert" className="text-sm text-destructive">
+            {load.status === "unreachable"
+              ? "Eido on your Mac did not answer. Check that Tailscale is connected."
+              : "The access rules could not be read."}
+          </p>
+          <Button
+            variant="outline"
+            className="min-h-11 self-start"
+            onClick={() => {
+              setLoad({ status: "loading" })
+              setAttempt((n) => n + 1)
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      )
+  }
+}

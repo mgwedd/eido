@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiAskStopRequest",
+  "description": "Request body for POST /ask/stop: the question to stop, by the askId its request carried.",
+  "type": "object",
+  "properties": {
+    "askId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  },
+  "required": ["askId"],
+  "additionalProperties": false
+}

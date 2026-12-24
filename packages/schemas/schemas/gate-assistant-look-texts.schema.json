@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantLookTexts",
+  "description": "Core's answer to a look_texts job (ADR 0023): only what each item's decision needs. The gate hides what the owner hides and checks the length again before anything leaves the Mac.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "title": "GateAssistantLookText",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "who": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "when": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "about": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 40000
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000
+          },
+          "later": {
+            "const": true,
+            "description": "The summary is being written; ask again shortly."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["items"],
+  "additionalProperties": false
+}

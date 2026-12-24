@@ -1,15 +1,14 @@
 // @vitest-environment happy-dom
-import { act } from "react"
+import { act, type ComponentProps } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { AskView } from "../components/ask-view"
+import { AskSearchView } from "../components/ask-search"
 import {
   conversation,
   digestHit,
   hostileHit,
   turnHit,
 } from "./fixtures/ask-search"
-import { withAskThreads } from "./ask-threads-stub"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -24,7 +23,6 @@ const searchCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
     .filter((url) => url.includes("/conversations/search"))
 
 beforeEach(() => {
-  window.history.replaceState(null, "", "/ask")
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
   Element.prototype.scrollIntoView = scrollIntoView
   scrollIntoView.mockClear()
@@ -57,7 +55,7 @@ function stubApi(routes: Routes = {}) {
       )
     return Promise.reject(new Error(`unexpected ${url}`))
   })
-  vi.stubGlobal("fetch", withAskThreads(fetchMock))
+  vi.stubGlobal("fetch", fetchMock)
   return fetchMock
 }
 async function flush(action: () => void) {
@@ -66,19 +64,27 @@ async function flush(action: () => void) {
     await vi.advanceTimersByTimeAsync(0)
   })
 }
-async function mount() {
-  await flush(() => root.render(<AskView />))
-}
-async function type(
-  input: HTMLInputElement | HTMLTextAreaElement,
-  value: string
+const newQuestion = vi.fn()
+async function mount(
+  opened: Pick<
+    ComponentProps<typeof AskSearchView>,
+    "search" | "conversation" | "turn"
+  > = {}
 ) {
-  const prototype =
-    input instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : HTMLInputElement.prototype
+  await flush(() =>
+    root.render(
+      <AskSearchView {...opened} onNewQuestion={newQuestion}>
+        <p>the conversations</p>
+      </AskSearchView>
+    )
+  )
+}
+async function type(input: HTMLInputElement, value: string) {
   await flush(() => {
-    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(input, value)
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )?.set?.call(input, value)
     input.dispatchEvent(new Event("input", { bubbles: true }))
   })
 }
@@ -102,39 +108,23 @@ function searchInput() {
   return input
 }
 async function openSearchAndType(query: string) {
-  await flush(() => button("Search conversations").click())
   await type(searchInput(), query)
   await debounce()
 }
 
-test("the Ask header opens search with the query in the URL and focuses the field", async () => {
+test("until something is searched for, what the card lists shows and the filter does not", async () => {
   stubApi()
   await mount()
-  await flush(() => button("Search conversations").click())
-  expect(window.location.pathname + window.location.search).toBe("/ask?search=")
-  expect(document.activeElement).toBe(searchInput())
-  expect(searchInput().placeholder).toBe("Search past conversations")
+  expect(container.textContent).toContain("the conversations")
+  expect(button("Turns").closest(".hidden")).not.toBeNull()
+  await openSearchAndType("roof")
+  expect(container.textContent).not.toContain("the conversations")
+  expect(button("Turns").closest(".hidden")).toBeNull()
 })
 
-test("Cmd+K opens search on Ask", async () => {
-  stubApi()
-  await mount()
-  await flush(() => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "k",
-        metaKey: true,
-        cancelable: true,
-      })
-    )
-  })
-  expect(searchInput()).not.toBeNull()
-})
-
-test("typing searches after 250 ms with at least 2 characters and keeps the query in the URL", async () => {
+test("typing searches after 250 ms with at least 2 characters", async () => {
   const fetchMock = stubApi()
   await mount()
-  await flush(() => button("Search conversations").click())
   await type(searchInput(), "r")
   await debounce()
   expect(searchCalls(fetchMock)).toEqual([])
@@ -149,7 +139,6 @@ test("typing searches after 250 ms with at least 2 characters and keeps the quer
   expect(searchCalls(fetchMock)).toEqual([
     "/api/core/conversations/search?q=roof&limit=20&kind=any",
   ])
-  expect(window.location.search).toBe("?search=roof")
 })
 
 test("results show a kind badge and the snippet with matches in mark; hostile markup stays text", async () => {
@@ -159,7 +148,7 @@ test("results show a kind badge and the snippet with matches in mark; hostile ma
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
     "3 matches"
   )
-  const rows = [...container.querySelectorAll("ul a")]
+  const rows = [...container.querySelectorAll("ul button")]
   expect(rows.map((row) => row.firstElementChild?.textContent)).toEqual([
     "Turn",
     "Digest",
@@ -222,17 +211,14 @@ test("opening a turn hit loads the conversation and outlines and scrolls to that
   const fetchMock = stubApi()
   await mount()
   await openSearchAndType("roof")
-  const first = container.querySelector<HTMLAnchorElement>("ul a")
+  const first = container.querySelector<HTMLButtonElement>("ul button")
   if (!first) throw new Error("no result")
   await flush(() => first.click())
-  expect(window.location.search).toBe(
-    "?search=roof&conversation=conv-1&turn=turn-3"
-  )
   expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain(
     "/api/core/conversations/conv-1"
   )
   const viewer = container.querySelector('[aria-label="Conversation"]')
-  expect(viewer?.querySelector("h2")?.textContent).toBe("Oct 28, 2030")
+  expect(viewer?.querySelector("h3")?.textContent).toBe("Oct 28, 2030")
   expect(viewer?.textContent).toContain("3 turns · read only")
   const target = viewer?.querySelector('[data-target="true"]')
   expect(target?.getAttribute("data-turn-id")).toBe("turn-3")
@@ -251,10 +237,9 @@ test("a digest hit opens at the digest", async () => {
   stubApi()
   await mount()
   await openSearchAndType("roof")
-  const second = container.querySelectorAll<HTMLAnchorElement>("ul a")[1]
+  const second = container.querySelectorAll<HTMLButtonElement>("ul button")[1]
   if (!second) throw new Error("no result")
   await flush(() => second.click())
-  expect(window.location.search).toBe("?search=roof&conversation=conv-2")
   const target = container.querySelector('[data-target="true"]')
   expect(target?.textContent).toContain("Digest · covers 2 turns")
 })
@@ -263,82 +248,68 @@ test("a missing conversation says it is no longer stored", async () => {
   stubApi({ conversation: () => new Response("{}", { status: 404 }) })
   await mount()
   await openSearchAndType("roof")
-  const first = container.querySelector<HTMLAnchorElement>("ul a")
+  const first = container.querySelector<HTMLButtonElement>("ul button")
   if (!first) throw new Error("no result")
   await flush(() => first.click())
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "This conversation is no longer stored.Back to results"
+    "This conversation is no longer stored.Back"
   )
 })
 
-test("Close search returns to the question box with its text intact and focused", async () => {
+test("Esc clears the field, and one in an empty field is left to the card", async () => {
   stubApi()
   await mount()
-  const question = container.querySelector<HTMLTextAreaElement>("#ask-question")
-  if (!question) throw new Error("question box missing")
-  await type(question, "half typed question")
-  await flush(() => button("Search conversations").click())
-  await flush(() => button("Close search").click())
-  const back = container.querySelector<HTMLTextAreaElement>("#ask-question")
-  expect(back?.value).toBe("half typed question")
-  expect(document.activeElement).toBe(back)
-  expect(window.location.search).toBe("")
-})
-
-test("Esc in the search field closes search", async () => {
-  stubApi()
-  await mount()
-  await flush(() => button("Search conversations").click())
-  await flush(() => {
-    searchInput().dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-  })
-  expect(container.querySelector('input[type="search"]')).toBeNull()
-})
-
-test("Ask a new question clears the question box and leaves search", async () => {
-  stubApi()
-  await mount()
-  const question = container.querySelector<HTMLTextAreaElement>("#ask-question")
-  if (!question) throw new Error("question box missing")
-  await type(question, "old text")
   await openSearchAndType("roof")
-  const first = container.querySelector<HTMLAnchorElement>("ul a")
-  if (!first) throw new Error("no result")
-  await flush(() => first.click())
+  const press = async () => {
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    })
+    await flush(() => searchInput().dispatchEvent(event))
+    return event.defaultPrevented
+  }
+  expect(await press()).toBe(true)
+  expect(searchInput().value).toBe("")
+  expect(await press()).toBe(false)
+})
+
+test("Ask a new question hands over to the question box", async () => {
+  stubApi()
+  await mount({ conversation: "conv-1" })
   await flush(() => button("Ask a new question").click())
-  expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")?.value
-  ).toBe("")
+  expect(newQuestion).toHaveBeenCalledOnce()
 })
 
-test("browser Back from a conversation returns to the results", async () => {
+test("Back from a conversation returns to the results", async () => {
   stubApi()
   await mount()
   await openSearchAndType("roof")
-  const first = container.querySelector<HTMLAnchorElement>("ul a")
+  const first = container.querySelector<HTMLButtonElement>("ul button")
   if (!first) throw new Error("no result")
   await flush(() => first.click())
   expect(container.querySelector('[aria-label="Conversation"]')).not.toBeNull()
-  await flush(() => {
-    window.history.replaceState(null, "", "/ask?search=roof")
-    window.dispatchEvent(new PopStateEvent("popstate"))
-  })
+  await flush(() => button("Back").click())
   expect(container.querySelector('[aria-label="Conversation"]')).toBeNull()
   expect(searchInput().value).toBe("roof")
+  expect(container.querySelectorAll("ul button")).toHaveLength(3)
 })
 
-test("loading a search URL directly shows its results", async () => {
-  window.history.replaceState(null, "", "/ask?search=roof")
+test("a search it is opened with runs at once", async () => {
   const fetchMock = stubApi()
-  await mount()
+  await mount({ search: "roof" })
   expect(searchInput().value).toBe("roof")
   expect(searchCalls(fetchMock)).toEqual([
     "/api/core/conversations/search?q=roof&limit=20&kind=any",
   ])
+})
+
+test("a conversation it is opened with shows at its turn", async () => {
+  stubApi()
+  await mount({ conversation: "conv-1", turn: "turn-3" })
+  expect(
+    container
+      .querySelector('[data-target="true"]')
+      ?.getAttribute("data-turn-id")
+  ).toBe("turn-3")
 })

@@ -135,6 +135,7 @@ type ValueKind =
   | "assistant-access"
   | "proton-pass"
   | "proton-drive"
+  | "access-rules"
 const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["policy", "approved_policy"],
   ["sensitivity", "approved_sensitivity"],
@@ -145,6 +146,7 @@ const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["assistant-access", "approved_assistant_access"],
   ["proton-pass", "approved_proton_pass"],
   ["proton-drive", "approved_proton_drive"],
+  ["access-rules", "approved_access_rules"],
 ]
 
 // Audit actions that move control state. The newest one's sequence and row hash are bound into
@@ -160,6 +162,8 @@ const CONTROL_ACTIONS = [
   "assistant.access.changed",
   "pass.settings.changed",
   "drive.folders.changed",
+  "access.rules.changed",
+  "access.narrowed",
   "credential.registered",
   "credential.revoked",
   "connector.disabled_unanchored",
@@ -188,7 +192,21 @@ export type Snapshot = {
   roster: RosterEntry[]
   approvals: ApprovalBinding[]
   head: { seq: number; rowHash: string } | null
+  /** Present only when a setting was narrowed, so earlier records keep their hashes. */
+  narrowed?: NarrowedBinding[]
 }
+
+/** What the owner closed on one target without signing (ADR 0023), bound to its audit row. */
+type NarrowedBinding = {
+  target: string
+  payloadHash: string
+  baseApprovalId: string | null
+  auditSeq: number
+  auditRowHash: string | null
+}
+
+/** The narrowing the gate stored in this transaction. */
+export type Narrowing = Omit<NarrowedBinding, "auditRowHash">
 
 /**
  * A first pin the gate made itself on enable, with no signature (#1218): the connector had no row
@@ -300,6 +318,21 @@ export function computeSnapshot(db: DatabaseSync): Snapshot {
     .get(...CONTROL_ACTIONS)
   const headSeq = typeof last?.["seq"] === "number" ? last["seq"] : undefined
   const headHash = headSeq === undefined ? undefined : auditRowHash(db, headSeq)
+  const narrowed = db
+    .prepare(
+      "SELECT target, payload_hash, base_approval_id, audit_seq FROM control_narrowed ORDER BY target"
+    )
+    .all()
+    .map((row): NarrowedBinding => {
+      const auditSeq = Number(row["audit_seq"])
+      return {
+        target: String(row["target"]),
+        payloadHash: String(row["payload_hash"]),
+        baseApprovalId: nullableString(row["base_approval_id"]),
+        auditSeq,
+        auditRowHash: auditRowHash(db, auditSeq) ?? null,
+      }
+    })
   return {
     connectors,
     values,
@@ -309,6 +342,7 @@ export function computeSnapshot(db: DatabaseSync): Snapshot {
       headSeq === undefined || headHash === undefined
         ? null
         : { seq: headSeq, rowHash: headHash },
+    ...(narrowed.length > 0 ? { narrowed } : {}),
   }
 }
 
@@ -321,6 +355,7 @@ function hasControlState(snapshot: Snapshot): boolean {
     snapshot.connectors.length > 0 ||
     snapshot.values.length > 0 ||
     snapshot.roster.length > 0 ||
+    snapshot.narrowed !== undefined ||
     snapshot.head !== null
   )
 }
@@ -592,6 +627,8 @@ type State = {
   pending: Provenance[]
   /** The auto-pin made in this transaction, if any (#1218). */
   pendingAutoPins: AutoPin[]
+  /** The narrowing stored in this transaction, if any (ADR 0023). */
+  pendingNarrowings: Narrowing[]
 }
 
 type Held = {
@@ -847,6 +884,7 @@ export function attachControlCheckpoint(
     depth: 0,
     pending: [],
     pendingAutoPins: [],
+    pendingNarrowings: [],
   }
   guards.set(db, state)
   if (options.lockPath !== undefined) {
@@ -1003,6 +1041,13 @@ export function captureAutoPin(db: DatabaseSync, pin: AutoPin): void {
   state.pendingAutoPins.push(pin)
 }
 
+/** Records the narrowing made in this transaction; only a `narrowing` change accepts one. */
+export function captureNarrowing(db: DatabaseSync, narrowing: Narrowing): void {
+  const state = guards.get(db)
+  if (state === undefined || state.depth === 0) return
+  state.pendingNarrowings.push(narrowing)
+}
+
 export type ControlChangeKind =
   /** A change the owner signed: its assertion must be captured in the same transaction. */
   | "signed"
@@ -1013,6 +1058,11 @@ export type ControlChangeKind =
    * connector row, matching the captured auto-pin, and nothing else.
    */
   | "auto-pin"
+  /**
+   * The owner took access away without signing (ADR 0023): exactly one target's narrowing row,
+   * matching the captured one, and nothing else. `narrowing.ts` checks that it opens nothing.
+   */
+  | "narrowing"
 
 function sameJson(a: unknown, b: unknown): boolean {
   return payloadHash(a) === payloadHash(b)
@@ -1039,6 +1089,49 @@ function onlyAutoPinned(
   )
 }
 
+/**
+ * Whether the narrowing rows moved only as this kind of change allows: a `narrowing` stores the one
+ * captured row, a signature may drop the row of the target it signed, and nothing else touches them.
+ */
+function narrowedAsAllowed(
+  state: State,
+  kind: ControlChangeKind,
+  before: Snapshot,
+  after: Snapshot
+): boolean {
+  const was = before.narrowed ?? []
+  const is = after.narrowed ?? []
+  const [stored, ...others] = state.pendingNarrowings
+  if (kind === "narrowing") {
+    const row = is.find(({ target }) => target === stored?.target)
+    if (stored === undefined || others.length > 0 || row === undefined)
+      return false
+    const { auditRowHash: bound, ...rest } = row
+    const except = (rows: readonly NarrowedBinding[]) =>
+      rows.filter(({ target }) => target !== stored.target)
+    return (
+      bound !== null &&
+      sameJson(rest, stored) &&
+      sameJson(except(was), except(is))
+    )
+  }
+  if (stored !== undefined) return false
+  const signed = new Set(
+    kind === "signed"
+      ? state.pending
+          .filter(({ purpose }) => purpose === "policy.set")
+          .map(({ target }) => target)
+      : []
+  )
+  return sameJson(
+    was.filter(
+      ({ target }) =>
+        !signed.has(target) || is.some((row) => row.target === target)
+    ),
+    is
+  )
+}
+
 function nextRecord(
   state: State,
   previous: ControlRecord,
@@ -1061,6 +1154,8 @@ function nextRecord(
     !sameJson(before.connectors, after.connectors) ||
     !sameJson(before.values, after.values) ||
     !sameJson(before.approvals, after.approvals)
+  if (!narrowedAsAllowed(state, kind, before, after))
+    throw new ControlStateError("unsigned_control_change")
   const autoPinned = state.pendingAutoPins
   // An auto-pin stays only while its connector still holds exactly that pin; a signed re-pin
   // replaces it.
@@ -1086,6 +1181,8 @@ function nextRecord(
       throw new ControlStateError("unsigned_control_change")
     autoPins.push(pin)
   } else if (autoPinned.length > 0) {
+    throw new ControlStateError("unsigned_control_change")
+  } else if (kind === "narrowing" && !sameJson(before.roster, after.roster)) {
     throw new ControlStateError("unsigned_control_change")
   } else if (kind === "signed") {
     // Nothing about the roster moves through a signed change, and a change to a pin or a policy
@@ -1132,6 +1229,7 @@ export function controlTransaction<T>(
   state.depth = 1
   state.pending = []
   state.pendingAutoPins = []
+  state.pendingNarrowings = []
   try {
     const result = atomically(db, () => {
       if (state.denied !== undefined) throw new ControlStateError(state.denied)
@@ -1178,6 +1276,7 @@ export function controlTransaction<T>(
     state.depth = 0
     state.pending = []
     state.pendingAutoPins = []
+    state.pendingNarrowings = []
     if (failed !== undefined) {
       if (failed === "keychain_locked") auditLockMove(db, failed)
       scheduleRetry(db, state)

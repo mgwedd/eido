@@ -20,6 +20,7 @@ import { computeMailSignals } from "../mail/phishing"
 import {
   PROTON_SENT_FOLDER,
   markSentComplete,
+  recordSentMail,
   recordSentSenders,
 } from "../mail/sent"
 import { refreshInboxState } from "../mail/inbox-state"
@@ -259,6 +260,7 @@ export async function syncFolder(
     }
     const seen = new Set<string>()
     const documents: IndexedDocument[] = []
+    const read: string[] = []
     let duplicates = 0
     const knownDomains = correspondentDomains(db)
     for (const message of fetched) {
@@ -288,6 +290,7 @@ export async function syncFolder(
           return decision.action === "skip" ? undefined : options.parser
         }
       )
+      read.push(...docs.slice(0, 1).map((doc) => doc.sha256))
       if (decision.action === "skip") {
         duplicates++
         continue
@@ -314,7 +317,10 @@ export async function syncFolder(
         uidvalidity: state.uidValidity,
         ...(folder === PROTON_SENT_FOLDER
           ? {
-              beforeCommit: () => recordSentSenders(db, CONNECTOR, documents),
+              beforeCommit: () => {
+                recordSentSenders(db, CONNECTOR, documents)
+                recordSentMail(db, read)
+              },
             }
           : {}),
       })

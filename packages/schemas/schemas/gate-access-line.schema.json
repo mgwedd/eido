@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAccessLine",
+  "description": "One line of the access graph: what one party gets from one thing, and what it may do there. `see` and `hide` are set together, and what a line leaves out comes from the next wider line.",
+  "type": "object",
+  "properties": {
+    "party": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^[a-z][a-z0-9:_-]*$"
+    },
+    "thing": {
+      "type": "string",
+      "minLength": 6,
+      "maxLength": 300,
+      "pattern": "^(?:area:[a-z]+|group:(?:[a-z]+/)?[a-z0-9-]+(?:\\+[a-z0-9-]+)?|item:[a-z]+:.+)$",
+      "description": "Where the line starts: an area, a group (`group:id`), a group in one area (`group:email/id`), a topic from someone (`group:topic+who`), or one item. What it leaves out is any."
+    },
+    "see": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "0 nothing, to 10 that something is there, to 20 who and when, to 29 what it is about, to 95 a summary that grows, from 96 every word."
+    },
+    "hide": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "$ref": "access-hide.schema.json"
+      }
+    },
+    "act": {
+      "type": "integer",
+      "enum": [0, 1, 2],
+      "description": "0 look only, 1 asks every time, 2 asks when it matters."
+    }
+  },
+  "required": ["party", "thing"],
+  "additionalProperties": false
+}

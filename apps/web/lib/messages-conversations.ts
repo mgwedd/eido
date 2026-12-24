@@ -1,4 +1,4 @@
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { getEnrolledPasskey } from "@/lib/auth/passkey"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateApiError,
@@ -8,6 +8,7 @@ import {
   type GateMessagesAllowlistCompletion,
   type GateMessagesAllowlistPrepared,
   type GateMessagesConversations,
+  type MessagesConversation,
 } from "@eido/schemas"
 import { canonicalize, sha256 } from "@/lib/approval/canonical"
 import { toBase64url } from "@/lib/approval/challenge"
@@ -17,10 +18,9 @@ const CONVERSATIONS_URL = "/api/gate/messages/conversations"
 const PREPARE_URL = "/api/gate/messages/conversations/prepare"
 const COMPLETE_URL = "/api/gate/messages/conversations/complete"
 
-export const MESSAGES_PICKER_URL = "/admin/connectors/messages"
-export const MESSAGES_REVIEW_URL = "/admin/connectors/messages/review"
-/** The picker shows its saved line once when it is opened with this search. */
-export const MESSAGES_SAVED_SEARCH = "?saved=1"
+/** One conversation as the picker lists it, with whether the signed list holds it. */
+export type ConversationEntry =
+  GateMessagesConversations["conversations"][number]
 
 /** The passkey prompt, injectable so tests need no browser. */
 export type MessagesDevice = {
@@ -34,7 +34,7 @@ export function browserMessagesDevice(): MessagesDevice {
 
 /** What reading the conversation list ended in. */
 export type ConversationsLoad =
-  | { status: "ready"; value: GateMessagesConversations }
+  | { status: "ready"; conversations: readonly ConversationEntry[] }
   | { status: "expired" }
   /** The Messages reader has no Full Disk Access on the Mac. */
   | { status: "no-access" }
@@ -64,11 +64,90 @@ export async function loadConversations(
   try {
     const parsed = validateGateMessagesConversations(await response.json())
     return parsed.ok
-      ? { status: "ready", value: parsed.value }
+      ? { status: "ready", conversations: parsed.value.conversations }
       : { status: "unreachable" }
   } catch {
     return { status: "unreachable" }
   }
+}
+
+/** The guids of the conversations the signed list holds. */
+export function signedGuids(
+  entries: readonly ConversationEntry[]
+): ReadonlySet<string> {
+  return new Set(
+    entries.filter((entry) => entry.approved).map((e) => e.conversation.guid)
+  )
+}
+
+/** How a conversation differs between the signed list and the edited one. */
+export type RowChange = "keeping" | "adding" | "removing" | "none"
+
+export function rowChange(signed: boolean, selected: boolean): RowChange {
+  if (signed) return selected ? "keeping" : "removing"
+  return selected ? "adding" : "none"
+}
+
+export type ListChange = { adding: number; removing: number }
+
+export function listChange(
+  signed: ReadonlySet<string>,
+  selected: ReadonlySet<string>
+): ListChange {
+  let adding = 0
+  for (const guid of selected) if (!signed.has(guid)) adding += 1
+  let removing = 0
+  for (const guid of signed) if (!selected.has(guid)) removing += 1
+  return { adding, removing }
+}
+
+export const differs = (change: ListChange) =>
+  change.adding > 0 || change.removing > 0
+
+/** "2 to add · 1 to remove", or "No changes". */
+export function changeText(change: ListChange): string {
+  return differs(change)
+    ? `${change.adding} to add · ${change.removing} to remove`
+    : "No changes"
+}
+
+/** The list to sign: the entries the reader reports now that are selected, in the reader's order. */
+export function allowlistFrom(
+  entries: readonly ConversationEntry[],
+  selected: ReadonlySet<string>
+): GateMessagesAllowlist {
+  return {
+    conversations: entries
+      .map((entry) => entry.conversation.guid)
+      .filter((guid) => selected.has(guid)),
+  }
+}
+
+/** One row of the review: a conversation the signed or the requested list holds, and what changes. */
+export type ReviewRow = {
+  conversation: MessagesConversation
+  change: RowChange
+}
+
+/** Every conversation either list holds, in the reader's order, with its change. */
+export function reviewRows(
+  entries: readonly ConversationEntry[],
+  requested: GateMessagesAllowlist
+): ReviewRow[] {
+  const asked = new Set(requested.conversations)
+  return entries
+    .map((entry) => ({
+      conversation: entry.conversation,
+      change: rowChange(entry.approved, asked.has(entry.conversation.guid)),
+    }))
+    .filter((row) => row.change !== "none")
+}
+
+/** The handles of a conversation, as the picker names it when it has no group name. */
+export function handlesOf(conversation: MessagesConversation): string {
+  return conversation.participants.length > 0
+    ? conversation.participants.join(", ")
+    : (conversation.displayName ?? conversation.guid)
 }
 
 const pad = (value: number) => String(value).padStart(2, "0")
@@ -139,7 +218,7 @@ export const MESSAGES_FAILURES = {
   readerDown:
     "Can't reach the Messages reader on the Mac. Nothing was changed.",
   unknownConversation:
-    "A conversation in the choice is no longer on this Mac. Go back and review again.",
+    "A conversation on the list is no longer on this Mac. Go back and review again.",
   mismatch:
     "The list the gate prepared does not match the list asked for. Nothing was signed.",
   cannotCheck:
@@ -196,22 +275,23 @@ async function post(
   }
 }
 
-const canonicalText = (value: unknown) =>
-  new TextDecoder().decode(canonicalize(value))
-
 /**
  * Recomputes on this device what the gate should have prepared for `request` and returns the
- * challenge to sign, or undefined when the card binds anything else: the choice must be the
- * requested one to the last field, the payload hash must be the RFC 8785 hash of that request,
- * and the challenge the control-ceremony hash over those values.
+ * challenge to sign, or undefined when the card binds anything else: the list must be the
+ * requested one in order, the payload hash must be the RFC 8785 hash of that list, and the
+ * challenge the control-ceremony hash over those values.
  */
 export async function checkedAllowlist(
   request: GateMessagesAllowlist,
   prepared: GateMessagesAllowlistPrepared
 ): Promise<PreparedAllowlist | undefined> {
-  if (canonicalText(prepared.allowlist) !== canonicalText(request))
+  const returned = prepared.allowlist.conversations
+  if (
+    returned.length !== request.conversations.length ||
+    returned.some((guid, index) => guid !== request.conversations[index])
+  )
     return undefined
-  const payloadHash = await sha256(canonicalize(request))
+  const payloadHash = await sha256(canonicalize(prepared.allowlist))
   const challenge = new Uint8Array(
     await crypto.subtle.digest(
       "SHA-256",
@@ -233,7 +313,7 @@ export async function checkedAllowlist(
   return { prepared, challenge }
 }
 
-/** Asks the gate to prepare the signed ceremony over the whole new choice, and checks it. */
+/** Asks the gate to prepare the signed ceremony over the whole replacement list, and checks it. */
 export async function prepareAllowlist(
   request: GateMessagesAllowlist,
   signal?: AbortSignal

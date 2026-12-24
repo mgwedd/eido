@@ -11,8 +11,64 @@
     "answer": {
       "type": "string",
       "maxLength": 16000
+    },
+    "used": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "title": "GateAssistantAskSource",
+        "type": "object",
+        "properties": {
+          "area": {
+            "$ref": "access-area.schema.json"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "addresses": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 254
+            }
+          },
+          "matches": {
+            "$ref": "access-topic-matches.schema.json"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "senderKinds": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Every name eido knows on it, so the gate can hide them in the answer. Never sent on."
+          }
+        },
+        "required": ["area", "id", "addresses", "matches", "sensitive"],
+        "additionalProperties": false
+      },
+      "description": "What the answer drew on, as facts for the gate to check against the owner's rules. Never sent on."
     }
   },
-  "required": ["status", "answer"],
+  "required": ["status", "answer", "used"],
   "additionalProperties": false
 }

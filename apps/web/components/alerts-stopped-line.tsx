@@ -2,10 +2,9 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { BellOff } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Button } from "@eido/ui/components/button"
+import { Button, buttonVariants } from "@eido/ui/components/button"
+import { Dot, ThingRow } from "@/components/things/marks"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   browserPushDevice,
@@ -13,9 +12,10 @@ import {
   pushStopped,
   type PushDevice,
 } from "@/lib/push"
+import { thingHref } from "@/lib/things"
 
 /**
- * Says on Today that this device's alerts stopped by themselves: the phone or its push service
+ * Says on My day that this device's alerts stopped by themselves: the phone or its push service
  * dropped the subscription, after which nothing tells the owner that something waits.
  */
 export function AlertsStoppedLine({ device }: { device?: PushDevice }) {
@@ -36,32 +36,33 @@ export function AlertsStoppedLine({ device }: { device?: PushDevice }) {
 
   if (!stopped) return null
   return (
-    <Alert role={undefined}>
-      <BellOff aria-hidden />
-      <AlertDescription>
-        <p role="status">
-          Alerts stopped on this device, so nothing here tells you when
-          something waits for you.
-        </p>
-        <div className="flex flex-wrap items-center gap-x-4">
-          <Link
-            href="/settings#notifications"
-            className="inline-flex min-h-11 items-center underline"
-          >
-            Turn alerts on again
-          </Link>
-          <Button
-            variant="ghost"
-            className="min-h-11"
-            onClick={() => {
-              forgetPushRegistration()
-              setStopped(false)
-            }}
-          >
-            Leave them off
-          </Button>
-        </div>
-      </AlertDescription>
-    </Alert>
+    <div className="flex flex-col">
+      <ThingRow
+        mark={<Dot mark="stopped" />}
+        title={<p role="status">Alerts stopped on this device</p>}
+        detail="Nothing here tells you when something waits for you."
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Link
+          href={thingHref("look")}
+          className={buttonVariants({
+            variant: "outline",
+            className: "min-h-11",
+          })}
+        >
+          Turn alerts on again
+        </Link>
+        <Button
+          variant="ghost"
+          className="min-h-11"
+          onClick={() => {
+            forgetPushRegistration()
+            setStopped(false)
+          }}
+        >
+          Leave them off
+        </Button>
+      </div>
+    </div>
   )
 }

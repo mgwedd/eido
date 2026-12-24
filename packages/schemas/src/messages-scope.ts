@@ -107,3 +107,22 @@ export function messagesScope(
   }
   return open
 }
+
+/**
+ * Whether `after` opens nothing that `before` keeps closed, whatever Messages holds now or later. It
+ * goes by the choices alone, so a conversation the old rule opens and the new choice picks counts as
+ * more: a pick stays open where the rule may not.
+ */
+export function opensNoMore(
+  before: GateMessagesAllowlist,
+  after: GateMessagesAllowlist
+): boolean {
+  const picked = new Set(before.conversations)
+  if (!after.conversations.every((guid) => picked.has(guid))) return false
+  if (after.everyoneWrittenTo !== true) return true
+  const except = new Set(after.except)
+  return (
+    before.everyoneWrittenTo === true &&
+    (before.except ?? []).every((guid) => except.has(guid))
+  )
+}

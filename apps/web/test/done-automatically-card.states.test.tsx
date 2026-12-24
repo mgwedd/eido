@@ -1,16 +1,15 @@
 // @vitest-environment happy-dom
-import { DoneAutomaticallyCard } from "../components/done-automatically-card"
+import { DoneAutomaticallySection } from "../components/done-automatically-card"
 import { entry } from "./fixtures/activity"
 import { describeStates } from "./render-states"
 
 const noop = () => undefined
 const card =
-  (state: Parameters<typeof DoneAutomaticallyCard>[0]["state"]) => () => (
-    <DoneAutomaticallyCard
+  (state: Parameters<typeof DoneAutomaticallySection>[0]["state"]) => () => (
+    <DoneAutomaticallySection
       state={state}
       onRetry={noop}
       onUndoSettled={noop}
-      onSignedOut={noop}
     />
   )
 
@@ -22,38 +21,45 @@ const auto = (seq: number, undo: "available" | "done") =>
     undo,
   })
 
-describeStates("Today: done automatically", [
+describeStates("My day: done on its own", [
   {
     state: "loading",
     render: card({ status: "loading" }),
     role: "status",
-    message: "Loading automatic actions…",
+    message: "Loading what eido did on its own…",
   },
   {
     state: "empty",
-    render: card({ status: "ready", entries: [] }),
+    render: card({ status: "ready", entries: [], runs: [] }),
     role: "status",
-    message: "Nothing done automatically yet.",
+    message: "Nothing done on its own yet.",
   },
   {
     state: "empty (only actions with no undo)",
     render: card({
       status: "ready",
       entries: [entry(3, { displayActor: "auto", undo: "none" })],
+      runs: [],
     }),
     role: "status",
-    message: "Nothing done automatically yet.",
+    message: "Nothing done on its own yet.",
   },
   {
     state: "populated, undone",
-    render: card({ status: "ready", entries: [auto(2, "done")] }),
+    render: card({ status: "ready", entries: [auto(2, "done")], runs: [] }),
     role: "status",
     message: "Undone",
+  },
+  {
+    state: "gate unreachable",
+    render: card({ status: "offline" }),
+    role: "alert",
+    message: "Couldn't load what eido did on its own.",
   },
   {
     state: "error",
     render: card({ status: "error" }),
     role: "alert",
-    message: "Couldn't load automatic actions.",
+    message: "Couldn't load what eido did on its own.",
   },
 ])

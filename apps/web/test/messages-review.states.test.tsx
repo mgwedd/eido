@@ -1,40 +1,43 @@
 // @vitest-environment happy-dom
 import { vi } from "vitest"
 import {
-  MessagesReview,
+  MessagesReviewBody,
   MessagesReviewView,
   type MessagesReviewState,
 } from "../components/messages-review-view"
-import { MESSAGES_FAILURES } from "@/lib/messages-conversations"
-import { clearMessagesDraft, saveMessagesDraft } from "@/lib/messages-draft"
 import {
-  data,
-  now,
-  pendingDraft,
-  preparedAllowlist,
-  ruleDraft,
-} from "./fixtures/messages"
+  allowlistFrom,
+  MESSAGES_FAILURES,
+  reviewRows,
+} from "@/lib/messages-conversations"
+import { clearMessagesDraft, saveMessagesDraft } from "@/lib/messages-draft"
+import { entries, pendingDraft, preparedAllowlist } from "./fixtures/messages"
 import { describeStates } from "./render-states"
 import { waitUntil } from "./wait-until"
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
+const request = allowlistFrom(
+  entries.conversations,
+  new Set(pendingDraft.conversations)
+)
 
-const reviewed = (asked = pendingDraft) => ({
-  data,
-  list: preparedAllowlist(asked),
+const reviewList = () => ({
+  rows: reviewRows(entries.conversations, request),
+  list: preparedAllowlist(request),
 })
 
-const body = (state: MessagesReviewState) => () => (
-  <MessagesReview
-    state={state}
-    label="passkey"
-    reachable
-    now={now}
-    onSign={() => undefined}
-    onCancel={() => undefined}
-    onDone={() => undefined}
-  />
-)
+const body =
+  (state: MessagesReviewState, compact = false) =>
+  () => (
+    <MessagesReviewBody
+      state={state}
+      compact={compact}
+      label="passkey"
+      reachable
+      onSign={() => undefined}
+      onCancel={() => undefined}
+      onDone={() => undefined}
+    />
+  )
 
 /** The review page for a kept draft against a gate that cannot be reached. */
 function unreachableGate() {
@@ -56,38 +59,76 @@ describeStates("Messages review", [
   },
   {
     state: "review",
-    render: body({ status: "review", refused: false, ...reviewed() }),
-    role: "status",
-    message: "Nothing changes until you sign.",
-  },
-  {
-    state: "review with the rule",
     render: body({
       status: "review",
       refused: false,
-      ...reviewed(ruleDraft),
+      ...reviewList(),
+      strength: "passkey",
     }),
     role: "status",
-    message: "Nothing changes until you sign.",
+    message: "3 conversations will be allowed · check the list, then sign.",
+  },
+  {
+    state: "review on a phone",
+    render: body(
+      {
+        status: "review",
+        refused: false,
+        ...reviewList(),
+        strength: "passkey",
+      },
+      true
+    ),
+    role: "status",
+    message: "3 conversations will be allowed · check the list, then sign.",
+  },
+  {
+    state: "review of a list that only got shorter",
+    render: body({
+      status: "review",
+      refused: false,
+      ...reviewList(),
+      strength: "tap",
+    }),
+    role: "status",
+    message:
+      "3 conversations will stay allowed. Nothing is added, so no passkey is needed.",
+  },
+  {
+    state: "saved on a tap",
+    render: body({ status: "signed", ...reviewList(), strength: "tap" }),
+    role: "status",
+    message: "Allowed conversations updated.",
   },
   {
     state: "waiting",
-    render: body({ status: "waiting", ...reviewed() }),
+    render: body({ status: "waiting", ...reviewList(), strength: "passkey" }),
     role: "status",
     message: "Waiting for your passkey…",
   },
   {
     state: "refused",
-    render: body({ status: "review", refused: true, ...reviewed() }),
+    render: body({
+      status: "review",
+      refused: true,
+      ...reviewList(),
+      strength: "passkey",
+    }),
     role: "alert",
     message:
-      "The passkey was not accepted Nothing changed. Sign again to apply the choice.",
+      "The passkey was not accepted Nothing changed. Sign again to apply the list.",
   },
   {
     state: "signed",
-    render: body({ status: "signed", ...reviewed() }),
+    render: body({ status: "signed", ...reviewList(), strength: "passkey" }),
     role: "status",
-    message: "Signed. Your choice is in use.",
+    message: "Signed. Allowed conversations updated.",
+  },
+  {
+    state: "nothing to review",
+    render: body({ status: "empty" }),
+    role: "status",
+    message: "There is no change to review.",
   },
   {
     state: "failed",

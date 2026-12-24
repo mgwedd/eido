@@ -43,6 +43,10 @@
       "items": { "$ref": "ask-settings-proposal.schema.json" },
       "maxItems": 4
     },
+    "proposalResult": {
+      "$ref": "core-api-proposal-response.schema.json",
+      "description": "With route propose: what POST /proposals would have answered for the question, so the chat can list what was proposed or ask which account, calendar or list to use. Absent when no proposal was tried."
+    },
     "reason": { "type": "string", "maxLength": 500 },
     "route": { "$ref": "ask-route.schema.json" }
   },

@@ -308,7 +308,8 @@ export async function main(
         "  --cases <file>         Cases JSON path (default: fixtures/injection/cases.json)\n" +
         "  --out <file>           Output markdown report path (default: docs/injection-eval.md on a clean\n" +
         "                         origin/main checkout, else eval-local/injection-eval.md)\n" +
-        "  --builders <list>      Comma-separated builders: ask,propose,digest,extraction\n" +
+        "  --builders <list>      Comma-separated builders: ask,propose,digest,extraction,access-summary,\n" +
+        "                         access-topics\n" +
         "  --model-dir <dir>      Model directory for llama-server auto-start\n" +
         "  --server-bin <bin>     llama-server binary path for auto-start\n" +
         "  --no-server            Do not auto-start llama-server if not running\n" +

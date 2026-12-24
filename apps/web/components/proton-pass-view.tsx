@@ -1,26 +1,33 @@
 "use client"
 
-import { ArrowLeft } from "lucide-react"
-import Link from "next/link"
 import * as React from "react"
 
 import type {
+  AccessConfirm,
   GatePassSettings,
   GatePassView,
   InferenceVendor,
 } from "@eido/schemas"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { CardContent, CardHeader } from "@eido/ui/components/card"
 import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import {
   NativeSelect,
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { FlatCard as Card } from "@/components/flat-card"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
-import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
+import {
+  closeSetting,
+  outcomeMessage,
+  type ToolLimitOutcome,
+} from "@/lib/ask-settings"
+import { changeStrength } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
 import {
   checkLine,
@@ -60,13 +67,6 @@ function NoticeLine({ notice }: { notice: Notice | null }) {
       {notice.text}
     </p>
   )
-}
-
-function signingNotice(state: SettingsProposalState | undefined) {
-  if (state === undefined) return null
-  if (state.status === "signing")
-    return { role: "status", text: "Signing…" } as const
-  return outcomeMessage(state)
 }
 
 /**
@@ -117,9 +117,9 @@ function TokenCard({
   return (
     <Card role="group" aria-labelledby={`${id}-title`}>
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 id={`${id}-title`} className="text-base font-semibold">
+        <h3 id={`${id}-title`} className="text-base font-semibold">
           Access token
-        </h2>
+        </h3>
         <Badge variant={view.tokenSet ? "secondary" : "outline"}>
           {view.tokenSet ? "Stored" : "None"}
         </Badge>
@@ -175,19 +175,23 @@ function TokenCard({
             />
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy} className="min-h-11">
-              Sign and save token
-            </Button>
+            <ConfirmButton
+              type="submit"
+              strength="passkey"
+              action="Save token"
+              disabled={busy}
+              className="min-h-11"
+            />
             {view.tokenSet ? (
-              <Button
+              <ConfirmButton
                 type="button"
+                strength="tap"
+                action="Remove the token"
                 variant="outline"
                 disabled={busy}
                 className="min-h-11"
-                onClick={onRemove}
-              >
-                Remove the token
-              </Button>
+                onConfirm={onRemove}
+              />
             ) : null}
           </div>
           <NoticeLine
@@ -286,6 +290,7 @@ function ProtonPassScreen({
   keysNotice,
   results,
   onSaveToken,
+  keysStrength,
   onRemoveToken,
   onChoose,
   onPick,
@@ -302,6 +307,8 @@ function ProtonPassScreen({
   keysNotice: Notice | null
   results: readonly PassCheckResult[] | null
   onSaveToken: (read: () => string, expiresOn: string) => Promise<void>
+  /** How the picks as they are now would be confirmed. */
+  keysStrength: AccessConfirm
   onRemoveToken: () => void
   onChoose: () => void
   onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => void
@@ -339,11 +346,6 @@ function ProtonPassScreen({
   const canRead = view.cli === "ready" && view.tokenSet
   return (
     <>
-      <p className="text-sm text-muted-foreground">
-        eido can read a model vendor&apos;s API key from Proton Pass each time
-        it calls that vendor, instead of keeping a copy. Only the gate sees the
-        key; Claude never does. Every change here is signed with your passkey.
-      </p>
       {view.cli === "ready" ? null : (
         <p role="alert" className="text-sm text-destructive">
           {CLI_MESSAGES[view.cli]}
@@ -365,9 +367,9 @@ function ProtonPassScreen({
       />
       <Card role="group" aria-labelledby={keysId}>
         <CardHeader>
-          <h2 id={keysId} className="text-base font-semibold">
+          <h3 id={keysId} className="text-base font-semibold">
             Model API keys
-          </h2>
+          </h3>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">
@@ -401,13 +403,13 @@ function ProtonPassScreen({
             ))}
           </ul>
           <div className="flex flex-wrap gap-2">
-            <Button
+            <ConfirmButton
+              strength={keysStrength}
+              action="Save"
               disabled={busy || !changed || incomplete}
               className="min-h-11"
-              onClick={onSaveKeys}
-            >
-              Sign and save
-            </Button>
+              onConfirm={onSaveKeys}
+            />
             <Button
               variant="outline"
               disabled={
@@ -457,13 +459,17 @@ function useProtonPass() {
   const [tokenNotice, setTokenNotice] = React.useState<Notice | null>(null)
   const [keysNotice, setKeysNotice] = React.useState<Notice | null>(null)
   const [attempt, setAttempt] = React.useState(0)
+  /** The gate said the picks open something after all, so they take the passkey. */
+  const [opened, setOpened] = React.useState(false)
 
   React.useEffect(() => {
     const controller = new AbortController()
     void loadPass(controller.signal)
       .then((next) => {
         if (next.status === "expired") {
-          window.location.replace(expiredUnlockUrl(window.location.pathname))
+          window.location.replace(
+            expiredUnlockUrl(window.location.pathname + window.location.search)
+          )
           return
         }
         if (next.status === "ready")
@@ -476,20 +482,24 @@ function useProtonPass() {
     return () => controller.abort()
   }, [attempt])
 
-  async function sign(
-    settings: GatePassSettings,
+  async function save(
+    run: () => Promise<ToolLimitOutcome>,
     show: (notice: Notice | null) => void,
-    readToken?: () => string
+    waiting = "Signing…"
   ) {
     setBusy(true)
     setTokenNotice(null)
     setKeysNotice(null)
     setResults(null)
-    show(signingNotice({ status: "signing" }))
-    const outcome = await signPass(settings, readToken)
-    show(signingNotice(outcome))
+    show({ role: "status", text: waiting })
+    const outcome = await run()
+    show(outcomeMessage(outcome))
     setBusy(false)
-    if (outcome.status === "saved") setAttempt((n) => n + 1)
+    if (outcome.status === "opens") setOpened(true)
+    if (outcome.status === "saved" || outcome.status === "closed") {
+      setAttempt((n) => n + 1)
+      connectionsChanged()
+    }
   }
 
   /** Runs a read that may ask for the passkey, and shows why when it did not work. */
@@ -512,6 +522,10 @@ function useProtonPass() {
 
   const settings: GatePassSettings =
     load.status === "ready" ? load.view.settings : { token: "keep", keys: [] }
+  const next = keepToken(settings, draft)
+  const keysStrength = opened
+    ? "passkey"
+    : changeStrength("proton-pass", settings, next)
   return {
     load,
     now,
@@ -522,23 +536,39 @@ function useProtonPass() {
     keysNotice,
     results,
     onSaveToken: (readToken: () => string, expiresOn: string) =>
-      sign(
-        { token: "set", tokenExpiresOn: expiresOn, keys: settings.keys },
-        setTokenNotice,
-        readToken
+      save(
+        () =>
+          signPass(
+            { token: "set", tokenExpiresOn: expiresOn, keys: settings.keys },
+            readToken
+          ),
+        setTokenNotice
       ),
     onRemoveToken: () => {
       setItems(null)
-      void sign({ token: "remove", keys: [] }, setTokenNotice)
+      void save(
+        () => closeSetting("proton-pass", { token: "remove", keys: [] }),
+        setTokenNotice,
+        "Removing…"
+      )
     },
     onChoose: () =>
       void read(listPassItems, (listed) => setItems(listed.items)),
     onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => {
       setKeysNotice(null)
       setResults(null)
+      setOpened(false)
       setDraft((current) => ({ ...current, [vendor]: next }))
     },
-    onSaveKeys: () => void sign(keepToken(settings, draft), setKeysNotice),
+    keysStrength,
+    onSaveKeys: () =>
+      void (keysStrength === "tap"
+        ? save(
+            () => closeSetting("proton-pass", next),
+            setKeysNotice,
+            "Saving…"
+          )
+        : save(() => signPass(next), setKeysNotice)),
     onCheck: () =>
       void read(checkPass, (checked) => setResults(checked.results)),
     onRetry: () => {
@@ -551,21 +581,9 @@ function useProtonPass() {
 function ProtonPassView() {
   const state = useProtonPass()
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href="/settings"
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Settings
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Proton Pass</h1>
-      </header>
-      <div className="flex max-w-2xl flex-col gap-4">
-        <ProtonPassScreen {...state} />
-      </div>
-    </>
+    <div className="flex max-w-2xl flex-col gap-4">
+      <ProtonPassScreen {...state} />
+    </div>
   )
 }
 

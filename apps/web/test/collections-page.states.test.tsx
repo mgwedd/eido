@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { vi } from "vitest"
 import { CollectionsView } from "../components/collections-view"
 import {
   membersShown,
@@ -10,7 +11,10 @@ import {
 import { stubCollectionsCore } from "./collections-harness"
 import { TAXES_ID } from "./fixtures/collections"
 import { describeStates, type StateCase } from "./render-states"
+import { Shell } from "./thing-harness"
 import { waitUntil } from "./wait-until"
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 type Core = Parameters<typeof stubCollectionsCore>[0]
 
@@ -25,7 +29,11 @@ function open(
     state,
     render: () => {
       stubCollectionsCore(core)
-      return <CollectionsView selectedId={TAXES_ID} />
+      return (
+        <Shell>
+          <CollectionsView selectedId={TAXES_ID} />
+        </Shell>
+      )
     },
     settle: async (container) => {
       await waitUntil(
@@ -67,7 +75,7 @@ function list(
 }
 
 const rename = async (container: HTMLElement) => {
-  await press(container, "Rename collection")
+  await press(container, "Rename")
   await typeName(container, "  Studio receipts ")
   await submitForm(container)
 }
@@ -80,16 +88,14 @@ describeStates("collections page states", [
       return <CollectionsView />
     },
     role: "status",
-    selector: '[role="status"][aria-label="Loading collections"]',
-    message: null,
+    message: "Loading collections…",
   },
   list(
     "empty",
     { list: "empty" },
     {
       role: "status",
-      message:
-        "No collections yetStart an Ask thread from Documents to create one.",
+      message: "No collections yet. Upload documents to put them in one.",
     }
   ),
   list(
@@ -116,7 +122,11 @@ describeStates("collections page states", [
     state: "loading members",
     render: () => {
       stubCollectionsCore({ documents: "pending" })
-      return <CollectionsView selectedId={TAXES_ID} />
+      return (
+        <Shell>
+          <CollectionsView selectedId={TAXES_ID} />
+        </Shell>
+      )
     },
     settle: async (container) => {
       await waitUntil(
@@ -125,12 +135,11 @@ describeStates("collections page states", [
       )
     },
     role: "status",
-    selector: '[aria-busy="true"]',
-    message: null,
+    message: "Loading the documents…",
   },
   open("no documents", { documents: "empty" }, async () => {}, {
     role: "status",
-    message: "No documents in this collection",
+    message: "No documents in this collection.",
   }),
   open("members failed", { documents: "fail" }, async () => {}, {
     role: "alert",
@@ -140,39 +149,38 @@ describeStates("collections page states", [
     state: "rename",
     render: () => {
       stubCollectionsCore()
-      return <CollectionsView selectedId={TAXES_ID} />
+      return (
+        <Shell>
+          <CollectionsView selectedId={TAXES_ID} />
+        </Shell>
+      )
     },
     settle: async (container) => {
       await membersShown(container)
-      await press(container, "Rename collection")
+      await press(container, "Rename")
     },
     role: "status",
-    selector: "form h3",
-    message: "Rename collection",
+    selector: "form label",
+    message: "Collection name",
   },
   open("name taken", { rename: "taken" }, rename, {
     role: "alert",
     message: "A collection named Studio receipts already exists.",
   }),
-  open(
-    "archive confirm",
-    {},
-    (container) => press(container, "Archive collection"),
-    {
-      role: "status",
-      message: "Archive Rental taxes?Its Ask threads stay readable.",
-    }
-  ),
+  open("archive confirm", {}, (container) => press(container, "Archive"), {
+    role: "status",
+    message: "Archive Rental taxes? Its chats stay readable.",
+  }),
   open(
     "archived",
     {},
     async (container) => {
-      await press(container, "Archive collection")
+      await press(container, "Archive")
       await press(container, "Archive")
     },
     {
       role: "status",
-      message: "Rental taxes archived. Its threads stay readable.",
+      message: "Rental taxes archived. Its chats stay readable.",
     }
   ),
   open(
@@ -181,8 +189,7 @@ describeStates("collections page states", [
     (container) => press(container, "Remove roof-quote.pdf from Rental taxes"),
     {
       role: "status",
-      message:
-        "Removed roof-quote.pdf from Rental taxes. The document is still in Documents.",
+      message: "Removed roof-quote.pdf. It is still in Documents.",
     }
   ),
   open("update failed", { rename: "fail" }, rename, {

@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 29
+export const SCHEMA_VERSION = 30
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -521,7 +521,61 @@ CREATE INDEX document_text_by_date ON document_text(occurred_at, sha256);
 CREATE INDEX name_keys_sha256 ON name_keys(sha256);
 CREATE INDEX mail_addresses_address ON mail_addresses(lower(trim(address)), role);
 `,
-  // v28: what core knows of each open conversation. A row, with the names and the mark under it, is
+  // v28: what the model on the Mac made of an item, for the owner's access rules (ADR 0023): how
+  // sure it is of each topic, and its summaries by length. One row per item holds the version it
+  // was made from; a new version replaces the row, and everything made from the old one goes with
+  // it. `access_sources` names the documents behind an item, so removing one's text removes this
+  // too. `topic` and `maker` are hashes over the definition or prompt, and the model.
+  // `password_finds` lists the items someone wrote a password in, and never the password:
+  // `seen_at` once the owner put the reminder away. `password_notice` holds the last document
+  // looked at, which starts at what is stored now, and whether the owner turned the reminder off.
+  // `mail_sent` names the stored mails that were read from a sent folder. Only those say whom the
+  // owner wrote to: a From line that names the owner can be forged. The sent streams start over
+  // once to fill it: what is stored is not stored again.
+  `
+CREATE TABLE access_items (
+  item TEXT PRIMARY KEY CHECK (length(item) > 0),
+  version TEXT NOT NULL CHECK (length(version) > 0),
+  made_at TEXT NOT NULL
+);
+CREATE TABLE access_sources (
+  sha256 TEXT NOT NULL,
+  item TEXT NOT NULL REFERENCES access_items(item) ON DELETE CASCADE,
+  PRIMARY KEY (sha256, item)
+);
+CREATE INDEX access_sources_item ON access_sources(item);
+CREATE TABLE access_topics (
+  item TEXT NOT NULL REFERENCES access_items(item) ON DELETE CASCADE,
+  topic TEXT NOT NULL,
+  sure INTEGER NOT NULL CHECK (sure BETWEEN 0 AND 100),
+  PRIMARY KEY (item, topic)
+);
+CREATE TABLE access_summaries (
+  item TEXT NOT NULL REFERENCES access_items(item) ON DELETE CASCADE,
+  cap INTEGER NOT NULL CHECK (cap > 0),
+  maker TEXT NOT NULL,
+  text TEXT NOT NULL CHECK (length(text) > 0),
+  PRIMARY KEY (item, cap)
+);
+CREATE TABLE password_finds (
+  document_id TEXT PRIMARY KEY,
+  found_at TEXT NOT NULL,
+  seen_at TEXT
+);
+CREATE TABLE password_notice (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  scanned INTEGER NOT NULL,
+  off_at TEXT
+);
+INSERT INTO password_notice (id, scanned)
+  SELECT 1, COALESCE(max(rowid), 0) FROM document_text;
+CREATE TABLE mail_sent (
+  sha256 TEXT PRIMARY KEY REFERENCES documents(sha256)
+);
+DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
+  OR (connector = 'proton' AND stream = 'Sent');
+`,
+  // v29: what core knows of each open conversation. A row, with the names and the mark under it, is
   // there only while the owner's signed choice opens the conversation. `history` says whether it was
   // read from its start: conversations indexed before this version are read once more, which stores
   // nothing twice. `message_people.name` is a label from the owner's contacts and decides nothing.
@@ -554,7 +608,7 @@ CREATE TABLE message_clears (
   dismissed_json TEXT NOT NULL CHECK (json_valid(dismissed_json))
 );
 `,
-  // v29: a removed text leaves the search index at once, where it otherwise stays readable in the
+  // v30: a removed text leaves the search index at once, where it otherwise stays readable in the
   // file until its segment is merged. The option is stored in the index. The rebuild drops what was
   // removed before it, and matches the index to the rows after the VACUUM in `openIndex`.
   `
@@ -578,9 +632,9 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
       `index schema version ${version} is newer than supported ${SCHEMA_VERSION}`
     )
   }
-  // Up to v28 it was not, and only a file written anew holds no trace of it. Outside a transaction,
-  // as VACUUM has to be; v29 follows, so a start that is stopped in between does it again.
-  if (version > 0 && version < 29) db.exec("VACUUM")
+  // Up to v29 it was not, and only a file written anew holds no trace of it. Outside a transaction,
+  // as VACUUM has to be; v30 follows, so a start that is stopped in between does it again.
+  if (version > 0 && version < 30) db.exec("VACUUM")
   // Each migration and its version bump commit together, so a failure leaves the previous version.
   for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
     db.exec("BEGIN")

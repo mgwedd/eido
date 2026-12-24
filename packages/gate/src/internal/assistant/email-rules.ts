@@ -1,25 +1,33 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateIntent } from "@eido/schemas"
-import type { GateAssistantEmailRules, Intent } from "@eido/schemas"
+import {
+  foldText,
+  isPersonalDomain,
+  parseThing,
+  PERSONAL_DOMAINS,
+  validateIntent,
+} from "@eido/schemas"
+import type { Intent } from "@eido/schemas"
+import { decideRecipient } from "../decisions/places"
+import type { StepRules } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 
-// Which emails a remote assistant proposed may go without the passkey (ADR 0019, decision 9). The
-// owner's signed rules are read here and nowhere else, and every check fails towards asking: an
-// address, a domain or a text the gate is unsure about waits for the owner.
+// Which emails a remote assistant proposed may go without asking (ADR 0019, decision 9; ADR 0023).
+// The owner's access rules say who it may write to unasked; the checks here are code, not settings,
+// and each fails towards asking: an address, a domain or a text the gate is unsure about waits.
 
 type EmailSend = Extract<Intent, { kind: "email.send" }>
 type RecipientDomain = NonNullable<EmailSend["recipientDomains"]>[number]
 
-/** The signed rule that let an email go; the audit row names it. */
-export type EmailRule = "listed" | "known_address" | "business"
+/** Why an email went without asking; the audit row names it. */
+export type EmailRule = "listed" | "known_address"
 
 /** Why an email waits. Shown to the owner only: told to the assistant, it would say what to avoid. */
 export type EmailHold =
+  | "asks"
   | "listed_ask"
   | "personal"
   | "lookalike"
-  | "business_ask"
   | "first_domain"
   | "first_email"
   | "secret"
@@ -29,19 +37,12 @@ export type EmailHold =
   | "sent_before"
   | "turned_down"
   | "daily_limit"
-  | "owner_permission"
 
 export type EmailVerdict =
   { go: true; rule: EmailRule } | { go: false; hold: EmailHold }
 
-/** What the access page suggests. It does nothing until the owner signs it. */
-export const SUGGESTED_EMAIL_RULES: GateAssistantEmailRules = {
-  business: "known_address",
-  holdSensitive: true,
-  perDay: 10,
-  allow: [],
-  ask: [],
-}
+/** The most emails that go without asking in any rolling day. */
+export const EMAILS_UNASKED_PER_DAY = 10
 
 /** An email to more people than this waits, whoever they are. */
 export const MAX_UNASKED_RECIPIENTS = 5
@@ -51,7 +52,7 @@ const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const TOP_LEVEL = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/
 
 /** A plain ASCII domain in lower case with at least two labels; undefined for anything else. */
-export function plainDomain(text: string): string | undefined {
+function plainDomain(text: string): string | undefined {
   const domain = text.toLowerCase()
   const labels = domain.split(".")
   return domain.length <= 253 &&
@@ -82,90 +83,10 @@ export function plainAddress(text: string): string | undefined {
 const domainOf = (address: string) =>
   address.slice(address.lastIndexOf("@") + 1)
 
-/**
- * Mail providers anyone can open a mailbox at, and services that hide the real address. A
- * subdomain of one counts as the provider. No such list is complete: a provider that is missing
- * reads as a business, which is why the suggested rules let nobody new be written to unasked.
- */
-const PERSONAL_DOMAINS: ReadonlySet<string> = new Set(
-  `gmail.com googlemail.com icloud.com me.com mac.com aol.com aim.com proton.me protonmail.com
-  protonmail.ch pm.me passmail.net passmail.com simplelogin.com duck.com mozmail.com hey.com
-  fastmail.com fastmail.fm mail.com email.com usa.com zoho.com zohomail.com yandex.com yandex.ru
-  ya.ru mail.ru bk.ru inbox.ru list.ru rambler.ru tutanota.com tutanota.de tutamail.com tuta.io
-  tuta.com keemail.me hushmail.com mailfence.com posteo.de posteo.net mailbox.org runbox.com
-  disroot.org riseup.net web.de freenet.de t-online.de arcor.de orange.fr wanadoo.fr free.fr
-  laposte.net sfr.fr neuf.fr libero.it virgilio.it tiscali.it alice.it tin.it telefonica.net
-  terra.com terra.com.br uol.com.br bol.com.br ig.com.br qq.com foxmail.com 163.com 126.com
-  sina.com sina.cn sohu.com yeah.net 139.com 189.cn naver.com daum.net hanmail.net nate.com
-  rediffmail.com comcast.net xfinity.com verizon.net att.net sbcglobal.net bellsouth.net
-  pacbell.net ameritech.net swbell.net cox.net charter.net spectrum.net roadrunner.com rr.com
-  twc.com earthlink.net mindspring.com optonline.net optimum.net frontier.com frontiernet.net
-  windstream.net centurylink.net centurytel.net embarqmail.com q.com juno.com netzero.net
-  netzero.com hawaiiantel.net hawaii.rr.com suddenlink.net mediacombb.net tds.net btinternet.com
-  btopenworld.com sky.com talktalk.net virginmedia.com ntlworld.com blueyonder.co.uk shaw.ca
-  rogers.com sympatico.ca telus.net videotron.ca bigpond.com bigpond.net.au optusnet.com.au
-  iinet.net.au xtra.co.nz bluewin.ch ziggo.nl planet.nl kpnmail.nl telenet.be skynet.be
-  excite.com lycos.com inbox.com gmx.us rocketmail.com ymail.com msn.com passport.com
-  fastmail.co.uk fastmail.net startmail.com pobox.com skiff.com cock.li ctemplar.com onet.pl wp.pl
-  o2.pl interia.pl op.pl gazeta.pl seznam.cz email.cz centrum.cz atlas.cz azet.sk post.cz ukr.net
-  i.ua meta.ua abv.bg mail.bg sapo.pt walla.co.il walla.com citromail.hu freemail.hu inbox.lv
-  inbox.lt mail.ee hot.ee otenet.gr in.gr mynet.com vodafone.it tim.it inwind.it iol.it aruba.it
-  numericable.fr bbox.fr aliceadsl.fr club-internet.fr gmx.net 1und1.de kabelmail.de vodafone.de
-  online.de ewetel.net telia.com spray.se bredband.net online.no telenor.no hotmail.no jubii.dk
-  stofanet.dk luukku.com kolumbus.fi suomi24.fi docomo.ne.jp softbank.ne.jp ezweb.ne.jp au.com
-  i.softbank.jp nifty.com biglobe.ne.jp ocn.ne.jp so-net.ne.jp hinet.net seed.net.tw pchome.com.tw
-  netvigator.com singnet.com.sg streamyx.com indiatimes.com sify.com in.com telkomsa.net
-  mweb.co.za webmail.co.za vodamail.co.za consultant.com engineer.com europe.com post.com
-  dr.com lawyer.com accountant.com techie.com writeme.com iname.com myself.com cheerful.com
-  asia.com workmail.com contractor.net financier.com programmer.net berlin.com london.com
-  privaterelay.appleid.com simplelogin.io aleeas.com slmail.me addy.io anonaddy.com anonaddy.me
-  relay.firefox.com cloaked.id erine.email onmicrosoft.com mailinator.com guerrillamail.com sharklasers.com 10minutemail.com temp-mail.org yopmail.com
-  trashmail.com getnada.com dispostable.com maildrop.cc`
-    .split(/\s+/)
-    .filter((domain) => domain !== "")
-)
-/** Providers with a domain per country: yahoo.co.uk, hotmail.fr, outlook.com.br. */
-const PERSONAL_BRANDS: ReadonlySet<string> = new Set([
-  "yahoo",
-  "hotmail",
-  "outlook",
-  "live",
-  "gmx",
-  "yandex",
-  "aol",
-  "gmail",
-  "icloud",
-  "msn",
-])
-
 /** The domain and every parent of it with at least two labels, the domain first. */
 function withParents(domain: string): string[] {
   const labels = domain.split(".")
   return labels.slice(0, -1).map((_, index) => labels.slice(index).join("."))
-}
-
-function countryBrand(domain: string): boolean {
-  const labels = domain.split(".")
-  const rest = labels.slice(-3)
-  // brand.tld, brand-mail.tld, or brand.co.uk and brand.com.br.
-  return (
-    (rest.at(-2) ?? "").split("-").some((part) => PERSONAL_BRANDS.has(part)) ||
-    (rest.length === 3 &&
-      PERSONAL_BRANDS.has(rest[0] ?? "") &&
-      (rest[1] ?? "").length <= 3)
-  )
-}
-
-/**
- * Whether the gate counts a domain as personal: a mail provider it knows, or a name it cannot
- * read. One written in another alphabet (`xn--`) can look like a different one.
- */
-export function isPersonalDomain(domain: string): boolean {
-  return (
-    withParents(domain).some((candidate) => PERSONAL_DOMAINS.has(candidate)) ||
-    countryBrand(domain) ||
-    domain.split(".").some((label) => label.startsWith("xn--"))
-  )
 }
 
 /** Whether one inserted, dropped, changed or swapped character turns `a` into `b`. */
@@ -254,7 +175,7 @@ const domainsIn = (json: unknown): RecipientDomain[] =>
   typeof json === "string" ? (JSON.parse(json) as RecipientDomain[]) : []
 
 /** What the owner made of a domain. A personal domain's subdomains are personal with it. */
-function madeOf(
+export function madeOf(
   confirmed: Confirmed,
   domain: string
 ): "business" | "personal" | undefined {
@@ -445,45 +366,89 @@ export function looksWeighty(text: string, config: SensitivityConfig): boolean {
 
 type Judged = { rule: EmailRule } | { hold: EmailHold }
 
+/** Who asks to send, and the owner's rules in force now. */
+export type EmailAccess = StepRules & { party: string }
+
+/** The people and companies whose lines count for email. One that names no area counts everywhere. */
+const people = (layers: EmailAccess["layers"]) =>
+  layers.flatMap((layer) =>
+    layer.groups.filter(
+      ({ kind, areas }) =>
+        (kind === "person" || kind === "company") &&
+        (areas.length === 0 || areas.includes("email"))
+    )
+  )
+
+/** Whether a line speaks of this group and nothing more, for email. */
+function speaksOf(thing: string, group: string): boolean {
+  const parsed = parseThing(thing)
+  return (
+    parsed?.kind === "group" &&
+    parsed.ids.length === 1 &&
+    parsed.ids[0] === group &&
+    (parsed.area === undefined || parsed.area === "email")
+  )
+}
+
+/**
+ * Whether a line that lets this party go ahead names exactly this address or domain. A line for a
+ * company covers its subdomains too, but the owner did not write those, so one is not let through
+ * on its own.
+ */
+function names({ layers, party }: EmailAccess, wanted: string) {
+  return people(layers).some(
+    (group) =>
+      group.match.some(
+        (entry) => entry.toLowerCase().replace(/^@/, "") === wanted
+      ) &&
+      layers.some((layer) =>
+        layer.lines.some(
+          (line) =>
+            line.party === party &&
+            speaksOf(line.thing, group.id) &&
+            line.act === 2
+        )
+      )
+  )
+}
+
 function judge(
   address: string,
-  rules: GateAssistantEmailRules,
+  access: EmailAccess,
   known: ReadonlySet<string>,
   confirmed: Confirmed
 ): Judged {
   // An address the gate cannot read is one it cannot place.
   if (plainAddress(address) === undefined) return { hold: "personal" }
   const domain = domainOf(address)
-  const ask = new Set(rules.ask.map((entry) => entry.toLowerCase()))
-  if (
-    ask.has(address) ||
-    // name+tag@ reaches the same mailbox as name@.
-    ask.has(address.replace(/\+[^@]*@/, "@")) ||
-    withParents(domain).some((candidate) => ask.has(candidate))
+  const { act, actFrom } = decideRecipient(
+    access,
+    access.party,
+    "email",
+    address
   )
-    return { hold: "listed_ask" }
-  const allow = new Set(rules.allow.map((entry) => entry.toLowerCase()))
-  if (allow.has(address)) return { rule: "listed" }
+  // A line for a kind of sender says who it is about and names nobody, so it lets nothing past the
+  // checks below.
+  const listed = actFrom.startsWith("group:")
+  if (act < 2) return { hold: listed ? "listed_ask" : "asks" }
+  if (listed && names(access, address)) return { rule: "listed" }
   const made = madeOf(confirmed, domain)
-  // The owner's own correction wins over a domain they listed.
+  // Anyone can have an address at a personal domain, so a line for the whole of one is not enough.
   if (isPersonalDomain(domain) || made === "personal")
     return { hold: "personal" }
-  if (allow.has(domain)) return { rule: "listed" }
-  if (rules.business === "ask") return { hold: "business_ask" }
+  if (listed && names(access, domain)) return { rule: "listed" }
   if (made === "business" && known.has(address))
     return { rule: "known_address" }
-  const knownDomains = [...[...known].map(domainOf), ...confirmed.keys()]
-  const listed = [...allow, ...ask].filter((entry) => !entry.includes("@"))
-  if (looksLike(domain, [...PERSONAL_DOMAINS, ...knownDomains, ...listed]))
+  const knownDomains = [
+    ...[...known].map(domainOf),
+    ...confirmed.keys(),
+    ...people(access.layers).flatMap((group) => group.match.map(domainOf)),
+  ]
+  if (looksLike(domain, [...PERSONAL_DOMAINS, ...knownDomains]))
     return { hold: "lookalike" }
   // eido only guesses that a domain it does not know is a business, so the owner sees it first.
-  if (made === undefined) return { hold: "first_domain" }
-  if (rules.business === "known_address") return { hold: "first_email" }
-  return { rule: "business" }
+  return { hold: made === undefined ? "first_domain" : "first_email" }
 }
-
-/** From the narrowest reason to the widest: an email to several people is named by the widest. */
-const WIDTH: readonly EmailRule[] = ["listed", "known_address", "business"]
 
 /**
  * What the rules say of one email, the daily limit aside: `propose` counts that in the transaction
@@ -491,60 +456,33 @@ const WIDTH: readonly EmailRule[] = ["listed", "known_address", "business"]
  */
 export function judgeEmail(
   db: DatabaseSync,
-  rules: GateAssistantEmailRules,
+  access: EmailAccess,
   intent: EmailSend,
   config: SensitivityConfig
 ): EmailVerdict {
   const recipients = recipientsOf(intent.args)
   if (recipients.length === 0 || intent.args.draftId !== undefined)
     return { go: false, hold: "personal" }
-  const text = `${intent.args.subject}\n${intent.args.body}`
+  const raw = `${intent.args.subject}\n${intent.args.body}`
+  // Wide letters and the like read the same to whoever gets it, so they are checked folded too.
+  const holds = (check: (text: string) => boolean) =>
+    [raw, foldText(raw)].some(check)
   const known = approvedRecipients(db)
   const confirmed = confirmedDomains(db)
-  let widest = 0
+  // An email to several people is named by the widest reason, a known address.
+  let rule: EmailRule = "listed"
   for (const address of recipients) {
-    const judged = judge(address, rules, known, confirmed)
+    const judged = judge(address, access, known, confirmed)
     if ("hold" in judged) return { go: false, hold: judged.hold }
-    widest = Math.max(widest, WIDTH.indexOf(judged.rule))
+    if (judged.rule === "known_address") rule = judged.rule
   }
   if (recipients.length > MAX_UNASKED_RECIPIENTS)
     return { go: false, hold: "many_recipients" }
-  if (holdsSecret(text)) return { go: false, hold: "secret" }
-  if (rules.holdSensitive && LINK.test(text)) return { go: false, hold: "link" }
-  if (rules.holdSensitive && looksWeighty(text, config))
+  if (holds(holdsSecret)) return { go: false, hold: "secret" }
+  if (holds((text) => LINK.test(text))) return { go: false, hold: "link" }
+  if (holds((text) => looksWeighty(text, config)))
     return { go: false, hold: "sensitive_text" }
-  return { go: true, rule: WIDTH[widest] ?? "business" }
-}
-
-/**
- * Checks and normalizes the rules before they are signed: every entry is a plain address or
- * domain, once, in lower case. A personal provider's whole domain cannot be let through, because
- * anyone can open a mailbox there; one address at it can. Throws with a message for the owner.
- */
-export function checkedEmailRules(
-  rules: GateAssistantEmailRules
-): GateAssistantEmailRules {
-  const entries = (list: readonly string[], name: string) => {
-    const seen = new Set<string>()
-    for (const entry of list) {
-      const plain = entry.includes("@")
-        ? plainAddress(entry)?.toLowerCase()
-        : plainDomain(entry)
-      if (plain === undefined)
-        throw new Error(`${name} holds an entry that is no address or domain`)
-      if (plain !== entry)
-        throw new Error(`${name} entries must be in lower case`)
-      if (seen.has(plain)) throw new Error(`${name} lists an entry twice`)
-      if (name === "allow" && !plain.includes("@") && isPersonalDomain(plain))
-        throw new Error(
-          `allow cannot hold ${plain}: anyone can have an address there, so list the address`
-        )
-      seen.add(plain)
-    }
-  }
-  entries(rules.allow, "allow")
-  entries(rules.ask, "ask")
-  return rules
+  return { go: true, rule }
 }
 
 /** Said on the card whenever a domain is new, since approving answers for it whatever the rules. */
@@ -562,12 +500,12 @@ export function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
 
 /** What the card tells the owner about an email that waits. */
 export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
+  asks: "Your rules ask you about every email.",
   listed_ask: "Your rules always ask for someone it goes to.",
   personal:
     "It goes to a personal address, or to one Eido can't tell is a business.",
   lookalike:
     "Someone it goes to has a domain that looks like another one you know.",
-  business_ask: "Your rules ask for every business address.",
   first_domain: "You haven't confirmed how Eido counts a domain it goes to.",
   first_email:
     "You haven't approved a new email to someone it goes to before. Once this one is sent, later emails to the business addresses in To may go without asking.",
@@ -581,7 +519,6 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "You turned down or changed an email to the same people with this subject before.",
   daily_limit:
     "The most emails you let go without asking in a day have gone already.",
-  owner_permission: "Your permissions ask for every email.",
 }
 
 /** The note without its reason to wait, which need not hold any more once the owner edited it. */

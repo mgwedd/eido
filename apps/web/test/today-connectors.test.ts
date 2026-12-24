@@ -5,6 +5,7 @@ import {
   connectorRow,
   connectorSummary,
   formatSynced,
+  stoppedConnections,
 } from "../lib/today-connectors"
 import {
   drive,
@@ -43,10 +44,10 @@ describe("connectorRow", () => {
   test("healthy shows the last sync", () => {
     expect(connectorRow(gmail, NOW)).toEqual({
       name: "Gmail",
-      dot: "healthy",
+      mark: "so",
       status: "Healthy",
       detail: "Synced 32 min ago",
-      link: null,
+      action: null,
     })
   })
   test("healthy without a recorded sync does not invent one", () => {
@@ -55,43 +56,47 @@ describe("connectorRow", () => {
   test("open says why and what to check", () => {
     expect(connectorRow(protonMailOpen, NOW)).toEqual({
       name: "Proton Mail (Bridge)",
-      dot: "open",
+      mark: "stopped",
       status: "Paused",
       detail:
         "Proton Bridge is not answering. Open Proton Mail Bridge on the Mac. Eido connects again within about a minute.",
-      link: null,
+      action: null,
     })
   })
   test("degraded says why and when Eido tries again", () => {
     expect(connectorRow(driveDegraded, NOW)).toEqual({
       name: "Drive",
-      dot: "degraded",
+      mark: "stopped",
       status: "Paused",
       detail: `Google did not answer. Eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
-      link: null,
+      action: null,
     })
   })
-  test("a refused sign-in links to the sign-in", () => {
+  test("a refused sign-in offers the sign-in", () => {
     expect(
       connectorRow({ ...driveDisabled, lastError: "auth_failed" }, NOW)
     ).toEqual({
       name: "Drive",
-      dot: "disabled",
+      mark: "stopped",
       status: "Disabled",
       detail: "Google refused Eido's access. Sign in again.",
-      link: { href: "/admin/connectors#connector-drive", label: "Reconnect" },
+      action: "Reconnect",
     })
   })
-  test("disabled by drift links to the review", () => {
-    expect(connectorRow(driveDrifted, NOW).link).toEqual({
-      href: "/connectors#connector-drive",
-      label: "Review",
+  test("disabled by drift offers the review", () => {
+    expect(connectorRow(driveDrifted, NOW).action).toBe("Review")
+  })
+  test("one that eido turned off, with nothing for the owner to do, is off and not stopped", () => {
+    expect(connectorRow(driveDisabled, NOW)).toMatchObject({
+      mark: "past",
+      status: "Disabled",
+      action: null,
     })
   })
 })
 
 describe("connectorRow while signed out on the Mac", () => {
-  test("shows Unavailable with a grey dot and no failure count", () => {
+  test("shows Unavailable and no failure count", () => {
     expect(
       connectorRow(
         { ...thingsUnavailable, health: "open", consecutiveFailures: 3 },
@@ -99,10 +104,10 @@ describe("connectorRow while signed out on the Mac", () => {
       )
     ).toEqual({
       name: "Things",
-      dot: "unavailable",
+      mark: "stopped",
       status: "Unavailable",
       detail: "Your Mac is signed out. Sign in on the Mac.",
-      link: null,
+      action: null,
     })
   })
   test("a disabled session-bound connector reads Disabled", () => {
@@ -132,38 +137,20 @@ describe("connectorSummary", () => {
 describe("catalogConnectorRows", () => {
   test("a fresh install lists every built-in connector as Not connected, with setup where the web app has one", () => {
     const rows = catalogConnectorRows([], NOW)
-    expect(
-      rows.map((row) => [row.name, row.status, row.link?.href ?? null])
-    ).toEqual([
-      ["Gmail", "Not connected", "/admin/connectors#connector-gmail"],
-      ["Drive", "Not connected", "/admin/connectors#connector-drive"],
-      [
-        "Proton Mail (Bridge)",
-        "Not connected",
-        "/admin/connectors#connector-proton-mail",
-      ],
-      [
-        "Proton Calendar (invitations via Bridge)",
-        "Not connected",
-        "/admin/connectors#connector-proton-mail",
-      ],
-      ["SimpleFIN", "Not connected", "/admin/connectors#connector-simplefin"],
-      ["Local folders", "Not connected", "/admin/connectors#connector-files"],
-      ["Things", "Not connected", "/admin/connectors#connector-things"],
-      [
-        "Apple Calendar & Reminders",
-        "Not connected",
-        "/admin/connectors#connector-apple-eventkit",
-      ],
-      ["Messages", "Not connected", "/admin/connectors#connector-messages"],
+    expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
+      ["Gmail", "Not connected", "Connect"],
+      ["Drive", "Not connected", "Connect"],
+      ["Proton Mail (Bridge)", "Not connected", "Connect"],
+      ["Proton Calendar (invitations via Bridge)", "Not connected", "Connect"],
+      ["SimpleFIN", "Not connected", "Connect"],
+      ["Local folders", "Not connected", "Connect"],
+      ["Things", "Not connected", "Connect"],
+      ["Apple Calendar & Reminders", "Not connected", "Connect"],
+      ["Messages", "Not connected", null],
     ])
     expect(rows[0]).toMatchObject({
-      dot: "not-connected",
+      mark: "past",
       detail: "",
-      link: {
-        href: "/admin/connectors#connector-gmail",
-        label: "Connect",
-      },
     })
   })
   test("a reported connector keeps the gate's row and offers no connect link", () => {
@@ -171,10 +158,10 @@ describe("catalogConnectorRows", () => {
     expect(gmailRow).toEqual({
       id: "gmail",
       name: "Gmail",
-      dot: "healthy",
+      mark: "so",
       status: "Healthy",
       detail: "Synced 32 min ago",
-      link: null,
+      action: null,
     })
   })
   test("a connector whose credential was removed reads Not connected, with the way back", () => {
@@ -183,6 +170,35 @@ describe("catalogConnectorRows", () => {
       NOW
     )[0]
     expect(row?.status).toBe("Not connected")
-    expect(row?.link?.label).toBe("Connect")
+    expect(row?.action).toBe("Connect")
+  })
+})
+
+describe("stoppedConnections", () => {
+  test("those that need the owner, by what stopped them", () => {
+    const refused = { ...gmail, enabled: false, lastError: "auth_failed" }
+    expect(
+      stoppedConnections(
+        [
+          refused,
+          drive,
+          driveDegraded,
+          thingsUnavailable,
+          { ...thingsUnavailable, name: "apple-eventkit" },
+        ],
+        NOW
+      )
+    ).toEqual([
+      {
+        names: "Gmail",
+        why: "Google refused Eido's access.",
+        href: "/?open=connections&connector=gmail",
+      },
+      {
+        names: "Things and Apple Calendar & Reminders",
+        why: "Your Mac is signed out.",
+        href: "/?open=connections",
+      },
+    ])
   })
 })

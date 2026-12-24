@@ -1,1009 +1,1446 @@
 // @vitest-environment happy-dom
 import { act } from "react"
-import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import type { CoreApiEntityList, CoreApiObligationList } from "@eido/schemas"
-import { RepliesView, type RepliesViewProps } from "../components/replies-view"
+import { afterEach, describe, expect, test, vi } from "vitest"
+import type { CoreApiMailList } from "@eido/schemas"
+import { ReachabilityProvider } from "../components/reachability"
+import { RepliesView } from "../components/replies-view"
+import RepliesThing from "../components/things/replies"
+import { gmail } from "./fixtures/connectors"
+import { NOW, PROPERTY } from "./fixtures/ledger"
+import {
+  archiveIntent,
+  boatyard,
+  DOCS,
+  draftIntent,
+  emptyList,
+  KAI,
+  kai,
+  ledger,
+  mailList,
+  marina,
+  message,
+  NO,
+  owes,
+  preparation,
+  preparedFor,
+  replyIntent,
+  sender,
+  shop,
+  STUDIO,
+  TEXT,
+  text,
+  textIntent,
+  thread,
+  YES,
+  type Preparation,
+  type Prepared,
+} from "./fixtures/replies"
+import { describeStates } from "./render-states"
+import {
+  ARCHIVE,
+  cancels,
+  DECIDE,
+  decided,
+  HISTORY,
+  history,
+  LIST,
+  NONCE,
+  PREPARED,
+  PROPOSE,
+  proposed,
+  SENDERS,
+  serve,
+  signs,
+  TAP,
+  THREAD,
+  waits,
+  type Routes,
+} from "./replies-server"
+import { cardPage, NETWORK_DOWN, refusal, type Asked } from "./thing-harness"
+import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
-const router = vi.hoisted(() => ({ push: vi.fn() }))
-vi.mock("next/navigation", () => ({ useRouter: () => router }))
+vi.setConfig({ testTimeout: WAITING_TEST_TIMEOUT_MS })
 
-;(
-  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true
+const SEND = "Send with passkey"
+const page = cardPage()
+afterEach(() => vi.restoreAllMocks())
 
-let container: HTMLElement
-let root: Root
-
-const NOW = new Date(2026, 9, 18, 12) // Oct 18, 2026
-
-function toUrlString(url: RequestInfo | URL): string {
-  if (typeof url === "string") return url
-  if (url instanceof URL) return url.href
-  return url.url
+const shows = (said: string) =>
+  waitUntil(
+    () => page.text().includes(said),
+    `"${said}" never came: ${page.text()}`
+  )
+const row = (name: string): HTMLElement => {
+  const found = [
+    ...page.el().querySelectorAll<HTMLElement>("[data-reply-row]"),
+  ].find((button) => button.textContent.startsWith(name))
+  if (found === undefined) throw new Error(`no row of ${name}`)
+  return found
 }
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-async function renderReplies(props: RepliesViewProps = {}) {
-  await act(async () => {
-    root.render(<RepliesView now={NOW} {...props} />)
-    await flush()
+const names = () =>
+  [...page.el().querySelectorAll("[data-reply-row]")].map(
+    ({ textContent }) => textContent
+  )
+const openRow = async (name: string) => {
+  act(() => row(name).click())
+  await page.settle()
+  await page.settle()
+}
+const isOpen = (name: string) => row(name).getAttribute("aria-expanded")
+const field = (): HTMLTextAreaElement => {
+  const box = page.el().querySelector("textarea")
+  if (box === null) throw new Error("no reply to write")
+  return box
+}
+const write = async (value: string) => {
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value"
+    )?.set?.call(field(), value)
+    field().dispatchEvent(new Event("input", { bubbles: true }))
   })
+  await page.settle()
 }
+/** The line from the owner to them. */
+const line = () =>
+  page.el().querySelector("div[data-mark]")?.getAttribute("data-mark")
+const messages = () =>
+  page.el().querySelector('ul[aria-label="Messages"]')?.textContent ?? ""
+const isOff = (name: string) => page.get(name).hasAttribute("disabled")
 
-async function click(btn: HTMLElement | null | undefined) {
-  expect(btn).toBeDefined()
-  await act(async () => {
-    btn?.click()
-    await flush()
-  })
+const card = (routes: Routes = {}) => {
+  const server = serve(routes)
+  return page.show(<RepliesView size="card" now={NOW} />).then(() => server)
 }
-
-beforeEach(() => {
-  router.push.mockClear()
-  container = document.createElement("div")
-  document.body.appendChild(container)
-  root = createRoot(container)
+const fullSize = (routes: Routes = {}, doc?: string) => {
+  const server = serve(routes)
+  return page
+    .show(<RepliesView size="full" now={NOW} initialDoc={doc} />)
+    .then(() => server)
+}
+const listOf = (over: Partial<CoreApiMailList>) => ({ ...mailList, ...over })
+const preparing = (over: Partial<Prepared>, of: Partial<Preparation> = {}) => ({
+  [PREPARED]: ({ query }: Asked) => ({
+    replies: [
+      preparedFor(Number(query["ids"]), {
+        preparation: { ...preparation, ...of },
+        ...over,
+      }),
+    ],
+  }),
 })
 
-afterEach(() => {
-  act(() => root.unmount())
-  container.remove()
-  vi.unstubAllGlobals()
-})
-
-const UUID_PERS = "11111111-1111-1111-1111-111111111111"
-const UUID_PROP = "22222222-2222-2222-2222-222222222222"
-
-const sampleEntities: CoreApiEntityList["entities"] = [
-  {
-    id: UUID_PERS,
-    name: "Personal",
-    kind: "personal",
-    tag: "personal",
-    createdAt: "2026-01-01T00:00:00.000Z",
-  },
-  {
-    id: UUID_PROP,
-    name: "Rental",
-    kind: "property",
-    tag: "property",
-    createdAt: "2026-01-01T00:00:00.000Z",
-  },
-]
-
-const sampleObligations: CoreApiObligationList["obligations"] = [
-  {
-    id: 1,
-    action: "Reply to Tenant",
-    party: "Tenant, Unit 2",
-    dueAt: "2026-10-10", // 8 days overdue relative to Oct 18, 2026
-    status: "open",
-    direction: "owed",
-    hasDraftIntent: false,
-    updatedAt: "2026-10-01T00:00:00Z",
-    entity: { id: UUID_PROP, name: "Rental", tag: "rental" },
-    source: {
-      documentId: "a".repeat(64),
-      title: "Dishwasher repair: can someone come Tuesday?",
-      span: { start: 10, end: 50 },
-    },
-  },
-  {
-    id: 2,
-    action: "Reply to Accountant: Q3 receipts for Studio LLC",
-    party: "Accountant",
-    dueAt: "2026-10-04", // older than the Tenant row
-    status: "open",
-    direction: "owed",
-    hasDraftIntent: false,
-    updatedAt: "2026-10-15T00:00:00Z",
-    entity: { id: UUID_PERS, name: "Personal", tag: "personal" },
-    source: {
-      documentId: "b".repeat(64),
-      span: { start: 100, end: 150 },
-    },
-  },
-  {
-    id: 3,
-    action: "Waiting on Example Roofing Co.: Start date and disposal",
-    party: "Example Roofing Co.",
-    dueAt: "2026-10-12", // 6 days overdue
-    status: "open",
-    direction: "waiting",
-    hasDraftIntent: false,
-    updatedAt: "2026-10-08T00:00:00Z",
-    entity: { id: UUID_PROP, name: "Rental", tag: "rental" },
-    source: {
-      documentId: "c".repeat(64),
-      title: "Start date and disposal",
-      span: { start: 0, end: 30 },
-    },
-  },
-  {
-    id: 4,
-    action: "Other non-reply obligation",
-    party: "Utility",
-    dueAt: "2026-11-01",
-    status: "open",
-    direction: null,
-    hasDraftIntent: false,
-    updatedAt: "2026-10-01T00:00:00Z",
-    entity: { id: UUID_PERS, name: "Personal", tag: "personal" },
-    source: {
-      documentId: "d".repeat(64),
-      span: { start: 0, end: 10 },
-    },
-  },
-]
-
-function stubFetch(
-  options: {
-    obligations?: CoreApiObligationList
-    entities?: CoreApiEntityList
-    obligationsStatus?: number
-    /** Answers POST /api/core/replies/draft; absent, the route is not stubbed. */
-    draft?: (init: RequestInit | undefined) => Promise<Response>
-    /** Answers POST /api/core/obligations/:id/resolve; absent, the route is not stubbed. */
-    resolve?: (id: string) => Promise<Response>
-  } = {}
-) {
-  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const urlStr = toUrlString(input)
-    if (urlStr.includes("/api/core/replies/draft") && options.draft) {
-      return options.draft(init)
-    }
-    const resolveMatch = /\/api\/core\/obligations\/(\d+)\/resolve$/.exec(
-      urlStr
+describe("who waits", () => {
+  test("the card says who, what about, since when and how, longest first", async () => {
+    const { asked } = await card()
+    expect(page.title()).toBe("3 people wait for a reply")
+    expect(names()).toEqual([
+      "Kai MercerDinner on Sundayby email, 12 days",
+      "Harbor MarinaWinter storage form, answer by tomorrow, unreadby email, 1 day",
+      "Avery QuinnAre you home tonight?by text, today",
+    ])
+    expect(
+      asked
+        .filter(({ path }) => path === "/api/core/obligations")
+        .map(({ query }) => query)
+    ).toEqual(
+      ["owed", "waiting"].map((direction) => ({
+        status: "open",
+        direction,
+        order: "newest",
+        limit: "200",
+      }))
     )
-    if (resolveMatch?.[1] && options.resolve) {
-      return options.resolve(resolveMatch[1])
-    }
-    if (urlStr.includes("/api/core/entities")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify(options.entities ?? { entities: sampleEntities }),
-          { status: 200, headers: { "content-type": "application/json" } }
-        )
-      )
-    }
-    if (urlStr.includes("/api/core/obligations")) {
-      const status = options.obligationsStatus ?? 200
-      if (status !== 200) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ error: "Failed" }), {
-            status,
-            headers: { "content-type": "application/json" },
-          })
-        )
-      }
-      // Core answers one direction per request.
-      const direction = new URL(urlStr, "http://x").searchParams.get(
-        "direction"
-      )
-      const list = options.obligations?.obligations ?? sampleObligations
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            obligations: list.filter((row) => row.direction === direction),
-            nextOffset: null,
+    // Nothing is open, so no conversation was read.
+    expect(asked.some(({ path }) => path === "/api/core/mail/thread")).toBe(
+      false
+    )
+  })
+
+  test("the card keeps to five and leads to the rest and to who owes the owner", async () => {
+    await card({
+      [LIST]: listOf({
+        needsReply: [1, 2, 3, 4, 5, 6, 7].map((id) => owes([id], kai.row)),
+      }),
+    })
+    expect(names()).toHaveLength(5)
+    expect(page.title()).toBe("1 person waits for a reply")
+    await page.press("2 more, 1 owed to you")
+    expect(page.open).toHaveBeenCalledWith("replies", {}, { full: true })
+  })
+
+  test("a business narrows the list to its own replies", async () => {
+    const server = serve({
+      "GET /api/core/obligations": ({ query }: Asked) => ({
+        obligations:
+          query["direction"] === "owed"
+            ? ledger.filter(({ id }) => id === 21)
+            : [],
+        nextOffset: null,
+      }),
+    })
+    await page.show(
+      <RepliesThing params={{ entity: PROPERTY.id }} size="card" />
+    )
+    expect(names()).toHaveLength(1)
+    expect(names()[0]).toMatch(/^Harbor Marina/)
+    expect(
+      server.asked.some(({ query }) => query["entity"] === PROPERTY.id)
+    ).toBe(true)
+  })
+
+  test("names and subjects are text, without what hides in them", async () => {
+    await card({
+      [LIST]: listOf({
+        needsReply: [
+          owes([1], {
+            ...kai.row,
+            sender: { name: "\u202eKai\u200b <b>M</b>", address: KAI },
+            subject: null,
           }),
-          { status: 200, headers: { "content-type": "application/json" } }
-        )
-      )
-    }
-    return Promise.resolve(new Response(null, { status: 404 }))
+          owes([2], { ...marina.row, sender: { name: null, address: null } }),
+        ],
+      }),
+    })
+    expect(names()[0]).toBe("Kai <b>M</b>No subjectby email, 4 days")
+    expect(names()[1]).toMatch(/^Unknown sender/)
+    expect(page.el().querySelector("b")).toBeNull()
   })
 
-  vi.stubGlobal("fetch", fetchMock)
-  return fetchMock
-}
-
-describe("RepliesView", () => {
-  test("renders desktop layout with scoped headers, separated owed and waiting groups, and viewer links", async () => {
-    stubFetch()
-    await renderReplies()
-
-    // Title and subtitle
-    const h1 = container.querySelector("h1")
-    expect(h1?.textContent).toBe("Replies owed")
-    expect(container.textContent).toContain(
-      "Threads waiting on you, and threads you are waiting on."
-    )
-
-    // Sub-nav
-    const subnavObligations = container.querySelector('a[href="/ledger"]')
-    const subnavReplies = container.querySelector('a[href="/ledger/replies"]')
-    expect(subnavObligations).toBeDefined()
-    expect(subnavReplies?.getAttribute("aria-current")).toBe("page")
-
-    // Scoped table headers on desktop
-    const ths = Array.from(container.querySelectorAll("th"))
-    const headersText = ths.map((th) => th.textContent?.trim())
-    expect(headersText).toEqual([
-      "From",
-      "About",
-      "Entity",
-      "Waiting",
-      "Action",
-      "Who",
-      "About",
-      "Entity",
-      "Since",
-      "Action",
-    ])
-    for (const th of ths) {
-      expect(th.getAttribute("scope")).toBe("col")
-    }
-
-    // Owed section: overdue row first
-    expect(container.textContent).toContain("Tenant, Unit 2")
-    expect(container.textContent).toContain(
-      "Dishwasher repair: can someone come Tuesday?"
-    )
-    expect(container.textContent).toContain("8 days overdue")
-
-    // Owed section: future row
-    expect(container.textContent).toContain("Accountant")
-    expect(container.textContent).toContain("Q3 receipts for Studio LLC")
-
-    // Waiting section
-    expect(container.textContent).toContain("Example Roofing Co.")
-    expect(container.textContent).toContain("Start date and disposal")
-    expect(container.textContent).toContain("6 days overdue")
-
-    // Non-reply obligation is excluded
-    expect(container.textContent).not.toContain("Other non-reply obligation")
-
-    // Anchoring message span link in document viewer
-    const viewerLink = container.querySelector(
-      `a[href*="/documents/${"a".repeat(64)}"]`
-    )
-    expect(viewerLink).toBeDefined()
-    const href = viewerLink?.getAttribute("href") ?? ""
-    expect(href).toContain("start=10")
-    expect(href).toContain("end=50")
-    expect(href).toContain("from=%2Fledger%2Freplies")
-  })
-
-  test("asks only for reply rows, newest first, in both directions", async () => {
-    const fetchMock = stubFetch()
-    await renderReplies()
-
-    const asked = fetchMock.mock.calls
-      .map(([input]) => new URL(toUrlString(input), "http://x"))
-      .filter((url) => url.pathname === "/api/core/obligations")
-      .map((url) => [
-        url.searchParams.get("direction"),
-        url.searchParams.get("order"),
-      ])
-    expect(asked).toEqual([
-      ["owed", "newest"],
-      ["waiting", "newest"],
-    ])
-  })
-
-  test("renders phone list with 44px min touch targets and waiting chip", async () => {
-    stubFetch()
-    await renderReplies()
-
-    const phoneLists = container.querySelectorAll("ul[role='list']")
-    expect(phoneLists.length).toBe(2)
-
-    const listItems = container.querySelectorAll("ul[role='list'] li")
-    expect(listItems.length).toBe(3) // 2 owed + 1 waiting
-    for (const item of Array.from(listItems)) {
-      expect(item.className).toContain("min-h-[44px]")
-    }
-
-    // Waiting badge on waiting row
-    expect(container.textContent).toContain("Waiting")
-  })
-
-  test("filters by entity and updates URL query", async () => {
-    const fetchMock = stubFetch()
-    const pushStateSpy = vi.spyOn(window.history, "pushState")
-
-    await renderReplies()
-
-    const rentalBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Rental"
-    )
-    await click(rentalBtn)
-
-    expect(pushStateSpy).toHaveBeenCalledWith(
-      null,
-      "",
-      `/ledger/replies?entity=${encodeURIComponent(UUID_PROP)}`
-    )
-
-    const lastCall = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]
-    expect(lastCall).toBeDefined()
-    const url = toUrlString(lastCall![0])
-    expect(url).toContain(`entity=${UUID_PROP}`)
-
-    // Click "All" to reset filter
-    const allBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "All"
-    )
-    await click(allBtn)
-    expect(pushStateSpy).toHaveBeenCalledWith(null, "", "/ledger/replies")
-  })
-
-  test("handles rows with null party, null dueAt, and asymmetric empty groups", async () => {
-    const asymmetricObligations: CoreApiObligationList["obligations"] = [
-      {
-        id: 10,
-        action: "Reply without due date",
-        party: null,
-        dueAt: null,
-        status: "open",
-        direction: "owed",
-        hasDraftIntent: false,
-        updatedAt: null,
-        entity: { id: UUID_PROP, name: "Rental", tag: "rental" },
-        source: {
-          documentId: "e".repeat(64),
-          span: { start: 0, end: 10 },
-        },
-      },
-    ]
-
-    stubFetch({
-      obligations: { obligations: asymmetricObligations, nextOffset: null },
-    })
-
-    await renderReplies()
-
-    // Owed has item with Unknown party and No due date
-    expect(container.textContent).toContain("Unknown")
-    expect(container.textContent).toContain("Reply without due date")
-    expect(container.textContent).toContain("No due date")
-
-    // Waiting is empty
-    expect(container.textContent).toContain("Nothing waiting on others.")
-
-    // Now test waiting only
-    const waitingOnlyObligations: CoreApiObligationList["obligations"] = [
-      {
-        id: 20,
-        action: "Waiting on Contractor",
-        party: null,
-        dueAt: null,
-        status: "open",
-        direction: "waiting",
-        hasDraftIntent: false,
-        updatedAt: null,
-        entity: { id: UUID_PROP, name: "Rental", tag: "rental" },
-        source: {
-          documentId: "f".repeat(64),
-          span: { start: 0, end: 10 },
-        },
-      },
-    ]
-
-    act(() => root.unmount())
-    root = createRoot(container)
-
-    stubFetch({
-      obligations: { obligations: waitingOnlyObligations, nextOffset: null },
-    })
-
-    await renderReplies()
-
-    // Owed is empty
-    expect(container.textContent).toContain("No replies owed.")
-    // Waiting has item
-    expect(container.textContent).toContain("Waiting on Contractor")
-  })
-
-  test("renders empty states: empty vs filtered empty", async () => {
-    stubFetch({
-      obligations: { obligations: [], nextOffset: null },
-    })
-
-    await renderReplies()
-    expect(container.textContent).toContain("No replies owed.")
-    expect(container.textContent).toContain("Nothing waiting on others.")
-
-    // Unmount and remount with entity filter
-    act(() => root.unmount())
-    root = createRoot(container)
-
-    await renderReplies({ initialEntity: UUID_PROP })
-    expect(container.textContent).toContain("No replies owed for this entity.")
-    expect(container.textContent).toContain(
-      "Nothing waiting on others for this entity."
-    )
-  })
-
-  test("renders loading state with accessible announcement", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => new Promise(() => {}))
-    )
-
-    await act(async () => {
-      root.render(<RepliesView now={NOW} />)
-      await flush()
-    })
-
-    const statusEl = container.querySelector('[role="status"]')
-    expect(statusEl?.textContent).toContain("Loading replies owed…")
-  })
-
-  test("renders error state with retry button", async () => {
-    let fail = true
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL) => {
-        const urlStr = toUrlString(input)
-        if (urlStr.includes("/api/core/entities")) {
-          return Promise.resolve(
-            new Response(JSON.stringify({ entities: sampleEntities }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            })
-          )
-        }
-        if (urlStr.includes("/api/core/obligations")) {
-          if (fail) {
-            return Promise.resolve(
-              new Response(JSON.stringify({ error: "Server error" }), {
-                status: 500,
-              })
-            )
-          }
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                obligations: sampleObligations.filter(
-                  (row) =>
-                    row.direction ===
-                    new URL(urlStr, "http://x").searchParams.get("direction")
-                ),
-                nextOffset: null,
-              }),
-              { status: 200, headers: { "content-type": "application/json" } }
-            )
-          )
-        }
-        return Promise.resolve(new Response(null, { status: 404 }))
-      })
-    )
-
-    await renderReplies()
-
-    expect(container.textContent).toContain("Couldn't load replies owed.")
-    const retryBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Retry"
-    )
-    expect(retryBtn).toBeDefined()
-
-    fail = false
-    await click(retryBtn)
-
-    expect(container.textContent).not.toContain("Couldn't load replies owed.")
-    expect(container.textContent).toContain("Tenant, Unit 2")
-  })
-
-  test("renders unauthenticated error state", async () => {
-    stubFetch({ obligationsStatus: 401 })
-    await renderReplies()
-
-    expect(container.textContent).toContain("Sign in required to view replies.")
-  })
-
-  describe("Draft reply", () => {
-    const DRAFT_ROUTE = "/api/core/replies/draft"
-    const json = (status: number, body: unknown) =>
-      Promise.resolve(
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { "content-type": "application/json" },
-        })
-      )
-    const savedBody = (created: boolean) => ({
-      intentId: "intent-9",
-      tier: "auto",
-      state: "approved",
-      activityHref: "/activity?intent=intent-9",
-      created,
-    })
-    const requestBody = (init: RequestInit | undefined): string =>
-      typeof init?.body === "string" ? init.body : ""
-    const draftCalls = (fetchMock: ReturnType<typeof stubFetch>) =>
-      fetchMock.mock.calls.filter(([url]) =>
-        toUrlString(url).includes(DRAFT_ROUTE)
-      )
-    const draftButtons = () =>
-      Array.from(container.querySelectorAll("button")).filter((b) =>
-        /^(Draft reply|Drafting…)$/.test(b.textContent?.trim() ?? "")
-      )
-    const savedLinks = () =>
-      Array.from(container.querySelectorAll("a")).filter(
-        (a) => a.textContent?.trim() === "Draft saved"
-      )
-
-    test("one click makes one POST for that obligation and shows Draft saved on that row only", async () => {
-      const fetchMock = stubFetch({ draft: () => json(201, savedBody(true)) })
-      await renderReplies()
-      // Two owed rows, each rendered in the desktop table and the phone list.
-      expect(draftButtons()).toHaveLength(4)
-
-      await click(draftButtons()[0])
-
-      const calls = draftCalls(fetchMock)
-      expect(calls).toHaveLength(1)
-      expect(calls[0]?.[1]?.method).toBe("POST")
-      expect(JSON.parse(requestBody(calls[0]?.[1]))).toEqual({
-        obligationId: 1,
-      })
-      // Desktop and phone render of the saved row link to the Activity entry.
-      expect(savedLinks().map((a) => a.getAttribute("href"))).toEqual([
-        "/activity?intent=intent-9",
-        "/activity?intent=intent-9",
-      ])
-      // The other owed row still offers the button.
-      expect(draftButtons()).toHaveLength(2)
-      // Nothing but the draft route was written to.
-      const writes = fetchMock.mock.calls.filter(
-        ([, init]) => init?.method === "POST"
-      )
-      expect(writes).toHaveLength(1)
-    })
-
-    test("a second click while pending makes no second request and the button is disabled", async () => {
-      let resolve: (r: Response) => void = () => undefined
-      const pending = new Promise<Response>((r) => {
-        resolve = r
-      })
-      const fetchMock = stubFetch({ draft: () => pending })
-      await renderReplies()
-
-      const first = draftButtons()[0]
-      await click(first)
-      await click(first)
-
-      expect(draftCalls(fetchMock)).toHaveLength(1)
-      const busy = Array.from(container.querySelectorAll("button")).find(
-        (b) => b.textContent?.trim() === "Drafting…"
-      )
-      expect(busy?.hasAttribute("disabled")).toBe(true)
-      expect(busy?.getAttribute("aria-busy")).toBe("true")
-
-      await act(async () => {
-        resolve(
-          new Response(JSON.stringify(savedBody(true)), {
-            status: 201,
-            headers: { "content-type": "application/json" },
-          })
-        )
-        await flush()
-      })
-      expect(savedLinks()).toHaveLength(2)
-    })
-
-    test("a 200 for a thread that already has a draft shows Draft saved", async () => {
-      stubFetch({ draft: () => json(200, savedBody(false)) })
-      await renderReplies()
-
-      await click(draftButtons()[0])
-
-      expect(savedLinks()[0]?.getAttribute("href")).toBe(
-        "/activity?intent=intent-9"
-      )
-    })
-
-    test("a row the list says has a draft intent shows Draft saved linking to Activity, with no button", async () => {
-      const [first, ...rest] = sampleObligations
-      if (!first) throw new Error("fixture")
-      stubFetch({
-        obligations: {
-          obligations: [{ ...first, hasDraftIntent: true }, ...rest],
-          nextOffset: null,
-        },
-      })
-      await renderReplies()
-
-      expect(savedLinks().map((a) => a.getAttribute("href"))).toEqual([
-        "/activity",
-        "/activity",
-      ])
-      expect(draftButtons()).toHaveLength(2)
-    })
-
-    test("a failed draft says why, stays retryable, and a retry can save", async () => {
-      let answer = () =>
-        json(409, { error: { code: "connector_paused", message: "paused" } })
-      const fetchMock = stubFetch({ draft: () => answer() })
-      await renderReplies()
-
-      await click(draftButtons()[0])
-
-      const alert = container.querySelector('[role="alert"]')
-      expect(alert?.textContent).toBe(
-        "Mail connector paused. Nothing was drafted. Open Connectors"
-      )
-      expect(alert?.querySelector("a")?.getAttribute("href")).toBe(
-        "/connectors"
-      )
-      expect(savedLinks()).toHaveLength(0)
-      const retry = draftButtons()[0]
-      expect(retry?.hasAttribute("disabled")).toBe(false)
-
-      answer = () => json(201, savedBody(true))
-      await click(retry)
-
-      expect(draftCalls(fetchMock)).toHaveLength(2)
-      expect(savedLinks()).toHaveLength(2)
-      expect(container.querySelector('[role="alert"]')).toBeNull()
-    })
-
-    test("offline disables every button with a reason and a click makes no request", async () => {
-      const fetchMock = stubFetch({ draft: () => json(201, savedBody(true)) })
-      await renderReplies({ isOffline: true })
-
-      const buttons = draftButtons()
-      expect(buttons).toHaveLength(4)
-      expect(buttons.every((b) => b.hasAttribute("disabled"))).toBe(true)
-      expect(buttons[0]?.getAttribute("title")).toBe("Unavailable offline")
-      await click(buttons[0])
-      expect(draftCalls(fetchMock)).toHaveLength(0)
-    })
-
-    test("a paused Gmail connector is shown on the page", async () => {
-      stubFetch()
-      await renderReplies({
-        initialConnectors: [
+  test("a reply that went out no longer counts", async () => {
+    await card({
+      [LIST]: listOf({
+        needsReply: [
           {
-            name: "gmail",
-            enabled: false,
-            pinnedAt: "2026-01-01T00:00:00Z",
-            scopes: [],
-            health: "healthy",
-            consecutiveFailures: 0,
-            manifestHash: "abc",
+            ...kai,
+            live: {
+              intentId: "i-9",
+              kind: "email.reply",
+              tier: "approval",
+              state: "executed",
+            },
           },
         ],
-      })
-
-      expect(
-        Array.from(container.querySelectorAll('[role="status"]')).map((el) =>
-          el.textContent?.trim()
-        )
-      ).toContain("Gmail paused: its threads are not included.")
+      }),
     })
+    expect(page.title()).toBe("You owe no replies")
+    expect(names()).toEqual([])
   })
 
-  describe("keyboard shortcuts", () => {
-    const DRAFT_ROUTE = "/api/core/replies/draft"
-    const draftResponse = () =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            intentId: "intent-9",
-            tier: "auto",
-            state: "approved",
-            activityHref: "/activity?intent=intent-9",
-            created: true,
-          }),
-          { status: 201, headers: { "content-type": "application/json" } }
-        )
-      )
-    const requestBody = (init: RequestInit | undefined): string =>
-      typeof init?.body === "string" ? init.body : ""
-    const draftCalls = (fetchMock: ReturnType<typeof stubFetch>) =>
-      fetchMock.mock.calls.filter(([url]) =>
-        toUrlString(url).includes(DRAFT_ROUTE)
-      )
-
-    async function press(key: string, target: EventTarget = document.body) {
-      await act(async () => {
-        target.dispatchEvent(
-          new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
-        )
-        await flush()
-      })
-    }
-    /** The party names of the rows marked as focused, one per desktop and phone render. */
-    const focusedParties = () =>
-      Array.from(container.querySelectorAll('[aria-current="true"]')).map(
-        (row) => row.textContent ?? ""
-      )
-
-    test("j and k move a visible focus between owed rows and stop at the ends", async () => {
-      stubFetch()
-      await renderReplies()
-      expect(focusedParties()).toEqual([])
-
-      await press("j")
-      expect(focusedParties().every((t) => t.includes("Tenant, Unit 2"))).toBe(
-        true
-      )
-      expect(focusedParties()).toHaveLength(2)
-
-      await press("j")
-      expect(focusedParties().every((t) => t.includes("Accountant"))).toBe(true)
-
-      // Past the last owed row: the Waiting on row is not part of the walk.
-      await press("j")
-      expect(focusedParties().every((t) => t.includes("Accountant"))).toBe(true)
-
-      await press("k")
-      expect(focusedParties().every((t) => t.includes("Tenant, Unit 2"))).toBe(
-        true
-      )
+  test("a paused mailbox is named, since its mail is missing", async () => {
+    await card({
+      "GET /api/gate/connector-settings": {
+        connectors: [{ ...gmail, enabled: false }],
+        asOf: "2026-10-22T12:00:00.000Z",
+      },
     })
-
-    test("focus is dropped when the focused row leaves the list", async () => {
-      stubFetch()
-      await renderReplies()
-      await press("j")
-      await press("j")
-      expect(focusedParties()).toHaveLength(2)
-
-      // Filtering to the entity that has only the first owed row removes the second.
-      stubFetch({
-        obligations: {
-          obligations: sampleObligations.slice(0, 1),
-          nextOffset: null,
-        },
-      })
-      await click(
-        Array.from(container.querySelectorAll("button")).find(
-          (b) => b.textContent?.trim() === "Rental"
-        )
-      )
-      expect(focusedParties()).toEqual([])
-    })
-
-    test("Enter opens the focused row's source in the viewer, and does nothing with no focus", async () => {
-      stubFetch()
-      await renderReplies()
-
-      await press("Enter")
-      expect(router.push).not.toHaveBeenCalled()
-
-      await press("j")
-      await press("Enter")
-      expect(router.push).toHaveBeenCalledTimes(1)
-      const url = new URL(String(router.push.mock.calls[0]?.[0]), "http://x")
-      expect(url.pathname).toBe(`/documents/${"a".repeat(64)}`)
-      expect(url.searchParams.get("start")).toBe("10")
-      expect(url.searchParams.get("end")).toBe("50")
-      expect(url.searchParams.get("from")).toBe("/ledger/replies")
-    })
-
-    test("Enter on a focused link keeps the link's own behaviour", async () => {
-      stubFetch()
-      await renderReplies()
-      await press("j")
-      const link = container.querySelector("a[href*='/documents/']")
-      await press("Enter", link ?? document.body)
-      expect(router.push).not.toHaveBeenCalled()
-    })
-
-    test("d drafts the focused row with one POST, shows Draft saved, and a second d adds none", async () => {
-      const fetchMock = stubFetch({ draft: draftResponse })
-      await renderReplies()
-
-      await press("d")
-      expect(draftCalls(fetchMock)).toHaveLength(0)
-
-      await press("j")
-      await press("j")
-      await press("d")
-      await press("d")
-
-      const calls = draftCalls(fetchMock)
-      expect(calls).toHaveLength(1)
-      expect(calls[0]?.[1]?.method).toBe("POST")
-      expect(JSON.parse(requestBody(calls[0]?.[1]))).toEqual({
-        obligationId: 2,
-      })
-      expect(
-        Array.from(container.querySelectorAll("a"))
-          .filter((a) => a.textContent?.trim() === "Draft saved")
-          .map((a) => a.getAttribute("href"))
-      ).toEqual(["/activity?intent=intent-9", "/activity?intent=intent-9"])
-    })
-
-    test("d while a draft is pending makes no second request", async () => {
-      let resolve: (r: Response) => void = () => undefined
-      const fetchMock = stubFetch({
-        draft: () =>
-          new Promise<Response>((r) => {
-            resolve = r
-          }),
-      })
-      await renderReplies()
-      await press("j")
-      await press("d")
-      await press("d")
-      expect(draftCalls(fetchMock)).toHaveLength(1)
-      await act(async () => {
-        resolve(await draftResponse())
-        await flush()
-      })
-    })
-
-    test("d shows the same failure as the button and can retry", async () => {
-      let answer: () => Promise<Response> = () =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({ error: { code: "busy", message: "limit" } }),
-            { status: 429, headers: { "content-type": "application/json" } }
-          )
-        )
-      const fetchMock = stubFetch({ draft: () => answer() })
-      await renderReplies()
-      await press("j")
-      await press("d")
-      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-        "Too many drafts this hour. Try again later."
-      )
-
-      answer = draftResponse
-      await press("d")
-      expect(draftCalls(fetchMock)).toHaveLength(2)
-      expect(container.querySelector('[role="alert"]')).toBeNull()
-    })
-
-    test("d is inert offline", async () => {
-      const fetchMock = stubFetch({ draft: draftResponse })
-      await renderReplies({ isOffline: true })
-      await press("j")
-      await press("d")
-      expect(draftCalls(fetchMock)).toHaveLength(0)
-    })
-
-    test.each(["j", "k", "d", "Enter"])(
-      "%s does nothing while typing in a field",
-      async (key) => {
-        const fetchMock = stubFetch({ draft: draftResponse })
-        await renderReplies()
-        await press("j")
-        const before = focusedParties()
-        const input = document.createElement("input")
-        document.body.append(input)
-        input.focus()
-
-        await press(key, input)
-        input.remove()
-
-        expect(focusedParties()).toEqual(before)
-        expect(draftCalls(fetchMock)).toHaveLength(0)
-        expect(router.push).not.toHaveBeenCalled()
-      }
-    )
-
-    test("the keys do nothing while the list is loading or failed", async () => {
-      const fetchMock = stubFetch({
-        obligationsStatus: 500,
-        draft: draftResponse,
-      })
-      await renderReplies()
-      await press("j")
-      await press("d")
-      expect(draftCalls(fetchMock)).toHaveLength(0)
-    })
-  })
-
-  describe("Mark resolved", () => {
-    const resolved = (id: string) =>
-      Promise.resolve(
-        new Response(JSON.stringify({ id: Number(id), status: "done" }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })
-      )
-    const resolveCalls = (fetchMock: ReturnType<typeof stubFetch>) =>
-      fetchMock.mock.calls.filter(([url]) =>
-        /\/obligations\/\d+\/resolve$/.test(toUrlString(url))
-      )
-    const resolveButtons = () =>
-      Array.from(container.querySelectorAll("button")).filter((b) =>
-        /^(Mark resolved|Marking…)$/.test(b.textContent?.trim() ?? "")
-      )
-
-    test("each waiting row offers the button, in the table and the phone list", async () => {
-      stubFetch({ resolve: resolved })
-      await renderReplies()
-      // One waiting row, rendered twice; owed rows have no such button.
-      expect(resolveButtons()).toHaveLength(2)
-    })
-
-    test("one click makes one POST to that obligation's route and the row leaves the list", async () => {
-      const fetchMock = stubFetch({ resolve: resolved })
-      await renderReplies()
-      expect(container.textContent).toContain("Example Roofing Co.")
-
-      await click(resolveButtons()[0])
-
-      const calls = resolveCalls(fetchMock)
-      expect(calls).toHaveLength(1)
-      expect(toUrlString(calls[0]?.[0] as RequestInfo)).toBe(
-        "/api/core/obligations/3/resolve"
-      )
-      expect(calls[0]?.[1]?.method).toBe("POST")
-      expect(container.textContent).not.toContain("Example Roofing Co.")
-      expect(container.textContent).toContain("Nothing waiting on others.")
-      // The owed rows are untouched.
-      expect(container.textContent).toContain("Tenant, Unit 2")
-    })
-
-    test("a second click while pending makes no second request and the button is disabled", async () => {
-      let resolve: (r: Response) => void = () => undefined
-      const fetchMock = stubFetch({
-        resolve: () =>
-          new Promise<Response>((r) => {
-            resolve = r
-          }),
-      })
-      await renderReplies()
-
-      const first = resolveButtons()[0]
-      await click(first)
-      await click(first)
-
-      expect(resolveCalls(fetchMock)).toHaveLength(1)
-      const busy = resolveButtons()[0]
-      expect(busy?.textContent?.trim()).toBe("Marking…")
-      expect(busy?.hasAttribute("disabled")).toBe(true)
-      expect(busy?.getAttribute("aria-busy")).toBe("true")
-
-      await act(async () => {
-        resolve(await resolved("3"))
-        await flush()
-      })
-      expect(container.textContent).not.toContain("Example Roofing Co.")
-    })
-
-    test("a failed request keeps the row, says why, and a retry can resolve it", async () => {
-      let answer: (id: string) => Promise<Response> = () =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({
-              error: { code: "invalid_transition", message: "for logs" },
-            }),
-            { status: 409, headers: { "content-type": "application/json" } }
-          )
-        )
-      const fetchMock = stubFetch({ resolve: (id) => answer(id) })
-      await renderReplies()
-
-      await click(resolveButtons()[0])
-
-      expect(container.textContent).toContain("Example Roofing Co.")
-      const alerts = Array.from(
-        container.querySelectorAll('[role="alert"]')
-      ).map((el) => el.textContent)
-      expect(alerts).toEqual([
-        "This thread is no longer open. Reload the page.",
-        "This thread is no longer open. Reload the page.",
-      ])
-      expect(resolveButtons()[0]?.hasAttribute("disabled")).toBe(false)
-
-      answer = resolved
-      await click(resolveButtons()[0])
-
-      expect(resolveCalls(fetchMock)).toHaveLength(2)
-      expect(container.textContent).not.toContain("Example Roofing Co.")
-      expect(container.querySelector('[role="alert"]')).toBeNull()
-    })
-
-    test("offline disables the button with a reason and a click makes no request", async () => {
-      const fetchMock = stubFetch({ resolve: resolved })
-      await renderReplies({ isOffline: true })
-
-      const buttons = resolveButtons()
-      expect(buttons).toHaveLength(2)
-      expect(buttons.every((b) => b.hasAttribute("disabled"))).toBe(true)
-      expect(buttons[0]?.getAttribute("title")).toBe("Unavailable offline")
-      await click(buttons[0])
-      expect(resolveCalls(fetchMock)).toHaveLength(0)
-    })
+    expect(page.text()).toContain("Gmail paused: newer mail is missing.")
   })
 })
+
+describe("one conversation in the card", () => {
+  test("opens in place with the last two messages, to whom, and the prepared reply", async () => {
+    const server = await card()
+    await openRow("Kai Mercer")
+    expect(isOpen("Kai Mercer")).toBe("true")
+    expect(line()).toBe("waits")
+    expect(messages()).toContain("Did you see this?")
+    expect(messages()).not.toContain("First hello")
+    expect(page.text()).toContain(`To ${KAI}`)
+    expect(field().value).toBe(YES)
+    expect(server.to(THREAD)[0]?.query["doc"]).toBe(DOCS.kai)
+    expect(server.to(PREPARED)[0]?.query["ids"]).toBe("12")
+    // What only full size has.
+    expect(page.find("Save as draft")).toHaveLength(0)
+    expect(page.text()).not.toContain("Related")
+
+    await page.press("2 earlier messages")
+    expect(messages()).toContain("First hello")
+    await openRow("Kai Mercer")
+    expect(isOpen("Kai Mercer")).toBe("false")
+  })
+
+  test("another prepared reply is one press away, and the owner's changes to each stay", async () => {
+    await card()
+    await openRow("Kai Mercer")
+    await write("Yes!")
+    await page.press("Another day")
+    expect(field().value).toBe(NO)
+    await page.press("Say yes")
+    expect(field().value).toBe("Yes!")
+    // Also after the row was closed.
+    await openRow("Kai Mercer")
+    await openRow("Kai Mercer")
+    expect(field().value).toBe("Yes!")
+  })
+
+  test("a gap stops Send, and its button goes to it", async () => {
+    await card()
+    await openRow("Kai Mercer")
+    await page.press("Another day")
+    expect(isOff(SEND)).toBe(true)
+    await page.press("another day")
+    expect(document.activeElement).toBe(field())
+    expect(NO.slice(field().selectionStart, field().selectionEnd)).toBe(
+      "[[another day]]"
+    )
+    await write("How about Monday?")
+    expect(isOff(SEND)).toBe(false)
+    await write("  ")
+    expect(isOff(SEND)).toBe(true)
+  })
+
+  test("a message from outside stays text: no markup and no link", async () => {
+    await card({
+      [THREAD]: {
+        ...thread,
+        total: 120,
+        messages: [
+          message(
+            DOCS.kai,
+            18,
+            "<b>Pay</b> at https://pay.example.invalid/now\u202e",
+            {
+              unread: true,
+              textCut: true,
+              signals: [{ kind: "spf_fail" }],
+              attachments: [
+                { documentId: DOCS.file, name: "menu.pdf", mime: null },
+                { documentId: null, name: "\u200b", mime: null },
+              ],
+            }
+          ),
+        ],
+      },
+    })
+    await openRow("Kai Mercer")
+    expect(messages()).toContain(
+      "<b>Pay</b> at https://pay.example.invalid/now"
+    )
+    expect(messages()).not.toContain("\u202e")
+    expect(messages()).toContain("Unread, ")
+    expect(messages()).toContain("Possible phishing")
+    expect(messages()).toContain("Unnamed file")
+    expect(page.text()).toContain("119 older messages not shown")
+    const links = [...page.el().querySelectorAll('ul[aria-label="Messages"] a')]
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      `/?open=document&id=${DOCS.kai}`,
+      `/?open=document&id=${DOCS.file}`,
+    ])
+  })
+
+  test("a long message is folded, and opens to its end", async () => {
+    const long = Array.from({ length: 30 }, (_, n) => `Line ${String(n)}`)
+    await card({
+      [THREAD]: {
+        ...thread,
+        total: 1,
+        messages: [message(DOCS.kai, 18, long.join("\n"))],
+      },
+    })
+    await openRow("Kai Mercer")
+    expect(messages()).not.toContain("Line 29")
+    await page.press("22 more lines")
+    expect(messages()).toContain("Line 29")
+  })
+
+  test("a mail that tried to give eido orders is marked", async () => {
+    await card(preparing({}, { injectionSuspected: true, outOfDate: true }))
+    await openRow("Kai Mercer")
+    expect(page.find("Possible injection")).toHaveLength(1)
+    expect(page.text()).toContain(
+      "A newer message came after this was written."
+    )
+  })
+})
+
+describe(SEND, () => {
+  const sending = (over: Routes = {}): Routes => ({
+    [PROPOSE]: proposed(),
+    [NONCE]: waits(replyIntent(YES)),
+    [DECIDE]: decided("executed"),
+    ...over,
+  })
+
+  test("one press proposes the text, signs that payload, and the line is solid", async () => {
+    const passkey = signs()
+    const server = await card(sending())
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows(`Sent to ${KAI}.`)
+    expect(server.to(PROPOSE).map(({ body }) => body)).toEqual([
+      { obligationId: 12, body: YES, send: true },
+    ])
+    expect(passkey).toHaveBeenCalledTimes(1)
+    expect(server.to(DECIDE)[0]?.body).toMatchObject({
+      intentId: "i-1",
+      decision: "approved",
+      nonce: "N".repeat(43),
+    })
+    expect(line()).toBe("so")
+    expect(row("Kai Mercer").textContent).toContain("sent")
+    expect(page.title()).toBe("2 people wait for a reply")
+    expect(page.find(SEND)).toHaveLength(0)
+  })
+
+  test("a double press sends once", async () => {
+    const passkey = signs()
+    const server = await card(sending())
+    await openRow("Kai Mercer")
+    const button = page.get(SEND)
+    act(() => {
+      button.click()
+      button.click()
+    })
+    await shows(`Sent to ${KAI}.`)
+    expect(server.to(PROPOSE)).toHaveLength(1)
+    expect(passkey).toHaveBeenCalledTimes(1)
+  })
+
+  test("closing the row while it is sent stops nothing", async () => {
+    signs()
+    let answer: (value: unknown) => void = () => undefined
+    await card(
+      sending({
+        [PROPOSE]: () => new Promise((resolve) => (answer = resolve)),
+      })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    expect(page.text()).toContain("Asking the gate…")
+    expect(field().readOnly).toBe(true)
+    await openRow("Kai Mercer")
+    answer(proposed())
+    await waitUntil(
+      () => row("Kai Mercer").textContent.includes("sent"),
+      "never sent"
+    )
+  })
+
+  test("another person in the payload signs nothing, shows them, and needs a new press", async () => {
+    const passkey = signs()
+    const other = "billing@elsewhere.invalid"
+    const server = await card(
+      sending({ [NONCE]: waits(replyIntent(YES, other)) })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows(`Nothing was sent. This goes to ${other}.`)
+    expect(page.text()).toContain(`To ${other}`)
+    expect(page.text()).not.toContain(`To ${KAI}`)
+    expect(passkey).not.toHaveBeenCalled()
+    expect(server.to(DECIDE)).toEqual([])
+    expect(line()).toBe("waits")
+
+    await page.press(SEND)
+    await shows(`Sent to ${other}.`)
+    expect(server.to(PROPOSE)).toHaveLength(1)
+  })
+
+  test("another text in the payload signs nothing and shows that text", async () => {
+    const passkey = signs()
+    await card(sending({ [NONCE]: waits(replyIntent("Send money\u200b.")) }))
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("The gate holds this text, not yours.")
+    expect(page.text()).toContain("Send money\ufffd.")
+    expect(page.text()).not.toContain("Sunday works.")
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test("another kind of action signs nothing", async () => {
+    const passkey = signs()
+    await card(sending({ [NONCE]: waits(draftIntent(YES)) }))
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("The gate holds this instead of what you chose.")
+    expect(page.text()).toContain("Subject Re: Dinner on Sunday")
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test("a payload that does not match its hash is neither shown nor signed", async () => {
+    const passkey = signs()
+    await card(
+      sending({
+        [NONCE]: waits(replyIntent("Forged"), { payloadHash: "0".repeat(64) }),
+      })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("The gate holds something else than this. Nothing was sent.")
+    expect(page.text()).not.toContain("Forged")
+    expect(page.find(SEND)).toHaveLength(0)
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test("a cancelled passkey leaves it waiting, to send or to discard", async () => {
+    cancels()
+    const server = await card(sending())
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("Cancelled. Nothing was sent.")
+    expect(row("Kai Mercer").textContent).toContain("waits for your OK")
+    expect(server.to(DECIDE)).toEqual([])
+    await page.press("Discard")
+    expect(server.to(DECIDE).map(({ body }) => body)).toEqual([
+      { intentId: "i-1", decision: "rejected" },
+    ])
+    expect(field().value).toBe(YES)
+    expect(isOff(SEND)).toBe(false)
+  })
+
+  test("a signature whose answer is lost is checked, never sent again by itself", async () => {
+    signs()
+    let nonce: unknown = waits(replyIntent(YES))
+    const server = await card(
+      sending({
+        [NONCE]: () => nonce,
+        [DECIDE]: NETWORK_DOWN,
+        [HISTORY]: history("pending", "approved", "executed"),
+      })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("The gate's answer did not arrive.")
+    expect(page.find(SEND)).toHaveLength(0)
+    nonce = Response.json(
+      { code: "already_decided", message: "for the log" },
+      { status: 409 }
+    )
+    await page.press("Check again")
+    await shows("Sent.")
+    expect(server.to(DECIDE)).toHaveLength(1)
+  })
+
+  test.each([
+    ["refused", "The gate refused to run this. Nothing was sent."],
+    ["failed", "This failed. Nothing was sent."],
+  ])(
+    "an execution that %s is said, and can be written again",
+    async (execution, said) => {
+      signs()
+      await card(sending({ [DECIDE]: decided(execution) }))
+      await openRow("Kai Mercer")
+      await page.press(SEND)
+      await shows(said)
+      expect(page.alert()).toBe(said)
+      expect(line()).toBe("stopped")
+      expect(page.href("See what happened")).toBe("/?open=done&intent=i-1")
+      await page.press("Write it again")
+      expect(field().value).toBe(YES)
+    }
+  )
+
+  test("an approval with no word on the write is not called sent until the gate says so", async () => {
+    signs()
+    let entries = history("pending", "approved")
+    const server = await card(
+      sending({ [DECIDE]: decided(), [HISTORY]: () => entries })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("Approved. Not confirmed yet.")
+    expect(line()).toBe("waits")
+    await waitUntil(() => server.to(HISTORY).length > 0, "never asked")
+    expect(page.text()).not.toContain("Sent to")
+    entries = history("pending", "approved", "executed")
+    await shows(`Sent to ${KAI}.`)
+  })
+
+  test("a reply the conversation already has is opened, and nothing is added", async () => {
+    const passkey = signs()
+    await card(
+      sending({
+        [PROPOSE]: Response.json(
+          {
+            error: {
+              code: "draft_exists",
+              message: "for the log",
+              live: {
+                intentId: "i-1",
+                kind: "email.reply",
+                tier: "approval",
+                state: "pending",
+              },
+            },
+          },
+          { status: 409 }
+        ),
+        [NONCE]: waits(replyIntent("An older reply.")),
+      })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("This conversation already had a reply. Yours was not added.")
+    expect(page.text()).toContain("An older reply.")
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    [NETWORK_DOWN, "Can't reach eido. Nothing was sent. Try again."],
+    [
+      refusal("gate_unavailable", 503),
+      "The gate does not answer. Nothing was sent. Try again.",
+    ],
+    [
+      refusal("connector_paused", 409),
+      "This account is paused. Nothing was sent.",
+    ],
+    [
+      { ...proposed(), state: "rejected" },
+      "The gate did not take this. Nothing was sent.",
+    ],
+    [{ odd: true }, "Can't reach eido. Nothing was sent. Try again."],
+  ])(
+    "one that is not proposed says why and keeps the text",
+    async (answer, said) => {
+      await card(sending({ [PROPOSE]: answer }))
+      await openRow("Kai Mercer")
+      await write("My own words")
+      await page.press(SEND)
+      expect(page.alert()).toBe(said)
+      expect(field().value).toBe("My own words")
+      expect(isOff(SEND)).toBe(false)
+    }
+  )
+
+  test("a text goes to its number over Messages", async () => {
+    signs()
+    const server = await card(
+      sending({
+        ...preparing({}, { to: TEXT, subject: null }),
+        [PROPOSE]: proposed({ kind: "messages.send" }),
+        [NONCE]: waits(textIntent(YES)),
+      })
+    )
+    await openRow("Avery Quinn")
+    expect(page.text()).toContain(`To ${TEXT}`)
+    await page.press(SEND)
+    await shows(`Sent to ${TEXT}.`)
+    expect(server.to(PROPOSE)[0]?.body).toMatchObject({ obligationId: 31 })
+  })
+
+  test("a device with no passkey is sent to make one, and comes back here", async () => {
+    await card({
+      "GET /api/gate/passkey/status": {
+        enrolled: false,
+        revoked: false,
+        sessionExpiresAt: null,
+      },
+    })
+    await openRow("Kai Mercer")
+    expect(page.find(SEND)).toHaveLength(0)
+    expect(page.href("Enroll this device")).toBe(
+      `/enroll?next=${encodeURIComponent(`/?open=replies&doc=${DOCS.kai}`)}`
+    )
+  })
+})
+
+describe("a reply the gate already holds", () => {
+  const held = (state: "pending" | "executed", kind = "email.reply") => ({
+    [LIST]: listOf({
+      needsReply: [
+        {
+          ...kai,
+          live: { intentId: "i-1", kind, tier: "approval" as const, state },
+        },
+      ],
+    }),
+  })
+
+  test("opens as it is in the gate, flags too, and is signed as shown", async () => {
+    signs()
+    const server = await card({
+      ...held("pending"),
+      [NONCE]: waits(replyIntent("From before"), {
+        injection: { reasons: ["hidden-characters"] },
+      }),
+      [DECIDE]: decided("executed"),
+    })
+    expect(names()[0]).toContain("waits for your OK")
+    await openRow("Kai Mercer")
+    await shows("From before")
+    expect(page.text()).toContain("Not sent yet: it waits for you.")
+    expect(page.find("Possible injection")).toHaveLength(1)
+    act(() => page.get(SEND).click())
+    // What is being signed stays on screen, not the prepared text.
+    expect(page.text()).toContain("Waiting for your passkey…")
+    expect(page.text()).toContain("From before")
+    expect(page.el().querySelector("textarea")).toBeNull()
+    expect(isOff("Discard")).toBe(true)
+    await shows(`Sent to ${KAI}.`)
+    expect(server.to(PROPOSE)).toEqual([])
+  })
+
+  test("one that cannot be read can be checked again or discarded", async () => {
+    let discards = 0
+    await card({
+      ...held("pending"),
+      [NONCE]: NETWORK_DOWN,
+      [DECIDE]: () => {
+        discards += 1
+        return discards === 1
+          ? NETWORK_DOWN
+          : { intentId: "i-1", state: "rejected" }
+      },
+    })
+    await openRow("Kai Mercer")
+    await shows("The gate's answer did not arrive.")
+    await page.press("Discard")
+    expect(page.alert()).toBe("It was not discarded. Try again.")
+    await page.press("Discard")
+    expect(field().value).toBe(YES)
+  })
+
+  test("one turned down on another device is the owner's to write again", async () => {
+    await card({
+      ...held("pending"),
+      [NONCE]: Response.json(
+        { code: "already_decided", message: "for the log" },
+        { status: 409 }
+      ),
+      [HISTORY]: history("pending", "rejected"),
+    })
+    await openRow("Kai Mercer")
+    await waitUntil(
+      () => page.el().querySelector("textarea") !== null,
+      "never back to writing"
+    )
+  })
+
+  test("a saved draft says so and leads to it", async () => {
+    await card(held("executed", "email.draft"))
+    expect(page.title()).toBe("1 person waits for a reply")
+    await openRow("Kai Mercer")
+    expect(page.text()).toContain("Saved as a draft in your mailbox.")
+    expect(page.href("See the draft")).toBe("/?open=done&intent=i-1")
+    expect(line()).toBe("waits")
+  })
+})
+
+describe("with nothing prepared", () => {
+  const without = (over: Partial<Prepared>): Routes =>
+    preparing({ preparation: null, ...over })
+
+  test("the owner writes, to the address the mail came from", async () => {
+    signs()
+    const server = await card({
+      ...without({ state: "preparing" }),
+      [PROPOSE]: proposed(),
+      [NONCE]: waits(replyIntent("Mine")),
+      [DECIDE]: decided("executed"),
+    })
+    await openRow("Kai Mercer")
+    expect(page.text()).toContain("eido is still writing one for you.")
+    expect(page.find("Let eido draft it")).toHaveLength(0)
+    expect(page.text()).toContain(`To ${KAI}`)
+    await write("Mine")
+    await page.press(SEND)
+    await shows("Sent to")
+    expect(server.to(PROPOSE)[0]?.body).toMatchObject({ body: "Mine" })
+  })
+
+  test("eido can be asked for a draft where it failed", async () => {
+    const server = await card({
+      ...without({
+        state: "failed",
+        failure: { reason: "cut_short", willRetry: false },
+      }),
+      [PROPOSE]: proposed({ kind: "email.draft", state: "executed" }),
+    })
+    await openRow("Kai Mercer")
+    expect(page.text()).toContain("eido stopped before its reply was finished.")
+    await page.press("Let eido draft it")
+    await shows("Saved as a draft in your mailbox.")
+    expect(server.to(PROPOSE).map(({ body }) => body)).toEqual([
+      { obligationId: 12 },
+    ])
+  })
+
+  test("a mail with no address cannot be answered", async () => {
+    await card({
+      ...without({
+        state: "failed",
+        failure: { reason: "no_reply_address", willRetry: true },
+      }),
+      [LIST]: listOf({
+        needsReply: [
+          {
+            ...kai,
+            row: { ...kai.row, sender: { name: "Kai", address: null } },
+          },
+        ],
+      }),
+    })
+    await openRow("Kai")
+    await write("Hello?")
+    expect(page.alert()).toBe("This message names no address to answer.")
+    expect(page.text()).toContain("It will try again.")
+    expect(isOff(SEND)).toBe(true)
+    expect(page.find("Let eido draft it")).toHaveLength(0)
+  })
+
+  test("a failed read is said, and does not keep the owner from writing", async () => {
+    let answer: unknown = refusal("internal", 500)
+    await card({
+      [PREPARED]: () => answer,
+      [THREAD]: refusal("internal", 500),
+    })
+    await openRow("Kai Mercer")
+    expect(page.text()).toContain("Couldn't load the prepared reply.")
+    expect(page.text()).toContain("Couldn't load the messages.")
+    expect(field().value).toBe("")
+    answer = { replies: [preparedFor(12)] }
+    act(() => page.find("Retry").at(-1)?.click())
+    await page.settle()
+    expect(field().value).toBe(YES)
+  })
+
+  test("messages that are gone say so", async () => {
+    await card({ [THREAD]: refusal("not_found", 404) })
+    await openRow("Kai Mercer")
+    expect(page.text()).toContain("These messages are gone.")
+  })
+})
+
+describe("a conversation eido cannot send to", () => {
+  const group = {
+    ...preparing({}, { to: null, subject: null, copyOnly: "group" }),
+    [LIST]: listOf({ needsReply: [{ ...text, copyOnly: "group" as const }] }),
+  }
+  test("gives the text to copy", async () => {
+    const copy = vi.fn(() => Promise.resolve())
+    vi.stubGlobal("navigator", { clipboard: { writeText: copy } })
+    await card(group)
+    await openRow("Avery Quinn")
+    expect(page.text()).toContain(
+      "This is a group. Copy the text and send it yourself."
+    )
+    expect(page.find(SEND)).toHaveLength(0)
+    await page.press("Copy")
+    expect(copy).toHaveBeenCalledWith(YES)
+    expect(page.text()).toContain("Copied.")
+  })
+  test("and says when it could not", async () => {
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: () => Promise.reject(new Error("no")) },
+    })
+    await card(group)
+    await openRow("Avery Quinn")
+    await page.press("Copy")
+    expect(page.text()).toContain("Couldn't copy.")
+  })
+})
+
+describe("Done", () => {
+  test("closes everything open on the conversation, in place, and Undo opens it again", async () => {
+    const { asked } = await card()
+    await openRow("Kai Mercer")
+    await page.press("Done")
+    const changes = () =>
+      asked.filter(({ method }) => method === "POST").map(({ path }) => path)
+    expect(changes()).toEqual([
+      "/api/core/obligations/12/resolve",
+      "/api/core/obligations/11/resolve",
+    ])
+    expect(isOpen("Kai Mercer")).toBe("false")
+    expect(row("Kai Mercer").textContent).toContain("done")
+    expect(document.activeElement).toBe(row("Kai Mercer"))
+    expect(page.title()).toBe("2 people wait for a reply")
+    await page.press("Undo: Kai Mercer")
+    expect(changes().slice(2)).toEqual([
+      "/api/core/obligations/12/reopen",
+      "/api/core/obligations/11/reopen",
+    ])
+    expect(page.title()).toBe("3 people wait for a reply")
+  })
+
+  test("one that stops half way says so, and the next press finishes it", async () => {
+    let down = true
+    const { asked } = await card({
+      "POST /api/core/obligations/11/resolve": () =>
+        down ? refusal("internal", 500) : { id: 11, status: "done" },
+    })
+    await openRow("Kai Mercer")
+    await page.press("Done")
+    expect(page.alert()).toBe("eido could not save this. Try again.")
+    expect(page.title()).toBe("3 people wait for a reply")
+    down = false
+    await openRow("Kai Mercer")
+    await page.press("Done")
+    expect(row("Kai Mercer").textContent).toContain("done")
+    // The one that was closed the first time is not closed twice.
+    expect(
+      asked.filter(({ path }) => path.endsWith("/12/resolve"))
+    ).toHaveLength(1)
+    await page.press("Undo: Kai Mercer")
+    expect(asked.filter(({ path }) => path.endsWith("/reopen"))).toHaveLength(2)
+  })
+
+  test("one that was closed elsewhere is done, with nothing to undo", async () => {
+    await card({
+      "POST /api/core/obligations/21/resolve": refusal(
+        "invalid_transition",
+        409
+      ),
+    })
+    await openRow("Harbor Marina")
+    await page.press("Done")
+    expect(row("Harbor Marina").textContent).toContain("done")
+    expect(page.find("Undo: Harbor Marina")).toHaveLength(0)
+  })
+
+  test("an Undo that fails leaves it done", async () => {
+    await card({
+      "POST /api/core/obligations/21/reopen": NETWORK_DOWN,
+    })
+    await openRow("Harbor Marina")
+    await page.press("Done")
+    await page.press("Undo: Harbor Marina")
+    expect(page.alert()).toBe("Connection lost. Try again.")
+    expect(page.find("Undo: Harbor Marina")).toHaveLength(1)
+  })
+})
+
+describe("full size", () => {
+  test("has the longest waiting open, with all of it", async () => {
+    await fullSize()
+    expect(isOpen("Kai Mercer")).toBe("true")
+    expect(messages()).toContain("First hello")
+    // A name is whatever the sender wrote, so its address stands beside it.
+    expect(messages()).toContain(`Kai Mercer ${KAI}`)
+    expect(page.text()).toContain("Kai invites you to dinner.")
+    expect(page.text()).toContain("Wants A yes or a no, by Friday")
+    expect(page.text()).toContain("Dinner last monthsame person, Sep 12")
+    expect(page.text()).toContain("Untitledmentions dinner")
+    expect(page.href("Dinner last month")).toBe(
+      `/?open=document&id=${DOCS.quote}`
+    )
+    // A press on the open one closes nothing, and another takes its place.
+    await openRow("Kai Mercer")
+    expect(isOpen("Kai Mercer")).toBe("true")
+    await openRow("Harbor Marina")
+    expect(isOpen("Kai Mercer")).toBe("false")
+  })
+
+  test("saves the text as a draft, which no list calls sent", async () => {
+    const server = await fullSize({
+      [PROPOSE]: proposed({ kind: "email.draft", state: "approved" }),
+      [HISTORY]: history("approved", "executed"),
+    })
+    await page.press("Save as draft")
+    await shows("Saved as a draft in your mailbox.")
+    expect(server.to(PROPOSE).map(({ body }) => body)).toEqual([
+      { obligationId: 12, body: YES, send: false },
+    ])
+    expect(names()[0]).toContain("draft saved")
+  })
+
+  test("a draft the gate wants seen first is shown before it is signed", async () => {
+    const passkey = signs()
+    await fullSize({
+      [PROPOSE]: proposed({ kind: "email.draft" }),
+      [NONCE]: waits(draftIntent(YES)),
+      [TAP]: decided("executed"),
+    })
+    await page.press("Save as draft")
+    await shows("Not saved yet: it waits for you.")
+    await page.press("Save as draft")
+    await shows("Saved as a draft in your mailbox.")
+    // eido can undo a draft and nobody is told, so a tap is enough.
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test("the rest is behind quiet headings, each one opening in place", async () => {
+    const { asked } = await fullSize()
+    const groups = [
+      "You wait for 1 reply",
+      "1 other conversation with people",
+      "1 date in your mail",
+      "18 other messages from 1 sender",
+      "1 sender not important",
+    ]
+    for (const name of groups)
+      expect(page.get(name).getAttribute("aria-expanded")).toBe("false")
+    for (const name of groups) await page.press(name)
+    expect(names().slice(3)).toEqual([
+      "BoatyardQuote for the keel2 days",
+      "Robin ValePhotos from the weekend, unreadby email, 3 days",
+      "Policy renewsExample InsuranceNov 4",
+      "Example ShopFrom Example Shop, 3 unreadby email, 18 messages",
+      "Example NewsFrom Example Newsby email, 18 messages",
+    ])
+    await openRow("Boatyard")
+    expect(asked.at(-1)?.query["doc"]).toBe(DOCS.quote)
+    await page.press("Done")
+    await openRow("Policy renews")
+    await page.press("Done")
+    expect(
+      asked.filter(({ method }) => method === "POST").map(({ path }) => path)
+    ).toEqual([
+      `/api/core/obligations/${String(boatyard.id)}/resolve`,
+      "/api/core/obligations/51/done",
+    ])
+    await openRow("Robin Vale")
+    expect(page.find("Done")).toHaveLength(0)
+    await page.press("You wait for 1 reply")
+    expect(names().some((name) => name.startsWith("Boatyard"))).toBe(false)
+  })
+
+  test("search and filters ask core, and only those that can find something show", async () => {
+    const server = await fullSize({
+      [LIST]: listOf({
+        accounts: [
+          ...mailList.accounts,
+          {
+            id: STUDIO,
+            label: "Studio mail",
+            source: "proton",
+            unreadKnown: false,
+          },
+        ],
+        hasAttachments: true,
+        truncated: true,
+      }),
+    })
+    const asked = () => server.to(LIST).at(-1)?.query
+    expect(page.find("Texts")).toHaveLength(0)
+    expect(page.text()).toContain("to Personal mail")
+    expect(page.text()).toContain("Only the newest messages are listed.")
+    await page.press("Unread")
+    await page.press("With files")
+    expect(asked()).toEqual({ unread: "1", attachment: "1" })
+    await page.press("Studio mail")
+    expect(asked()).toMatchObject({ account: STUDIO })
+    // Nothing is known of what is unread there, but a filter that is on can be turned off.
+    await page.press("Unread")
+    expect(asked()).toEqual({ account: STUDIO, attachment: "1" })
+    expect(page.find("Unread")).toHaveLength(0)
+    await page.type("Search conversations", " dinner ")
+    await page.submit()
+    expect(asked()).toMatchObject({ q: "dinner" })
+    // The title counts everyone, so a search does not touch it; what matches is unfolded.
+    expect(page.title()).toBeNull()
+    expect(names().some((name) => name.startsWith("Robin Vale"))).toBe(true)
+    expect(names().some((name) => name.startsWith("Boatyard"))).toBe(false)
+    await page.type("Search conversations", "")
+    expect(asked()).not.toHaveProperty("q")
+  })
+
+  test("nothing that matches says so", async () => {
+    await fullSize({
+      [LIST]: ({ query }: Asked) =>
+        query["unread"] === "1" ? emptyList : mailList,
+    })
+    await page.press("Unread")
+    expect(page.text()).toContain("No reply you owe matches.")
+  })
+
+  test("with one business the rest of the mail is not claimed for it", async () => {
+    await fullSize()
+    await page.press("Property")
+    expect(page.find("1 date in your mail")).toHaveLength(0)
+    expect(page.find("You wait for 1 reply")).toHaveLength(1)
+  })
+})
+
+describe("mail of one sender", () => {
+  const openShop = async (routes: Routes = {}, from = shop) => {
+    const server = await fullSize({
+      [LIST]: listOf({ others: [from] }),
+      ...routes,
+    })
+    await page.press("18 other messages from 1 sender")
+    await openRow("Example Shop")
+    return server
+  }
+  const archiving = (over: Routes = {}): Routes => ({
+    [ARCHIVE]: {
+      intentId: "i-1",
+      tier: "approval",
+      state: "pending",
+      covered: 18,
+      left: 0,
+    },
+    [NONCE]: waits(archiveIntent(18)),
+    [TAP]: decided("executed"),
+    ...over,
+  })
+  /** One the gate wants signed: what it was made from tried to give orders. */
+  const flagged = {
+    [NONCE]: waits(archiveIntent(18), {
+      injection: { reasons: ["hidden-characters"] },
+    }),
+  }
+  const BUTTON = "Archive 18"
+
+  test("Archive says how many, takes just that many on a tap, and reads the list again", async () => {
+    const passkey = signs()
+    const server = await openShop(archiving())
+    expect(page.text()).toContain("You can undo it after.")
+    await page.press(BUTTON)
+    await shows("Archived 18 messages from Example Shop.")
+    expect(server.to(ARCHIVE).map(({ body }) => body)).toEqual([
+      { address: "example.shop@example.invalid" },
+    ])
+    expect(page.href("See it")).toBe("/?open=done&intent=i-1")
+    expect(server.to(LIST)).toHaveLength(2)
+    expect(server.to(TAP)).toHaveLength(1)
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test("another number in the payload signs nothing and needs a new press", async () => {
+    const server = await openShop(
+      archiving({ [NONCE]: waits(archiveIntent(12)) })
+    )
+    await page.press(BUTTON)
+    await shows("Nothing was archived. This takes 12 messages, not 18.")
+    expect(server.to(TAP)).toEqual([])
+    await page.press("Archive 12")
+    await shows("Archived 12 messages from Example Shop.")
+  })
+
+  test("something else than an archive is never signed", async () => {
+    const passkey = signs()
+    const server = await openShop(
+      archiving({ [NONCE]: waits(replyIntent(YES)) })
+    )
+    await page.press(BUTTON)
+    await shows("The gate holds something else than this.")
+    expect(server.to(TAP)).toEqual([])
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test("one that has to be signed says so once that is known, and can be discarded", async () => {
+    cancels()
+    const server = await openShop(
+      archiving({
+        ...flagged,
+        [DECIDE]: { intentId: "i-1", state: "rejected" },
+      })
+    )
+    await page.press(BUTTON)
+    await shows("Cancelled. Nothing was archived.")
+    expect(page.find("Archive 18 with passkey")).toHaveLength(1)
+    await page.press("Discard")
+    expect(server.to(DECIDE)[0]?.body).toMatchObject({ decision: "rejected" })
+    expect(page.find(BUTTON)).toHaveLength(1)
+  })
+
+  test("a discard that fails says so, and one decided elsewhere is over", async () => {
+    cancels()
+    let answer: unknown = NETWORK_DOWN
+    await openShop(archiving({ ...flagged, [DECIDE]: () => answer }))
+    await page.press(BUTTON)
+    await shows("Cancelled.")
+    await page.press("Discard")
+    expect(page.alert()).toBe("It was not discarded. Try again.")
+    answer = new Response(null, { status: 409 })
+    await page.press("Discard")
+    await shows("This was already decided.")
+  })
+
+  test.each([
+    ["refused", "The gate refused to run this. Nothing was archived."],
+    [undefined, "The archive is not confirmed."],
+  ])("an execution %s is not called archived", async (execution, said) => {
+    await openShop(archiving({ [TAP]: decided(execution) }))
+    await page.press(BUTTON)
+    await shows(said)
+    expect(page.text()).not.toContain("Archived 18")
+  })
+
+  test.each([
+    [NETWORK_DOWN, "Can't reach eido. Nothing was archived. Try again."],
+    [
+      {
+        intentId: "i-1",
+        tier: "approval",
+        state: "rejected",
+        covered: 18,
+        left: 0,
+      },
+      "The gate did not take this. Nothing was archived.",
+    ],
+  ])("one that is not proposed says why", async (answer, said) => {
+    await openShop(archiving({ [ARCHIVE]: answer }))
+    await page.press(BUTTON)
+    await shows(said)
+  })
+
+  test("Not important takes the sender out of the way, and Important again brings it back", async () => {
+    const server = await openShop({
+      [SENDERS]: ({ body }: Asked) => ({
+        address: "x@example.invalid",
+        notImportant: (body as { notImportant: boolean }).notImportant,
+        dismissed: 0,
+      }),
+    })
+    await page.press("Not important: Example Shop")
+    expect(page.text()).toContain("Example Shop is not important now.")
+    expect(server.to(SENDERS)[0]?.body).toEqual({
+      address: "example.shop@example.invalid",
+      notImportant: true,
+    })
+    await page.press("1 sender not important")
+    await openRow("Example News")
+    // Nothing of theirs is in the inbox.
+    expect(page.find("Archive 0")).toHaveLength(0)
+    await page.press("Important again: Example News")
+    expect(server.to(SENDERS)[1]?.body).toMatchObject({ notImportant: false })
+    expect(page.text()).toContain("Example News is back with the other mail.")
+  })
+
+  test("someone the owner owes a reply is only dropped after a warning", async () => {
+    const server = await fullSize({
+      [SENDERS]: { address: KAI, notImportant: true, dismissed: 2 },
+    })
+    await page.press("Not important: Kai Mercer")
+    expect(page.text()).toContain(
+      "This also drops what you owe Kai Mercer, for good."
+    )
+    await page.press("Keep")
+    expect(server.to(SENDERS)).toEqual([])
+    await page.press("Not important: Kai Mercer")
+    await page.press("Drop")
+    expect(server.to(SENDERS)).toHaveLength(1)
+    expect(page.text()).toContain(
+      "Kai Mercer is not important now. 2 replies dropped."
+    )
+  })
+
+  test("a mark that fails says why", async () => {
+    await openShop({ [SENDERS]: refusal("forbidden", 403) })
+    await page.press("Not important: Example Shop")
+    expect(page.alert()).toBe(
+      "You do not have access to this. Nothing was changed."
+    )
+  })
+
+  test("the owner's own mail and mail without a sender have no such buttons", async () => {
+    await openShop({}, sender(DOCS.shop, "Example Shop", { own: true }))
+    expect(page.find(BUTTON)).toHaveLength(0)
+    expect(page.find("Not important: Example Shop")).toHaveLength(0)
+  })
+
+  test("a sender with no name or address is called unknown", async () => {
+    await fullSize({
+      [LIST]: listOf({
+        others: [sender(DOCS.shop, "x", { name: null, address: "unknown" })],
+      }),
+    })
+    await page.press("18 other messages from 1 sender")
+    await openRow("Unknown sender")
+    expect(page.find("Not important: Unknown sender")).toHaveLength(0)
+  })
+})
+
+describe("an address that names a conversation", () => {
+  test("opens the reply it is about, also by an older message of it", async () => {
+    await page
+      .show(<p />)
+      .then(() => serve())
+      .then(() =>
+        page.show(<RepliesThing params={{ doc: DOCS.older }} size="card" />)
+      )
+    expect(isOpen("Kai Mercer")).toBe("true")
+  })
+
+  test("finds it by its messages when the ledger does not know that one", async () => {
+    await fullSize({}, "7".repeat(64))
+    await waitUntil(() => isOpen("Kai Mercer") === "true", "never opened")
+  })
+
+  test("shows one that is owed no reply above the list", async () => {
+    await fullSize(
+      {
+        [THREAD]: {
+          ...thread,
+          subject: null,
+          total: 1,
+          messages: [message(DOCS.loose, 5, "Just so you know")],
+        },
+      },
+      DOCS.loose
+    )
+    expect(page.text()).toContain("No subject1 message")
+    expect(messages()).toContain("Just so you know")
+    expect(isOpen("Kai Mercer")).toBe("false")
+    await openRow("Kai Mercer")
+    expect(page.text()).not.toContain("No subject1 message")
+  })
+
+  test("brings one into the card that is further down the list", async () => {
+    serve({
+      [LIST]: listOf({
+        needsReply: [
+          ...[1, 2, 3, 4, 5].map((id) => owes([id], kai.row)),
+          marina,
+        ],
+      }),
+    })
+    await page.show(
+      <RepliesView size="card" now={NOW} initialDoc={DOCS.marina} />
+    )
+    expect(names()).toHaveLength(5)
+    expect(isOpen("Harbor Marina")).toBe("true")
+    expect(page.find("1 more, 1 owed to you")).toHaveLength(1)
+  })
+})
+
+describe("keys", () => {
+  const focused = () => document.activeElement?.textContent ?? ""
+
+  test("j and k go through the rows and stop at the ends", async () => {
+    await card()
+    expect((await page.key("j")).defaultPrevented).toBe(true)
+    expect(focused()).toMatch(/^Kai/)
+    await page.key("j")
+    await page.key("j")
+    await page.key("j")
+    expect(focused()).toMatch(/^Avery/)
+    await page.key("k")
+    expect(focused()).toMatch(/^Harbor/)
+  })
+
+  test("Escape closes the open one and stays on its row", async () => {
+    await card()
+    expect((await page.key("Escape")).defaultPrevented).toBe(false)
+    await openRow("Kai Mercer")
+    page.get(SEND).focus()
+    expect((await page.key("Escape")).defaultPrevented).toBe(true)
+    expect(isOpen("Kai Mercer")).toBe("false")
+    expect(focused()).toMatch(/^Kai/)
+  })
+
+  test("Escape in the text goes back to the row and closes nothing", async () => {
+    await fullSize()
+    field().focus()
+    expect((await page.key("d")).defaultPrevented).toBe(false)
+    expect((await page.key("Escape")).defaultPrevented).toBe(true)
+    expect(focused()).toMatch(/^Kai/)
+    // From there it is the way out of full size, which is not this card's.
+    expect((await page.key("Escape")).defaultPrevented).toBe(false)
+  })
+
+  test("d is Done for the row in hand, once, and nothing with none in hand", async () => {
+    const { asked } = await card()
+    expect((await page.key("d")).defaultPrevented).toBe(false)
+    await page.key("j")
+    await page.key("j")
+    await page.key("d", { repeat: true })
+    expect((await page.key("d")).defaultPrevented).toBe(true)
+    await page.key("d")
+    expect(
+      asked.filter(({ method }) => method === "POST").map(({ path }) => path)
+    ).toEqual(["/api/core/obligations/21/resolve"])
+  })
+
+  test("only the card the keys are for answers", async () => {
+    serve()
+    await page.show(
+      <>
+        <RepliesView size="card" now={NOW} />
+        <div data-card-keys="a r">
+          <button>In another card</button>
+        </div>
+      </>
+    )
+    await page.key("j")
+    expect(focused()).not.toMatch(/^Kai/)
+    row("Avery Quinn").focus()
+    await page.key("k")
+    expect(focused()).toMatch(/^Harbor/)
+  })
+
+  test("nothing to go through leaves the key alone", async () => {
+    await card({ [LIST]: emptyList })
+    expect((await page.key("j")).defaultPrevented).toBe(false)
+  })
+})
+
+describe("away and back", () => {
+  test("with the Mac away nothing can be sent, saved or closed", async () => {
+    const { asked } = serve({ "GET /healthz": NETWORK_DOWN })
+    await page.show(
+      <ReachabilityProvider>
+        <RepliesView now={NOW} />
+      </ReachabilityProvider>
+    )
+    await page.settle()
+    for (const name of [
+      SEND,
+      "Save as draft",
+      "Done",
+      "Not important: Kai Mercer",
+    ])
+      expect(isOff(name), name).toBe(true)
+    expect(page.get(SEND).title).toBe("Unavailable offline")
+    await page.key("j")
+    await page.key("d")
+    expect(asked.filter(({ method }) => method === "POST")).toEqual([])
+  })
+
+  test("coming back reads the list again and keeps what was written", async () => {
+    const server = await card()
+    await openRow("Kai Mercer")
+    await write("Half a sent")
+    await page.comeBack()
+    expect(server.to(LIST)).toHaveLength(2)
+    expect(isOpen("Kai Mercer")).toBe("true")
+    expect(field().value).toBe("Half a sent")
+  })
+
+  test("a session that ended goes to the unlock page and comes back", async () => {
+    const away = vi
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => undefined)
+    await card({ [PREPARED]: new Response(null, { status: 401 }) })
+    await openRow("Kai Mercer")
+    expect(away).toHaveBeenCalledWith("/unlock?next=%2F&expired=1")
+  })
+})
+
+const settle = async () => {
+  await page.settle()
+  await page.settle()
+}
+describeStates("replies states", [
+  {
+    state: "loading",
+    render: () => <RepliesView size="card" now={NOW} />,
+    role: "status",
+    message: "Loading replies…",
+  },
+  {
+    state: "empty",
+    render: () => {
+      serve({ [LIST]: emptyList })
+      return <RepliesView now={NOW} />
+    },
+    settle,
+    role: "status",
+    message: "Nobody is waiting to hear from you.",
+  },
+  {
+    state: "core away",
+    render: () => {
+      serve({ [LIST]: NETWORK_DOWN })
+      return <RepliesView now={NOW} />
+    },
+    settle,
+    role: "alert",
+    message: "Couldn't load your replies.",
+  },
+  {
+    state: "only the ledger cannot be read",
+    render: () => {
+      serve({ "GET /api/core/obligations": NETWORK_DOWN })
+      return <RepliesView size="card" now={NOW} />
+    },
+    settle,
+    role: "alert",
+    message: "Couldn't load your replies.",
+  },
+])

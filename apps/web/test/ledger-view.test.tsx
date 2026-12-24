@@ -1,613 +1,204 @@
 // @vitest-environment happy-dom
-import { act } from "react"
-import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import type { CoreApiEntityList, CoreApiObligationList } from "@eido/schemas"
-import { LedgerView, type LedgerViewProps } from "../components/ledger-view"
+import { describe, expect, test } from "vitest"
+import { LedgerView } from "../components/ledger-view"
+import type { Obligation } from "./fixtures/ledger"
+import {
+  bill,
+  businesses,
+  DOC,
+  NOW,
+  PERSONAL,
+  PROPERTY,
+  reply,
+} from "./fixtures/ledger"
+import { describeStates } from "./render-states"
+import { answerFetch, cardPage, NETWORK_DOWN, refusal } from "./thing-harness"
 
-;(
-  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true
+const page = cardPage()
 
-let container: HTMLElement
-let root: Root
+const listed = (
+  rows: readonly Obligation[],
+  nextOffset: number | null = null
+) =>
+  answerFetch(({ path, method }) =>
+    path === "/api/core/entities"
+      ? businesses
+      : method === "POST"
+        ? { id: 1, status: path.endsWith("/reopen") ? "open" : "done" }
+        : { obligations: rows, nextOffset }
+  )
+const lists = (asked: ReturnType<typeof answerFetch>) =>
+  asked
+    .filter(({ path }) => path === "/api/core/obligations")
+    .map(({ query }) => query)
+const rows = () => page.rows("Bills and dates")
 
-const NOW = new Date(2026, 9, 18, 12) // Oct 18, 2026
-
-function toUrlString(url: RequestInfo | URL): string {
-  if (typeof url === "string") return url
-  if (url instanceof URL) return url.href
-  return url.url
-}
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-async function renderLedger(props: LedgerViewProps = {}) {
-  await act(async () => {
-    root.render(<LedgerView now={NOW} {...props} />)
-    await flush()
-  })
-}
-
-async function click(btn: HTMLElement | null | undefined) {
-  expect(btn).toBeDefined()
-  await act(async () => {
-    btn?.click()
-    await flush()
-  })
-}
-
-beforeEach(() => {
-  container = document.createElement("div")
-  document.body.appendChild(container)
-  root = createRoot(container)
-})
-
-afterEach(() => {
-  act(() => root.unmount())
-  container.remove()
-  vi.unstubAllGlobals()
-})
-
-const UUID_PERS = "11111111-1111-1111-1111-111111111111"
-const UUID_PROP = "22222222-2222-2222-2222-222222222222"
-
-const sampleEntities: CoreApiEntityList["entities"] = [
-  {
-    id: UUID_PERS,
-    name: "Personal",
-    kind: "personal",
-    tag: "personal",
-    createdAt: "2026-01-01T00:00:00.000Z",
-  },
-  {
-    id: UUID_PROP,
-    name: "Property",
-    kind: "property",
-    tag: "property",
-    createdAt: "2026-01-01T00:00:00.000Z",
-  },
-]
-
-const sampleObligations: CoreApiObligationList["obligations"] = [
-  {
-    id: 1,
-    action: "Pay property tax",
-    party: "City County",
-    dueAt: "2026-10-10", // Overdue relative to Oct 18, 2026
-    status: "open",
-    direction: "owed",
-    hasDraftIntent: false,
-    updatedAt: "2026-10-01T00:00:00Z",
-    entity: { id: UUID_PROP, name: "Property", tag: "property" },
-    source: {
-      documentId: "a".repeat(64),
-      title: "Tax Statement",
-      span: { start: 10, end: 50 },
-    },
-  },
-  {
-    id: 2,
-    action: "Review lease terms",
-    party: "Tenant",
-    dueAt: "2026-10-25", // Due within 30 days
-    status: "open",
-    direction: "waiting",
-    hasDraftIntent: true,
-    updatedAt: "2026-10-15T00:00:00Z",
-    entity: { id: UUID_PROP, name: "Property", tag: "property" },
-    source: {
-      documentId: "b".repeat(64),
-      title: "Lease Draft",
-      span: { start: 100, end: 150 },
-    },
-  },
-  {
-    id: 3,
-    action: "Annual physical exam",
-    party: "Dr. Smith",
-    dueAt: null, // No due date
-    status: "done",
-    direction: null,
-    hasDraftIntent: false,
-    updatedAt: "2026-10-16T00:00:00Z",
-    entity: { id: UUID_PERS, name: "Personal", tag: "personal" },
-    source: {
-      documentId: "c".repeat(64),
-      span: { start: 0, end: 30 },
-    },
-  },
-]
-
-describe("LedgerView", () => {
-  test("renders desktop table with scoped headers, formatted due dates, status chips, and source links", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((req: RequestInfo | URL) => {
-        const url = toUrlString(req)
-        if (url.includes("/api/core/entities")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ entities: sampleEntities }),
-          })
-        }
-        if (url.includes("/api/core/obligations")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () =>
-              Promise.resolve({
-                obligations: sampleObligations,
-                nextOffset: null,
-              }),
-          })
-        }
-        return Promise.reject(new Error(`unexpected fetch: ${url}`))
-      })
-    )
-
-    await renderLedger()
-
-    // Header
-    const heading = container.querySelector("h1")
-    expect(heading?.textContent).toBe("Ledger")
-
-    const repliesLink = container.querySelector('a[href="/ledger/replies"]')
-    expect(repliesLink?.textContent).toContain("Replies owed")
-
-    // Scoped table headers at desktop
-    const ths = Array.from(container.querySelectorAll("th"))
-    expect(ths.map((th) => th.textContent?.trim())).toEqual([
-      "Obligation",
-      "Entity",
-      "Due",
-      "Source",
-      "Status",
+describe("the ledger, full size", () => {
+  test("a row says when, whose and from where, with a mark for how it stands", async () => {
+    listed([
+      bill(1, { action: "Slip fee", dueAt: "2026-10-20" }),
+      bill(2, { action: "Fuel", status: "done" }),
+      bill(3, {
+        action: "Renew the permit",
+        party: null,
+        dueAt: null,
+        amount: undefined,
+        status: "dismissed",
+        entity: PERSONAL,
+        source: { documentId: DOC, span: { start: 0, end: 4 } },
+      }),
+      reply(4, { hasDraftIntent: true }),
+      reply(5, { direction: "waiting", dueAt: "2026-10-30" }),
     ])
-    for (const th of ths) {
-      expect(th.getAttribute("scope")).toBe("col")
-    }
-
-    // Row 1: overdue styling and source link
-    expect(container.textContent).toContain("Pay property tax")
-    expect(container.textContent).toContain("City County")
-    expect(container.textContent).toContain("8 days overdue")
-
-    const sourceLink1 = container.querySelector(
-      `a[href*="/documents/${"a".repeat(64)}"]`
-    )
-    expect(sourceLink1).not.toBeNull()
-    expect(sourceLink1?.getAttribute("href")).toContain("start=10&end=50")
-    expect(sourceLink1?.getAttribute("href")).toContain("from=%2Fledger")
-    expect(sourceLink1?.textContent?.trim()).toBe("Tax Statement")
-
-    // Row 2: Draft ready chip
-    expect(container.textContent).toContain("Review lease terms")
-    expect(container.textContent).toContain("Draft ready")
-
-    // Row 3: Done chip and null due date
-    expect(container.textContent).toContain("Annual physical exam")
-    expect(container.textContent).toContain("Done")
-    expect(container.textContent).toContain("No due date")
-  })
-
-  test("renders phone list with 44px min targets and link to Documents", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((req: RequestInfo | URL) => {
-        const url = toUrlString(req)
-        if (url.includes("/api/core/entities")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ entities: sampleEntities }),
-          })
-        }
-        if (url.includes("/api/core/obligations")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () =>
-              Promise.resolve({
-                obligations: sampleObligations,
-                nextOffset: null,
-              }),
-          })
-        }
-        return Promise.reject(new Error(`unexpected fetch: ${url}`))
-      })
-    )
-
-    await renderLedger()
-
-    // One way to Documents, in the row of views; the header buttons that repeat it stay off a phone
-    const docsLinks = container.querySelectorAll('a[href="/documents"]')
-    expect(docsLinks).toHaveLength(1)
-    expect(docsLinks[0]?.className).toContain("min-h-11")
-    const replies = container.querySelectorAll('a[href="/ledger/replies"]')
-    expect(replies[0]?.closest(".hidden.md\\:flex")).not.toBeNull()
-    expect(replies[1]?.closest(".overflow-x-auto")).not.toBeNull()
-
-    // Phone list items have min-h-[44px]
-    const listItems = Array.from(container.querySelectorAll("li"))
-    expect(listItems.length).toBe(sampleObligations.length)
-    for (const li of listItems) {
-      expect(li.className).toContain("min-h-[44px]")
-    }
-  })
-
-  test("filters by entity and updates URL query", async () => {
-    const fetchMock = vi.fn().mockImplementation((req: RequestInfo | URL) => {
-      const url = toUrlString(req)
-      if (url.includes("/api/core/entities")) {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve({ entities: sampleEntities }),
-        })
-      }
-      if (url.includes("/api/core/obligations")) {
-        const isProp = url.includes(`entity=${UUID_PROP}`)
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () =>
-            Promise.resolve({
-              obligations: isProp
-                ? sampleObligations.filter((o) => o.entity.id === UUID_PROP)
-                : sampleObligations,
-              nextOffset: null,
-            }),
-        })
-      }
-      return Promise.reject(new Error(`unexpected fetch: ${url}`))
-    })
-    vi.stubGlobal("fetch", fetchMock)
-
-    await renderLedger()
-
-    const entityGroup = container.querySelector(
-      '[role="group"][aria-label="Filter by entity"]'
-    )
-    expect(entityGroup).not.toBeNull()
-
-    const allBtn = entityGroup?.querySelector('button[aria-pressed="true"]')
-    expect(allBtn?.textContent?.trim()).toBe("All")
-
-    // Click Property entity button
-    const propBtn = Array.from(
-      entityGroup?.querySelectorAll("button") ?? []
-    ).find((b) => b.textContent?.trim() === "Property")
-
-    await click(propBtn)
-
-    expect(propBtn?.getAttribute("aria-pressed")).toBe("true")
+    await page.show(<LedgerView now={NOW} />)
+    expect(rows()).toEqual([
+      "Slip feeHarbor Marina, 2 days overdue · Property · Slip statement$412.80Paid",
+      "FuelHarbor Marina, Paid · Property · Slip statement$412.80Undo",
+      "Renew the permitDismissed · Personal · Source",
+      "Reply to Kai Mercer: Dinner on SundayKai Mercer, 2 days overdue · Draft ready · Property · Dinner on SundayDone",
+      "Reply to Kai Mercer: Dinner on SundayKai Mercer, Oct 30 · in 8 days · Tracking · Property · Dinner on SundayDone",
+    ])
     expect(
-      fetchMock.mock.calls.some((c) =>
-        toUrlString(c[0] as RequestInfo | URL).includes(`entity=${UUID_PROP}`)
+      [...page.el().querySelectorAll("li [data-mark]")].map((dot) =>
+        dot.getAttribute("data-mark")
       )
-    ).toBe(true)
+    ).toEqual(["stopped", "so", "past", "stopped", "past"])
+    expect(page.href("Source of Slip fee")).toBe(
+      `/?open=document&id=${DOC}&start=10&end=50`
+    )
+    expect(page.href("Slip fee")).toBe("/?open=bills&obligation=1&full=1")
   })
 
-  test("filters by status and updates URL query", async () => {
-    const fetchMock = vi.fn().mockImplementation((req: RequestInfo | URL) => {
-      const url = toUrlString(req)
-      if (url.includes("/api/core/entities")) {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve({ entities: sampleEntities }),
-        })
-      }
-      if (url.includes("/api/core/obligations")) {
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () =>
-            Promise.resolve({
-              obligations: sampleObligations.filter((o) => o.status === "open"),
-              nextOffset: null,
-            }),
-        })
-      }
-      return Promise.reject(new Error(`unexpected fetch: ${url}`))
-    })
-    vi.stubGlobal("fetch", fetchMock)
-
-    await renderLedger()
-
-    const statusGroup = container.querySelector(
-      '[role="group"][aria-label="Filter by status"]'
-    )
-    expect(statusGroup).not.toBeNull()
-
-    const openBtn = Array.from(
-      statusGroup?.querySelectorAll("button") ?? []
-    ).find((b) => b.textContent?.trim() === "Open")
-
-    await click(openBtn)
-
-    expect(openBtn?.getAttribute("aria-pressed")).toBe("true")
-    expect(
-      fetchMock.mock.calls.some((c) =>
-        toUrlString(c[0] as RequestInfo | URL).includes("status=open")
-      )
-    ).toBe(true)
+  test("a bill closed before can be opened again", async () => {
+    const asked = listed([bill(1, { action: "Fuel", status: "done" })])
+    await page.show(<LedgerView initialStatus="done" now={NOW} />)
+    await page.press("Undo: Fuel")
+    expect(asked.at(-1)?.path).toBe("/api/core/obligations/1/reopen")
+    expect(page.find("Paid: Fuel")).toHaveLength(1)
   })
 
-  test("renders loading state with accessible announcement", async () => {
-    let resolveObligations!: (val: unknown) => void
-    const slowPromise = new Promise((resolve) => {
-      resolveObligations = resolve
-    })
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((req: RequestInfo | URL) => {
-        const url = toUrlString(req)
-        if (url.includes("/api/core/entities")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ entities: [] }),
-          })
-        }
-        return slowPromise
-      })
-    )
-
-    await act(async () => {
-      root.render(<LedgerView now={NOW} />)
-      await flush()
-    })
-
-    const loadingStatus = container.querySelector('[role="status"]')
-    expect(loadingStatus?.textContent).toBe("Loading ledger obligations…")
-
-    // Finish request
-    await act(async () => {
-      resolveObligations({
-        ok: true,
-        status: 200,
-        json: () => Promise.resolve({ obligations: [], nextOffset: null }),
-      })
-      await flush()
-    })
+  test("shows what is open until the owner filters by status and business", async () => {
+    const asked = listed([bill(1)])
+    await page.show(<LedgerView now={NOW} />)
+    expect(lists(asked)).toEqual([{ status: "open", limit: "50" }])
+    await page.press("Dismissed")
+    await page.press("Property")
+    await page.press("All")
+    expect(lists(asked).slice(1)).toEqual([
+      { status: "dismissed", limit: "50" },
+      { status: "dismissed", limit: "50", entity: PROPERTY.id },
+      { limit: "50", entity: PROPERTY.id },
+    ])
+    expect(page.get("Property").getAttribute("aria-pressed")).toBe("true")
   })
 
-  test("renders empty states: empty ledger vs filtered empty", async () => {
-    // 1. Empty ledger
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((req: RequestInfo | URL) => {
-        const url = toUrlString(req)
-        if (url.includes("/api/core/entities")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ entities: [] }),
-          })
-        }
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve({ obligations: [], nextOffset: null }),
-        })
-      })
+  test("starts from the filters of its address, and ignores a status eido has not", async () => {
+    const asked = listed([])
+    await page.show(
+      <LedgerView initialEntity={PERSONAL.id} initialStatus="paid" now={NOW} />
     )
-
-    await renderLedger({ initialEntity: "all", initialStatus: "all" })
-    expect(container.textContent).toContain("No obligations found.")
-
-    // 2. Filtered empty
-    act(() => {
-      root.unmount()
-      root = createRoot(container)
-    })
-    await renderLedger({ initialEntity: UUID_PROP, initialStatus: "all" })
-    expect(container.textContent).toContain(
-      "No obligations match the selected filters."
-    )
+    expect(lists(asked)).toEqual([
+      { entity: PERSONAL.id, status: "open", limit: "50" },
+    ])
+    expect(page.text()).toContain("Nothing here with these filters.")
   })
 
-  test("renders error state with retry button", async () => {
-    let callCount = 0
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((req: RequestInfo | URL) => {
-        const url = toUrlString(req)
-        if (url.includes("/api/core/entities")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ entities: [] }),
-          })
-        }
-        callCount++
-        if (callCount === 1) {
-          return Promise.resolve({
-            ok: false,
-            status: 500,
-            json: () => Promise.resolve({}),
-          })
-        }
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () =>
-            Promise.resolve({
-              obligations: sampleObligations,
-              nextOffset: null,
-            }),
-        })
-      })
-    )
-
-    await renderLedger()
-
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "Couldn't load ledger obligations."
-    )
-
-    const btn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Retry"
-    )
-
-    await click(btn)
-
-    expect(container.textContent).toContain("Pay property tax")
+  test("Load more adds the next page; a failure keeps the rows and can be tried again", async () => {
+    let up = true
+    const asked = answerFetch(({ path, query }) => {
+      if (path === "/api/core/entities") return businesses
+      if (query["offset"] === undefined)
+        return { obligations: [bill(1)], nextOffset: 50 }
+      return up ? { obligations: [bill(2)], nextOffset: null } : NETWORK_DOWN
+    })
+    await page.show(<LedgerView now={NOW} />)
+    up = false
+    await page.press("Load more")
+    expect(page.alert()).toBe("Could not load more.")
+    expect(rows()).toHaveLength(1)
+    up = true
+    await page.press("Load more")
+    expect(rows()).toHaveLength(2)
+    expect(page.find("Load more")).toHaveLength(0)
+    // Read again now, the second page would go away under the owner.
+    const before = asked.length
+    await page.comeBack()
+    expect(asked).toHaveLength(before)
   })
 
-  test("renders unauthenticated error state", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((req: RequestInfo | URL) => {
-        const url = toUrlString(req)
-        if (url.includes("/api/core/entities")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ entities: [] }),
-          })
-        }
-        return Promise.resolve({
-          ok: false,
-          status: 401,
-          json: () => Promise.resolve({}),
-        })
-      })
-    )
-
-    await renderLedger()
-
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "Couldn't load ledger obligations."
-    )
+  test("a page asked for before a filter changed is not added to the new list", async () => {
+    let answer: (page: unknown) => void = () => undefined
+    answerFetch(({ path, query }) => {
+      if (path === "/api/core/entities") return businesses
+      if (query["offset"] !== undefined)
+        return new Promise((resolve) => (answer = resolve))
+      return { obligations: [bill(1)], nextOffset: 50 }
+    })
+    await page.show(<LedgerView now={NOW} />)
+    await page.press("Load more")
+    expect(page.get("Loading more…")).toHaveProperty("disabled", true)
+    await page.press("Done")
+    answer({ obligations: [bill(2)], nextOffset: null })
+    await page.settle()
+    expect(rows()).toHaveLength(1)
   })
 
-  test("pagination: loads more obligations when nextOffset is present", async () => {
-    const page1Obligations = [sampleObligations[0]!]
-    const page2Obligations = [sampleObligations[1]!]
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((req: RequestInfo | URL) => {
-        const url = toUrlString(req)
-        if (url.includes("/api/core/entities")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ entities: [] }),
-          })
-        }
-        if (url.includes("offset=1")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () =>
-              Promise.resolve({
-                obligations: page2Obligations,
-                nextOffset: null,
-              }),
-          })
-        }
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () =>
-            Promise.resolve({ obligations: page1Obligations, nextOffset: 1 }),
-        })
-      })
+  test("the business filter comes back once core answers again", async () => {
+    let up = false
+    answerFetch(({ path }) =>
+      path === "/api/core/entities"
+        ? up
+          ? businesses
+          : refusal("internal", 500)
+        : { obligations: [bill(1)], nextOffset: null }
     )
-
-    await renderLedger()
-
-    expect(container.textContent).toContain("Pay property tax")
-    expect(container.textContent).not.toContain("Review lease terms")
-
-    const loadMoreBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Load more"
-    )
-
-    await click(loadMoreBtn)
-
-    expect(container.textContent).toContain("Pay property tax")
-    expect(container.textContent).toContain("Review lease terms")
-  })
-
-  describe("opened on one obligation", () => {
-    const pageOne = sampleObligations.slice(0, 1)
-    const pageTwo = sampleObligations.slice(1)
-
-    function stubPaged(opts: { lookup: CoreApiObligationList["obligations"] }) {
-      const urls: string[] = []
-      const fetchMock = vi.fn().mockImplementation((req: RequestInfo | URL) => {
-        const url = toUrlString(req)
-        urls.push(url)
-        const body = url.includes("/api/core/entities")
-          ? { entities: sampleEntities }
-          : new URL(url).searchParams.has("id")
-            ? { obligations: opts.lookup, nextOffset: null }
-            : url.includes("offset=1")
-              ? { obligations: pageTwo, nextOffset: null }
-              : { obligations: pageOne, nextOffset: 1 }
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve(body),
-        })
-      })
-      vi.stubGlobal("fetch", fetchMock)
-      return urls
-    }
-
-    test("loads on to the page holding the obligation, marks its row and scrolls to it", async () => {
-      const scrolled: string[] = []
-      Element.prototype.scrollIntoView = function (this: Element) {
-        scrolled.push(this.getAttribute("data-obligation-row") ?? "")
-      }
-      const target = sampleObligations[1]
-      stubPaged({ lookup: target ? [target] : [] })
-
-      await renderLedger({ initialObligation: "2" })
-
-      const marked = Array.from(
-        container.querySelectorAll('[aria-current="true"]')
-      )
-      expect(
-        marked.map((el) => el.getAttribute("data-obligation-row"))
-      ).toEqual(["2", "2"])
-      expect(marked[0]?.textContent).toContain("Review lease terms")
-      expect(container.querySelector('[role="status"]')).toBeNull()
-      expect(scrolled).toEqual(["2", "2"])
-      const viewerLink = container.querySelector('a[href*="/documents/"]')
-      expect(viewerLink?.getAttribute("href")).toContain(
-        "from=%2Fledger%3Fobligation%3D2"
-      )
-    })
-
-    test("an obligation that does not exist says so and marks no row", async () => {
-      stubPaged({ lookup: [] })
-
-      await renderLedger({ initialObligation: "999" })
-
-      expect(container.querySelector('[role="status"]')?.textContent).toBe(
-        "That obligation was not found."
-      )
-      expect(container.querySelector('[aria-current="true"]')).toBeNull()
-      expect(container.textContent).toContain("Pay property tax")
-    })
-
-    test("a malformed id says so without looking it up", async () => {
-      const urls = stubPaged({ lookup: [] })
-
-      await renderLedger({ initialObligation: "abc" })
-
-      expect(container.querySelector('[role="status"]')?.textContent).toBe(
-        "That obligation was not found."
-      )
-      expect(urls.some((u) => /[?&]id=/.test(u))).toBe(false)
-    })
+    await page.show(<LedgerView now={NOW} />)
+    expect(page.find("Property")).toHaveLength(0)
+    up = true
+    await page.comeBack()
+    expect(page.find("Property")).toHaveLength(1)
   })
 })
+
+const empty = () => {
+  answerFetch(() => ({ obligations: [], nextOffset: null }))
+}
+const settle = async () => {
+  await page.settle()
+  await page.settle()
+}
+describeStates("ledger states", [
+  {
+    state: "loading",
+    render: () => <LedgerView now={NOW} />,
+    role: "status",
+    message: "Loading bills and dates…",
+  },
+  {
+    state: "nothing at all",
+    render: () => {
+      empty()
+      return <LedgerView initialStatus="all" now={NOW} />
+    },
+    settle,
+    role: "status",
+    message: "No bills or dates yet.",
+  },
+  {
+    state: "nothing open",
+    render: () => {
+      empty()
+      return <LedgerView now={NOW} />
+    },
+    settle,
+    role: "status",
+    message: "Nothing here with these filters.",
+  },
+  {
+    state: "error",
+    fetch: { kind: "response", status: 503 },
+    render: () => <LedgerView now={NOW} />,
+    role: "alert",
+    message: "Couldn't load your bills and dates.",
+  },
+])

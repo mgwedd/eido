@@ -1,7 +1,7 @@
 # 0017: Messages: a Full Disk Access reader for chat.db, and sends only with a signed approval
 
 Status: accepted (#1145). Read path: #1147. Send path: #1148. Conversation picker design: #1146.
-Related: ADR 0003 (plane split), 0005 (control state), 0006 (native helper), 0012 (remote inference), 0013 (Mac host).
+Related: ADR 0003 (plane split), 0005 (control state), 0006 (native helper), 0012 (remote inference), 0013 (Mac host). Amended by ADR 0023 (the end of this page).
 
 ## Context
 
@@ -80,6 +80,13 @@ Not confirmed, and not relied on: the `chat.style` values for direct (45) and gr
 - **Deletion (6).** A preparation records every message it was written from, and is deleted when one of them is unsent, deleted or edited, or its conversation leaves the signed list. The owner's messages without text are kept as a guid, a conversation and a time, under the same rule for the signed list.
 - **Remote assistant.** `reply_tracking` (ADR 0018) counts and lists mail only.
 
+## Amendment: the access rules (ADR 0023)
+
+- **Decision 7 changes.** Texts still never go to a remote model. They can now reach a party outside the Mac when the owner's access rules open the area "texts" to it: a count, who and when, a summary, or every word. The area is closed until the owner opens it, and these are other people's words, so the screen says so once when the line is drawn. One item is one day of one conversation. Passwords and codes are hidden in it whatever the rules say, on top of what the reader already leaves out (decision 4).
+- **The signed list still comes first (5).** Only conversations on it are read at all, so no access rule can open one that is not. Taking a conversation off the list takes a tap; adding one is signed.
+- **Sending stands (8, 9, 10).** `messages.send` always needs the passkey, for every party and at every setting. The remote assistant has no tool that proposes one.
+- **The remote assistant.** `reply_tracking` still counts mail only. `look` and `ask_local` can draw on texts, as far as the rules open them.
+
 ## Amendment: names, a rule for people, and catching up
 
 #1479. Reading and sending still need the same signed choice, and message content still stays on the Mac. What changes, by decision:
@@ -95,4 +102,3 @@ Not confirmed, and not relied on: the `chat.style` values for direct (45) and gr
 - **Proof of delivery (8).** An own message counts only when it was sent after the script started. For a text that the reader may hide, one hidden own message counts when it is still the only one at a second look. In every other case the outcome is unknown, and it is never sent again.
 - **A check without sending (14).** `messages-check.applescript` counts the accounts that Messages can send with. It is pinned like the send script, takes no arguments and sends nothing. The owner starts it from the app, and macOS asks for the Automation permission then, not at the first real send.
 - **Catching up.** `GET /texts/waiting` and `POST /texts/clear` are core's own (`docs/reply-tracking.md`). macOS has no way to archive, label or mark a text as read, so "cleared" is a mark in eido and Messages is not changed.
-- **`ask_local` (7).** It never draws on texts (#1491).

@@ -17,7 +17,7 @@ export interface PurgeOptions {
 /**
  * Remove Eido's copy of the text of one source item: the body, title and header columns of each
  * stored version, so the FTS trigger drops their search rows, plus their name keys and message
- * facts, and every prepared reply written from it. The documents rows stay, so a later sync that
+ * facts, and every prepared reply, summary, topic match and password find made from it. The documents rows stay, so a later sync that
  * delivers a removed version again finds it stored and leaves it removed. Core keeps no vectors.
  * `openIndex` has what goes overwritten, and the database has no write-ahead log that could hold it.
  * Returns how many versions lost text.
@@ -59,12 +59,20 @@ export function purgeSourceRef(
         : db.prepare(
             "DELETE FROM reply_preparations WHERE EXISTS (SELECT 1 FROM json_each(sources_json) WHERE value = ?)"
           )
+    const dropAccess = db.prepare(
+      "DELETE FROM access_items WHERE item IN (SELECT item FROM access_sources WHERE sha256 = ?)"
+    )
+    const dropFind = db.prepare(
+      "DELETE FROM password_finds WHERE document_id = ?"
+    )
     let cleared = 0
     for (const sha256 of versions) {
       cleared += Number(clear.run(sha256).changes)
       dropNames.run(sha256)
       dropFacts.run(sha256)
       dropPreparations?.run(sha256)
+      dropAccess.run(sha256)
+      dropFind.run(sha256)
     }
     if (keep === null)
       db.prepare(

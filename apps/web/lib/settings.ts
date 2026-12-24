@@ -4,24 +4,16 @@ import {
   validateGateBackupStatus,
   validateGateFileRoots,
   validateGatePasskeyList,
-  validateGatePermissionList,
   type GateAuditChainStatus,
   type GateBackupStatus,
-  type GateFileRoots,
   type GatePasskeyList,
-  type GatePermissionList,
 } from "@eido/schemas"
 
 export type Passkey = GatePasskeyList["passkeys"][number]
-export type PermissionTier = GatePermissionList["tiers"][number]
-export type PermissionList = GatePermissionList
 export type ChainStatus = GateAuditChainStatus
 export type BackupStatus = GateBackupStatus
-export type FileRoots = GateFileRoots
-export type Tier = PermissionTier["tier"]
 
 export const PASSKEYS_URL = "/api/gate/passkeys"
-export const PERMISSIONS_URL = "/api/gate/permissions"
 export const BACKUP_STATUS_URL = "/api/gate/backup/status"
 export const AUDIT_CHAIN_URL = "/api/gate/audit/chain"
 export const FILE_ROOTS_URL = "/api/gate/file-roots"
@@ -37,8 +29,8 @@ type Validated<T> =
   { ok: true; value: T } | { ok: false; errors: readonly unknown[] }
 
 /**
- * Reads one gate endpoint. The response is never stored on the device (`passkeys`,
- * `permissions` and `audit` are sensitive): a network failure is "offline" and carries no
+ * Reads one gate endpoint. The response is never stored on the device (`passkeys` and `audit`
+ * are sensitive): a network failure is "offline" and carries no
  * data; any other failure is an error.
  */
 export async function loadSection<T>(
@@ -62,20 +54,12 @@ export async function loadSection<T>(
 
 export const loadPasskeys = (signal: AbortSignal) =>
   loadSection(PASSKEYS_URL, validateGatePasskeyList, signal)
-export const loadPermissions = (signal: AbortSignal) =>
-  loadSection(PERMISSIONS_URL, validateGatePermissionList, signal)
 export const loadBackupStatus = (signal: AbortSignal) =>
   loadSection(BACKUP_STATUS_URL, validateGateBackupStatus, signal)
 export const loadAuditChain = (signal: AbortSignal) =>
   loadSection(AUDIT_CHAIN_URL, validateGateAuditChainStatus, signal)
 export const loadFileRoots = (signal: AbortSignal) =>
   loadSection(FILE_ROOTS_URL, validateGateFileRoots, signal)
-
-/** "1 allowed folder", "3 allowed folders", "No allowed folders". */
-export function folderCount(count: number): string {
-  if (count === 0) return "No allowed folders"
-  return `${count} allowed ${count === 1 ? "folder" : "folders"}`
-}
 
 /** First eight hex characters of the credential fingerprint: enough to tell keys apart. */
 export function shortFingerprint(fingerprint: string): string {
@@ -106,32 +90,12 @@ export function revocable(
 export const revokePayload = (fingerprint: string) =>
   ({ action: "passkey.revoke", fingerprint }) as const
 
-export const TIER_LABELS: Readonly<Record<Tier, string>> = {
-  auto: "Runs without asking",
-  approval: "Needs approval",
-  forbidden: "Not allowed",
-}
-
-const REASON_LABELS: Readonly<Record<string, string>> = {
-  unknown_kind: "This version of Eido cannot do this.",
-  no_operation: "No connected app can do this.",
-  ambiguous_operation:
-    "More than one connected app could do this, so Eido does not pick one.",
-  manifest_forbidden: "Its connector was set up without this.",
-  root_not_allowed: "The file is outside your allowed folders.",
-  connector_disabled: "Its connector is off.",
-  no_writer: "Its connector is not set up to do this.",
-}
-
-export function reasonLabel(reason: string | undefined): string | null {
-  if (reason === undefined) return null
-  return REASON_LABELS[reason] ?? reason
-}
-
 export function chainSummary(status: ChainStatus): string {
   if (status.ok)
-    return status.rows === 1 ? "OK, 1 row" : `OK, ${status.rows} rows`
-  return `Broken at sequence ${status.brokenAtSeq}`
+    return status.rows === 1
+      ? "Complete, 1 step"
+      : `Complete, ${status.rows} steps`
+  return `Broken at step ${status.brokenAtSeq}`
 }
 
 const CHAIN_REASONS: Readonly<Record<string, string>> = {

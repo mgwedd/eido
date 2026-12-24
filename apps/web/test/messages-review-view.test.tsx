@@ -3,7 +3,10 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { MessagesReviewView } from "../components/messages-review-view"
+import { OpenThingProvider } from "../components/things/context"
+import { onConnectionsChanged } from "@/lib/connections"
 import {
+  allowlistFrom,
   MESSAGES_FAILURES,
   type MessagesDevice,
 } from "@/lib/messages-conversations"
@@ -14,17 +17,11 @@ import {
 } from "@/lib/messages-draft"
 import {
   challengeHex,
-  data,
-  many,
-  now,
+  entries,
   pendingDraft,
   preparedFor,
-  ruleDraft,
 } from "./fixtures/messages"
 import { stubWebAuthnGlobals } from "./push-device"
-
-const router = vi.hoisted(() => ({ push: vi.fn() }))
-vi.mock("next/navigation", () => ({ useRouter: () => router }))
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -34,8 +31,11 @@ const LIST = "/api/gate/messages/conversations"
 const PREPARE = "/api/gate/messages/conversations/prepare"
 const COMPLETE = "/api/gate/messages/conversations/complete"
 
-/** What the picker asks to sign: the edit is already in the reader's order. */
-const request = pendingDraft
+/** What the picker would have asked to sign, in the reader's order. */
+const request = allowlistFrom(
+  entries.conversations,
+  new Set(pendingDraft.conversations)
+)
 
 type Routes = Record<string, () => Response>
 
@@ -66,7 +66,7 @@ function gate(routes: Routes) {
 }
 
 const reviewable: Routes = {
-  [LIST]: json(data),
+  [LIST]: json(entries),
   [PREPARE]: json(preparedFor(request)),
 }
 
@@ -92,10 +92,15 @@ function prompt() {
 
 let container: HTMLElement
 let root: Root
+const open = vi.fn()
+const changed = vi.fn()
+let stop: () => void
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"], now })
   stubWebAuthnGlobals()
+  open.mockReset()
+  changed.mockReset()
+  stop = onConnectionsChanged(changed)
   saveMessagesDraft(pendingDraft)
   container = document.createElement("div")
   document.body.appendChild(container)
@@ -105,9 +110,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  stop()
   clearMessagesDraft()
-  router.push.mockClear()
-  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -116,17 +120,18 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 /** WebCrypto hashing resolves over many ticks: let the page work until it leaves preparing. */
 async function render(device?: MessagesDevice, untilPrepared = true) {
   await act(async () => {
-    root.render(<MessagesReviewView device={device} />)
+    root.render(
+      <OpenThingProvider value={open}>
+        <MessagesReviewView device={device} />
+      </OpenThingProvider>
+    )
     await settle()
   })
   if (untilPrepared)
-    await vi.waitFor(
-      async () => {
-        await act(settle)
-        expect(container.querySelector('[aria-busy="true"]')).toBeNull()
-      },
-      { timeout: 15_000 }
-    )
+    await vi.waitFor(async () => {
+      await act(settle)
+      expect(container.querySelector('[aria-busy="true"]')).toBeNull()
+    })
 }
 
 const button = (name: RegExp) => {
@@ -137,22 +142,6 @@ const button = (name: RegExp) => {
   return found
 }
 
-/** A part of the review by the start of its title: the title and what each row says. */
-const part = (title: string) => {
-  const section = [...container.querySelectorAll("section")].find((el) =>
-    el.querySelector("h2")?.textContent?.startsWith(title)
-  )
-  return section === undefined
-    ? undefined
-    : [
-        section.querySelector("h2")?.textContent,
-        ...[...section.querySelectorAll("li")].map((li) => li.textContent),
-      ]
-}
-
-const rule = () =>
-  container.querySelector('[data-region="messages-rule"]')?.textContent
-
 async function click(target: HTMLElement) {
   await act(async () => {
     target.click()
@@ -161,8 +150,7 @@ async function click(target: HTMLElement) {
 }
 
 const status = () =>
-  container.querySelector('section[aria-label="Sign"] [role="status"]')
-    ?.textContent ?? ""
+  container.querySelector('p[role="status"]')?.textContent ?? ""
 const alertText = () =>
   container.querySelector('[role="alert"]')?.textContent ?? ""
 
@@ -183,115 +171,99 @@ describe("reviewing", () => {
     ])
   })
 
-  test("shows every row that opens and closes by name and handle, and folds what stays", async () => {
+  test("marks each conversation Keeping, Adding or Removing", async () => {
     gate(reviewable)
     await render()
-    expect(rule()).toBe("Eido reads only the ones you picked.")
-    expect(part("Opens")).toEqual([
-      "Opens 2",
-      "Trip planningAna Lima +15555550102, +15555550103iMessage · Yesterday",
-      "sample@example.invalidiMessage · No activity",
-    ])
-    expect(part("Closes")).toEqual([
-      "Closes 1",
-      "friend@example.invalidiMessage · Mon",
-    ])
-    expect(container.textContent).not.toContain("Sam Rivera")
-    await click(button(/^Stays 1$/))
-    expect(container.textContent).toContain(
-      "Sam Rivera+15555550101iMessage · Today 09:14"
+    const rows = [...container.querySelectorAll("tbody tr")].map(
+      (row) => row.textContent
     )
-  })
-
-  test("with the rule, shows exactly the people it opens now, and whom it leaves out", async () => {
-    saveMessagesDraft(ruleDraft)
-    gate({ ...reviewable, [PREPARE]: json(preparedFor(ruleDraft)) })
-    await render()
-    expect(rule()).toBe(
-      "Eido reads everyone you have written to or write to later, except friend@example.invalid, and only the groups you pick. An exception covers one number or address. Another one of the same person is a conversation of its own."
-    )
-    expect(part("Opens")).toEqual([
-      "Opens 3",
-      "Trip planningAna Lima +15555550102, +15555550103iMessage · Yesterday",
-      "Sam Rivera+15555550105SMS · 3 Sep",
-      "sample@example.invalidiMessage · No activity",
+    expect(rows).toEqual([
+      "+1 555 0101iMessageKeeping",
+      "Trip planning+1 555 0102, +1 555 0103, +1 555 0104iMessageAdding",
+      "friend@example.invalidiMessageRemoving",
+      "sample@example.invalidiMessageAdding",
     ])
-    expect(part("Closes")).toEqual([
-      "Closes 1",
-      "friend@example.invalidiMessage · Mon",
-    ])
-    expect(button(/^Not opened by the rule 1$/)).toBeDefined()
-  })
-
-  test("a chat that arrived since the edit is in the review when the rule opens it", async () => {
-    saveMessagesDraft({ conversations: [], everyoneWrittenTo: true })
-    const added = many(1).conversations
-    gate({
-      [LIST]: json({
-        ...data,
-        conversations: [...added, ...data.conversations],
-      }),
-      [PREPARE]: json(
-        preparedFor({ conversations: [], everyoneWrittenTo: true })
-      ),
-    })
-    await render()
-    expect(part("Opens")?.[1]).toBe(
-      "friend0@example.invalidiMessage · No activity"
-    )
-  })
-
-  test("a thousand people are all there, and the limit is said", async () => {
-    const everyone = { conversations: [], everyoneWrittenTo: true as const }
-    saveMessagesDraft(everyone)
-    gate({
-      [LIST]: json(many(2000)),
-      [PREPARE]: json(preparedFor(everyone)),
-    })
-    await render()
-    const shown = part("Opens")
-    expect(shown?.[0]).toBe("Opens 1000")
-    expect(shown).toHaveLength(1001)
-    expect(shown?.at(-1)).toContain("friend999@example.invalid")
-    expect(
-      container.querySelector('[data-region="messages-limit"]')?.textContent
-    ).toContain("1,000 chats at most")
-  }, 30_000)
-
-  test("open chats that Messages does not list now are counted, whether they close or stay", async () => {
-    saveMessagesDraft({ conversations: ["chat-sam", "away"] })
-    const allowlist = {
-      conversations: ["chat-sam", "away", "gone", "gone-too"],
-    }
-    const asked = { conversations: ["chat-sam", "away"] }
-    gate({
-      [LIST]: json({ ...data, allowlist }),
-      [PREPARE]: json(preparedFor(asked)),
-    })
-    await render()
-    expect(part("Closes")).toEqual(["Closes 2"])
-    expect(container.textContent).toContain("2 chats are not in Messages now.")
-    await click(button(/^Stays 2$/))
-    expect(container.textContent).toContain("1 chat is not in Messages now.")
   })
 
   test("shows the challenge beside Sign", async () => {
     gate(reviewable)
     await render()
-    expect(
-      container.querySelector('[data-region="messages-challenge"]')?.textContent
-    ).toBe(challengeHex(preparedFor(request).challenge))
-    expect(status()).toBe("Nothing changes until you sign.")
+    expect(container.querySelector("p.text-sm .font-mono")?.textContent).toBe(
+      challengeHex(preparedFor(request).challenge)
+    )
   })
 
-  test("without a kept list it goes back to the picker and asks the gate nothing", async () => {
+  test("explains what signing does on a desktop only", async () => {
+    gate(reviewable)
+    await render()
+    expect(container.textContent).toContain(
+      "The gate replaces the whole list. Conversations not listed here stop being readable."
+    )
+  })
+
+  test("a phone gets cards and no explanation card", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+    gate(reviewable)
+    await render()
+    expect(container.querySelector("table")).toBeNull()
+    expect(
+      container.querySelectorAll('ul[aria-label="Conversations"] li')
+    ).toHaveLength(4)
+    expect(container.textContent).not.toContain("What you sign")
+  })
+
+  test("without a kept list it says so, asks the gate nothing and leads back to the picker", async () => {
     clearMessagesDraft()
-    const replace = vi.fn()
-    vi.stubGlobal("location", { ...window.location, replace })
     const calls = gate(reviewable)
-    await render(undefined, false)
-    expect(replace).toHaveBeenCalledWith("/admin/connectors/messages")
+    await render()
+    expect(status()).toBe("There is no change to review.")
     expect(calls).toEqual([])
+    await click(button(/^Choose conversations$/))
+    expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
+  })
+})
+
+describe("a shorter list", () => {
+  const NARROW = "/api/gate/control/narrow"
+  const shorter = allowlistFrom(entries.conversations, new Set(["chat-0001"]))
+  const routes = {
+    [LIST]: json(entries),
+    [PREPARE]: json(preparedFor(shorter)),
+  }
+  beforeEach(() => saveMessagesDraft(shorter))
+
+  test("is saved on a tap, with the list left and no passkey", async () => {
+    const calls = gate({ ...routes, [NARROW]: json({}) })
+    const { device } = prompt()
+    const getCredential = vi.spyOn(device, "getCredential")
+    await render(device)
+    await click(button(/^Save$/))
+    expect(calls.at(-1)).toEqual({
+      url: NARROW,
+      body: { target: "messages-conversations", value: shorter },
+    })
+    expect(getCredential).not.toHaveBeenCalled()
+    expect(readMessagesDraft()).toBeUndefined()
+  })
+
+  test("is signed after all when the gate says it opens something", async () => {
+    gate({ ...routes, [NARROW]: apiError("opens_access", 409) })
+    await render(prompt().device)
+    await click(button(/^Save$/))
+    expect(button(/Sign with/).disabled).toBe(false)
+    expect(readMessagesDraft()).toEqual(shorter)
+  })
+
+  test("says when the gate did not answer, and keeps the edit", async () => {
+    gate(routes)
+    await render(prompt().device)
+    await click(button(/^Save$/))
+    expect(alertText()).toContain("The gate did not answer. Nothing changed.")
+    expect(readMessagesDraft()).toEqual(shorter)
   })
 })
 
@@ -307,14 +279,17 @@ describe("signing", () => {
     await sign(approve)
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Signed. Your choice is in use.")
+      expect(status()).toBe("Signed. Allowed conversations updated.")
     })
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE, COMPLETE])
     expect(calls[2]?.body).toMatchObject({ allowlist: request })
     expect(readMessagesDraft()).toBeUndefined()
+    expect(changed).toHaveBeenCalledOnce()
     await click(button(/^Done$/))
-    expect(router.push).toHaveBeenCalledWith(
-      "/admin/connectors/messages?saved=1"
+    expect(open).toHaveBeenCalledWith(
+      "messages",
+      { saved: "1" },
+      { full: true }
     )
   })
 
@@ -327,7 +302,7 @@ describe("signing", () => {
     await vi.waitFor(async () => {
       await act(settle)
       expect(alertText()).toBe(
-        "The passkey was not accepted Nothing changed. Sign again to apply the choice."
+        "The passkey was not accepted Nothing changed. Sign again to apply the list."
       )
     })
     expect(button(/Sign with/).disabled).toBe(false)
@@ -397,7 +372,9 @@ describe("cancelling", () => {
     await render(prompt().device)
     await click(button(/^Cancel$/))
     expect(readMessagesDraft()).toBeUndefined()
-    expect(router.push).toHaveBeenCalledWith("/admin/connectors/messages")
+    expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
+    expect(changed).toHaveBeenCalledOnce()
+    expect(() => button(/Sign with/)).toThrow()
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE])
   })
 
@@ -408,6 +385,7 @@ describe("cancelling", () => {
     await click(button(/^Cancel$/))
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE])
     expect(readMessagesDraft()).toBeUndefined()
+    expect(status()).toBe("There is no change to review.")
   })
 })
 
@@ -427,11 +405,11 @@ describe("when the list cannot be prepared", () => {
   test("a list the gate prepared differently is never signed", async () => {
     gate({
       ...reviewable,
-      [PREPARE]: json(preparedFor({ conversations: ["chat-sam"] })),
+      [PREPARE]: json(preparedFor({ conversations: ["chat-0001"] })),
     })
     await render()
     expect(alertText()).toBe(MESSAGES_FAILURES.mismatch)
-    expect(container.querySelector("button")).toBeNull()
+    expect(() => button(/Sign with/)).toThrow()
   })
 
   test("a conversation the Mac dropped asks for a new review", async () => {

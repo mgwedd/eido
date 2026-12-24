@@ -8,6 +8,7 @@ import {
   type GateWebAuthnRegistration,
 } from "@eido/schemas"
 import { fromBase64url, toBase64url } from "@/lib/approval/challenge"
+import { createPasskey } from "@/lib/auth/passkey"
 import { safeNext } from "@/lib/auth/unlock"
 
 const GATE_URL = "/api/gate"
@@ -30,7 +31,7 @@ export function enrolUrl(next: string): string {
 }
 
 /**
- * The options for `navigator.credentials.create`: a resident, user-verified platform
+ * The options for making a passkey: a resident, user-verified platform
  * passkey bound to this page's host, ES256 only, no attestation. `userId` is random bytes
  * made for this enrolment; the gate does not use it.
  */
@@ -144,7 +145,7 @@ export async function enrol(code: string, rpId: string): Promise<EnrolResult> {
 
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.create(
+    credential = await createPasskey(
       creationOptions(options, rpId, crypto.getRandomValues(new Uint8Array(16)))
     )
   } catch (error) {

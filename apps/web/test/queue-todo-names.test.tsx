@@ -98,7 +98,7 @@ const card = () => container.querySelector("article")?.textContent ?? ""
 function actions() {
   const buttons = [
     ...container.querySelectorAll<HTMLElement>(
-      'article [data-slot="item-actions"] button'
+      "article button[aria-keyshortcuts]"
     ),
   ]
   return {
@@ -120,23 +120,21 @@ describe(
       )
       expect(card()).toContain("Mon, Jan 6, 2020This date has passed")
       expect(card()).not.toContain("Already")
-      expect(actions().main[0]).toContain("Approve")
+      expect(actions().main).toEqual(["Schedule"])
     })
 
-    test("a to-do already completed says so and makes Reject the main button", async () => {
+    test("a to-do already completed says so and makes Turn down the main button", async () => {
       await open("done-1")
-      expect(card()).toContain(
-        "Already completed in Things. Reject clears this card and changes nothing."
-      )
+      expect(card()).toContain("Already completed in Things")
       expect(actions().main).toHaveLength(1)
-      expect(actions().main[0]).toContain("Reject")
-      expect(actions().order[0]).toContain("Reject")
+      expect(actions().main[0]).toContain("Turn down")
+      expect(actions().order[0]).toContain("Turn down")
     })
 
     test.each([
-      ["open", "Approve"],
-      ["completed", "Approve"],
-      ["gone", "Reject"],
+      ["open", "Change to-do"],
+      ["completed", "Change to-do"],
+      ["gone", "Turn down"],
     ] as const)(
       "an edit of a to-do that is %s in Things leads with %s",
       async (status, main) => {
@@ -153,14 +151,12 @@ describe(
       expect(container.querySelector("article dd")?.textContent).toBe(
         "todo-ferns"
       )
-      expect(actions().main[0]).toContain("Approve")
+      expect(actions().main).toEqual(["Complete"])
     })
 
     test("a link to a proposal that is no longer waiting says so", async () => {
       await open("decided-long-ago")
-      expect(container.textContent).toContain(
-        "That request is no longer waiting. Showing the oldest one that is."
-      )
+      expect(container.textContent).toContain("That one is no longer waiting.")
       await step(() =>
         container
           .querySelector<HTMLElement>('[data-queue-row="plan-2"]')

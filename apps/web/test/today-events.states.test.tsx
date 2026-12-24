@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { TodayEventsCard } from "../components/today-events-card"
+import { TodayEvents } from "../components/today-events-card"
 import { NOW } from "./fixtures/today"
 import {
   degradedEventsReply,
@@ -10,61 +10,83 @@ import {
 } from "./fixtures/today-events"
 import { describeStates } from "./render-states"
 
-const card = (state: Parameters<typeof TodayEventsCard>[0]["state"]) => () => (
-  <TodayEventsCard state={state} now={NOW} onRetry={() => undefined} />
-)
+type State = Parameters<typeof TodayEvents>[0]["state"]
+const events =
+  (state: State, size: "card" | "full" = "card") =>
+  () => (
+    <TodayEvents
+      state={state}
+      now={NOW}
+      size={size}
+      onRetry={() => undefined}
+    />
+  )
 
-describeStates("Today: events", [
+describeStates("My day: events", [
   {
     state: "loading",
-    render: card({ status: "loading" }),
+    render: events({ status: "loading" }),
     role: "status",
     message: "Loading today's events…",
   },
   {
     state: "empty",
-    render: card({ status: "ready", data: emptyEventsReply }),
+    render: events({ status: "ready", data: emptyEventsReply }),
     role: "status",
-    message: "No events today.",
+    message: "Nothing on your calendar today.",
   },
   {
     state: "populated",
-    render: card({ status: "ready", data: eventsReply }),
+    render: events({ status: "ready", data: eventsReply }),
     role: "status",
     message: "3 events today",
   },
   {
-    // All day first, then by start; times in the reply's zone (Europe/Berlin, UTC+2).
-    state: "populated, in start order",
-    render: card({ status: "ready", data: eventsReply }),
+    // Now is 14:00 in the reply's zone (Europe/Berlin, UTC+2): the afternoon event has just begun.
+    state: "populated, in the order of the day with now among it",
+    render: events({ status: "ready", data: eventsReply }),
     role: "status",
-    selector: "ul",
+    selector: "ol",
     message:
-      "All dayAdipiscing elit09:30–10:15Sit amet consectetur14:00–15:00Lorem ipsum dolor",
+      "Sit amet consectetur9:30, 9:30 AM to 10:15 AM, overLorem ipsum dolor2:00, 2:00 PM to 3:00 PMNow, 2:00 PM",
+  },
+  {
+    state: "full size shows when each event ends",
+    render: events({ status: "ready", data: eventsReply }, "full"),
+    role: "status",
+    selector: "ol li",
+    message: "Sit amet consectetur9:30–10:15, 9:30 AM to 10:15 AM, over",
+  },
+  {
+    state: "all day, above the line",
+    render: events({ status: "ready", data: eventsReply }),
+    role: "status",
+    selector: "ul[aria-label='All day']",
+    message: "Adipiscing elitAll day",
   },
   {
     state: "not connected: access refused",
-    render: card({ status: "ready", data: refusedEventsReply }),
+    render: events({ status: "ready", data: refusedEventsReply }),
     role: "status",
     message:
       "Apple Calendar isn't available. Allow calendar access in Eido Helper on the Mac.",
   },
   {
     state: "not connected: degraded",
-    render: card({ status: "ready", data: degradedEventsReply }),
+    render: events({ status: "ready", data: degradedEventsReply }),
     role: "status",
     message: "Apple Calendar isn't responding right now.",
   },
   {
     state: "not connected: breaker open",
-    render: card({ status: "ready", data: openEventsReply }),
+    render: events({ status: "ready", data: openEventsReply }),
     role: "status",
     message:
       "Apple Calendar isn't responding. Eido has paused reading it after repeated failures.",
   },
   {
     state: "error",
-    render: card({ status: "error" }),
+    render: events({ status: "error" }),
     role: "alert",
     message: "Couldn't load today's events.",
   },

@@ -92,7 +92,7 @@ async function render() {
 }
 
 const card = (id: string) =>
-  container.querySelector<HTMLElement>(`[aria-labelledby="model-${id}"]`)!
+  container.querySelector<HTMLElement>(`[data-model="${id}"]`)!
 const buttons = (el: HTMLElement) =>
   [...el.querySelectorAll("button")].map((b) => b.textContent)
 const click = async (el: Element | undefined | null) => {
@@ -117,18 +117,18 @@ test("reads the models and the stack, and offers Use, Fetch and nothing for the 
     "GET /admin/stack",
   ])
   expect(card("gemma-4-26b-a4b").textContent).toContain("Default")
-  expect(card("gemma-4-26b-a4b").textContent).toContain("Active")
+  expect(card("gemma-4-26b-a4b").textContent).toContain("In use")
   expect(buttons(card("gemma-4-26b-a4b"))).toEqual([])
   expect(card("qwen3.6-35b-a3b").textContent).toContain(
-    "Qwen3.6 35B A3B · Q4_K_M · 21.0 GB"
+    "Qwen3.6 35B A3BQ4_K_M · 21.0 GB"
   )
-  expect(card("qwen3.6-35b-a3b").textContent).not.toContain("Active")
+  expect(card("qwen3.6-35b-a3b").textContent).not.toContain("In use")
   expect(buttons(card("qwen3.6-35b-a3b"))).toEqual(["Use"])
   expect(card("gpt-oss-20b").textContent).toContain("Not on disk")
   expect(buttons(card("gpt-oss-20b"))).toEqual(["Fetch"])
 })
 
-test("Use asks for elevation, posts to the profile's use route and moves the Active chip", async () => {
+test("Use asks for elevation, posts to the profile's use route and moves what is in use", async () => {
   let release: (r: Response) => void = () => undefined
   const switched: StackModelList = { ...modelList, active: qwen.id }
   const calls = gate({
@@ -141,7 +141,7 @@ test("Use asks for elevation, posts to the profile's use route and moves the Act
   await render()
   await click(buttonIn(qwen.id, "Use"))
   expect(admin.elevated).toHaveBeenCalledWith(
-    "Use qwen3.6-35b-a3b",
+    "Use Qwen3.6 35B A3B",
     expect.any(Function)
   )
   expect(calls.at(-1)).toEqual({
@@ -149,7 +149,7 @@ test("Use asks for elevation, posts to the profile's use route and moves the Act
     body: {},
   })
   expect(container.textContent).toContain(
-    "Switching to qwen3.6-35b-a3b. llama restarts; Ask waits until it answers."
+    "Switching to Qwen3.6 35B A3B. Questions wait until it answers."
   )
   expect(buttons(card(qwen.id))).toEqual(["Switching…"])
   expect(buttonIn(qwen.id, "Switching…")?.hasAttribute("disabled")).toBe(true)
@@ -158,8 +158,8 @@ test("Use asks for elevation, posts to the profile's use route and moves the Act
   act(() => release(Response.json(switched)))
   await settle()
   expect(container.textContent).not.toContain("Switching to")
-  expect(card(qwen.id).textContent).toContain("Active")
-  expect(card("gemma-4-26b-a4b").textContent).not.toContain("Active")
+  expect(card(qwen.id).textContent).toContain("In use")
+  expect(card("gemma-4-26b-a4b").textContent).not.toContain("In use")
   expect(buttons(card("gemma-4-26b-a4b"))).toEqual(["Use"])
 })
 
@@ -184,7 +184,7 @@ test("Use refused because another job runs says so and keeps the page", async ()
   await render()
   await click(buttonIn(qwen.id, "Use"))
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Another stack job is running. Try again when it finishes."
+    "Something else is starting or stopping. Try again when it finishes."
   )
   expect(buttons(card(qwen.id))).toEqual(["Use"])
 })
@@ -201,7 +201,7 @@ test("another refusal of Use names the profile; the supervisor going down replac
   await render()
   await click(buttonIn(qwen.id, "Use"))
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not switch to qwen3.6-35b-a3b."
+    "Could not switch to Qwen3.6 35B A3B."
   )
 
   gate({
@@ -214,7 +214,7 @@ test("another refusal of Use names the profile; the supervisor going down replac
   })
   await click(buttonIn(qwen.id, "Use"))
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "The stack supervisor is not answering."
+    "eido cannot start, stop or change its parts right now."
   )
   expect(container.querySelectorAll("button")).toHaveLength(0)
 })
@@ -255,7 +255,7 @@ test("Fetch posts to the fetch route, shows progress, polls the stack and re-rea
   await render()
   await click(buttonIn(gptOss.id, "Fetch"))
   expect(admin.elevated).toHaveBeenCalledWith(
-    "Fetch gpt-oss-20b",
+    "Fetch gpt-oss 20B",
     expect.any(Function)
   )
   expect(calls.at(-1)?.key).toBe("POST /admin/models/gpt-oss-20b/fetch")
@@ -355,7 +355,7 @@ test("the supervisor being down shows its message with no Use or Fetch", async (
   })
   await render()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "The stack supervisor is not answering. Start, Stop, Restart and the checks are hidden until it answers. On the Mac, run pnpm stack:status."
+    "eido cannot start, stop or change its parts right now. On the Mac, run pnpm stack:status."
   )
   expect(container.querySelectorAll("button")).toHaveLength(0)
 })
@@ -409,12 +409,12 @@ test("Use answered outside the schema, or a step-up that did not stick, says it 
   await render()
   await click(buttonIn(qwen.id, "Use"))
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not switch to qwen3.6-35b-a3b."
+    "Could not switch to Qwen3.6 35B A3B."
   )
   admin.elevated.mockResolvedValue({ kind: "step-up" })
   await click(buttonIn(qwen.id, "Use"))
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not switch to qwen3.6-35b-a3b."
+    "Could not switch to Qwen3.6 35B A3B."
   )
 })
 
@@ -436,7 +436,7 @@ test("Fetch refused because another job runs, or with an answer outside the sche
   await render()
   await click(buttonIn(gptOss.id, "Fetch"))
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Another stack job is running. Try again when it finishes."
+    "Something else is starting or stopping. Try again when it finishes."
   )
   gate({
     ...okRoutes,
@@ -448,12 +448,12 @@ test("Fetch refused because another job runs, or with an answer outside the sche
   })
   await click(buttonIn(gptOss.id, "Fetch"))
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not start the fetch of gpt-oss-20b."
+    "Could not start the fetch of gpt-oss 20B."
   )
   admin.elevated.mockResolvedValue({ kind: "step-up" })
   await click(buttonIn(gptOss.id, "Fetch"))
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not start the fetch of gpt-oss-20b."
+    "Could not start the fetch of gpt-oss 20B."
   )
 })
 
@@ -487,7 +487,7 @@ test("a cancelled Fetch step-up sends nothing; an unreachable gate or a dead sup
   })
   await click(buttonIn(gptOss.id, "Fetch"))
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "The stack supervisor is not answering."
+    "eido cannot start, stop or change its parts right now."
   )
 })
 
@@ -509,7 +509,7 @@ test("the supervisor dying mid-fetch replaces the page with its message", async 
   })
   await settle()
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "The stack supervisor is not answering."
+    "eido cannot start, stop or change its parts right now."
   )
   expect(container.querySelectorAll("button")).toHaveLength(0)
 })
@@ -530,4 +530,58 @@ test("a failed poll keeps the last progress and tries again", async () => {
   })
   await settle()
   expect(card(gptOss.id).textContent).toContain("6.2 of 12.1 GB")
+})
+
+const pickModel = () => container.querySelector("select")
+
+async function renderCard() {
+  act(() => root.render(<AdminModelView size="card" />))
+  await settle()
+}
+
+async function choose(value: string) {
+  const select = pickModel()
+  act(() => {
+    if (select) select.value = value
+    select?.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await settle()
+}
+
+test("the card offers only models that are ready to run, and picking one switches to it", async () => {
+  const calls = gate({
+    ...okRoutes,
+    "POST /admin/models/qwen3.6-35b-a3b/use": () =>
+      Response.json({ ...modelList, active: qwen.id }),
+  })
+  await renderCard()
+  expect(
+    [...(pickModel()?.options ?? [])].map((option) => option.textContent)
+  ).toEqual(["Gemma 4 26B A4B", "Qwen3.6 35B A3B"])
+  await choose(qwen.id)
+  expect(calls.map((c) => c.key)).toContain(
+    "POST /admin/models/qwen3.6-35b-a3b/use"
+  )
+  expect(pickModel()?.value).toBe(qwen.id)
+  expect(container.textContent).toContain("21.0 GB")
+})
+
+test("the card shows a fetch that is running, and no pick while it runs", async () => {
+  gate({
+    "GET /admin/models": () => Response.json(modelList),
+    "GET /admin/stack": () => Response.json(stackWith([fetchRunning])),
+  })
+  await renderCard()
+  expect(container.textContent).toContain("6.2 of 12.1 GB")
+  expect(pickModel()?.disabled).toBe(true)
+})
+
+test("the card asks for a model when the one in use is no longer listed", async () => {
+  gate({
+    ...okRoutes,
+    "GET /admin/models": () => Response.json({ ...modelList, active: "gone" }),
+  })
+  await renderCard()
+  expect(container.textContent).toContain("No model is in use")
+  expect(pickModel()?.options[0]?.textContent).toBe("Pick a model")
 })

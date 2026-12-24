@@ -50,6 +50,21 @@ With the owner's approval, the first pin of a connector no longer needs a passke
 - Re-pinning after drift is unchanged: it is a signed `manifest.pin` ceremony, and an unsigned re-pin of an existing row is refused. A signed re-pin drops the connector's `autoPins` entry.
 - Epoch recovery keeps no `autoPins` entries: recovered auto-pinned connectors stay disabled like any other unsigned row.
 
+### Amendment: closing without a signature (ADR 0023)
+
+Taking access away no longer needs a passkey. This relaxes "verify a fresh owner assertion for every control change" for one kind of change that can only make less possible.
+
+- **A row beside the signature.** `control_narrowed` holds at most one whole value per target, with the id of the signature it narrows and its own `access.narrowed` audit row. The signed value and its row are not touched. Whoever reads the target checks again that the narrowed value lets through no more than the signed one, and for the access rules both are applied and both have to allow a thing.
+- **The change kind.** The checkpoint has a `narrowing` change kind. It may write exactly the one row the gate captured in that transaction and change nothing else: no connector, value, roster, approval or assertion. Any other shape is refused as an unsigned control change, and no other kind may write such a row.
+- **The snapshot** covers the rows in a field that is present only when there is one, so records written before this keep their hashes.
+- **What fails.** A row the gate did not write, one that is gone while its audit row says it was written, one tied to an older signature, or one whose value or hash changed does not verify. The target is then as closed as a value whose signature does not verify. A restored older database is refused, as for signed values.
+- **What ends it.** A new signature on the target deletes its row in the same transaction. A signature may drop only the row of the target it signs.
+- **Targets.** `access-rules`, `file-roots`, `messages-conversations`, `inference-routes`, `settings-tools`, `proton-drive` and `proton-pass`. A target takes part only when its code says what "less" means; every other one still needs a signature for any change.
+- **Approvals are apart.** A tap that approves one change to a to-do or a file is in `tap_approvals`. It is not control state and gives no authority over any other change.
+- **A newer database is refused.** An eido older than the database does not open it, because it would not know what was closed.
+
+After an epoch recovery nothing signed or closed before it counts, so the access rules read as closed until the owner signs them again.
+
 ## Rejected alternatives and dependencies
 
 - An in-DB approval lookup, SQLite trigger, or unkeyed audit hash shares the attacker's write authority and cannot distinguish the forged state.

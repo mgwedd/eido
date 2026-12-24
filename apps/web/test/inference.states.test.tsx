@@ -17,8 +17,7 @@ describeStates("Admin Inference page states", [
     state: "loading: the routing list and its pickers are being read",
     render: () => body({ status: "loading" }),
     role: "status",
-    selector: '[aria-label="Loading routing"]',
-    message: null,
+    message: "Loading routes…",
   },
   {
     state: "gate unreachable",
@@ -36,8 +35,7 @@ describeStates("Admin Inference page states", [
     state: "empty: no buckets, every request is local",
     render: () => body(ready({ saved: [], draft: [] })),
     role: "status",
-    message:
-      "Everything runs on this MacNo buckets are set, so every request uses the local model. Add a bucket to route a task kind to Apple on-device or a vendor.",
+    message: "Everything runs on this Mac",
   },
   {
     state: "populated on desktop: the key card is quiet",
@@ -55,7 +53,7 @@ describeStates("Admin Inference page states", [
     state: "saved: the signed list is live",
     render: () => body(ready({ sign: { phase: "saved" } })),
     role: "status",
-    message: "Routing saved and signed. It applies to the next request.",
+    message: "Routing saved. It applies to the next request.",
   },
   {
     state: "saved is not claimed while the list is edited again",

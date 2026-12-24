@@ -1,17 +1,17 @@
-import { createHash } from "node:crypto"
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { INTENT_KINDS } from "@eido/schemas"
+import {
+  ACCESS_AREAS,
+  ACCESS_DIAL,
+  INTENT_KINDS,
+  KIND_ACCESS,
+} from "@eido/schemas"
 import { afterEach, describe, expect, it } from "vitest"
 import { verifyChain } from "./audit"
-import { payloadHash } from "./canonical"
 import { checkDrift } from "./connectors"
 import {
-  OVERLAY_FILE,
   SENSITIVITY_OVERLAY_FILE,
   ownerConfigOwnershipError,
-  ownershipError,
-  SHIPPED_DEFAULT_PATH,
   createStoredAttendeesReader,
   intentTier,
   kindTier,
@@ -28,8 +28,8 @@ import {
   manifest,
   sample,
   setup,
+  signedAccess,
   signedFileRoots,
-  signedPolicy,
   signedSensitivity,
   signedPin,
 } from "./test-fixtures"
@@ -40,7 +40,9 @@ let current: Setup | undefined
 describe("owner-only config metadata", () => {
   it("never lowers file Trash to auto or lifts a forbidden manifest", () => {
     const s = fresh()
-    s.policy.shipped.tiers["file.delete"] = "auto"
+    signedAccess(s.db, {
+      lines: [{ party: "eido", thing: "area:docs", act: 2 }],
+    })
     expect(kindTier(s.db, s.policy, "file.delete")).toEqual({
       tier: "approval",
     })
@@ -65,31 +67,7 @@ describe("owner-only config metadata", () => {
     expect(ownerConfigOwnershipError(0o600, 43, "linux", null)).toBeUndefined()
     expect(ownerConfigOwnershipError(0o777, 43, "win32", 42)).toBeUndefined()
   })
-
-  it("preserves the permissions overlay's write-only group restriction", () => {
-    expect(ownershipError(0o600, 42, "linux", 42)).toBeUndefined()
-    expect(ownershipError(0o620, 42, "linux", 42)).toContain(
-      "writable by group or others"
-    )
-    expect(ownershipError(0o640, 42, "linux", 42)).toBeUndefined()
-    expect(ownershipError(0o600, 43, "linux", 42)).toContain(
-      "not owned by the gate user"
-    )
-    expect(ownershipError(0o600, 43, "linux", null)).toBeUndefined()
-    expect(ownershipError(0o777, 43, "win32", 42)).toBeUndefined()
-  })
 })
-
-function shippedTiers(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || !("tiers" in value)) {
-    throw new Error("shipped table has no tiers")
-  }
-  const { tiers } = value
-  if (typeof tiers !== "object" || tiers === null) {
-    throw new Error("shipped tiers is not an object")
-  }
-  return Object.fromEntries(Object.entries(tiers))
-}
 
 function fresh(...args: Parameters<typeof setup>): Setup {
   current = setup(...args)
@@ -260,119 +238,107 @@ describe("the default tier table", () => {
     })
   })
 
-  it("with no overlay, every kind's tier equals its shipped entry, and the file is versioned", () => {
+  it("holds back what a manifest without an operation offers, whatever the kind", () => {
     const { db, policy } = fresh()
-    const shipped: unknown = JSON.parse(
-      readFileSync(SHIPPED_DEFAULT_PATH, "utf8")
-    )
-    expect(shipped).toMatchObject({ version: 1 })
-    expect(policy.overlay).toBeUndefined()
-    const tiers = shippedTiers(shipped)
-    for (const kind of INTENT_KINDS) {
-      const decision = kindTier(db, policy, kind)
-      if (kind in tiers) {
-        expect(decision, kind).toEqual({ tier: tiers[kind] })
-      } else {
-        expect(decision.tier, kind).toBe("forbidden")
-      }
-    }
+    expect(
+      INTENT_KINDS.filter(
+        (kind) => kindTier(db, policy, kind).tier === "forbidden"
+      ).sort()
+    ).toEqual([
+      "apple.event_create",
+      "apple.event_update",
+      "apple.reminder_complete",
+      "apple.reminder_create",
+      "messages.send",
+      "reminder.create",
+    ])
   })
 })
 
-describe("the overlay", () => {
-  it("keeps email.untrash approval tier even when a signed overlay requests auto", () => {
-    const s = fresh()
-    const overlay = { version: 1, tiers: { "email.untrash": "auto" } }
-    s.writeOverlay(overlay)
-    signedPolicy(s.db, overlay)
-    const { policy, errors } = loadPolicy(s.db, s.options, s.policy)
-    expect(errors).toEqual([])
-    expect(intentTier(s.db, policy, sample("email.untrash"))).toEqual({
-      tier: "approval",
-    })
-  })
-  it("tightens email.archive to approval and loosens email.trash to auto", () => {
-    const s = fresh()
-    s.writeOverlay({
-      version: 1,
-      tiers: { "email.archive": "approval", "email.trash": "auto" },
-    })
-    signedPolicy(s.db, {
-      version: 1,
-      tiers: { "email.archive": "approval", "email.trash": "auto" },
-    })
-    const { policy, errors } = loadPolicy(s.db, s.options, s.policy)
-    expect(errors).toEqual([])
-    expect(kindTier(s.db, policy, "email.archive")).toEqual({
-      tier: "approval",
-    })
-    expect(kindTier(s.db, policy, "email.trash")).toEqual({ tier: "auto" })
-    // Untouched kinds keep the shipped tier.
-    expect(kindTier(s.db, policy, "email.label")).toEqual({ tier: "auto" })
+describe("the owner's access rules", () => {
+  const eido = (thing: string, act: 0 | 1 | 2) => ({
+    party: "eido",
+    thing,
+    act,
   })
 
-  it("still loads after other signed policy.set targets are approved", async () => {
+  it("make one area ask or stop, and leave the others", () => {
     const s = fresh()
-    const overlay = { version: 1, tiers: { "email.draft": "approval" } }
-    s.writeOverlay(overlay)
-    signedPolicy(s.db, overlay)
-    await signedFileRoots(s.db, {
-      roots: [
+    signedAccess(s.db, { lines: [eido("area:email", 1), eido("area:docs", 0)] })
+    expect(kindTier(s.db, s.policy, "email.archive")).toEqual({
+      tier: "approval",
+    })
+    expect(kindTier(s.db, s.policy, "file.create")).toEqual({
+      tier: "forbidden",
+      reason: "closed",
+    })
+    expect(kindTier(s.db, s.policy, "calendar.create")).toEqual({
+      tier: "auto",
+    })
+  })
+
+  it("invariant: no setting lets a kind run unasked that KIND_ACCESS does not", () => {
+    const s = fresh()
+    for (const dial of ACCESS_DIAL.keys()) {
+      signedAccess(s.db, {
+        dial,
+        lines: ["eido", "claude", "scout"].flatMap((party) =>
+          ACCESS_AREAS.map((area) => ({
+            party,
+            thing: `area:${area}`,
+            act: 2 as const,
+          }))
+        ),
+      })
+      for (const party of ["eido", "claude", "scout"])
+        for (const kind of INTENT_KINDS) {
+          const { tier } = intentTier(s.db, s.policy, sample(kind), party)
+          if (tier === "auto")
+            expect(KIND_ACCESS[kind].unasked[party], `${party} ${kind}`).toBe(
+              "runs"
+            )
+        }
+    }
+  })
+
+  it("hold a change to an event that someone closed is on", () => {
+    const s = fresh(
+      undefined,
+      attendeeRecord({ "evt-1": [OWNER, "kai@yard.example"] })
+    )
+    signedAccess(s.db, {
+      groups: [
         {
-          id: "docs",
-          root: {
-            path: "/srv/example/docs",
-            dev: "2a",
-            ino: "1001",
-            trashDir: "trash",
-          },
+          id: "kai",
+          kind: "person",
+          name: "Kai",
+          match: ["kai@yard.example"],
+          about: "",
+          areas: [],
         },
       ],
+      lines: [eido("group:kai", 0)],
     })
-    const { policy, errors } = loadPolicy(s.db, s.options, s.policy)
-    expect(errors).toEqual([])
-    expect(kindTier(s.db, policy, "email.draft")).toEqual({ tier: "approval" })
-  })
-
-  it("is applied on first load too", () => {
-    const s = fresh()
-    s.writeOverlay({ version: 1, tiers: { "email.draft": "approval" } })
-    signedPolicy(s.db, { version: 1, tiers: { "email.draft": "approval" } })
-    const { policy } = loadPolicy(s.db, s.options)
-    expect(kindTier(s.db, policy, "email.draft")).toEqual({ tier: "approval" })
-  })
-
-  it("is refused when group or others may write it", () => {
-    if (process.platform === "win32") return
-    const s = fresh()
-    s.writeOverlay({ version: 1, tiers: { "email.trash": "auto" } })
-    chmodSync(join(s.dataDir, OVERLAY_FILE), 0o666)
-    const { policy, errors } = loadPolicy(s.db, s.options, s.policy)
-    expect(errors).toEqual([
-      `${OVERLAY_FILE}: writable by group or others; only the gate user may write it`,
-    ])
-    expect(kindTier(s.db, policy, "email.trash")).toEqual({ tier: "approval" })
-  })
-
-  it("an unreadable overlay path is an error, not an absent overlay", () => {
-    const s = fresh()
-    mkdirSync(join(s.dataDir, OVERLAY_FILE))
-    expect(() => loadPolicy(s.db, s.options, s.policy)).toThrow()
+    for (const kind of ["calendar.edit", "calendar.delete"] as const)
+      expect(intentTier(s.db, s.policy, sample(kind))).toEqual({
+        tier: "forbidden",
+        reason: "closed",
+      })
+    expect(
+      intentTier(
+        s.db,
+        s.policy,
+        sample("calendar.create", { guests: ["kai@yard.example"] })
+      )
+    ).toEqual({ tier: "forbidden", reason: "closed" })
+    expect(intentTier(s.db, s.policy, sample("calendar.create"))).toEqual({
+      tier: "auto",
+    })
   })
 })
 
 describe("guards no config can lift", () => {
-  it("rejects auto for a kind whose pinned operation is not reversible, naming the kind", () => {
-    const s = fresh()
-    s.writeOverlay({ version: 1, tiers: { "email.send": "auto" } })
-    const { policy, errors } = loadPolicy(s.db, s.options, s.policy)
-    expect(errors).toEqual([
-      `${OVERLAY_FILE}: "email.send": auto needs an operation the pinned manifest marks reversible`,
-    ])
-    expect(kindTier(s.db, policy, "email.send")).toEqual({ tier: "approval" })
-  })
-
-  it("downgrades a shipped auto on an irreversible operation to approval", () => {
+  it("asks before an operation the pinned manifest says cannot be undone", () => {
     const irreversibleDraft = MAIL_OPS.map((entry) =>
       entry.intentKind === "email.draft"
         ? {
@@ -395,21 +361,12 @@ describe("guards no config can lift", () => {
       tier: "approval",
     })
 
-    // Even if shipped config were mutated to auto, kindTier returns approval
-    s.policy.shipped.tiers["confirm.field"] = "auto"
+    signedAccess(s.db, {
+      lines: [{ party: "eido", thing: "area:docs", act: 2 }],
+    })
     expect(kindTier(s.db, s.policy, "confirm.field")).toEqual({
       tier: "approval",
     })
-    expect(intentTier(s.db, s.policy, sample("confirm.field"))).toEqual({
-      tier: "approval",
-    })
-
-    // Overlay setting confirm.field to auto is rejected because it has no connector operation
-    s.writeOverlay({ version: 1, tiers: { "confirm.field": "auto" } })
-    const { errors } = loadPolicy(s.db, s.options, s.policy)
-    expect(errors).toContain(
-      'permissions.json: "confirm.field": auto needs an operation the pinned manifest marks reversible'
-    )
   })
 
   it("a kind absent from the verb list is forbidden", () => {
@@ -420,29 +377,28 @@ describe("guards no config can lift", () => {
     })
   })
 
-  it("a kind absent from the pinned manifests is forbidden even with an overlay entry", () => {
+  it("a kind absent from the pinned manifests is forbidden even when the rules open it", () => {
     const s = fresh([manifest("mail", MAIL_OPS)])
-    s.writeOverlay({ version: 1, tiers: { "file.delete": "approval" } })
-    signedPolicy(s.db, { version: 1, tiers: { "file.delete": "approval" } })
-    const { policy, errors } = loadPolicy(s.db, s.options, s.policy)
-    expect(errors).toEqual([])
-    expect(kindTier(s.db, policy, "file.delete")).toEqual({
+    signedAccess(s.db, {
+      lines: [{ party: "eido", thing: "area:docs", act: 2 }],
+    })
+    expect(kindTier(s.db, s.policy, "file.delete")).toEqual({
       tier: "forbidden",
       reason: "no_operation",
     })
   })
 
-  it("a manifest forbidden stays forbidden whatever the config says", () => {
+  it("a manifest forbidden stays forbidden whatever the rules say", () => {
     const forbiddenTrash = MAIL_OPS.map((entry) =>
       entry.intentKind === "email.trash"
         ? { ...entry, defaultTier: "forbidden" as const }
         : entry
     )
     const s = fresh([manifest("mail", forbiddenTrash)])
-    s.writeOverlay({ version: 1, tiers: { "email.trash": "approval" } })
-    signedPolicy(s.db, { version: 1, tiers: { "email.trash": "approval" } })
-    const { policy } = loadPolicy(s.db, s.options, s.policy)
-    expect(kindTier(s.db, policy, "email.trash")).toEqual({
+    signedAccess(s.db, {
+      lines: [{ party: "eido", thing: "area:email", act: 2 }],
+    })
+    expect(kindTier(s.db, s.policy, "email.trash")).toEqual({
       tier: "forbidden",
       reason: "manifest_forbidden",
     })
@@ -475,129 +431,26 @@ describe("guards no config can lift", () => {
   })
 })
 
-describe("policy changes are audited", () => {
-  it("logs policy.loaded on first load, policy.changed with before and after hashes on a change", () => {
+describe("loading", () => {
+  it("logs the first load and not a reload that changes nothing", () => {
     const s = fresh()
-    const loaded = auditRows(s.db).filter((r) => r.action === "policy.loaded")
-    const shipped: unknown = JSON.parse(
-      readFileSync(SHIPPED_DEFAULT_PATH, "utf8")
-    )
-    const before = payloadHash({ shipped, overlay: null })
-    expect(loaded).toEqual([
-      expect.objectContaining({
-        actor: "system",
-        target: join(s.dataDir, OVERLAY_FILE),
-        detail_hash: payloadHash({ after_hash: before }),
-      }),
+    const loads = () =>
+      auditRows(s.db).filter((row) => row.action === "policy.loaded")
+    expect(loads()).toEqual([
+      expect.objectContaining({ actor: "system", target: s.dataDir }),
     ])
-
-    const overlay = { version: 1, tiers: { "email.archive": "approval" } }
-    s.writeOverlay(overlay)
-    signedPolicy(s.db, overlay)
-    const { policy } = loadPolicy(s.db, s.options, s.policy)
-    const changed = auditRows(s.db).filter((r) => r.action === "policy.changed")
-    expect(changed).toEqual([
-      expect.objectContaining({
-        actor: "owner",
-        target: "permissions",
-      }),
-    ])
-    expect(JSON.stringify(auditRows(s.db))).not.toContain("email.archive")
-    expect(verifyChain(s.db).ok).toBe(true)
-
-    // Reloading the same config changes nothing and logs nothing.
-    loadPolicy(s.db, s.options, policy)
-    expect(
-      auditRows(s.db).filter((r) => r.action === "policy.changed")
-    ).toHaveLength(1)
-  })
-})
-
-describe("invalid overlays are rejected, not applied, and audited", () => {
-  const cases: Array<[string, unknown, string]> = [
-    [
-      "unknown kind",
-      { version: 1, tiers: { "money.transfer": "auto" } },
-      `${OVERLAY_FILE}: "money.transfer": unknown intent kind`,
-    ],
-    [
-      "forbidden tier",
-      { version: 1, tiers: { "email.archive": "forbidden" } },
-      `${OVERLAY_FILE}: "email.archive": tier must be "auto" or "approval" (forbidden is not configurable)`,
-    ],
-    [
-      "array instead of object",
-      [],
-      `${OVERLAY_FILE}: expected an object with version and tiers`,
-    ],
-    [
-      "missing version",
-      { tiers: { "email.archive": "approval" } },
-      `${OVERLAY_FILE}: version must be a positive integer`,
-    ],
-    [
-      "tiers not an object",
-      { version: 1, tiers: ["email.archive"] },
-      `${OVERLAY_FILE}: tiers must be an object`,
-    ],
-    [
-      "extra key",
-      { version: 1, tiers: {}, owner: "x" },
-      `${OVERLAY_FILE}: unknown key "owner"`,
-    ],
-    ["not JSON", "{ version: 1", `${OVERLAY_FILE}: not valid JSON`],
-    [
-      "guard violation",
-      { version: 1, tiers: { "email.forward": "auto" } },
-      `${OVERLAY_FILE}: "email.forward": auto needs an operation the pinned manifest marks reversible`,
-    ],
-  ]
-
-  it.each(cases)("%s", (_name, overlay, error) => {
-    const s = fresh()
-    s.writeOverlay({ version: 1, tiers: { "email.archive": "approval" } })
-    signedPolicy(s.db, { version: 1, tiers: { "email.archive": "approval" } })
-    const applied = loadPolicy(s.db, s.options, s.policy).policy
-    s.writeOverlay(overlay)
-    const raw = readFileSync(join(s.dataDir, OVERLAY_FILE))
-    const { policy, errors } = loadPolicy(s.db, s.options, applied)
-    expect(errors).toContain(error)
-    // The previously applied policy stays in force.
-    expect(policy).toBe(applied)
-    expect(kindTier(s.db, policy, "email.archive")).toEqual({
-      tier: "approval",
-    })
-    const rejected = auditRows(s.db).filter(
-      (r) => r.action === "policy.rejected"
-    )
-    expect(rejected).toEqual([
-      expect.objectContaining({
-        actor: "system",
-        detail_hash: payloadHash({
-          file_hash: createHash("sha256").update(raw).digest("hex"),
-          errors,
-        }),
-      }),
-    ])
+    loadPolicy(s.db, s.options, s.policy)
+    expect(loads()).toHaveLength(1)
     expect(verifyChain(s.db).ok).toBe(true)
   })
 
-  it("on first load a rejected overlay leaves the shipped table alone in force", () => {
+  it("an invalid shipped sensitivity table stops the gate", () => {
     const s = fresh()
-    s.writeOverlay({ version: 1, tiers: { "email.trash": "forbidden" } })
-    const { policy, errors } = loadPolicy(s.db, s.options)
-    expect(errors).toHaveLength(1)
-    expect(policy.overlay).toBeUndefined()
-    expect(kindTier(s.db, policy, "email.trash")).toEqual({ tier: "approval" })
-  })
-
-  it("an invalid shipped table stops the gate", () => {
-    const s = fresh()
-    const shippedPath = join(s.dataDir, "shipped.json")
-    writeFileSync(shippedPath, JSON.stringify({ version: 0, tiers: {} }))
-    expect(() => loadPolicy(s.db, { ...s.options, shippedPath })).toThrow(
-      "invalid shipped permission table: permissions.default.json: version must be a positive integer"
-    )
+    const sensitivityShippedPath = join(s.dataDir, "shipped.json")
+    writeFileSync(sensitivityShippedPath, JSON.stringify({ version: 0 }))
+    expect(() =>
+      loadPolicy(s.db, { ...s.options, sensitivityShippedPath })
+    ).toThrow("sensitivity.default.json: version must be a positive integer")
   })
 })
 
@@ -660,23 +513,17 @@ describe("createStoredAttendeesReader", () => {
 })
 
 describe("the sensitivity guard", () => {
-  it("escalates an auto write with sensitivity: 'sensitive' to approval; without it gets policy tier", () => {
+  it("leaves a to-do core marked as private on the tier the rules give it", () => {
     const s = fresh()
-    const normalTodo = {
+    const todo = {
       kind: "things.add_todo" as const,
       args: { title: "buy printer paper" },
     }
-    const sensitiveTodo = {
-      ...normalTodo,
-      sensitivity: "sensitive" as const,
-    }
-    expect(intentTier(s.db, s.policy, normalTodo)).toEqual({ tier: "auto" })
-    expect(intentTier(s.db, s.policy, sensitiveTodo)).toEqual({
-      tier: "approval",
-    })
+    for (const intent of [todo, { ...todo, sensitivity: "sensitive" as const }])
+      expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "auto" })
   })
 
-  it("escalates another auto write with sensitivity: 'sensitive' to approval", async () => {
+  it("escalates a write core marked as private to approval, outside the owner's to-dos", async () => {
     const s = fresh()
     await signedFileRoots(s.db, {
       roots: [
@@ -702,97 +549,17 @@ describe("the sensitivity guard", () => {
     })
   })
 
-  describe("gate deterministic check on free text", () => {
-    it.each([
-      ["email address", "Email team at contact@example.com for update"],
-      ["phone number", "Call reception at 555-123-4567"],
-      ["phone number with parens", "Call (555) 234-5678 today"],
-      ["12-digit number", "Billing reference 123456789012"],
-      ["health term (doctor)", "Book doctor appointment"],
-      ["health term (medical)", "Review medical diagnosis"],
-      ["health term (prescription)", "Pick up prescription at pharmacy"],
-      ["legal term (lawyer)", "Consult lawyer regarding agreement"],
-      ["legal term (lawsuit)", "Prepare lawsuit documents"],
-      ["money term (salary)", "Discuss annual salary increase"],
-      ["money term (mortgage)", "Send mortgage payment"],
-    ])(
-      "escalates auto to-do containing %s to approval with no core flag",
-      (_label, title) => {
-        const s = fresh()
-        const intent = {
-          kind: "things.add_todo" as const,
-          args: { title },
-        }
-        expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "approval" })
-      }
-    )
-
-    it("checks free text across notes, text, and checklist items", () => {
-      const s = fresh()
-      const withNotes = {
-        kind: "things.add_todo" as const,
-        args: {
-          title: "Buy groceries",
-          notes: "Doctor said to avoid sugar",
-        },
-      }
-      const withChecklist = {
-        kind: "things.add_todo" as const,
-        args: {
-          title: "Errands",
-          checklist: ["Apples", "Call 555-987-6543"],
-        },
-      }
-      expect(intentTier(s.db, s.policy, withNotes)).toEqual({
-        tier: "approval",
-      })
-      expect(intentTier(s.db, s.policy, withChecklist)).toEqual({
-        tier: "approval",
-      })
-    })
-
-    it("leaves ordinary synthetic to-do text ('buy printer paper') as auto", () => {
-      const s = fresh()
-      const intent = {
-        kind: "things.add_todo" as const,
-        args: { title: "buy printer paper" },
-      }
-      expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "auto" })
-    })
-
-    it("keeps a to-do placed in a project or an area on its text's tier (#1269)", () => {
-      const s = fresh()
-      for (const placement of [
-        { project: "Pr0jectIdAbCdEfGhIjKlM" },
-        { area: "Ar3aIdAbCdEfGhIjKlMnOp" },
-      ]) {
-        expect(
-          intentTier(s.db, s.policy, {
-            kind: "things.add_todo" as const,
-            args: { title: "buy printer paper", ...placement },
-          })
-        ).toEqual({ tier: "auto" })
-        expect(
-          intentTier(s.db, s.policy, {
-            kind: "things.add_todo" as const,
-            args: { title: "Book doctor appointment", ...placement },
-          })
-        ).toEqual({ tier: "approval" })
-      }
-    })
-
-    it("leaves ordinary multi-field to-do text as auto", () => {
-      const s = fresh()
-      const intent = {
-        kind: "things.add_todo" as const,
-        args: {
-          title: "clean garage",
-          notes: "reorganize shelves and sweep floor",
-          checklist: ["boxes", "brooms", "tools"],
-        },
-      }
-      expect(intentTier(s.db, s.policy, intent)).toEqual({ tier: "auto" })
-    })
+  it("does not hold a to-do for what its text is about", () => {
+    const s = fresh()
+    for (const args of [
+      { title: "Email team at contact@example.com for update" },
+      { title: "Book doctor appointment", project: "Pr0jectIdAbCdEfGhIjKlM" },
+      { title: "Buy groceries", notes: "Doctor said to avoid sugar" },
+      { title: "Errands", checklist: ["Apples", "Call 555-987-6543"] },
+    ])
+      expect(
+        intentTier(s.db, s.policy, { kind: "things.add_todo", args })
+      ).toEqual({ tier: "auto" })
   })
 
   describe("tier invariants (cannot lower below policy table)", () => {
@@ -829,12 +596,6 @@ describe("the sensitivity guard", () => {
   describe("signed sensitivity overlay", () => {
     it("extends terms and patterns with a signed overlay", () => {
       const s = fresh()
-      const customTodo = {
-        kind: "things.add_todo" as const,
-        args: { title: "Work on Project Alpha" },
-      }
-      // Before overlay, Project Alpha is auto
-      expect(intentTier(s.db, s.policy, customTodo)).toEqual({ tier: "auto" })
 
       // Sign and apply overlay with custom term
       const overlay = {
@@ -847,7 +608,6 @@ describe("the sensitivity guard", () => {
       signedSensitivity(s.db, overlay)
       const { policy } = loadPolicy(s.db, s.options, s.policy)
       expect(policy.sensitivity.terms["internal"]).toEqual(["Project Alpha"])
-      expect(intentTier(s.db, policy, customTodo)).toEqual({ tier: "approval" })
     })
 
     it("rejects an invalid sensitivity overlay file and keeps prior config", () => {

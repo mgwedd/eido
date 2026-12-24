@@ -1,0 +1,322 @@
+import type {
+  AccessArea,
+  AccessHide,
+  GateAccessRules,
+  Intent,
+} from "../generated/types"
+
+// The vocabulary of eido's access rules (ADR 0023): who may receive or change what. Gate, core
+// and web read the same tables, so the screen that shows a rule and the code that enforces it
+// cannot drift apart. Everything here is data; `decide.ts` is the one function that applies it.
+
+export const ACCESS_AREAS = [
+  "email",
+  "texts",
+  "money",
+  "docs",
+  "calendar",
+  "todos",
+] as const satisfies readonly AccessArea[]
+
+/** What can be hidden from a reader, most harmful first. */
+export const ACCESS_HIDES = [
+  "numbers",
+  "sensitive",
+  "contact",
+  "amounts",
+  "people",
+  "when",
+] as const satisfies readonly AccessHide[]
+
+/** 0 look only, 1 asks every time, 2 asks when it matters. */
+export type AccessAct = 0 | 1 | 2
+
+/**
+ * How far outside the Mac a party is. The rings are a recommendation, never a limit: the owner
+ * may open any line to any party. They decide only where the main dial starts.
+ */
+export type AccessZone = "mac" | "near" | "outside"
+
+export type AccessParty = {
+  id: string
+  name: string
+  zone: AccessZone
+  /** Whether how much it reads can be set. eido itself reads what the owner connected. */
+  reads: boolean
+}
+
+export const ACCESS_PARTIES: readonly AccessParty[] = [
+  { id: "eido", name: "Eido", zone: "mac", reads: false },
+  { id: "claude", name: "Claude", zone: "outside", reads: true },
+]
+
+/** One place on the scale: how much gets through, what is hidden from it, and what may be done. */
+export type AccessLevel = {
+  see: number
+  hide: readonly AccessHide[]
+  act: AccessAct
+}
+
+const most: readonly AccessHide[] = [
+  "numbers",
+  "sensitive",
+  "contact",
+  "amounts",
+]
+const some: readonly AccessHide[] = ["numbers", "sensitive"]
+const few: readonly AccessHide[] = ["numbers"]
+
+const level = (
+  see: number,
+  hide: readonly AccessHide[],
+  act: AccessAct
+): AccessLevel => ({ see, hide, act })
+
+export const NO_ACCESS: AccessLevel = level(0, ACCESS_HIDES, 0)
+const FULL_ACCESS: AccessLevel = level(100, [], 2)
+
+type DialRow = Readonly<Record<AccessArea, AccessLevel>>
+
+export type DialTick = {
+  name: string
+  says: string
+  /** What each party starts with here. A party with no row starts with nothing. */
+  parties: Readonly<Record<string, DialRow>>
+}
+
+/**
+ * The main dial's settings as published, narrowest first: these are the rules eido comes with.
+ * Index 0 is the start: nothing for anyone outside the Mac. Every setting gives each party at
+ * least what the one before it gives, so turning the dial down only ever takes access away.
+ *
+ * An edition never changes once it has shipped, because the owner signed the dial of the edition
+ * their rules name. A new default is a new edition, added at the end. It opens nothing until the
+ * owner has seen what it would open and signed it (review.ts).
+ */
+export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
+  [
+    { name: "Closed", says: "Only what you open yourself.", parties: {} },
+    {
+      name: "Privacy gateway",
+      says: "Almost nothing gets through.",
+      parties: {
+        claude: {
+          email: level(5, ACCESS_HIDES, 0),
+          texts: NO_ACCESS,
+          money: NO_ACCESS,
+          docs: NO_ACCESS,
+          calendar: level(5, ACCESS_HIDES, 0),
+          todos: level(15, most, 1),
+        },
+      },
+    },
+    {
+      name: "Guarded",
+      says: "Who, when and what about. You approve each step.",
+      parties: {
+        claude: {
+          email: level(25, most, 1),
+          texts: level(5, ACCESS_HIDES, 0),
+          money: level(5, ACCESS_HIDES, 0),
+          docs: level(25, most, 0),
+          calendar: level(25, most, 1),
+          todos: level(100, some, 1),
+        },
+      },
+    },
+    {
+      name: "Balanced",
+      says: "Short summaries, private details out.",
+      parties: {
+        claude: {
+          email: level(45, most, 1),
+          texts: level(25, most, 0),
+          money: level(25, most, 0),
+          docs: level(45, most, 0),
+          calendar: level(80, some, 1),
+          todos: level(100, some, 2),
+        },
+      },
+    },
+    {
+      name: "Open",
+      says: "Most of it. It asks when a step matters.",
+      parties: {
+        claude: {
+          email: level(80, some, 2),
+          texts: level(45, most, 0),
+          money: level(80, some, 0),
+          docs: level(80, some, 0),
+          calendar: level(100, some, 1),
+          todos: level(100, some, 2),
+        },
+      },
+    },
+    {
+      name: "Relay",
+      says: "Word for word. Codes stay hidden.",
+      parties: {
+        claude: {
+          email: level(100, few, 2),
+          texts: level(100, few, 0),
+          money: level(100, few, 0),
+          docs: level(100, few, 0),
+          calendar: level(100, few, 1),
+          todos: level(100, few, 2),
+        },
+      },
+    },
+  ],
+]
+
+/** The edition new rules start from. */
+export const LATEST_EDITION = ACCESS_EDITIONS.length
+/** The newest edition's dial, for a screen that names its settings. */
+export const ACCESS_DIAL: readonly DialTick[] =
+  ACCESS_EDITIONS[LATEST_EDITION - 1] ?? []
+/** Where eido suggests the dial starts. */
+export const SUGGESTED_DIAL = 3
+
+/** What a party starts with in an area, before any line the owner drew. */
+export function dialLevel(
+  rules: Pick<GateAccessRules, "edition" | "dial">,
+  area: AccessArea,
+  party: string
+): AccessLevel {
+  if (party === "eido") return FULL_ACCESS
+  const parties = ACCESS_EDITIONS[rules.edition - 1]?.[rules.dial]?.parties
+  return parties !== undefined && Object.hasOwn(parties, party)
+    ? (parties[party]?.[area] ?? NO_ACCESS)
+    : NO_ACCESS
+}
+
+/** Nothing drawn and the dial closed: what a gate with no rules it can trust falls back to. */
+export const CLOSED_RULES: GateAccessRules = {
+  edition: LATEST_EDITION,
+  dial: 0,
+  groups: [],
+  lines: [],
+}
+
+export type SenderKind = {
+  id: string
+  name: string
+  /**
+   * Whether it may open anything. Only what the owner did puts a sender in such a kind, never what
+   * a sender says or does: one that anybody can join, such as being new, can only close.
+   */
+  opens: boolean
+}
+
+/** Kinds of sender a rule can name instead of a person or a company, from facts eido holds. */
+export const SENDER_KINDS: readonly SenderKind[] = [
+  { id: "written", name: "Anyone I’ve written to", opens: true },
+  { id: "written-business", name: "Any business I’ve written to", opens: true },
+  { id: "new", name: "Someone I’ve never written to", opens: false },
+  { id: "bulk", name: "Newsletters and automatic mail", opens: false },
+]
+
+type IntentKind = Intent["kind"]
+
+/** How a step waiting for the owner is confirmed. */
+export type AccessConfirm = "tap" | "passkey"
+
+export type KindAccess = {
+  area: AccessArea
+  /**
+   * `tap` only where nobody else is told and eido stores a working undo, or nothing runs at all.
+   * Everything else is signed: a send, a delete, an event, anything others see or that cannot be
+   * taken back.
+   */
+  confirm: AccessConfirm
+  /** Per party, whether the step runs without asking at "asks when it matters". */
+  unasked: Readonly<Partial<Record<string, "runs" | "rules">>>
+}
+
+const kind = (
+  area: AccessArea,
+  confirm: AccessConfirm,
+  unasked: KindAccess["unasked"] = {}
+): KindAccess => ({ area, confirm, unasked })
+
+/**
+ * Every kind of change eido can make. A new kind does not compile until it is listed, and a kind
+ * that names no party under `unasked` always asks.
+ */
+export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
+  "email.draft": kind("email", "tap", { eido: "runs" }),
+  "email.label": kind("email", "tap", { eido: "runs" }),
+  "email.archive": kind("email", "tap", { eido: "runs" }),
+  "email.markRead": kind("email", "tap", { eido: "runs" }),
+  // `rules`: only when every recipient and the text pass the email checks (gate email-checks.ts).
+  "email.send": kind("email", "passkey", { claude: "rules" }),
+  "email.reply": kind("email", "passkey"),
+  "email.forward": kind("email", "passkey"),
+  "email.trash": kind("email", "passkey"),
+  "email.untrash": kind("email", "passkey"),
+  "messages.send": kind("texts", "passkey"),
+  "calendar.create": kind("calendar", "passkey", { eido: "runs" }),
+  "calendar.edit": kind("calendar", "passkey", { eido: "runs" }),
+  "calendar.delete": kind("calendar", "passkey", { eido: "runs" }),
+  "apple.event_create": kind("calendar", "passkey"),
+  "apple.event_update": kind("calendar", "passkey"),
+  "apple.reminder_create": kind("todos", "passkey"),
+  "apple.reminder_complete": kind("todos", "passkey"),
+  "reminder.create": kind("todos", "passkey"),
+  "file.create": kind("docs", "tap", { eido: "runs" }),
+  "file.rename": kind("docs", "tap", { eido: "runs" }),
+  "file.move": kind("docs", "tap", { eido: "runs" }),
+  "file.delete": kind("docs", "passkey"),
+  "things.add_todo": kind("todos", "tap", { eido: "runs", claude: "runs" }),
+  "things.update_todo": kind("todos", "tap", { claude: "runs" }),
+  "things.schedule_todo": kind("todos", "tap", { claude: "runs" }),
+  "things.complete_todo": kind("todos", "tap", { claude: "runs" }),
+  "things.cancel_todo": kind("todos", "tap", { claude: "runs" }),
+  "things.add_project": kind("todos", "tap", { claude: "runs" }),
+  // The owner's own answer about a field eido read. Nothing runs and nobody is told.
+  "confirm.field": kind("docs", "tap"),
+}
+
+/** The kinds the remote assistant has a tool for. */
+export const ASSISTANT_KINDS: readonly IntentKind[] = [
+  "email.send",
+  "apple.event_create",
+  "apple.event_update",
+  "apple.reminder_create",
+  "apple.reminder_complete",
+  "things.add_todo",
+  "things.update_todo",
+  "things.schedule_todo",
+  "things.complete_todo",
+  "things.cancel_todo",
+  "things.add_project",
+]
+
+/** The most a party can be allowed to do in an area, given what eido can do there at all. */
+export function mostAct(party: string, area: AccessArea): AccessAct {
+  let most: AccessAct = 0
+  for (const [name, access] of Object.entries(KIND_ACCESS)) {
+    if (access.area !== area) continue
+    if (party !== "eido" && !ASSISTANT_KINDS.some((own) => own === name))
+      continue
+    if (access.unasked[party] !== undefined) return 2
+    most = 1
+  }
+  return most
+}
+
+/**
+ * How a waiting step is confirmed. Material that tried to give eido orders is signed, except in the
+ * owner's own to-dos: nobody else sees those and each change can be undone, so it still waits,
+ * with the warning, for a tap.
+ */
+export function confirmFor(
+  intentKind: string,
+  flagged: boolean
+): AccessConfirm {
+  const access = Object.entries(KIND_ACCESS).find(
+    ([name]) => name === intentKind
+  )?.[1]
+  if (access === undefined) return "passkey"
+  return flagged && access.area !== "todos" ? "passkey" : access.confirm
+}

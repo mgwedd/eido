@@ -25,6 +25,27 @@ function entry(seq: number, patch: Partial<Entry> = {}): Entry {
   }
 }
 
+type Run = NonNullable<GateAuditPage["runs"]>[number]
+
+/** Two to-dos and a message the assistant changed one after another; the message stays sent. */
+function run(patch: Partial<Run> = {}): Run {
+  return {
+    id: "c1",
+    party: "claude",
+    from: "2026-10-18T09:05:00.000Z",
+    to: "2026-10-18T09:10:00.000Z",
+    changes: 3,
+    kinds: [
+      { kind: "things.add_todo", count: 2 },
+      { kind: "email.send", count: 1 },
+    ],
+    undoIds: ["c3", "c1"],
+    undone: 0,
+    cannotUndo: [{ kind: "email.send", count: 1 }],
+    ...patch,
+  }
+}
+
 /** `count` rows, newest first, ending at `lowest`. */
 function rows(count: number, lowest: number): Entry[] {
   return Array.from({ length: count }, (_, i) => entry(lowest + count - 1 - i))
@@ -156,4 +177,5 @@ export {
   olderDayRow,
   refusedRow,
   rows,
+  run,
 }

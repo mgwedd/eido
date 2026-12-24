@@ -205,13 +205,23 @@ function addresses(db: DatabaseSync, sha256: string, role: string): string[] {
     .map((r) => String(r["address"]))
 }
 
+/** What a reader outside the Mac may have of a document (ADR 0023). */
+export interface EntryView {
+  /** The text or title without what is hidden from this reader. */
+  text: (text: string) => string
+  /** Whether the reader may know who it is from, and when. */
+  people: boolean
+  when: boolean
+}
+
 /** The member's text as the model and the owner read it: compacted, then normalized. */
-function memberBody(db: DatabaseSync, doc: Doc): string {
+function memberBody(db: DatabaseSync, doc: Doc, view?: EntryView): string {
   if (doc.attachmentOf !== undefined)
     return `${doc.title} | ${doc.occurredAt}\n${doc.body}`
+  const people = view?.people !== false
   return compactMessage({
-    from: addresses(db, doc.sha256, "from").join(", "),
-    to: addresses(db, doc.sha256, "to"),
+    from: people ? addresses(db, doc.sha256, "from").join(", ") : "",
+    to: people ? addresses(db, doc.sha256, "to") : [],
     date: doc.occurredAt,
     subject: doc.title,
     body: doc.body,
@@ -239,8 +249,14 @@ export function messageSender(
 }
 
 /** A Messages document: fenced as `message`, its sender and date as the block's own fields. */
-function messageEntry(db: DatabaseSync, doc: Doc, tag: string): PackBlock {
-  const from = messageSender(db, doc.sha256)
+function messageEntry(
+  db: DatabaseSync,
+  doc: Doc,
+  tag: string,
+  view?: EntryView
+): PackBlock {
+  const from =
+    view?.people === false ? undefined : messageSender(db, doc.sha256)
   return {
     tag,
     label: doc.source,
@@ -255,14 +271,19 @@ function messageEntry(db: DatabaseSync, doc: Doc, tag: string): PackBlock {
 }
 
 /** Every indexed document came from a connector, so it was written by someone else: fenced. */
-function entryFor(db: DatabaseSync, doc: Doc, tag: string): PackBlock {
-  if (doc.source === MESSAGES_SOURCE) return messageEntry(db, doc, tag)
+function entryFor(
+  db: DatabaseSync,
+  doc: Doc,
+  tag: string,
+  view?: EntryView
+): PackBlock {
+  if (doc.source === MESSAGES_SOURCE) return messageEntry(db, doc, tag, view)
   const source = doc.attachmentOf === undefined ? "mail" : "attachment"
   const signals = mailSignalNotes(db, doc.sha256)
   return {
     tag,
     label: doc.source,
-    block: fence(toMaterial(memberBody(db, doc), { source })),
+    block: fence(toMaterial(memberBody(db, doc, view), { source })),
     ...(signals.length === 0 ? {} : { signals }),
   }
 }
@@ -297,13 +318,28 @@ export function packEntry(
   db: DatabaseSync,
   sha256: string,
   tag: string,
-  charsPerToken: number
+  charsPerToken: number,
+  /** For a reader outside the Mac, what it may have of the document (ADR 0023). */
+  view?: EntryView
 ): { entry: PackBlock; member: PackMember } {
   const row = db
     .prepare(`${SELECT_DOC} WHERE ${LIVE_DOCUMENT_PREDICATE} AND d.sha256 = ?`)
     .get(sha256)
   if (row === undefined) throw new Error("a pack entry is not in the index")
-  const entry = entryFor(db, toDoc(row), tag)
+  const doc = toDoc(row)
+  const entry = entryFor(
+    db,
+    view === undefined
+      ? doc
+      : {
+          ...doc,
+          title: view.text(doc.title),
+          body: view.text(doc.body),
+          occurredAt: view.when ? doc.occurredAt : "",
+        },
+    tag,
+    view
+  )
   const tokens = entryTokens(entry, charsPerToken)
   return { entry, member: memberOf(entry, sha256, "seed", tokens) }
 }

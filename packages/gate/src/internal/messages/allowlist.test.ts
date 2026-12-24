@@ -7,6 +7,7 @@ import type { GateMessagesAllowlist } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
+import { OwnerTableInvalid, OwnerTableUnverified } from "../owner-table"
 import {
   ControlStateError,
   MemoryControlStore,
@@ -15,7 +16,6 @@ import {
 import type { ControlCheckpoint } from "../control-checkpoint"
 import { openControlDb } from "../control-db"
 import { beginRegistration, registerCredential } from "../credentials"
-import { preparePolicyChange, setPolicyOverrides } from "../policy"
 import {
   WEBAUTHN,
   assertion,
@@ -23,14 +23,14 @@ import {
   controlAuthorization,
   registration,
   testAuthenticator,
+  preparePolicyChange,
+  setPolicyOverrides,
 } from "../test-fixtures"
 import type { TestAuthenticator } from "../test-fixtures"
 import {
   MESSAGES_CONVERSATIONS_TARGET,
-  MessagesAllowlistInvalid,
-  MessagesAllowlistUnverified,
   approvedMessagesAllowlist,
-  checkedMessagesAllowlist,
+  messagesAllowlist,
   prepareMessagesAllowlist,
   setMessagesAllowlist,
 } from "./allowlist"
@@ -45,7 +45,7 @@ function signedSet(db: DatabaseSync, list: GateMessagesAllowlist): void {
   setMessagesAllowlist(db, list, controlAuthorization(db, prepared))
 }
 
-describe("checkedMessagesAllowlist", () => {
+describe("messagesAllowlist.checked", () => {
   it.each([
     ["an extra field", { conversations: [], extra: 1 }],
     ["a missing list", {}],
@@ -73,19 +73,17 @@ describe("checkedMessagesAllowlist", () => {
       },
     ],
   ])("refuses %s", (_name, value) => {
-    expect(() => checkedMessagesAllowlist(value)).toThrow(
-      MessagesAllowlistInvalid
-    )
+    expect(() => messagesAllowlist.checked(value)).toThrow(OwnerTableInvalid)
   })
 
   it("refuses a conversation listed twice", () => {
     expect(() =>
-      checkedMessagesAllowlist({ conversations: [CHAT_A, CHAT_A] })
+      messagesAllowlist.checked({ conversations: [CHAT_A, CHAT_A] })
     ).toThrow("a conversation is listed twice")
   })
 
   it("accepts an empty list, which reads nothing", () => {
-    expect(checkedMessagesAllowlist({ conversations: [] })).toEqual({
+    expect(messagesAllowlist.checked({ conversations: [] })).toEqual({
       conversations: [],
     })
   })
@@ -153,9 +151,7 @@ describe("signed Messages allowlist", () => {
     db.prepare(
       "UPDATE approved_messages_conversations SET payload_json = ?, payload_hash = ?"
     ).run(canonicalize(wider), payloadHash(wider))
-    expect(() => approvedMessagesAllowlist(db)).toThrow(
-      MessagesAllowlistUnverified
-    )
+    expect(() => approvedMessagesAllowlist(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -172,7 +168,7 @@ describe("signed Messages allowlist", () => {
       everyoneWrittenTo: true,
       except: [CHAT_B],
     }
-    expect(prepareMessagesAllowlist(db, next, now).allowlist).toEqual(next)
+    expect(prepareMessagesAllowlist(db, next, now).value).toEqual(next)
     // Neither reported nor stored, picked or excepted.
     const eve = "iMessage;-;eve@example.invalid"
     for (const list of [
@@ -263,9 +259,7 @@ describe("signed Messages allowlist", () => {
     db.prepare(
       "UPDATE approved_messages_conversations SET payload_json = ?, payload_hash = ?"
     ).run(canonicalize(SECOND), payloadHash(SECOND))
-    expect(() => approvedMessagesAllowlist(db)).toThrow(
-      MessagesAllowlistUnverified
-    )
+    expect(() => approvedMessagesAllowlist(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -275,9 +269,7 @@ describe("signed Messages allowlist", () => {
     db.prepare(
       "UPDATE approved_messages_conversations SET payload_json = ?"
     ).run(JSON.stringify(FIRST, null, 2))
-    expect(() => approvedMessagesAllowlist(db)).toThrow(
-      MessagesAllowlistUnverified
-    )
+    expect(() => approvedMessagesAllowlist(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -291,9 +283,7 @@ describe("signed Messages allowlist", () => {
     db.prepare(
       "UPDATE approved_messages_conversations SET payload_json = ?, payload_hash = ?, approval_id = ?"
     ).run(canonicalize(FIRST), payloadHash(FIRST), String(old?.["approval_id"]))
-    expect(() => approvedMessagesAllowlist(db)).toThrow(
-      MessagesAllowlistUnverified
-    )
+    expect(() => approvedMessagesAllowlist(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -305,9 +295,7 @@ describe("signed Messages allowlist", () => {
     db.prepare(
       "INSERT INTO approved_messages_conversations (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?)"
     ).run(canonicalize(SECOND), payloadHash(SECOND), policy.id)
-    expect(() => approvedMessagesAllowlist(db)).toThrow(
-      MessagesAllowlistUnverified
-    )
+    expect(() => approvedMessagesAllowlist(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 })

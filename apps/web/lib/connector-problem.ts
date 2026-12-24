@@ -1,6 +1,5 @@
 import {
   CONNECTOR_CATALOG,
-  connectorAnchor,
   disabledByDrift,
   displayName,
   isSetUp,
@@ -8,6 +7,7 @@ import {
   type Connector,
 } from "@/lib/connectors"
 import { formatTime } from "@/lib/simplefin-sync"
+import { thingHref } from "@/lib/things"
 
 /** Why a connector is not working, in plain words, with the one step that fixes it. */
 export type ConnectorProblem = {
@@ -34,7 +34,7 @@ const SERVICES: Readonly<Record<string, string>> = {
 const serviceOf = (name: string) => SERVICES[name] ?? displayName(name)
 const isBridge = (name: string) => SERVICES[name] === "Proton Bridge"
 
-/** The connector's card on Admin, where it is signed in again; nothing for one set up on the Mac only. */
+/** Connections, opened where it is signed in again; nothing for one set up on the Mac only. */
 function reconnect(
   name: string,
   linkLabel: string
@@ -96,7 +96,7 @@ function changed(name: string, drift: NonNullable<Connector["drift"]>) {
       ? `An Eido update changed how it reads ${displayName(name)}.`
       : `What ${displayName(name)} can do changed since you approved it.`,
     step: "Review the change to turn it back on.",
-    href: `/connectors#${connectorAnchor(name)}`,
+    href: thingHref("connections", { connector: name }),
     linkLabel: "Review",
     needsOwner: true,
   }
@@ -201,7 +201,7 @@ function failing(connector: Connector, now: Date): ConnectorProblem {
 }
 
 /**
- * The one rule for what is wrong with a connector; Today, Connectors and Admin all show it. Null
+ * The one rule for what is wrong with a connector; Today and Connections both show it. Null
  * when it works, and when it is not connected at all: that is a choice, not a problem.
  */
 export function connectorProblem(
@@ -258,41 +258,4 @@ export function macOffline(connectors: readonly Connector[]): boolean {
         name === "gmail" && enabled && health === "healthy"
     )
   )
-}
-
-export type ConnectorNotice = { text: string; href: string; linkLabel: string }
-
-/**
- * The one line Today shows on a phone when a connector needs the owner. Connectors stopped by the
- * same thing (both Proton rows, everything behind a signed-out Mac) count once; with several
- * different problems the line names them and leads to the list.
- */
-export function connectorNotice(
-  connectors: readonly Connector[],
-  now: Date
-): ConnectorNotice | null {
-  const waiting = connectors.flatMap((connector) => {
-    const problem = connectorProblem(connector, now)
-    return problem?.needsOwner === true
-      ? [{ name: displayName(connector.name), problem }]
-      : []
-  })
-  const first = waiting[0]
-  if (first === undefined) return null
-  const all = { href: "/connectors", linkLabel: "Open connectors" }
-  const { why, step, href, linkLabel } = first.problem
-  if (
-    waiting.every(({ problem }) => problem.why === why && problem.href === href)
-  )
-    return {
-      text: `${why} ${step}`,
-      ...(href === undefined || linkLabel === undefined
-        ? all
-        : { href, linkLabel }),
-    }
-  const names = waiting.map(({ name }) => name)
-  return {
-    text: `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""} need you.`,
-    ...all,
-  }
 }

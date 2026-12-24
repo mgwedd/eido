@@ -1,6 +1,5 @@
 import { describe, expect, test, vi } from "vitest"
 import {
-  bridgeNotice,
   breakerLabel,
   disabledByDrift,
   displayName,
@@ -8,7 +7,6 @@ import {
   loadSyncStatus,
   syncFailureMessage,
   catalogRows,
-  connectorAnchor,
   healthLabel,
   invitationsWait,
   sessionNotice,
@@ -44,21 +42,7 @@ describe("labels", () => {
   })
 })
 
-describe("shared Bridge health", () => {
-  test("no notice while Bridge connectors are healthy", () => {
-    expect(
-      bridgeNotice([{ ...protonMailOpen, health: "healthy" }, gmail])
-    ).toBeNull()
-  })
-  test("no notice for a non-Bridge connector being open", () => {
-    expect(bridgeNotice([{ ...gmail, health: "open" }])).toBeNull()
-  })
-  test("names the calendar only when the gate reports a calendar row", () => {
-    expect(bridgeNotice([protonMailOpen])?.detail).toBe("Proton Mail waits.")
-    expect(bridgeNotice([protonMailOpen, protonCalendarOpen])?.detail).toBe(
-      "Proton Mail and Proton Calendar invitations wait."
-    )
-  })
+describe("invitations through Bridge", () => {
   test("invitations wait only on an unhealthy calendar row", () => {
     expect(invitationsWait(protonCalendarOpen)).toBe(true)
     expect(invitationsWait({ ...protonCalendarOpen, health: "healthy" })).toBe(
@@ -186,9 +170,9 @@ describe("loadSyncStatus", () => {
 describe("syncFailureMessage", () => {
   test("a missing entity reads as such, and any other failure as a failed sync", () => {
     expect(syncFailureMessage("entity_required")).toBe(
-      "No entity for this account"
+      "Choose what these accounts count as."
     )
-    expect(syncFailureMessage("run_failed")).toBe("Last sync failed")
+    expect(syncFailureMessage("run_failed")).toBe("The last sync failed.")
   })
 })
 
@@ -225,37 +209,21 @@ describe("catalogRows", () => {
       connector: unknown,
     })
   })
-  test("Admin-set-up connectors point at their card; Local folders is managed; Messages has no setup", () => {
-    const setups = Object.fromEntries(
-      catalogRows([]).map((row) => [row.id, row.setup])
-    )
-    expect(setups["gmail"]).toEqual({
-      href: "/admin/connectors#connector-gmail",
-      connectedLabel: "Reconnect",
+  test("every connector is set up in Connections, opened at it; Messages is set up on the Mac", () => {
+    expect(
+      Object.fromEntries(
+        catalogRows([]).map((row) => [row.id, row.setup?.href ?? null])
+      )
+    ).toEqual({
+      gmail: "/?open=connections&connector=gmail",
+      drive: "/?open=connections&connector=drive",
+      "proton-mail": "/?open=connections&connector=proton-mail",
+      "proton-calendar": "/?open=connections&connector=proton-mail",
+      simplefin: "/?open=connections&connector=simplefin",
+      files: "/?open=connections&connector=files",
+      things: "/?open=connections&connector=things",
+      "apple-eventkit": "/?open=connections&connector=apple-eventkit",
+      messages: null,
     })
-    expect(setups["proton-calendar"]).toEqual({
-      href: "/admin/connectors#connector-proton-mail",
-      connectedLabel: "Reconnect",
-    })
-    expect(setups["files"]).toEqual({
-      href: "/admin/connectors#connector-files",
-      connectedLabel: "Manage",
-    })
-    expect(setups["things"]).toEqual({
-      href: "/admin/connectors#connector-things",
-      connectedLabel: "Reconnect",
-    })
-    expect(setups["apple-eventkit"]).toEqual({
-      href: "/admin/connectors#connector-apple-eventkit",
-      connectedLabel: "Reconnect",
-    })
-    expect(setups["messages"]).toEqual({
-      href: "/admin/connectors#connector-messages",
-      connectedLabel: "Manage",
-    })
-  })
-  test("SimpleFIN has a display name, and the anchor is the gate name behind a prefix", () => {
-    expect(displayName("simplefin")).toBe("SimpleFIN")
-    expect(connectorAnchor("simplefin")).toBe("connector-simplefin")
   })
 })

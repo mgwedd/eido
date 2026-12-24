@@ -2,12 +2,14 @@ import type { DatabaseSync } from "node:sqlite"
 import type {
   AskCitation as SchemaAskCitation,
   AskCoverage as SchemaAskCoverage,
+  AskFound,
   CoreApiAskResponse,
 } from "@eido/schemas"
 import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
 import type { SettingsToolkit, TurnPosture } from "../mcp"
+import type { EntryView } from "../context/assemble"
 import type { ModelClient } from "../inference/types"
 import type { ProposalOutcome } from "../api/proposal-route"
 
@@ -49,8 +51,11 @@ export type AskChatHandler = (
   client: ModelClient
 ) => Promise<AskResult>
 
-/** Proposes intents for the owner's request text (`createProposer`, with no picks). */
-export type AskProposer = (text: string) => Promise<ProposalOutcome>
+/** Proposes intents for the owner's request text (`createProposer`, with no picks), until `signal` aborts. */
+export type AskProposer = (
+  text: string,
+  signal?: AbortSignal
+) => Promise<ProposalOutcome>
 
 /** What the router sees of the conversation so far; both parts are optional context. */
 export interface RouteHistory {
@@ -83,6 +88,26 @@ export interface AskRoutingDeps {
    * when a signed assignment sends `ask.plan` to a bucket no prior turn leaves the Mac.
    */
   history?: RouteHistory
+}
+
+/** One open document as the model may read it for a reader outside the Mac (ADR 0023). */
+export type SourceView = EntryView
+
+/** What a question from outside the Mac may draw on (ADR 0023). */
+export interface AskAccess {
+  /** The document sources open to this reader at all. */
+  sources: readonly string[]
+  /**
+   * Which of these documents, found by `words`, are open, each with how it may be read: the
+   * first `enough` of them, best first. Runs inside the turn's own queue job, so it asks the
+   * model through that job's client.
+   */
+  open: (
+    documents: readonly string[],
+    words: readonly string[],
+    enough: number,
+    client: ModelClient
+  ) => Promise<ReadonlyMap<string, SourceView>>
 }
 
 export interface AskDeps {
@@ -126,6 +151,23 @@ export interface AskDeps {
    */
   settings?: AskSettingsDeps
   /**
+   * Stops the turn: a queued job is dropped, a running model call is cut off, nothing more is
+   * proposed, and `ask` rejects with the signal's reason. A stop is not a model failure, so no
+   * other provider is tried.
+   */
+  signal?: AbortSignal
+  /**
+   * Resolves once Things and Drive were looked at, or the wait for them is over. Only a turn that
+   * reads them waits: a search, a to-do read and a proposal. The wait runs beside the routing or
+   * plan call, whichever takes longer.
+   */
+  freshened?: () => Promise<void>
+  /**
+   * Hears what a search found, once, before the answer step. Never called for a remote
+   * assistant's question (`fenceQuestion`), nor when nothing matched.
+   */
+  onFound?: (items: AskFound["items"]) => void
+  /**
    * Hears the answer step's text as the local model writes it, for a streamed response. The text
    * is provisional: counts are filled in and citation tags are left out, and the returned
    * `AskResult` replaces it. Never called for a result built by code (no match, refused, settings
@@ -148,16 +190,20 @@ export interface AskDeps {
    */
   fenceQuestion?: boolean
   /**
-   * Called with the text of the material the answer step reads (the messages and summaries),
-   * before the model answers. The remote assistant's ask uses it to withhold an answer that
-   * repeats that material word for word.
+   * Called with the text of the material the answer step reads (the messages and summaries) and
+   * the documents it came from, before the model answers. The remote assistant's ask uses it to
+   * withhold an answer that repeats that material word for word, and to tell the gate its sources.
    */
-  onMaterial?: (text: string) => void
+  onMaterial?: (text: string, documents: readonly string[]) => void
+  /**
+   * Set for a question from outside the Mac: only documents this opens are searched, read, counted
+   * or cited. The pack is then always focused, since the broad one pulls in documents around a
+   * hit, and no digest is read, since a digest mixes a whole thread.
+   */
+  access?: AskAccess
   /**
    * The collection this conversation is bound to (#1303). Set, the search, its counts and the
    * citations cover only the collection's live members, and the direct notes lookup is skipped.
    */
   collectionId?: string
-  /** Set, only documents of these sources are searched, read, counted or cited. */
-  sources?: readonly string[]
 }

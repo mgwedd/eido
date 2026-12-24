@@ -8,7 +8,10 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { validateConnectorManifest } from "@eido/schemas"
+import {
+  validateConnectorManifest,
+  validateGatePrepareApproval,
+} from "@eido/schemas"
 import type {
   ConnectorManifest,
   GateMessagesAllowlist,
@@ -31,6 +34,7 @@ import {
   intentStatus,
   propose as proposeIntent,
 } from "../intents"
+import { resendAltered } from "../phone/altered"
 import { dataPlaneHandler } from "../routes"
 import type { GateState } from "../routes"
 import type {
@@ -46,6 +50,7 @@ import {
   loggedText,
   registration,
   setup,
+  signedAccess,
   testAuthenticator,
 } from "../test-fixtures"
 import type { Setup, TestAuthenticator } from "../test-fixtures"
@@ -61,6 +66,7 @@ import {
   CONVERSATIONS,
   fakeMessagesReader,
 } from "./fake-messages-reader.test-support"
+import type { MessagesReader } from "./reader-client"
 import { MESSAGES_SEND_SCRIPT_PATH, directMessagesSender } from "./direct-send"
 import { WriteRefusedError } from "../executor"
 import { MESSAGES_WRITER, createMessagesTransport } from "./send"
@@ -877,6 +883,9 @@ describe("the recipient's Contacts name", () => {
 
   test("does not make the same text to the same handle a second one", () => {
     const w = world()
+    signedAccess(w.db, {
+      lines: [{ party: "claude", thing: "area:texts", act: 1 }],
+    })
     const remote = (name: string | undefined, text = TEXT) =>
       proposeIntent(w.db, w.state.policy, {
         intent: {
@@ -884,7 +893,7 @@ describe("the recipient's Contacts name", () => {
           args: { conversation: CHAT_A, to: ADA, service: "iMessage", text },
         },
         origin: "reactive",
-        remote: true,
+        party: "claude",
         messages: name === undefined ? {} : { name },
       })
     const first = remote(undefined)
@@ -949,6 +958,65 @@ describe("what a real send says about sending", () => {
     w.delivery.value = "failed"
     await w.execute(await approvedSend(w))
     expect(sendingState(w.db).sending).toBe("not_checked")
+  })
+})
+
+describe("a text altered after it was approved", () => {
+  async function altered(w: World): Promise<string> {
+    const id = await approvedSend(w)
+    w.db
+      .prepare(
+        "UPDATE intents SET payload_json = replace(payload_json, 'seven', 'nine') WHERE id = ?"
+      )
+      .run(id)
+    expect(await w.execute(id)).toEqual({ ok: false, code: "hash_mismatch" })
+    return id
+  }
+  const resend = (w: World, id: string, messages: MessagesReader | undefined) =>
+    resendAltered(
+      { db: w.db, policy: w.state.policy, webAuthn: WEBAUTHN, messages },
+      post(`/executions/${id}/altered/resend`, {}),
+      id
+    )
+
+  test("goes out as approved, once it is approved again", async () => {
+    const w = world()
+    const id = await altered(w)
+    const reply = await resend(w, id, w.state.messages)
+    expect(reply.status).toBe(200)
+    const prepared = validateGatePrepareApproval(reply.body)
+    if (!prepared.ok) throw new Error("no approval prepared")
+    const next = prepared.value.intentId
+    expect(sends(w)).toEqual([])
+    expect(verifyApproval(w.db, WEBAUTHN, approvalFor(w, next))).toMatchObject({
+      ok: true,
+    })
+    expect(await w.execute(next)).toMatchObject({ ok: true })
+    expect(sends(w).map((sent) => "text" in sent && sent.text)).toEqual([TEXT])
+  })
+
+  test("is refused when the conversation has other people in it now", async () => {
+    const w = world()
+    const id = await altered(w)
+    const direct = w.conversations.find((entry) => entry.guid === CHAT_A)
+    if (direct === undefined) throw new Error("fixture conversation missing")
+    direct.participants = [ADA, "eve@example.invalid"]
+    expect((await resend(w, id, w.state.messages)).status).toBe(403)
+  })
+
+  test("waits for the Messages reader: 503 without one or when it fails, and nothing is proposed", async () => {
+    const w = world()
+    const id = await altered(w)
+    const failing = fakeMessagesReader({
+      conversations: () => {
+        throw new Error("reader down")
+      },
+    })
+    for (const reader of [undefined, failing])
+      expect((await resend(w, id, reader)).status).toBe(503)
+    expect(w.db.prepare("SELECT count(*) AS n FROM intents").get()).toEqual({
+      n: 1,
+    })
   })
 })
 

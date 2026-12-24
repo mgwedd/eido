@@ -2,6 +2,7 @@
 
 import * as React from "react"
 
+import type { AccessConfirm } from "@eido/schemas"
 import { Alert, AlertDescription, AlertTitle } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { FieldGroup, FieldLegend, FieldSet } from "@eido/ui/components/field"
@@ -20,6 +21,8 @@ import {
   editableFields,
   hasEdits,
 } from "@/lib/queue/edit"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { TAP_EFFECT } from "@/lib/approval/sign"
 import { QueueEditField } from "@/components/queue-edit-fields"
 import { type ChoiceLoad, loadChoices } from "@/lib/queue/edit-choices"
 import { describeKind } from "@/lib/today"
@@ -58,6 +61,7 @@ function useChoices(fields: readonly EditField[]) {
 export function QueueEditForm({
   intentId,
   payload,
+  strength,
   busy,
   refusal,
   onSubmit,
@@ -65,6 +69,7 @@ export function QueueEditForm({
 }: {
   intentId: string
   payload: string
+  strength: AccessConfirm
   busy: boolean
   refusal: EditRefusal | null
   onSubmit: (values: Record<string, string>) => void
@@ -116,8 +121,10 @@ export function QueueEditForm({
         </FieldGroup>
         <Alert role="note">
           <AlertDescription>
-            Saving creates a new request that replaces the original. You sign it
-            once with {copy.signWith}.
+            Saving creates a new request that replaces the original.{" "}
+            {strength === "tap"
+              ? TAP_EFFECT
+              : `You sign it once with ${copy.signWith}.`}
           </AlertDescription>
         </Alert>
         {refusal ? (
@@ -141,7 +148,7 @@ export function QueueEditForm({
         ) : null}
         {busy ? (
           <p role="status" className="text-sm">
-            Waiting for your passkey
+            {strength === "tap" ? "Approving…" : "Waiting for your passkey"}
           </p>
         ) : null}
       </div>
@@ -155,13 +162,14 @@ export function QueueEditForm({
         >
           Cancel
         </Button>
-        <Button
+        <ConfirmButton
           type="submit"
+          strength={strength}
+          action="Approve"
           className="min-h-11 flex-[2] sm:flex-none"
-          disabled={!changed || busy || locked}
-        >
-          Sign and approve
-        </Button>
+          busy={busy}
+          disabled={!changed || locked}
+        />
       </SheetFooter>
     </form>
   )
@@ -176,6 +184,7 @@ export function QueueEditSheet({
   intentId,
   kind,
   payload,
+  strength,
   busy,
   refusal,
   onSubmit,
@@ -185,6 +194,8 @@ export function QueueEditSheet({
   intentId: string
   kind: string
   payload: string
+  /** How the edited request is confirmed. */
+  strength: AccessConfirm
   busy: boolean
   refusal: EditRefusal | null
   onSubmit: (values: Record<string, string>) => void
@@ -205,6 +216,7 @@ export function QueueEditSheet({
         <QueueEditForm
           intentId={intentId}
           payload={payload}
+          strength={strength}
           busy={busy}
           refusal={refusal}
           onSubmit={onSubmit}

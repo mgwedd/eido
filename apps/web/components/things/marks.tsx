@@ -1,0 +1,92 @@
+import type * as React from "react"
+import { ChevronRight } from "lucide-react"
+
+// The one visual rule: solid is so, dashed waits for the owner, a gap or red is stopped.
+
+export type Mark = "so" | "waits" | "stopped" | "past"
+
+const DOT: Readonly<Record<Mark, string>> = {
+  so: "size-3 bg-flow",
+  waits: "size-3.5 border-2 border-dashed border-wait bg-card",
+  stopped: "size-3 border-2 border-destructive bg-card",
+  past: "size-3 border-2 border-muted-foreground bg-card",
+}
+
+/** Decoration only: the row beside it says the same in words. */
+export function Dot({ mark }: { mark: Mark }) {
+  return (
+    <span
+      aria-hidden
+      data-mark={mark}
+      className={`shrink-0 rounded-full ${DOT[mark]}`}
+    />
+  )
+}
+
+/** Where something goes: from, a line, to. Dashed until the owner approves it. */
+export function FlowLine({
+  from,
+  to,
+  mark,
+}: {
+  from: string
+  to: string
+  mark: Mark
+}) {
+  const end = "min-w-0 truncate rounded-full border bg-card px-3.5 py-1.5"
+  const line = "min-w-6 flex-1 border-t-2"
+  return (
+    <div className="flex items-center text-sm font-medium" data-mark={mark}>
+      <span className={end}>{from}</span>
+      {mark === "stopped" ? (
+        <span aria-hidden className="flex min-w-14 flex-1 gap-3">
+          <span className={`${line} border-destructive`} />
+          <span className={`${line} border-destructive`} />
+        </span>
+      ) : (
+        <span
+          aria-hidden
+          className={`${line} ${mark === "waits" ? "border-dashed border-wait" : "border-flow"}`}
+        />
+      )}
+      <ChevronRight
+        aria-hidden
+        className={`-ml-1 size-4 shrink-0 ${mark === "waits" ? "text-wait" : mark === "stopped" ? "text-destructive" : "text-flow"}`}
+      />
+      <span className={end}>{to}</span>
+    </div>
+  )
+}
+
+/** Rows with a hairline between them. */
+export function ThingRows(props: React.ComponentProps<"ul">) {
+  return <ul {...props} className="flex flex-col divide-y [&>li]:min-w-0" />
+}
+
+/** One row: a mark or icon, a title, one line of detail, and what can be done on the right. */
+export function ThingRow({
+  mark,
+  title,
+  detail,
+  children,
+}: {
+  mark?: React.ReactNode
+  title: React.ReactNode
+  detail?: React.ReactNode
+  children?: React.ReactNode
+}) {
+  return (
+    <div className="flex min-h-12 items-center gap-3 py-1.5">
+      {mark}
+      <div className="min-w-0 flex-1">
+        <div className="font-medium break-words">{title}</div>
+        {detail !== undefined && (
+          <div className="text-sm break-words text-muted-foreground">
+            {detail}
+          </div>
+        )}
+      </div>
+      {children}
+    </div>
+  )
+}

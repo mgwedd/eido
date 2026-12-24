@@ -4,16 +4,12 @@ import {
   aboutInfo,
   chainReason,
   chainSummary,
-  folderCount,
   loadAuditChain,
   loadBackupStatus,
   loadPasskeys,
-  loadPermissions,
-  reasonLabel,
   shortFingerprint,
   isRevoked,
   revocable,
-  TIER_LABELS,
 } from "../lib/settings"
 import {
   activePasskey,
@@ -23,7 +19,6 @@ import {
   chainBroken,
   chainOk,
   chainOneRow,
-  permissions,
   revokedPasskey,
 } from "./fixtures/settings"
 
@@ -51,20 +46,14 @@ describe("loadSection", () => {
       json(
         requestUrl(input).endsWith("/passkeys")
           ? { passkeys: [activePasskey] }
-          : requestUrl(input).endsWith("/permissions")
-            ? permissions
-            : requestUrl(input).endsWith("/backup/status")
-              ? backupFresh
-              : chainOk
+          : requestUrl(input).endsWith("/backup/status")
+            ? backupFresh
+            : chainOk
       )
     )
     expect(await loadPasskeys(signal())).toEqual({
       status: "ready",
       value: { passkeys: [activePasskey] },
-    })
-    expect(await loadPermissions(signal())).toEqual({
-      status: "ready",
-      value: permissions,
     })
     expect(await loadBackupStatus(signal())).toEqual({
       status: "ready",
@@ -76,7 +65,6 @@ describe("loadSection", () => {
     })
     expect(fn.mock.calls.map((c) => c[0])).toEqual([
       "/api/gate/passkeys",
-      "/api/gate/permissions",
       "/api/gate/backup/status",
       "/api/gate/audit/chain",
     ])
@@ -141,16 +129,10 @@ describe("labels", () => {
     expect(revocable([activePasskey, deviceKey], deviceKey)).toBe(true)
     expect(revocable([deviceKey, revokedPasskey], deviceKey)).toBe(false)
   })
-  test("tiers and reasons", () => {
-    expect(TIER_LABELS.approval).toBe("Needs approval")
-    expect(reasonLabel(undefined)).toBeNull()
-    expect(reasonLabel("connector_disabled")).toBe("Its connector is off.")
-    expect(reasonLabel("something_new")).toBe("something_new")
-  })
   test("chain summary and reason", () => {
-    expect(chainSummary(chainOk)).toBe("OK, 42 rows")
-    expect(chainSummary(chainOneRow)).toBe("OK, 1 row")
-    expect(chainSummary(chainBroken)).toBe("Broken at sequence 7")
+    expect(chainSummary(chainOk)).toBe("Complete, 42 steps")
+    expect(chainSummary(chainOneRow)).toBe("Complete, 1 step")
+    expect(chainSummary(chainBroken)).toBe("Broken at step 7")
     expect(chainReason(chainOk)).toBeNull()
     expect(chainReason(chainBroken)).toBe(
       "A row does not link to the one before it."
@@ -186,13 +168,5 @@ describe("aboutInfo", () => {
   })
   test("no version means no About section", () => {
     expect(aboutInfo({})).toBeNull()
-  })
-})
-
-describe("folderCount", () => {
-  test("names none, one and many folders", () => {
-    expect(folderCount(0)).toBe("No allowed folders")
-    expect(folderCount(1)).toBe("1 allowed folder")
-    expect(folderCount(3)).toBe("3 allowed folders")
   })
 })

@@ -4,72 +4,67 @@ import {
   validateGateSettingsTools,
 } from "@eido/schemas"
 import type { GateSettingsTools } from "@eido/schemas"
-import { append } from "./audit"
-import { canonicalize, payloadHash } from "./canonical"
-import { ControlStateError, withControlView } from "./control-checkpoint"
-import {
-  approvedControlValue,
-  controlApprovalChallenge,
-  prepareControlApproval,
-  withControlApproval,
-} from "./control-approvals"
 import type { ControlAuthorization } from "./control-approvals"
+import { ownerTable } from "./owner-table"
 
 // The owner-signed limits of the settings toolkit (ADR 0015): per tool, enabled and the approval
-// a proposal needs. Every change is one signed policy.set ceremony on this target, stored and
-// re-verified the way the inference routes are, so neither core nor the model can loosen a limit:
-// an unsigned, replayed, tampered or superseded table is never served.
+// a proposal needs. Neither core nor the model can loosen a limit: an unsigned, replayed, tampered
+// or superseded table is never served. No stored table is an empty one, and every tool keeps its
+// shipped default. Tightening a limit needs no signature (ADR 0023).
 
 export const SETTINGS_TOOLS_TARGET = "settings-tools"
-const ACTION = "settings.tools.changed"
 
-/** A table the gate refuses to prepare or store. The message is safe to show the owner. */
-export class SettingsToolsInvalid extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = "SettingsToolsInvalid"
-  }
+type Limit = GateSettingsTools["tools"][number]
+const STRICTNESS: Readonly<Record<Limit["approval"], number>> = {
+  none: 0,
+  "step-up": 1,
+  signed: 2,
 }
 
-/** A stored table that no longer matches its signed approval, so it is not served. */
-export class SettingsToolsUnverified extends Error {
-  constructor() {
-    super("the stored tool limits do not match their signed approval")
-    this.name = "SettingsToolsUnverified"
-  }
-}
-
-/** Parses a table: the schema, each tool named once, and no tool that is never offered. */
-export function checkedSettingsTools(value: unknown): GateSettingsTools {
-  const parsed = validateGateSettingsTools(value)
-  if (!parsed.ok)
-    throw new SettingsToolsInvalid(
-      `invalid tool limits: ${parsed.errors.slice(0, 3).join("; ")}`
-    )
-  const names = parsed.value.tools.map((tool) => tool.name)
-  if (new Set(names).size !== names.length)
-    throw new SettingsToolsInvalid(
-      "invalid tool limits: a tool is listed twice"
-    )
+function problem({ tools }: GateSettingsTools): string | undefined {
+  const names = tools.map((tool) => tool.name)
+  if (new Set(names).size !== names.length) return "a tool is listed twice"
   const forbidden: readonly string[] = FORBIDDEN_SETTINGS_TOOLS
-  if (names.some((name) => forbidden.includes(name)))
-    throw new SettingsToolsInvalid(
-      "invalid tool limits: a tool that is never offered is named"
-    )
-  return parsed.value
+  return names.some((name) => forbidden.includes(name))
+    ? "a tool that is never offered is named"
+    : undefined
 }
+
+/**
+ * Every limit the owner set is still there and no looser, and what is new only turns a tool off.
+ * The gate does not know a tool's shipped default, so a limit left out, or a new one on a tool that
+ * stays on, may loosen it.
+ */
+function narrower(before: GateSettingsTools, after: GateSettingsTools) {
+  const limit = (table: GateSettingsTools, name: string) =>
+    table.tools.find((tool) => tool.name === name)
+  return (
+    before.tools.every((tool) => limit(after, tool.name) !== undefined) &&
+    after.tools.every((tool) => {
+      const was = limit(before, tool.name)
+      return (
+        !tool.enabled ||
+        (was?.enabled === true &&
+          STRICTNESS[tool.approval] >= STRICTNESS[was.approval])
+      )
+    })
+  )
+}
+
+export const settingsTools = ownerTable<GateSettingsTools>({
+  target: SETTINGS_TOOLS_TARGET,
+  table: "approved_settings_tools",
+  action: "settings.tools.changed",
+  name: "tool limits",
+  hashName: "toolsHash",
+  validate: validateGateSettingsTools,
+  problem,
+  narrower,
+  empty: { tools: [] },
+})
 
 /** Prepares the signed ceremony over exactly this table; the table is the whole replacement. */
-export function prepareSettingsTools(db: DatabaseSync, value: unknown) {
-  const table = checkedSettingsTools(value)
-  const prepared = prepareControlApproval(
-    db,
-    "policy.set",
-    SETTINGS_TOOLS_TARGET,
-    table
-  )
-  return { ...prepared, challenge: controlApprovalChallenge(prepared), table }
-}
+export const prepareSettingsTools = settingsTools.prepare
 
 /** Replaces the stored table only inside a verified, single-use owner approval of this exact table. */
 export function setSettingsTools(
@@ -77,75 +72,8 @@ export function setSettingsTools(
   value: unknown,
   authorization?: ControlAuthorization
 ): void {
-  const table = checkedSettingsTools(value)
-  const hash = payloadHash(table)
-  withControlApproval(
-    db,
-    "policy.set",
-    SETTINGS_TOOLS_TARGET,
-    hash,
-    authorization,
-    (approvalRefHash, approvalId) => {
-      db.prepare(
-        "INSERT INTO approved_settings_tools (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id"
-      ).run(canonicalize(table), hash, approvalId)
-      const audit = append(db, {
-        actor: "approver",
-        action: ACTION,
-        target: SETTINGS_TOOLS_TARGET,
-        detailHash: payloadHash({ toolsHash: hash, approvalRefHash }),
-      })
-      return { result: undefined, auditSeq: audit.seq }
-    }
-  )
+  settingsTools.set(db, value, authorization)
 }
 
-/**
- * The approved table, re-verified against its signed approval, its audit row and the chain on
- * every call. No stored table is an empty one (every tool keeps its shipped default). A stored
- * table that is tampered, unanchored, replaced out of ceremony or stale throws
- * `SettingsToolsUnverified`, and an unverified control state throws `ControlStateError`.
- */
-export function approvedSettingsTools(db: DatabaseSync): GateSettingsTools {
-  return withControlView(db, (view) => {
-    const row = db
-      .prepare(
-        "SELECT payload_json, payload_hash, approval_id FROM approved_settings_tools WHERE singleton = 1"
-      )
-      .get()
-    if (row === undefined) return { tools: [] }
-    const approvalId = String(row["approval_id"])
-    try {
-      if (view !== undefined && !view.approvalAnchored(approvalId))
-        throw new SettingsToolsUnverified()
-      const table = checkedSettingsTools(
-        JSON.parse(String(row["payload_json"]))
-      )
-      const hash = payloadHash(table)
-      const latest = db
-        .prepare(
-          "SELECT id FROM control_approvals WHERE purpose = 'policy.set' AND target = ? AND used_at IS NOT NULL ORDER BY audit_seq DESC LIMIT 1"
-        )
-        .get(SETTINGS_TOOLS_TARGET)
-      if (
-        canonicalize(table) !== row["payload_json"] ||
-        hash !== row["payload_hash"] ||
-        latest?.["id"] !== approvalId ||
-        !approvedControlValue(
-          db,
-          approvalId,
-          "policy.set",
-          SETTINGS_TOOLS_TARGET,
-          hash,
-          ACTION,
-          (approvalRefHash) => payloadHash({ toolsHash: hash, approvalRefHash })
-        )
-      )
-        throw new SettingsToolsUnverified()
-      return table
-    } catch (error) {
-      if (error instanceof ControlStateError) throw error
-      throw new SettingsToolsUnverified()
-    }
-  })
-}
+/** The table in force, verified on every call. Throws when it does not verify. */
+export const approvedSettingsTools = settingsTools.approved

@@ -1,301 +1,202 @@
 // @vitest-environment happy-dom
 import { act } from "react"
-import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { describe, expect, test } from "vitest"
+import MoneyThing from "../components/things/money"
 import { TransactionsView } from "../components/transactions-view"
+import { saveCachedTransactions } from "../lib/transactions"
 import {
-  clearCachedTransactions,
-  formatStoredTimestamp,
-  saveCachedTransactions,
-} from "../lib/transactions"
-import {
+  ACCOUNT_CARD,
   ENTITY_PERSONAL,
   ENTITY_PROPERTY,
   groceries,
   lastYear,
   NOW,
-  page,
+  page as sent,
   paidBill,
   rent,
 } from "./fixtures/transactions"
+import { businesses } from "./fixtures/ledger"
+import { answerFetch, cardPage, NETWORK_DOWN } from "./thing-harness"
 
-;(
-  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true
+const page = cardPage()
 
-let container: HTMLElement
-let root: Root
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-const entities = [ENTITY_PERSONAL, ENTITY_PROPERTY].map((e) => ({
-  id: e.id,
-  name: e.name,
-  kind: e.tag,
-  tag: e.tag,
-  createdAt: "2026-01-01T00:00:00.000Z",
-}))
-
-function url(req: RequestInfo | URL): URL {
-  const raw =
-    typeof req === "string" ? req : req instanceof URL ? req.href : req.url
-  return new URL(raw, "http://localhost")
-}
-
-function ok(body: unknown) {
-  return Promise.resolve({
-    ok: true,
-    status: 200,
-    json: () => Promise.resolve(body),
-  })
-}
-
-function stubCore(transactions: (u: URL) => Promise<unknown>) {
-  const fn = vi.fn().mockImplementation((req: RequestInfo | URL) => {
-    const u = url(req)
-    if (u.pathname === "/api/core/entities") return ok({ entities })
-    if (u.pathname === "/api/core/transactions") return transactions(u)
-    return Promise.reject(new Error(`unexpected fetch: ${u.href}`))
-  })
-  vi.stubGlobal("fetch", fn)
-  return fn
-}
-
-const fail = () =>
-  Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) })
-
-async function render(props: Parameters<typeof TransactionsView>[0] = {}) {
-  await act(async () => {
-    root.render(<TransactionsView now={NOW} {...props} />)
-    await flush()
-  })
-}
-
-async function click(el: Element | null | undefined) {
-  expect(el).toBeTruthy()
-  await act(async () => {
-    ;(el as HTMLElement).click()
-    await flush()
-  })
-}
-
-const button = (label: string) =>
-  Array.from(container.querySelectorAll("button")).find(
-    (b) => b.textContent?.trim() === label
+const bank = (
+  answer: (query: Record<string, string>) => unknown = () =>
+    sent([groceries, paidBill, rent, lastYear])
+) =>
+  answerFetch(({ path, query }) =>
+    path === "/api/core/entities" ? businesses : answer(query)
   )
+const reads = (asked: ReturnType<typeof answerFetch>) =>
+  asked
+    .filter(({ path }) => path === "/api/core/transactions")
+    .map(({ query }) => query)
+const rows = () => page.rows("Transactions")
+const many = (count: number) =>
+  Array.from({ length: count }, (_, id) => ({
+    ...groceries,
+    id: `t${String(id)}`,
+  }))
 
-const txnCalls = (fn: ReturnType<typeof vi.fn>) =>
-  fn.mock.calls
-    .map((c) => url(c[0] as RequestInfo | URL))
-    .filter((u) => u.pathname === "/api/core/transactions")
+describe("the money card", () => {
+  test("the latest few with their day and signed amount, the rest behind one button", async () => {
+    bank(() => sent([rent, ...many(6)], 50))
+    await page.show(<TransactionsView size="card" now={NOW} />)
+    expect(rows()).toHaveLength(5)
+    expect(rows().slice(0, 2)).toEqual([
+      "Tenant rent (example.invalid)Oct 1+$2,000.00",
+      "Corner Market (example.invalid)Oct 17−$84.12",
+    ])
+    await page.press("2+ more")
+    expect(page.open).toHaveBeenCalledWith("money", {}, { full: true })
+  })
 
-beforeEach(() => {
-  clearCachedTransactions()
-  container = document.createElement("div")
-  document.body.appendChild(container)
-  root = createRoot(container)
+  test("a card with room for all of them still opens full size, with its filters", async () => {
+    bank(() => sent([rent]))
+    await page.show(
+      <MoneyThing params={{ entity: "e1", account: "a1" }} size="card" />
+    )
+    await page.press("All transactions")
+    expect(page.open).toHaveBeenCalledWith(
+      "money",
+      { entity: "e1", account: "a1" },
+      { full: true }
+    )
+  })
 })
 
-afterEach(() => {
-  act(() => root.unmount())
-  container.remove()
-  vi.unstubAllGlobals()
-  clearCachedTransactions()
-})
-
-describe("TransactionsView", () => {
-  test("lists rows with scoped headers, signed amounts, account and entity", async () => {
-    stubCore(() => ok(page([groceries, rent])))
-    await render()
-
-    expect(container.querySelector("h1")?.textContent).toBe("Transactions")
-    const ths = Array.from(container.querySelectorAll("th"))
-    expect(ths.map((th) => th.textContent?.trim())).toEqual([
-      "Date",
-      "Description",
-      "Amount",
-      "Account",
-      "Entity",
-      "Linked obligation",
+describe("transactions, full size", () => {
+  test("a row adds the account and business, and the bill it paid", async () => {
+    bank()
+    await page.show(<TransactionsView now={NOW} />)
+    expect(rows()).toEqual([
+      "Corner Market (example.invalid)Oct 17 · Card · Personal−$84.12",
+      "Water utility (example.invalid)Oct 12 · Checking · Property · Lorem ipsum dolor−$62.50",
+      "Tenant rent (example.invalid)Oct 1 · Checking · Property+$2,000.00",
+      "Insurance premium (example.invalid)Dec 30, 2025 · Checking · Property−$150.00",
     ])
-    for (const th of ths) expect(th.getAttribute("scope")).toBe("col")
+    expect(page.href("Lorem ipsum dolor")).toBe("/?open=bills&obligation=7")
+    expect(page.el().querySelectorAll("li a")).toHaveLength(1)
+  })
 
-    const cells = Array.from(
-      container.querySelectorAll("tbody tr:first-child td")
-    ).map((td) => td.textContent?.trim())
-    expect(cells).toEqual([
-      "Oct 17",
-      "Corner Market (example.invalid)",
-      "−$84.12",
-      "Card",
-      "Personal",
-      "—",
+  test("nothing in it moves or changes money", async () => {
+    bank()
+    await page.show(<MoneyThing params={{}} size="full" />)
+    expect(
+      [...page.el().querySelectorAll("button")].map(
+        (button) => button.getAttribute("aria-label") ?? button.textContent
+      )
+    ).toEqual(["All", "Personal", "Property", "Account"])
+  })
+
+  test("a business and an account filter the list; the account keeps its name while it loads", async () => {
+    const asked = bank()
+    await page.show(<TransactionsView now={NOW} />)
+    await page.press("Property")
+    expect(reads(asked)).toEqual([
+      { limit: "50" },
+      { limit: "50", entity: ENTITY_PROPERTY.id },
     ])
-    expect(container.textContent).toContain("+$2,000.00")
-  })
-
-  test("phone rows put description and amount on one line, date, entity and account on the next", async () => {
-    stubCore(() => ok(page([groceries])))
-    await render()
-    const li = container.querySelector("ul > li")
-    expect(li?.querySelector("p")?.textContent).toBe("Oct 17 · Personal · Card")
-    expect(li?.textContent).toContain("−$84.12")
-  })
-
-  test("a linked transaction opens its obligation on the ledger; an unlinked one links nowhere", async () => {
-    stubCore(() => ok(page([paidBill, groceries])))
-    await render()
-    const [linked, unlinked] = Array.from(
-      container.querySelectorAll("tbody tr")
-    )
-    const cell = linked?.querySelector("td:last-child a")
-    expect(cell?.textContent).toBe("Lorem ipsum dolor")
-    expect(cell?.getAttribute("href")).toBe("/ledger?obligation=7")
-    expect(unlinked?.querySelector("a")).toBeNull()
-  })
-
-  test("a linked phone row is a link to its obligation and names it on the second line", async () => {
-    stubCore(() => ok(page([paidBill, groceries])))
-    await render()
-    const [linked, unlinked] = Array.from(container.querySelectorAll("ul > li"))
-    expect(linked?.querySelector("a")?.getAttribute("href")).toBe(
-      "/ledger?obligation=7"
-    )
-    expect(linked?.querySelector("p")?.textContent).toBe(
-      "Oct 12 · Property · Checking · Lorem ipsum dolor"
-    )
-    expect(unlinked?.querySelector("a")).toBeNull()
-  })
-
-  test("offers no control that edits or moves money", async () => {
-    stubCore(() => ok(page([groceries])))
-    await render()
-    const labels = Array.from(container.querySelectorAll("button")).map((b) =>
-      b.textContent?.trim()
-    )
-    expect(
-      labels.filter((l) =>
-        /pay|send|transfer|edit|delete|categor/i.test(l ?? "")
-      )
-    ).toEqual([])
-    expect(
-      container.querySelector("input:not([aria-hidden]), textarea, form")
-    ).toBeNull()
-  })
-
-  test("choosing an entity reloads with that entity and updates the URL", async () => {
-    const fn = stubCore(() => ok(page([groceries])))
-    await render()
-    await click(
-      Array.from(container.querySelectorAll("button")).find(
-        (b) => b.textContent?.trim() === "Personal"
-      )
-    )
-    const last = txnCalls(fn).at(-1)
-    expect(last?.searchParams.get("entity")).toBe(ENTITY_PERSONAL.id)
-    expect(window.location.search).toBe(`?entity=${ENTITY_PERSONAL.id}`)
-  })
-
-  test("starts from the entity and account in the URL", async () => {
-    const fn = stubCore(() => ok(page([rent])))
-    await render({
-      initialEntity: ENTITY_PROPERTY.id,
-      initialAccount: "acct-checking",
+    await page.press("Account")
+    const option = [
+      ...document.querySelectorAll<HTMLElement>("[role=option]"),
+    ].find((el) => el.textContent === "Card")
+    act(() => {
+      option?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+      option?.click()
     })
-    const first = txnCalls(fn)[0]
-    expect(first?.searchParams.get("entity")).toBe(ENTITY_PROPERTY.id)
-    expect(first?.searchParams.get("account")).toBe("acct-checking")
+    expect(page.get("Account").textContent).toMatch(/^Card/)
+    await page.settle()
+    expect(reads(asked).at(-1)).toEqual({
+      limit: "50",
+      entity: ENTITY_PROPERTY.id,
+      account: ACCOUNT_CARD.id,
+    })
   })
 
-  test("no results under a filter says so and Clear filters restores the list", async () => {
-    const fn = stubCore((u) =>
-      ok(u.searchParams.has("entity") ? page([]) : page([groceries]))
+  test("Clear filters brings the whole list back", async () => {
+    bank((query) => sent(query["entity"] === undefined ? [rent] : []))
+    await page.show(
+      <TransactionsView initialEntity={ENTITY_PERSONAL.id} now={NOW} />
     )
-    await render({ initialEntity: ENTITY_PERSONAL.id })
-    expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "No transactions match these filters."
-    )
-    await click(button("Clear filters"))
-    expect(txnCalls(fn).at(-1)?.searchParams.has("entity")).toBe(false)
-    expect(container.textContent).toContain("Corner Market")
-    expect(window.location.search).toBe("")
+    expect(page.text()).toContain("No transactions with these filters.")
+    await page.press("Clear filters")
+    expect(rows()).toHaveLength(1)
   })
 
-  test("Load more appends the next page from the offset", async () => {
-    const fn = stubCore((u) =>
-      ok(
-        u.searchParams.get("offset") === "50"
-          ? page([lastYear])
-          : page([groceries], 50)
-      )
+  test("Load more adds the next page and counts it", async () => {
+    const asked = bank((query) =>
+      query["offset"] === undefined ? sent([groceries], 50) : sent([rent])
     )
-    await render()
-    await click(button("Load more"))
-    expect(txnCalls(fn).at(-1)?.searchParams.get("offset")).toBe("50")
-    expect(container.textContent).toContain("Corner Market")
-    expect(container.textContent).toContain("Insurance premium")
-    expect(button("Load more")).toBeUndefined()
+    await page.show(<TransactionsView now={NOW} />)
+    await page.press("Load more")
+    expect(reads(asked).at(-1)).toEqual({ limit: "50", offset: "50" })
+    expect(page.text()).toContain("Oct 1 – Oct 17 · 2 transactions")
   })
 
-  test("a failed Load more keeps the rows and offers it again", async () => {
-    stubCore((u) =>
-      u.searchParams.has("offset") ? fail() : ok(page([groceries], 50))
+  test("a next page that cannot be read adds no kept rows a second time", async () => {
+    let up = true
+    bank((query) =>
+      up
+        ? sent([groceries], query["offset"] === undefined ? 50 : null)
+        : NETWORK_DOWN
     )
-    await render()
-    await click(button("Load more"))
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not load more transactions."
-    )
-    expect(container.textContent).toContain("Corner Market")
-    expect(button("Load more")).toBeDefined()
+    await page.show(<TransactionsView now={NOW} />)
+    up = false
+    await page.press("Load more")
+    expect(rows()).toHaveLength(1)
+    expect(page.alert()).toBe("Could not load more.")
   })
 
-  test("Retry reloads after an error", async () => {
-    let calls = 0
-    stubCore(() => (++calls === 1 ? fail() : ok(page([groceries]))))
-    await render()
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not load transactions."
-    )
-    await click(button("Retry"))
-    expect(container.textContent).toContain("Corner Market")
+  test("Retry reads again after an error", async () => {
+    let up = false
+    bank(() => (up ? sent([rent]) : new Response(null, { status: 500 })))
+    await page.show(<TransactionsView now={NOW} />)
+    expect(page.alert()).toBe("Couldn't load your transactions.")
+    up = true
+    await page.press("Retry")
+    expect(rows()).toHaveLength(1)
   })
+})
 
-  test("when offline with no cached data, shows offline message", async () => {
-    stubCore(() => Promise.reject(new TypeError("offline")))
-    await render()
-    expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "Offline. Transactions are not stored on this device."
+describe("with the Mac away", () => {
+  test("nothing kept says so", async () => {
+    answerFetch(() => NETWORK_DOWN)
+    await page.show(<TransactionsView now={NOW} />)
+    expect(page.text()).toBe(
+      "Offline. No transactions are kept on this device."
     )
   })
 
-  test("when offline with cached transactions, shows cached rows and stored timestamp label", async () => {
-    const storedAt = "2026-10-17T12:00:00.000Z"
-    saveCachedTransactions(page([groceries]), new Date(storedAt))
-
-    stubCore(() => Promise.reject(new TypeError("offline")))
-    await render()
-
-    expect(container.textContent).toContain("Corner Market")
-    const banner = container.querySelector(
-      '[data-testid="transactions-offline-cached"]'
-    )
-    expect(banner).not.toBeNull()
-    expect(banner?.textContent).toContain(
-      `Offline · Stored ${formatStoredTimestamp(storedAt)}`
-    )
-    expect(banner?.textContent).toContain("Cached")
-    expect(button("Load more")).toBeUndefined()
+  test("the kept rows show with when they were kept, and can be filtered", async () => {
+    saveCachedTransactions(sent([groceries, rent], 50), NOW)
+    answerFetch(() => NETWORK_DOWN)
+    await page.show(<TransactionsView now={NOW} />)
+    expect(page.text()).toMatch(/Offline\. Kept Oct 18, 2026, 12:00\sPM\./)
+    expect(rows()).toHaveLength(2)
+    // The rest is on the Mac.
+    expect(page.find("Load more")).toHaveLength(0)
+    await page.press("Property")
+    expect(rows()).toEqual([
+      "Tenant rent (example.invalid)Oct 1 · Checking · Property+$2,000.00",
+    ])
   })
 
-  test("when offline with cached data, filters work against cached rows", async () => {
-    const storedAt = "2026-10-17T12:00:00.000Z"
-    saveCachedTransactions(page([groceries, rent]), new Date(storedAt))
-
-    stubCore(() => Promise.reject(new TypeError("offline")))
-    await render({ initialEntity: ENTITY_PROPERTY.id })
-
-    expect(container.textContent).toContain("Tenant rent")
-    expect(container.textContent).not.toContain("Corner Market")
+  test("the live list comes back with the owner", async () => {
+    saveCachedTransactions(sent([groceries]), NOW)
+    let up = false
+    answerFetch(({ path }) =>
+      !up
+        ? NETWORK_DOWN
+        : path === "/api/core/entities"
+          ? businesses
+          : sent([rent])
+    )
+    await page.show(<TransactionsView now={NOW} />)
+    up = true
+    await page.comeBack()
+    expect(page.text()).not.toContain("Offline")
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]).toContain("Tenant rent")
   })
 })

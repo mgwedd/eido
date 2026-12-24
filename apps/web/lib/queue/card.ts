@@ -1,22 +1,38 @@
-import type { GateIntentHistory, GateRejectReason } from "@eido/schemas"
+import {
+  validateIntent,
+  type ConfirmFieldIntent,
+  type GateIntentHistory,
+  type GateRejectReason,
+} from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
 import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
+
+/** One file a payload carries, as it names it. */
+export type CardFile = {
+  name: string
+  mime?: string
+  size?: number
+  /** The app's own document for it, when it can show one. */
+  documentId?: string
+}
 
 export type CardField = {
   label: string
   value: string
   /** A long text block (an email body) shown apart from the short fields. */
   block?: boolean
+  /** The same value as a list, one line each: people, checklist items, messages. */
+  items?: readonly string[]
+  /** The files it carries, one row each. */
+  files?: readonly CardFile[]
   /** `value` is an id in this list: the card shows the name core gives it. */
   source?: ChoiceSource
   /** `value` is a Things to-do's id: the card can say what Things calls it. */
   todo?: true
   /** Something the owner should know about the value, in the card's own words. */
   remark?: string
-  /** The Contacts name signed with a text's recipient; shown beside `value`, never alone. */
-  name?: string
 }
 
 export type CardView = {
@@ -30,19 +46,14 @@ export type CardView = {
 
 type Args = Readonly<Record<string, unknown>>
 
-/** The parts of an intent payload the card shows; all but `args` stand beside it. */
-type Payload = {
-  args: Args
-  connector?: unknown
-  from?: unknown
-  recipientDomains?: unknown
-}
+/** An intent payload: `args`, and everything that stands beside it. */
+type Payload = { args: Args; beside: Args }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 /** The payload's parts, or undefined when the text is not an intent payload. */
-function parsePayload(payload: string): Payload | undefined {
+export function parsePayload(payload: string): Payload | undefined {
   let parsed: unknown
   try {
     parsed = JSON.parse(payload)
@@ -50,12 +61,10 @@ function parsePayload(payload: string): Payload | undefined {
     return undefined
   }
   if (!isRecord(parsed)) return undefined
-  return {
-    args: isRecord(parsed["args"]) ? parsed["args"] : {},
-    connector: parsed["connector"],
-    from: parsed["from"],
-    recipientDomains: parsed["recipientDomains"],
-  }
+  const { args, ...beside } = parsed
+  return isRecord(args)
+    ? { args, beside }
+    : { args: {}, beside: args === undefined ? beside : { ...beside, args } }
 }
 
 /** The target message, never a rationale or another contextual document. */
@@ -113,6 +122,31 @@ function timeText(kind: string, key: string, text: string, args: Args): string {
   )
 }
 
+/**
+ * When an event is, on one line, when its start and end can be read and stand in order. Otherwise
+ * each stays a field of its own, as it was sent.
+ */
+function whenText(kind: string, args: Args): string | undefined {
+  const { start, end } = args
+  if (typeof start !== "string" || typeof end !== "string") return undefined
+  const allDay = args["allDay"] === true
+  const read = (text: string) =>
+    new Date(allDay ? `${text.slice(0, 10)}T00:00:00Z` : text)
+  const from = read(start)
+  const to = read(end)
+  if (allDay && kind.startsWith("apple.")) to.setUTCDate(to.getUTCDate() - 1)
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return
+  if (to < from) return undefined
+  const format = new Intl.DateTimeFormat("en-US", {
+    ...DATE,
+    ...(allDay
+      ? { timeZone: "UTC" }
+      : { hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
+  })
+  const range = format.formatRange(from, to).replace(/\s*–\s*/u, " to ")
+  return allDay ? `${range}, all day` : range
+}
+
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 
 const WHEN_WORDS: Readonly<Record<string, string>> = {
@@ -148,19 +182,16 @@ function passedRemark(
   return value < today ? "This date has passed" : undefined
 }
 
-/** "INBOX, Work": the labels each message gets back, one message after another. */
-function priorLabelsText(value: unknown): string {
-  if (!Array.isArray(value)) return plain(value)
-  return value
-    .map((entry) => (isRecord(entry) ? plain(entry["labels"]) : plain(entry)))
-    .join("; ")
-}
+/** "m1: INBOX, Work": the labels one message gets back. */
+const labelsText = (entry: unknown): string =>
+  isRecord(entry) && Object.keys(entry).length === 2 && "labels" in entry
+    ? `${plain(entry["messageId"] ?? "")}: ${plain(entry["labels"])}`
+    : plain(entry)
 
 function fieldText(kind: string, key: string, args: Args): string {
   const value = args[key]
   if (isThings(kind) && typeof value === "string" && DAY_FIELDS.has(key))
     return dayText(value)
-  if (key === "priorLabels") return priorLabelsText(value)
   if (typeof value === "string" && TIME_FIELDS.has(key))
     return timeText(kind, key, value, args)
   if (Array.isArray(value) && value.length === 0) return "None"
@@ -184,7 +215,7 @@ const LABELS: Readonly<Record<string, string>> = {
   category: "Category",
   location: "Where",
   description: "Notes",
-  guests: "Guests",
+  guests: "Invites",
   title: "Title",
   due: "Due",
   notes: "Notes",
@@ -216,19 +247,77 @@ const LABELS: Readonly<Record<string, string>> = {
   priorLabels: "Labels to restore",
 }
 
+const FILE_LABELS: Readonly<Record<string, string>> = {
+  path: "File",
+  root: "In",
+}
+
+/** A renamed or moved file: what it is, then what it becomes. */
+const RENAMED_LABELS: Readonly<Record<string, string>> = {
+  path: "Now",
+  newName: "Becomes",
+  toPath: "Becomes",
+  root: "In",
+}
+
 /** "To-do ID": an id, or a field whose name means something else for this kind. */
 function labelFor(kind: string, key: string): string {
+  if (kind.startsWith("file.")) {
+    const labels =
+      kind === "file.rename" || kind === "file.move"
+        ? RENAMED_LABELS
+        : FILE_LABELS
+    if (Object.hasOwn(labels, key)) return labels[key] ?? key
+  }
   if (key === "id") {
     if (isThings(kind)) return "To-do ID"
     if (kind === "apple.event_update") return "Event ID"
     if (kind === "apple.reminder_complete") return "Reminder ID"
   }
   if (key === "text" && isThings(kind)) return "To-do"
-  return LABELS[key] ?? key
+  return Object.hasOwn(LABELS, key) ? (LABELS[key] ?? key) : key
 }
 
-/** Fields never shown: a hash of the target message says nothing to the reader. */
-const HIDDEN = new Set(["messageSha256"])
+/** The only arguments a card leaves out, each with why. */
+export const NOT_SHOWN: Readonly<Record<string, string>> = {
+  messageSha256:
+    "A fingerprint of the message the card names; the gate checks it against that message.",
+}
+
+/** Arguments that name several things, shown one a line. */
+const LISTS = new Set([
+  "to",
+  "cc",
+  "bcc",
+  "guests",
+  "checklist",
+  "messageIds",
+  "priorLabels",
+])
+
+const FILE_KEYS = new Set(["name", "mime", "size", "documentId"])
+
+/** The files in a payload value, or undefined when it is anything else, or says more than a row can. */
+function filesOf(value: unknown): CardFile[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined
+  const files: CardFile[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) return undefined
+    const { name, mime, size, documentId } = entry
+    if (
+      typeof name !== "string" ||
+      !Object.keys(entry).every((key) => FILE_KEYS.has(key))
+    )
+      return undefined
+    files.push({
+      name,
+      ...(typeof mime === "string" ? { mime } : {}),
+      ...(typeof size === "number" ? { size } : {}),
+      ...(typeof documentId === "string" ? { documentId } : {}),
+    })
+  }
+  return files
+}
 
 /** Fields that hold an id, and the list that names it. */
 const SOURCES: Readonly<Record<string, ChoiceSource>> = {
@@ -259,30 +348,35 @@ const ORDER = [
   "calendarId",
   "location",
   "guests",
+  "path",
+  "newName",
+  "toPath",
+  "root",
 ]
 
-/** Letters written right to left, which would pull the number after them out of place. */
-const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u
-
-/** The signed Contacts name of a text's recipient; undefined for any other kind or none. */
-function recipientName(kind: string, args: Args): string | undefined {
-  const name = args["name"]
-  return kind === "messages.send" && typeof name === "string" && name !== ""
-    ? name
-    : undefined
+/** "a@example.invalid and 2 more". */
+export function firstOf(value: unknown): string {
+  if (value === undefined) return ""
+  const all = Array.isArray(value) ? value.map(plain) : [plain(value)]
+  const more = all.length > 1 ? ` and ${String(all.length - 1)} more` : ""
+  return `${all[0] ?? ""}${more}`
 }
 
-/** "Sam Rivera (+15555550101)": a text goes to the handle, so the name never stands without it. */
-function textRecipient(name: string | undefined, to: string): string {
-  if (name === undefined) return to
-  const shown = RIGHT_TO_LEFT.test(name) ? `\u2068${name}\u2069` : name
-  return `${shown} (${to})`
+const fileName = (args: Args): string =>
+  plain(args["path"] ?? "")
+    .split("/")
+    .at(-1) || "a file"
+
+function messages(args: Args): string {
+  const ids = args["messageIds"]
+  const count = Array.isArray(ids) ? ids.length : 1
+  return count === 1 ? "1 message" : `${String(count)} messages`
 }
 
 function titleFor(kind: string, args: Args): string {
   const subject = typeof args["subject"] === "string" ? args["subject"] : ""
   const title = typeof args["title"] === "string" ? args["title"] : ""
-  const to = plain(args["to"] ?? "")
+  const to = firstOf(args["to"])
   switch (kind) {
     case "email.send":
     case "email.draft":
@@ -292,26 +386,33 @@ function titleFor(kind: string, args: Args): string {
     case "email.forward":
       return to ? `Forward to ${to}` : "Forward"
     case "messages.send":
-      return to
-        ? `Message to ${textRecipient(recipientName(kind, args), to)}`
-        : "Message"
+      return to ? `Message to ${to}` : "Message"
     case "email.label":
+      return `Label ${messages(args)}`
     case "email.archive":
+      return `Archive ${messages(args)}`
     case "email.markRead":
+      return `Mark ${messages(args)} ${args["read"] === false ? "unread" : "read"}`
     case "email.trash":
+      return `Move ${messages(args)} to trash`
     case "email.untrash":
-      return `${kindAction(kind)} ${plain(args["messageIds"] ?? "").split(", ").length} message(s)`
+      return `Restore ${messages(args)} from trash`
+    case "file.create":
+      return `Create ${fileName(args)}`
+    case "file.rename":
+      return `Rename ${fileName(args)}`
+    case "file.move":
+      return `Move ${fileName(args)}`
+    case "file.delete":
+      return `Move ${fileName(args)} to trash`
     case "calendar.create":
-    case "apple.event_create":
-      return title ? `Create event: ${title}` : "Create event"
     case "calendar.edit":
-    case "apple.event_update":
-      return title ? `Change event: ${title}` : "Change event"
     case "calendar.delete":
-      return "Cancel event"
-    case "reminder.create":
+    case "apple.event_create":
+    case "apple.event_update":
     case "apple.reminder_create":
-      return title ? `Create reminder: ${title}` : "Create reminder"
+    case "apple.reminder_complete":
+    case "reminder.create":
     case "things.add_todo":
     case "things.update_todo":
     case "things.schedule_todo":
@@ -320,23 +421,9 @@ function titleFor(kind: string, args: Args): string {
     case "things.add_project":
       return title || kindAction(kind)
     case "confirm.field": {
-      const field =
-        typeof args["field"] === "string"
-          ? args["field"].replace(/_/g, " ")
-          : "field"
-      const val =
-        typeof args["value"] === "object" && args["value"] !== null
-          ? plain(
-              (args["value"] as Record<string, unknown>)["typed"] ??
-                (args["value"] as Record<string, unknown>)["raw"] ??
-                ""
-            )
-          : ""
-      const doc =
-        typeof args["documentTitle"] === "string"
-          ? `${args["documentTitle"]} `
-          : ""
-      return `Confirm ${doc}${field}: ${val}`
+      const doc = plain(args["documentTitle"] ?? "")
+      const field = plain(args["field"] ?? "a value").replace(/_/g, " ")
+      return doc === "" ? `Confirm ${field}` : `Confirm ${doc} ${field}`
     }
     default:
       return subject || describeKind(kind)
@@ -352,34 +439,58 @@ const NAMES_ACCOUNT = new Set([
 ])
 
 /**
- * The account an email is sent from: its address when the payload names one, else the connector.
- * A payload of any other kind that names an address shows it too. None when it names neither.
+ * The account a payload names: the address an email is sent from when it has one, else the
+ * connector. None when it names neither.
  */
-function fromField(kind: string, payload: Payload): CardField[] {
-  const { connector, from } = payload
-  if (from === undefined && !NAMES_ACCOUNT.has(kind)) return []
+function accountField(kind: string, beside: Args): CardField[] {
+  const { connector, from } = beside
   const value = mailAccountLabel(
     connector === undefined ? undefined : plain(connector),
     from === undefined ? undefined : plain(from)
   )
-  return value === "" ? [] : [{ label: "From", value }]
+  const label =
+    from === undefined && !NAMES_ACCOUNT.has(kind) ? "Account" : "From"
+  return value === "" ? [] : [{ label, value }]
 }
 
 /** Who an email goes to: how Eido counts their domains is shown right after these. */
 const RECIPIENTS = ["to", "cc", "bcc"]
 
 /** One row for each domain an email from Claude goes to, with how Eido counts it. */
-const domainFields = (payload: Payload): CardField[] =>
-  recipientDomains(payload.recipientDomains).map(({ domain, kind }) => ({
+const domainFields = (beside: Args): CardField[] =>
+  recipientDomains(beside["recipientDomains"]).map(({ domain, kind }) => ({
     label: "Domain",
     value: `${domain}: ${DOMAIN_LABELS[kind]}`,
   }))
 
+/** What stands beside `args` that no other field says; what has no words here, under its own name. */
+export function otherFields(kind: string, beside: Args): CardField[] {
+  const { sensitivity, recipientDomains: domains } = beside
+  const known = new Set(["connector", "from", "sensitivity"])
+  if (beside["kind"] === kind) known.add("kind")
+  if (recipientDomains(domains).length > 0) known.add("recipientDomains")
+  return [
+    ...(sensitivity === undefined
+      ? []
+      : [
+          {
+            label: "Marked",
+            value:
+              sensitivity === "sensitive" ? "Sensitive" : plain(sensitivity),
+          },
+        ]),
+    ...Object.entries(beside)
+      .filter(([key]) => !known.has(key))
+      .map(([label, value]) => ({ label, value: plain(value) })),
+  ]
+}
+
 /**
- * The card as a pure function of the stored payload text: a fixed title per kind, the account an
- * email is from, and how Eido counts each domain it goes to, and one labelled field per payload argument. Nothing is interpreted as markup and
- * no argument is hidden (apart from message hashes), so what is shown is what is signed.
- * Returns undefined when the payload cannot be read, so the card has no Approve.
+ * The card as a pure function of the stored payload text: a fixed title per kind and one labelled
+ * field per part of the payload, the ones beside `args` included. Nothing is interpreted as markup
+ * and nothing is left out but `NOT_SHOWN`, so what is shown is what is signed. A kind or a field
+ * this version does not know is shown under the name the payload gives it.
+ * Returns undefined when the payload cannot be read, so the card cannot be approved.
  */
 export function buildCard(
   kind: string,
@@ -388,11 +499,12 @@ export function buildCard(
 ): CardView | undefined {
   const parsed = parsePayload(payload)
   if (parsed === undefined) return undefined
-  const { args } = parsed
-  const name = args["to"] === undefined ? undefined : recipientName(kind, args)
-  // The recipient's name is on its handle's row, so it has none of its own.
+  const { args, beside } = parsed
+  const when = whenText(kind, args)
+  // One line stands for the three.
+  const inWhen = when === undefined ? [] : ["end", "allDay"]
   const keys = Object.keys(args).filter(
-    (key) => !HIDDEN.has(key) && !(key === "name" && name !== undefined)
+    (key) => !Object.hasOwn(NOT_SHOWN, key) && !inWhen.includes(key)
   )
   keys.sort((a, b) => {
     const ia = ORDER.indexOf(a)
@@ -402,16 +514,30 @@ export function buildCard(
   const id = args["id"]
   const todoId = isThings(kind) && typeof id === "string" ? id : undefined
   const field = (key: string): CardField => {
-    const source = SOURCES[key]
-    const remark = passedRemark(kind, key, args[key], now)
+    if (key === "start" && when !== undefined)
+      return { label: "When", value: when }
+    const value = args[key]
+    const source = Object.hasOwn(SOURCES, key) ? SOURCES[key] : undefined
+    const remark = passedRemark(kind, key, value, now)
+    const files = key === "attachments" ? filesOf(value) : undefined
+    if (files !== undefined)
+      return {
+        label: "Files",
+        value: files.map(({ name }) => name).join(", "),
+        files,
+      }
+    const items =
+      LISTS.has(key) && Array.isArray(value) && value.length > 0
+        ? value.map(labelsText)
+        : undefined
     return {
       label: labelFor(kind, key),
-      value: fieldText(kind, key, args),
+      value: items?.join(", ") ?? fieldText(kind, key, args),
+      ...(items === undefined ? {} : { items }),
       ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
       ...(source ? { source } : {}),
       ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
       ...(remark === undefined ? {} : { remark }),
-      ...(key === "to" && name !== undefined ? { name } : {}),
     }
   }
   return {
@@ -419,21 +545,13 @@ export function buildCard(
     title: titleFor(kind, args),
     ...(todoId === undefined ? {} : { todoId }),
     fields: [
-      ...fromField(kind, parsed),
       ...keys.filter((key) => RECIPIENTS.includes(key)).map(field),
-      ...domainFields(parsed),
+      ...domainFields(beside),
+      ...accountField(kind, beside),
       ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
+      ...otherFields(kind, beside),
     ],
   }
-}
-
-/** "Waiting" starts at the first pending entry, or the intent's creation time. */
-export function waitingSince(
-  history: GateIntentHistory | undefined,
-  createdAt: string
-): string {
-  const pending = history?.entries.find((entry) => entry.to === "pending")
-  return pending?.at ?? createdAt
 }
 
 export type HistoryRow = {
@@ -497,7 +615,7 @@ export const REJECT_REASONS: readonly {
 
 /** The swipe commits past this many pixels, and labels show past the lower one. */
 const SWIPE_COMMIT_PX = 110
-const SWIPE_LABEL_PX = 40
+export const SWIPE_LABEL_PX = 40
 
 /** How far a press must move sideways, in px, before it is a swipe and no longer a click. */
 export const SWIPE_START_PX = 8
@@ -532,51 +650,20 @@ export function swipeOutcome(dx: number): SwipeOutcome {
   return "none"
 }
 
-export function swipeLabel(dx: number): "Approve" | "Reject" | null {
-  if (dx >= SWIPE_LABEL_PX) return "Approve"
-  if (dx <= -SWIPE_LABEL_PX) return "Reject"
-  return null
-}
+export type ConfirmFieldCardData = ConfirmFieldIntent["args"]
 
-export type ConfirmFieldCardData = {
-  extractionId: string
-  field: "action" | "party" | "reference_number" | "amount" | "due_date"
-  value: {
-    raw: string
-    typed?: string | number | { amount_minor: number; currency: string } | null
-  }
-  source: {
-    docSha256: string
-    messageId?: string
-    page?: number
-    line?: number
-    start: number
-    end: number
-  }
-  confidence: number
-  threshold: number
-  documentTitle?: string
-  documentSource?: string
-  contextSources?: string[]
-  contextPackId?: string
-}
-
+/** The value to confirm, or undefined when the payload is not one this version can read whole. */
 export function parseConfirmField(
   payload: string
 ): ConfirmFieldCardData | undefined {
+  let parsed: unknown
   try {
-    const parsed: unknown = JSON.parse(payload)
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "kind" in parsed &&
-      parsed.kind === "confirm.field" &&
-      "args" in parsed &&
-      typeof parsed.args === "object" &&
-      parsed.args !== null
-    ) {
-      return parsed.args as ConfirmFieldCardData
-    }
-  } catch {}
-  return undefined
+    parsed = JSON.parse(payload)
+  } catch {
+    return undefined
+  }
+  const intent = validateIntent(parsed)
+  return intent.ok && intent.value.kind === "confirm.field"
+    ? intent.value.args
+    : undefined
 }
