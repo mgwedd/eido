@@ -16,7 +16,7 @@ struct DayCard: View {
         Group {
             switch size {
             case .card: content
-            case .full: ScrollView { content.padding(20) }
+            case .full: ScrollView { content.padding(20) }.pullsToRead { await refresh() }
             }
         }
         .reads(model.events, in: session)
@@ -29,24 +29,31 @@ struct DayCard: View {
 
     private var content: some View {
         TimelineView(.everyMinute) { context in
+            let trouble = model.trouble(waiting: session.waiting.problem)
             VStack(alignment: .leading, spacing: 18) {
-                DayLine(model: model, session: session, size: size, now: context.date)
-                if let problem = model.problem(waiting: session.waiting.problem) {
-                    ProblemNote(text: problem, action: ("Try again", { retry() }))
+                if let trouble {
+                    TroubleNote(trouble: trouble, isReading: model.isReading, again: { Task { await refresh() } })
+                }
+                // With nothing read at all the line would hold only the time.
+                if trouble == nil || model.answers > 0 || session.waiting.hasLoaded {
+                    DayLine(model: model, session: session, size: size, now: context.date)
                 }
                 if let brief = model.brief.value ?? nil, let today = model.today(context.date) {
                     BriefSection(brief: brief, today: today, model: model, session: session)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .settles(on: [model.answers, session.waiting.count, trouble == nil ? 0 : 1])
             .thingTitle(model.today(context.date)?.title())
             .onChange(of: context.date) { _, date in model.tick(date) }
         }
     }
 
-    private func retry() {
-        model.refresh()
-        Task { await session.waiting.refresh() }
+    private func refresh() async {
+        let day = model
+        async let isRead: Void = day.refresh()
+        await session.waiting.refresh()
+        await isRead
     }
 }
 
@@ -86,24 +93,46 @@ private struct BriefSection: View {
                     }
                 }
                 if hidden > 0 {
-                    Button(isOpen ? "Show less" : "Show \(hidden) more") { isOpen.toggle() }.buttonStyle(.quiet)
+                    Button { isOpen.toggle() } label: {
+                        Text(isOpen ? "Show less" : "Show \(hidden) more")
+                            .font(.subheadline)
+                            .foregroundStyle(Palette.muted)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.press)
                 }
             }
         }
+        .settles(on: isOpen)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             Rectangle().fill(Palette.border).frame(height: 1)
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Morning brief").font(.headline).foregroundStyle(Palette.ink)
-                Spacer(minLength: 0)
-                Text(brief.madeAt(today: today, zone: model.zone) ?? "")
-                    .font(.footnote)
-                    .foregroundStyle(Palette.muted)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    name
+                    Spacer(minLength: 0)
+                    made
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    name
+                    made
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var name: some View { Text("Morning brief").font(.headline).foregroundStyle(Palette.ink) }
+
+    @ViewBuilder
+    private var made: some View {
+        if let time = brief.madeAt(today: today, zone: model.zone) {
+            Text(time).font(.footnote).foregroundStyle(Palette.muted)
         }
     }
 
@@ -133,22 +162,36 @@ private struct BriefRow: View {
             HStack(spacing: 4) {
                 if let target {
                     Button { open(target) } label: { words }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.press)
                         .disabled(confirmation == .opening)
                         .accessibilityHint(hint(target))
                 } else {
                     words
                 }
                 if let source = line.source {
-                    Button("Where this is from", systemImage: "doc.text") {
+                    Button {
                         session.chat.show(ThingRef(.document, ["id": source.documentId]))
+                    } label: {
+                        // Quieter than the line it belongs to, and flush with the edge of the card.
+                        Image(systemName: "doc.text")
+                            .font(.subheadline)
+                            .foregroundStyle(Palette.muted)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
                     }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.quiet)
+                    .buttonStyle(.press)
+                    .accessibilityLabel("Where this is from")
                 }
             }
             if let message = confirmation?.message {
-                Text(message).font(.subheadline).foregroundStyle(Palette.muted).padding(.bottom, 8)
+                Group {
+                    if confirmation == .failed {
+                        ProblemNote(text: message)
+                    } else {
+                        Text(message).font(.subheadline).foregroundStyle(Palette.muted)
+                    }
+                }
+                .padding(.bottom, 8)
             }
         }
     }

@@ -78,3 +78,36 @@ struct LoaderTests {
         #expect(loader.value == 2)
     }
 }
+
+struct LoadTroubleTests {
+    private let early = Date(timeIntervalSince1970: 1_792_281_600)
+    private func clock(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+
+    @Test("reads that all worked have nothing to say")
+    func none() {
+        #expect(LoadTrouble([(problem: nil, readAt: early), (problem: nil, readAt: nil)]) == nil)
+    }
+
+    @Test("a Mac out of reach is said once for all reads, with the oldest time still shown and what to check")
+    func offline() {
+        let late = early.addingTimeInterval(3 * 3600)
+        let trouble = LoadTrouble([
+            (problem: .failed, readAt: late), (problem: .offline, readAt: early), (problem: .offline, readAt: nil),
+        ])
+        #expect(trouble?.text == "Can't reach your Mac. This is from \(clock(early)).")
+        #expect(trouble?.help == "Check that your Mac is awake and Tailscale is connected.")
+    }
+
+    @Test("with nothing read before, no time is given")
+    func neverRead() {
+        #expect(LoadTrouble([(problem: .offline, readAt: nil)])?.text == "Can't reach your Mac.")
+        #expect(LoadTrouble([(problem: .refused, readAt: nil)])?.text == "Eido turned this down.")
+    }
+
+    @Test("when only another read of the card failed, the card is not said to be missing")
+    func part() {
+        let trouble = LoadTrouble([(problem: nil, readAt: Date()), (problem: .failed, readAt: early)])
+        #expect(trouble?.text == "Some of this could not be loaded. That part is from \(clock(early)).")
+        #expect(trouble?.help == nil)
+    }
+}

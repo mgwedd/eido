@@ -13,7 +13,7 @@ struct DayLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             behind
-            groups(plan.past, isPast: true)
+            past
             nowRow
             if session.waiting.count > 0 { WaitingRow(count: session.waiting.count, gutter: gutter, session: session) }
             LateRow(items: model.dueItems(now) { $0 < 0 }, today: today, gutter: gutter, session: session)
@@ -62,22 +62,40 @@ struct DayLine: View {
         if let events = model.events.value {
             if let reason = events.unavailable {
                 CalendarRow(reason: reason, gutter: gutter, session: session)
-            } else if plan.isEmpty {
-                DayRow(gutter: gutter) {
-                    TrackLines(count: 1).stroke(Palette.line, style: .flow)
-                } content: {
-                    Text("No events today in Apple Calendar.").font(.subheadline).foregroundStyle(Palette.muted)
-                }
             } else {
                 ForEach(plan.allDay) { event in allDayRow(event) }
                 groups(plan.ahead, isPast: false)
+                if let words = DayWords.free(plan, isClear: isClear) { freeRow(words) }
             }
         } else if model.events.problem == nil {
-            DayRow(gutter: gutter) {
+            LoadingDay(gutter: gutter, isSlow: model.events.isSlow)
+        }
+    }
+
+    private var isClear: Bool {
+        let waiting = session.waiting
+        return model.isClear(now, waits: waiting.hasLoaded && waiting.problem == nil ? waiting.count : nil)
+    }
+
+    /// Nothing is ahead. On a clear day the line ends here, at rest.
+    private func freeRow(_ words: String) -> some View {
+        DayRow(gutter: gutter) {
+            if isClear { EndRail() } else { TrackLines(count: 1).stroke(Palette.line, style: .flow) }
+        } content: {
+            Text(words).font(.subheadline).foregroundStyle(isClear ? Palette.secondary : Palette.muted)
+        }
+    }
+
+    /// What is over. In the chat it folds into one row, so that now and what waits stay near the top.
+    @ViewBuilder
+    private var past: some View {
+        if size == .card, plan.pastCount > 1 {
+            foldRow("\(plan.pastCount) events are over", id: "past") {
                 TrackLines(count: 1).stroke(Palette.line, style: .flow)
-            } content: {
-                LoadingNote(isSlow: model.events.isSlow)
             }
+            if opened.contains("past") { groups(plan.past, isPast: true) }
+        } else {
+            groups(plan.past, isPast: true)
         }
     }
 
@@ -106,7 +124,7 @@ struct DayLine: View {
             Button { session.chat.show(ThingRef(.waiting, ["intent": intent])) } label: {
                 words().frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
             .accessibilityHint("Opens it for you to decide")
         } else {
             words().accessibilityElement(children: .ignore)
@@ -189,7 +207,7 @@ struct DayLine: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
             .accessibilityLabel(title)
             .accessibilityValue(opened.contains(id) ? "Open" : "Folded")
         }
@@ -207,7 +225,7 @@ struct DayLine: View {
     }
 
     private func toggle(_ id: String) {
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Motion.settle(reduceMotion)) {
             if opened.remove(id) == nil { opened.insert(id) }
         }
     }
@@ -247,7 +265,8 @@ struct TitleAndTime: View {
     let title: String
     let time: String
     var detail: String?
-    var timeColor: Color = Palette.muted
+    /// The time is the news, as with something late.
+    var stressesTime = false
     var isQuiet = false
     /// It is only proposed.
     var waits = false
@@ -278,7 +297,9 @@ struct TitleAndTime: View {
     }
 
     private var when: some View {
-        Text(time).font(.subheadline.monospacedDigit()).foregroundStyle(timeColor)
+        Text(time)
+            .font(.subheadline.monospacedDigit().weight(stressesTime ? .semibold : .regular))
+            .foregroundStyle(stressesTime ? Palette.ink : Palette.muted)
     }
 }
 
@@ -319,13 +340,15 @@ private struct DoneRow: View {
                 } words: {
                     if let done { Text(done).foregroundStyle(Palette.ink) }
                     if let notRun {
-                        Text(notRun).font(done == nil ? .body : .subheadline).foregroundStyle(Palette.stopped)
+                        Text(notRun)
+                            .font(done == nil ? .body : .subheadline)
+                            .foregroundStyle(done == nil ? Palette.ink : Palette.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
             .accessibilityLabel([done, notRun].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Opens what eido did")
         }
@@ -351,13 +374,13 @@ private struct StoppedRow: View {
                 } words: {
                     Text(DayWords.stopped(connections)).foregroundStyle(Palette.ink)
                     if let why = only?.stopped {
-                        Text(why).font(.subheadline).foregroundStyle(Palette.stopped)
+                        Text(why).font(.subheadline).foregroundStyle(Palette.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
             .accessibilityLabel([DayWords.stopped(connections), only?.stopped].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Opens your connections")
         }
@@ -380,12 +403,12 @@ private struct CalendarRow: View {
                 MarkedWords {
                     FlowNode(symbol: "calendar", state: .stopped)
                 } words: {
-                    Text(reason).font(.subheadline).foregroundStyle(Palette.stopped)
+                    Text(reason).foregroundStyle(Palette.ink)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
             .accessibilityLabel(reason)
             .accessibilityHint("Opens your connections")
         }
@@ -451,7 +474,7 @@ private struct RunRow: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
             .accessibilityLabel("\(events.count) back to back, \(time), \(DayWords.list(events.map(\.name)))")
             .accessibilityValue("Folded")
         }
@@ -461,7 +484,7 @@ private struct RunRow: View {
 private struct DueRow: View {
     let title: String
     let words: String
-    var color: Color = Palette.muted
+    var isLate = false
     let gutter: CGFloat
     let open: () -> Void
 
@@ -470,18 +493,19 @@ private struct DueRow: View {
             MarkRail { DueDiamond() }
         } content: {
             Button(action: open) {
-                TitleAndTime(title: title, time: words, timeColor: color)
+                TitleAndTime(title: title, time: words, stressesTime: isLate)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
             .accessibilityLabel("\(title), \(words)")
             .accessibilityHint("Opens it in Bills and dates")
         }
     }
 }
 
-/// What is late: by name when it is one thing, else as a count.
+/// What is late: by name when it is one thing, else as a count. It is stressed in ink, because orange on
+/// the day means an approval that waits.
 private struct LateRow: View {
     let items: [DueItem]
     let today: DueDay?
@@ -492,8 +516,7 @@ private struct LateRow: View {
         if let today, let first = items.first {
             if items.count == 1 {
                 DueRow(
-                    title: first.action, words: DayWords.due(first.day, today: today), color: Palette.waiting,
-                    gutter: gutter
+                    title: first.action, words: DayWords.due(first.day, today: today), isLate: true, gutter: gutter
                 ) { session.chat.show(ThingRef(.bills, ["obligation": String(first.id)])) }
             } else {
                 DueRow(title: "\(items.count) are late", words: "Bills and dates", gutter: gutter) {

@@ -20,9 +20,10 @@ struct MoneyCard: View {
             accounts
             VStack(alignment: .leading, spacing: 8) {
                 if !model.choices.isEmpty { choice }
-                Loaded(loader: model.list.loader) { _ in rows }
+                Loaded(loader: model.list.loader, others: [model.bank], rows: 5) { _ in rows }
             }
         }
+        .settles(on: model.bank.value == nil)
         .reads(model.bank, in: session)
         .task(id: ReadKey(revision: session.revision, account: model.account)) { await model.list.refresh() }
     }
@@ -31,12 +32,6 @@ struct MoneyCard: View {
     private var accounts: some View {
         if let bank = model.bank.value, !bank.accounts.isEmpty {
             ThingRows { ForEach(bank.accounts) { AccountRow(account: $0, connect: { connect() }) } }
-        }
-        // One note is enough when neither read reached the Mac.
-        if let problem = model.bank.problem, model.list.loader.problem == nil {
-            ProblemNote(
-                text: "Your accounts: \(problem.message)",
-                action: ("Try again", { Task { await model.bank.refresh() } }))
         }
     }
 
@@ -111,7 +106,7 @@ private struct AccountRow: View {
 
     var body: some View {
         if account.entityId == nil {
-            Button(action: connect) { line }.buttonStyle(.plain)
+            Button(action: connect) { line }.buttonStyle(.press)
         } else {
             line
         }
@@ -134,7 +129,7 @@ private struct TransactionRow: View {
     var body: some View {
         if let bill = row.linkedObligation {
             Button { session.chat.show(ThingRef(.bills, ["obligation": "\(bill.id)"])) } label: { line }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
                 .accessibilityHint("Opens the bill it paid")
         } else {
             line

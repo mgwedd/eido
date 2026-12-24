@@ -235,6 +235,12 @@ struct DayWordsTests {
             == "Can't reach your Mac.")
         #expect(DayWords.problem([(what: "The calendar", problem: nil), (what: "What is due", problem: .failed)])
             == "What is due could not be loaded.")
+        let two: [(what: String, problem: LoadProblem?)] = [
+            (what: "The calendar", problem: .failed), (what: "What is due", problem: .failed),
+        ]
+        #expect(DayWords.problem(two, locale: dayLocale) == "The calendar and what is due could not be loaded.")
+        #expect(DayWords.problem(two + [(what: "The morning brief", problem: .failed)], locale: dayLocale)
+            == "Some of your day could not be loaded.")
     }
 }
 

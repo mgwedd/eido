@@ -20,10 +20,13 @@ struct RepliesCard: View {
             if let missing = model.missingMail {
                 ProblemNote(text: missing, action: ("See connections", { session.chat.show(ThingRef(.connections)) }))
             }
-            Loaded(loader: model.owed) { _ in owedRows }
-            // While the first list can't be read, one note says so for both.
-            if model.owed.value != nil { Loaded(loader: model.awaited) { _ in awaitedRows } }
+            Loaded(loader: model.owed, others: [model.awaited], rows: 3) { _ in
+                owedRows
+                awaitedRows
+            }
         }
+        .settles(on: opened)
+        .settles(on: model.awaited.value == nil)
         .frame(maxWidth: .infinity, alignment: .leading)
         .thingTitle(model.owed.value != nil && model.owedCount == 0 ? "You owe no replies" : nil)
         .reads(model.owed, in: session)
@@ -35,7 +38,8 @@ struct RepliesCard: View {
     private var owedRows: some View {
         let rows = model.owedRows
         if rows.isEmpty {
-            Text("Nobody is waiting to hear from you.").foregroundStyle(Palette.muted).frame(minHeight: 44)
+            // With a mail connection stopped, somebody may be.
+            EmptyNote(text: "Nobody is waiting to hear from you.", isDone: model.missingMail == nil)
         } else if let today {
             ThingRows {
                 ForEach(rows) { reply in
@@ -55,6 +59,7 @@ struct RepliesCard: View {
                 Text("You wait for them")
                     .font(.headline)
                     .foregroundStyle(Palette.ink)
+                    .padding(.top, 4)
                     .accessibilityAddTraits(.isHeader)
                 ThingRows {
                     ForEach(rows) { item in AwaitedRow(item: item, today: today, model: model, session: session) }
@@ -220,7 +225,7 @@ private struct PreparedReplyView: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
                 .accessibilityLabel(option.outcome)
                 .accessibilityAddTraits(choice == index ? [.isButton, .isSelected] : .isButton)
             }
@@ -312,11 +317,7 @@ private struct RowActions<Actions: View>: View {
             case .settled(let canUndo, _)?: settled(canUndo)
             case .draftFailed?, .settleFailed?, nil: buttons
             }
-            if let problem {
-                Text(problem)
-                    .font(.subheadline)
-                    .foregroundStyle(Palette.stopped)
-            }
+            if let problem { ProblemNote(text: problem) }
         }
     }
 
