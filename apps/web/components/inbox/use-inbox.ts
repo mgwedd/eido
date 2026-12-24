@@ -1,0 +1,510 @@
+"use client"
+
+import * as React from "react"
+import type {
+  CoreApiCatchUp,
+  CoreApiCatchUpUpdate,
+  GateMailSortStatus,
+} from "@eido/schemas"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
+import {
+  loadCatchUp,
+  loadSort,
+  readInbox,
+  requestClear,
+  saveUpdate,
+  signSort,
+  stopSort,
+  undoSort,
+  type Failure,
+  type Signed,
+} from "@/lib/inbox/api"
+import {
+  coversExactly,
+  sameApprovals,
+  waitingApproval,
+  type SortApproval,
+} from "@/lib/inbox/approval"
+import { applyUpdate, differences, included } from "@/lib/inbox/catch-up"
+import { emails } from "@/lib/inbox/words"
+import { rejectIntent } from "@/lib/queue/api"
+
+/** How often a batch that runs, or a mailbox that is being read, is asked how far it is. */
+const POLL_MS = 1_500
+/** The same while the mailbox or eido cannot be reached. */
+const WAIT_MS = 5_000
+
+/** One approval covers at most this many messages of one account. */
+const APPROVAL_MAX = 20_000
+
+/** Said above the button: what kept something from happening, and that nothing happened. */
+export type Notice = {
+  text: string
+  lines?: readonly string[]
+  /** Not an error: the owner closed the passkey prompt. */
+  quiet?: boolean
+  /** The gate knows no passkey of this device. */
+  enroll?: boolean
+}
+
+type Load =
+  | { status: "loading" }
+  | { status: "failed" }
+  | { status: "ready"; data: CoreApiCatchUp }
+
+type Phase =
+  | { step: "idle" }
+  | { step: "preparing" }
+  | { step: "approval"; approvals: SortApproval[]; signing: boolean }
+
+export function goToUnlock(): void {
+  window.location.replace(
+    expiredUnlockUrl(window.location.pathname + window.location.search)
+  )
+}
+
+const RUNNING: ReadonlySet<GateMailSortStatus["state"]> = new Set([
+  "running",
+  "paused",
+  "undoing",
+])
+const SETTLED: ReadonlySet<GateMailSortStatus["state"]> = new Set([
+  "done",
+  "undone",
+  "failed",
+])
+
+function clearFailure(failure: Failure, total: number): string {
+  if (failure.reason === "offline")
+    return "Can't reach eido. Nothing was cleared."
+  if (failure.reason === "refused")
+    switch (failure.code) {
+      case "connector_paused":
+        return "A mail account is paused or needs its new setup approved. Nothing was cleared."
+      case "gate_unavailable":
+        return "Can't reach eido's gate. Nothing was cleared."
+      case "rate_limited":
+      case "busy":
+        return "eido is busy. Try again in a few minutes. Nothing was cleared."
+      case "invalid":
+        if (total > APPROVAL_MAX)
+          return `One approval covers ${emails(APPROVAL_MAX)} at most. Turn a group off and clear it after.`
+    }
+  return "eido could not prepare this. Nothing was cleared."
+}
+
+const SIGN_NOTICE: Readonly<Partial<Record<Signed["status"], Notice>>> = {
+  mismatch: {
+    text: "What eido prepared is not what this card shows. Nothing was signed.",
+  },
+  offline: { text: "Can't reach eido's gate. Nothing was signed." },
+  refused: { text: "The gate refused this. Activity says more." },
+  unconfirmed: {
+    text: "No answer came back from the gate. This card shows where it stands.",
+  },
+}
+
+type Sorts = ReadonlyMap<string, GateMailSortStatus>
+type Answer = { id: string; result: Awaited<ReturnType<typeof loadSort>> }
+
+/** The batches with the answers in, and which of them ended since they were last read. */
+function withAnswers(before: Sorts, answers: readonly Answer[]) {
+  const sorts = new Map(before)
+  const ended: string[] = []
+  for (const { id, result } of answers) {
+    if (result.ok) {
+      const was = before.get(id)?.state
+      if (
+        was !== undefined &&
+        !SETTLED.has(was) &&
+        SETTLED.has(result.value.state)
+      )
+        ended.push(id)
+      sorts.set(id, result.value)
+    }
+    // The gate forgets a batch when its Undo runs out.
+    else if (result.reason === "refused" && result.status === 404)
+      sorts.delete(id)
+  }
+  return {
+    sorts,
+    ended,
+    offline: answers.some(
+      ({ result }) =>
+        !result.ok && !(result.reason === "refused" && result.status === 404)
+    ),
+  }
+}
+
+/** The batches named by `ids`, read again for as long as one is under way. */
+function useSorts(
+  ids: readonly string[],
+  /** Signed, or being signed: these can start at any moment, before the gate has answered. */
+  expected: ReadonlySet<string>,
+  onSettled: (ids: readonly string[]) => void
+) {
+  const [sorts, setSorts] = React.useState<Sorts>(() => new Map())
+  const [offline, setOffline] = React.useState(false)
+  const [reads, setReads] = React.useState(0)
+  const known = React.useRef(sorts)
+  const settled = React.useRef(onSettled)
+  React.useEffect(() => {
+    settled.current = onSettled
+  })
+
+  const refresh = React.useCallback(
+    async (which: readonly string[], signal?: AbortSignal): Promise<Sorts> => {
+      const answers = await Promise.all(
+        which.map(async (id) => ({ id, result: await loadSort(id, signal) }))
+      )
+      if (signal?.aborted) return known.current
+      if (
+        answers.some(
+          ({ result }) => !result.ok && result.reason === "signed_out"
+        )
+      ) {
+        goToUnlock()
+        return known.current
+      }
+      const next = withAnswers(known.current, answers)
+      known.current = next.sorts
+      setSorts(next.sorts)
+      setOffline(next.offline)
+      setReads((n) => n + 1)
+      if (next.ended.length > 0) settled.current(next.ended)
+      return next.sorts
+    },
+    []
+  )
+
+  const key = ids.join("\n")
+  React.useEffect(() => {
+    if (key === "") return
+    const controller = new AbortController()
+    void refresh(key.split("\n"), controller.signal)
+    return () => controller.abort()
+  }, [key, refresh])
+
+  const moving = ids.filter((id) => {
+    const state = sorts.get(id)?.state
+    if (state === undefined) return offline
+    return RUNNING.has(state) || (state === "waiting" && expected.has(id))
+  })
+  const due = (offline && moving.length === 0 ? ids : moving).join("\n")
+  const patient =
+    offline || moving.every((id) => sorts.get(id)?.state === "paused")
+  React.useEffect(() => {
+    if (due === "") return
+    const controller = new AbortController()
+    const timer = setTimeout(
+      () => void refresh(due.split("\n"), controller.signal),
+      patient ? WAIT_MS : POLL_MS
+    )
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [due, patient, reads, refresh])
+
+  return { sorts, offline, refresh }
+}
+
+/** Everything the inbox card shows and does: core's sorted inbox and the gate's batches of it. */
+export function useInbox() {
+  const [load, setLoad] = React.useState<Load>({ status: "loading" })
+  const [notice, setNotice] = React.useState<Notice>()
+  const [phase, setPhase] = React.useState<Phase>({ step: "idle" })
+  /** Batches proposed on this visit, newest first; core lists them too once it is read again. */
+  const [proposed, setProposed] = React.useState<readonly string[]>([])
+  const [signed, setSigned] = React.useState<ReadonlySet<string>>(new Set())
+  /** Batches that ended while the card was open: their result goes first. */
+  const [news, setNews] = React.useState<ReadonlySet<string>>(new Set())
+  const [dropped, setDropped] = React.useState<ReadonlySet<string>>(new Set())
+  const [reads, setReads] = React.useState(0)
+
+  // Edits are saved one after another, and an answer that was on its way while one was made is
+  // dropped: it does not hold that edit yet.
+  const saves = React.useRef<Promise<boolean>>(Promise.resolve(true))
+  const pending = React.useRef(0)
+  /** Whether one of the edits now being saved was refused. */
+  const unsaved = React.useRef(false)
+  const asked = React.useRef(0)
+
+  /** Shows an answer from core, unless an edit or a later question has overtaken it. */
+  const take = React.useCallback(
+    (
+      question: number,
+      result: Awaited<ReturnType<typeof loadCatchUp>>
+    ): CoreApiCatchUp | undefined => {
+      setReads((n) => n + 1)
+      if (!result.ok) {
+        if (result.reason === "signed_out") goToUnlock()
+        else
+          setLoad((current) =>
+            current.status === "ready" ? current : { status: "failed" }
+          )
+        return undefined
+      }
+      if (question === asked.current && pending.current === 0)
+        setLoad({ status: "ready", data: result.value })
+      return result.value
+    },
+    []
+  )
+  const refresh = React.useCallback(
+    async (signal?: AbortSignal): Promise<CoreApiCatchUp | undefined> => {
+      const question = ++asked.current
+      const result = await loadCatchUp(signal)
+      return signal?.aborted ? undefined : take(question, result)
+    },
+    [take]
+  )
+
+  React.useEffect(() => {
+    const controller = new AbortController()
+    const question = ++asked.current
+    void loadCatchUp(controller.signal).then((result) => {
+      if (!controller.signal.aborted) take(question, result)
+    })
+    return () => controller.abort()
+  }, [take])
+
+  const data = load.status === "ready" ? load.data : undefined
+  const working = data?.state === "reading" || data?.state === "sorting"
+  React.useEffect(() => {
+    if (!working) return
+    const controller = new AbortController()
+    const timer = setTimeout(() => void refresh(controller.signal), POLL_MS)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [working, reads, refresh])
+
+  const running = data?.running
+  const ids = React.useMemo(
+    () => [...new Set([...proposed, ...(running ?? [])])],
+    [proposed, running]
+  )
+  const expected = new Set(signed)
+  if (phase.step === "approval" && phase.signing)
+    for (const { intentId } of phase.approvals) expected.add(intentId)
+  const {
+    sorts,
+    offline,
+    refresh: refreshSorts,
+  } = useSorts(ids, expected, (finished) => {
+    setNews((current) => new Set([...current, ...finished]))
+    // The groups still count what the batch just took out, or put back.
+    void readInbox().then(() => refresh())
+  })
+
+  const statuses = ids.flatMap((id) => {
+    const status = sorts.get(id)
+    if (status === undefined || dropped.has(id)) return []
+    // Signed here, and the gate has not begun: another batch of the account goes first.
+    return status.state === "waiting" && signed.has(id)
+      ? [{ ...status, state: "running" as const }]
+      : [status]
+  })
+  const active = statuses.filter(({ state }) => RUNNING.has(state))
+  const settled = statuses.filter(({ state }) => SETTLED.has(state))
+  const waiting = statuses.filter(({ state }) => state === "waiting")
+  const approval =
+    phase.step === "approval"
+      ? { approvals: phase.approvals, signing: phase.signing }
+      : phase.step === "idle" && waiting.length > 0
+        ? { approvals: waiting.map(waitingApproval), signing: false }
+        : undefined
+
+  const refreshAll = React.useCallback(async () => {
+    await Promise.all([refresh(), refreshSorts(ids)])
+  }, [refresh, refreshSorts, ids])
+  useRefreshOnReturn(() => void refreshAll(), {
+    paused: phase.step !== "idle",
+  })
+
+  const save = React.useCallback(
+    (update: CoreApiCatchUpUpdate): Promise<boolean> => {
+      setNotice(undefined)
+      if (pending.current === 0) unsaved.current = false
+      pending.current += 1
+      asked.current += 1
+      setLoad((current) =>
+        current.status === "ready"
+          ? { status: "ready", data: applyUpdate(current.data, update) }
+          : current
+      )
+      const saved = saves.current.then(async () => {
+        const result = await saveUpdate(update)
+        pending.current -= 1
+        if (!result.ok) {
+          if (result.reason === "signed_out") {
+            goToUnlock()
+            return false
+          }
+          unsaved.current = true
+          setNotice({ text: "That change was not saved. Try again." })
+        }
+        if (pending.current === 0) await refresh()
+        return result.ok
+      })
+      saves.current = saved
+      return saved
+    },
+    [refresh]
+  )
+
+  const settle = async (outcome: Signed, approvals: readonly string[]) => {
+    if (outcome.status === "signed_out") return goToUnlock()
+    if (outcome.status === "signed")
+      setSigned((current) => new Set([...current, ...approvals]))
+    if (outcome.status === "cancelled") {
+      setPhase((current) =>
+        current.step === "approval" ? { ...current, signing: false } : current
+      )
+      const credential = await loadCredentialStatus()
+      return setNotice(
+        credential.ok && !credential.status.enrolled
+          ? { text: "This device has no passkey yet.", enroll: true }
+          : { text: "Not signed. Nothing was cleared.", quiet: true }
+      )
+    }
+    setPhase({ step: "idle" })
+    const [now] = await Promise.all([refreshSorts(approvals), refresh()])
+    // An answer that was lost matters only where the gate does not show the batch under way.
+    const begun = approvals.every((id) => {
+      const state = now.get(id)?.state
+      return state !== undefined && state !== "waiting"
+    })
+    if (outcome.status !== "unconfirmed" || !begun)
+      setNotice(SIGN_NOTICE[outcome.status])
+  }
+
+  /** Turns the approvals down, so nothing waits that the card no longer shows. */
+  const drop = async (approvals: readonly string[]): Promise<boolean> => {
+    const results = await Promise.all(
+      approvals.map((intentId) => rejectIntent(intentId))
+    )
+    const gone = approvals.filter((_, index) => results[index]?.ok === true)
+    setDropped((current) => new Set([...current, ...gone]))
+    return gone.length === approvals.length
+  }
+
+  const clear = async () => {
+    if (data === undefined || phase.step !== "idle") return
+    setPhase({ step: "preparing" })
+    if (pending.current > 0) {
+      await saves.current
+      // The edit that was refused has said so, and the numbers on the button were not true.
+      if (unsaved.current) return setPhase({ step: "idle" })
+    }
+    setNotice(undefined)
+    const shown = included(data.groups)
+    const result = await requestClear({
+      groups: shown.map(({ id, count, change }) => ({ id, count, change })),
+    })
+    if (!result.ok) {
+      if (result.reason === "signed_out") return goToUnlock()
+      if (result.reason === "refused" && result.code === "changed") {
+        const now = await refresh()
+        setNotice({
+          text: "Your inbox changed. Nothing was cleared.",
+          lines: now && differences(data, now),
+        })
+      } else {
+        const total = shown.reduce((sum, group) => sum + group.count, 0)
+        setNotice({ text: clearFailure(result, total) })
+      }
+      return setPhase({ step: "idle" })
+    }
+    const intentIds = result.value.intents.map(({ intentId }) => intentId)
+    setProposed((current) => [...intentIds, ...current])
+    const outcome = await signSort(intentIds, (approvals) => {
+      if (!coversExactly(approvals, shown)) return false
+      setPhase({ step: "approval", approvals: [...approvals], signing: true })
+      return true
+    })
+    if (outcome.status === "mismatch") await drop(intentIds)
+    await settle(outcome, intentIds)
+  }
+
+  /** Asks for the signature again, for exactly the approval on screen. */
+  const approve = async () => {
+    if (approval === undefined || approval.signing) return
+    const { approvals } = approval
+    const intentIds = approvals.map(({ intentId }) => intentId)
+    setNotice(undefined)
+    setPhase({ step: "approval", approvals, signing: true })
+    await settle(
+      await signSort(intentIds, (now) => sameApprovals(now, approvals)),
+      intentIds
+    )
+  }
+
+  /** Back to the groups. */
+  const change = async () => {
+    if (approval === undefined || approval.signing) return
+    setNotice(undefined)
+    setPhase({ step: "preparing" })
+    const gone = await drop(approval.approvals.map(({ intentId }) => intentId))
+    setPhase({ step: "idle" })
+    if (!gone) setNotice({ text: "Could not turn it down. It still waits." })
+    await refreshAll()
+  }
+
+  const readAgain = async () => {
+    setNotice(undefined)
+    const result = await readInbox()
+    if (!result.ok && result.reason === "signed_out") return goToUnlock()
+    if (!result.ok)
+      setNotice({ text: "Could not read the inbox. Try again in a moment." })
+    await refresh()
+  }
+
+  /** Stop or Undo. False when the gate did not take it; the batch's state is read either way. */
+  const act = async (
+    intentId: string,
+    action: "stop" | "undo",
+    group?: number
+  ): Promise<boolean> => {
+    const result = await (action === "stop"
+      ? stopSort(intentId)
+      : undoSort(intentId, group))
+    if (!result.ok && result.reason === "signed_out") {
+      goToUnlock()
+      return false
+    }
+    await refreshSorts([intentId])
+    return result.ok
+  }
+
+  return {
+    load,
+    data,
+    notice,
+    busy: phase.step !== "idle",
+    approval,
+    active,
+    news: settled.filter(
+      ({ intentId }) => news.has(intentId) || signed.has(intentId)
+    ),
+    earlier: settled.filter(
+      ({ intentId }) => !news.has(intentId) && !signed.has(intentId)
+    ),
+    gateOffline: offline,
+    retry: () => {
+      setLoad({ status: "loading" })
+      void refresh()
+    },
+    save,
+    clear,
+    approve,
+    change,
+    readAgain,
+    act,
+  }
+}
+
+export type Inbox = ReturnType<typeof useInbox>
