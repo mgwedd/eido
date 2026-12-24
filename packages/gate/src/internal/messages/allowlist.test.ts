@@ -15,7 +15,16 @@ import {
 import type { ControlCheckpoint } from "../control-checkpoint"
 import { openControlDb } from "../control-db"
 import { beginRegistration, registerCredential } from "../credentials"
-import { WEBAUTHN, assertion, auditRows, controlAuthorization, registration, testAuthenticator, preparePolicyChange, setPolicyOverrides } from "../test-fixtures"
+import {
+  WEBAUTHN,
+  assertion,
+  auditRows,
+  controlAuthorization,
+  registration,
+  testAuthenticator,
+  preparePolicyChange,
+  setPolicyOverrides,
+} from "../test-fixtures"
 import type { TestAuthenticator } from "../test-fixtures"
 import {
   MESSAGES_CONVERSATIONS_TARGET,

@@ -120,8 +120,9 @@ describe("manifest", () => {
     ])
     for (const op of writes)
       expect(op.defaultTier, op.name).toBe(
-        Object.entries(KIND_ACCESS).find(([kind]) => kind === op.intentKind)?.[1]
-          .unasked["eido"] === "runs"
+        Object.entries(KIND_ACCESS).find(
+          ([kind]) => kind === op.intentKind
+        )?.[1].unasked["eido"] === "runs"
           ? "auto"
           : "approval"
       )

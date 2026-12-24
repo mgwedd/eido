@@ -3,7 +3,6 @@ import type { GateAccessRules } from "@eido/schemas"
 import type { Handler } from "../http"
 import type { MailSender } from "../mail-senders"
 import type { Policy } from "../policy"
-import type { WithheldReason } from "./answers"
 import type { AssistantWork } from "./work"
 
 // What the remote assistant's tools share: what a call gets and what it answers.
@@ -32,6 +31,17 @@ export type AssistantContext = {
   work?: AssistantWork
   now: () => number
 }
+
+/** Why an answer did not reach the remote client; written to the local audit only. */
+export type WithheldReason =
+  | "too_long"
+  | "address"
+  | "mail_header"
+  | "sensitive"
+  | "verbatim"
+  | "no_match"
+  | "declined"
+  | "not_open"
 
 export type ToolResult =
   | { outcome: "ok"; value: Record<string, unknown> }

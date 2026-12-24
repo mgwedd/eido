@@ -137,10 +137,10 @@ describe("look along the scale", () => {
   })
 
   it("says that a summary is still being written, and gives no text in its place", async () => {
-    const { text: _text, summary: _summary, ...rest } = item("m1").text
+    const { who, when, about } = item("m1").text
     const slow = {
       fact: item("m1").fact,
-      text: { ...rest, later: true as const },
+      text: { who, when, about, later: true as const },
     }
     const { items } = await looked(mail(60), [slow])
     expect(items).toEqual([

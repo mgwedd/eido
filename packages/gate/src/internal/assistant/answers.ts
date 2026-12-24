@@ -14,7 +14,7 @@ import { decideItem } from "../decisions/places"
 import { onlyKeys, requiredText } from "./args"
 import type { Args } from "./args"
 import { HIDDEN } from "./shown"
-import type { AssistantContext } from "./types"
+import type { AssistantContext, WithheldReason } from "./types"
 import { WorkUnavailable } from "./work"
 
 // ask_local (#1338): the remote assistant asks a question, core's Ask answers it on the local
@@ -45,17 +45,6 @@ const UNAVAILABLE = "eido cannot answer this right now"
 /** The one text the remote client sees for every withheld answer and for no match. */
 export const WITHHELD_MESSAGE =
   "eido has no answer it can send for that question"
-
-/** Why an answer did not reach the remote client; written to the local audit only. */
-export type WithheldReason =
-  | "too_long"
-  | "address"
-  | "mail_header"
-  | "sensitive"
-  | "verbatim"
-  | "no_match"
-  | "declined"
-  | "not_open"
 
 const HEADER_NAMES =
   "from|to|cc|bcc|subject|date|reply-to|sender|message-id|in-reply-to|references|received|return-path|content-type|content-transfer-encoding|content-disposition|mime-version"

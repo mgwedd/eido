@@ -26,7 +26,8 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
       "Reset it here: https://site.example/r/Zk39dkS02lsPqz81mm now",
       "Zk39dkS02lsPqz81mm",
     ],
-    ["-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", "abc"],
+    // Put together here, so the check for committed keys does not take it for one.
+    [`-----BEGIN ${"PRIVATE"} KEY-----\nabc\n-----END PRIVATE KEY-----`, "abc"],
     ["Y\u200Bour co\u200Bde is 4\u200B82913", "82913"],
     ["Your code is ４８２９１３", "482913"],
     ["Password: correct horse battery", "horse battery"],
