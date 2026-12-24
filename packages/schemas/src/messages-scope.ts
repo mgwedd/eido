@@ -27,10 +27,15 @@ const byRule = (conversation: MessagesConversation): boolean =>
   conversation.participants.length === 1 &&
   conversation.participants.every(personHandle)
 
+/** The other person's handle in a direct conversation's guid, `<service>;-;<handle>`. */
+const handleIn = (guid: string): string | undefined =>
+  guid.split(";-;")[1]?.toLowerCase()
+
 /**
  * The conversations `allowlist` opens, by guid. `conversations` is in the reader's order, newest
  * first. One the owner picked is open even while the reader does not list it, so a picked guid is
- * never dropped here; the rule opens only what the reader reports now.
+ * never dropped here; the rule opens only what the reader reports now. An exception is about the
+ * person: macOS can give the same person a new guid, so their handle is matched as well.
  */
 export function messagesScope(
   allowlist: GateMessagesAllowlist,
@@ -41,10 +46,25 @@ export function messagesScope(
   )
   if (allowlist.everyoneWrittenTo !== true) return open
   const except = new Set(allowlist.except)
+  const people = new Set(
+    [...except]
+      .flatMap((guid) => [
+        handleIn(guid),
+        ...(conversations.find((known) => known.guid === guid)?.participants ??
+          []),
+      ])
+      .map((handle) => handle?.toLowerCase())
+  )
   for (const conversation of conversations) {
     if (open.size >= MAX_OPEN_CONVERSATIONS) break
     const { guid } = conversation
-    if (!open.has(guid) && !except.has(guid) && byRule(conversation))
+    const [person] = conversation.participants
+    if (
+      !open.has(guid) &&
+      !except.has(guid) &&
+      !people.has(person?.toLowerCase()) &&
+      byRule(conversation)
+    )
       open.set(guid, "written_to")
   }
   return open

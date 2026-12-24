@@ -6,7 +6,7 @@ import { pendingIntents } from "../intents"
 
 type Summary = GatePendingIntentList["intents"][number]
 
-/** The list schema's limit on `title`. */
+/** The list schema's limit on `title` and `subtitle`. */
 const MAX_TITLE_CHARS = 300
 
 /** What the payload itself calls the item, on one line, or undefined when it names none. */
@@ -45,9 +45,30 @@ export function displayOf(
 }
 
 /**
+ * Who a waiting text goes to: the handle, after the name when there is one. Left out when it is too
+ * long for a list, never cut: a shortened handle could be read as another person's.
+ */
+export function recipientOf(
+  intentKind: string,
+  payloadJson: string
+): Pick<Summary, "subtitle"> {
+  if (intentKind !== "messages.send") return {}
+  let checked: ReturnType<typeof validateIntent>
+  try {
+    checked = validateIntent(JSON.parse(payloadJson))
+  } catch {
+    return {}
+  }
+  if (!checked.ok || checked.value.kind !== "messages.send") return {}
+  const { name, to } = checked.value.args
+  const subtitle = name === undefined ? to : `${name} (${to})`
+  return subtitle.length > MAX_TITLE_CHARS ? {} : { subtitle }
+}
+
+/**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`BATCH_KINDS`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits. Only the phone listener adds them: its session can already read each full payload.
+ * what waits, and for a text who it goes to. Only the phone listener adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
@@ -61,6 +82,10 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
     const payload = payloads.get(summary.id)
     return payload === undefined
       ? summary
-      : { ...summary, ...displayOf(summary.kind, payload) }
+      : {
+          ...summary,
+          ...displayOf(summary.kind, payload),
+          ...recipientOf(summary.kind, payload),
+        }
   })
 }

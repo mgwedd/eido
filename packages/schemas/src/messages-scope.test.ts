@@ -42,9 +42,24 @@ test("the rule opens one person the owner wrote to, and nothing else", () => {
 test("an exception holds against the rule, and a pick wins over an exception", () => {
   const scope = messagesScope(
     { conversations: ["b"], everyoneWrittenTo: true, except: ["a", "b"] },
-    [chat("a"), chat("b")]
+    [chat("a"), chat("b", { participants: ["+15555550102"] })]
   )
   expect([...scope]).toEqual([["b", "picked"]])
+})
+
+test("an exception follows the person to another conversation with them", () => {
+  const allowlist = {
+    conversations: [],
+    everyoneWrittenTo: true as const,
+    except: ["iMessage;-;+15555550101", "SMS;-;Sam@example.org"],
+  }
+  const scope = messagesScope(allowlist, [
+    // The excepted guid itself is gone from Messages here.
+    chat("any;-;+15555550101"),
+    chat("any;-;sam@example.org", { participants: ["sam@example.org"] }),
+    chat("any;-;+15555550102", { participants: ["+15555550102"] }),
+  ])
+  expect([...scope.keys()]).toEqual(["any;-;+15555550102"])
 })
 
 test("the rule stops at 1000 and keeps the newest", () => {

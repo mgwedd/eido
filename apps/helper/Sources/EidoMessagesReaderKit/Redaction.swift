@@ -51,7 +51,7 @@ public enum OneTimeCode {
 
   /// Words that mean a code but also have everyday meanings, so they do not mark a link.
   private static let codeWords = [
-    "code", #"\botp\b"#, #"\bpin\b"#, #"\b2fa\b"#, "bestatigung", #"\b(?:m|sms|push|photo|chip)?-?tan\b"#,
+    "code", #"\botp\b"#, #"\bpin\b"#, #"\b0fa\b"#, "bestatigung", #"\b(?:m|sms|push|photo|chip)?-?tan\b"#,
     "codigo", #"\bclave\b"#, "codice", #"kod(?:en|et|em|u|un|unuz|unu)?\b"#, #"код(?:а|у|ом|е|ы)?\b"#,
     "コード", "코드",
   ]
