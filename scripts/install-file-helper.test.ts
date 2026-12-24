@@ -12,6 +12,7 @@ import { stackHere } from "./helper-install.test-support.ts"
 import {
   finish,
   helperFileName,
+  installDirOf,
   installFileHelper,
   pinLines,
 } from "./install-file-helper.ts"
@@ -81,6 +82,18 @@ describe("install-file-helper", () => {
       chmodSync(dir, 0o700)
     }
   )
+
+  test("goes beside the stack's data when no directory is given", () => {
+    const mac = { platform: "darwin", env: {}, home: "/Users/o" } as const
+    expect(installDirOf([], mac)).toBe(
+      "/Users/o/Library/Application Support/eido-dev/file-helper"
+    )
+    expect(
+      installDirOf([], { ...mac, env: { EIDO_STACK_DIR: "/Volumes/e" } })
+    ).toBe("/Volumes/e/file-helper")
+    expect(installDirOf(["/opt/f"], mac)).toBe("/opt/f")
+    expect(() => installDirOf(["/opt/f", "/opt/g"], mac)).toThrow("usage")
+  })
 
   test("names the Windows binary with .exe", () => {
     expect(helperFileName("win32")).toBe("eido-file-helper.exe")
