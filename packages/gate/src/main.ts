@@ -35,6 +35,7 @@ import {
 } from "./internal/apple/apple-writers"
 import { thingsProbe } from "./internal/things/things-adapter"
 import { thingsRunner } from "./internal/things/runner"
+import { oneListAtATime } from "./internal/things/list-turns"
 import { watchThings } from "./internal/things/things-settled"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
@@ -1042,7 +1043,9 @@ export async function runGate(
       db,
       now: () => now().getTime(),
     })
-    const things = watchThings(thingsRunner(sessionBridge), {
+    // Reads and writes share it, so a list read that began before a write is not handed out after it.
+    const thingsScripts = oneListAtATime(thingsRunner(sessionBridge))
+    const things = watchThings(thingsScripts, {
       db,
       now: () => now().getTime(),
     })
@@ -1190,7 +1193,7 @@ export async function runGate(
       mail === undefined
         ? () => Promise.reject(new Error("Bridge is not configured"))
         : bridgeTransport(mail, { tracker, ownerAddress: calendarOwner })
-    const thingsTransport = createThingsTransport(thingsRunner(sessionBridge))
+    const thingsTransport = createThingsTransport(thingsScripts)
     const appleTransport = createAppleTransport(appleRunner)
     const messagesTransport = createMessagesTransport({
       bridge: sessionBridge,

@@ -252,6 +252,26 @@ describe("status tools", () => {
   })
 })
 
+describe("connector_health for Things", () => {
+  it.each([
+    ["timeout", "timeout"],
+    ["not_open", "app_not_open"],
+  ])("tells %s apart from any other error", async (lastError, reason) => {
+    const { context: ctx } = context()
+    ctx.db
+      .prepare(
+        "UPDATE connectors SET health = 'degraded', last_error = ? WHERE name = 'things'"
+      )
+      .run(lastError)
+    const result = value(await run("connector_health", {}, ctx))
+    expect(result["connectors"]).toEqual(
+      expect.arrayContaining([
+        { name: "things", enabled: true, health: "degraded", reason },
+      ])
+    )
+  })
+})
+
 describe("Things reads", () => {
   it("reads one list through the data plane and drops notes", async () => {
     const { context: ctx, requests } = context({

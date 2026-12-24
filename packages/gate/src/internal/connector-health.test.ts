@@ -131,6 +131,19 @@ describe("gate-owned connector health", () => {
     expect(failAt(5_000, "handshake_failed")).toBe(30)
   })
 
+  it("asks an app that was not open again as soon as the first probe allows", () => {
+    const db = setup()
+    for (const at of [1_000, 2_000, 3_000, 4_000]) {
+      const attempt = beginConnectorRead(db, "mail", at)
+      recordConnectorReadFailure(db, "mail", "not_open", attempt, at)
+    }
+    expect(getConnectorHealth(db)[0]).toMatchObject({
+      health: "open",
+      lastError: "not_open",
+      nextAttemptAt: new Date(4_020).toISOString(),
+    })
+  })
+
   it("counts Bridge not answering as staying on this Mac, since it reads from no host", () => {
     const db = openControlDb(":memory:")
     databases.push(db)

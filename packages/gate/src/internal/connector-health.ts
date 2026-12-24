@@ -221,13 +221,16 @@ export type ReadFailureCode =
   | "unreachable"
   | "timeout"
   | "unavailable"
+  /** The app on this Mac that answers for the connector is not running. */
+  | "not_open"
   | "rate_limited"
   /** The upstream answered 402: SimpleFIN Bridge reads nothing until it is paid. */
   | "payment_required"
 
 /**
  * Whether a failure stayed on this Mac: nothing reached a service that would need fewer requests.
- * It is an internet read that never connected, or Proton Bridge, an app here, not answering.
+ * It is an internet read that never connected, or an app here that is not open (Things) or not
+ * answering (Proton Bridge).
  */
 function failedOnThisMac(
   errorCode: ReadFailureCode,
@@ -235,6 +238,7 @@ function failedOnThisMac(
 ): boolean {
   return (
     errorCode === "unreachable" ||
+    errorCode === "not_open" ||
     (errorCode === "handshake_failed" && manifest.egress.hosts.length === 0)
   )
 }

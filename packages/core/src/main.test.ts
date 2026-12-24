@@ -3493,6 +3493,73 @@ describe("createThingsSyncRuntime", () => {
       db.close()
     })
 
+    it("leaves Things alone for five times as long as a run that failed slowly", async () => {
+      let answer = () => Promise.reject<GateThingsTodoItem[]>(new Error("slow"))
+      const { db, state, sync, minutes } = scheduled(() => {
+        state.at += 45_000
+        return answer()
+      })
+      await sync.tick()
+      expect(state.reads).toBe(1)
+      await minutes(3)
+      await sync.freshen(5000)
+      expect(state.reads).toBe(1)
+      answer = () => Promise.resolve([])
+      await minutes(1)
+      expect(state.reads).toBe(2)
+      db.close()
+    })
+
+    it("rests no longer than until the next read is due, and not across a sleep", async () => {
+      let took = 4 * 60_000
+      const { db, state, sync, minutes } = scheduled(() => {
+        state.at += took
+        return Promise.reject(new Error("slow"))
+      })
+      await sync.tick()
+      took = 60_000
+      state.at += 60_000
+      await sync.tick()
+      // The gap since the last tick is a sleep, so the rest is over.
+      expect(state.reads).toBe(2)
+      await minutes(4)
+      expect(state.reads).toBe(2)
+      took = 8 * 3_600_000
+      await minutes(1)
+      expect(state.reads).toBe(3)
+      took = 0
+      await minutes(1)
+      expect(state.reads).toBe(4)
+      db.close()
+    })
+
+    it("does not rest when only the owner's pick was missing", async () => {
+      const db = openDataDb(":memory:")
+      let at = 0
+      let reads = 0
+      const sync = createThingsSyncRuntime({
+        db,
+        gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+        client: clientOf(() => {
+          reads += 1
+          at += 20_000
+          return Promise.resolve([thingsTodo("t-1")])
+        }),
+        entities: {
+          entityForAccount: () => Promise.resolve(null),
+          getDefaultEntityId: () => Promise.resolve(null),
+        },
+        readEveryMs: EVERY,
+        log: () => undefined,
+        now: () => at,
+      })
+      await sync.tick()
+      at += 60_000
+      await sync.tick()
+      expect(reads).toBe(10)
+      db.close()
+    })
+
     it("reads before a question only when the last read is two minutes old", async () => {
       const { db, state, sync } = scheduled()
       await sync.tick()

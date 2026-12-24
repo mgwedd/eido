@@ -3,10 +3,13 @@ import {
   createAppleClient,
   createFileClient,
   createMessagesClient,
+  createThingsClient,
 } from "./client"
 import { READER_TIMEOUT_MS } from "./messages/reader-client"
 import { APPLE_BRIDGE_TIMEOUT_MS } from "./apple/runner"
 import { BRIDGE_TIMEOUT_MS as FILE_BRIDGE_TIMEOUT_MS } from "./files/file-helper"
+import { LIST_BUDGET_MS } from "./things/list-turns"
+import { BRIDGE_SCRIPT_TIMEOUT_MS } from "./things/runner"
 import { socketAddress } from "./test-fixtures"
 
 // The gate waits on the session bridge for these durations; a client that gives up sooner
@@ -37,6 +40,13 @@ describe("gate client default timeouts", () => {
     const armed = await armedTimeout(() => client.listCalendars())
     expect(armed).toBe(60_000)
     expect(armed).toBeGreaterThan(APPLE_BRIDGE_TIMEOUT_MS)
+  })
+
+  test("the Things client waits longer than a list read may take, its turn included", async () => {
+    const client = createThingsClient({ socketPath })
+    const armed = await armedTimeout(() => client.listTodos("Today"))
+    expect(armed).toBeGreaterThan(LIST_BUDGET_MS)
+    expect(armed).toBeGreaterThan(BRIDGE_SCRIPT_TIMEOUT_MS)
   })
 
   test("the Messages client waits longer than the gate's reader wait", async () => {
