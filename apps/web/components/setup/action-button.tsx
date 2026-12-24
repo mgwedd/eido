@@ -1,0 +1,152 @@
+"use client"
+
+import { ExternalLink } from "lucide-react"
+import Link from "next/link"
+import * as React from "react"
+
+import type { SetupActionView } from "@eido/schemas"
+import { Button, buttonVariants } from "@eido/ui/components/button"
+import { cn } from "@eido/ui/lib/utils"
+import { SettingForm } from "@/components/setup/setting-form"
+import { TerminalCommand } from "@/components/setup/terminal-command"
+import { askRepair, refusalLine } from "@/lib/setup/setup"
+import { thingHref } from "@/lib/setup/thing"
+
+type Of<K extends SetupActionView["kind"]> = Extract<
+  SetupActionView,
+  { kind: K }
+>
+
+const PRIVACY = "Privacy & Security"
+/** Where each pane is, with the names macOS shows. */
+const PANE: Record<Of<"mac">["pane"], readonly string[]> = {
+  automation: [PRIVACY, "Automation"],
+  calendars: [PRIVACY, "Calendars"],
+  reminders: [PRIVACY, "Reminders"],
+  "full-disk-access": [PRIVACY, "Full Disk Access"],
+  "login-items": ["General", "Login Items & Extensions"],
+  filevault: [PRIVACY, "FileVault"],
+}
+
+function MacSetting({ action }: { action: Of<"mac"> }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm font-medium">{action.label}</p>
+      <div className="flex flex-col gap-0.5 rounded-xl border bg-muted/50 px-3 py-2.5">
+        <span className="text-xs text-muted-foreground">
+          {["System Settings on the Mac", ...PANE[action.pane]].join(" › ")}
+        </span>
+        <span className="text-sm break-words">{action.where}</span>
+      </div>
+    </div>
+  )
+}
+
+function RepairButton({
+  action,
+  primary,
+  onDone,
+}: {
+  action: Of<"repair">
+  primary: boolean
+  onDone: () => void
+}) {
+  const [state, setState] = React.useState<"idle" | "busy" | "asked">("idle")
+  const [refusal, setRefusal] = React.useState<string | null>(null)
+  async function repair() {
+    setState("busy")
+    setRefusal(null)
+    const refused = refusalLine(await askRepair(action.repair))
+    setRefusal(refused)
+    setState(refused === null ? "asked" : "idle")
+    if (refused === null) onDone()
+  }
+  const line = { idle: "", busy: "Asking the Mac…", asked: "On it." }[state]
+  return (
+    <div className="flex flex-col gap-2">
+      <Button
+        variant={primary ? "default" : "outline"}
+        disabled={state === "busy"}
+        onClick={() => void repair()}
+        className="h-11 self-start px-4"
+      >
+        {action.label}
+      </Button>
+      <p
+        role="status"
+        data-region="repair"
+        className={line === "" ? "sr-only" : "text-sm text-muted-foreground"}
+      >
+        {line}
+      </p>
+      {refusal === null ? null : (
+        <p role="alert" className="text-sm text-destructive">
+          {refusal}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * What a person presses, or does on the Mac, for one step or one fix. The label and everything in
+ * it come from eido's own declarations. `onDone` runs once the Mac took it, to look again.
+ */
+function ActionButton({
+  action,
+  primary = true,
+  onDone,
+}: {
+  action: SetupActionView
+  primary?: boolean
+  onDone: () => void
+}) {
+  const button = cn(
+    buttonVariants({ variant: primary ? "default" : "outline" }),
+    "h-11 self-start px-4"
+  )
+  switch (action.kind) {
+    case "open":
+      return (
+        <Link
+          href={thingHref(
+            action.thing,
+            Object.fromEntries(
+              (action.params ?? []).map(({ name, value }) => [name, value])
+            )
+          )}
+          className={button}
+        >
+          {action.label}
+        </Link>
+      )
+    case "link":
+      // Only a real web address becomes a link, whatever sent it.
+      return action.url.startsWith("https://") ? (
+        <a
+          href={action.url}
+          target="_blank"
+          rel="noreferrer"
+          className={button}
+        >
+          {action.label}
+          <ExternalLink aria-hidden />
+          <span className="sr-only">, opens in a new tab</span>
+        </a>
+      ) : (
+        <p className="text-sm break-words">
+          {action.label}: {action.url}
+        </p>
+      )
+    case "terminal":
+      return <TerminalCommand label={action.label} command={action.command} />
+    case "mac":
+      return <MacSetting action={action} />
+    case "setting":
+      return <SettingForm action={action} primary={primary} onDone={onDone} />
+    case "repair":
+      return <RepairButton action={action} primary={primary} onDone={onDone} />
+  }
+}
+
+export { ActionButton }

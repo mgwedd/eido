@@ -1,0 +1,141 @@
+"use client"
+
+import { KeyRound } from "lucide-react"
+import * as React from "react"
+
+import { Button } from "@eido/ui/components/button"
+import { Field, FieldError, FieldLabel } from "@eido/ui/components/field"
+import { Input } from "@eido/ui/components/input"
+import {
+  readFields,
+  refusedField,
+  saveSettings,
+  type SettingAction,
+} from "@/lib/setup/setup"
+
+type FormState =
+  | { status: "idle" }
+  | { status: "saving" }
+  | { status: "saved" }
+  | { status: "refused"; problems: Record<string, string>; message?: string }
+
+/** The settings eido writes itself. A fixed value asks nothing; the button is then the whole form. */
+function SettingForm({
+  action,
+  primary,
+  onDone,
+}: {
+  action: SettingAction
+  primary: boolean
+  onDone: () => void
+}) {
+  const id = React.useId()
+  const form = React.useRef<HTMLFormElement>(null)
+  const [typed, setTyped] = React.useState<Record<string, string>>({})
+  const [state, setState] = React.useState<FormState>({ status: "idle" })
+  const problems = state.status === "refused" ? state.problems : {}
+  const asked = action.settings.filter(({ value }) => value === undefined)
+  const busy = state.status === "saving"
+
+  function refuse(found: Record<string, string>) {
+    setState({ status: "refused", problems: found })
+    const [first] = asked.filter(({ key }) => found[key] !== undefined)
+    if (first !== undefined)
+      form.current
+        ?.querySelector<HTMLInputElement>(`[name="${first.key}"]`)
+        ?.focus()
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    const read = readFields(action.settings, typed)
+    if (!read.ok) {
+      refuse(read.problems)
+      return
+    }
+    setState({ status: "saving" })
+    const outcome = await saveSettings(read.set)
+    if (outcome.status === "ok") {
+      setState({ status: "saved" })
+      onDone()
+      return
+    }
+    const found = refusedField(asked, outcome.message)
+    if (found === undefined)
+      setState({ status: "refused", problems: {}, message: outcome.message })
+    else refuse(found)
+  }
+
+  const line =
+    state.status === "saved"
+      ? "Saved. eido is restarting that part."
+      : busy
+        ? "Saving…"
+        : ""
+  return (
+    <form
+      ref={form}
+      noValidate
+      onSubmit={(event) => void submit(event)}
+      className="flex flex-col gap-4"
+    >
+      {asked.map((field) => {
+        const problem = problems[field.key]
+        const input = `${id}-${field.key}`
+        return (
+          <Field key={field.key} data-invalid={problem !== undefined}>
+            <FieldLabel htmlFor={input}>{field.ask ?? action.label}</FieldLabel>
+            <Input
+              id={input}
+              name={field.key}
+              value={typed[field.key] ?? ""}
+              placeholder={field.hint}
+              maxLength={300}
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              disabled={busy}
+              aria-invalid={problem !== undefined}
+              aria-describedby={
+                problem === undefined ? undefined : `${input}-problem`
+              }
+              onChange={(event) => {
+                const { value } = event.target
+                setTyped((before) => ({ ...before, [field.key]: value }))
+              }}
+              className="h-11"
+            />
+            {problem === undefined ? null : (
+              <FieldError id={`${input}-problem`}>{problem}</FieldError>
+            )}
+          </Field>
+        )
+      })}
+      <Button
+        type="submit"
+        variant={primary ? "default" : "outline"}
+        disabled={busy}
+        className="h-11 self-start px-4"
+      >
+        <KeyRound aria-hidden />
+        {action.label}
+      </Button>
+      <p
+        role="status"
+        data-region="setting"
+        className={line === "" ? "sr-only" : "text-sm text-muted-foreground"}
+      >
+        {line}
+      </p>
+      {state.status === "refused" && state.message !== undefined ? (
+        <p role="alert" className="text-sm text-destructive">
+          {state.message}
+        </p>
+      ) : null}
+    </form>
+  )
+}
+
+export { SettingForm }
