@@ -669,7 +669,9 @@ describe("foreground lane", () => {
   test("queued background batches do not delay the ask beyond the running batch", async () => {
     ingestMatching(db, 1, "invoice")
     const lane = laneClient([JSON.stringify(INVOICE_PLAN), "paid [M1]"])
-    const queue = createInferenceQueue(lane.client)
+    const queue = createInferenceQueue(lane.client, {
+      foregroundHoldMs: 0,
+    })
     const background = queue.runBatched(
       ["bg1", "bg2", "bg3"],
       { tokensOf: () => 1, maxBatchTokens: 1 },

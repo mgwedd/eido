@@ -71,6 +71,9 @@ const ROUTE_SEARCH = JSON.stringify({
   wants: "find",
 })
 
+/** A route reply that does not parse, so the turn runs a search with its own plan step. */
+const UNUSABLE_ROUTE = "not a route"
+
 /** A gate on a Unix socket that serves the bucket list and a remote reply, and 404s the rest. */
 async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
   const seen: string[] = []
@@ -468,7 +471,7 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
   it("runs a bucket naming apple-on-device on the local model when no socket is set", async () => {
     gate = await startFakeGate([APPLE_BUCKET])
     const local = await startLocalModel([
-      ROUTE_SEARCH,
+      UNUSABLE_ROUTE,
       REMOTE_PLAN,
       "The invoice was paid [M1].",
     ])
@@ -482,7 +485,7 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
 
     expect(status).toBe(200)
     expect(answer).toMatchObject(ANSWERED)
-    // The assigned plan step still runs, on the local model in place of the absent helper.
+    // The plan step the unusable route left runs on the local model in place of the absent helper.
     expect(localSteps(local.model)).toEqual([
       "ask.route",
       "ask.plan",
@@ -499,7 +502,7 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
         : { json: { ok: true, result: { text: REMOTE_PLAN } } }
     )
     const local = await startLocalModel([
-      ROUTE_SEARCH,
+      UNUSABLE_ROUTE,
       "The invoice was paid [M1].",
     ])
     model = local.model
@@ -519,10 +522,33 @@ describe("the on-device socket (EIDO_ON_DEVICE_SOCKET)", () => {
     expect(gate.seen).not.toContain("POST /inference/remote")
   })
 
+  it("adds no plan step to a routed search: the router already wrote the plan on this Mac", async () => {
+    gate = await startFakeGate([APPLE_BUCKET])
+    helper = await startFakeHelper(() => ({
+      json: { ok: true, result: { available: true, text: REMOTE_PLAN } },
+    }))
+    const local = await startLocalModel([
+      ROUTE_SEARCH,
+      "The invoice was paid [M1].",
+    ])
+    model = local.model
+
+    const { answer } = await askPlane({
+      EIDO_GATE_SOCKET: gate.socketPath,
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: local.port,
+      EIDO_ON_DEVICE_SOCKET: helper.socketPath,
+    })
+
+    expect(answer).toMatchObject(ANSWERED)
+    expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
+    expect(helper.requests).toEqual([])
+  })
+
   it("falls back to the local model when the helper's socket cannot be reached", async () => {
     gate = await startFakeGate([APPLE_BUCKET])
     const local = await startLocalModel([
-      ROUTE_SEARCH,
+      UNUSABLE_ROUTE,
       REMOTE_PLAN,
       "The invoice was paid [M1].",
     ])

@@ -65,9 +65,10 @@ export interface AskRoutingDeps {
   /** Answers a chat route. Unset, a chat route is answered by search, as before routing. */
   chat?: AskChatHandler
   /**
-   * Whether a signed assignment sends `ask.plan` to a bucket. When it does, a search route runs
+   * Whether a signed assignment sends `ask.plan` to a vendor. When it does, a search route runs
    * the plan step on the assigned model, as an unrouted turn does, and the router only picks the
-   * route. Unset or failing, the router's plan is used.
+   * route. An assignment to a model on this Mac does not count: the router's call has already
+   * written the plan, and a second one would only add a wait. Unset or failing, the router's plan is used.
    */
   planAssigned?: () => Promise<boolean>
   /**
@@ -128,7 +129,8 @@ export interface AskDeps {
    * Hears the answer step's text as the local model writes it, for a streamed response. The text
    * is provisional: counts are filled in and citation tags are left out, and the returned
    * `AskResult` replaces it. Never called for a result built by code (no match, refused, settings
-   * mode) or when the answer step runs on a remote or Apple provider.
+   * mode) or when a remote or Apple provider wrote the answer; an answer that falls back to the
+   * local model is heard.
    */
   onText?: (delta: string) => void
   /**

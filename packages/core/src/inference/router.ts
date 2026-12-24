@@ -1,4 +1,5 @@
 import type { GateInferenceRoutes, InferenceBucket } from "@eido/schemas"
+import { AppleDeclinedError } from "./apple"
 import { estimateTokens } from "./budget"
 import { promptText } from "./request"
 import {
@@ -20,7 +21,8 @@ import type {
 // `escalateTo` the steps after it; local is the final, implicit step, so a remote provider is
 // never required. A step that errors, times out, refuses, or answers with an empty reply, with
 // text that is not JSON, or with JSON that fails the request's schema hands the same request to
-// the next step. A caller abort is rethrown and never escalates.
+// the next step. A request the Apple step declines runs on local at once, outside that step's time
+// limit and past any later step. A caller abort is rethrown and never escalates.
 
 type Step = InferenceBucket["provider"]
 
@@ -227,6 +229,27 @@ function matchesSchema(schema: unknown, value: unknown): boolean {
   return true
 }
 
+/**
+ * One request's `onText` across the steps that try it. Each step writes the reply from its start,
+ * so a later step is heard only where it goes on from what an earlier one already showed.
+ */
+function sharedText(
+  onText: ((delta: string) => void) | undefined
+): () => ((delta: string) => void) | undefined {
+  let shown = ""
+  return () => {
+    if (onText === undefined) return undefined
+    let text = ""
+    return (delta) => {
+      text += delta
+      if (text.length <= shown.length || !text.startsWith(shown)) return
+      const added = text.slice(shown.length)
+      shown = text
+      onText(added)
+    }
+  }
+}
+
 export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
   const { local, remote, apple, routes, log } = deps
   const timeoutMs = deps.remoteTimeoutMs ?? DEFAULT_REMOTE_TIMEOUT_MS
@@ -263,14 +286,28 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
         { once: true }
       )
     })
+    let over = false
+    const onText = opts?.onText
+    const attemptOpts: CompleteOptions = {
+      signal,
+      ...(onText === undefined
+        ? {}
+        : {
+            onText: (delta) => {
+              // A provider that writes on after its attempt ended is not heard.
+              if (!over) onText(delta)
+            },
+          }),
+    }
     try {
-      return await Promise.race([provider.complete(req, { signal }), expired])
+      return await Promise.race([provider.complete(req, attemptOpts), expired])
     } catch (error) {
       // A provider that honours the signal rejects with its own abort error; name the cause.
       if (timeout.signal.aborted && opts?.signal?.aborted !== true)
         throw new RemoteTimeoutError()
       throw error
     } finally {
+      over = true
       clearTimeout(timer)
     }
   }
@@ -300,6 +337,11 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
       const bucket = matchBucket(await buckets(), req)
       if (bucket === undefined) return local.complete(req, opts)
       const steps = chainOf(bucket)
+      const nextText = sharedText(opts?.onText)
+      const stepOpts = (): CompleteOptions | undefined => {
+        const onText = nextText()
+        return onText === undefined ? opts : { ...opts, onText }
+      }
       for (const [index, provider] of steps.entries()) {
         if (index > 0) opts?.signal?.throwIfAborted()
         try {
@@ -307,7 +349,7 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
             provider,
             index,
             req,
-            opts,
+            stepOpts(),
             bucket.sources !== undefined
           )
           // An empty Apple slot is local, not a failure.
@@ -316,6 +358,8 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
           checkReply(reply, req)
           return reply
         } catch (error) {
+          if (error instanceof AppleDeclinedError)
+            return local.complete(req, stepOpts())
           // The caller gave up: running the request again would answer nobody.
           if (opts?.signal?.aborted === true) throw error
           const next = steps[index + 1]
@@ -332,7 +376,7 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
           }
         }
       }
-      return local.complete(req, opts)
+      return local.complete(req, stepOpts())
     },
   }
 }

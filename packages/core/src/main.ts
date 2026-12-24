@@ -1268,7 +1268,6 @@ function createModelQueueProvider(
                 : {
                     apple: createAppleOnDeviceClient({
                       socketPath: onDeviceSocket,
-                      local: client,
                       onFallback: (reason) =>
                         log("inference.apple_fallback", { reason }),
                     }),
@@ -1276,7 +1275,8 @@ function createModelQueueProvider(
               routes: inference.routes,
               remoteTimeoutMs: INFERENCE_PROVIDER_TIMEOUT_MS,
               log,
-            })
+            }),
+            { log }
           )
           return { queue, local: client }
         } catch (error) {
@@ -2384,8 +2384,9 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
 
 /**
  * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call, and a
- * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a bucket,
- * so the router never takes over a request the owner assigned. Failing to read the buckets counts
+ * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a vendor,
+ * so the router never takes over a request the owner assigned. Under an assignment to a model on
+ * this Mac the router's own plan stands: a second local step would only add a wait. Failing to read the buckets counts
  * as no assignment: the router's plan is local. An owner's propose route goes to the proposer behind
  * POST /proposals (#1295), which only queues intents for approval.
  * `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
@@ -2407,9 +2408,9 @@ function askRouting(
     chat: (question, _topic, client) => runChat(question, chat, client),
     ...(propose === undefined ? {} : { propose: (text) => propose(text) }),
     planAssigned: async () =>
-      (await inference.routes()).buckets.some((bucket) =>
+      typeof (await inference.routes()).buckets.find((bucket) =>
         bucket.kinds.includes("ask.plan")
-      ),
+      )?.provider === "object",
   }
 }
 
