@@ -1644,6 +1644,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     model: accessModel,
     opensArea: ahead.opensArea,
     worthJudging: ahead.worthJudging,
+    terms: ahead.terms,
     wanted: ahead.want,
   })
   const passwordAbort = new AbortController()
@@ -2029,6 +2030,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           return look.look(job, signal)
         case "look_texts":
           return look.texts(job, signal)
+        case "text_target":
+          return look.target(job, signal)
         case "ask": {
           // Local model only (#1338): the question came from outside, and the answer leaves. It
           // stops at the gate's deadline, or when core stops.

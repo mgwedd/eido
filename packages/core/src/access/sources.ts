@@ -49,6 +49,7 @@ export function createAskSources(deps: {
   const { db, reader, model, party } = deps
   const { layers, terms } = deps.rules
   const facts = new Map<string, UsedSource>()
+  const names = new Map<string, readonly string[]>()
   const itemOf = new Map<string, string>()
 
   async function judge(
@@ -107,7 +108,8 @@ export function createAskSources(deps: {
             level !== undefined &&
             level.see >= ANSWER_FROM &&
             !(found.sensitive && level.hide.includes("sensitive"))
-          if (open)
+          if (open) {
+            names.set(item, unit.names)
             facts.set(item, {
               area: unit.area,
               id: unit.id,
@@ -118,6 +120,7 @@ export function createAskSources(deps: {
               matches: found.matches,
               sensitive: found.sensitive,
             })
+          }
           byItem.set(
             item,
             open
@@ -160,7 +163,15 @@ export function createAskSources(deps: {
       const items = new Set(
         documents.flatMap((sha256) => itemOf.get(sha256) ?? [])
       )
-      return [...items].flatMap((item) => facts.get(item) ?? [])
+      // The gate hides them all wherever it hides any, so each is named once.
+      const named = new Set<string>()
+      return [...items].flatMap((item) => {
+        const source = facts.get(item)
+        if (source === undefined) return []
+        const fresh = (names.get(item) ?? []).filter((name) => !named.has(name))
+        fresh.forEach((name) => named.add(name))
+        return [{ ...source, names: fresh }]
+      })
     },
   }
 }

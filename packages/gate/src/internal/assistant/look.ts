@@ -75,7 +75,7 @@ export const LOOK_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-const UNAVAILABLE = "eido cannot answer this right now"
+export const UNAVAILABLE = "eido cannot answer this right now"
 
 type Decided = { fact: Fact; level: AccessDecision }
 
@@ -86,7 +86,8 @@ const PARTS = {
   every: "every",
 } as const
 
-async function ask(
+/** Asks core; undefined when it did not answer in time. */
+export async function askCore(
   context: AssistantContext,
   job: WorkJob,
   timeoutMs: number
@@ -99,7 +100,23 @@ async function ask(
   }
 }
 
-function decideFact(
+/** The topics core has to judge an item of an area for, as the signed rules define each. */
+export function topicsOf(
+  { access }: AssistantContext,
+  area: LookArea
+): { id: string; name: string; about: string }[] {
+  const topics = new Map(
+    access()
+      .layers.flatMap((layer) => layer.groups)
+      .reverse()
+      .filter((group) => group.kind === "topic" && group.areas.includes(area))
+      .map(({ id, name, about }) => [id, { id, name, about }])
+  )
+  // An item no topic was judged for only closes, so leaving some out opens nothing.
+  return [...topics.values()].slice(0, MOST_TOPICS)
+}
+
+export function decideFact(
   context: AssistantContext,
   area: LookArea,
   fact: Fact
@@ -111,6 +128,23 @@ function decideFact(
     matches: fact.matches,
   })
 }
+
+/**
+ * Whether the party may act on whoever the item is with. A step goes to a person, so a line has to
+ * name them, or everyone. One for this item alone, or for a kind of sender, which only core can
+ * tell here, holds a step back and never lets it go.
+ */
+export const mayAct = (
+  context: AssistantContext,
+  area: LookArea,
+  fact: Fact
+): boolean =>
+  decideFact(context, area, fact).act > 0 &&
+  decideItem(context.access().layers, context.party, {
+    area,
+    facts: factsOf(fact.addresses, []),
+    matches: fact.matches,
+  }).act > 0
 
 /**
  * Whether the words asked for would themselves tell what is hidden: an item that turns up for a
@@ -131,6 +165,19 @@ function tellsHidden(
   }).some((part) => "hidden" in part)
 }
 
+/**
+ * Whether an item beyond the limit may be spoken of: that more match a word is as telling as an
+ * item that does. Its names are not known here, so with people hidden any word could be one.
+ */
+const mayBeShown = (
+  context: AssistantContext,
+  about: string,
+  { fact, level }: Decided
+): boolean =>
+  !level.hide.includes("people") &&
+  !(fact.sensitive && level.hide.includes("sensitive")) &&
+  !tellsHidden(context, about, level, [], "")
+
 /** A second look for addresses, in the disguises `address.ts` knows, line by line. */
 function withoutAddresses(text: string): string {
   const lines = text
@@ -140,8 +187,23 @@ function withoutAddresses(text: string): string {
   return containsAddress(lines) ? HIDDEN : lines
 }
 
+/** An id core made from the text itself, and never one that names anybody. */
+const PLAIN_ID = /^[0-9a-f]{64}$/
+
+/** Whether the item is a text to one person that the rules let the party propose an answer to. */
+const answerable = (
+  context: AssistantContext,
+  area: LookArea,
+  fact: Fact
+): boolean =>
+  area === "texts" &&
+  fact.addresses.length === 1 &&
+  PLAIN_ID.test(fact.id) &&
+  mayAct(context, area, fact)
+
 function itemView(
   context: AssistantContext,
+  area: LookArea,
   { fact, level }: Decided,
   text: Text,
   about: string | undefined
@@ -170,8 +232,10 @@ function itemView(
   // That something private matched the words is as much as saying what it is.
   if (view.withheld === true && about !== undefined) return undefined
   const plain = plainView(view)
-  // An id can be a phone number or an address, and no tool takes one from here.
-  delete plain["id"]
+  // An id can be a phone number or an address, and no tool takes one, but for a text the party may
+  // answer: `propose_text` names who it goes to by the item, which says nothing of them.
+  if (view.withheld === true || !answerable(context, area, fact))
+    delete plain["id"]
   for (const [key, value] of Object.entries(plain))
     if (typeof value === "string") {
       plain[key] = (
@@ -208,15 +272,8 @@ export async function look(
       outcome: "refused",
       message: `the owner's rules do not open this to you: ${AREA_WORDS[area]}`,
     }
-  const topics = new Map(
-    layers
-      .flatMap((layer) => layer.groups)
-      .reverse()
-      .filter((group) => group.kind === "topic" && group.areas.includes(area))
-      .map(({ id, name, about }) => [id, { id, name, about }])
-  )
   const facts = validateGateAssistantLookFacts(
-    await ask(
+    await askCore(
       context,
       {
         kind: "look",
@@ -224,8 +281,7 @@ export async function look(
         ...(about === undefined ? {} : { about }),
         days,
         limit: Math.min(50, limit * SPARE),
-        // An item no topic was judged for only closes, so leaving some out opens nothing.
-        topics: [...topics.values()].slice(0, MOST_TOPICS),
+        topics: topicsOf(context, area),
       },
       FACTS_TIMEOUT_MS
     )
@@ -247,10 +303,11 @@ export async function look(
     readable.length === 0
       ? undefined
       : validateGateAssistantLookTexts(
-          await ask(
+          await askCore(
             context,
             {
               kind: "look_texts",
+              ...(about === undefined ? {} : { about }),
               items: readable.map(({ fact, level }) => {
                 const zone = seeZone(level.see)
                 return {
@@ -260,6 +317,7 @@ export async function look(
                       ? PARTS.who
                       : PARTS[zone],
                   cap: summaryCap(level.see, fact.length),
+                  hide: [...level.hide],
                 }
               }),
             },
@@ -271,13 +329,15 @@ export async function look(
 
   const items: Record<string, string | boolean>[] = []
   let length = 0
-  let more = decided.length > given.length
+  let more = decided
+    .slice(limit)
+    .some((one) => about === undefined || mayBeShown(context, about, one))
   for (const { fact } of readable) {
     const text = texts?.value.items.find((entry) => entry.id === fact.id)
     // Decided again: the owner may have closed it while core was writing.
     const level = decideFact(context, area, fact)
     if (text === undefined || level.see <= 10) continue
-    const view = itemView(context, { fact, level }, text, about)
+    const view = itemView(context, area, { fact, level }, text, about)
     if (view === undefined) continue
     length += JSON.stringify(view).length
     if (length > ANSWER_MOST) {

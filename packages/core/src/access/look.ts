@@ -1,19 +1,25 @@
 import type { DatabaseSync } from "node:sqlite"
+import { maskText, maskedText } from "@eido/schemas"
 import type {
   AccessArea,
   AccessTopicMatches,
+  GateAssistantLookFact,
   GateAssistantLookFacts,
   GateAssistantLookTexts,
+  GateAssistantTextTarget,
   GateAssistantWorkPoll,
+  MaskOptions,
 } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
+import { conversationKey, textTarget } from "../prepared/conversation"
 import { readSummary, readTopics } from "./cache"
 import { judgeUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import { TOPIC_LINE, summaryLength } from "./summary"
-import { cutToWords } from "./text"
+import { cutToWords, stillFound } from "./text"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
+import { wordsOf } from "./units"
 import type { AccessUnit, UnitReader, UnitRef } from "./units"
 
 // Core's answers to the gate's `look` and `look_texts` jobs (ADR 0023). The first says which items
@@ -21,11 +27,14 @@ import type { AccessUnit, UnitReader, UnitRef } from "./units"
 // second gives it only the parts it let through. The gate's caller waits, so both answer within
 // their time whatever the model is doing: what was not judged is said to be unjudged, and a summary
 // that is not written yet is said to come later.
+//
+// `text_target` says who a text about one item would go to. Core knows the conversation, so it
+// names it, and decides nothing: the gate, the Messages reader and the owner each check it.
 
 type Job = GateAssistantWorkPoll["jobs"][number]["job"]
 type LookJob = Extract<Job, { kind: "look" }>
 type LookTextsJob = Extract<Job, { kind: "look_texts" }>
-type Fact = GateAssistantLookFacts["items"][number]
+type TextTargetJob = Extract<Job, { kind: "text_target" }>
 type Text = GateAssistantLookTexts["items"][number]
 
 /** How long either job may take, just inside the gate's own wait for a quick job (10 s). */
@@ -46,6 +55,8 @@ export interface LookDeps {
   opensArea: (area: AccessArea) => boolean
   /** Whether the owner's rules could give anyone something of this item. */
   worthJudging: (unit: AccessUnit) => boolean
+  /** The owner's words for sensitive subjects. */
+  terms: () => MaskOptions["terms"]
   /** Items somebody just asked for whose judgement or summary was not ready. */
   wanted: (
     unit: AccessUnit,
@@ -62,6 +73,10 @@ export interface Look {
     job: LookTextsJob,
     signal: AbortSignal
   ) => Promise<GateAssistantLookTexts>
+  target: (
+    job: TextTargetJob,
+    signal: AbortSignal
+  ) => Promise<GateAssistantTextTarget>
 }
 
 /** What a look reported of an item, so its texts are those of the version that was judged. */
@@ -164,6 +179,49 @@ export function createLook(deps: LookDeps): Look {
     return matchesOf(topics, judged)
   }
 
+  /** What the gate decides on for a unit. */
+  async function factOf(
+    unit: AccessUnit,
+    topics: readonly AccessTopic[],
+    model: AccessModel | undefined,
+    signal: AbortSignal
+  ): Promise<GateAssistantLookFact> {
+    const { matches, sensitive } = await judge(unit, topics, model, signal)
+    return {
+      id: unit.id,
+      addresses: [...unit.addresses],
+      ...(unit.senderKinds === undefined
+        ? {}
+        : { senderKinds: [...unit.senderKinds] }),
+      matches,
+      sensitive,
+      length: unit.length,
+    }
+  }
+
+  /**
+   * Whether the words are still in the unit once what the agent is not to know is taken out of it.
+   * A search finds near misses too, so an item that only a hidden name or number matched would
+   * confirm a guess at it.
+   */
+  function foundBySight(
+    unit: AccessUnit,
+    hide: MaskOptions["hide"],
+    words: readonly string[]
+  ): boolean {
+    const names =
+      unit.who === undefined ? [...unit.names] : [...unit.names, unit.who]
+    const options = { hide, names, terms: deps.terms() }
+    const seen = [
+      ...[...names, unit.about ?? ""].map((text) => maskText(text, options)),
+      maskText(unit.text, {
+        ...options,
+        ...(unit.about === undefined ? {} : { under: unit.about }),
+      }),
+    ]
+    return stillFound(seen.map(maskedText).join("\n"), words)
+  }
+
   async function summary(
     unit: AccessUnit,
     length: number,
@@ -262,25 +320,10 @@ export function createLook(deps: LookDeps): Look {
           units.length === 0
             ? undefined
             : await orNothing(deps.model(), deadline)
-        const items: Fact[] = []
+        const items: GateAssistantLookFact[] = []
         let size = 0
         for (const unit of units) {
-          const { matches, sensitive } = await judge(
-            unit,
-            job.topics,
-            model,
-            deadline
-          )
-          const fact: Fact = {
-            id: unit.id,
-            addresses: [...unit.addresses],
-            ...(unit.senderKinds === undefined
-              ? {}
-              : { senderKinds: [...unit.senderKinds] }),
-            matches,
-            sensitive,
-            length: unit.length,
-          }
+          const fact = await factOf(unit, job.topics, model, deadline)
           size += bytes(fact) + 1
           if (size > MAX_ANSWER_BYTES) return { items, more: true }
           items.push(fact)
@@ -297,6 +340,7 @@ export function createLook(deps: LookDeps): Look {
         )
           ? await orNothing(deps.model(), deadline)
           : undefined
+        const words = wordsOf(job.about)
         const items: Text[] = []
         for (const asked of job.items) {
           const known = reported.get(asked.id)
@@ -311,10 +355,28 @@ export function createLook(deps: LookDeps): Look {
             items.push({ id: asked.id, later: true })
             continue
           }
+          if (words.length > 0 && !foundBySight(unit, asked.hide, words))
+            continue
           items.push(await textOf(asked, unit, model, deadline))
         }
         signal.throwIfAborted()
         return { items: fitted(items) }
+      }),
+    target: (job, signal) =>
+      within(deadlineMs, signal, async (deadline) => {
+        const unit = deps.opensArea("texts")
+          ? reader.ofTexts(job.item)
+          : undefined
+        if (unit === undefined) return {}
+        const { conversation, to, service } = textTarget(db, {
+          key: conversationKey({ entityId: "", chat: unit.ref.chat }),
+          anchorSha256: unit.sources.at(-1) ?? unit.id,
+        })
+        if (to === null || service === null) return {}
+        const model = await orNothing(deps.model(), deadline)
+        const item = await factOf(unit, job.topics, model, deadline)
+        signal.throwIfAborted()
+        return { target: { item, conversation, to, service } }
       }),
   }
 }

@@ -188,6 +188,8 @@ describe("offeredTools", () => {
     expect(names(["replies"])).toEqual(["reply_tracking"])
     expect(names(["answers"])).toEqual(["ask_local"])
     expect(names(["look"])).toEqual(["look"])
+    // Texts are not set up on this Mac.
+    expect(names(["texts"])).toEqual([])
     expect(names(["proposals"])).toEqual([
       "proposal_status",
       "propose_things_todo",
@@ -286,10 +288,11 @@ describe("status tools", () => {
         { name: "things", enabled: true, health: "healthy" },
         { name: "apple-eventkit", enabled: false, health: "not_set_up" },
         { name: "gmail", enabled: false, health: "not_set_up" },
+        { name: "messages", enabled: false, health: "not_set_up" },
         { name: "proton-mail", enabled: false, health: "not_set_up" },
       ])
     )
-    expect(connectors).toHaveLength(7)
+    expect(connectors).toHaveLength(8)
   })
 
   it("says stopped and access_refused for a connector the gate turned off after macOS refused it", async () => {

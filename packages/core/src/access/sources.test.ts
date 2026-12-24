@@ -90,17 +90,19 @@ const every = (hide: AccessHide[] = []) => line("area:email", 100, hide)
 
 describe("a remote question", () => {
   it("names what the answer drew on, as facts", async () => {
-    letters({ id: "a", from: "Cleo Varn" })
+    letters({ id: "a", from: "Cleo Varn" }, { id: "b", from: "Cleo Varn" })
     const reply = await ask(modelFor(["survey"]), rulesOf(layer([every()])))
     expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
+    const fact = {
+      area: "email",
+      addresses: ["cleo.varn@example.invalid", "bram.oster@example.invalid"],
+      matches: { topics: [], unjudged: [] },
+      sensitive: true,
+    }
+    // Each name once: the gate hides all of them wherever it hides any.
     expect(reply.used).toEqual([
-      {
-        area: "email",
-        id: sha("a"),
-        addresses: ["cleo.varn@example.invalid", "bram.oster@example.invalid"],
-        matches: { topics: [], unjudged: [] },
-        sensitive: true,
-      },
+      { ...fact, id: sha("b"), names: ["cleo", "varn", "bram", "oster"] },
+      { ...fact, id: sha("a"), names: [] },
     ])
   })
 

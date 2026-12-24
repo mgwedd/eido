@@ -6,9 +6,12 @@ import { sha256Hex } from "../digest/fingerprint"
 import { counterpartyReader } from "../index/counterparty"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { search } from "../index/search"
+import { tokenize } from "../index/text"
 import type { MaterialSource } from "../inference/fence"
 import { looksLikeRoleSender } from "../obligations/senders"
 import { parseAddress } from "../propose/draft-recipients"
+import { peopleReader, shownAs } from "../texts/people"
+import type { Person } from "../texts/people"
 import { areaOf, sourcesOf } from "./areas"
 import { createSenderReader, directHandle } from "./senders"
 import type { SenderKinds, SenderReader } from "./senders"
@@ -21,6 +24,8 @@ import { MAX_TEXT, stillFound, withoutSecrets } from "./text"
 
 /** The most people one item may have: what the gate's answer can name (the schema's `maxItems`). */
 const MAX_PEOPLE = 60
+/** The most names one conversation may have (the schemas' `maxItems`). */
+const MAX_NAMES = 120
 const MAX_ADDRESS = 254
 const MAX_NAME = 200
 const MAX_WHO = 300
@@ -70,6 +75,9 @@ export interface AccessUnit {
   material: MaterialSource
 }
 
+/** One day of a text conversation. */
+export type TextsUnit = AccessUnit & { ref: { kind: "texts" } }
+
 /** One item across versions and areas, as the caches key it. */
 export const unitKey = (unit: Pick<AccessUnit, "area" | "id">): string =>
   `${unit.area}:${unit.id}`
@@ -86,6 +94,8 @@ export interface UnitQuery {
 export interface UnitReader {
   /** The item a document is, or is part of. Undefined when it is gone or nobody can be given it. */
   ofDocument: (sha256: string) => AccessUnit | undefined
+  /** The day of a conversation with this id. Undefined when nothing open has it. */
+  ofTexts: (id: string) => TextsUnit | undefined
   read: (ref: UnitRef) => AccessUnit | undefined
   /** Where the best matches are, or without `about` the newest. A few more than `limit`. */
   refs: (query: UnitQuery) => UnitRef[]
@@ -119,6 +129,49 @@ function addressNames(address: string): string[] {
   return local.split(/[._+-]/u).filter((part) => /^\p{L}{3,}$/u.test(part))
 }
 
+/** The words of a request that are looked up, without those that every request holds. */
+export const wordsOf = (about: string | undefined): string[] =>
+  about === undefined
+    ? []
+    : [...matchWords(about, REQUEST_WORDS)].slice(0, MAX_WORDS)
+
+/** The words of a name that a search matches. A single letter is too little to look for. */
+const nameWords = (name: string): string[] =>
+  tokenize(name).filter((word) => [...word].length >= 2)
+
+/**
+ * The parts of a name to hide beside it. What hides names takes one apart at its spaces, so "Mira
+ * Holt" hides "Holt" too. These are the ones it would miss: "Brien" in "O'Brien", "Zoe" for "Zoë".
+ */
+function nameParts(name: string): string[] {
+  const apart = new Set(
+    name.toLowerCase().split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
+  )
+  return nameWords(name).filter((word) => !apart.has(word))
+}
+
+/** What the owner's own lines start with, so nobody's name may read the same. */
+const OWNER = "Owner"
+
+/** Who wrote a line, or who a conversation is with: by name where the contacts give one. */
+const labelOf = ({ handle, name }: Person): string =>
+  name === null
+    ? handle
+    : name.toLowerCase() === OWNER.toLowerCase()
+      ? shownAs(handle, name)
+      : name
+
+/** Whole entries only: half a number would no longer read as one, and would not be hidden. */
+function listed(entries: readonly string[], most: number): string {
+  let out = ""
+  for (const entry of entries) {
+    const next = out === "" ? entry : `${out}, ${entry}`
+    if (next.length > most) break
+    out = next
+  }
+  return out
+}
+
 export function createUnitReader(
   db: DatabaseSync,
   /** The owner's own addresses. They are on everything, so they say nothing about an item. */
@@ -126,6 +179,7 @@ export function createUnitReader(
 ): UnitReader {
   const nameOf = counterpartyReader(db)
   const senders = createSenderReader(db, own)
+  const peopleOf = peopleReader(db)
   const placeholders = (list: readonly string[]): string =>
     list.map(() => "?").join(", ")
 
@@ -260,7 +314,7 @@ export function createUnitReader(
   }
 
   /** One day of one conversation. A text whose copy was removed has no facts, so it is not in it. */
-  function textsUnit(chat: string, day: string): AccessUnit | undefined {
+  function textsUnit(chat: string, day: string): TextsUnit | undefined {
     const rows = db
       .prepare(
         `SELECT f.sha256, f.guid, f.sender, f.from_me, t.body, t.occurred_at
@@ -272,45 +326,69 @@ export function createUnitReader(
     const first = rows[0]
     const last = rows.at(-1)
     if (first === undefined || last === undefined) return undefined
+    // Everyone in it, whether they write or not, and whoever wrote before they left it. One handle
+    // can be spelled in capitals or not.
+    const known = peopleOf(chat)
+    const people = new Map<string, Person>()
+    const join = (person: Person): void => {
+      const key = person.handle.toLowerCase()
+      if (!people.has(key)) people.set(key, person)
+    }
+    known?.people.forEach(join)
+    for (const row of db
+      .prepare(
+        "SELECT DISTINCT sender FROM message_facts WHERE chat = ? AND from_me = 0 AND sender IS NOT NULL"
+      )
+      .all(chat))
+      join({ handle: String(row["sender"]), name: null })
     const direct = directHandle(chat)
-    // The sync names no participants, so a group is everyone who ever wrote in it.
-    const people = new Set(
-      db
-        .prepare(
-          "SELECT DISTINCT sender FROM message_facts WHERE chat = ? AND from_me = 0 AND sender IS NOT NULL"
-        )
-        .all(chat)
-        .map((row) => String(row["sender"]))
-    )
-    if (direct !== undefined) people.add(direct)
-    const addresses = [...people]
+    if (direct !== undefined) join({ handle: direct, name: null })
+    const everyone = [...people.values()]
+    const addresses = everyone.map(({ handle }) => handle)
+    const called = everyone.flatMap(({ name }) => name ?? [])
+    // A group's own name often says who is in it.
+    const title = known?.title ?? null
+    const names = [
+      ...new Set([
+        ...addresses,
+        ...addresses.flatMap(addressNames),
+        ...called,
+        ...called.flatMap(nameParts),
+        ...(title === null ? [] : [title]),
+      ]),
+    ]
     if (
       addresses.length > MAX_PEOPLE ||
-      addresses.some((address) => address.length > MAX_NAME)
+      addresses.some((address) => address.length > MAX_NAME) ||
+      names.length > MAX_NAMES
     )
       return undefined
     const sources = rows.map((row) => String(row["sha256"]))
     const text = rows
       .map((row) => {
+        const sender = string(row["sender"])
+        const person = people.get(sender?.toLowerCase() ?? "")
         const by =
-          row["from_me"] === 1 ? "Owner" : (string(row["sender"]) ?? "Someone")
+          row["from_me"] === 1
+            ? OWNER
+            : person === undefined
+              ? "Someone"
+              : labelOf(person)
         return `${by}: ${String(row["body"])}`
       })
       .join("\n")
+    const who = listed(everyone.map(labelOf), MAX_WHO)
     return {
       area: "texts",
       id: firstVersion(MESSAGES_CONNECTOR, String(first["guid"])),
-      version: sha256Hex(JSON.stringify(sources)),
+      // Who is in it and what they are called are part of what a model reads and of what is hidden.
+      version: sha256Hex(JSON.stringify([sources, everyone, title])),
       ref: { kind: "texts", chat, day },
       sources,
       addresses,
       senderKinds: senders.ofChat(chat, addresses),
-      ...(addresses.length === 0
-        ? {}
-        : { who: addresses.join(", ").slice(0, MAX_WHO) }),
-      names: [
-        ...new Set([...addresses, ...addresses.flatMap(addressNames)]),
-      ].slice(0, MAX_PEOPLE),
+      ...(who === "" ? {} : { who }),
+      names,
       when: String(last["occurred_at"]),
       ...safeText(text),
       material: "message",
@@ -364,6 +442,26 @@ export function createUnitReader(
     return chat === undefined || at === undefined
       ? undefined
       : textsUnit(chat, at.slice(0, DAY))
+  }
+
+  function ofTexts(id: string): TextsUnit | undefined {
+    // An id is that of a text's first version, which an edit leaves with no text and no facts.
+    const row = db
+      .prepare(
+        `SELECT f.chat, substr(t.occurred_at, 1, ${String(DAY)}) AS day
+         FROM documents first
+         JOIN documents d ON d.source_ref = first.source_ref AND d.source = first.source
+         JOIN message_facts f ON f.sha256 = d.sha256
+         JOIN document_text t ON t.sha256 = d.sha256
+         WHERE first.sha256 = ? AND first.source = ?`
+      )
+      .get(id, MESSAGES_CONNECTOR)
+    const unit =
+      row === undefined
+        ? undefined
+        : textsUnit(String(row["chat"]), String(row["day"]))
+    // Any other text of that day names no item.
+    return unit?.id === id ? unit : undefined
   }
 
   function read(ref: UnitRef): AccessUnit | undefined {
@@ -423,6 +521,73 @@ export function createUnitReader(
       .map(({ id }) => id)
   }
 
+  /** The open conversations with someone the words name, and whether all of them are names. */
+  function chatsWith(words: readonly string[]): {
+    chats: ReadonlySet<string>
+    onlyNames: boolean
+  } {
+    const asked = words.flatMap(tokenize)
+    const chats = new Set<string>()
+    const named = new Set<string>()
+    for (const row of db
+      .prepare("SELECT chat, name FROM message_people WHERE name IS NOT NULL")
+      .all()) {
+      const held = new Set(nameWords(String(row["name"])))
+      for (const word of asked)
+        if (held.has(word)) {
+          chats.add(String(row["chat"]))
+          named.add(word)
+        }
+    }
+    return { chats, onlyNames: asked.every((word) => named.has(word)) }
+  }
+
+  /** The newest days of the conversations, or of these alone. */
+  const textDays = (
+    since: string,
+    limit: number,
+    only?: ReadonlySet<string>
+  ): UnitRef[] =>
+    db
+      .prepare(
+        `SELECT f.chat, substr(t.occurred_at, 1, ${String(DAY)}) AS day
+         FROM document_text t JOIN message_facts f ON f.sha256 = t.sha256
+         WHERE t.occurred_at >= ?
+           ${only === undefined ? "" : "AND f.chat IN (SELECT value FROM json_each(?))"}
+         GROUP BY f.chat, day ORDER BY max(t.occurred_at) DESC, f.chat LIMIT ?`
+      )
+      .all(
+        since,
+        ...(only === undefined ? [] : [JSON.stringify([...only])]),
+        limit
+      )
+      .map((row) => ({
+        kind: "texts",
+        chat: String(row["chat"]),
+        day: String(row["day"]),
+      }))
+
+  /** Texts by their words and by who they are with: first where both match. */
+  function textsAbout(
+    hits: readonly UnitRef[],
+    since: string,
+    words: readonly string[],
+    limit: number
+  ): UnitRef[] {
+    const { chats, onlyNames } = chatsWith(words)
+    if (chats.size === 0) return [...hits]
+    const chatOf = db.prepare("SELECT chat FROM message_facts WHERE sha256 = ?")
+    const withThem = (ref: UnitRef): boolean =>
+      ref.kind === "document" &&
+      chats.has(String(chatOf.get(ref.sha256)?.["chat"]))
+    const both = hits.filter(withThem)
+    const others = hits.filter((ref) => !withThem(ref))
+    const days = textDays(since, limit, chats)
+    return onlyNames
+      ? [...both, ...days, ...others]
+      : [...both, ...others, ...days]
+  }
+
   function candidates(
     area: AccessArea,
     since: string,
@@ -443,22 +608,10 @@ export function createUnitReader(
         words,
         limit * (area === "texts" ? 10 : 2)
       )
-      return hits.map((sha256) => ({ kind: "document", sha256 }))
+      const refs = hits.map((sha256): UnitRef => ({ kind: "document", sha256 }))
+      return area === "texts" ? textsAbout(refs, since, words, limit * 2) : refs
     }
-    if (area === "texts")
-      return db
-        .prepare(
-          `SELECT f.chat, substr(t.occurred_at, 1, ${String(DAY)}) AS day
-           FROM document_text t JOIN message_facts f ON f.sha256 = t.sha256
-           WHERE t.occurred_at >= ?
-           GROUP BY f.chat, day ORDER BY max(t.occurred_at) DESC, f.chat LIMIT ?`
-        )
-        .all(since, limit * 2)
-        .map((row) => ({
-          kind: "texts",
-          chat: String(row["chat"]),
-          day: String(row["day"]),
-        }))
+    if (area === "texts") return textDays(since, limit * 2)
     // The + keeps SQLite on the date index: a source holds nearly every document.
     return db
       .prepare(
@@ -471,27 +624,23 @@ export function createUnitReader(
       .map((row) => ({ kind: "document", sha256: String(row["sha256"]) }))
   }
 
-  const wordsOf = ({ about }: UnitQuery): string[] =>
-    about === undefined
-      ? []
-      : [...matchWords(about, REQUEST_WORDS)].slice(0, MAX_WORDS)
-
   const refs = (query: UnitQuery): UnitRef[] =>
     candidates(
       query.area,
       query.since.toISOString(),
-      wordsOf(query),
+      wordsOf(query.about),
       query.limit
     )
 
   return {
     senders,
     ofDocument,
+    ofTexts,
     read,
     refs,
     list(query) {
       const units = new Map<string, AccessUnit>()
-      const words = wordsOf(query)
+      const words = wordsOf(query.about)
       for (const ref of refs({ ...query, limit: query.limit + 1 })) {
         const unit = read(ref)
         if (unit === undefined) continue

@@ -12,7 +12,21 @@ import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import type { GateRequest, Reply } from "../http"
 import { propose } from "../intents"
 import { REMOTE_ASSISTANT } from "../decisions/places"
-import { passkeyApprover, sample, setup, signedAccess } from "../test-fixtures"
+import {
+  prepareMessagesAllowlist,
+  setMessagesAllowlist,
+} from "../messages/allowlist"
+import {
+  CHAT_A,
+  fakeMessagesReader,
+} from "../messages/fake-messages-reader.test-support"
+import {
+  controlAuthorization,
+  passkeyApprover,
+  sample,
+  setup,
+  signedAccess,
+} from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createAssistantServer } from "./mcp"
 import { contextOf, workOf } from "./rules.test-support"
@@ -229,16 +243,31 @@ const work = (answer: string) =>
             }
           : job.kind === "ask"
             ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
-            : {
-                owed: { count: 1, oldestDays: 2 },
-                waiting: { count: 0, oldestDays: null },
-                threads: MAIL.map(({ who, about }) => ({
-                  direction: "owed",
-                  counterparty: who,
-                  subject: about,
-                  days: 1,
-                })),
-              }
+            : job.kind === "text_target"
+              ? {
+                  target: {
+                    item: {
+                      id: "m0",
+                      addresses: ["ada@example.invalid"],
+                      matches: { topics: [], unjudged: [] },
+                      sensitive: false,
+                      length: 40,
+                    },
+                    conversation: CHAT_A,
+                    to: "ada@example.invalid",
+                    service: "iMessage",
+                  },
+                }
+              : {
+                  owed: { count: 1, oldestDays: 2 },
+                  waiting: { count: 0, oldestDays: null },
+                  threads: MAIL.map(({ who, about }) => ({
+                    direction: "owed",
+                    counterparty: who,
+                    subject: about,
+                    days: 1,
+                  })),
+                }
     )
   )
 
@@ -289,6 +318,11 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
     { id: "e1", calendarId: "c1", location: "Cafe" },
   ],
   propose_email: [{ to: ["ada@example.com"], subject: "Hi", body: "Hello" }],
+  propose_text: [
+    { item: "m0", text: "Hello" },
+    { item: "m0", text: `The code is ${CODE}` },
+    { item: CODE, text: `The wifi password is ${WIFI}` },
+  ],
 }
 
 /** The same numbers every run, so a failure can be found again. */
@@ -391,9 +425,19 @@ function made(rules: GateAccessRules) {
     reviewed("things"),
     reviewed(APPLE_CONNECTOR),
     reviewed("gmail"),
+    reviewed("messages"),
   ])
   current = s
   signedAccess(s.db, rules)
+  const open = { conversations: [CHAT_A] }
+  setMessagesAllowlist(
+    s.db,
+    open,
+    controlAuthorization(
+      s.db,
+      prepareMessagesAllowlist(s.db, open, new Set([CHAT_A]))
+    )
+  )
   return s
 }
 
@@ -404,6 +448,7 @@ async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
     const context = contextOf(s, {
       dataPlane,
       work: work(answer),
+      messages: fakeMessagesReader(),
       now: () => NOW,
       mailSenders: () =>
         Promise.resolve([{ connector: "gmail", address: "o@example.com" }]),
@@ -450,6 +495,7 @@ describe("invariant: a password or a sign-in code never appears in any tool answ
     for (const name of ["look", "things_list", "things_todo", "reminders_list"])
       expect(answers.get(name)?.join(), name).toContain("[hidden]")
     expect(answers.get("ask_local")?.join()).toContain("[hidden]")
+    expect(answers.get("propose_text")?.join()).toContain("proposalId")
   })
 
   it.each(RULES)("invariant: under %s", async (_, rules) => {

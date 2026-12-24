@@ -57,7 +57,7 @@ export const MAX_PER_POLL = 4
 export const MAX_ANSWER_BYTES = 64 * 1024
 /**
  * The answer that holds the text of up to 20 items, which only the gate reads. It fits the longest
- * answer the schema allows: about 57,000 characters an item, each at most six bytes as JSON.
+ * answer the schema allows: about 69,000 characters an item, each at most six bytes as JSON.
  */
 export const MAX_TEXTS_BYTES = 8 * 1024 * 1024
 

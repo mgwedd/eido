@@ -226,6 +226,38 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a topic the model did not judge can close an item and never open one",
   ],
   [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: does not say that there are more when that would confirm %s",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: waits for the passkey under the widest rules there are",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: says one and the same thing of every item no text can go to",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: a core that lies about who it goes to gets no further than a person the rules let it text",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: names nobody, no number and no words in any answer or log",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: never confirms a word that is hidden from whoever asked",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: gives texts by someone's name only to who may see names",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: who a conversation is with, at every setting of the dial",
+  ],
+  [
     "packages/gate/src/internal/inference/masking.test.ts",
     "invariant: a password or a code never goes: %s",
   ],

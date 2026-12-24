@@ -60,18 +60,21 @@ A tool is offered while your rules let Claude do something with it, its connecto
 | `reply_tracking`                                                   | `replies`       | email open as a whole                                      | how many replies you owe and wait for, the oldest age of each, and the oldest threads by name and subject          |
 | `propose_things_*`, `propose_reminder*`, `propose_calendar_event*` | `proposals`     | Claude may act in to-dos, or in the calendar               | the proposal's id, and whether it waits or ran                                                                     |
 | `propose_email`                                                    | `email`         | Claude may act in email, and Gmail or Proton Mail can send | the same, for a new plain-text email                                                                               |
+| `propose_text`                                                     | `texts`         | Claude may act in someone's texts, and Messages is on      | the same, for a text to the one person an item of `look` is with. Every text waits for your passkey                |
 
 For every item in an answer:
 
 - Your rules decide for that one item. An item closed to Claude is left out, and nothing says so. One open only to a count is counted.
 - What you hide reads `[hidden]`. Passwords and sign-in codes are always hidden, as far as eido finds them.
 - An item on a sensitive subject, while you hide those, says only that something private is there. For an event it also gives the time, unless you hide places and dates.
+- A text item says who it is with by the name in your contacts, or by the number or address where there is none. Hiding names hides these names and a group's title; hiding contact details hides the numbers and addresses. Searching for someone's name finds their texts, unless names are hidden.
+- A text to one person has an `id` where Claude may propose an answer. `propose_text` takes that id and the words, never a number, an address or a name. For a group, a closed conversation, someone Claude may only read, or an id of nothing, it gives one and the same refusal.
 - `look` leaves out an item when the words Claude searched for would themselves tell what is hidden in it. It says `summaryNotReady` while the model on the Mac is still writing one.
 - `ask_local` answers with one fixed text when it finds nothing, or when the answer is too long, quotes an address or a mail, repeats its sources word for word, or used something that is not open to Claude.
 
 A proposal is refused, waits for you, or runs, as your rules say. Claude cannot replace a title, notes or a place it was not shown whole. Which changes take a tap and which your passkey is in [behavior.md](../../docs/reference/behavior.md#approvals-taps-and-passkeys).
 
-Limits: 60 calls a minute in all; in an hour, 60 of `look`, 20 of `ask_local` and 10 of `propose_email`. `look` gives at most 20 items, 8,000 characters each. There is no limit on how many to-dos may change in an hour.
+Limits: 60 calls a minute in all; in an hour, 60 of `look`, 20 of `ask_local`, 10 of `propose_email` and 10 of `propose_text`. `look` gives at most 20 items, 8,000 characters each. There is no limit on how many to-dos may change in an hour.
 
 Claude's provider sees what these tools return, and what it has seen cannot be taken back.
 

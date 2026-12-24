@@ -5,6 +5,10 @@ import {
   MIRA,
   MIRA_CHAT,
   TOBIN,
+  TOBIN_CHAT,
+  chatWith,
+  nameMira,
+  namePeople,
   own as ownText,
   syncTexts,
   text,
@@ -24,6 +28,7 @@ import { createUnitReader } from "./units"
 import type { UnitReader } from "./units"
 
 const OWNER = "bram.oster@example.invalid"
+const SILENT = "+15555550177"
 const SINCE = new Date("2030-01-01T00:00:00.000Z")
 let db: DatabaseSync
 let entityId: string
@@ -242,6 +247,196 @@ describe("a conversation", () => {
       text("d2", "2030-01-02T09:05:00.000Z", { kind: "unsent" }),
     ])
     expect(read()?.version).toBe(before?.version)
+  })
+
+  it("names everyone the gate says is in it by their contacts name, also who never writes", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+      ownText("g2", "2030-01-02T10:00:00.000Z", "Hi", { chat: GROUP_CHAT }),
+    ])
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        { [MIRA]: "Zoë O’Brien", [TOBIN]: null, [SILENT]: "Kit Marsh" },
+        { title: "Hall crew" }
+      ),
+    ])
+    const [unit] = reader.list({ area: "texts", since: SINCE, limit: 1 }).units
+    expect(unit?.addresses).toEqual([MIRA, TOBIN, SILENT])
+    expect(unit?.who).toBe(`Zoë O’Brien, ${TOBIN}, Kit Marsh`)
+    expect(unit?.text).toBe("Zoë O’Brien: Hello all\nOwner: Hi")
+    expect(unit?.names).toEqual([
+      MIRA,
+      TOBIN,
+      SILENT,
+      "tobin",
+      "Zoë O’Brien",
+      "Kit Marsh",
+      "zoe",
+      "brien",
+      "Hall crew",
+    ])
+  })
+
+  it("does not let a contact be called what the owner's own lines start with", async () => {
+    await syncTexts(db, entityId, [
+      text("d1", "2030-01-02T09:00:00.000Z", "Send it"),
+    ])
+    nameMira(db, "OWNER")
+    const [unit] = reader.list({ area: "texts", since: SINCE, limit: 1 }).units
+    expect(unit?.text).toBe(`OWNER (${MIRA}): Send it`)
+  })
+
+  it("is given to nobody when it has more people or names than the gate can be told of", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+    ])
+    const crowd = (count: number, name: (at: number) => string | null) =>
+      namePeople(db, [
+        chatWith(
+          GROUP_CHAT,
+          Object.fromEntries(
+            Array.from({ length: count }, (_, at) => [
+              `guest${String.fromCharCode(97 + Math.floor(at / 26), 97 + (at % 26))}@example.invalid`,
+              name(at),
+            ])
+          )
+        ),
+      ])
+    const given = () =>
+      reader.list({ area: "texts", since: SINCE, limit: 1 }).units.length
+    // Mira wrote there, and is no longer in it.
+    crowd(59, () => null)
+    expect(given()).toBe(1)
+    crowd(60, () => null)
+    expect(given()).toBe(0)
+    crowd(50, (at) => `Guest-Number${String(at)}`)
+    expect(given()).toBe(0)
+  })
+
+  it("cuts who it is with between people, never inside a number", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+    ])
+    const numbers = Array.from(
+      { length: 32 },
+      (_, at) => `+155555501${String(at + 10)}`
+    )
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        Object.fromEntries(numbers.map((number) => [number, null]))
+      ),
+    ])
+    const [unit] = reader.list({ area: "texts", since: SINCE, limit: 1 }).units
+    const listed = unit?.who?.split(", ") ?? []
+    expect(unit?.who?.length).toBeLessThanOrEqual(300)
+    expect(listed).toEqual(numbers.slice(0, listed.length))
+    expect(listed.length).toBeGreaterThan(20)
+  })
+
+  it("is another version once someone is called something else, or is in it", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+    ])
+    const versionWith = (
+      people: Record<string, string | null>,
+      title: string | null = null
+    ) => {
+      namePeople(db, [chatWith(GROUP_CHAT, people, { group: true, title })])
+      return reader.read({ kind: "texts", chat: GROUP_CHAT, day: "2030-01-02" })
+        ?.version
+    }
+    const versions = [
+      versionWith({ [MIRA]: null }),
+      versionWith({ [MIRA]: "Mira Holt" }),
+      versionWith({ [MIRA]: "Mira Vane" }),
+      versionWith({ [MIRA]: "Mira Vane", [TOBIN]: null }),
+      versionWith({ [MIRA]: "Mira Vane", [TOBIN]: null }, "Hall crew"),
+    ]
+    expect(new Set(versions).size).toBe(5)
+    expect(versionWith({ [MIRA]: "Mira Holt" })).toBe(versions[1])
+  })
+
+  it("is gone in every way once its conversation closes", async () => {
+    await syncTexts(db, entityId, [
+      text("d1", "2030-01-02T09:00:00.000Z", "Lunch?"),
+    ])
+    nameMira(db)
+    const [unit] = reader.list({ area: "texts", since: SINCE, limit: 1 }).units
+    if (unit === undefined) throw new Error("no item")
+    expect(reader.ofTexts(unit.id)?.who).toBe("Mira Holt")
+    await syncTexts(db, entityId, [], [GROUP_CHAT])
+    expect(reader.read(unit.ref)).toBeUndefined()
+    expect(reader.ofTexts(unit.id)).toBeUndefined()
+    expect(
+      reader.list({ area: "texts", since: SINCE, limit: 1, about: "mira" })
+        .units
+    ).toEqual([])
+  })
+
+  it("is found by its id alone, also after its first text was edited", async () => {
+    const first = text("d1", "2030-01-02T09:00:00.000Z", "Lunch?")
+    await syncTexts(db, entityId, [
+      first,
+      text("d2", "2030-01-02T09:05:00.000Z", "At noon"),
+    ])
+    store(letter("m"))
+    const id = reader.list({ area: "texts", since: SINCE, limit: 1 }).units[0]
+      ?.id
+    await syncTexts(db, entityId, [
+      {
+        ...first,
+        content: { kind: "text", text: "Dinner?" },
+        editedAt: "2030-01-02T09:02:00.000Z",
+      },
+    ])
+    expect(reader.ofTexts(id ?? "")).toMatchObject({
+      id,
+      text: `${MIRA}: Dinner?\n${MIRA}: At noon`,
+    })
+    const second = String(
+      db
+        .prepare("SELECT sha256 FROM documents WHERE source_ref = 'd2'")
+        .get()?.["sha256"]
+    )
+    for (const other of [second, sha("m"), "", MIRA])
+      expect(reader.ofTexts(other), other).toBeUndefined()
+  })
+
+  it("is found by a whole word of someone's name, newest first, ahead of texts that only speak of them", async () => {
+    await syncTexts(db, entityId, [
+      text("d1", "2030-01-02T09:00:00.000Z", "Lunch?"),
+      ownText("d2", "2030-01-03T09:00:00.000Z", "The ladder is here"),
+      text(
+        "t1",
+        "2030-01-04T09:00:00.000Z",
+        "Ladder: Holt called about a ladder",
+        {
+          chat: TOBIN_CHAT,
+          sender: TOBIN,
+        }
+      ),
+    ])
+    const found = (about: string) =>
+      reader
+        .list({ area: "texts", since: SINCE, limit: 5, about })
+        .units.map(({ when }) => when?.slice(8, 10))
+    expect(found("holt")).toEqual(["04"])
+    nameMira(db)
+    expect(found("texts from Mira Holt")).toEqual(["03", "02", "04"])
+    expect(found("mira ladder")).toEqual(["03", "04", "02"])
+    expect(found("ladder")).toEqual(["04", "03"])
+    // A near miss is a guess, and a guess at a name is not answered.
+    expect(found("mirra")).toEqual([])
+    expect(
+      reader.list({
+        area: "texts",
+        since: new Date("2030-01-03T00:00:00.000Z"),
+        limit: 5,
+        about: "mira",
+      }).units
+    ).toHaveLength(1)
   })
 })
 

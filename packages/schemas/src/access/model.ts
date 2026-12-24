@@ -280,6 +280,7 @@ export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
 /** The kinds the remote assistant has a tool for. */
 export const ASSISTANT_KINDS: readonly IntentKind[] = [
   "email.send",
+  "messages.send",
   "apple.event_create",
   "apple.event_update",
   "apple.reminder_create",

@@ -104,6 +104,7 @@ export {
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
+  validateGateAssistantTextTarget,
   validateGateAssistantWorkFailure,
   validateGateAssistantWorkPoll,
   validateGateEnrolmentCode,

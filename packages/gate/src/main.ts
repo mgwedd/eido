@@ -1361,6 +1361,9 @@ export async function runGate(
                       },
                     }),
               }),
+            ...(current.messages === undefined
+              ? {}
+              : { messages: current.messages }),
             ...(assistantWork === undefined ? {} : { work: assistantWork }),
             now: () => now().getTime(),
           }
