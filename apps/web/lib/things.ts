@@ -1,0 +1,375 @@
+import {
+  Activity,
+  Banknote,
+  Cpu,
+  FileText,
+  Fingerprint,
+  FolderOpen,
+  HardDrive,
+  History,
+  Inbox,
+  KeyRound,
+  Library,
+  LifeBuoy,
+  MessageSquare,
+  MessagesSquare,
+  Palette,
+  Plug,
+  Receipt,
+  Reply,
+  Sun,
+  Terminal,
+  UserRound,
+  Waypoints,
+  type LucideIcon,
+} from "lucide-react"
+
+/** What a thing's component is given: only the names its row lists. */
+export type ThingParams = Readonly<Record<string, string>>
+
+export type ThingGroup = "now" | "find" | "change" | "settings"
+
+type ThingRow = {
+  kind: string
+  title: string
+  /** Where the Everything list shows it. Without one it opens from another thing or a link only. */
+  group?: ThingGroup
+  icon: LucideIcon
+  /** Whole messages that open it from the question box with no model call. */
+  phrases?: readonly string[]
+  /** More words the Everything list finds it by. */
+  words?: string
+  params?: readonly string[]
+  /** It has a full-size form. */
+  full?: true
+  /** The key after "g". */
+  key?: string
+}
+
+/** Everything that opens as a card, in the order the Everything list shows. */
+export const THINGS = [
+  {
+    kind: "day",
+    title: "My day",
+    group: "now",
+    icon: Sun,
+    phrases: [
+      "my day",
+      "today",
+      "what's today",
+      "what's on today",
+      "how's my day",
+      "show my day",
+      "what does my day look like",
+    ],
+    words: "today brief calendar schedule events morning",
+    params: ["entity"],
+    full: true,
+    key: "t",
+  },
+  {
+    kind: "waiting",
+    title: "Waiting for you",
+    group: "now",
+    icon: Inbox,
+    phrases: [
+      "what's waiting",
+      "what's waiting for me",
+      "what needs me",
+      "what needs my approval",
+      "approvals",
+      "queue",
+      "show the queue",
+      "open the queue",
+    ],
+    words: "queue approvals approve pending needs",
+    params: ["intent"],
+    full: true,
+    key: "q",
+  },
+  {
+    kind: "bills",
+    title: "Bills and dates",
+    group: "now",
+    icon: Receipt,
+    phrases: [
+      "bills",
+      "my bills",
+      "show my bills",
+      "bills and dates",
+      "what's due",
+      "what do i owe",
+      "ledger",
+    ],
+    words: "ledger due obligations pay owe deadlines",
+    params: ["obligation", "entity", "status"],
+    full: true,
+    key: "l",
+  },
+  {
+    kind: "replies",
+    title: "Replies you owe",
+    group: "now",
+    icon: Reply,
+    phrases: [
+      "replies",
+      "replies i owe",
+      "who do i owe a reply",
+      "who is waiting for a reply",
+      "who needs a reply",
+    ],
+    words: "respond answer owed",
+    params: ["entity"],
+    full: true,
+  },
+  {
+    kind: "documents",
+    title: "Documents",
+    group: "find",
+    icon: FileText,
+    phrases: ["documents", "my documents", "show my documents", "files"],
+    words: "files search upload lease",
+    params: ["entity", "source"],
+    full: true,
+    key: "d",
+  },
+  {
+    kind: "document",
+    title: "Document",
+    icon: FileText,
+    params: ["id", "start", "end", "page", "line", "from"],
+    full: true,
+  },
+  {
+    kind: "collections",
+    title: "Collections",
+    group: "find",
+    icon: Library,
+    phrases: ["collections", "my collections"],
+    words: "documents folder group",
+    params: ["collection"],
+    full: true,
+  },
+  {
+    kind: "money",
+    title: "Money",
+    group: "find",
+    icon: Banknote,
+    phrases: ["money", "transactions", "show my transactions"],
+    words: "transactions bank spending",
+    params: ["entity", "account"],
+    full: true,
+  },
+  {
+    kind: "done",
+    title: "What eido did",
+    group: "find",
+    icon: History,
+    phrases: [
+      "what did you do",
+      "what have you done",
+      "what eido did",
+      "activity",
+      "history",
+    ],
+    words: "activity log undo history audit",
+    params: ["intent"],
+    full: true,
+    key: "a",
+  },
+  {
+    kind: "chats",
+    title: "Past chats",
+    group: "find",
+    icon: MessagesSquare,
+    phrases: ["past chats", "search conversations", "search past chats"],
+    words: "conversations threads search questions leanings",
+    params: ["search", "conversation", "turn"],
+    full: true,
+  },
+  {
+    kind: "access",
+    title: "Who gets what",
+    group: "change",
+    icon: Waypoints,
+    phrases: [
+      "who gets what",
+      "access",
+      "permissions",
+      "what can claude see",
+      "claude access",
+    ],
+    words: "access permissions rules claude privacy dial",
+    full: true,
+  },
+  {
+    kind: "connections",
+    title: "Connections",
+    group: "change",
+    icon: Plug,
+    phrases: ["connections", "connectors", "show my connections"],
+    words: "connectors gmail calendar things bank sync sign in",
+    params: ["connector", "google", "connected", "error"],
+    full: true,
+  },
+  {
+    kind: "folders",
+    title: "Folders",
+    icon: FolderOpen,
+    full: true,
+  },
+  {
+    kind: "folders-review",
+    title: "Review folders",
+    icon: FolderOpen,
+    full: true,
+  },
+  {
+    kind: "messages",
+    title: "Messages",
+    icon: MessageSquare,
+    full: true,
+  },
+  {
+    kind: "messages-review",
+    title: "Review messages",
+    icon: MessageSquare,
+    full: true,
+  },
+  { kind: "pass", title: "Proton Pass", icon: KeyRound, full: true },
+  { kind: "drive", title: "Proton Drive", icon: HardDrive, full: true },
+  {
+    kind: "you",
+    title: "You and your accounts",
+    group: "settings",
+    icon: UserRound,
+    phrases: ["profile", "my profile", "my accounts"],
+    words: "profile name sign-off time zone business sign out",
+    full: true,
+    key: "p",
+  },
+  {
+    kind: "model",
+    title: "AI model",
+    group: "settings",
+    icon: Cpu,
+    phrases: ["ai model", "model", "which model are you using"],
+    words: "inference admin llama provider keys",
+    full: true,
+  },
+  {
+    kind: "devices",
+    title: "Passkeys and devices",
+    group: "settings",
+    icon: Fingerprint,
+    phrases: ["devices", "passkeys", "my devices", "add my phone"],
+    words: "enroll phone revoke admin code",
+    full: true,
+  },
+  {
+    kind: "look",
+    title: "Look, alerts and shortcuts",
+    group: "settings",
+    icon: Palette,
+    phrases: ["settings", "notifications", "alerts", "theme", "shortcuts"],
+    words: "theme dark light notifications keyboard settings",
+    full: true,
+    key: "s",
+  },
+  {
+    kind: "health",
+    title: "Is eido healthy",
+    group: "settings",
+    icon: Activity,
+    phrases: ["is eido healthy", "status", "health", "is everything working"],
+    words: "admin status backups restart logs version start stop",
+    full: true,
+  },
+  { kind: "dev", title: "Developer", icon: Terminal, full: true },
+  {
+    kind: "recovery",
+    title: "Recovery",
+    group: "settings",
+    icon: LifeBuoy,
+    phrases: ["recovery", "recovery key"],
+    words: "lost passkey key cancel",
+    full: true,
+  },
+] as const satisfies readonly ThingRow[]
+
+export type ThingKind = (typeof THINGS)[number]["kind"]
+
+/** One row, with the optional fields every row may have. */
+export type Thing = ThingRow & { kind: ThingKind }
+
+export const GROUP_TITLES: Readonly<Record<ThingGroup, string>> = {
+  now: "Now",
+  find: "Look up",
+  change: "Change",
+  settings: "Settings",
+}
+
+const BY_KIND: ReadonlyMap<string, Thing> = new Map(
+  THINGS.map((thing): [string, Thing] => [thing.kind, thing])
+)
+
+export function thingOf(kind: ThingKind): Thing {
+  const thing = BY_KIND.get(kind)
+  if (thing === undefined) throw new Error(`no thing is called ${kind}`)
+  return thing
+}
+
+export function isThingKind(value: string): value is ThingKind {
+  return BY_KIND.has(value)
+}
+
+/** The address that opens a thing in the chat. `full` opens it full size. */
+export function thingHref(
+  kind: ThingKind,
+  params: ThingParams = {},
+  options: { full?: boolean } = {}
+): string {
+  const search = new URLSearchParams({ open: kind })
+  for (const [name, value] of Object.entries(params)) search.set(name, value)
+  if (options.full === true) search.set("full", "1")
+  return `/?${search.toString()}`
+}
+
+export type OpenThing = { kind: ThingKind; params: ThingParams; full: boolean }
+
+/** The thing an address opens, with only the parameters its row lists. */
+export function openedThing(search: string): OpenThing | null {
+  const query = new URLSearchParams(search)
+  const kind = query.get("open")
+  if (kind === null || !isThingKind(kind)) return null
+  const params: Record<string, string> = {}
+  for (const name of thingOf(kind).params ?? []) {
+    const value = query.get(name)
+    if (value !== null) params[name] = value
+  }
+  return { kind, params, full: query.get("full") === "1" }
+}
+
+/** A message as phrases are compared: case, punctuation, courtesy and eido's name do not count. */
+function plain(message: string): string {
+  return message
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/ (?:please|eido)$/u, "")
+}
+
+const PHRASES: ReadonlyMap<string, ThingKind> = new Map(
+  THINGS.flatMap((thing: Thing) =>
+    [
+      ...(thing.group === undefined ? [] : [thing.title]),
+      ...(thing.phrases ?? []),
+    ].map((phrase): [string, ThingKind] => [plain(phrase), thing.kind])
+  )
+)
+
+/** The thing a whole message asks for, or null when it is a question for the assistant. */
+export function thingAskedFor(message: string): ThingKind | null {
+  return PHRASES.get(plain(message)) ?? null
+}

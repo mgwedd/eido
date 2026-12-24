@@ -59,6 +59,8 @@
   --color-confirm: var(--confirm);
   --color-confirm-foreground: var(--confirm-foreground);
   --color-confirm-border: var(--confirm-border);
+  --color-wait: var(--wait);
+  --color-flow: var(--flow);
   --color-status-ok: var(--status-ok);
   --color-status-warn: var(--status-warn);
   --color-status-error: var(--status-error);
@@ -104,6 +106,8 @@
   --confirm: oklch(0.96 0.025 255);
   --confirm-foreground: oklch(0.4 0.14 265);
   --confirm-border: oklch(0.85 0.06 255);
+  --wait: oklch(0.553 0.195 38.4);
+  --flow: oklch(0.285 0.011 285.9);
   --status-ok: oklch(0.62 0.17 150);
   --status-warn: oklch(0.7 0.16 70);
   --status-error: oklch(0.577 0.245 27.325);
@@ -147,6 +151,8 @@
   --confirm: oklch(0.225 0.05 262.9);
   --confirm-foreground: oklch(0.809 0.096 251.8);
   --confirm-border: oklch(0.379 0.138 265.5);
+  --wait: oklch(0.75 0.183 55.9);
+  --flow: oklch(0.871 0.006 286.3);
   --status-ok: oklch(0.723 0.192 149.6);
   --status-warn: oklch(0.769 0.165 70.1);
   --status-error: oklch(0.637 0.208 25.3);
