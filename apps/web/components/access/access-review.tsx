@@ -151,7 +151,12 @@ export function AccessReview({
         />
         <ConfirmButton
           strength={signed ? "passkey" : "tap"}
-          action="Keep things as they are"
+          // What still runs from before ends with either answer, so then not everything is kept.
+          action={
+            (view.carried ?? []).length === 0
+              ? "Keep things as they are"
+              : "Open nothing"
+          }
           variant="outline"
           className="min-h-11"
           busy={busy === "keep"}

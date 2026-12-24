@@ -319,6 +319,8 @@ test("what still does as an earlier setting said is on the screen, with what end
     "Claude can still ask to do these, from your earlier settings: Complete a to-do."
   )
   expect(container.textContent).toContain("Either answer below ends this")
+  // Not "Keep things as they are": this answer ends what still runs from before.
+  expect(button("Open nothing").disabled).toBe(false)
   await press("See the rules first")
   expect(container.textContent).toContain(said)
   expect(container.textContent).toContain(
