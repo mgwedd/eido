@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiTextsClearRequest",
+  "description": "Request body for POST /texts/clear. Marks conversations as done through their newest text, or takes the mark off. It changes only eido: nothing in Messages is archived, read or sent.",
+  "type": "object",
+  "properties": {
+    "chats": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[\\x21-\\x7e]+$"
+      },
+      "description": "The chat of each conversation, as GET /texts/waiting names it."
+    },
+    "cleared": {
+      "type": "boolean",
+      "description": "True takes the conversations off the waiting list and dismisses their open owed replies, until someone writes again. False undoes that: a reply comes back only when it still waits."
+    }
+  },
+  "required": ["chats", "cleared"],
+  "additionalProperties": false
+}
