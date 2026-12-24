@@ -26,6 +26,7 @@ export const simplefin = defineFeature({
       opens: ["SimpleFIN sees the accounts you connect there."],
       action: bridge,
       done: { check: "simplefin.connection", codes: CONNECTED },
+      ticks: true,
     },
     {
       id: "turn-on",

@@ -55,7 +55,7 @@ export const claude = defineFeature({
         "What you turn on here goes to Claude when it asks, and so to Anthropic, the company that runs it.",
       ],
       action: access,
-      done: { check: "claude.tools", codes: ["chosen"] },
+      done: { check: "claude.tools", codes: ["chosen", "none"] },
     },
     {
       id: "point",

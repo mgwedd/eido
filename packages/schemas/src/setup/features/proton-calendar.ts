@@ -6,6 +6,18 @@ const lost = "Invitations sent to your Proton address wait."
 // One card and one Bridge password for both Proton connections.
 const enterPassword = openConnection("Enter the Bridge password", "proton-mail")
 
+const sayAddress = {
+  kind: "setting",
+  label: "Save",
+  settings: [
+    {
+      key: "EIDO_PROTON_CALENDAR_OWNER_ADDRESS",
+      ask: "Address your invitations go to",
+      hint: "you@example.com",
+    },
+  ],
+} as const
+
 export const protonCalendar = defineFeature({
   id: "proton-calendar",
   title: "Proton Calendar",
@@ -17,14 +29,34 @@ export const protonCalendar = defineFeature({
       version: 1,
       title: "Connect invitations",
       tip: "Set up Proton Mail first. It is the same Bridge password.",
-      opens: [
-        "eido can read invitations in your Proton mail. It answers or sends one only when you approve it.",
-      ],
+      opens: ["eido can read the invitations in your Proton mail."],
       action: enterPassword,
       done: { check: "proton-calendar.connection", codes: CONNECTED },
     },
+    {
+      id: "address",
+      version: 1,
+      title: "Let eido put events in your calendar",
+      tip: "Proton has no other way in: eido mails you an invitation from the account in Bridge, and you accept it in Proton Calendar.",
+      optional: true,
+      opens: [
+        "eido can send invitations to this address by itself. It asks you before one goes to anybody else.",
+      ],
+      action: sayAddress,
+      done: { check: "proton-calendar.address", codes: ["set"] },
+    },
   ],
   checks: [
+    {
+      id: "proton-calendar.address",
+      codes: {
+        set: { level: "ok", says: "eido knows where to send invitations." },
+        off: {
+          level: "off",
+          says: "eido does not put events in your Proton calendar.",
+        },
+      },
+    },
     connection({
       id: "proton-calendar",
       name: "Proton Calendar",

@@ -5,16 +5,17 @@ const lost = "No new Proton mail reaches eido."
 
 const enterPassword = openConnection("Enter the Bridge password", "proton-mail")
 
-const signIn = {
-  kind: "terminal",
-  label: "Open Bridge in Terminal",
-  command: '"/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge" --cli',
-} as const
-
 const keepRunning = {
   kind: "terminal",
   label: "Start Bridge",
   command: "pnpm --filter @eido/infra bridge install",
+} as const
+
+// Only one Bridge can run at a time, so eido's own goes first and comes back once the person is done.
+const signIn = {
+  kind: "terminal",
+  label: "Open Bridge in Terminal",
+  command: `pnpm --filter @eido/infra bridge uninstall && "/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge" --cli; ${keepRunning.command}`,
 } as const
 
 const trust = {
@@ -56,7 +57,7 @@ export const protonMail = defineFeature({
       id: "bridge-sign-in",
       version: 1,
       title: "Sign in to Bridge",
-      tip: "Type login and follow it, then info. Keep the username, the two ports and the password it shows for the next steps. Then type exit.",
+      tip: "If Bridge is open, quit it first. Type login and follow it, then info. Keep the username, the two ports and the password it shows for the next steps. Then type exit.",
       only: { platform: "darwin" },
       action: signIn,
       done: {
@@ -68,7 +69,7 @@ export const protonMail = defineFeature({
       id: "bridge-start",
       version: 1,
       title: "Keep Bridge running",
-      tip: "Bridge then runs in the background and starts when you log in.",
+      tip: "Bridge then runs in the background and starts when you log in. If its window is open, quit it first.",
       only: { platform: "darwin" },
       action: keepRunning,
       done: { check: "proton-mail.bridge", codes: ["running"] },
@@ -144,7 +145,7 @@ export const protonMail = defineFeature({
         "two-copies": {
           level: "warn",
           says: "Two copies of Bridge start on this Mac and get in each other's way.",
-          means: `${lost} In Bridge's settings, turn off its own start at login.`,
+          means: `${lost} In Bridge's settings, turn off its own start at login, then quit it.`,
           fix: { ...keepRunning, label: "Start eido's copy" },
         },
         "not-signed-in": {

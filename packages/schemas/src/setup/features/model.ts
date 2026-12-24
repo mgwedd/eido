@@ -67,7 +67,11 @@ export const model = defineFeature({
           level: "warn",
           says: "The program that runs the model is missing or has the wrong version.",
           means: "eido cannot answer questions.",
-          fix: install,
+          fix: {
+            kind: "terminal",
+            label: "Install it again",
+            command: "pnpm --filter @eido/infra llama fetch --build-only",
+          },
         },
       },
     },

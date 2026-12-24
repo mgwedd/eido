@@ -26,6 +26,7 @@ export const protonPass = defineFeature({
         url: "https://pass.proton.me",
       },
       done: { check: "proton-pass.token", codes: ["set", "ends-soon"] },
+      ticks: true,
     },
     {
       id: "command",

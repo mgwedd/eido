@@ -77,6 +77,7 @@ export const CHECK_SOURCE = {
   "phone-access.sign-in": "mac",
   "phone-access.tailscale": "mac",
   "profile.person": "core",
+  "proton-calendar.address": "mac",
   "proton-calendar.connection": "gate",
   "proton-drive.folders": "gate",
   "proton-drive.links": "gate",

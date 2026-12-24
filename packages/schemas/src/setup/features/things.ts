@@ -17,7 +17,7 @@ export const things = defineFeature({
       tip: "Open Things on the Mac first. macOS then asks there whether node may control Things. That is eido, so allow it.",
       only: { platform: "darwin" },
       opens: [
-        "eido can read your to-dos. It adds or changes one when you approve it, or by the rules you signed.",
+        "eido can read your to-dos and add new ones by itself. It changes one only when you approve it, or by the rules you signed.",
       ],
       action: connect,
       done: { check: "things.connection", codes: CONNECTED },

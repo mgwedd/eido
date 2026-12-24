@@ -13,6 +13,12 @@ const routesByHand = {
   command: "pnpm --filter @eido/infra serve-routes check",
 } as const
 
+const tailscaleNames = {
+  kind: "link",
+  label: "Open Tailscale's settings",
+  url: "https://login.tailscale.com/admin/dns",
+} as const
+
 const openTailscale = {
   kind: "terminal",
   label: "Open Tailscale",
@@ -87,24 +93,17 @@ export const phoneAccess = defineFeature({
         },
         "no-name": {
           level: "stop",
-          says: "Tailscale does not give this Mac a name.",
-          means: "eido's address does not work without one.",
-          fix: {
-            kind: "terminal",
-            label: "Turn names on",
-            command: "tailscale set --accept-dns=true",
-          },
+          says: "Tailscale does not give your devices names.",
+          means:
+            "eido's address does not work without them. Turn on MagicDNS at Tailscale.",
+          fix: tailscaleNames,
         },
         "no-https": {
           level: "stop",
           says: "Tailscale has no certificate for eido's address.",
           means:
             "Your phone's browser refuses to open it. Turn on HTTPS certificates at Tailscale.",
-          fix: {
-            kind: "link",
-            label: "Open Tailscale's settings",
-            url: "https://login.tailscale.com/admin/dns",
-          },
+          fix: tailscaleNames,
         },
         "key-expiring": {
           level: "warn",
@@ -138,7 +137,7 @@ export const phoneAccess = defineFeature({
           fix: {
             kind: "terminal",
             label: "Close it to the internet",
-            command: "tailscale funnel --https=8443 off",
+            command: "pnpm --filter @eido/infra serve-routes private",
           },
         },
         taken: {

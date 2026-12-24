@@ -23,11 +23,13 @@ export type MacPane =
   | "full-disk-access"
   | "login-items"
   | "filevault"
+  | "storage"
 
 /** Repairs eido can make by itself: each is safe to run twice and can be undone (infra/stack/repairs.ts). */
 export const REPAIRS = [
   "start-again",
   "start-core",
+  "restart-core",
   "start-model",
   "apply-routes",
   "start-relay-agent",
@@ -92,6 +94,11 @@ export type SetupStep = {
    * only when nothing can prove it; then the person ticks it.
    */
   done?: { check: string; codes: readonly string[] }
+  /**
+   * Its check passes only once a later step is done too, such as a project made at Google that eido
+   * sees when it is told its id. Until then the person ticks it, and the check takes no tick back.
+   */
+  ticks?: true
 }
 
 /**

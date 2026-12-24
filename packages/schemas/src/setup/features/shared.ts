@@ -24,6 +24,14 @@ export const guide = (label: string, path: string) =>
     url: `https://github.com/mgwedd/eido/blob/main/${path}`,
   }) as const satisfies SetupAction
 
+/** eido removes its own old versions by itself, so what is left to remove is the person's. */
+export const makeRoom = {
+  kind: "mac",
+  label: "Make room on the Mac",
+  pane: "storage",
+  where: "Storage",
+} as const satisfies SetupAction
+
 type ConnectionCode =
   | "healthy"
   | "off"
@@ -148,8 +156,8 @@ export function sync<const Id extends string>(input: {
   what: string
   /** Where the person says whose this account is; their profile when left out. */
   owner?: SetupAction
-  /** The check that says whether it can be reached; `<id>.connection` when left out. */
-  reached?: string
+  /** The checks that say whether it is set up and can be reached; `<id>.connection` when left out. */
+  reached?: readonly string[]
 }) {
   const { id, name, what } = input
   const codes = {
@@ -166,7 +174,7 @@ export function sync<const Id extends string>(input: {
       fix: {
         kind: "repair",
         label: "Restart the reader",
-        repair: "start-core",
+        repair: "restart-core",
       },
     },
     "no-owner": {
@@ -182,7 +190,7 @@ export function sync<const Id extends string>(input: {
   } as const satisfies Record<string, CheckWords>
   return {
     id: `${id}.sync` as const,
-    after: ["profile.person", input.reached ?? `${id}.connection`],
+    after: ["profile.person", ...(input.reached ?? [`${id}.connection`])],
     codes,
   } as {
     id: `${Id}.sync`

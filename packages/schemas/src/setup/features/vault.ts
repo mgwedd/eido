@@ -39,7 +39,14 @@ export const vault = defineFeature({
       action: create,
       done: {
         check: "vault.keychain",
-        codes: ["ready", "locked", "can-lock", "wrong-mode", "no-passphrase"],
+        codes: [
+          "ready",
+          "locked",
+          "can-lock",
+          "wrong-mode",
+          "no-passphrase",
+          "not-named",
+        ],
       },
     },
     {
@@ -65,11 +72,18 @@ export const vault = defineFeature({
           means: "It has nowhere safe to keep a password or a sign-in.",
           fix: create,
         },
+        "not-named": {
+          level: "stop",
+          says: "eido's keychain is on this Mac, but eido's settings no longer say where.",
+          means:
+            "eido cannot start again until they do. Nothing in it is lost.",
+          fix: { ...create, label: "Find it again" },
+        },
         "not-a-file": {
           level: "stop",
           says: "What should be eido's keychain is something else.",
           means: "eido does not start with it.",
-          fix: create,
+          fix: guide("How to make one", "infra/keychain-vault.md"),
         },
         locked: {
           level: "stop",
@@ -81,12 +95,7 @@ export const vault = defineFeature({
           level: "stop",
           says: "Other accounts on this Mac can open the file of eido's keychain.",
           means: "eido does not start until only you can.",
-          fix: {
-            kind: "terminal",
-            label: "Make it yours alone",
-            command:
-              'chmod 600 "$HOME/Library/Keychains/eido/eido.keychain-db"',
-          },
+          fix: { ...create, label: "Make it yours alone" },
         },
         "can-lock": {
           level: "warn",

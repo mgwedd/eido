@@ -77,7 +77,8 @@ function proofOf(
 ): boolean | undefined {
   if (step.done === undefined) return undefined
   const code = facts.get(step.done.check)?.code
-  return code === undefined ? undefined : step.done.codes.includes(code)
+  if (code !== undefined && step.done.codes.includes(code)) return true
+  return code === undefined || step.ticks === true ? undefined : false
 }
 
 function stateOf(
@@ -125,7 +126,10 @@ export function featureViews(
             : {}),
           optional: step.optional === true,
           action: step.action,
-          ticks: step.done === undefined || state === "changed",
+          ticks:
+            step.done === undefined ||
+            step.ticks === true ||
+            state === "changed",
         }
       })
     if (steps.length === 0) return []
@@ -273,7 +277,8 @@ export function wordsOf(
 
 /**
  * The problems: what does not work before what will stop working and what is only worth knowing;
- * then what eido needs, then the list's order. One whose cause is in the list is left out.
+ * then what eido needs, then the list's order. One whose cause is in the list is left out, and so
+ * is a note about something that is not set up at all.
  */
 export function problems(
   features: readonly SetupFeature[],
@@ -282,18 +287,17 @@ export function problems(
   const known = byCheck(facts)
   const levels = new Map(
     features.flatMap((feature) =>
-      feature.checks.flatMap((check) => {
-        const level = wordsFor(check, known)?.level
-        return level === "stop" || level === "warn"
-          ? [[check.id, LEVELS[level]] as const]
-          : []
-      })
+      feature.checks.map(
+        (check) => [check.id, wordsFor(check, known)?.level] as const
+      )
     )
   )
-  const explained = (check: SetupCheck, level: number): boolean =>
-    (check.after ?? []).some(
-      (cause) => (levels.get(cause) ?? Infinity) <= level
-    )
+  const explained = (check: SetupCheck, level: keyof typeof LEVELS): boolean =>
+    (check.after ?? []).some((cause) => {
+      const why = levels.get(cause)
+      if (why === "off") return level === "note"
+      return (why === "stop" || why === "warn") && LEVELS[why] <= LEVELS[level]
+    })
   const found: { rank: readonly number[]; problem: Problem }[] = []
   for (const [order, feature] of features.entries())
     for (const check of feature.checks) {
@@ -302,7 +306,7 @@ export function problems(
       if (fact === undefined || words === undefined) continue
       const { level } = words
       if (level === "ok" || level === "off") continue
-      if (explained(check, LEVELS[level])) continue
+      if (explained(check, level)) continue
       found.push({
         rank: [LEVELS[level], feature.needed === true ? 0 : 1, order],
         problem: {

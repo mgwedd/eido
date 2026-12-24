@@ -12,8 +12,7 @@ const choose = {
 const installHelper = {
   kind: "terminal",
   label: "Install the helper",
-  command:
-    'pnpm install:file-helper "$HOME/Library/Application Support/eido-dev/file-helper"',
+  command: "pnpm install:file-helper",
 } as const
 
 const turnOnReading = {

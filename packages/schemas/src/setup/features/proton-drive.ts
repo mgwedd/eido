@@ -29,6 +29,7 @@ export const protonDrive = defineFeature({
         url: "https://drive.proton.me",
       },
       done: { check: "proton-drive.folders", codes: ["some", "no-link"] },
+      ticks: true,
     },
     {
       id: "add",
@@ -115,7 +116,7 @@ export const protonDrive = defineFeature({
       id: "proton-drive",
       name: "Proton Drive",
       what: "files",
-      reached: "proton-drive.links",
+      reached: ["proton-drive.folders", "proton-drive.links"],
     }),
   ],
 })

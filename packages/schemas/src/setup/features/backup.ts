@@ -20,10 +20,11 @@ const create = {
   command: `RESTIC_REPOSITORY=${REPO} RESTIC_PASSWORD_COMMAND="security find-generic-password -s eido-backup -a restic -w" restic init`,
 } as const
 
+// macOS refuses to load a job that is loaded already, so an earlier one goes first.
 const schedule = {
   kind: "terminal",
   label: "Back up every night",
-  command: `p=~/Library/LaunchAgents/com.eido.backup.plist; EIDO_BACKUP_REPO=${REPO} pnpm --silent --filter @eido/infra backup plist > $p && launchctl bootstrap gui/$(id -u) $p && launchctl kickstart gui/$(id -u)/com.eido.backup`,
+  command: `p=~/Library/LaunchAgents/com.eido.backup.plist; d=gui/$(id -u); EIDO_BACKUP_REPO=${REPO} pnpm --silent --filter @eido/infra backup plist > $p && { launchctl bootout $d/com.eido.backup 2>/dev/null; sleep 2; launchctl bootstrap $d $p; } && launchctl kickstart $d/com.eido.backup`,
 } as const
 
 export const backup = defineFeature({
@@ -88,7 +89,12 @@ export const backup = defineFeature({
           says: "Nothing backs up eido.",
           means:
             "If the Mac is lost or breaks, so is everything eido learned and did for you.",
-          fix: { kind: "open", label: "Set up backups", thing: "setup" },
+          fix: {
+            kind: "open",
+            label: "Set up backups",
+            thing: "setup",
+            params: { feature: "backup" },
+          },
         },
         "no-password": {
           level: "warn",

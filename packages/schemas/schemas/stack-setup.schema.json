@@ -44,6 +44,7 @@
             "enum": [
               "start-again",
               "start-core",
+              "restart-core",
               "start-model",
               "apply-routes",
               "start-relay-agent",
