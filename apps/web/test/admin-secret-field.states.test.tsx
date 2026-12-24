@@ -39,7 +39,9 @@ function stubGate(submit: () => Response) {
 }
 
 const input = (container: HTMLElement) => {
-  const found = container.querySelector<HTMLInputElement>("input")
+  const found = container.querySelector<HTMLInputElement>(
+    "input[type=password]"
+  )
   if (found === null) throw new Error("no input")
   return found
 }
@@ -182,12 +184,22 @@ describe("the secret stays in the field", () => {
     )
   })
 
+  test("the field takes no login the browser saved for this address", () => {
+    stubGate(() => json(201, sealedHealth))
+    const container = mount()
+    expect(input(container).autocomplete).toBe("new-password")
+    // Saved under a name of its own, so it never replaces the saved recovery key.
+    expect(
+      container.querySelector("input[autocomplete=username]")
+    ).toHaveProperty("value", "eido setup token")
+  })
+
   test("the field has no reveal control and never leaves password type", () => {
     stubGate(() => json(201, sealedHealth))
     const container = mount()
     expect(
       [...container.querySelectorAll("button")].map((b) => b.textContent)
     ).toEqual(["Seal and connect"])
-    expect(container.querySelectorAll("input")).toHaveLength(1)
+    expect(container.querySelectorAll("input[type=password]")).toHaveLength(1)
   })
 })

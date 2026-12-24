@@ -8,7 +8,9 @@ import type {
   GatePassSettings,
   GatePassView,
   InferenceVendor,
+  PassManager,
 } from "@eido/schemas"
+import { PASS_MANAGER_NAMES, validatePassManager } from "@eido/schemas"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
@@ -18,6 +20,7 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
@@ -26,22 +29,24 @@ import {
   checkLine,
   checkPass,
   cleanToken,
-  CLI_MESSAGES,
-  DEFAULT_FIELD,
+  commandProblem,
   draftChanged,
   draftFromSettings,
   expiryNote,
+  firstManager,
   isToken,
   keepToken,
   keysFromDraft,
   listPassItems,
   loadPass,
+  managerOf,
+  MANAGERS,
   PASS_VENDORS,
   signPass,
   type PassCheckResult,
   type PassDraft,
   type PassItem,
-} from "@/lib/proton-pass"
+} from "@/lib/password-manager"
 
 /** What a button last came to, under the card it is in. */
 export type Notice = { role: "status" | "alert"; text: string }
@@ -74,14 +79,18 @@ function signingNotice(state: SettingsProposalState | undefined) {
  * at send time; the field is emptied after every attempt that reached the passkey.
  */
 function TokenCard({
-  view,
+  manager,
+  tokenSet,
+  expiresOn: signedExpiry,
   now,
   busy,
   notice,
   onSave,
   onRemove,
 }: {
-  view: GatePassView
+  manager: PassManager
+  tokenSet: boolean
+  expiresOn: string | undefined
   now: number
   busy: boolean
   notice: Notice | null
@@ -93,17 +102,20 @@ function TokenCard({
   const [expiresOn, setExpiresOn] = React.useState("")
   const [problem, setProblem] = React.useState<string | null>(null)
   const read = React.useCallback(() => input.current?.value ?? "", [])
-  const expiry = expiryNote(view.settings.tokenExpiresOn, now)
+  const words = MANAGERS[manager]
+  const expiry = expiryNote(manager, signedExpiry, now)
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (busy) return
-    if (!isToken(cleanToken(read()))) {
-      setProblem("That is not a Proton Pass access token. It starts with pst_.")
+    if (!isToken(manager, cleanToken(read()))) {
+      setProblem(
+        `That is not a ${words.name} access token. It starts with ${words.tokenStart}`
+      )
       return
     }
-    if (expiresOn === "") {
-      setProblem("Give the expiry date you chose in Proton Pass.")
+    if (words.expiryNeeded && expiresOn === "") {
+      setProblem(`Give the expiry date you chose in ${words.name}.`)
       return
     }
     setProblem(null)
@@ -120,8 +132,8 @@ function TokenCard({
         <h2 id={`${id}-title`} className="text-base font-semibold">
           Access token
         </h2>
-        <Badge variant={view.tokenSet ? "secondary" : "outline"}>
-          {view.tokenSet ? "Stored" : "None"}
+        <Badge variant={tokenSet ? "secondary" : "outline"}>
+          {tokenSet ? "Stored" : "None"}
         </Badge>
       </CardHeader>
       <CardContent>
@@ -130,11 +142,10 @@ function TokenCard({
           onSubmit={(event) => void submit(event)}
         >
           <p className="text-sm text-muted-foreground">
-            Make one in Proton Pass for an agent, as a viewer of one vault that
-            holds only your model API keys. It is kept in the gate&apos;s vault
-            and never shown again.
+            {words.tokenHelp} The token is kept in the gate&apos;s vault and
+            never shown again.
           </p>
-          {view.tokenSet ? (
+          {tokenSet ? (
             <p
               className={
                 expiry.urgent
@@ -146,19 +157,14 @@ function TokenCard({
             </p>
           ) : null}
           <Field data-invalid={problem !== null || undefined}>
+            <SavedAs name={`eido ${words.name} token`} />
             <FieldLabel htmlFor={`${id}-token`}>
-              {view.tokenSet ? "New access token" : "Access token"}
+              {tokenSet ? "New access token" : "Access token"}
             </FieldLabel>
             <Input
               ref={input}
               id={`${id}-token`}
-              type="password"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              data-1p-ignore
-              data-lpignore="true"
+              {...SECRET_INPUT}
               disabled={busy}
               aria-invalid={problem !== null || undefined}
             />
@@ -173,12 +179,17 @@ function TokenCard({
               disabled={busy}
               onChange={(event) => setExpiresOn(event.target.value)}
             />
+            {words.expiryNeeded ? null : (
+              <FieldDescription>
+                Leave it empty if the token has no expiry.
+              </FieldDescription>
+            )}
           </Field>
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={busy} className="min-h-11">
               Sign and save token
             </Button>
-            {view.tokenSet ? (
+            {tokenSet ? (
               <Button
                 type="button"
                 variant="outline"
@@ -205,12 +216,14 @@ const itemKey = (item: { shareId: string; itemId: string }) =>
   `${item.shareId}/${item.itemId}`
 
 function VendorRow({
+  manager,
   vendor,
   picked,
   items,
   busy,
   onPick,
 }: {
+  manager: PassManager
   vendor: InferenceVendor
   picked: PassDraft[InferenceVendor]
   items: readonly PassItem[]
@@ -240,12 +253,14 @@ function VendorRow({
                   shareId: item.shareId,
                   itemId: item.itemId,
                   title: item.title,
-                  field: picked?.field ?? DEFAULT_FIELD,
+                  field: item.field,
                 }
           )
         }}
       >
-        <NativeSelectOption value="">Not from Proton Pass</NativeSelectOption>
+        <NativeSelectOption value="">
+          {`Not from ${MANAGERS[manager].name}`}
+        </NativeSelectOption>
         {picked !== undefined && !listed ? (
           <NativeSelectOption value={itemKey(picked)}>
             {picked.title}
@@ -257,7 +272,7 @@ function VendorRow({
           </NativeSelectOption>
         ))}
       </NativeSelect>
-      {picked === undefined ? null : (
+      {picked === undefined || !MANAGERS[manager].fields ? null : (
         <Field>
           <FieldLabel htmlFor={fieldId}>Field with the {name} key</FieldLabel>
           <Input
@@ -275,9 +290,73 @@ function VendorRow({
   )
 }
 
+/** Which manager eido reads. Picking one signs nothing: saving its token does. */
+function ManagerCard({
+  view,
+  manager,
+  busy,
+  onChoose,
+}: {
+  view: GatePassView
+  manager: PassManager | null
+  busy: boolean
+  onChoose: (manager: PassManager | null) => void
+}) {
+  const id = React.useId()
+  const signed = managerOf(view.settings)
+  const problem =
+    manager === null
+      ? undefined
+      : commandProblem(manager, view.commands[manager])
+  return (
+    <Card>
+      <CardContent className="flex flex-col gap-4">
+        <Field>
+          <FieldLabel htmlFor={id}>Your password manager</FieldLabel>
+          <NativeSelect
+            id={id}
+            value={manager ?? ""}
+            disabled={busy}
+            className="w-full [&_select]:min-h-11"
+            onChange={(event) => {
+              const picked = validatePassManager(event.target.value)
+              onChoose(picked.ok ? picked.value : null)
+            }}
+          >
+            <NativeSelectOption value="">Choose one</NativeSelectOption>
+            {PASS_MANAGER_NAMES.map((name) => (
+              <NativeSelectOption key={name} value={name}>
+                {MANAGERS[name].name}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <FieldDescription>
+            Apple Passwords and browsers like Chrome, Safari, Firefox and Brave
+            have no way to give eido one key and nothing else. They can still
+            keep your eido recovery key.
+          </FieldDescription>
+        </Field>
+        {problem === undefined ? null : (
+          <p role="alert" className="text-sm text-destructive">
+            {problem}
+          </p>
+        )}
+        {manager !== null && manager !== signed && view.tokenSet ? (
+          <p role="status" className="text-sm">
+            eido reads {MANAGERS[signed].name} now. Saving a{" "}
+            {MANAGERS[manager].name} token deletes the {MANAGERS[signed].name}{" "}
+            token from eido and clears the items you picked there.
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
 /** The page body for a given load, picks and notices; no fetching here. */
-function ProtonPassScreen({
+function PasswordManagerScreen({
   load,
+  manager,
   now,
   draft,
   items,
@@ -285,6 +364,7 @@ function ProtonPassScreen({
   tokenNotice,
   keysNotice,
   results,
+  onManager,
   onSaveToken,
   onRemoveToken,
   onChoose,
@@ -294,6 +374,8 @@ function ProtonPassScreen({
   onRetry,
 }: {
   load: ViewLoad<GatePassView> | { status: "loading" }
+  /** The manager on screen, which is not signed until its token is saved. */
+  manager: PassManager | null
   now: number
   draft: PassDraft
   items: readonly PassItem[] | null
@@ -301,6 +383,7 @@ function ProtonPassScreen({
   tokenNotice: Notice | null
   keysNotice: Notice | null
   results: readonly PassCheckResult[] | null
+  onManager: (manager: PassManager | null) => void
   onSaveToken: (read: () => string, expiresOn: string) => Promise<void>
   onRemoveToken: () => void
   onChoose: () => void
@@ -313,7 +396,7 @@ function ProtonPassScreen({
   if (load.status === "loading" || load.status === "expired")
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Loading Proton Pass…
+        Loading the password manager…
       </p>
     )
   if (load.status !== "ready")
@@ -322,7 +405,7 @@ function ProtonPassScreen({
         <p role="alert" className="text-sm text-destructive">
           {load.status === "unreachable"
             ? "The gate did not answer. Check that Tailscale is connected."
-            : "The Proton Pass settings could not be read."}
+            : "The password manager settings could not be read."}
         </p>
         <Button
           variant="outline"
@@ -336,118 +419,138 @@ function ProtonPassScreen({
   const { view } = load
   const changed = draftChanged(view.settings, draft)
   const incomplete = keysFromDraft(draft).some((key) => key.field === "")
-  const canRead = view.cli === "ready" && view.tokenSet
+  // The token, the items and the test are the signed manager's; another on screen has none yet.
+  const inUse = manager === managerOf(view.settings)
+  const canRead =
+    manager !== null &&
+    inUse &&
+    view.commands[manager] === "ready" &&
+    view.tokenSet
   return (
     <>
       <p className="text-sm text-muted-foreground">
-        eido can read a model vendor&apos;s API key from Proton Pass each time
-        it calls that vendor, instead of keeping a copy. Only the gate sees the
-        key; Claude never does. Every change here is signed with your passkey.
+        eido can read a model vendor&apos;s API key from your password manager
+        each time it calls that vendor, instead of keeping a copy. Only the gate
+        sees the key; Claude never does, and eido never reads a website login.
+        Every change here is signed with your passkey.
       </p>
-      {view.cli === "ready" ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          {CLI_MESSAGES[view.cli]}
-        </p>
-      )}
       {view.verified ? null : (
         <p role="alert" className="text-sm text-destructive">
           The stored settings could not be verified, so nothing is read from
-          Proton Pass. Sign them again.
+          your password manager. Sign them again.
         </p>
       )}
-      <TokenCard
+      <ManagerCard
         view={view}
-        now={now}
+        manager={manager}
         busy={busy}
-        notice={tokenNotice}
-        onSave={onSaveToken}
-        onRemove={onRemoveToken}
+        onChoose={onManager}
       />
-      <Card role="group" aria-labelledby={keysId}>
-        <CardHeader>
-          <h2 id={keysId} className="text-base font-semibold">
-            Model API keys
-          </h2>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <p className="text-sm text-muted-foreground">
-            A vendor read from Proton Pass never uses the key typed into eido.
-            If Proton Pass cannot be read, the request runs on this Mac&apos;s
-            own model.
-          </p>
-          <Button
-            variant="outline"
-            disabled={busy || !canRead}
-            className="min-h-11 self-start"
-            onClick={onChoose}
-          >
-            {items === null ? "Choose from Proton Pass" : "Reload the list"}
-          </Button>
-          {items?.length === 0 ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              The token sees no items. Grant it a whole vault in Proton Pass.
+      {manager === null ? null : (
+        <TokenCard
+          key={manager}
+          manager={manager}
+          tokenSet={inUse && view.tokenSet}
+          expiresOn={view.settings.tokenExpiresOn}
+          now={now}
+          busy={busy}
+          notice={tokenNotice}
+          onSave={onSaveToken}
+          onRemove={onRemoveToken}
+        />
+      )}
+      {manager === null || !inUse ? null : (
+        <Card role="group" aria-labelledby={keysId}>
+          <CardHeader>
+            <h2 id={keysId} className="text-base font-semibold">
+              Model API keys
+            </h2>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <p className="text-sm text-muted-foreground">
+              A vendor read from {MANAGERS[manager].name} never uses the key
+              typed into eido. If {MANAGERS[manager].name} cannot be read, the
+              request runs on this Mac&apos;s own model.
             </p>
-          ) : null}
-          <ul className="flex flex-col divide-y divide-border">
-            {PASS_VENDORS.map((vendor) => (
-              <VendorRow
-                key={vendor}
-                vendor={vendor}
-                picked={draft[vendor]}
-                items={items ?? []}
-                busy={busy}
-                onPick={onPick}
-              />
-            ))}
-          </ul>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={busy || !changed || incomplete}
-              className="min-h-11"
-              onClick={onSaveKeys}
-            >
-              Sign and save
-            </Button>
             <Button
               variant="outline"
-              disabled={
-                busy || changed || !canRead || view.settings.keys.length === 0
-              }
-              className="min-h-11"
-              onClick={onCheck}
+              disabled={busy || !canRead}
+              className="min-h-11 self-start"
+              onClick={onChoose}
             >
-              Test
+              {items === null
+                ? `Choose from ${MANAGERS[manager].name}`
+                : "Reload the list"}
             </Button>
-          </div>
-          <NoticeLine notice={keysNotice} />
-          {results === null ? null : (
-            <ul role="status" className="flex flex-col gap-1 text-sm">
-              {results.map((result) => (
-                <li
-                  key={result.vendor}
-                  className={
-                    result.status === "ok"
-                      ? "text-muted-foreground"
-                      : "text-destructive"
-                  }
-                >
-                  {checkLine(result)}
-                </li>
+            {items?.length === 0 ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {MANAGERS[manager].empty}
+              </p>
+            ) : null}
+            <ul className="flex flex-col divide-y divide-border">
+              {PASS_VENDORS.map((vendor) => (
+                <VendorRow
+                  key={vendor}
+                  manager={manager}
+                  vendor={vendor}
+                  picked={draft[vendor]}
+                  items={items ?? []}
+                  busy={busy}
+                  onPick={onPick}
+                />
               ))}
             </ul>
-          )}
-        </CardContent>
-      </Card>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={busy || !changed || incomplete}
+                className="min-h-11"
+                onClick={onSaveKeys}
+              >
+                Sign and save
+              </Button>
+              <Button
+                variant="outline"
+                disabled={
+                  busy || changed || !canRead || view.settings.keys.length === 0
+                }
+                className="min-h-11"
+                onClick={onCheck}
+              >
+                Test
+              </Button>
+            </div>
+            <NoticeLine notice={keysNotice} />
+            {results === null ? null : (
+              <ul role="status" className="flex flex-col gap-1 text-sm">
+                {results.map((result) => (
+                  <li
+                    key={result.vendor}
+                    className={
+                      result.status === "ok"
+                        ? "text-muted-foreground"
+                        : "text-destructive"
+                    }
+                  >
+                    {checkLine(manager, result)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </>
   )
 }
 
 /** Loads the view, keeps the owner's picks, and signs each change. */
-function useProtonPass() {
+function usePasswordManager() {
   const [load, setLoad] = React.useState<
     ViewLoad<GatePassView> | { status: "loading" }
   >({ status: "loading" })
   const [now] = React.useState(() => Date.now())
+  const [manager, setManager] = React.useState<PassManager | null>(null)
+  const signed = React.useRef<string | null>(null)
   const [draft, setDraft] = React.useState<PassDraft>({})
   const [items, setItems] = React.useState<readonly PassItem[] | null>(null)
   const [results, setResults] = React.useState<
@@ -466,8 +569,14 @@ function useProtonPass() {
           window.location.replace(expiredUnlockUrl(window.location.pathname))
           return
         }
-        if (next.status === "ready")
-          setDraft(draftFromSettings(next.view.settings))
+        if (next.status === "ready") {
+          const now = JSON.stringify(next.view.settings)
+          // The picks stay after a change that was not signed, and go with the settings they were for.
+          if (now !== signed.current)
+            setDraft(draftFromSettings(next.view.settings))
+          signed.current = now
+          setManager((shown) => shown ?? firstManager(next.view))
+        }
         setLoad(next)
       })
       .catch(() => {
@@ -489,7 +598,8 @@ function useProtonPass() {
     const outcome = await signPass(settings, readToken)
     show(signingNotice(outcome))
     setBusy(false)
-    if (outcome.status === "saved") setAttempt((n) => n + 1)
+    // A refusal can come after the signature was taken, when the vault did not answer.
+    if (outcome.status !== "cancelled") setAttempt((n) => n + 1)
   }
 
   /** Runs a read that may ask for the passkey, and shows why when it did not work. */
@@ -501,7 +611,7 @@ function useProtonPass() {
   ) {
     setBusy(true)
     setResults(null)
-    setKeysNotice({ role: "status", text: "Asking Proton Pass…" })
+    setKeysNotice({ role: "status", text: "Asking your password manager…" })
     const outcome = await work()
     setBusy(false)
     setKeysNotice(
@@ -514,6 +624,7 @@ function useProtonPass() {
     load.status === "ready" ? load.view.settings : { token: "keep", keys: [] }
   return {
     load,
+    manager,
     now,
     draft,
     items,
@@ -521,15 +632,35 @@ function useProtonPass() {
     tokenNotice,
     keysNotice,
     results,
-    onSaveToken: (readToken: () => string, expiresOn: string) =>
-      sign(
-        { token: "set", tokenExpiresOn: expiresOn, keys: settings.keys },
+    onManager: (next: PassManager | null) => {
+      setManager(next)
+      setItems(null)
+      setResults(null)
+      setTokenNotice(null)
+      setKeysNotice(null)
+    },
+    onSaveToken: async (readToken: () => string, expiresOn: string) => {
+      if (manager === null) return
+      // Another token can see other items.
+      setItems(null)
+      await sign(
+        {
+          manager,
+          token: "set",
+          ...(expiresOn === "" ? {} : { tokenExpiresOn: expiresOn }),
+          // Another manager's items mean nothing to this one.
+          keys: manager === managerOf(settings) ? settings.keys : [],
+        },
         setTokenNotice,
         readToken
-      ),
+      )
+    },
     onRemoveToken: () => {
       setItems(null)
-      void sign({ token: "remove", keys: [] }, setTokenNotice)
+      void sign(
+        { manager: managerOf(settings), token: "remove", keys: [] },
+        setTokenNotice
+      )
     },
     onChoose: () =>
       void read(listPassItems, (listed) => setItems(listed.items)),
@@ -548,8 +679,8 @@ function useProtonPass() {
   }
 }
 
-function ProtonPassView() {
-  const state = useProtonPass()
+function PasswordManagerView() {
+  const state = usePasswordManager()
   return (
     <>
       <header className="flex flex-col gap-1">
@@ -560,13 +691,15 @@ function ProtonPassView() {
           <ArrowLeft aria-hidden className="size-4" />
           Settings
         </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Proton Pass</h1>
+        <h1 className="text-xl font-semibold tracking-tight">
+          Password manager
+        </h1>
       </header>
       <div className="flex max-w-2xl flex-col gap-4">
-        <ProtonPassScreen {...state} />
+        <PasswordManagerScreen {...state} />
       </div>
     </>
   )
 }
 
-export { ProtonPassScreen, ProtonPassView }
+export { PasswordManagerScreen, PasswordManagerView }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GatePassCompletion",
-  "description": "Body of POST /pass/complete: the settings exactly as prepared, the signed approval and, when settings.token is set, the new access token. The token goes to the gate vault and is never returned, logged or hashed into an audit row.",
+  "description": "Body of POST /pass/complete: the settings exactly as prepared, the signed approval and, when settings.token is set, the new access token, in the form the manager makes them: Proton Pass (pst_), a 1Password service account (ops_) or a Bitwarden machine account (0.). The token goes to the gate vault and is never returned, logged or hashed into an audit row.",
   "type": "object",
   "properties": {
     "settings": {
@@ -10,8 +10,8 @@
     "token": {
       "type": "string",
       "minLength": 8,
-      "maxLength": 1024,
-      "pattern": "^pst_[!-~]+::[!-~]+$"
+      "maxLength": 4096,
+      "pattern": "^(pst_[!-~]+::[!-~]+|ops_[A-Za-z0-9_=-]+|0\\.[0-9a-f-]{36}\\.[!-~]+:[!-~]+)$"
     },
     "authorization": {
       "type": "object",

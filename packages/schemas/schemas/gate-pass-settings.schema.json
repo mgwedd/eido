@@ -1,9 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GatePassSettings",
-  "description": "The owner-signed Proton Pass settings (ADR 0021): what this change does to the stored access token, the day the owner says it expires, and the vendor keys read from Pass. A signed change replaces it whole. It never holds the token or a key.",
+  "description": "The owner-signed password manager settings (ADR 0021): which manager the vendor keys come from, what this change does to the stored access token, the day the owner says it expires, and the vendor keys read from the manager. A signed change replaces it whole. It never holds the token or a key. A row signed before there was a choice has no manager and means Proton Pass.",
   "type": "object",
   "properties": {
+    "manager": {
+      "$ref": "pass-manager.schema.json"
+    },
     "token": {
       "type": "string",
       "enum": ["keep", "set", "remove"]
