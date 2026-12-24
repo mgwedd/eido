@@ -148,7 +148,7 @@ export const mac = defineFeature({
         taken: {
           level: "stop",
           says: "Another program uses a port that eido needs: {detail}.",
-          means: "eido cannot start until that program is closed.",
+          means: "Close that program, then start eido.",
           fix: start,
         },
         exposed: {

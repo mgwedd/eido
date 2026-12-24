@@ -73,31 +73,32 @@ export function connection<
   after?: readonly string[]
 }) {
   const { id, name, lost, again } = input
+  const check = { ...again, label: "Check the connection" }
   const words: Record<ConnectionCode, CheckWords> = {
-    healthy: { level: "ok", says: `${name} is connected.` },
-    off: { level: "off", says: `${name} is not connected.` },
+    healthy: { level: "ok", says: `eido is connected to ${name}.` },
+    off: { level: "off", says: `eido is not connected to ${name}.` },
     refused: input.refused,
     "not-answering": input.notAnswering ?? {
       level: "warn",
-      says: `${name} has stopped answering.`,
+      says: `eido gets no answer from ${name}.`,
       means: `${lost} eido keeps trying.`,
-      fix: again,
+      fix: check,
     },
     retrying: {
       level: "note",
-      says: `${name} did not answer just now.`,
-      means: "eido tries again by itself.",
+      says: `eido got no answer from ${name} just now.`,
+      means: "It tries again by itself.",
     },
     offline: {
       level: "note",
-      says: `The Mac cannot reach ${name}.`,
+      says: `The Mac cannot reach ${name} right now.`,
       means:
         "It is usually the Mac's internet. eido catches up by itself when it is back.",
     },
     slowed: {
       level: "note",
-      says: `${name} asked eido to slow down.`,
-      means: "eido waits a little and goes on by itself.",
+      says: `eido was asked to read ${name} more slowly.`,
+      means: "It waits a little and goes on by itself.",
     },
     "daily-limit": {
       level: "note",
@@ -106,19 +107,20 @@ export function connection<
     },
     "signed-out": {
       level: "warn",
-      says: `${name} can be read only while you are signed in on the Mac.`,
-      means: lost,
-      fix: again,
+      says: `eido can read ${name} only while you are signed in on the Mac.`,
+      means: `${lost} Sign in there, and eido goes on by itself.`,
+      fix: check,
     },
     changed: {
       level: "warn",
-      says: `eido turned ${name} off because what it may do there has changed.`,
+      says: `What eido may do with ${name} has changed, so eido turned it off.`,
       means: `${lost} You decide whether the change is fine.`,
       fix: { ...again, label: "Review the change" },
     },
     review: {
       level: "note",
-      says: `${name} works, and an update to what eido may do there waits for you.`,
+      says: `An update changes what eido may do with ${name}, and waits for your yes.`,
+      means: "Until then everything works as before.",
       fix: { ...again, label: "Review the update" },
     },
     "turned-off": {
@@ -152,7 +154,7 @@ export function sync<const Id extends string>(input: {
     synced: { level: "ok", says: `eido has read ${name}.` },
     "not-yet": {
       level: "note",
-      says: `${name} is connected, and eido has not read it yet.`,
+      says: `eido has not read ${name} yet.`,
       means: "The first read can take a while.",
     },
     failing: {

@@ -17,7 +17,7 @@ export const model = defineFeature({
   title: "AI on this Mac",
   group: "ai",
   needed: true,
-  tip: "The model runs on the Mac itself. What it reads never leaves it. Without a model eido still collects, but answers nothing.",
+  tip: "The model runs on the Mac itself, so what it reads stays here. Without a model eido still collects, but answers nothing.",
   steps: [
     {
       id: "download",

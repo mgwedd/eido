@@ -21,14 +21,14 @@ const restart = {
 
 const recover = guide("How to put it right", "infra/control-checkpoint.md")
 
-const paused = "eido signs in nowhere and does nothing until this is settled."
+const paused = "eido reads nothing and does nothing until this is settled."
 
 export const vault = defineFeature({
   id: "vault",
   title: "eido's own keychain",
   group: "safety",
   needed: true,
-  tip: "Passwords, sign-ins and keys are kept in a Mac keychain of eido's own. Only the part of eido that asks for your approval can open it.",
+  tip: "Passwords, sign-ins and keys are kept in a Mac keychain of eido's own. Only one part of eido reads it: the one that asks for your approval.",
   steps: [
     {
       id: "create",

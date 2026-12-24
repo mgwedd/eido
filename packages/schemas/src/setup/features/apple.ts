@@ -32,7 +32,7 @@ export const apple = defineFeature({
       id: "helper",
       version: 1,
       title: "Install the calendar helper",
-      tip: "It is part of eido and is built on this Mac. It needs Apple's command line tools.",
+      tip: "It is part of eido and is built on this Mac. At the end it prints two lines. Put them in eido's settings file, as it says, and restart eido.",
       only: { platform: "darwin" },
       action: installHelper,
       done: { check: "apple.helper", codes: ["ready", "not-running"] },

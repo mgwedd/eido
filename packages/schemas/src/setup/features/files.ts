@@ -32,7 +32,7 @@ export const files = defineFeature({
       id: "helper",
       version: 1,
       title: "Install the folder helper",
-      tip: "It is part of eido and is built on this Mac. It keeps eido inside the folders you pick. It needs Rust.",
+      tip: "It keeps eido inside the folders you pick. It is built on this Mac, with Rust, and prints two lines at the end. Put them in eido's settings file and restart eido.",
       action: installHelper,
       done: { check: "files.helper", codes: ["ready"] },
     },
@@ -113,7 +113,7 @@ export const files = defineFeature({
     },
     connection({
       id: "files",
-      name: "The folder reader",
+      name: "your folders",
       lost,
       again: choose,
       after: ["files.helper"],

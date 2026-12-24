@@ -34,7 +34,7 @@ export const claude = defineFeature({
       tip: "The relay is a small program that passes Claude's questions to eido. Put it in a folder beside eido's.",
       only: { platform: "darwin" },
       opens: [
-        "The relay has an address on the open internet. Only Claude signed in with your passphrase gets past it.",
+        "The relay has an address on the open internet. Nobody gets past it without your passphrase.",
       ],
       action: {
         kind: "link",

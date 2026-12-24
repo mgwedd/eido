@@ -58,7 +58,7 @@ export const protonDrive = defineFeature({
         unsigned: {
           level: "warn",
           says: "eido cannot confirm which Proton Drive folders you added.",
-          means: "It reads none until you add them again.",
+          means: "It reads none until you sign the list again.",
           fix: open,
         },
       },

@@ -48,7 +48,7 @@ export const messages = defineFeature({
       tip: "macOS keeps your texts behind this setting. Only the reader gets it, not the rest of eido.",
       only: { platform: "darwin" },
       opens: [
-        "The reader can open your files on this Mac. It is made to open only the Messages history.",
+        "macOS lets the reader open every file on this Mac. It opens only your Messages history.",
       ],
       action: fullDiskAccess,
       done: {
