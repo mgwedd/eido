@@ -92,7 +92,7 @@ function peopleOf(args: {
 }
 
 /**
- * Who a waiting email goes to, or the name a file has now, in the words of its own approval. Never
+ * Who a waiting email or text goes to, or the name a file has now, in the words of its approval. Never
  * a subject or any of the text: those are read in the approval, whole.
  */
 function reachOf(intent: Intent): string | undefined {
@@ -108,6 +108,9 @@ function reachOf(intent: Intent): string | undefined {
       return about("Reply to", peopleOf(intent.args))
     case "email.forward":
       return about("Forward to", peopleOf(intent.args))
+    case "messages.send":
+      // A phone number or an address: the payload holds no name.
+      return about("Text to", shortName(intent.args.to))
     case "file.create":
       return about("Create", file(intent.args.path))
     case "file.rename":
@@ -122,7 +125,7 @@ function reachOf(intent: Intent): string | undefined {
 }
 
 /**
- * What only the list of waiting proposals says: who an email goes to or which file it is, and when
+ * What only the list of waiting proposals says: who an email or a text goes to or which file it is, and when
  * a proposed new event would be. Nothing when the payload no longer checks out.
  */
 function waitingOf(payloadJson: string): Pick<Summary, "title" | "event"> {
@@ -145,7 +148,7 @@ function waitingOf(payloadJson: string): Pick<Summary, "title" | "event"> {
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits, who a waiting email goes to, which file it is, when a new event would be, and the hash
+ * what waits, who a waiting email or text goes to, which file it is, when a new event would be, and the hash
  * of each payload, which a tap on several names;
  * and, for any kind, that a remote assistant proposed it. Only the phone listener adds them: its
  * session can already read each full payload.
