@@ -154,7 +154,8 @@ function InlineCitation({
           <Button
             variant="secondary"
             size="xs"
-            className="mx-0.5 h-5 px-1.5 align-baseline font-mono"
+            // A small mark with 44 px to press, and no more to the sides: two can stand together.
+            className="relative mx-0.5 h-5 px-1.5 align-baseline font-mono after:absolute after:-inset-x-0.5 after:-inset-y-3.25"
           />
         }
         aria-label={`Source ${citation.tag}`}
