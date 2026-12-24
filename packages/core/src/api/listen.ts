@@ -87,7 +87,7 @@ export function withListenHost(
 
 export type CoreApiOptions = {
   profile: ProfileStore
-  /** Gate-owned read-only connector health projection for the Today page. */
+  /** Gate-owned read-only connector health projection for the My day card. */
   connectorHealth?: () => Promise<GateConnectorHealth["connectors"]>
   /** The Apple calendars and lists behind `/apple/targets`; unset when Apple is not configured. */
   appleTargets?: AppleTargetsDeps

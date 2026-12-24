@@ -889,7 +889,7 @@ export function createProtonSyncRuntime(
   }
 }
 
-/** The Profile page's label for an Apple calendar account: the connector and the calendar's title. */
+/** The accounts card's label for an Apple calendar account: the connector and the calendar's title. */
 export function appleCalendarLabel(title: string): string {
   return title.trim() === ""
     ? "Apple Calendar"
@@ -898,7 +898,7 @@ export function appleCalendarLabel(title: string): string {
 
 type AppleCalendarSyncRuntime = Omit<AppleCalendarSyncOptions, "onCalendar"> & {
   gate: ConnectorHealthReader
-  /** Called with each enabled calendar the Helper lists, so the Profile page can assign it. */
+  /** Called with each enabled calendar the Helper lists, so the accounts card can assign it. */
   onCalendar?: AppleCalendarSyncOptions["onCalendar"]
   onBatchCommitted?: () => void
   log: DataPlane["log"]

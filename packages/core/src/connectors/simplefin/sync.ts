@@ -12,7 +12,7 @@ import type { SimpleFinConfig } from "./config"
 // no larger than the configured range, and stores each window as one transaction with the cursor
 // moved to its end. Upserts on id make a re-read of the same window change nothing. After the
 // windows, new debits are matched to the obligations they paid (`linkPayments`, #576).
-// An account's entity is the one stored on it (`accounts.entity_id`, set in Settings, #545). A new
+// An account's entity is the one stored on it (`accounts.entity_id`, set in the app, #545). A new
 // account starts with the default entity, else the only one, like every other connector's
 // (`getDefaultEntityId`); with neither, sync stores no transactions for it until it has one.
 

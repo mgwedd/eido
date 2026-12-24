@@ -30,7 +30,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 ## A connector is unpinned and skipped
 
-- Symptom: after a sign-in, Connectors shows "<name> signed in, but the gate has no valid reviewed manifest to pin, so it stays off."; sync for that connector never runs; the dev panel hint reads "The connector is not pinned in the gate. Connect it on /connectors; the gate pins its reviewed manifest when it does." (`connector_unknown`).
+- Symptom: after a sign-in, Connectors shows "<name> signed in, but the gate has no valid reviewed manifest to pin, so it stays off."; sync for that connector never runs; the dev panel hint reads "The connector is not pinned in the gate. Connect it in Connections; the gate pins its reviewed manifest when it does." (`connector_unknown`).
 - Cause: the gate has no pinned manifest for the connector, so every read would be refused. Core skips sync for a connector the gate has not pinned. The gate pins a connector the first time it is connected, from the manifest committed in `packages/schemas/manifests/` or one placed in `reviewed-manifests/`; it refuses a placed manifest that is invalid or names another connector. A manifest change disables the pin (`connector_disabled`).
 - Fix: connect the connector (`infra/connectors.md`). If it still stays off, remove or replace the placed file in `<EIDO_GATE_DATA_DIR>/reviewed-manifests/` with a valid manifest (`docs/gate-signed-control-changes.md`) and connect again.
 

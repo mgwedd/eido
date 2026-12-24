@@ -153,7 +153,7 @@ import type { PhoneState } from "./phone/types"
 // plane's routes do not exist here, signed in or not. Revoking a passkey here (#1229) is a signed
 // control change, and never revokes the last passkey: that stays on the control socket. The stack admin routes (`/admin/*`,
 // #659) relay the stack supervisor; see admin-routes.ts. Issuing an enrolment code from the web
-// Admin page (`/admin/enrolment-codes`, #660) is a signed control change. The one
+// web app (`/admin/enrolment-codes`, #660) is a signed control change. The one
 // exception is the allowed-folder list (`GET /file-roots`, #574), served beside the signed
 // ceremony that changes it; file reads (`POST /files`) stay on the data plane. Credential
 // status, login and enrolment need no session: enrolment needs a single-use code the owner

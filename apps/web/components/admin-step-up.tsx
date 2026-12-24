@@ -306,7 +306,7 @@ export function ElevatedChip() {
   )
 }
 
-/** Holds the step-up for every Admin page and renders the one prompt they share. */
+/** Holds the step-up for every card and renders the one prompt they share. */
 function StepUpScope({
   children,
   onElevated,

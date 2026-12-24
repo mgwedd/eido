@@ -4868,7 +4868,7 @@ describe("phoneHandler: admin routes (#659)", () => {
   })
 })
 
-describe("phoneHandler: enrolment codes from the Admin page (#660)", () => {
+describe("phoneHandler: enrolment codes from the web app (#660)", () => {
   async function prepare(cookie: string) {
     const reply = await call("POST", "/admin/enrolment-codes/prepare", {
       cookie,

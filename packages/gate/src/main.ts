@@ -327,7 +327,7 @@ export type GateConfig = {
   headroom?: HeadroomAddress
   /** The owner's pinned Proton Pass CLI (ADR 0021); absent leaves Pass off. */
   passCli?: { path: string; sha256: string }
-  /** The gate vault the Admin page's connector secret routes seal into (#661). */
+  /** The gate vault the web app's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /**
    * The remote assistant relay the gate dials out to (#1186, ADR 0018): its loopback agent port

@@ -317,7 +317,7 @@ function DevicesView({
   }
   return (
     <div className="flex flex-col gap-8">
-      <Group title="Passkeys and devices">{keys}</Group>
+      {keys}
       <Group title="Alerts go to">
         <AlertTargets
           load={data.alerts}

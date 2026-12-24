@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Queue page's batch approval. Imported by tests only.
+// Synthetic fixtures for the waiting card's batch approval. Imported by tests only.
 import type { GatePrepareApproval } from "@eido/schemas"
 import type { PendingIntent } from "../../lib/today"
 

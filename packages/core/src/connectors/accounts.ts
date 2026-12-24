@@ -13,7 +13,7 @@ export type KnownAccount = {
 type Account = CoreApiAccountList["accounts"][number]
 
 /**
- * The accounts the Profile page can assign: every known account whose connector is not
+ * The accounts the accounts card can assign: every known account whose connector is not
  * disconnected. A connector the gate reports as open is disconnected; one the gate has no
  * record for has not failed yet, so it counts as connected.
  */
