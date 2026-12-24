@@ -52,7 +52,7 @@ const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const TOP_LEVEL = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/
 
 /** A plain ASCII domain in lower case with at least two labels; undefined for anything else. */
-export function plainDomain(text: string): string | undefined {
+function plainDomain(text: string): string | undefined {
   const domain = text.toLowerCase()
   const labels = domain.split(".")
   return domain.length <= 253 &&

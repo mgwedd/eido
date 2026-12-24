@@ -469,6 +469,11 @@ describe("hostile input", () => {
     ["street starts", "1 A "],
     ["times", "1:1"],
     ["currency", "$ 1 "],
+    ["addresses written out", "a at b dot "],
+    ["bracketed addresses", "a [at] b"],
+    ["spaced addresses", "a @ b . "],
+    ["letters before a long gap", `${"a".repeat(64)}${" ".repeat(5_000)}`],
+    ["a letter that folding widens", "\u00bd "],
   ])("masks a long text of %s in time", { timeout: 30_000 }, (_, unit) => {
     const text = `${unit.repeat(Math.ceil(SIZE / unit.length))}!`
     const start = performance.now()

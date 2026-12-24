@@ -5,8 +5,7 @@ import {
 } from "@eido/schemas"
 import type { ConnectorManifest } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { append, verifyChain } from "../audit"
-import { payloadHash } from "../canonical"
+import { verifyChain } from "../audit"
 import { createExecutor } from "../executor"
 import type { GateRequest, Reply } from "../http"
 import { editIntent, intentStatus, propose } from "../intents"
@@ -33,7 +32,6 @@ import type { AssistantContext, ToolResult } from "./tools"
 // case that still waits for them.
 
 const START = Date.parse("2026-12-21T10:00:00.000Z")
-const MINUTE = 60_000
 
 let current: Setup | undefined
 

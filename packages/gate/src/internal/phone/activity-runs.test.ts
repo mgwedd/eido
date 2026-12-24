@@ -50,7 +50,10 @@ let made = 0
 function change(
   kind: Intent["kind"],
   party: "claude" | "eido" = "claude",
-  { after = 1_000, inverse = restores as unknown } = {}
+  {
+    after = 1_000,
+    inverse = restores,
+  }: { after?: number; inverse?: typeof restores | null } = {}
 ): string {
   vi.setSystemTime(Date.now() + after)
   made++

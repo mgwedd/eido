@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { AccessAct, GateAssistantEmailRules } from "@eido/schemas"
+import type { AccessAct } from "@eido/schemas"
 import { passkeyApprover, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { propose } from "../intents"
@@ -9,7 +9,6 @@ import {
   judgeEmail,
   looksWeighty,
   plainAddress,
-  plainDomain,
   recipientDomains,
 } from "./email-rules"
 
