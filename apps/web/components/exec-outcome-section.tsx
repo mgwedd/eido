@@ -14,6 +14,7 @@ import { displayName } from "@/lib/connectors"
 import {
   NOT_RUN_ANCHOR,
   RETRY_FAILURE_TEXT,
+  RUNNING_TEXT,
   SENT_TEXT,
   SETTLE_FAILURE_TEXT,
   loadNotRun,
@@ -324,6 +325,9 @@ function useNotRun(onSettled: () => void) {
         if (outcome.execution === "executed") {
           setRetries((current) => ({ ...current, [id]: { phase: "executed" } }))
           setNotice(SENT_TEXT)
+        } else if (outcome.execution === "running") {
+          setRetries((current) => ({ ...current, [id]: { phase: "executed" } }))
+          setNotice(RUNNING_TEXT)
         } else {
           const execution = outcome.execution
           setRetries((current) => ({

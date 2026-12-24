@@ -40,6 +40,15 @@ describe("requestUndo", () => {
     )
   })
 
+  test("an undo the gate is still working on is not called done", async () => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(Response.json({ id: EXECUTED_ID, undone: false }))
+    )
+    expect(await requestUndo(EXECUTED_ID)).toBe("going")
+    expect(nextUndoState("undoing", "going")).toBe("going")
+    expect(nextUndoState("going", "start")).toBe("going")
+  })
+
   test("encodes the id into the path", () => {
     expect(undoUrl("a/b")).toBe("/api/gate/executions/a%2Fb/undo")
   })

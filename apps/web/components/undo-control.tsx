@@ -59,6 +59,12 @@ function UndoControl({
         Undone
       </span>
     )
+  if (state === "going")
+    return (
+      <span role="status" className="text-xs text-muted-foreground">
+        Undoing…
+      </span>
+    )
   if (state === "failed")
     return (
       <span className="flex flex-wrap items-center gap-x-2">

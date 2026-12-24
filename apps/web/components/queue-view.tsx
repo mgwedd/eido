@@ -69,7 +69,7 @@ import { shortHash } from "@/lib/approval/challenge"
 import { prepareApproval, signApproval } from "@/lib/approval/sign"
 import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
 import { enrolUrl } from "@/lib/enrol"
-import { queueBanner } from "@/lib/exec-outcome"
+import { queueBanner, RUNNING_TEXT } from "@/lib/exec-outcome"
 import {
   confirmFieldIntent,
   editIntent,
@@ -1211,7 +1211,12 @@ function QueueView({ initialId }: { initialId?: string }) {
       banner
         ? null
         : {
-            text: execution === "executed" ? "Approved and done" : text,
+            text:
+              execution === "executed"
+                ? "Approved and done"
+                : execution === "running"
+                  ? RUNNING_TEXT
+                  : text,
             settled: true,
           }
     )
