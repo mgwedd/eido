@@ -452,13 +452,20 @@ export type { PrivateLabel } from "./access/exact"
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {
-  ACT_WORDS,
   AREA_WORDS,
   HIDE_WORDS,
-  dialName,
+  PEOPLE_AREAS,
+  actInWords,
+  actTip,
+  actWords,
+  areasInWords,
+  groupAreas,
+  hideInWords,
   hideWords,
   levelWords,
+  possibleAreas,
   ruleSentence,
+  seeInWords,
   seeWords,
   sentenceText,
 } from "./access/words"

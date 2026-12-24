@@ -377,7 +377,7 @@ describe("the main dial", () => {
         createHash("sha256").update(JSON.stringify(edition)).digest("hex")
       )
     ).toEqual([
-      "899aeabd27d5a924701369af7e64701c1607e787a218b2e57a803cd422424013",
+      "5074d778cebda5ca36ff5c7f1dd1007e4002875c915c5b9bfbab48d46704fd15",
     ])
   })
 
