@@ -99,7 +99,7 @@ describe("POST /connectors/{name}/connected", () => {
         .map((r) => [r.actor, r.action])
     ).toEqual([
       ["gate", "connector.pinned"],
-      ["admin", "connector.connected"],
+      ["owner", "connector.connected"],
     ])
   })
 
@@ -175,7 +175,7 @@ describe("POST /connectors/{name}/connected", () => {
       last_error: null,
     })
     expect(auditRows(setUp.db).at(-1)).toMatchObject({
-      actor: "admin",
+      actor: "owner",
       action: "connector.connected",
       target: "gmail",
       detail_hash: payloadHash({ outcome: "ok", reenabled: true }),

@@ -197,7 +197,7 @@ export async function checkConnector(
     return probed
   })
   append(db, {
-    actor: "admin",
+    actor: "owner",
     action: "connector.connected",
     target: name,
     detailHash: payloadHash({ outcome, reenabled: disabled }),

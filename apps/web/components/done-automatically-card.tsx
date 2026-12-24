@@ -6,7 +6,7 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { DoneAutomaticallySkeleton } from "@/components/skeletons"
 import { UndoControl } from "@/components/undo-control"
-import { formatAction, formatTime, type AuditEntry } from "@/lib/activity"
+import { entryTitle, formatDayTime, type AuditEntry } from "@/lib/activity"
 import { selectDoneAutomatically } from "@/lib/today-done"
 
 export type DoneAutomaticallyState =
@@ -76,14 +76,15 @@ export function DoneAutomaticallyCard({
                 className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0"
               >
                 <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm font-medium break-all">
-                    {entry.description ?? formatAction(entry.action)}
+                  <span className="text-sm font-medium">
+                    {entryTitle(entry)}
                   </span>
-                  <span className="text-xs text-muted-foreground">
-                    <time dateTime={entry.ts}>{formatTime(entry.ts)}</time>
-                    {" · "}
-                    {entry.target}
-                  </span>
+                  <time
+                    dateTime={entry.ts}
+                    className="text-xs text-muted-foreground"
+                  >
+                    {formatDayTime(entry.ts)}
+                  </time>
                 </div>
                 <UndoControl
                   executionId={entry.target}

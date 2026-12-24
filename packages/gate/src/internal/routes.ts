@@ -6,6 +6,7 @@ import {
   validateIntent,
 } from "@eido/schemas"
 import type {
+  GateAuditAction,
   GateAuditRecordRequest,
   GateAuditRecordResult,
   GateConnectorHealth,
@@ -286,10 +287,21 @@ function auditRequestRefusal(db: DatabaseSync, reason: string): void {
 
 // Obligation state changes are ledger rows; entity and account changes are profile rows;
 // sensitive reads and local AI uses are access rows (#322).
-function auditGroup(action: GateAuditRecordRequest["action"]): string {
-  if (action.startsWith("access.")) return "audit.access"
-  return action.startsWith("obligation.") ? "audit.ledger" : "audit.profile"
-}
+const STORED_ACTIONS = {
+  "entity.create": "audit.profile.entity.create",
+  "entity.update": "audit.profile.entity.update",
+  "entity.delete": "audit.profile.entity.delete",
+  "account.assign": "audit.profile.account.assign",
+  "account.unassign": "audit.profile.account.unassign",
+  "obligation.done": "audit.ledger.obligation.done",
+  "obligation.resolve": "audit.ledger.obligation.resolve",
+  "obligation.reopen": "audit.ledger.obligation.reopen",
+  defaultEntity: "audit.profile.defaultEntity",
+  "access.document_open": "audit.access.document_open",
+  "access.inference_use": "audit.access.inference_use",
+  "access.content_copy": "audit.access.content_copy",
+  "access.instruction_change": "audit.access.instruction_change",
+} as const satisfies Record<GateAuditRecordRequest["action"], GateAuditAction>
 
 // Appends the change as one row: the action names it, the target is the subject's hash and the
 // detail hash covers the whole entry. Nothing in clear text reaches the log.
@@ -322,15 +334,13 @@ async function auditRoute(
     )
   }
   const entry = checked.value
+  const storedAction = STORED_ACTIONS[entry.action]
   let digests = {
     subjectHash: entry.subjectHash,
     beforeHash: entry.beforeHash,
     afterHash: entry.afterHash,
   }
-  if (
-    auditGroup(entry.action) === "audit.profile" ||
-    auditGroup(entry.action) === "audit.access"
-  ) {
+  if (!storedAction.startsWith("audit.ledger.")) {
     try {
       if (gate.profileAudit === undefined) throw new Error("unavailable")
       digests = await gate.profileAudit.tag(entry)
@@ -338,11 +348,6 @@ async function auditRoute(
       return apiError(503, "unavailable", "profile audit key is unavailable")
     }
   }
-  const group = auditGroup(entry.action)
-  const actionName = entry.action.startsWith("access.")
-    ? entry.action.slice("access.".length)
-    : entry.action
-  const storedAction = `${group}.${actionName}`
   const { seq } = append(gate.db, {
     actor: "data-plane",
     action: storedAction,

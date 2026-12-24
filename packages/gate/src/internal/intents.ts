@@ -8,6 +8,7 @@ import {
 import type {
   ConfirmFieldIntent,
   FileDeleteIntent,
+  GateAuditAction,
   GateIntentInjection,
   GateIntentStatus,
   Intent,
@@ -275,7 +276,7 @@ type EventInput = {
   to: IntentState
   actor: Actor
   reason: string | null
-  action: string
+  action: GateAuditAction
   detailHash: string
 }
 

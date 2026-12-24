@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditActor } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { reportConnectorStopped } from "./connector-stopped"
@@ -81,7 +82,7 @@ export async function refreshGoogleToken(
 export function connectorRevocationDeps(
   db: DatabaseSync,
   vault: Vault,
-  actor: string
+  actor: GateAuditActor
 ): RevocationDeps {
   const enabled = (name: string): boolean =>
     db.prepare("SELECT enabled FROM connectors WHERE name=?").get(name)?.[

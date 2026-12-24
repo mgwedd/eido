@@ -30,7 +30,6 @@ import { MorningBriefCard } from "@/components/morning-brief-card"
 import { PhoneMoreLinks } from "@/components/phone-more-links"
 import { TodayEventsCard, useTodayEvents } from "@/components/today-events-card"
 import { useThingsTodos } from "@/hooks/use-things-todos"
-import { loadAudit } from "@/lib/activity"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { loadConnectors } from "@/lib/connectors"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
@@ -42,6 +41,7 @@ import {
   type PendingIntent,
 } from "@/lib/today"
 import { loadLatestBrief, type BriefState } from "@/lib/today-brief"
+import { loadDoneAutomatically } from "@/lib/today-done"
 import {
   loadDueSoon,
   loadEntities,
@@ -192,7 +192,7 @@ function useDoneAutomatically(): {
 
   React.useEffect(() => {
     const controller = new AbortController()
-    void loadAudit(controller.signal).then((result) => {
+    void loadDoneAutomatically(controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (result.status === "unauthenticated") return signedOut()
       setState(
@@ -211,7 +211,7 @@ function useDoneAutomatically(): {
 
   /** Re-reads after an undo answer; a failed read keeps the rows on screen. */
   const refresh = React.useCallback(() => {
-    void loadAudit(new AbortController().signal).then((result) => {
+    void loadDoneAutomatically(new AbortController().signal).then((result) => {
       if (result.status === "unauthenticated") return signedOut()
       if (result.status === "ready")
         setState({ status: "ready", entries: result.entries })

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditAction } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import type { Surface } from "./surface"
@@ -69,7 +70,7 @@ const hex = (value: string) => sha256(value).toString("hex")
 function audit(
   db: DatabaseSync,
   surface: Surface,
-  action: string,
+  action: GateAuditAction,
   detail: Record<string, string>
 ): number {
   return append(db, {
