@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { domainToASCII } from "node:url"
+import { validateIntent } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import type { ReferableMessage } from "./prompt"
 
@@ -79,17 +80,14 @@ export function bareAddress(raw: string): string {
 
 /** The intent with each recipient and guest as a bare address. */
 export function withBareRecipients(intent: Intent): Intent {
-  const args: Readonly<Record<string, unknown>> = { ...intent.args }
-  const bare = ["to", "cc", "bcc", "guests"].flatMap((field) => {
+  const args: Record<string, unknown> = { ...intent.args }
+  for (const field of ["to", "cc", "bcc", "guests"]) {
     const list = args[field]
-    return Array.isArray(list)
-      ? [[field, list.map((entry) => bareAddress(String(entry)))]]
-      : []
-  })
-  return {
-    ...intent,
-    args: { ...args, ...Object.fromEntries(bare) },
-  } as Intent
+    if (Array.isArray(list))
+      args[field] = list.map((entry) => bareAddress(String(entry)))
+  }
+  const bare = validateIntent({ ...intent, args })
+  return bare.ok ? bare.value : intent
 }
 
 /**

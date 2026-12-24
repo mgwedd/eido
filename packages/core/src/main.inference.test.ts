@@ -344,9 +344,13 @@ describe("a change asked for in Ask", () => {
     )
     expect(status).toBe(200)
     expect(answer).toMatchObject({ route: "propose" })
-    const sent = gate.proposals.map((body) => body as Record<string, unknown>)
-    expect(sent.map(({ sources: _sources, ...rest }) => rest)).toEqual([
-      { intent: TODO, origin: "reactive", ...marked },
+    expect(gate.proposals).toEqual([
+      {
+        intent: TODO,
+        origin: "reactive",
+        sources: expect.any(Object) as unknown,
+        ...marked,
+      },
     ])
   })
 })
