@@ -108,6 +108,273 @@ describe("maskTexts", () => {
   })
 })
 
+/** What each label stands for, in order, with the kind; the shipped patterns are left out. */
+const found = (text: string, patterns = {}) => {
+  const { texts, restore } = maskTexts([text], [], patterns)
+  const masked = texts[0] ?? ""
+  expect(restore(masked)).toBe(text)
+  return [...masked.matchAll(/([A-Z]+)_[A-Z]{6}/g)].map((label) => [
+    label[1],
+    restore(label[0]),
+  ])
+}
+
+describe("account and card numbers", () => {
+  // Card numbers from the ranges processors publish for tests, and invented account numbers.
+  it.each([
+    ["13 digits", "4222222222222"],
+    ["16 digits", "5555555555554444"],
+    ["19 digits", "6304000000000000000"],
+    ["spaces", "5555 5555 5555 4444"],
+    ["hyphens", "5555-5555-5555-4444"],
+    ["spaced hyphens", "5555 - 5555 - 5555 - 4444"],
+    ["no-break spaces", "5555\u00a05555\u00a05555\u00a04444"],
+    ["mixed gaps", "5555 5555-5555 4444"],
+    ["a line break", "5555 5555\n5555 4444"],
+    ["groups of 4, 4, 4, 4 and 3", "6304 0000 0000 0000 000"],
+    ["groups of 4, 6 and 5", "3782 822463 10005"],
+    ["groups of 4, 6 and 4", "3056 930902 5904"],
+    ["an IBAN without gaps", "NL00EXMP0123456789"],
+    ["an IBAN in groups", "FR00 1234 5678 9012 3456 78X0 123"],
+    ["an IBAN in lower case", "nl00 exmp 0123 4567 89"],
+    ["an IBAN with letters late", "MT00 EXMP 0110 0001 2345 MTLC AST0 01S"],
+    ["a sort code", "12-34-56"],
+    ["account groups", "12-3456-78901-00"],
+    ["3-2-4 groups", "000 12 3456"],
+  ])("takes %s whole, with the shipped patterns and without", (_, number) => {
+    const text = `Pay ${number}, then write.`
+    expect(found(text)).toEqual([["NUMBER", number]])
+    expect(found(text, PATTERNS)).toEqual([["NUMBER", number]])
+  })
+
+  it.each([
+    ["DE00 1234 5678 9012 3456 78 for the rent", " for the rent"],
+    ["BE00 1234 5678 9012 PAID today", " PAID today"],
+    ["5555 5555 5555 4444 12/29", " 12/29"],
+  ])("stops where the number in %j ends", (text, rest) => {
+    expect(only(text)).toMatch(new RegExp(`^NUMBER_[A-Z]{6}${rest}$`))
+  })
+
+  it("takes account groups whole even where some look like a phone number", () => {
+    expect(only("Pay 12-3456-7890123-00 now")).not.toMatch(/\d/)
+  })
+
+  it("leaves nothing of a phone number that a card number follows", () => {
+    expect(only("Ring 020 7946 0999 5555 5555 5555 4444 now")).not.toMatch(/\d/)
+  })
+
+  it("takes spaced digits that the text calls an account or a sort code", () => {
+    expect(found("Sort code 12 34 56, account number: 1234 5678.")).toEqual([
+      ["NUMBER", "12 34 56"],
+      ["NUMBER", "1234 5678"],
+    ])
+  })
+
+  it("never leaves the rest of a run readable when a pattern stops inside it", () => {
+    const patterns = { phone: "\\d{10}" }
+    expect(found("ref 202555014799 ok", patterns)).toEqual([
+      ["PHONE", "202555014799"],
+    ])
+    expect(found("ref 2025550147/33.4x ok", patterns)).toEqual([
+      ["PHONE", "2025550147/33.4x"],
+    ])
+    expect(found("sum 12345,67 due")).toEqual([["NUMBER", "12345,67"]])
+  })
+})
+
+describe("national phone numbers", () => {
+  it.each([
+    "020 7946 0999",
+    "(020) 7946 0999",
+    "0161 496 0999",
+    "01632 960 999",
+    "01632 960999",
+    "07700-900-999",
+    "01 99 00 99 99",
+    "01.99.00.99.99",
+    "030 23125 999",
+    "0491 570 156",
+    "(02) 5550 1234",
+    "0044 20 7946 0999",
+    "1300 975 707",
+    "(202) 555-0199",
+    "202-555-0199",
+    "202.555.0199",
+    "1-202-555-0199",
+    "600 123 456",
+    "555-0199",
+  ])("takes %s whole", (phone) => {
+    expect(found(`Ring ${phone} or write.`)).toEqual([["PHONE", phone]])
+  })
+})
+
+describe("numbers next to other numbers and words", () => {
+  it.each([
+    "202 555-0199",
+    "1(202)555-0199",
+    "1 (202) 555-0199",
+    "(202)5550199",
+    "49-(202)-555-0199",
+    "011 202 555 0199",
+    "921 2025550199",
+    "0191 078 175059",
+  ])("takes %s whole, whatever its gaps", (phone) => {
+    expect(found(`Ring ${phone} or write.`)).toEqual([["PHONE", phone]])
+    expect(found(`Ring ${phone} or write.`, PATTERNS)).toEqual([
+      ["PHONE", phone],
+    ])
+  })
+
+  it("leaves nothing of two phone numbers joined by a slash", () => {
+    expect(only("Ring 0161 496 0999/0161 496 0888 now")).not.toMatch(/\d/)
+  })
+
+  it("keeps a house number on the next line with its street", () => {
+    expect(
+      found("Ring +44 (672)-555-0199\n12 Oak Street").map(([kind]) => kind)
+    ).toEqual(["PHONE", "ADDRESS"])
+    expect(
+      found("5555 5555 5555 4444\n12 Oak Street").map(([kind]) => kind)
+    ).toEqual(["NUMBER", "ADDRESS"])
+  })
+
+  it("takes a code joined to a word", () => {
+    expect(only("PIN 8841-Hudson")).not.toMatch(/\d/)
+    expect(only("ref 2073-20-41May")).not.toMatch(/\d/)
+    expect(only("the HUDSON-LINE train")).toBe("the HUDSON-LINE train")
+  })
+
+  it("takes the letters and digits before a match as well as after it", () => {
+    const patterns = { phone: "555\\d{4}" }
+    expect(found("ref x77-5550199y ok", patterns)).toEqual([
+      ["PHONE", "x77-5550199y"],
+    ])
+  })
+
+  it("restores a label that text follows without a space", () => {
+    const text = "a@example.com(555) 010-0100x"
+    const { texts, restore } = maskTexts([text], [], {})
+    expect(texts[0]).toMatch(/^EMAIL_[A-Z]{6}PHONE_[A-Z]{6}$/)
+    expect(restore(texts[0] ?? "")).toBe(text)
+  })
+
+  it.each([
+    "1234 17 Avenue SW",
+    "1015 4 Street SW",
+    "12 3B Main Street",
+    "10250 101 Street NW",
+  ])("takes the numbered street %j", (street) => {
+    expect(only(`At ${street} now`)).not.toMatch(/\d/)
+  })
+
+  it.each(["12-34-56-A7B", "123-456-789-XK4", "46-A303-6577"])(
+    "takes the code %s whole",
+    (code) => {
+      expect(only(`Ref ${code} now`, [])).toMatch(/^Ref [A-Z]+_[A-Z]{6} now$/)
+    }
+  )
+
+  it.each(["AB12 CDEF GHIJ KLM4 plans", "groups 1-2-3 and 1-10-100"])(
+    "leaves %j, which only looks like an account",
+    (text) => {
+      expect(only(text)).toBe(text)
+    }
+  )
+})
+
+describe("many names", () => {
+  it("takes a hyphenated name before a shorter name inside it", () => {
+    expect(only("Mary-Ann Lee", ["Ann Lee", "Mary-Ann Jones"])).not.toMatch(
+      /Mary|Ann|Lee/
+    )
+    expect(
+      only("Maria Reyes-Cruz", ["Maria Reyes", "Dana Reyes-Cruz"])
+    ).not.toMatch(/Maria|Reyes|Cruz/)
+  })
+
+  it("leaves nothing of a phone number that a name is joined to", () => {
+    expect(only("Ring 0296 815 2083-May", ["May Will"])).not.toMatch(/\d|May/)
+  })
+
+  it("finds a full name in any case, with letters that fold into others", () => {
+    for (const text of ["JOSÉ STRAUẞ", "josé strauß", "José Strauß"])
+      expect(only(text, ["José Strauß"])).not.toMatch(/stra|jos/iu)
+    expect(only("ΝΙΚΟΣ ΛΑΖΑΡΟΣ", ["Νίκος Λάζαρος", "Νικος Λαζαρος"])).toMatch(
+      /^PERSON_[A-Z]{6}$/
+    )
+  })
+
+  it("masks each full name and each part, whatever order they come in", () => {
+    const text =
+      "ANN lee-park wrote to Ann, Lee-Park and Bo Ann Li. ann may go."
+    const { texts } = maskTexts([text], ["Bo Ann Li", "Ann Lee-Park"], {})
+    expect(texts[0]?.replace(/PERSON_[A-Z]{6}/g, "#")).toBe(
+      "# wrote to # and # # #. ann may go."
+    )
+  })
+
+  it.each([
+    [256, 4],
+    [32, 60],
+  ])("stays fast with %i participants of %i words", (people, words) => {
+    const word = (n: number) =>
+      `Q${[...String(n)].map((d) => "abcdefghij"[Number(d)]).join("")}`
+    const names = Array.from({ length: people }, (_, i) =>
+      Array.from({ length: words }, (_, j) => word(i * words + j)).join(" ")
+    )
+    const text = "a@1 Qba ".repeat(3_000)
+    const start = performance.now()
+    const { texts } = maskTexts([text], names, PATTERNS)
+    expect(performance.now() - start).toBeLessThan(3_000)
+    expect(texts[0]).not.toContain("Qba")
+  })
+})
+
+describe("what is not an identifying number", () => {
+  it.each([
+    "Version 10.15.7 replaces v2.4.1 and 1.2.10.",
+    "Room 204, floor 3, seats 12 and 14.",
+    "We counted 350 people, 1,200 cups and 12 000 000 stars.",
+    "In 2024 2025 2026 2027 sales rose by 0.125.",
+    "Open 05.07.2027 1030, 5-07-2027 1030 and 2027-08-02 2027-08-09.",
+    "Pages 100-120, the 2026-2027 season, a 3-2 win.",
+    "On 02-08-2027 it was 10 000 000 000 to one.",
+  ])("leaves %j as it is", (text) => {
+    expect(only(text)).toBe(text)
+  })
+})
+
+describe("hostile input", () => {
+  // The largest message the proxy takes is 24 KiB; these are four times that. A pattern that
+  // backtracks without a bound takes minutes here, and a quadratic one takes seconds.
+  const SIZE = 96 * 1024
+  it.each([
+    ["digits", "1"],
+    ["spaced digits", "1 "],
+    ["zeros", "0 0"],
+    ["groups of four", "2027 "],
+    ["brackets", "(0"],
+    ["plus signs", "+1 "],
+    ["letters", "a"],
+    ["capitals", "A-"],
+    ["code-like groups", "AB12 "],
+    ["thousands", "1,111"],
+    ["hyphens", "1-1-"],
+    ["day and month starts", "1 to 1 may "],
+    ["spaces", " "],
+    ["spaces after a digit", `1${" ".repeat(999)}`],
+    ["street starts", "1 A "],
+    ["times", "1:1"],
+    ["currency", "$ 1 "],
+  ])("masks a long text of %s in time", { timeout: 30_000 }, (_, unit) => {
+    const text = `${unit.repeat(Math.ceil(SIZE / unit.length))}!`
+    const start = performance.now()
+    const { texts, restore } = maskTexts([text], [], PATTERNS)
+    expect(performance.now() - start).toBeLessThan(2_000)
+    expect(restore(texts[0] ?? "")).toBe(text)
+  })
+})
+
 describe("restoreJson", () => {
   it("keeps the reply valid JSON when an original holds a quote or a backslash", () => {
     const original = 'Dana "D\\" Reyes'
