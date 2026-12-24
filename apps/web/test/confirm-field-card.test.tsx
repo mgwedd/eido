@@ -93,7 +93,7 @@ async function settle() {
     })
     if (
       inflight === 0 &&
-      !document.body.textContent?.includes("Loading the payload")
+      !document.body.textContent?.includes("Loading the change")
     )
       return
   }
