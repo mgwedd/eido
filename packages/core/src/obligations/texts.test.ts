@@ -47,6 +47,16 @@ const store = (
 const run = (now = NOW, excludeSenders: string[] = []) =>
   syncTextObligations(now, { db, ownerName: "Bram Oster", excludeSenders })
 
+const briefLines = async (now: Date): Promise<string[]> => {
+  const timezone = "Etc/UTC"
+  await scanLedgerEvents(db, now, { ...DEFAULT_TRIAGE_CONFIG, timezone })
+  const brief = await generateBrief(db, now, {
+    ...DEFAULT_BRIEF_CONFIG,
+    timezone,
+  })
+  return brief.lines.map((line) => line.text)
+}
+
 /** Every text reply row, oldest first, by the message it was made from. */
 const rows = (): string[] =>
   db
@@ -373,7 +383,7 @@ describe("the action line", () => {
   const action = (): unknown =>
     db.prepare("SELECT action FROM obligations").get()?.["action"]
 
-  test("names the person beside the handle, follows the contacts, and forgets the name on closing", async () => {
+  test("names the person beside the handle and follows the contacts", async () => {
     await store([question()])
     nameMira(db)
     await run()
@@ -381,9 +391,38 @@ describe("the action line", () => {
     nameMira(db, "Mira Vale")
     await run()
     expect(action()).toBe(`Reply to Mira Vale (${MIRA})`)
+  })
+
+  test("once the conversation closes, no table says who it was with, stored briefs included", async () => {
+    await store([
+      question(),
+      question({ guid: "t", chat: TOBIN_CHAT, sender: TOBIN }),
+    ])
+    nameMira(db)
+    await run()
+    expect(await briefLines(NOW)).toContainEqual(
+      expect.stringContaining("Mira Holt")
+    )
+    // One is done already: what is settled is forgotten too.
+    db.exec("UPDATE obligations SET status = 'done' WHERE id = 1")
     await store([], [TOBIN_CHAT])
     await run()
-    expect(action()).toBe(`Reply to ${MIRA}`)
+
+    const stored = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map(({ name }) =>
+        JSON.stringify(db.prepare(`SELECT * FROM "${String(name)}"`).all())
+      )
+      .join("\n")
+    expect(stored).not.toContain("Mira")
+    expect(stored).not.toContain("5555550123")
+    expect(await briefLines(NOW)).toEqual(
+      expect.arrayContaining([
+        "Reply in a closed conversation",
+        expect.stringContaining(TOBIN),
+      ])
+    )
   })
 
   test("the party stays the handle, also when the contact is named like someone else's number", async () => {
@@ -401,16 +440,6 @@ describe("an old question", () => {
   const OLD = "2030-02-21T10:00:00Z"
   const dueAt = (): unknown =>
     db.prepare("SELECT due_at FROM obligations").get()?.["due_at"]
-  const briefLines = async (now: Date): Promise<string[]> => {
-    const timezone = "Etc/UTC"
-    await scanLedgerEvents(db, now, { ...DEFAULT_TRIAGE_CONFIG, timezone })
-    const brief = await generateBrief(db, now, {
-      ...DEFAULT_BRIEF_CONFIG,
-      timezone,
-    })
-    return brief.lines.map((line) => line.text)
-  }
-
   // The texts were stored a moment ago, so a brief of today would list a new row; one of the day
   // the texts are from would list an overdue one.
   test.each([

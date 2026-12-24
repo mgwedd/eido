@@ -24,7 +24,7 @@ One conversation has at most one open row, on the newest text that asks when the
 
 The row is due the day after its text, and only while the text is at most 3 days old. After that the row stays open without a due date, so that its drafts are ready when the owner catches up. It is then in no overdue or due-soon list, raises no triage event, and no daily brief calls it new.
 
-The action line names the person beside their number or address when the owner's contacts have a name for them. The name goes when the conversation closes.
+The action line names the person beside their number or address when the owner's contacts have a name for them. When the conversation closes, the row and the lines of the stored daily briefs keep neither the name nor the number: they say "Reply in a closed conversation".
 
 Not known: a photo or voice message someone sent, for core keeps only texts; tapbacks, which the reader does not return; and whether a message of the owner's was delivered. A reply that failed to send still counts as an answer.
 
