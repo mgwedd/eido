@@ -195,6 +195,8 @@ export function stackEffects(): Deps {
             : ["turbo", "run", "build"],
           {
             cwd: repoRoot,
+            // Turbo tells its maker about each build unless it is told not to.
+            env: { ...env, TURBO_TELEMETRY_DISABLED: "1" },
             stdio: "inherit",
             shell: !viaNode && process.platform === "win32",
           }
