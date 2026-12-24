@@ -13,14 +13,11 @@ import {
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { goToUnlock } from "@/components/approval-parts"
 import { InfoTip } from "@/components/info-tip"
-import {
-  PasswordRemindersOff,
-  usePasswordNotice,
-} from "@/components/password-notice"
+import { RemindersOff, usePasswordNotice } from "@/components/password-notice"
 import { Note } from "@/components/replies/parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
-import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { formatDate } from "@/lib/connectors"
 import {
   PASSWORD_MANAGER_IDS,
@@ -156,11 +153,11 @@ type Tidy =
   | { step: "asking" }
   | { step: "waits"; act: PasswordTidyAct; intentId: string }
 
-/** The old password is still written there: archive or trash the mail, or where to take it out. */
+/** The old password goes too: archive or trash the mail, or where to take it out. */
 function TidyUp({ id, item }: { id: string; item: PasswordItem }) {
   const open = useOpenThing()
   const [tidy, setTidy] = React.useState<Tidy>({ step: "offered", note: null })
-  const { what, cleanUp } = sourceWords(item.source)
+  const { what, cleanUp, stays } = sourceWords(item.source)
 
   const ask = async (act: PasswordTidyAct) => {
     setTidy({ step: "asking" })
@@ -199,14 +196,14 @@ function TidyUp({ id, item }: { id: string; item: PasswordItem }) {
   if (item.acts.length === 0)
     return (
       <p className="text-sm">
-        The old password is still in the {what}. {cleanUp}
+        Clear the old password out of the {what} too: {cleanUp}
       </p>
     )
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm">
-        The old password is still in the {what}. You approve the move before it
-        happens.
+        Clear the old {what} away too. You approve the move before it happens.
+        {stays === undefined ? null : ` ${stays}`}
       </p>
       <div className="flex flex-wrap gap-2">
         {item.acts.map((act) => (
@@ -231,22 +228,25 @@ function TidyUp({ id, item }: { id: string; item: PasswordItem }) {
 function MoveSteps({
   id,
   item,
+  saving,
+  onSaving,
   onDone,
 }: {
   id: string
   item: PasswordItem
+  saving: boolean
+  onSaving: (saving: boolean) => void
   onDone: () => void
 }) {
-  const [saving, setSaving] = React.useState(false)
   const [failed, setFailed] = React.useState<Refusal | null>(null)
   const { what } = sourceWords(item.source)
 
   const changed = async () => {
-    setSaving(true)
+    onSaving(true)
     const answer = await putPasswordAway(id)
     if (answer.ok) return onDone()
     if (answer.reason === "unauthenticated") return goToUnlock()
-    setSaving(false)
+    onSaving(false)
     setFailed(answer.reason)
   }
 
@@ -306,7 +306,7 @@ type Load =
   | { status: "loading" }
   | { status: "ready"; item: PasswordItem; open: boolean }
   | { status: "gone" }
-  | { status: "failed" }
+  | { status: "error" }
 
 /**
  * Hands the owner to their password manager for one password someone wrote down. It says where the
@@ -315,15 +315,29 @@ type Load =
 export function MovePassword({ id }: { id: string }) {
   const [load, setLoad] = React.useState<Load>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
+  const [saving, setSaving] = React.useState(false)
+  /** The button that had the focus is gone, so the line that says it worked takes it. */
+  const done = React.useRef<HTMLParagraphElement>(null)
+  const pressed = React.useRef(false)
+  const isOpen = load.status === "ready" && load.open
   React.useEffect(() => {
+    if (isOpen || !pressed.current) return
+    pressed.current = false
+    done.current?.focus()
+  }, [isOpen])
+  React.useEffect(() => {
+    // A read from before the answer would bring the steps back.
+    if (saving) return
     const controller = new AbortController()
     void loadPasswordItem(id, controller.signal).then((answer) => {
       if (controller.signal.aborted) return
       if (!answer.ok) {
         if (answer.reason === "unauthenticated") return goToUnlock()
-        return setLoad({
-          status: answer.reason === "not_found" ? "gone" : "failed",
-        })
+        return setLoad(
+          keepShown<Load>({
+            status: answer.reason === "not_found" ? "gone" : "error",
+          })
+        )
       }
       const item = answer.value.items[0]
       setLoad(
@@ -333,9 +347,11 @@ export function MovePassword({ id }: { id: string }) {
       )
     })
     return () => controller.abort()
-  }, [id, attempt])
+  }, [id, attempt, saving])
   const again = () => setAttempt((n) => n + 1)
-  useRefreshOnReturn(again, { paused: load.status === "loading" })
+  useRefreshOnReturn(again, {
+    paused: load.status === "loading" || saving,
+  })
 
   if (load.status === "loading") return <Loading />
   if (load.status === "gone")
@@ -344,7 +360,7 @@ export function MovePassword({ id }: { id: string }) {
         eido finds no password in this item now. There is nothing to move.
       </p>
     )
-  if (load.status === "failed")
+  if (load.status === "error")
     return (
       <div className="flex flex-col items-start gap-2">
         <Note alert>This could not be read.</Note>
@@ -372,11 +388,17 @@ export function MovePassword({ id }: { id: string }) {
         <MoveSteps
           id={id}
           item={item}
-          onDone={() => setLoad({ ...load, open: false })}
+          saving={saving}
+          onSaving={setSaving}
+          onDone={() => {
+            pressed.current = true
+            setLoad({ ...load, open: false })
+            setSaving(false)
+          }}
         />
       ) : (
         <>
-          <p role="status" className="text-sm">
+          <p ref={done} tabIndex={-1} className="text-sm outline-none">
             Done. eido will not raise this one again.
           </p>
           <TidyUp id={id} item={item} />
@@ -388,7 +410,7 @@ export function MovePassword({ id }: { id: string }) {
 
 /** Every password eido found written down, and the manager to move them to. */
 export function PasswordsFound() {
-  const { notice, unread } = usePasswordNotice()
+  const { notice, unread, failed, busy, onAnswer } = usePasswordNotice()
   const hidden = notice === null ? 0 : notice.count - notice.items.length
   return (
     <div className="flex flex-col gap-4">
@@ -409,7 +431,7 @@ export function PasswordsFound() {
           <Loading />
         )
       ) : notice.off ? (
-        <PasswordRemindersOff />
+        <RemindersOff failed={failed} busy={busy} onAnswer={onAnswer} />
       ) : notice.count === 0 ? (
         <ThingRow
           mark={<Dot mark="so" />}

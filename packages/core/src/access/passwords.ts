@@ -91,7 +91,8 @@ export async function findPasswords(
 }
 
 /** The found items in their newest version. An item that is gone is left out. */
-const FOUND = `SELECT v.sha256, v.source, v.source_ref, t.title, t.occurred_at, t.attachment_of, p.seen_at
+const FOUND = `SELECT v.sha256, v.source, v.source_ref, t.title, t.body, t.occurred_at,
+    t.attachment_of, p.seen_at
   FROM password_finds p
   JOIN documents o ON o.sha256 = p.document_id
   JOIN documents v ON v.sha256 = (
@@ -107,8 +108,44 @@ const FIND_OF = `SELECT p.document_id FROM documents asked
   JOIN documents f ON f.source = asked.source AND f.source_ref = asked.source_ref
   JOIN password_finds p ON p.document_id = f.sha256 WHERE asked.sha256 = ?`
 
-const foundRow = (db: DatabaseSync, documentId: string): FoundRow | undefined =>
-  db.prepare(`${FOUND} WHERE p.document_id = (${FIND_OF})`).get(documentId)
+const titleOf = (row: FoundRow): string =>
+  typeof row["title"] === "string" ? row["title"] : ""
+
+/** An item put away stays found, so whether it still holds a password is asked again. */
+function foundRow(db: DatabaseSync, documentId: string): FoundRow | undefined {
+  const row = db
+    .prepare(`${FOUND} WHERE p.document_id = (${FIND_OF})`)
+    .get(documentId)
+  return row !== undefined &&
+    holdsPassword(`${titleOf(row)}\n${String(row["body"])}`)
+    ? row
+    : undefined
+}
+
+/**
+ * A title without the password. It can name one that only the body gives away, so both are read
+ * together; undefined when what is left could still show it.
+ */
+function shownTitle(title: string, body: string): string | undefined {
+  const read = withoutSecrets(`${title}\n${body}`)
+  return [title, withoutSecrets(title)].find((one) =>
+    read.startsWith(`${one}\n`)
+  )
+}
+
+/** The name to list a document by: its title, but for a password in the title of a found item. */
+export function documentName(
+  db: DatabaseSync,
+  documentId: string,
+  title: string | null
+): string | null {
+  if (title === null || db.prepare(FIND_OF).get(documentId) === undefined)
+    return title
+  const body = db
+    .prepare("SELECT body FROM document_text WHERE sha256 = ?")
+    .get(documentId)?.["body"]
+  return shownTitle(title, String(body)) ?? null
+}
 
 export interface PasswordMessage {
   connector: "gmail" | "proton"
@@ -118,7 +155,10 @@ export interface PasswordMessage {
   acts: PasswordTidyAct[]
 }
 
-/** The mail an item is, or is attached to, and what the mailbox lets eido propose for it. */
+/**
+ * The mail an item is, or is attached to, and what the mailbox lets eido propose for it. Both
+ * mailboxes find a message by the reference it was stored under.
+ */
 function messageOf(
   db: DatabaseSync,
   row: FoundRow
@@ -127,19 +167,17 @@ function messageOf(
   if (connector !== "gmail" && connector !== "proton") return undefined
   const found = db
     .prepare(
-      `SELECT d.sha256, d.source_ref, t.message_id, EXISTS (
+      `SELECT d.sha256, d.source_ref, EXISTS (
          SELECT 1 FROM mail_inbox_state s
          WHERE s.source = d.source AND s.source_ref = d.source_ref) AS inbox
-       FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+       FROM documents d
        WHERE d.source = ? AND d.source_ref = ? ORDER BY d.rowid DESC LIMIT 1`
     )
     .get(connector, row["attachment_of"] ?? row["source_ref"] ?? null)
-  // Proton Mail finds a message by its Message-ID, which not every mail has.
-  const messageId = found?.[connector === "gmail" ? "source_ref" : "message_id"]
-  if (found === undefined || typeof messageId !== "string") return undefined
+  if (found === undefined) return undefined
   return {
     connector,
-    messageId,
+    messageId: String(found["source_ref"]),
     sha256: String(found["sha256"]),
     acts:
       connector === "gmail" && found["inbox"] === 1
@@ -152,10 +190,7 @@ function toItem(
   db: DatabaseSync,
   row: FoundRow
 ): PasswordNotice["items"][number] {
-  // A subject can hold the password itself.
-  const title = withoutSecrets(
-    typeof row["title"] === "string" ? row["title"] : ""
-  ).trim()
+  const title = shownTitle(titleOf(row), String(row["body"]))?.trim() ?? ""
   return {
     documentId: String(row["sha256"]),
     source: String(row["source"]),
@@ -170,20 +205,21 @@ function toItem(
 /** The items found and not put away yet, newest first. */
 export function passwordNotice(db: DatabaseSync): PasswordNotice {
   if (isOff(db)) return { off: true, count: 0, items: [] }
-  const rows = db
+  const waiting = `${FOUND} WHERE p.seen_at IS NULL`
+  const items = db
     .prepare(
-      `${FOUND} WHERE p.seen_at IS NULL
-       ORDER BY COALESCE(t.occurred_at, v.ingested_at) DESC, v.sha256`
+      `${waiting} ORDER BY COALESCE(t.occurred_at, v.ingested_at) DESC, v.sha256
+       LIMIT ${String(MAX_ITEMS)}`
     )
     .all()
-  return {
-    off: false,
-    count: rows.length,
-    items: rows.slice(0, MAX_ITEMS).map((row) => toItem(db, row)),
-  }
+    .map((row) => toItem(db, row))
+  const count = Number(
+    db.prepare(`SELECT count(*) AS n FROM (${waiting})`).get()?.["n"]
+  )
+  return { off: false, count, items }
 }
 
-/** One item, put away or not; undefined when no password was found in it. */
+/** One item, put away or not; undefined when there is no password in it, or none any more. */
 export function passwordItem(
   db: DatabaseSync,
   documentId: string

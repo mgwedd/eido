@@ -120,23 +120,29 @@ type SourceWords = {
   what: string
   /** What to do with it where eido cannot. */
   cleanUp: string
+  /** What eido leaves behind when it moves the item. */
+  stays?: string
 }
 
 const MAIL: SourceWords = {
   what: "email",
-  cleanUp: "Delete it in your mail app.",
+  cleanUp: "delete it in your mail app.",
 }
 
 const SOURCES: Readonly<Record<string, SourceWords>> = {
   gmail: MAIL,
-  proton: MAIL,
-  messages: { what: "text", cleanUp: "Delete it in Messages." },
-  files: { what: "file", cleanUp: "Take it out of the file." },
-  things: { what: "to-do", cleanUp: "Take it out in Things." },
+  // Bridge moves the first copy it finds.
+  proton: {
+    ...MAIL,
+    stays: "A copy in another folder, such as Sent, stays there.",
+  },
+  messages: { what: "text", cleanUp: "delete it in Messages." },
+  files: { what: "file", cleanUp: "edit or delete it yourself." },
+  things: { what: "to-do", cleanUp: "edit its notes in Things." },
 }
 
 export const sourceWords = (source: string): SourceWords =>
-  SOURCES[source] ?? { what: "item", cleanUp: "Take it out there." }
+  SOURCES[source] ?? { what: "item", cleanUp: "take it out there." }
 
 /** What an item is called: its title, or what it is. */
 export const itemTitle = ({ title, source }: PasswordItem): string => {

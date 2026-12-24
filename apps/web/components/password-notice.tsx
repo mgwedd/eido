@@ -13,6 +13,13 @@ import { thingHref } from "@/lib/things"
 
 type Answer = PasswordNoticeAnswer["answer"]
 
+type AnswerProps = {
+  /** The last answer was not saved. */
+  failed: boolean
+  busy: boolean
+  onAnswer: (answer: Answer) => void
+}
+
 /**
  * One calm reminder that a password someone wrote down is safer in a password manager. It names
  * the items and never the password. Nothing shows when there is none, or once it is turned off.
@@ -22,12 +29,7 @@ export function PasswordNoticeSection({
   failed,
   busy,
   onAnswer,
-}: {
-  notice: PasswordNotice
-  failed: boolean
-  busy: boolean
-  onAnswer: (answer: Answer) => void
-}) {
+}: AnswerProps & { notice: PasswordNotice }) {
   const id = React.useId()
   if (notice.off || notice.count === 0) return null
   const hidden = notice.count - notice.items.length
@@ -130,10 +132,16 @@ export function PasswordNoticeOnDay() {
   )
 }
 
-/** The way back once the reminder was turned off. */
+/** Shown on Who gets what while the reminder is off. */
 export function PasswordRemindersOff() {
   const { notice, failed, busy, onAnswer } = usePasswordNotice()
-  if (notice?.off !== true) return null
+  return notice?.off === true ? (
+    <RemindersOff failed={failed} busy={busy} onAnswer={onAnswer} />
+  ) : null
+}
+
+/** The way back once the reminder was turned off. */
+export function RemindersOff({ failed, busy, onAnswer }: AnswerProps) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
       <span>Reminders about written-down passwords are off.</span>

@@ -28,17 +28,19 @@ const intent = { intentId: "int_1", tier: "approval", state: "pending" }
 const serve = (
   item: Item = mail,
   over: (asked: Asked) => unknown = () => undefined
-) =>
-  answerFetch((asked) => {
+) => {
+  let count = 1
+  return answerFetch((asked) => {
     const answer = over(asked)
     if (answer !== undefined) return answer
     if (asked.path === `${PATH}/tidy`)
       return Response.json(intent, { status: 201 })
     if (asked.path !== PATH) return undefined
-    return asked.method === "POST"
-      ? passwordNotice({ count: 0, items: [] })
-      : one(item)
+    if (asked.method === "GET") return one(item, count)
+    count = 0
+    return passwordNotice({ count: 0, items: [] })
   })
+}
 const show = (id: string | null = mail.documentId) =>
   page.show(<PasswordsCard params={id === null ? {} : { id }} size="card" />)
 const posts = (asked: readonly Asked[]) =>
@@ -132,6 +134,8 @@ describe("moving one password", () => {
       [PATH, { answer: "seen", documentId: mail.documentId }],
     ])
     expect(page.text()).toContain("eido will not raise this one again")
+    // The button is gone, so the focus is on the line that says it worked.
+    expect(document.activeElement?.textContent).toContain("Done.")
     await page.press("Move it to trash")
     expect(posts(asked).at(-1)).toEqual([
       `${PATH}/tidy`,
@@ -145,6 +149,13 @@ describe("moving one password", () => {
     expect(page.open).toHaveBeenCalledWith("waiting", { intent: "int_1" })
   })
 
+  test("says that another copy of a Proton mail stays", async () => {
+    serve({ ...mail, source: "proton", acts: ["trash"] })
+    await show()
+    await page.press("I changed it")
+    expect(page.text()).toContain("A copy in another folder, such as Sent")
+  })
+
   test("an item put away before still offers the clean-up", async () => {
     serve(mail, ({ method }) => (method === "GET" ? one(mail, 0) : undefined))
     await show()
@@ -154,10 +165,10 @@ describe("moving one password", () => {
   })
 
   test.each([
-    ["messages", "still in the text. Delete it in Messages."],
-    ["files", "still in the file. Take it out of the file."],
-    ["things", "still in the to-do. Take it out in Things."],
-    ["proton", "still in the email. Delete it in your mail app."],
+    ["messages", "out of the text too: delete it in Messages."],
+    ["files", "out of the file too: edit or delete it yourself."],
+    ["things", "out of the to-do too: edit its notes in Things."],
+    ["gmail", "out of the email too: delete it in your mail app."],
   ])("for %s it says where to take it out", async (source, line) => {
     serve({ documentId: mail.documentId, source, acts: [] })
     await show()
@@ -219,11 +230,16 @@ describe("moving one password", () => {
   })
 
   test("keeps the steps when the owner comes back from their manager", async () => {
-    const asked = serve()
+    let down = false
+    const asked = serve(mail, () =>
+      down ? new Response(null, { status: 502 }) : undefined
+    )
     await show()
     await pick("firefox")
+    down = true
     await page.comeBack()
     expect(asked).toHaveLength(2)
+    expect(page.alert()).toBeNull()
     expect(page.text()).toContain(PASSWORD_MANAGERS.firefox.how)
   })
 })
@@ -251,10 +267,12 @@ describe("every password found", () => {
     all({ count: 0, items: [] })
     await show(null)
     expect(page.text()).toContain("No written-down password waits for you")
-    all({ off: true, count: 0, items: [] })
+    answerFetch(({ method }) =>
+      passwordNotice({ off: method === "GET", count: 0, items: [] })
+    )
     await page.comeBack()
-    await page.settle()
-    expect(page.find("Turn on")).toHaveLength(1)
+    await page.press("Turn on")
+    expect(page.text()).toContain("No written-down password waits for you")
   })
 
   test("says when it could not be read", async () => {
