@@ -31,6 +31,7 @@ import {
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
+  validateGateMessagesPeople,
   validateGateMessagesPresent,
   validateGateMessagesSyncPage,
   validateGatePasskeyList,
@@ -67,6 +68,7 @@ import type {
   GateIntentStatus,
   GateMailFlagList,
   GateMailFolderState,
+  GateMessagesPeople,
   GateMessagesPresent,
   GateMessagesPresentRequest,
   GateMessagesSyncPage,
@@ -503,18 +505,20 @@ export function createThingsClient(options: IntentClientOptions): ThingsClient {
 }
 
 export interface MessagesClient {
-  /** One page of the allowlisted conversations' messages since the request's cursor. */
+  /** One page of the open conversations' messages since the request's cursor. */
   sync: (
     request: GateMessagesSyncRequest,
     opts?: { timeoutMs?: number }
   ) => Promise<GateMessagesSyncPage>
-  /** The requested message guids that are still in an allowlisted conversation. */
+  /** The requested message guids that are still in an open conversation. */
   present: (request: GateMessagesPresentRequest) => Promise<GateMessagesPresent>
+  /** Who is in each open conversation, with their Contacts names. */
+  people: () => Promise<GateMessagesPeople>
 }
 
 /**
  * A client for the Messages read routes on the gate's data-plane listener at `socketPath`
- * (ADR 0017). The gate reads only conversations the owner signed into its allowlist.
+ * (ADR 0017). The gate reads only conversations that the owner's signed choice opens.
  */
 export function createMessagesClient(
   options: IntentClientOptions
@@ -549,6 +553,18 @@ export function createMessagesClient(
         [200],
         validateGateMessagesPresent,
         "GateMessagesPresent"
+      ),
+    people: async () =>
+      expect(
+        await call(
+          { socketPath: options.socketPath, timeoutMs },
+          "POST",
+          "/messages/people",
+          {}
+        ),
+        [200],
+        validateGateMessagesPeople,
+        "GateMessagesPeople"
       ),
   }
 }
