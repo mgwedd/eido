@@ -77,12 +77,8 @@ export function withKeychainUnlock(
   }
 }
 
-/**
- * Arguments: security, gate keychain, login keychain, service. The passphrase is checked by a
- * password change to the same value, which fails on a wrong one and changes nothing, before
- * anything is unlocked or stored. Only the gate keychain's settings are changed.
- */
-export const STORE_SCRIPT = [
+/** What both scripts begin with. Arguments: security, gate keychain, login keychain, service. */
+const SCRIPT_START = [
   "set -u",
   "umask 077",
   "ulimit -c 0",
@@ -90,11 +86,12 @@ export const STORE_SCRIPT = [
   "security=$1 keychain=$2 login=$3 service=$4",
   'fail() { print -u2 -r -- "stack:keychain: $1"; exit 1 }',
   // A backslash or a double quote is escaped for `security -i`'s own line splitter.
-  'quote() { REPLY=${1//\\\\/\\\\\\\\}; REPLY="\\"${REPLY//\\"/\\\\\\"}\\"" }',
+  'quote() { REPLY=${1//\\/\\\\}; REPLY="\"${REPLY//\"/\\\"}\"" }',
   'run() { print -r -- "$1" | "$security" -i >/dev/null }',
-  "print -u2 -n -r -- 'Gate keychain passphrase: '",
-  "IFS= read -rs pass || fail 'No passphrase was read. Nothing changed.'",
-  "print -u2",
+]
+
+/** Refuses a passphrase `security` would not take or give back whole, then quotes what is used below. */
+const CHECK_PASSPHRASE = [
   "[[ -n \"$pass\" ]] || fail 'The passphrase is empty. Nothing changed.'",
   `(( \${#pass} <= ${MAX_PASSPHRASE} )) || fail 'The passphrase is longer than ${MAX_PASSPHRASE} characters. Nothing changed.'`,
   // `find-generic-password -w` prints any other byte as hex, which the gate would get instead.
@@ -103,11 +100,50 @@ export const STORE_SCRIPT = [
   'quote "$keychain"; k=$REPLY',
   'quote "$login"; l=$REPLY',
   'quote "$security"; t=$REPLY',
-  "run \"set-keychain-password -o $p -p $p $k\" || fail 'The gate keychain did not accept that passphrase. Nothing changed.'",
-  "run \"unlock-keychain -p $p $k\" || fail 'The gate keychain could not be unlocked. Nothing was stored.'",
+]
+
+const KEEP_OPEN = [
   "run \"set-keychain-settings $k\" || fail 'Auto-lock could not be turned off. Nothing was stored.'",
   "run \"add-generic-password -U -a $k -s $service -T $t -w $p $l\" || fail 'Auto-lock is off until the next lock or reboot, but the passphrase was not stored in the login keychain.'",
+]
+
+/**
+ * The passphrase is checked by a password change to the same value, which fails on a wrong one and
+ * changes nothing, before anything is unlocked or stored. Only the gate keychain's settings are
+ * changed.
+ */
+export const STORE_SCRIPT = [
+  ...SCRIPT_START,
+  "print -u2 -n -r -- 'Gate keychain passphrase: '",
+  "IFS= read -rs pass || fail 'No passphrase was read. Nothing changed.'",
+  "print -u2",
+  ...CHECK_PASSPHRASE,
+  "run \"set-keychain-password -o $p -p $p $k\" || fail 'The gate keychain did not accept that passphrase. Nothing changed.'",
+  "run \"unlock-keychain -p $p $k\" || fail 'The gate keychain could not be unlocked. Nothing was stored.'",
+  ...KEEP_OPEN,
   "print -r -- 'Stored in your login keychain. The gate keychain is unlocked with auto-lock off; the next pnpm stack:prod unlocks it by itself.'",
+].join("\n")
+
+/**
+ * The first setup's one question: a new passphrase, typed twice. It creates the gate keychain with
+ * it and stores it as STORE_SCRIPT does, so nothing asks for it again. A keychain that is there is
+ * never touched.
+ */
+export const CREATE_SCRIPT = [
+  ...SCRIPT_START,
+  "[[ ! -e \"$keychain\" ]] || fail 'There is a keychain already. Nothing changed.'",
+  "print -u2 -n -r -- 'New password for the keychain: '",
+  "IFS= read -rs pass || fail 'No password was read. Nothing changed.'",
+  "print -u2",
+  ...CHECK_PASSPHRASE,
+  "print -u2 -n -r -- 'The same once more: '",
+  "IFS= read -rs again || fail 'No password was read. Nothing changed.'",
+  "print -u2",
+  '[[ "$pass" == "$again" ]] || fail \'The two were not the same. Nothing changed.\'',
+  "run \"create-keychain -p $p $k\" || fail 'The keychain could not be created.'",
+  "chmod 600 \"$keychain\" || fail 'The keychain was created, but is not private to you.'",
+  ...KEEP_OPEN,
+  "print -r -- 'Created, and stored in your login keychain, so eido opens it by itself.'",
 ].join("\n")
 
 export type StoreDeps = {
@@ -160,6 +196,22 @@ export function storeRefusal(
   return undefined
 }
 
+const runScript = (
+  deps: Pick<StoreDeps, "home" | "interactive">,
+  script: string,
+  keychain: string
+): Promise<number> =>
+  deps.interactive(ZSH, [
+    "-f",
+    "-c",
+    script,
+    "eido-keychain",
+    SECURITY,
+    keychain,
+    loginKeychain(deps.home),
+    UNLOCK_SERVICE,
+  ])
+
 /** `pnpm stack:keychain`. */
 export async function storePassphrase(
   deps: StoreDeps,
@@ -170,14 +222,15 @@ export async function storePassphrase(
     deps.err(`FAIL: ${refusal}`)
     return 1
   }
-  return await deps.interactive(ZSH, [
-    "-f",
-    "-c",
+  return await runScript(
+    deps,
     STORE_SCRIPT,
-    "eido-keychain",
-    SECURITY,
-    deps.env["EIDO_GATE_KEYCHAIN_PATH"] ?? "",
-    loginKeychain(deps.home),
-    UNLOCK_SERVICE,
-  ])
+    deps.env["EIDO_GATE_KEYCHAIN_PATH"] ?? ""
+  )
 }
+
+/** Creates the gate keychain at `keychain`, asking for its new password in the terminal. */
+export const createKeychain = (
+  deps: Pick<StoreDeps, "home" | "interactive">,
+  keychain: string
+): Promise<number> => runScript(deps, CREATE_SCRIPT, keychain)

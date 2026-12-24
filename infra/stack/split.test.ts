@@ -543,91 +543,86 @@ describe("stack:setup in split mode", () => {
     expect(w.out).toContain(
       "keychain: the plane's gate keychain is created by `host keychain set`; none was created under your account (infra/plane-split.md)"
     )
-    expect(w.out).toContain(`wrote ${SETTINGS}`)
+    expect(w.out).toContain(`ok: settings are in ${SETTINGS}`)
   })
 
   it("ends with how to get the first enrolment code and issues none", async () => {
     const w = world({ env: OWNER, plane: RUNNING })
     expect(await main(["setup"], w.deps)).toBe(0)
     expect(w.out.at(-1)).toBe(
-      `To enrol your phone: with the plane running (pnpm stack:status), run pnpm stack:gate enrol-code and enter the code at https://${HOST}:8443/enroll`
+      `Next: with the plane running (pnpm stack:status), run pnpm stack:gate enrol-code, open https://${HOST}:8443/enroll on your phone and type the code.`
     )
     expect(w.interactive).toEqual([])
-  })
-
-  it("gives no enrolment hint when doctor fails", async () => {
-    const w = world({ env: OWNER, plane: { gate: "missing" } })
-    expect(await main(["setup"], w.deps)).toBe(1)
-    expect(w.out.join("\n")).not.toMatch(/enrol/)
   })
 })
 
 describe("doctor in split mode", () => {
-  it("passes the three daemons on their state, the gate and core also on their health URL, and skips the owner's keychain", async () => {
-    const w = world({
-      env: SPLIT,
-      plane: { gate: "running", core: "running", parser: "running" },
-    })
-    expect(await main(["doctor", "--no-serve"], w.deps)).toBe(0)
-    expect(w.out).toContain(
-      "OK   ports: com.eido.plane.gate is running (pid 4242); http://127.0.0.1:8791/passkey/status answers 200"
-    )
-    expect(w.out).toContain(
-      "OK   ports: com.eido.plane.core is running (pid 4242); http://127.0.0.1:8789/connectors/health answers 200"
-    )
-    expect(w.out).toContain(
-      "OK   ports: com.eido.plane.parser is running (pid 4242)"
-    )
-    expect(w.out.some((line) => line.includes(" keychain:"))).toBe(false)
+  const ALL = { gate: "running", core: "running", parser: "running" } as const
+  const APPLY = "apply the plane script first (infra/plane-split.md)"
+  /** What the doctor says of the processes, with its technical line. */
+  async function processes(stack: Parameters<typeof world>[0]) {
+    const w = world({ env: SPLIT, ...stack })
+    const code = await main(["doctor", "--no-serve", "--details"], w.deps)
+    return {
+      code,
+      line: w.out.find((line) => line.includes("mac.processes")),
+      text: w.out.join("\n"),
+    }
+  }
+
+  it("asks launchd for the three daemons, and nothing of the owner's keychain or the gate's socket", async () => {
+    const w = world({ env: SPLIT, plane: ALL })
+    await main(["prod", "--background", "--no-serve"], w.deps)
+    w.out.length = 0
+    expect(await main(["doctor", "--no-serve", "--details"], w.deps)).toBe(0)
+    const text = w.out.join("\n")
+    expect(text).toContain("- mac.processes: running (web running)")
+    expect(text).not.toContain("vault.keychain")
+    expect(w.socketsAsked).toEqual([""])
   })
 
-  it("flags a stopped parser daemon", async () => {
-    const w = world({
-      env: SPLIT,
-      plane: { gate: "running", core: "running", parser: "waiting" },
-    })
-    expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
-    expect(w.out).toContain(
-      `FAIL ports: com.eido.plane.parser is loaded but not running (state waiting, last exit code 78); ${LOGS}`
-    )
-  })
-
-  it("names a parser daemon that is not installed", async () => {
-    const w = world({
-      env: SPLIT,
-      plane: { gate: "running", core: "running" },
-    })
-    expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
-    expect(w.out).toContain(
-      "FAIL ports: com.eido.plane.parser is not installed; apply the plane script first (infra/plane-split.md)"
-    )
-  })
-
-  it("names a daemon that is not installed", async () => {
-    const w = world({ env: SPLIT, plane: { core: "running" } })
-    expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
-    expect(w.out).toContain(
-      "FAIL ports: com.eido.plane.gate is not installed; apply the plane script first (infra/plane-split.md)"
-    )
-  })
-
-  it("names a daemon that is loaded but stopped", async () => {
-    const w = world({ env: SPLIT, plane: { gate: "running", core: "waiting" } })
-    expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
-    expect(w.out).toContain(
-      `FAIL ports: com.eido.plane.core is loaded but not running (state waiting, last exit code 78); ${LOGS}`
+  it.each([
+    [
+      "the parser stopped",
+      { ...ALL, parser: "waiting" as const },
+      `com.eido.plane.parser is loaded but not running (state waiting, last exit code 78); ${LOGS}`,
+      "the part that opens documents",
+    ],
+    [
+      "the parser not installed",
+      { gate: "running" as const, core: "running" as const },
+      `com.eido.plane.parser is not installed; ${APPLY}`,
+      "the part that opens documents",
+    ],
+    [
+      "the gate not installed",
+      { core: "running" as const, parser: "running" as const },
+      `com.eido.plane.gate is not installed; ${APPLY}`,
+      "the part that keeps your keys",
+    ],
+    [
+      "core stopped",
+      { ...ALL, core: "waiting" as const },
+      `com.eido.plane.core is loaded but not running (state waiting, last exit code 78); ${LOGS}`,
+      "the part that reads your mail and files",
+    ],
+  ])("names %s", async (_name, plane, technical, words) => {
+    const { code, line, text } = await processes({ plane })
+    expect(code).toBe(1)
+    expect(line).toBe(`   (mac.processes: ${technical})`)
+    expect(text).toContain(
+      `A part of eido that runs under an account of its own is down: ${words}.`
     )
   })
 
   it("names a running daemon whose health URL fails, with the status", async () => {
-    const w = world({
-      env: SPLIT,
-      plane: { gate: "running", core: "running" },
+    const { code, line } = await processes({
+      plane: ALL,
       planeHealth: { gate: 503 },
     })
-    expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
-    expect(w.out).toContain(
-      "FAIL ports: com.eido.plane.gate is running (pid 4242); http://127.0.0.1:8791/passkey/status answers 503"
+    expect(code).toBe(1)
+    expect(line).toContain(
+      "com.eido.plane.gate is running (pid 4242); http://127.0.0.1:8791/passkey/status answers 503"
     )
   })
 
@@ -639,9 +634,9 @@ describe("doctor in split mode", () => {
 
   it("reports no plane checks in single mode", async () => {
     const w = world()
-    await main(["doctor", "--no-serve"], w.deps)
+    await main(["doctor", "--no-serve", "--details"], w.deps)
     expect(w.out.some((line) => line.includes("com.eido.plane"))).toBe(false)
-    expect(w.out.some((line) => line.includes(" keychain:"))).toBe(true)
+    expect(w.out.some((line) => line.includes("vault.keychain"))).toBe(true)
   })
 })
 

@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 import {
-  validateStackDoctorReport,
   validateStackError,
   validateStackJobStatus,
   validateStackModelList,
@@ -752,26 +751,13 @@ describe("start at login (#664)", () => {
   })
 })
 
-describe("GET /doctor", () => {
-  it("returns the quick checks in the report shape", async () => {
-    const { supervisor } = setup()
-    const reply = await supervisor.handle("GET", "/doctor", "")
-    expect(reply.status).toBe(200)
-    const checked = validateStackDoctorReport(reply.body)
-    if (!checked.ok) throw new Error(checked.errors.join("; "))
-    const ids = checked.value.checks.map((c) => c.id)
-    expect(ids).toContain("node")
-    expect(ids).toContain("keychain")
-    expect(ids).toContain("update")
-  })
-})
-
 describe("source", () => {
   it("never touches the vault, the control plane or the keychain", () => {
     for (const file of [
       "supervisor.ts",
       "supervisor-server.ts",
       "supervisor-main.ts",
+      "setup-routes.ts",
     ]) {
       const text = readFileSync(new URL(`./${file}`, import.meta.url), "utf8")
       expect(text).not.toMatch(

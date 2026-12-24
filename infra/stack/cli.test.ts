@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 
+import { fact } from "@eido/schemas"
+
 import type { ServeConfig } from "../tailscale/serve-routes.ts"
 import {
   configFor,
@@ -7,6 +9,7 @@ import {
   isRunning,
   main,
   parseArgs,
+  pnpmCommand,
   stopAll,
 } from "./cli.ts"
 
@@ -159,20 +162,22 @@ describe("start", () => {
     const w = world({ tailscaleDown: true })
     expect(await main(["dev"], w.deps)).toBe(1)
     expect(w.err).toEqual([
-      "FAIL tailscale: tailscale status failed: failed to connect to local tailscaled",
-      "     fix: open -a Tailscale",
+      "FAIL: Tailscale is not running on this Mac. No phone or other computer can open eido.",
+      "      phone-access.tailscale: tailscale status failed: failed to connect to local tailscaled",
+      "      Open Tailscale: open -a Tailscale",
       "Nothing was started. Run pnpm stack:doctor for every check, or pnpm stack:setup.",
     ])
     expect(w.procs).toEqual([])
   })
 
-  it("stops on a doctor failure before anything else, naming its fix", async () => {
+  it("stops on a problem before anything else, naming its fix", async () => {
     const w = world()
     w.stats.delete(KEYCHAIN)
     expect(await main(["prod", "--no-serve", "--background"], w.deps)).toBe(1)
     expect(w.err).toEqual([
-      `FAIL keychain: no keychain at ${KEYCHAIN}`,
-      "     fix: pnpm stack:setup",
+      "FAIL: eido has no keychain yet. It has nowhere safe to keep a password or a sign-in.",
+      `      vault.keychain: no keychain at ${KEYCHAIN}`,
+      "      Create the keychain: pnpm stack:setup",
       "Nothing was started. Run pnpm stack:doctor for every check, or pnpm stack:setup.",
     ])
     expect(w.builds()).toBe(0)
@@ -900,8 +905,9 @@ describe("restart", () => {
     options.tailscaleDown = true
     expect(await main(["restart"], w.deps)).toBe(1)
     expect(w.err).toEqual([
-      "FAIL tailscale: tailscale status failed: failed to connect to local tailscaled",
-      "     fix: open -a Tailscale",
+      "FAIL: Tailscale is not running on this Mac. No phone or other computer can open eido.",
+      "      phone-access.tailscale: tailscale status failed: failed to connect to local tailscaled",
+      "      Open Tailscale: open -a Tailscale",
       KEPT,
     ])
     expect(w.builds()).toBe(1)
@@ -928,8 +934,9 @@ describe("restart", () => {
     options.foreign = { 3000: "p5695\ncnode\n" }
     expect(await main(["restart"], w.deps)).toBe(1)
     expect(w.err).toEqual([
-      "FAIL ports: 3000 (web) is in use by pid 5695 (node)",
-      "     fix: kill 5695, or set EIDO_WEB_PORT in stack.env",
+      "FAIL: Another program uses a port that eido needs: 3000 (node). Close that program, then start eido.",
+      "      mac.ports: 3000 (web) is in use by pid 5695 (node); close it, or set EIDO_WEB_PORT in stack.env",
+      "      Start eido: pnpm stack:prod --background",
       KEPT,
     ])
     untouched(w)
@@ -1013,6 +1020,9 @@ const FILLED = [
   "",
 ].join("\n")
 
+/** The last line of a first install. */
+const PHONE = `Open https://${HOST}:8443/enroll on your phone and type this code: ABCD-EFGH`
+
 const gateOf = (w: ReturnType<typeof world>) =>
   w.procs.find((p) => p.spec.name === "gate")
 
@@ -1054,33 +1064,121 @@ describe("stack.env", () => {
 
   it("refuses a file that is not mode 0600", async () => {
     const w = world({ settings: { text: FILLED, mode: 0o100644 } })
-    expect(await main(["doctor"], w.deps)).toBe(1)
+    expect(await main(["prod"], w.deps)).toBe(1)
     expect(w.err).toEqual([
       `FAIL: ${SETTINGS} has mode 0644, not 0600; fix with: chmod 600 '${SETTINGS}'`,
     ])
+    expect(w.procs).toEqual([])
   })
 })
 
 describe("doctor", () => {
-  it("prints every check and exits 0 with no failures", async () => {
-    const w = world()
-    expect(await main(["doctor"], w.deps)).toBe(0)
-    expect(w.out[0]).toBe("OK   node: node v24.3.0 (>=24)")
-    expect(w.out.at(-1)).toBe("doctor: no failures")
-    expect(w.out.join("\n")).not.toContain(SECRET)
-  })
-
-  it("exits 1 on a failure and prints its fix", async () => {
+  it("says what each problem is, what it means and the next step, and exits 1 when one stops eido", async () => {
     const w = world()
     w.files.delete("/repo/node_modules/.modules.yaml")
     w.stats.delete(KEYCHAIN)
     expect(await main(["doctor", "--no-serve"], w.deps)).toBe(1)
-    expect(w.out).toContain("FAIL dependencies: node_modules is not installed")
-    expect(w.out).toContain("     fix: pnpm install --frozen-lockfile")
-    expect(w.out.slice(-2)).toEqual([
-      "doctor: 2 failures",
-      "Next: pnpm install --frozen-lockfile",
+    expect(w.out.slice(0, 9)).toEqual([
+      expect.stringMatching(/^\d+ problems\. The first 2 stop eido\.$/),
+      "",
+      "1. Some of eido's own parts are not installed.",
+      "   eido cannot start.",
+      "   Install eido's parts again: pnpm stack:update",
+      "",
+      "2. eido has no keychain yet.",
+      "   It has nowhere safe to keep a password or a sign-in.",
+      "   Create the keychain: pnpm stack:setup",
     ])
+    expect(w.out.at(-1)).toBe("Next: pnpm stack:update")
+    expect(w.out.join("\n")).not.toContain("node_modules")
+  })
+
+  it("names what it saw with --details, and never a secret", async () => {
+    const w = world()
+    w.files.delete("/repo/node_modules/.modules.yaml")
+    expect(await main(["doctor", "--no-serve", "--details"], w.deps)).toBe(1)
+    const text = w.out.join("\n")
+    expect(text).toContain(
+      "   (mac.parts: node_modules is not installed in /repo)"
+    )
+    expect(text).toContain("- mac.node: ok (node v24.3.0 (>=24))")
+    expect(text).not.toContain(SECRET)
+  })
+
+  it("adds what the gate knows when it answers, and says so when it does not", async () => {
+    const quiet = world()
+    await main(["doctor"], quiet.deps)
+    expect(quiet.socketsAsked).toEqual([`${RUN}/gate-control.sock`])
+    expect(quiet.out).toContain(
+      "eido did not answer, so its connections were not checked. Run this again once it runs."
+    )
+    const w = world({ gateFacts: [fact("gmail.connection", "signed-out")] })
+    await main(["doctor"], w.deps)
+    expect(w.out.join("\n")).toMatch(/\d\. .*Gmail/)
+    expect(w.out.join("\n")).not.toContain("did not answer")
+  })
+
+  it("prints one JSON object for programs", async () => {
+    const w = world({ gateFacts: [] })
+    await main(["prod", "--background"], w.deps)
+    w.out.length = 0
+    expect(await main(["doctor", "--json"], w.deps)).toBe(0)
+    const report = JSON.parse(w.out.join("\n")) as Record<string, unknown>
+    expect(report).toMatchObject({
+      stops: false,
+      connections: "checked",
+      unchecked: [],
+    })
+    expect(report["facts"]).toContainEqual({
+      check: "mac.processes",
+      code: "running",
+    })
+  })
+
+  it("still reports when stack.env cannot be read, and changes nothing", async () => {
+    const w = world({ settings: { text: FILLED, mode: 0o100644 } })
+    expect(await main(["doctor"], w.deps)).toBe(1)
+    expect(w.err).toEqual([])
+    expect(w.out.join("\n")).toContain(
+      "Other accounts on this Mac can read eido's settings."
+    )
+    expect(w.socketsAsked).toEqual([])
+  })
+
+  it("--fix runs the repairs its problems name, says so, and looks again", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    running(w, "core")?.exit(1)
+    w.out.length = 0
+    expect(await main(["doctor", "--fix"], w.deps)).toBe(0)
+    expect(w.out).toContain("Done.")
+    expect(running(w, "core")).toBeDefined()
+    expect(w.out.join("\n")).not.toContain("does not stay up")
+    expect(
+      JSON.parse(w.files.get(`${STACK}/setup.json`) ?? "{}")
+    ).toMatchObject({ repaired: [{ repair: expect.any(String) as string }] })
+  })
+
+  it("--fix with nothing to repair, or eido stopped on purpose, starts nothing", async () => {
+    const w = world()
+    expect(await main(["doctor", "--fix"], w.deps)).toBe(1)
+    expect(w.out).toContain("Nothing here is eido's to repair by itself.")
+    expect(w.procs).toEqual([])
+  })
+
+  it("--fix says when a repair did not work, and goes on", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = world(options)
+    await main(["prod", "--background"], w.deps)
+    running(w, "core")?.exit(1)
+    options.failToStart = "core"
+    w.out.length = 0
+    expect(await main(["doctor", "--fix", "--json"], w.deps)).toBe(1)
+    expect(w.err.join("\n")).toMatch(/That did not work: /)
+    // stdout stays one JSON object.
+    expect(() => {
+      JSON.parse(w.out.join("\n"))
+    }).not.toThrow()
   })
 })
 
@@ -1106,32 +1204,36 @@ describe("what the last start leaves for doctor and web", () => {
     for (const p of w.procs) p.exit(1)
     w.out.length = 0
     expect(await main(["doctor"], w.deps)).toBe(1)
-    expect(w.out.slice(-2)).toEqual([
-      "doctor: 1 failure",
-      "Next: pnpm stack:update",
-    ])
+    expect(w.out[2]).toBe(
+      "1. A part of eido stopped and does not stay up: the part that keeps your keys, the part that reads your mail and files and the app."
+    )
+    expect(w.out.at(-1)).toBe("Next: pnpm stack:doctor --fix")
   })
 
   it("doctor names a start that failed, until one works", async () => {
     const options: Parameters<typeof world>[0] = { failToStart: "web" }
     const w = world(options)
     await main(["prod", "--background"], w.deps)
-    w.out.length = 0
-    expect(await main(["doctor"], w.deps)).toBe(1)
-    expect(w.out).toContain(
-      "FAIL stack: the last start failed: web exited with code 1 before it answered; see /home/u/Library/Logs/eido-dev/web.log"
-    )
+    const details = async () => {
+      w.out.length = 0
+      const code = await main(["doctor", "--details"], w.deps)
+      return { code, text: w.out.join("\n") }
+    }
+    expect(await details()).toEqual({
+      code: 1,
+      text: expect.stringContaining(
+        "the last start failed: web exited with code 1 before it answered; see /home/u/Library/Logs/eido-dev/web.log"
+      ) as string,
+    })
     delete options.failToStart
     options.buildCode = 2
     await main(["prod", "--background"], w.deps)
-    w.out.length = 0
-    expect(await main(["doctor"], w.deps)).toBe(1)
-    expect(w.out).toContain(
-      "FAIL stack: the last start failed: the build of the web app failed"
+    expect((await details()).text).toContain(
+      "the last start failed: the build of the web app failed"
     )
     options.buildCode = 0
     await main(["prod", "--background"], w.deps)
-    expect(await main(["doctor"], w.deps)).toBe(0)
+    expect((await details()).code).toBe(0)
   })
 
   it("status ends with one command only when something is wrong", async () => {
@@ -1203,69 +1305,74 @@ describe("gate", () => {
 })
 
 describe("setup", () => {
-  it("creates the keychain on the terminal, writes allowlisted keys and runs doctor", async () => {
+  it("creates the keychain on the terminal, writes allowlisted keys and says where to go on", async () => {
     const w = world({ env: {} })
     w.stats.delete(KEYCHAIN)
     w.deps.interactive = (command, args, runOptions) => {
       w.interactive.push({ command, args, options: runOptions })
-      if (args[0] === "create-keychain")
-        w.stats.set(KEYCHAIN, { isFile: true, mode: 0o100600, size: 1 })
+      w.stats.set(KEYCHAIN, { isFile: true, mode: 0o100600, size: 1 })
       return Promise.resolve(0)
     }
-    const code = await main(["setup"], w.deps)
-    expect(w.interactive).toEqual([
-      {
-        command: "security",
-        args: ["create-keychain", KEYCHAIN],
-        options: undefined,
-      },
-      {
-        command: "security",
-        args: ["unlock-keychain", KEYCHAIN],
-        options: undefined,
-      },
-    ])
+    expect(await main(["setup"], w.deps)).toBe(0)
+    expect(w.interactive).toHaveLength(1)
+    expect(w.interactive[0]).toMatchObject({ command: "/bin/zsh" })
+    expect(w.interactive[0]?.args.slice(-3, -2)).toEqual([KEYCHAIN])
     expect(
       w.files
         .get(SETTINGS)
         ?.split("\n")
         .filter((l) => /^[A-Z]/.test(l))
     ).toEqual([`EIDO_GATE_KEYCHAIN_PATH=${KEYCHAIN}`])
-    expect(w.out).toContain(`OK   keychain: ${KEYCHAIN} is unlocked, mode 0600`)
-    expect(w.out.slice(-2)).toEqual([
-      "doctor: no failures",
-      `To enrol your phone: start the stack (pnpm stack:prod), run pnpm stack:gate enrol-code and enter the code at https://${HOST}:8443/enroll`,
-    ])
-    expect(code).toBe(0)
+    expect(w.out.at(-1)).toBe("Next: pnpm stack:bootstrap")
   })
 
-  it("issues the first enrolment code when the gate is running (#660)", async () => {
-    const w = world({ settings: { text: FILLED } })
+  it("ends with one line for the phone when the gate is running (#660)", async () => {
+    const w = world({
+      settings: { text: FILLED },
+      stored: true,
+      enrolmentCode: "ABCD-EFGH",
+    })
     expect(await main(["prod", "--background"], w.deps)).toBe(0)
-    w.interactive.length = 0
-    await main(["setup"], w.deps)
-    expect(w.interactive.map((call) => call.args.at(-1))).toEqual([
-      "./src/enrol-code.ts",
+    expect(await main(["setup"], w.deps)).toBe(0)
+    expect(w.interactive).toEqual([])
+    expect(w.out.slice(-2)).toEqual([
+      "The code works once, for ten minutes.",
+      PHONE,
     ])
-    expect(w.out.at(-1)).toBe(
-      `Enter the code on your phone at https://${HOST}:8443/enroll`
-    )
   })
 
-  it("gives no enrolment hint when doctor fails with the gate stopped", async () => {
-    const w = world({ settings: { text: FILLED } })
+  it("names what still stops eido, and gives no code", async () => {
+    const w = world({
+      settings: { text: FILLED },
+      stored: true,
+      enrolmentCode: "ABCD-EFGH",
+    })
     w.files.delete("/repo/node_modules/.modules.yaml")
     expect(await main(["setup"], w.deps)).toBe(1)
-    expect(w.out.at(-1)).toBe("Next: pnpm install --frozen-lockfile")
-    expect(w.out.join("\n")).not.toMatch(/enrol/)
+    expect(w.err).toEqual([
+      "FAIL: Some of eido's own parts are not installed. eido cannot start.",
+      "      mac.parts: node_modules is not installed in /repo",
+      "      Install eido's parts again: pnpm stack:update",
+    ])
+    expect(w.out.join("\n")).not.toContain("ABCD")
   })
 
-  it("stops with the gate script's exit code when the code is not issued", async () => {
-    const w = world({ settings: { text: FILLED } })
+  it("fails, saying how to see why, when the gate gives no code", async () => {
+    const w = world({ settings: { text: FILLED }, stored: true })
     expect(await main(["prod", "--background"], w.deps)).toBe(0)
-    w.deps.interactive = () => Promise.resolve(4)
-    expect(await main(["setup"], w.deps)).toBe(4)
-    expect(w.out.at(-1)).not.toMatch(/Enter the code/)
+    expect(await main(["setup"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: eido runs, but gave no code for your phone. Run pnpm stack:gate enrol-code to see why.",
+    ])
+  })
+
+  it("stops when the keychain could not be created", async () => {
+    const w = world({ env: {} })
+    w.stats.delete(KEYCHAIN)
+    w.deps.interactive = () => Promise.resolve(1)
+    expect(await main(["setup"], w.deps)).toBe(1)
+    expect(w.err).toEqual(["Run this again to go on from here."])
+    expect(w.files.has(SETTINGS)).toBe(false)
   })
 
   it("parses setup, doctor and gate", () => {
@@ -1274,10 +1381,13 @@ describe("setup", () => {
       flags: { serve: true, background: false },
     })
     expect(parseArgs(["setup", "--no-serve"])).toBeUndefined()
-    expect(parseArgs(["doctor", "--no-serve"])).toEqual({
+    expect(parseArgs(["doctor", "--no-serve", "--fix"])).toEqual({
       command: "doctor",
-      flags: { serve: false, background: false },
+      serve: false,
+      flags: { details: false, json: false, fix: true },
     })
+    // What `stack update` hands over to a checkout's own code (ADR 0024); the doctor is that already.
+    expect(parseArgs(["doctor", "--here"])).toMatchObject({ serve: true })
     expect(parseArgs(["doctor", "--background"])).toBeUndefined()
     expect(parseArgs(["gate", "connect", "gmail"])).toEqual({
       command: "gate",
@@ -1288,47 +1398,83 @@ describe("setup", () => {
   })
 })
 
-describe("bootstrap (#648)", () => {
-  const PLIST = "/home/u/Library/LaunchAgents/com.eido.stack.plist"
-  const ENROL = `Enter the code on your phone at https://${HOST}:8443/enroll`
-  const enrolCalls = (w: ReturnType<typeof world>) =>
-    w.interactive.filter((c) => c.args.at(-1) === "./src/enrol-code.ts")
+describe("reload", () => {
+  it("starts every part that runs again on the build it has, and leaves a stopped eido stopped", async () => {
+    const w = world()
+    expect(await main(["reload"], w.deps)).toBe(0)
+    expect(w.out).toEqual([
+      "eido is stopped; it reads its settings when it starts.",
+    ])
+    await main(["prod", "--background"], w.deps)
+    const before = w.procs.filter((p) => p.alive).map((p) => p.pid)
+    expect(await main(["reload"], w.deps)).toBe(0)
+    const after = w.procs.filter((p) => p.alive)
+    expect(after.map((p) => p.spec.name)).toEqual(["gate", "core", "web"])
+    expect(after.filter((p) => before.includes(p.pid))).toEqual([])
+    expect(w.builds()).toBe(1)
+  })
 
-  it("takes a fresh install to the first-run page with no exported variables", async () => {
-    const w = world({ env: {}, settings: { text: FILLED } })
+  it("owes a start when it does not come back, so heal tries again", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = world(options)
+    await main(["prod", "--background"], w.deps)
+    options.failToStart = "gate"
+    expect(await main(["reload"], w.deps)).toBe(1)
+    expect(JSON.parse(w.files.get(`${RUN}/heal.json`) ?? "{}")).toMatchObject({
+      pending: true,
+    })
+  })
+})
+
+describe("bootstrap (#648)", () => {
+  const fresh = (options: Parameters<typeof world>[0] = {}) =>
+    world({
+      env: {},
+      settings: { text: FILLED },
+      stored: true,
+      enrolmentCode: "ABCD-EFGH",
+      ...options,
+    })
+
+  it("takes a fresh install to the phone with no exported variables", async () => {
+    const w = fresh()
     expect(await main(["bootstrap"], w.deps)).toBe(0)
     expect(w.interactive.map((c) => [c.command, ...c.args].join(" "))).toEqual([
-      "pnpm install --frozen-lockfile",
       "/bin/node --disable-warning=ExperimentalWarning /repo/infra/llama/bin.ts fetch --build-only",
-      "/bin/node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/enrol-code.ts",
     ])
     expect(w.procs.map((p) => p.spec.name)).toEqual(["gate", "core", "web"])
     expect(w.builds()).toBe(1)
     expect(w.launchctlCalls).toEqual([
       "print gui/501/com.eido.stack",
-      `bootstrap gui/501 ${PLIST}`,
+      "bootstrap gui/501 /home/u/Library/LaunchAgents/com.eido.stack.plist",
     ])
-    expect(w.out.at(-1)).toBe(ENROL)
+    expect(w.out.filter((line) => /^\[\d\/\d\]/.test(line))).toEqual([
+      "[1/4] Fetch the program that runs the AI model",
+      "[2/4] Make a safe place for your sign-ins",
+      "[3/4] Start eido (the first time takes a few minutes)",
+      "[4/4] Start eido at every login",
+    ])
+    expect(w.out.at(-1)).toBe(PHONE)
   })
 
-  it("runs pnpm through the pnpm that started it when npm_execpath names it", async () => {
-    const w = world({
-      env: { npm_execpath: "/pnpm/pnpm.cjs" },
-      settings: { text: FILLED },
-    })
-    await main(["bootstrap"], w.deps)
-    expect(w.interactive[0]).toMatchObject({
+  it("runs pnpm through the pnpm that started it when npm_execpath names it", () => {
+    const by = (script?: string) =>
+      pnpmCommand({ nodePath: "/bin/node", env: { npm_execpath: script } }, [
+        "install",
+      ])
+    expect(by("/pnpm/pnpm.cjs")).toEqual({
       command: "/bin/node",
-      args: ["/pnpm/pnpm.cjs", "install", "--frozen-lockfile"],
+      args: ["/pnpm/pnpm.cjs", "install"],
     })
+    expect(by()).toEqual({ command: "pnpm", args: ["install"] })
   })
 
-  it("starts without a model: the download is the Admin page's (#628)", async () => {
-    const w = world({ settings: { text: FILLED } })
+  it("starts without a model: the download is a step in the app (#628)", async () => {
+    const w = fresh()
     w.stats.delete(MODEL)
     expect(await main(["bootstrap"], w.deps)).toBe(0)
     expect(w.procs.every((p) => p.alive)).toBe(true)
-    expect(enrolCalls(w)).toHaveLength(1)
+    expect(w.out.at(-1)).toBe(PHONE)
   })
 
   it("still refuses to start on a model that fails its pin", async () => {
@@ -1339,46 +1485,68 @@ describe("bootstrap (#648)", () => {
   })
 
   it("issues no code once a passkey exists", async () => {
-    const w = world({ settings: { text: FILLED }, enrolled: true })
+    const w = fresh({ enrolled: true })
     expect(await main(["bootstrap"], w.deps)).toBe(0)
-    expect(enrolCalls(w)).toEqual([])
+    expect(w.out.join("\n")).not.toContain("ABCD")
     expect(w.out.at(-1)).toBe(
-      "A passkey is already enrolled, so no first-run code is issued. To add a phone or recover after a lost one: pnpm stack:gate enrol-code"
+      `Next: open https://${HOST}:8443/ and go on there.`
     )
   })
 
-  it("stops at the first step that fails and starts nothing", async () => {
-    const w = world({ settings: { text: FILLED } })
+  it("stops at the first step that fails, starts nothing and says it can go on from there", async () => {
+    const w = fresh()
     w.deps.interactive = () => Promise.resolve(7)
     expect(await main(["bootstrap"], w.deps)).toBe(7)
     expect(w.err).toEqual([
-      "FAIL: pnpm install --frozen-lockfile exited with code 7",
+      "FAIL: llama fetch --build-only exited with code 7",
+      "Then run pnpm stack:bootstrap again; it goes on from here.",
     ])
     expect(w.procs).toEqual([])
     expect(w.launchctlCalls).toEqual([])
   })
 
-  it("stops when the llama build cannot be installed", async () => {
-    const w = world({ settings: { text: FILLED } })
-    w.deps.interactive = (command, args) =>
-      Promise.resolve(args.includes("--build-only") ? 1 : 0)
+  it("picks up after a start or a login agent that failed", async () => {
+    const options: Parameters<typeof world>[0] = {
+      env: {},
+      settings: { text: FILLED },
+      stored: true,
+      enrolmentCode: "ABCD-EFGH",
+      failToStart: "core",
+      launchctlFails: "bootstrap",
+    }
+    const w = world(options)
     expect(await main(["bootstrap"], w.deps)).toBe(1)
-    expect(w.procs).toEqual([])
+    expect(w.err.at(-1)).toMatch(/goes on from here/)
+    delete options.failToStart
+    expect(await main(["bootstrap"], w.deps)).toBe(1)
+    expect(w.err.at(-1)).toMatch(/goes on from here/)
+    expect(running(w, "core")).toBeDefined()
+    delete options.launchctlFails
+    expect(await main(["bootstrap"], w.deps)).toBe(0)
+    expect(w.out.at(-1)).toBe(PHONE)
   })
 
-  it("leaves a running stack alone when run again", async () => {
-    const w = world({ settings: { text: FILLED } })
+  it("leaves a running stack and a loaded login agent alone when run again", async () => {
+    const w = fresh()
     await main(["bootstrap"], w.deps)
+    for (const path of w.files.keys())
+      if (path.endsWith("com.eido.stack.plist"))
+        for (const [, named = ""] of (w.files.get(path) ?? "").matchAll(
+          /<string>(\/[^<]*)<\/string>/g
+        ))
+          if (!w.files.has(named)) w.files.set(named, "")
     w.out.length = 0
+    w.launchctlCalls.length = 0
     expect(await main(["bootstrap"], w.deps)).toBe(0)
     expect(w.builds()).toBe(1)
+    expect(w.launchctlCalls).toEqual(["print gui/501/com.eido.stack"])
     expect(w.out).toContain(
       "boot: gate, core, web already running; the stack is left as it is"
     )
   })
 
   it("off macOS starts the stack and points at ADR 0013 for login start", async () => {
-    const w = world({ settings: { text: FILLED } })
+    const w = fresh()
     w.deps.platform = "linux"
     const root = "/home/u/.local/share/eido-dev"
     w.stats.set(`${root}/models/gemma-4-26B_q4_0-it.gguf`, {
@@ -1404,6 +1572,9 @@ describe("bootstrap (#648)", () => {
     const code = await main(["bootstrap"], w.deps)
     expect(w.err).toEqual([])
     expect(code).toBe(0)
+    expect(w.out).toContain(
+      "[3/3] Start eido (the first time takes a few minutes)"
+    )
     expect(w.launchctlCalls).toEqual([])
     expect(w.out).toContain(
       "Start at login is macOS only (ADR 0013); after a restart run pnpm stack:prod --background."

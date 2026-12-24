@@ -3,6 +3,7 @@
 // `node`, so it loads the resolve hook first: @eido/schemas' sources import relative modules without
 // an extension (cli.ts reaches them through settings.ts), which Node resolves only with the hook,
 // and the hook has to be registered before those modules are linked, hence the dynamic imports.
+import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -59,7 +60,14 @@ try {
   process.exitCode = await run()
 } catch (error) {
   console.error(
-    `FAIL: ${error instanceof Error ? error.message : String(error)}`
+    `FAIL: ${
+      // A fresh clone has none of the packages, and the stack's own words are in one of them.
+      existsSync(join(import.meta.dirname, "..", "node_modules"))
+        ? error instanceof Error
+          ? error.message
+          : String(error)
+        : "eido's own parts are not installed yet. Run pnpm stack:bootstrap; after a git pull, pnpm stack:update."
+    }`
   )
   process.exitCode = 1
 }

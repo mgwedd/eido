@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest"
+
+import type { Repair } from "@eido/schemas"
+
+import type { RunResult } from "./ports.ts"
+import {
+  repair,
+  RepairRefused,
+  repairsByItself,
+  RETRY_MS,
+  startModel,
+  type Repairs,
+} from "./repairs.ts"
+import { readSetupFile } from "./setup-file.ts"
+import { ok, world } from "./test-support.ts"
+
+function setup(
+  outcome: Partial<Record<Repair, () => boolean>> = {},
+  state: { updating?: boolean; stopped?: boolean } = {}
+) {
+  const w = world()
+  const ran: Repair[] = []
+  const run = (name: Repair) => () => {
+    ran.push(name)
+    return Promise.resolve().then(() => outcome[name]?.() ?? false)
+  }
+  const repairs: Repairs = {
+    updating: () => state.updating === true,
+    stopped: () => state.stopped === true,
+    run: {
+      "start-again": run("start-again"),
+      "start-core": run("start-core"),
+      "start-model": run("start-model"),
+      "apply-routes": run("apply-routes"),
+      "start-relay-agent": run("start-relay-agent"),
+      "clean-old-versions": run("clean-old-versions"),
+    },
+    file: { ...w.deps, now: w.deps.clock.now, log: () => undefined },
+  }
+  return {
+    w,
+    ran,
+    state,
+    repairs,
+    remembered: () =>
+      readSetupFile(repairs.file).repaired.map(({ repair }) => repair),
+  }
+}
+
+describe("repair", () => {
+  it("remembers a repair that changed something, and no other", async () => {
+    const t = setup({ "start-core": () => true })
+    expect(await repair(t.repairs, "start-core")).toBe(true)
+    expect(await repair(t.repairs, "start-model")).toBe(false)
+    expect(t.remembered()).toEqual(["start-core"])
+  })
+
+  it.each([
+    ["an update runs", { updating: true }, "busy"],
+    ["the owner stopped eido", { stopped: true }, "stack_not_running"],
+  ])("runs nothing while %s", async (_name, state, code) => {
+    const t = setup({}, state)
+    await expect(repair(t.repairs, "start-core")).rejects.toMatchObject({
+      code,
+    })
+    expect(t.ran).toEqual([])
+  })
+})
+
+describe("repairsByItself", () => {
+  it("does only what opens nothing and stops nothing, each minute", async () => {
+    const t = setup({ "apply-routes": () => true })
+    const log: string[] = []
+    const round = repairsByItself(
+      () => t.repairs,
+      (line) => log.push(line)
+    )
+    await round()
+    expect(t.ran).toEqual(["apply-routes", "clean-old-versions"])
+    expect(log).toEqual(["repaired: apply-routes"])
+    expect(t.remembered()).toEqual(["apply-routes"])
+  })
+
+  it("leaves a repair that failed alone for a quarter of an hour", async () => {
+    let broken = true
+    const t = setup({
+      "apply-routes": () => {
+        if (broken) throw new Error("Tailscale is stopped")
+        return true
+      },
+    })
+    const log: string[] = []
+    const round = repairsByItself(
+      () => t.repairs,
+      (line) => log.push(line)
+    )
+    const tries = () => t.ran.filter((name) => name === "apply-routes").length
+    await round()
+    expect(log).toEqual(["repair apply-routes failed: Tailscale is stopped"])
+    await t.w.deps.clock.sleep(RETRY_MS - 1)
+    await round()
+    expect(tries()).toBe(1)
+    await t.w.deps.clock.sleep(1)
+    broken = false
+    await round()
+    await round()
+    expect(tries()).toBe(3)
+  })
+
+  it.each([{ updating: true }, { stopped: true }])(
+    "does nothing at all with %j",
+    async (state) => {
+      const t = setup({}, state)
+      await repairsByItself(
+        () => t.repairs,
+        () => undefined
+      )()
+      expect(t.ran).toEqual([])
+    }
+  )
+})
+
+describe("startModel", () => {
+  const PLIST = "/home/u/Library/LaunchAgents/com.eido.llama-server.plist"
+  const model = (
+    print: RunResult,
+    options: { plist?: boolean; uid?: undefined; then?: RunResult } = {}
+  ) => {
+    const calls: string[] = []
+    return {
+      calls,
+      run: () =>
+        startModel({
+          uid: "uid" in options ? options.uid : 501,
+          home: "/home/u",
+          exec: (command, args) => {
+            calls.push([command, ...args].join(" "))
+            return Promise.resolve(
+              args[0] === "print" ? print : (options.then ?? ok())
+            )
+          },
+          files: { exists: (path) => options.plist === true && path === PLIST },
+        }),
+    }
+  }
+  const absent = { code: 113, stdout: "", stderr: "Could not find service" }
+
+  it("leaves a running server alone, starts a waiting one and loads one that is not loaded", async () => {
+    const running = model(ok("\tstate = running\n"))
+    expect(await running.run()).toBe(false)
+    const waiting = model(ok("\tstate = waiting\n"))
+    expect(await waiting.run()).toBe(true)
+    expect(waiting.calls.at(-1)).toMatch(/launchctl kickstart/)
+    const unloaded = model(absent, { plist: true })
+    expect(await unloaded.run()).toBe(true)
+    expect(unloaded.calls.at(-1)).toBe(`launchctl bootstrap gui/501 ${PLIST}`)
+  })
+
+  it("says what is missing instead of trying, and passes on launchd's own reason", async () => {
+    await expect(model(absent).run()).rejects.toThrow(RepairRefused)
+    await expect(model(absent, { uid: undefined }).run()).rejects.toThrow(
+      /macOS only/
+    )
+    await expect(
+      model(absent, {
+        plist: true,
+        then: { code: 5, stdout: "", stderr: "Input/output error" },
+      }).run()
+    ).rejects.toThrow("launchctl bootstrap: Input/output error")
+  })
+})

@@ -7,17 +7,20 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statfsSync,
+  statSync,
   writeFileSync,
 } from "node:fs"
 import { homedir, uptime } from "node:os"
 import { join } from "node:path"
-import { createInterface } from "node:readline/promises"
 import { pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { readGreetingOverTcp } from "../bridge/health.ts"
 import { sha256File } from "../llama/verify.ts"
 
 import { appLayout } from "../update/layout.ts"
@@ -26,12 +29,15 @@ import { isPrebuilt } from "../update/version.ts"
 import type { Deps } from "./cli.ts"
 import { logDirOf, planeOf, platformOf, stackDirOf } from "./config.ts"
 import { queryReaderDoctor } from "./messages-reader-client.ts"
-import type { RunResult } from "./ports.ts"
+import { askEnrolmentCode, askGateFacts } from "./control-socket.ts"
+import { TIMED_OUT } from "./facts/probe.ts"
+import { helperSourceHash } from "./helper-source.ts"
+import type { Exec } from "./ports.ts"
 import { processControl } from "./process-control.ts"
 import { diskLogFile } from "./log-file.ts"
 import { stackLog } from "./log-lines.ts"
-import { publicRemote, remoteMainCommand } from "./update-check.ts"
 import { webBuild } from "./web-build.ts"
+import { writeAtomic } from "./supervisor-server.ts"
 import { stableNodePath } from "../node-path.ts"
 
 const repoRoot = join(import.meta.dirname, "..", "..")
@@ -42,15 +48,27 @@ const resolveCommand = (command: string) => {
   return command
 }
 
-const exec = (command: string, args: readonly string[]) =>
-  new Promise<RunResult>((resolve) => {
-    execFile(resolveCommand(command), [...args], (error, stdout, stderr) => {
-      if (error === null) resolve({ code: 0, stdout, stderr })
-      // A numeric code is the program's exit status; anything else means it did not run.
-      else if (typeof error.code === "number")
-        resolve({ code: error.code, stdout, stderr })
-      else resolve({ code: 127, stdout, stderr: error.message })
-    })
+const exec: Exec = (command, args, limitMs) =>
+  new Promise((resolve) => {
+    execFile(
+      resolveCommand(command),
+      [...args],
+      // 0 is no limit. A command that hangs may not listen to a polite signal either.
+      { timeout: limitMs ?? 0, killSignal: "SIGKILL" },
+      (error, stdout, stderr) => {
+        if (error === null) resolve({ code: 0, stdout, stderr })
+        // A numeric code is the program's exit status; anything else means it did not run.
+        else if (typeof error.code === "number")
+          resolve({ code: error.code, stdout, stderr })
+        else if (error.killed === true)
+          resolve({
+            code: TIMED_OUT,
+            stdout,
+            stderr: `${command} did not answer in time`,
+          })
+        else resolve({ code: 127, stdout, stderr: error.message })
+      }
+    )
   })
 
 // `--import` takes a URL: a bare Windows path (`C:\…`) reads as an unknown `c:` scheme.
@@ -131,33 +149,6 @@ const groupAlive = (pid: number) => {
   }
 }
 
-/** How long doctor waits for GitHub before it goes on without an answer. */
-const REMOTE_TIMEOUT_MS = 4_000
-
-const remoteMain: Deps["remoteMain"] = async () => {
-  const origin = await exec("git", [
-    "-C",
-    repoRoot,
-    "remote",
-    "get-url",
-    "origin",
-  ])
-  const url = origin.code === 0 ? publicRemote(origin.stdout) : undefined
-  if (url === undefined) return undefined
-  const { args, env } = remoteMainCommand(url)
-  return await new Promise((resolve) => {
-    execFile(
-      "git",
-      args,
-      { timeout: REMOTE_TIMEOUT_MS, env: { ...process.env, ...env } },
-      (error, stdout) =>
-        resolve(
-          error === null ? /^[0-9a-f]{40}(?=\s)/.exec(stdout)?.[0] : undefined
-        )
-    )
-  })
-}
-
 export function stackEffects(): Deps {
   const platform = platformOf(process.platform)
   const control = processControl(platform, exec)
@@ -173,7 +164,13 @@ export function stackEffects(): Deps {
       ? undefined
       : readUpdateState(layout, uid, Date.now())
   const prebuilt = isPrebuilt(repoRoot, layout.webEnv)
-  return {
+  // The updater is put together from this stack, so it is loaded only when it is asked for.
+  const updater = async () => {
+    if (platform === "win32" || uid === undefined) return undefined
+    const { supervisorUpdates } = await import("../update/wiring.ts")
+    return supervisorUpdates({ stack, uid, log: (line) => stack.err(line) })
+  }
+  const stack: Deps = {
     platform,
     control,
     env,
@@ -227,7 +224,24 @@ export function stackEffects(): Deps {
         return undefined
       }
     },
-    remoteMain,
+    greeting: readGreetingOverTcp,
+    update: async () =>
+      (await (await updater())?.routes.view()) ?? {
+        daily: false,
+        looking: false,
+        blocked: "unsupported",
+      },
+    cleanVersions: async () => (await (await updater())?.clean()) ?? false,
+    helperSource: (helper) => {
+      try {
+        return helperSourceHash(repoRoot, helper)
+      } catch {
+        // A copy of eido without the sources can build no helper, so it can judge none either.
+        return undefined
+      }
+    },
+    gateFacts: (socketPath) => askGateFacts(socketPath),
+    enrolmentCode: (socketPath) => askEnrolmentCode(socketPath),
     files: {
       exists: (path) => existsSync(path),
       read: (path) =>
@@ -247,6 +261,22 @@ export function stackEffects(): Deps {
         }
       },
       setMode: (path, mode) => chmodSync(path, mode),
+      list: (dir) => {
+        try {
+          return readdirSync(dir)
+        } catch {
+          return []
+        }
+      },
+      modifiedAt: (path) => {
+        try {
+          return statSync(path).mtimeMs
+        } catch {
+          return undefined
+        }
+      },
+      rename: (from, to) => renameSync(from, to),
+      replace: writeAtomic,
     },
     nodeVersion: process.version,
     sha256: sha256File,
@@ -262,17 +292,6 @@ export function stackEffects(): Deps {
         child.once("exit", (code) => resolve(code ?? 1))
         child.once("error", () => resolve(127))
       }),
-    ask: async (question) => {
-      const prompt = createInterface({
-        input: process.stdin,
-        output: process.stdout,
-      })
-      try {
-        return await prompt.question(question)
-      } finally {
-        prompt.close()
-      }
-    },
     onStopSignal: (handler) => {
       let called = false
       for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
@@ -285,4 +304,5 @@ export function stackEffects(): Deps {
     out: (line) => console.log(line),
     err: (line) => console.error(line),
   }
+  return stack
 }

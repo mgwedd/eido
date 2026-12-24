@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -14,10 +15,11 @@ import { pathToFileURL } from "node:url"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { main } from "./cli.ts"
+import { hostProbe, main } from "./cli.ts"
 import type { ProcessSpec } from "./config.ts"
-import { runDoctor } from "./doctor.ts"
+import { keychainFact } from "./facts/vault.ts"
 import {
+  CREATE_SCRIPT,
   STORE_SCRIPT,
   UNLOCK_SERVICE,
   loginKeychain,
@@ -94,16 +96,22 @@ describe("the stack's gate", () => {
   })
 })
 
-describe("doctor's keychain check", () => {
+describe("keychainFact", () => {
   async function check(
     settings: string,
-    options: { stored?: boolean; unlocking?: boolean; code?: number } = {}
+    options: {
+      stored?: boolean
+      unlocking?: boolean
+      code?: number
+      kind?: "full" | "look" | "start"
+      running?: boolean
+    } = {}
   ) {
     const w = world()
     const calls: string[] = []
     const exec: typeof w.deps.exec = (command, args) => {
-      if (command !== "security") return w.deps.exec(command, args)
-      calls.push(args.join(" "))
+      expect(command).toBe("security")
+      calls.push(args[0] ?? "")
       if (args[0] === "find-generic-password")
         return Promise.resolve(
           options.stored === true ? ok() : { ...ok(), code: 44 }
@@ -114,47 +122,65 @@ describe("doctor's keychain check", () => {
         stderr: `Keychain "${KEYCHAIN}" ${settings}\n`,
       })
     }
-    const checks = await runDoctor(
+    const found = await keychainFact(
+      { ...hostProbe(w.deps), exec },
       {
-        ...w.deps,
-        exec,
-        now: w.deps.clock.now,
-      },
-      { serve: false, quick: true, unlocking: options.unlocking ?? false }
+        kind: options.kind ?? "full",
+        unlocking: options.unlocking ?? false,
+        running: options.running ?? true,
+      }
     )
-    return { check: checks.find((c) => c.id === "keychain"), calls }
+    return { code: found.fact.code, stops: found.stopsStart === true, calls }
   }
 
   it.each(["lock-on-sleep timeout=300s", "timeout=300s", "lock-on-sleep"])(
-    "warns, naming stack:keychain, when the keychain has %s",
+    "says the keychain can lock by itself when it has %s",
     async (settings) => {
-      expect((await check(settings)).check).toMatchObject({
-        status: "warn",
-        fix: { text: "pnpm stack:keychain" },
+      expect(await check(settings)).toMatchObject({
+        code: "can-lock",
+        stops: false,
       })
     }
   )
 
-  it("is quiet when auto-lock is off", async () => {
-    expect((await check("no-timeout")).check?.status).toBe("ok")
+  it("is fine when auto-lock is off and the passphrase is stored", async () => {
+    expect((await check("no-timeout", { stored: true })).code).toBe("ready")
+    expect(await check("no-timeout")).toMatchObject({
+      code: "no-passphrase",
+      stops: false,
+    })
   })
 
-  it("does not ask a keychain the starting gate unlocks, so no dialog can open", async () => {
-    const found = await check("", { stored: true, unlocking: true, code: 36 })
-    expect(found.check?.status).toBe("ok")
-    expect(found.calls).toEqual([
-      `find-generic-password -s ${UNLOCK_SERVICE} -a ${KEYCHAIN} ${LOGIN}`,
-    ])
+  it.each([
+    ["a start that unlocks it itself", { unlocking: true, code: 36 }],
+    ["the supervisor's look", { kind: "look" as const, code: 36 }],
+    ["a stopped eido", { running: false, code: 36 }],
+  ])(
+    "for %s asks no locked keychain, so no dialog can open",
+    async (_name, options) => {
+      expect(await check("", { ...options, stored: true })).toEqual({
+        code: "ready",
+        stops: false,
+        calls: ["find-generic-password"],
+      })
+    }
+  )
+
+  it("tells the supervisor that no passphrase is stored, without asking the keychain", async () => {
+    expect(await check("", { kind: "look", code: 36 })).toEqual({
+      code: "no-passphrase",
+      stops: false,
+      calls: ["find-generic-password"],
+    })
   })
 
   it.each([
     ["nothing is stored", { stored: false, unlocking: true }],
     ["this start does not unlock", { stored: true, unlocking: false }],
-  ])("still fails a locked keychain when %s", async (_name, options) => {
-    const found = await check("", { ...options, code: 36 })
-    expect(found.check).toMatchObject({
-      status: "fail",
-      fix: { action: "unlock-keychain" },
+  ])("stops at a locked keychain when %s", async (_name, options) => {
+    expect(await check("", { ...options, code: 36 })).toMatchObject({
+      code: "locked",
+      stops: true,
     })
   })
 })
@@ -306,6 +332,7 @@ describe.skipIf(!existsSync("/bin/zsh"))("the scripts under zsh", () => {
 { echo "ARGV $*"; env; } >> '${log}'
 if [ "$1" = "-i" ]; then
   line=$(cat); printf 'STDIN %s\\n' "$line" >> '${log}'
+  case "$line" in create-keychain*) : > '${dir}/new.keychain-db';; esac
   case "$line" in "$(cat '${dir}/fail' 2>/dev/null || echo never)"*) exit 1;; esac
   exit 0
 fi
@@ -439,6 +466,59 @@ cat '${dir}/stored'; echo
     },
     30_000
   )
+
+  const created = () => join(dir, "new.keychain-db")
+  const create = (...typed: string[]) =>
+    run(
+      "/bin/zsh",
+      [
+        "-f",
+        "-c",
+        CREATE_SCRIPT,
+        "eido-keychain",
+        security,
+        created(),
+        "/h/login.keychain-db",
+        UNLOCK_SERVICE,
+      ],
+      typed.map((line) => `${line}\n`).join("")
+    )
+
+  it("creates the keychain with the password typed twice, private, and stores it, all through security's stdin", async () => {
+    const result = await create(PASSPHRASE, PASSPHRASE)
+    expect(result.code).toBe(0)
+    expect(await stdinLines()).toEqual([
+      `STDIN create-keychain -p ${QUOTED} "${created()}"`,
+      `STDIN set-keychain-settings "${created()}"`,
+      `STDIN add-generic-password -U -a "${created()}" -s ${UNLOCK_SERVICE} -T "${security}" -w ${QUOTED} "/h/login.keychain-db"`,
+    ])
+    expect((await stat(created())).mode & 0o777).toBe(0o600)
+    expect(result.out + result.err).not.toContain("synthetic")
+  }, 30_000)
+
+  it.each([
+    ["two different passwords", ["one", "two"], "not the same"],
+    ["an empty one", [""], "empty"],
+    ["no second one", ["one"], "No password was read"],
+  ])(
+    "refuses %s and creates nothing",
+    async (_name, typed, message) => {
+      const result = await create(...typed)
+      expect(result.code).toBe(1)
+      expect(result.err).toContain(message)
+      expect(await stdinLines()).toEqual([])
+    },
+    30_000
+  )
+
+  it("never touches a keychain that is there", async () => {
+    await writeFile(created(), "keep me")
+    const result = await create(PASSPHRASE, PASSPHRASE)
+    expect(result.code).toBe(1)
+    expect(result.err).toContain("There is a keychain already")
+    expect(await readFile(created(), "utf8")).toBe("keep me")
+    expect(await stdinLines()).toEqual([])
+  }, 30_000)
 })
 
 const SECURITY = "/usr/bin/security"

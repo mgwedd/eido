@@ -1,9 +1,10 @@
 // Entry point for `pnpm stack:supervisor`: the real effects, the socket, and a clean stop. With
 // `--start-stack` (how the login agent com.eido.stack runs it, #629) it first runs `stack boot`,
 // which starts the prod stack unless a stack process already runs, and exits 1 when that fails,
-// so launchd tries again after its throttle. It then runs `stack heal` every minute, which starts
-// again whatever crashed (a stack stopped with `stack:stop` stays stopped). An update that was cut
-// off is finished before anything is started (infra/update, ADR 0024).
+// so launchd tries again after its throttle. Every minute after that it starts again whatever
+// crashed and makes the repairs that need nobody (`tend`, supervisor.ts); a stack stopped with
+// `stack:stop` stays stopped. An update that was cut off is finished before anything is started
+// (infra/update, ADR 0024).
 import { unlinkSync } from "node:fs"
 import { join } from "node:path"
 
@@ -18,8 +19,8 @@ import { settingNames, supervisorLog } from "./log-lines.ts"
 import { createSupervisor, supervisorSocketPath } from "./supervisor.ts"
 import { serveSupervisor, writeAtomic } from "./supervisor-server.ts"
 
-/** How often the login agent's supervisor checks for a crashed process, and for an update. */
-const HEAL_INTERVAL_MS = 60_000
+/** How often the supervisor looks after eido: a crashed process, a route that is gone, an update. */
+const MINUTE_MS = 60_000
 
 const uid = process.getuid?.()
 if (process.platform === "win32" || uid === undefined) {
@@ -57,7 +58,13 @@ if (startStack) {
   if (code !== 0) process.exit(1)
 }
 const supervisor = createSupervisor({
-  stack: { ...stack, out: log, err: log },
+  stack: {
+    ...stack,
+    out: log,
+    err: log,
+    update: updates.routes.view,
+    cleanVersions: updates.clean,
+  },
   llama: { ...llamaEffects(), out: log, err: log },
   uid,
   pid: process.pid,
@@ -69,20 +76,8 @@ const path = supervisorSocketPath(stack)
 const server = await serveSupervisor(supervisor, path, uid)
 records.event("listening")
 
-// One heal at a time: a start runs the build first and can take longer than the interval.
-let healing = false
-const healTimer = startStack
-  ? setInterval(() => {
-      if (healing) return
-      healing = true
-      void stackMain(["heal"], { ...stack, out: log, err: log })
-        .catch((error: unknown) => {
-          log(`heal: ${error instanceof Error ? error.message : String(error)}`)
-        })
-        .finally(() => {
-          healing = false
-        })
-    }, HEAL_INTERVAL_MS)
+const minuteTimer = startStack
+  ? setInterval(() => void supervisor.tend(), MINUTE_MS)
   : undefined
 
 const updateTimer = setInterval(() => {
@@ -91,12 +86,12 @@ const updateTimer = setInterval(() => {
   } catch (error) {
     log(`update: ${error instanceof Error ? error.message : String(error)}`)
   }
-}, HEAL_INTERVAL_MS)
+}, MINUTE_MS)
 
 const stop = () => {
   records.event("stopped")
   clearInterval(updateTimer)
-  if (healTimer !== undefined) clearInterval(healTimer)
+  if (minuteTimer !== undefined) clearInterval(minuteTimer)
   server.close()
   try {
     unlinkSync(path)

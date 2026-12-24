@@ -1,6 +1,8 @@
 // The fake machine the CLI and supervisor tests share.
 import { readFileSync } from "node:fs"
 
+import type { Fact, StackUpdate } from "@eido/schemas"
+
 import type { ServeConfig } from "../tailscale/serve-routes.ts"
 import type { Turn } from "../update/journal.ts"
 import type { Deps, LaunchOptions } from "./cli.ts"
@@ -93,6 +95,16 @@ export function world(
     planeHealth?: Partial<Record<"gate" | "core", number>>
     /** What the Messages reader's socket answers to `doctor`; no socket when absent. */
     reader?: ReaderReply
+    /** A passphrase for the keychain is stored in the login keychain. */
+    stored?: boolean
+    /** What the gate says of itself and core over its control socket; no answer when absent. */
+    gateFacts?: readonly Fact[]
+    /** The code the gate gives for enrolling a phone; none when absent. */
+    enrolmentCode?: string
+    /** How updates stand; a Mac that never looked when absent. */
+    update?: Partial<StackUpdate>
+    /** There are versions of eido that nothing needs any more. */
+    oldVersions?: boolean
   } = {}
 ) {
   const procs: Proc[] = []
@@ -120,6 +132,8 @@ export function world(
       size: options.settings.text.length,
     })
   }
+  const modified = new Map<string, number>()
+  const socketsAsked: string[] = []
   const interactive: {
     command: string
     args: readonly string[]
@@ -300,6 +314,12 @@ export function world(
         return Promise.resolve(tailscale(args))
       if (command === "security" && args[0] === "show-keychain-info")
         return Promise.resolve(ok())
+      if (command === "security" && args[0] === "find-generic-password")
+        return Promise.resolve(
+          options.stored === true
+            ? ok()
+            : { code: 44, stdout: "", stderr: "item could not be found" }
+        )
       if (command === LLAMA_BIN && args[0] === "--version")
         return Promise.resolve({
           code: 0,
@@ -325,7 +345,21 @@ export function world(
     updating: () => options.updateTurn !== undefined,
     bootedAt: () => 0,
     freeBytes: () => 100 * 1024 ** 3,
-    remoteMain: () => Promise.resolve(undefined),
+    cleanVersions: () => Promise.resolve(options.oldVersions === true),
+    update: () =>
+      Promise.resolve({ daily: false, looking: false, ...options.update }),
+    greeting: () => Promise.reject(new Error("ECONNREFUSED")),
+    helperSource: () => undefined,
+    gateFacts: (socketPath) => {
+      socketsAsked.push(socketPath)
+      return Promise.resolve(options.gateFacts)
+    },
+    enrolmentCode: () =>
+      Promise.resolve(
+        options.enrolmentCode === undefined
+          ? undefined
+          : { code: options.enrolmentCode, expiresAt: "2026-01-01T00:10:00Z" }
+      ),
     launch: (spec, launchOptions) => {
       let exit: (code: number | null) => void = () => undefined
       const exited = new Promise<number | null>((resolve) => {
@@ -400,10 +434,31 @@ export function world(
         files.set(path, text)
         stats.set(path, { isFile: true, mode: 0o100600, size: text.length })
       },
-      remove: (path) => files.delete(path),
+      remove: (path) => {
+        files.delete(path)
+        stats.delete(path)
+      },
       ensurePrivateDir: (path) => dirs.push(path),
       stat: (path) => stats.get(path),
       setMode: () => undefined,
+      list: (dir) =>
+        [...files.keys()]
+          .filter((path) => path.startsWith(`${dir}/`))
+          .map((path) => path.slice(dir.length + 1))
+          .filter((name) => !name.includes("/")),
+      modifiedAt: (path) => modified.get(path),
+      rename: (from, to) => {
+        const text = files.get(from)
+        const stat = stats.get(from)
+        files.delete(from)
+        stats.delete(from)
+        if (text !== undefined) files.set(to, text)
+        if (stat !== undefined) stats.set(to, stat)
+      },
+      replace: (path, text) => {
+        files.set(path, text)
+        stats.set(path, { isFile: true, mode: 0o100600, size: text.length })
+      },
     },
     nodeVersion: "v24.3.0",
     sha256: () =>
@@ -418,7 +473,6 @@ export function world(
       interactive.push({ command, args, options: runOptions })
       return Promise.resolve(0)
     },
-    ask: () => Promise.resolve(""),
     onStopSignal: (handler) => {
       stopHandler = handler
     },
@@ -430,6 +484,8 @@ export function world(
     procs,
     files,
     stats,
+    modified,
+    socketsAsked,
     interactive,
     dirs,
     readerAsked,
