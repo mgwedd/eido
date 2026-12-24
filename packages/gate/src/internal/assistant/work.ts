@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type { GateAssistantWorkPoll } from "@eido/schemas"
+import type { GateAccessRules, GateAssistantWorkPoll } from "@eido/schemas"
 import { apiError, NOT_FOUND } from "../http"
 import type { GateRequest, Reply } from "../http"
 
@@ -36,6 +36,8 @@ export type AssistantWork = {
 }
 
 export type WorkOptions = {
+  /** Read for every poll answer; `undefined` leaves core with what it last heard. */
+  access?: () => WorkAccess | undefined
   /** How long a poll waits for a job before it answers with none. */
   pollWaitMs?: number
   /** How long a job waits for core's answer. */
@@ -53,10 +55,44 @@ export const MAX_PENDING_ASKS = 2
 export const MAX_PER_POLL = 4
 /** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
 export const MAX_ANSWER_BYTES = 64 * 1024
-/** The answer that holds the text of up to 20 items, which only the gate reads. */
-export const MAX_TEXTS_BYTES = 1024 * 1024
+/**
+ * The answer that holds the text of up to 20 items, which only the gate reads. It fits the longest
+ * answer the schema allows: about 57,000 characters an item, each at most six bytes as JSON.
+ */
+export const MAX_TEXTS_BYTES = 8 * 1024 * 1024
 
-const NO_JOBS: Reply = { status: 200, body: { jobs: [] } }
+export type WorkAccess = NonNullable<GateAssistantWorkPoll["access"]>
+
+/** What the poll's schema takes of the owner's words. */
+const MAX_SUBJECTS = 50
+const MAX_WORDS = 1000
+const MAX_SUBJECT_LENGTH = 100
+const MAX_WORD_LENGTH = 200
+
+/**
+ * The rules in force and the owner's words for private subjects, as every poll answer carries them,
+ * so core can prepare only what some party could be given. Core decides nothing by them. What the
+ * schema cannot take is left out, since one long word must not stop core from taking jobs.
+ */
+export function workAccess(
+  layers: readonly GateAccessRules[],
+  terms: Readonly<Record<string, readonly string[]>>
+): WorkAccess {
+  const fits = (text: string, most: number): boolean =>
+    text !== "" && text.length <= most
+  return {
+    layers: [...layers],
+    terms: Object.entries(terms)
+      .filter(([subject]) => fits(subject, MAX_SUBJECT_LENGTH))
+      .slice(0, MAX_SUBJECTS)
+      .map(([subject, words]) => ({
+        subject,
+        words: words
+          .filter((word) => fits(word, MAX_WORD_LENGTH))
+          .slice(0, MAX_WORDS),
+      })),
+  }
+}
 
 const ANSWER_PATH =
   /^\/assistant\/work\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
@@ -90,6 +126,15 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
       jobs.push({ id, job: entry.job })
     }
     return jobs
+  }
+
+  function handed(jobs: GateAssistantWorkPoll["jobs"]): Reply {
+    const access = options.access?.()
+    const body: GateAssistantWorkPoll = {
+      jobs,
+      ...(access === undefined ? {} : { access }),
+    }
+    return { status: 200, body }
   }
 
   function settle(id: string): Pending | undefined {
@@ -127,9 +172,9 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
   async function poll(poller: string, closed?: AbortSignal): Promise<Reply> {
     // A function, so the check after the wait reads the state then, not the narrowed one.
     const over = (): boolean => stopped || closed?.aborted === true
-    if (over()) return NO_JOBS
+    if (over()) return handed([])
     const ready = take(poller)
-    if (ready.length > 0) return { status: 200, body: { jobs: ready } }
+    if (ready.length > 0) return handed(ready)
     await new Promise<void>((resolve) => {
       const done = (): void => {
         clearTimeout(timer)
@@ -142,16 +187,15 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
       closed?.addEventListener("abort", done, { once: true })
     })
     // A client that went away takes nothing: its reply would go to a dead socket.
-    if (over()) return NO_JOBS
-    return { status: 200, body: { jobs: take(poller) } }
+    return handed(over() ? [] : take(poller))
   }
 
   async function answer(request: GateRequest, id: string): Promise<Reply> {
     const entry = pending.get(id)
     if (entry === undefined || entry.handedTo === null) return NOT_FOUND
-    const body = await request.body()
     const most =
       entry.job.kind === "look_texts" ? MAX_TEXTS_BYTES : MAX_ANSWER_BYTES
+    const body = await request.body(most)
     if (!body.ok || Buffer.byteLength(body.text) > most)
       return apiError(413, "invalid_request", "answer too large")
     let parsed: unknown

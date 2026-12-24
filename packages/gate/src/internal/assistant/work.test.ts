@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest"
+import { validateGateAssistantWorkPoll } from "@eido/schemas"
+import { MAX_BODY_BYTES } from "../http"
 import type { GateRequest, Reply } from "../http"
 import {
   createAssistantWork,
   MAX_ANSWER_BYTES,
   MAX_PENDING,
   MAX_PENDING_ASKS,
+  MAX_TEXTS_BYTES,
+  workAccess,
   WorkUnavailable,
 } from "./work"
 import type { AssistantWork, WorkJob } from "./work"
@@ -71,6 +75,97 @@ const ASK: WorkJob = {
   party: "claude",
   layers: [{ edition: 1, dial: 0, groups: [], lines: [] }],
 }
+
+describe("the owner's rules on each poll", () => {
+  const layers = [{ edition: 1, dial: 2, groups: [], lines: [] }]
+
+  it("go with every answer, read anew: with jobs, with none, and once the gate stops", async () => {
+    let dial = 2
+    const work = createAssistantWork({
+      pollWaitMs: 5,
+      access: () =>
+        workAccess([{ edition: 1, dial, groups: [], lines: [] }], {
+          health: ["scan"],
+        }),
+    })
+    const asked = work.ask({ kind: "reply_tracking" }).catch(() => undefined)
+    const heard = async () =>
+      (await routed(work, request("GET", "/assistant/work"))).body
+    expect(await heard()).toMatchObject({
+      jobs: [{ job: { kind: "reply_tracking" } }],
+      access: { layers, terms: [{ subject: "health", words: ["scan"] }] },
+    })
+    dial = 3
+    expect(await heard()).toMatchObject({
+      jobs: [],
+      access: { layers: [{ dial: 3 }] },
+    })
+    work.stop()
+    await asked
+    expect(await heard()).toMatchObject({
+      jobs: [],
+      access: { layers: [{ dial: 3 }] },
+    })
+  })
+
+  it("leave out words the schema cannot take, so core still gets its jobs", () => {
+    const access = workAccess(layers, {
+      ...Object.fromEntries(
+        Array.from({ length: 60 }, (_, at) => [`subject ${String(at)}`, ["a"]])
+      ),
+      ["s".repeat(101)]: ["a"],
+    })
+    expect(access.terms).toHaveLength(50)
+    const many = workAccess(layers, {
+      health: ["", "w".repeat(201), ...Array<string>(1200).fill("scan")],
+    })
+    expect(many.terms[0]?.words).toHaveLength(1000)
+    for (const each of [access, many])
+      expect(
+        validateGateAssistantWorkPoll({ jobs: [], access: each })
+      ).toMatchObject({ ok: true })
+  })
+})
+
+describe("the size of an answer", () => {
+  it("lets item texts be as long as the schema allows, and holds other answers to less", async () => {
+    const limits: (number | undefined)[] = []
+    const work = broker()
+    const answered = async (job: WorkJob) => {
+      const asked = work.ask(job)
+      const [taken] = await poll(work)
+      await routed(work, {
+        ...request("POST", `/assistant/work/${taken?.id ?? ""}`, "{}"),
+        body: (limit) => {
+          limits.push(limit)
+          return Promise.resolve({ ok: true, text: "{}" })
+        },
+      })
+      await asked
+    }
+    await answered({
+      kind: "look_texts",
+      items: [{ id: "m1", part: "every", cap: 0 }],
+    })
+    await answered({ kind: "reply_tracking" })
+    expect(limits).toEqual([MAX_TEXTS_BYTES, MAX_ANSWER_BYTES])
+    const longest = JSON.stringify({
+      items: Array.from({ length: 20 }, () => ({
+        id: "\u0001".repeat(200),
+        who: "\u0001".repeat(300),
+        names: Array<string>(60).fill("\u0001".repeat(200)),
+        when: "\u0001".repeat(40),
+        about: "\u0001".repeat(500),
+        text: "\u0001".repeat(40_000),
+        summary: "\u0001".repeat(4_000),
+        length: 100_000_000,
+        later: true,
+      })),
+    })
+    expect(Buffer.byteLength(longest)).toBeGreaterThan(MAX_BODY_BYTES)
+    expect(Buffer.byteLength(longest)).toBeLessThan(MAX_TEXTS_BYTES)
+  })
+})
 
 describe("assistant work channel", () => {
   it("hands a queued job to the next poll and resolves the ask with core's answer", async () => {

@@ -7,10 +7,17 @@ import type {
   GateAssistantLookFacts,
   GateAssistantLookTexts,
 } from "@eido/schemas"
+import { accessHash, accessState, closeAccess } from "../access/layers"
 import { auditRows, loggedText, setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ArgumentError } from "./args"
-import { look, LOOK_MOST, TEXT_MOST } from "./look"
+import {
+  FACTS_TIMEOUT_MS,
+  look,
+  LOOK_MOST,
+  TEXT_MOST,
+  TEXTS_TIMEOUT_MS,
+} from "./look"
 import { contextOf, workOf } from "./rules.test-support"
 import type { ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
@@ -132,6 +139,36 @@ describe("a line for a kind of sender", () => {
     expect(await seen(0, 100, undefined, "written")).toEqual([])
     expect(await seen(0, 100, ["written"], "written")).toHaveLength(1)
     expect(await seen(20, 100, ["bulk"])).toEqual(await seen(20, 20, []))
+  })
+})
+
+describe("what core is asked", () => {
+  it("has at least 10 seconds for each job", () => {
+    expect(Math.min(FACTS_TIMEOUT_MS, TEXTS_TIMEOUT_MS)).toBeGreaterThanOrEqual(
+      10_000
+    )
+  })
+
+  it("names no more topics than one job may, and the rest only close", async () => {
+    const topics = Array.from({ length: 300 }, (_, at) =>
+      group({ id: `t${String(at)}`, kind: "topic", match: [], about: "a" })
+    )
+    const { s, jobs, context } = made({ ...mail(100), groups: topics }, [
+      item("m1"),
+    ])
+    const closed = {
+      edition: 1,
+      dial: 0,
+      groups: [group({ id: "last", kind: "topic", match: [], about: "a" })],
+      lines: [line("area:email", 100), line("group:email/last", 0)],
+    }
+    closeAccess(s.db, {
+      replaces: accessHash(accessState(s.db).layers),
+      rules: closed,
+    })
+    expect(value(await look({ area: "email" }, context))["items"]).toEqual([])
+    const [job] = jobs
+    expect(job?.kind === "look" ? job.topics : []).toHaveLength(300)
   })
 })
 

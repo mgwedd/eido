@@ -43,12 +43,14 @@ const DEFAULT_DAYS = 30
 const ABOUT_MAX = 200
 /** Items core is asked for beyond the limit, since the rules may close some. */
 const SPARE = 3
+/** Topics one job may name; two layers can hold more between them. */
+const MOST_TOPICS = 300
 /** One item's text, and all of an answer's, in characters. */
 export const TEXT_MOST = 8_000
 const ANSWER_MOST = 60_000
 /** Under the relay's 60 s for a whole call. */
-const FACTS_TIMEOUT_MS = 20_000
-const TEXTS_TIMEOUT_MS = 30_000
+export const FACTS_TIMEOUT_MS = 20_000
+export const TEXTS_TIMEOUT_MS = 30_000
 
 export const LOOK_INPUT_SCHEMA = {
   type: "object",
@@ -222,7 +224,8 @@ export async function look(
         ...(about === undefined ? {} : { about }),
         days,
         limit: Math.min(50, limit * SPARE),
-        topics: [...topics.values()],
+        // An item no topic was judged for only closes, so leaving some out opens nothing.
+        topics: [...topics.values()].slice(0, MOST_TOPICS),
       },
       FACTS_TIMEOUT_MS
     )

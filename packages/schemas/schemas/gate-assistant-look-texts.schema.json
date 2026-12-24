@@ -6,7 +6,7 @@
   "properties": {
     "items": {
       "type": "array",
-      "maxItems": 50,
+      "maxItems": 20,
       "items": {
         "title": "GateAssistantLookText",
         "type": "object",
