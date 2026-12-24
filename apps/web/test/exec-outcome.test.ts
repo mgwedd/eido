@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   loadNotRun,
-  notRunCopy,
   queueBanner,
+  requestResolve,
   requestRetry,
   retryUrl,
+  settleResult,
 } from "../lib/exec-outcome"
 import {
   FAILED_ID,
@@ -62,7 +63,7 @@ describe("queueBanner", () => {
       "Approved, but the gate refused it. Nothing was sent."
     )
     expect(queueBanner("failed")?.text).toBe(
-      "Approved, but it failed. Nothing was sent."
+      "Approved, but it did not go through."
     )
     expect(queueBanner("unknown")?.text).toBe(
       "Approved, but Eido can't tell whether it went through."
@@ -170,15 +171,66 @@ describe("requestRetry", () => {
   })
 })
 
-describe("notRunCopy", () => {
-  test("does not say the gate refused a write that was never started", () => {
-    expect(notRunCopy("refused", "not_started")).toEqual({
-      label: "Not run",
-      text: "Approved, but it never ran. Nothing was sent.",
+describe("settling an unknown outcome", () => {
+  const answer = (response: Response | Error) => {
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      response instanceof Error
+        ? Promise.reject(response)
+        : Promise.resolve(response)
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    return fetchMock
+  }
+
+  test("POSTs the owner's answer to the intent's resolve route", async () => {
+    const fetchMock = answer(Response.json({ id: REFUSED_ID, state: "failed" }))
+    expect(await requestResolve(REFUSED_ID, false)).toEqual({ status: "saved" })
+    const [url, init] = fetchMock.mock.calls[0] ?? []
+    expect(url).toBe(`/api/gate/executions/${REFUSED_ID}/resolve`)
+    expect(init).toMatchObject({ method: "POST", body: '{"happened":false}' })
+  })
+
+  test("tells a refusal, a sign-out and a lost reply apart", async () => {
+    for (const [reply, status] of [
+      [new Response(null, { status: 401 }), "unauthenticated"],
+      [new Response(null, { status: 409 }), "not_unknown"],
+      [new Response(null, { status: 500 }), "lost"],
+      [new Response("not json"), "lost"],
+      [Response.json({ id: "another", state: "failed" }), "lost"],
+      [new TypeError("network"), "lost"],
+    ] as const) {
+      answer(reply)
+      expect(await requestResolve(REFUSED_ID, true)).toEqual({ status })
+    }
+  })
+
+  test("after a lost reply, the list decides whether the answer was saved", () => {
+    expect(settleResult("lost", true, false)).toEqual({
+      settled: true,
+      notice: "That one is settled now.",
     })
-    expect(notRunCopy("refused", "policy_changed")).toEqual({
-      label: "Refused",
-      text: "The gate refused it. Nothing was sent.",
+    expect(settleResult("lost", true, true)).toEqual({
+      settled: false,
+      reason: "not_saved",
+    })
+    expect(settleResult("lost", true, null)).toEqual({
+      settled: false,
+      reason: "unseen",
+    })
+    expect(settleResult("not_unknown", true, true)).toEqual({
+      settled: false,
+      reason: "not_unknown",
+    })
+  })
+
+  test("a saved answer says which, whatever the list shows", () => {
+    expect(settleResult("saved", true, null)).toEqual({
+      settled: true,
+      notice: "Saved as done.",
+    })
+    expect(settleResult("saved", false, false)).toEqual({
+      settled: true,
+      notice: "Saved as not done. Ask for it again if you still want it.",
     })
   })
 })

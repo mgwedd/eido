@@ -29,6 +29,7 @@ const section = (
         lookup={lookup}
         retries={retries}
         onRetry={noop}
+        onSettle={noop}
         onCheckAgain={noop}
       />
     )
@@ -69,21 +70,24 @@ describeStates("Did not run section", [
     render: section([{ ...refusedRow, code: "not_started" }]),
     role: "status",
     selector: "[data-outcome-text]",
-    message: "Approved, but it never ran. Nothing was sent.",
+    message:
+      "Approved, but it never ran. Nothing was sent. Retry to run it now.",
   },
   {
     state: "refused",
     render: section([refusedRow]),
     role: "status",
     selector: '[data-outcome="refused"] [data-outcome-text]',
-    message: "The gate refused it. Nothing was sent.",
+    message:
+      "Eido would not run it. Nothing was sent. Retry, or ask for it again.",
   },
   {
     state: "failed",
     render: section([failedRow]),
     role: "status",
     selector: '[data-outcome="failed"] [data-outcome-text]',
-    message: "It failed before reaching the service. Nothing was created.",
+    message:
+      "It did not go through. Check Apple Calendar & Reminders before you ask again.",
   },
   {
     state: "unknown outcome",
@@ -91,7 +95,7 @@ describeStates("Did not run section", [
     role: "status",
     selector: '[data-outcome="unknown"] [data-outcome-text]',
     message:
-      "Eido can't tell whether this went through. Check the service it was sent to. Eido won't send it again.",
+      "Eido can't tell whether this went through. Check the app it was for, then say which. Eido won't send it again.",
   },
   {
     state: "retrying",
@@ -105,7 +109,7 @@ describeStates("Did not run section", [
       [refusedRow.id]: { phase: "answered", execution: "refused" },
     }),
     role: "alert",
-    message: "Still refused: policy_denied",
+    message: "Retried. It still did not run.",
   },
   {
     state: "retry answered unknown",
@@ -115,7 +119,7 @@ describeStates("Did not run section", [
     role: "status",
     selector: '[data-outcome="unknown"] [data-outcome-text]',
     message:
-      "Eido can't tell whether this went through. Check the service it was sent to. Eido won't send it again.",
+      "Eido can't tell whether this went through. Check Gmail, then say which. Eido won't send it again.",
   },
   {
     state: "gate unreachable on retry",
@@ -149,6 +153,37 @@ describeStates("Did not run section", [
     }),
     role: "alert",
     message: "The gate could not run the retry. Reload to see where it stands.",
+  },
+  {
+    state: "saving the owner's answer",
+    render: section([unknownRow], { [unknownRow.id]: { phase: "settling" } }),
+    role: "status",
+    message: "Saving your answer…",
+  },
+  {
+    state: "answer not saved",
+    render: section([unknownRow], {
+      [unknownRow.id]: { phase: "unsettled", reason: "not_saved" },
+    }),
+    role: "alert",
+    message: "Your answer was not saved. Try again.",
+  },
+  {
+    state: "answer refused while the write may still be running",
+    render: section([unknownRow], {
+      [unknownRow.id]: { phase: "unsettled", reason: "not_unknown" },
+    }),
+    role: "alert",
+    message: "It may still be running. Try again in a minute.",
+  },
+  {
+    state: "answer sent with no connection",
+    render: section([unknownRow], {
+      [unknownRow.id]: { phase: "unsettled", reason: "unseen" },
+    }),
+    role: "alert",
+    message:
+      "Can't reach Eido, so your answer may not be saved. Try again when you're back online.",
   },
   {
     state: "checking",

@@ -12,13 +12,17 @@ import { displayName } from "@/lib/connectors"
 import {
   RETRY_FAILURE_TEXT,
   SENT_TEXT,
+  SETTLE_FAILURE_TEXT,
   loadNotRun,
-  notRunCopy,
+  requestResolve,
   requestRetry,
+  settleResult,
   type NotRun,
   type NotRunItem as GateNotRunItem,
   type RetryFailure,
+  type SettleFailure,
 } from "@/lib/exec-outcome"
+import { notRunCopy } from "@/lib/not-run-copy"
 import { describeKind } from "@/lib/today"
 
 /** One approved write that did not run, as the section shows it: the gate's list item. */
@@ -30,6 +34,9 @@ type RetryUi =
   | { phase: "answered"; execution: NotRun }
   | { phase: "executed" }
   | { phase: "failed"; reason: RetryFailure }
+  | { phase: "settling" }
+  | { phase: "settled" }
+  | { phase: "unsettled"; reason: SettleFailure }
 
 type Lookup = "idle" | "checking" | "error"
 
@@ -45,18 +52,22 @@ function NotRunItem({
   row,
   ui,
   onRetry,
+  onSettle,
 }: {
   row: NotRunRow
   ui: RetryUi | undefined
   onRetry: (id: string) => void
+  onSettle: (id: string, happened: boolean) => void
 }) {
   // A retry's answer is the gate's newest word on the intent, ahead of the list being re-read.
   const outcome = ui?.phase === "answered" ? ui.execution : row.outcome
   const retrying = ui?.phase === "retrying"
-  // A retry's answer replaces the listed code, so its copy is the plain outcome's.
+  const settling = ui?.phase === "settling"
+  // Until the list is read again, its code is about the attempt before a retry that ended otherwise.
   const copy = notRunCopy(
-    outcome,
-    ui?.phase === "answered" ? undefined : row.code
+    outcome === row.outcome
+      ? row
+      : { kind: row.kind, connector: row.connector, outcome }
   )
   const short = shortId(row.id)
   return (
@@ -86,7 +97,11 @@ function NotRunItem({
       <p data-outcome-text>{copy.text}</p>
       {retrying ? <RunningLine label="Retrying…" /> : null}
       {ui?.phase === "answered" && ui.execution === "refused" ? (
-        <OutcomeLine role="alert">Still refused: {row.code}</OutcomeLine>
+        <OutcomeLine role="alert">Retried. It still did not run.</OutcomeLine>
+      ) : null}
+      {settling ? <RunningLine label="Saving your answer…" /> : null}
+      {ui?.phase === "unsettled" ? (
+        <OutcomeLine role="alert">{SETTLE_FAILURE_TEXT[ui.reason]}</OutcomeLine>
       ) : null}
       {ui?.phase === "failed" ? (
         <OutcomeLine role="alert">{RETRY_FAILURE_TEXT[ui.reason]}</OutcomeLine>
@@ -103,6 +118,36 @@ function NotRunItem({
             Retry
           </Button>
         ) : null}
+        {copy.canSettle ? (
+          <>
+            <Button
+              variant="outline"
+              aria-label={`It happened, #${short}`}
+              disabled={settling}
+              onClick={() => onSettle(row.id, true)}
+              className="min-h-11 md:min-h-8"
+            >
+              It happened
+            </Button>
+            <Button
+              variant="outline"
+              aria-label={`It didn't, #${short}`}
+              disabled={settling}
+              onClick={() => onSettle(row.id, false)}
+              className="min-h-11 md:min-h-8"
+            >
+              It didn&apos;t
+            </Button>
+          </>
+        ) : null}
+        {copy.link === undefined ? null : (
+          <Link
+            href={copy.link.href}
+            className="inline-flex min-h-11 items-center underline underline-offset-2 md:min-h-8"
+          >
+            {copy.link.label}
+          </Link>
+        )}
         <Link
           href={intentHref(row.id)}
           aria-label={`History of #${short}`}
@@ -116,21 +161,23 @@ function NotRunItem({
 }
 
 /**
- * The approved writes that did not run: refused (with Retry), failed and unknown (never Retry:
- * the request may have been sent, and the gate never runs it again). Nothing renders when there
- * are none and nothing is being checked.
+ * The approved writes that did not run: refused (with Retry), failed, and unknown (never Retry:
+ * the request may have been sent, and the gate never runs it again; the owner says whether it
+ * happened, which settles it). Nothing renders when there are none and nothing is being checked.
  */
 function NotRunSection({
   rows,
   lookup,
   retries,
   onRetry,
+  onSettle,
   onCheckAgain,
 }: {
   rows: readonly NotRunRow[]
   lookup: Lookup
   retries: Readonly<Record<string, RetryUi>>
   onRetry: (id: string) => void
+  onSettle: (id: string, happened: boolean) => void
   onCheckAgain: () => void
 }) {
   return (
@@ -150,6 +197,7 @@ function NotRunSection({
                 row={row}
                 ui={retries[row.id]}
                 onRetry={onRetry}
+                onSettle={onSettle}
               />
             ))}
           </ul>
@@ -177,8 +225,8 @@ function NotRunSection({
 }
 
 /**
- * Reads the gate's list of approved writes that did not run. After a retry answers, the list is read
- * again and `onSettled` re-reads the audit log, so both show what the retry did.
+ * Reads the gate's list of approved writes that did not run. After a retry or the owner's answer, the
+ * list is read again and `onSettled` re-reads the audit log, so both show what it did.
  */
 function useNotRun(onSettled: () => void) {
   const [items, setItems] = React.useState<NotRunRow[]>([])
@@ -192,28 +240,31 @@ function useNotRun(onSettled: () => void) {
   const kept = React.useRef(new Set<string>())
   const inFlight = React.useRef(new Set<string>())
 
+  const show = React.useCallback((next: readonly NotRunRow[]) => {
+    const keep = new Set(kept.current)
+    setItems((current) => [
+      ...next,
+      ...current.filter(
+        (row) => keep.has(row.id) && !next.some((item) => item.id === row.id)
+      ),
+    ])
+    setLoaded("ready")
+  }, [])
+
   React.useEffect(() => {
     const controller = new AbortController()
     void loadNotRun(controller.signal).then((next) => {
       if (controller.signal.aborted) return
       if (next.status === "unauthenticated") return signedOut()
       if (next.status === "ready") {
-        const keep = new Set(kept.current)
-        setItems((current) => [
-          ...next.items,
-          ...current.filter(
-            (row) =>
-              keep.has(row.id) && !next.items.some((item) => item.id === row.id)
-          ),
-        ])
-        setLoaded("ready")
+        show(next.items)
       } else {
         // A failed read leaves the rows already shown; only a first read that fails shows the error.
         setLoaded((current) => (current === "ready" ? current : "error"))
       }
     })
     return () => controller.abort()
-  }, [attempt])
+  }, [attempt, show])
 
   const reload = React.useCallback(() => setAttempt((n) => n + 1), [])
 
@@ -255,7 +306,44 @@ function useNotRun(onSettled: () => void) {
     [onSettled, reload]
   )
 
-  const rows = items.filter((item) => retries[item.id]?.phase !== "executed")
+  const settle = React.useCallback(
+    (id: string, happened: boolean) => {
+      if (inFlight.current.has(id)) return
+      inFlight.current.add(id)
+      setNotice(null)
+      setRetries((current) => ({ ...current, [id]: { phase: "settling" } }))
+      void (async () => {
+        const outcome = await requestResolve(id, happened)
+        if (outcome.status === "unauthenticated") return signedOut()
+        // The list says whether an answer whose reply was lost was recorded.
+        const list = await loadNotRun(new AbortController().signal)
+        inFlight.current.delete(id)
+        if (list.status === "unauthenticated") return signedOut()
+        const listed =
+          list.status === "ready"
+            ? list.items.some((item) => item.id === id)
+            : null
+        const result = settleResult(outcome.status, happened, listed)
+        if (list.status === "ready") show(list.items)
+        if (result.settled) {
+          setRetries((current) => ({ ...current, [id]: { phase: "settled" } }))
+          setNotice(result.notice)
+          onSettled()
+        } else {
+          setRetries((current) => ({
+            ...current,
+            [id]: { phase: "unsettled", reason: result.reason },
+          }))
+        }
+      })()
+    },
+    [onSettled, show]
+  )
+
+  const rows = items.filter((item) => {
+    const phase = retries[item.id]?.phase
+    return phase !== "executed" && phase !== "settled"
+  })
   const lookup: Lookup =
     loaded === "checking" ? "checking" : loaded === "error" ? "error" : "idle"
 
@@ -265,6 +353,7 @@ function useNotRun(onSettled: () => void) {
     retries,
     notice,
     retry,
+    settle,
     checkAgain: () => {
       setLoaded("checking")
       reload()
@@ -273,7 +362,8 @@ function useNotRun(onSettled: () => void) {
 }
 
 /**
- * The "Did not run" section of `/activity`, plus the line that announces a retry that ran. The
+ * The "Did not run" section of `/activity`, plus the line that announces a retry that ran or a saved
+ * answer. The
  * notice's region stays mounted so the announcement is made even when the last row has left.
  */
 function ExecOutcomeSection({ onSettled }: { onSettled: () => void }) {
@@ -288,6 +378,7 @@ function ExecOutcomeSection({ onSettled }: { onSettled: () => void }) {
         lookup={state.lookup}
         retries={state.retries}
         onRetry={state.retry}
+        onSettle={state.settle}
         onCheckAgain={state.checkAgain}
       />
     </>
