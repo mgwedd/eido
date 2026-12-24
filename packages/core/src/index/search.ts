@@ -7,6 +7,8 @@ export interface SearchQuery {
   after?: string
   before?: string
   source?: string
+  /** Only documents of one of these sources; none of them matches nothing. */
+  sources?: readonly string[]
   limit?: number
   fuzzy?: boolean
   /** Only documents that are live members of this collection. An unknown id matches nothing. */
@@ -56,20 +58,37 @@ function expansions(db: DatabaseSync, term: string): string[] {
     .filter((t) => t !== term && withinOneEdit(term, t))
 }
 
-function hasExactTerm(db: DatabaseSync, term: string): boolean {
-  return (
-    db
-      .prepare("SELECT 1 AS x FROM document_vocab WHERE term = ? LIMIT 1")
-      .get(term) !== undefined
-  )
+const IN_SOURCES = "d.source IN (SELECT value FROM json_each(?))"
+
+// Both ask only the sources that are searched: a word or a name found elsewhere must not change
+// how these are matched.
+function hasExactTerm(db: DatabaseSync, term: string, sources?: string) {
+  const row =
+    sources === undefined
+      ? db
+          .prepare("SELECT 1 AS x FROM document_vocab WHERE term = ? LIMIT 1")
+          .get(term)
+      : db
+          .prepare(`SELECT 1 AS x ${FROM_WITH_MATCH} AND ${IN_SOURCES} LIMIT 1`)
+          .get(quote(term), sources)
+  return row !== undefined
 }
 
-function hasName(db: DatabaseSync, key: string): boolean {
-  return (
-    db
-      .prepare("SELECT 1 AS x FROM name_keys WHERE phonetic_key = ? LIMIT 1")
-      .get(key) !== undefined
-  )
+function hasName(db: DatabaseSync, key: string, sources?: string) {
+  const row =
+    sources === undefined
+      ? db
+          .prepare(
+            "SELECT 1 AS x FROM name_keys WHERE phonetic_key = ? LIMIT 1"
+          )
+          .get(key)
+      : db
+          .prepare(
+            `SELECT 1 AS x FROM name_keys k JOIN documents d ON d.sha256 = k.sha256
+             WHERE k.phonetic_key = ? AND ${LIVE_DOCUMENT_PREDICATE} AND ${IN_SOURCES} LIMIT 1`
+          )
+          .get(key, sources)
+  return row !== undefined
 }
 
 /** Turn user text into a quoted FTS5 MATCH string plus phonetic name clauses. Never concatenates raw input. */
@@ -81,9 +100,15 @@ function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
   const conditions: string[] = []
   const params: SQLInputValue[] = []
   const hitTerms = new Set<string>()
+  const sources =
+    q.sources === undefined ? undefined : JSON.stringify(q.sources)
   for (const term of terms) {
     const key = soundex(term)
-    if (!hasExactTerm(db, term) && key !== null && hasName(db, key)) {
+    if (
+      !hasExactTerm(db, term, sources) &&
+      key !== null &&
+      hasName(db, key, sources)
+    ) {
       conditions.push(
         "t.sha256 IN (SELECT sha256 FROM name_keys WHERE phonetic_key = ?)"
       )
@@ -107,6 +132,10 @@ function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
   if (q.source !== undefined) {
     conditions.push("d.source = ?")
     params.push(q.source)
+  }
+  if (sources !== undefined) {
+    conditions.push(IN_SOURCES)
+    params.push(sources)
   }
   if (q.collectionId !== undefined) {
     conditions.push(COLLECTION_MEMBER_CONDITION)

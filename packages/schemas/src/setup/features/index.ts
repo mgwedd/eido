@@ -14,12 +14,12 @@ import { mac } from "./mac"
 import { messages } from "./messages"
 import { model } from "./model"
 import { passkeys } from "./passkeys"
+import { passwordManagers } from "./password-managers"
 import { phoneAccess } from "./phone-access"
 import { profile } from "./profile"
 import { protonCalendar } from "./proton-calendar"
 import { protonDrive } from "./proton-drive"
 import { protonMail } from "./proton-mail"
-import { protonPass } from "./proton-pass"
 import { search } from "./search"
 import { shortcut } from "./shortcut"
 import { simplefin } from "./simplefin"
@@ -48,7 +48,7 @@ export const FEATURES = [
   simplefin,
   claude,
   aiCompanies,
-  protonPass,
+  passwordManagers,
   backup,
   shortcut,
   iphone,

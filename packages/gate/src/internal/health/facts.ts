@@ -1,12 +1,13 @@
 import type { DatabaseSync } from "node:sqlite"
 import { errorFields, fact } from "@eido/schemas"
-import type { AssistantSurface, CheckCode, Fact } from "@eido/schemas"
+import type { AssistantSurface, Fact } from "@eido/schemas"
 import { ControlStateError } from "../control-checkpoint"
 import { SIMPLEFIN_KEY } from "../connector-secrets"
 import type { ReviewedManifestReader } from "../connector-connect"
 import { FILES_CONNECTOR } from "../files/file-reads"
 import { vaultKey } from "../google-connect"
 import type { Log } from "../http"
+import type { PassCommandStates } from "../pass/routes"
 import type { Vault, VaultKey } from "../vault/vault"
 import { connectionFacts } from "./connections"
 import type { CoreFacts } from "./core-facts"
@@ -46,7 +47,8 @@ export type HealthSources = {
     drive: boolean
     simplefin: boolean
     fileHelper: boolean
-    pass: CheckCode<"proton-pass.command">
+    /** Whether each password manager's pinned command can run. */
+    passCommands: PassCommandStates
     /** The key alerts are signed with; undefined without a contact address. */
     alertKey: VaultKey | undefined
     apns: boolean
@@ -156,7 +158,13 @@ export async function healthFacts(input: HealthSources): Promise<Fact[]> {
     ),
     area("drive", () => driveFacts(db, vault, seen)),
     area("pass", () =>
-      passFacts({ db, command: configured.pass, stored, seen, now: at })
+      passFacts({
+        db,
+        commands: configured.passCommands,
+        stored,
+        seen,
+        now: at,
+      })
     ),
     area("companies", () => companyFacts(db, stored, seen)),
     area("claude", () => claudeFacts(db, seen, configured.assistant)),

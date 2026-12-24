@@ -84,6 +84,30 @@
           "type": "string",
           "maxLength": 4096
         },
+        "EIDO_OP_CLI_PATH": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_OP_CLI_SHA256": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_BWS_CLI_PATH": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_BWS_CLI_SHA256": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_BWS_SERVER_URL": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_OP_ACCOUNT_HOST": {
+          "type": "string",
+          "maxLength": 4096
+        },
         "EIDO_FILES_SYNC": {
           "type": "string",
           "maxLength": 4096

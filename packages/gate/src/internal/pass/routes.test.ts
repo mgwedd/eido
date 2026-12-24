@@ -3,7 +3,8 @@ import {
   validateGatePassPrepared,
   validateGatePassView,
 } from "@eido/schemas"
-import type { GatePassSettings } from "@eido/schemas"
+import type { GatePassSettings, PassManager } from "@eido/schemas"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { canonicalize, payloadHash } from "../canonical"
@@ -21,7 +22,16 @@ import type { Setup } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
 import { fakePass, FAKE_TOKEN } from "./fake-pass-cli.test-support"
 import type { FakePass } from "./fake-pass-cli.test-support"
-import { createPassCli, PASS_TOKEN_KEY } from "./pass-cli"
+import { createBwsCli } from "./bws-cli"
+import {
+  FAKE_BWS_TOKEN,
+  FAKE_OP_TOKEN,
+  fakeCommand,
+} from "./fake-command.test-support"
+import { createOpCli } from "./op-cli"
+import { createPassCli } from "./pass-cli"
+import { passTokenKey } from "./reader"
+import type { PassReaders } from "./reader"
 import {
   completePassRoute,
   getPass,
@@ -33,6 +43,7 @@ import type { PassRouteState } from "./routes"
 import { passSettings } from "./settings"
 import { passVendors, vendorKey } from "./vendor-keys"
 
+const PASS_TOKEN_KEY = passTokenKey("proton_pass")
 const SECRET = "key-from-pass-0123456789"
 const OLD_KEY = "key-from-the-vault-0123456789"
 
@@ -83,18 +94,31 @@ beforeEach(() => {
     db: env.db,
     vault,
     webAuthn: WEBAUTHN,
-    passConfigured: true,
-    pass: createPassCli({
-      binary: () => Promise.resolve(fake.path),
-      vault,
-      sessionDir: join(fake.dir, "session"),
-    }),
+    passCommands: { proton_pass: "ready" },
+    pass: readers(),
   }
 })
 afterEach(() => {
   env.cleanup()
   fake.cleanup()
 })
+
+/** Proton Pass from the stand-in; the others have no command until a test sets one up. */
+function readers(
+  binaries: Partial<Record<PassManager, string>> = { proton_pass: fake.path }
+): PassReaders {
+  const options = (manager: PassManager) => ({
+    binary: () => Promise.resolve(binaries[manager]),
+    vault,
+    sessionDir: sessionOf(manager),
+  })
+  return {
+    proton_pass: createPassCli(options("proton_pass")),
+    onepassword: createOpCli(options("onepassword")),
+    bitwarden: createBwsCli({ ...options("bitwarden"), server: {} }),
+  }
+}
+const sessionOf = (manager: PassManager) => join(fake.dir, manager, "session")
 
 /** Prepares and signs `settings` as the phone does, sending `token` beside them. */
 async function sign(
@@ -143,15 +167,19 @@ describe("before the owner signs anything", () => {
 
   it("says what is set up on the Mac", async () => {
     expect(await view()).toEqual({
-      cli: "ready",
+      commands: {
+        proton_pass: "ready",
+        onepassword: "not_set_up",
+        bitwarden: "not_set_up",
+      },
       tokenSet: false,
       verified: true,
       settings: { token: "keep", keys: [] },
     })
-    delete state.pass
-    expect((await view()).cli).toBe("refused")
-    delete state.passConfigured
-    expect((await view()).cli).toBe("not_set_up")
+    state.passCommands = { proton_pass: "refused" }
+    expect((await view()).commands.proton_pass).toBe("refused")
+    delete state.passCommands
+    expect((await view()).commands.proton_pass).toBe("not_set_up")
   })
 })
 
@@ -323,8 +351,10 @@ describe("a vendor read from Pass", () => {
   it("never falls back to the key in the vault", async () => {
     fake.setFields({})
     expect(await vendorKey(state, "lumo")).toBeUndefined()
-    fake.setFields({ "share-1/item-1/password": "two words" })
-    expect(await vendorKey(state, "lumo")).toBeUndefined()
+    for (const value of ["two words", "otpauth://totp/x?secret=ABCDEFGH"]) {
+      fake.setFields({ "share-1/item-1/password": value })
+      expect(await vendorKey(state, "lumo")).toBeUndefined()
+    }
     delete state.pass
     expect(await vendorKey(state, "lumo")).toBeUndefined()
   })
@@ -372,16 +402,181 @@ describe("a vendor read from Pass", () => {
     expect(listed.status).toBe(200)
     expect(JSON.stringify(listed.body)).not.toContain(SECRET)
     await vault.set(PASS_TOKEN_KEY, "pst_other::0123456789")
-    await state.pass?.forget()
+    await state.pass?.proton_pass.forget()
     expect(await passItemsRoute(state)).toEqual({
       status: 503,
       body: {
         code: "unavailable",
-        message: "Proton Pass refused the access token",
+        message: "Proton Pass refused the access token or could not be reached",
       },
     })
     delete state.pass
     expect(status(await passItemsRoute(state))).toBe(503)
+  })
+})
+
+describe("another password manager", () => {
+  const KEY: GatePassSettings["keys"][number] = {
+    vendor: "openai",
+    shareId: "vault1",
+    itemId: "item1",
+    field: "credential",
+    title: "OpenAI",
+  }
+  const OP: GatePassSettings = {
+    manager: "onepassword",
+    token: "set",
+    keys: [KEY],
+  }
+  let op: ReturnType<typeof fakeCommand>
+
+  beforeEach(() => {
+    op = fakeCommand("op", "OP_SERVICE_ACCOUNT_TOKEN", FAKE_OP_TOKEN)
+    op.setAnswers({
+      "read --no-newline op://vault1/item1/credential": OLD_KEY,
+      "vault list --format=json": "[]",
+    })
+    state.pass = readers({ proton_pass: fake.path, onepassword: op.path })
+  })
+  afterEach(() => {
+    op.cleanup()
+  })
+
+  unixIt(
+    "takes over whole: its key is read, and the last one's token, session and keys are gone",
+    async () => {
+      await sign(SET, FAKE_TOKEN)
+      expect(await vendorKey(state, "lumo")).toBe(SECRET)
+      expect(existsSync(sessionOf("proton_pass"))).toBe(true)
+      expect(status(await sign(OP, FAKE_OP_TOKEN))).toBe(200)
+      expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
+      expect(existsSync(sessionOf("proton_pass"))).toBe(false)
+      expect(await vendorKey(state, "openai")).toBe(OLD_KEY)
+      const before = fake.calls().length
+      expect(await vendorKey(state, "lumo")).toBeUndefined()
+      expect(status(await passItemsRoute(state))).toBe(200)
+      expect(fake.calls()).toHaveLength(before)
+      expect(await view()).toMatchObject({ tokenSet: true, settings: OP })
+    }
+  )
+
+  unixIt(
+    "leaves no session of the last one behind, even when its command can no longer run",
+    async () => {
+      await sign(SET, FAKE_TOKEN)
+      await vendorKey(state, "lumo")
+      state.pass = readers({ onepassword: op.path })
+      await sign(OP, FAKE_OP_TOKEN)
+      expect(existsSync(sessionOf("proton_pass"))).toBe(false)
+      expect(
+        await vault.get({
+          connector: "proton-pass",
+          kind: "password",
+          client: "read",
+        })
+      ).toBeUndefined()
+    }
+  )
+
+  it("deletes the last one's token even when another step fails, and says so", async () => {
+    await sign(SET, FAKE_TOKEN)
+    // Bitwarden's comes first, so a loop that stopped there would keep the Proton Pass token.
+    vi.spyOn(vault, "delete").mockRejectedValueOnce(new Error("locked"))
+    expect(status(await sign(OP, FAKE_OP_TOKEN))).toBe(503)
+    expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
+    expect(await vault.get(passTokenKey("onepassword"))).toBe(FAKE_OP_TOKEN)
+  })
+
+  it("needs its own token: a change that keeps one is refused before it is signed", async () => {
+    await sign(SET, FAKE_TOKEN)
+    const reply = await preparePassRoute(
+      request({ ...OP, token: "keep" }),
+      state
+    )
+    expect(reply).toEqual({
+      status: 400,
+      body: {
+        code: "invalid_request",
+        message: "another password manager needs its own access token",
+      },
+    })
+    expect(await vault.get(PASS_TOKEN_KEY)).toBe(FAKE_TOKEN)
+  })
+
+  it("never reads with another manager's command when its own is missing", async () => {
+    await sign(SET, FAKE_TOKEN)
+    state.pass = readers()
+    await sign(OP, FAKE_OP_TOKEN)
+    expect(await vendorKey(state, "openai")).toBeUndefined()
+    expect((await passCheckRoute(state)).body).toEqual({
+      results: [{ vendor: "openai", status: "cli_unavailable" }],
+    })
+    expect((await passItemsRoute(state)).body).toEqual({
+      code: "unavailable",
+      message: "the 1Password command is not set up on the Mac",
+    })
+    expect(fake.calls()).toEqual([])
+  })
+
+  it("refuses another manager's token before it stores anything, and does not repeat it", async () => {
+    const reply = await sign(OP, FAKE_BWS_TOKEN)
+    expect(reply).toEqual({
+      status: 400,
+      body: {
+        code: "invalid_request",
+        message: "that is not a 1Password access token",
+      },
+    })
+    expect(passSettings.approved(env.db).keys).toEqual([])
+    expect(await vault.get(passTokenKey("onepassword"))).toBeUndefined()
+  })
+
+  it.each([
+    ["a reference to a sign-in code", OP, "one-time password?attribute=otp"],
+    ["a field two sections deep", OP, "a/b/c"],
+    [
+      "a field a Bitwarden secret does not have",
+      { ...OP, manager: "bitwarden" as const },
+      "password",
+    ],
+  ])("refuses to prepare %s", async (_name, settings, field) => {
+    const reply = await preparePassRoute(
+      request({ ...settings, keys: [{ ...KEY, field }] }),
+      state
+    )
+    expect(reply.status).toBe(400)
+  })
+
+  it.each([
+    [OP, "section one/API key"],
+    [{ ...OP, manager: "bitwarden" as const }, "value"],
+  ])("prepares %j with the field %s", async (settings, field) => {
+    const reply = await preparePassRoute(
+      request({ ...settings, keys: [{ ...KEY, field }] }),
+      state
+    )
+    expect(reply.status).toBe(200)
+  })
+
+  unixIt("reads Bitwarden the same way", async () => {
+    const bws = fakeCommand("bws", "BWS_ACCESS_TOKEN", FAKE_BWS_TOKEN)
+    try {
+      bws.setAnswers({
+        "--output=json --color=no secret get -- item1": JSON.stringify({
+          value: SECRET,
+        }),
+      })
+      state.pass = readers({ bitwarden: bws.path })
+      const settings: GatePassSettings = {
+        manager: "bitwarden",
+        token: "set",
+        keys: [{ ...KEY, field: "value" }],
+      }
+      expect(status(await sign(settings, FAKE_BWS_TOKEN))).toBe(200)
+      expect(await vendorKey(state, "openai")).toBe(SECRET)
+    } finally {
+      bws.cleanup()
+    }
   })
 })
 

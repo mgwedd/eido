@@ -504,8 +504,8 @@ function PermissionsSection({ load }: { load: SettingsData["permissions"] }) {
         <SectionError load={load} what="Permissions" />
       )}
       <SignedPageRow
-        title="Proton Pass"
-        description="Model API keys eido reads from your Proton Pass"
+        title="Password manager"
+        description="Model API keys eido reads from your password manager"
         href="/settings/pass"
       />
       <SignedPageRow

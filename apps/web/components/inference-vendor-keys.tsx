@@ -15,6 +15,7 @@ import {
   vendorHost,
   type KeyReader,
 } from "@/lib/admin/inference"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 
 /** What the key card last did: a line for the owner, and whether it is a failure. */
 export type KeyNotice = { role: "status" | "alert"; text: string }
@@ -61,17 +62,12 @@ function KeyForm({
       onSubmit={(event) => void submit(event)}
     >
       <Field data-invalid={invalid || undefined}>
+        <SavedAs name={`eido ${VENDOR_LABELS[vendor]} key`} />
         <FieldLabel htmlFor={id}>New {VENDOR_LABELS[vendor]} key</FieldLabel>
         <Input
           ref={input}
           id={id}
-          type="password"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          data-1p-ignore
-          data-lpignore="true"
+          {...SECRET_INPUT}
           autoFocus
           disabled={busy}
           aria-invalid={invalid || undefined}

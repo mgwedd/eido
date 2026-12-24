@@ -1,5 +1,10 @@
 import { validateSetupFacts } from "@eido/schemas"
-import type { Fact, GateInferenceRoutes, InferenceVendor } from "@eido/schemas"
+import type {
+  Fact,
+  GateInferenceRoutes,
+  InferenceVendor,
+  PassManager,
+} from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { prepareAssistantAccess, setAssistantAccess } from "../assistant/access"
 import { ASSISTANT_TOOLS } from "../assistant/tools"
@@ -14,7 +19,8 @@ import {
   setMessagesAllowlist,
 } from "../messages/allowlist"
 import { CHAT_A, CHAT_B } from "../messages/fake-messages-reader.test-support"
-import { PASS_TOKEN_KEY } from "../pass/pass-cli"
+import { passTokenKey } from "../pass/reader"
+import type { PassCommandStates } from "../pass/routes"
 import { passSettings } from "../pass/settings"
 import { saveLinks } from "../proton-drive/links"
 import { driveSettings } from "../proton-drive/settings"
@@ -267,9 +273,11 @@ const signPass = (value: {
   token: "set" | "keep"
   tokenExpiresOn?: string
   vendors: InferenceVendor[]
+  manager?: PassManager
 }) => {
   const settings = {
     token: value.token,
+    ...(value.manager === undefined ? {} : { manager: value.manager }),
     ...(value.tokenExpiresOn === undefined
       ? {}
       : { tokenExpiresOn: value.tokenExpiresOn }),
@@ -295,11 +303,15 @@ const signPass = (value: {
 }
 
 describe("passFacts", () => {
-  const read = async (from: Vault = vault) =>
+  const token = passTokenKey("proton_pass")
+  const read = async (
+    commands: PassCommandStates = { proton_pass: "ready" },
+    from: Vault = vault
+  ) =>
     codes(
       await passFacts({
         db: s.db,
-        command: "ready",
+        commands,
         stored: createStored(from, () => NOW),
         seen,
         now: NOW,
@@ -307,60 +319,93 @@ describe("passFacts", () => {
     )
 
   it("says nothing is set before a token is given", async () => {
-    expect(await read()).toEqual({
-      "proton-pass.command": "ready",
-      "proton-pass.token": "none",
-      "proton-pass.keys": "none",
+    expect(await read({})).toEqual({
+      "password-managers.command": "off",
+      "password-managers.token": "off",
+      "password-managers.keys": "off",
     })
+    // The owner may set up another manager's command first, and choose it afterwards.
+    expect(
+      (await read({ onepassword: "ready" }))["password-managers.command"]
+    ).toBe("ready")
   })
 
-  it("says that the token is gone while keys wait for it", async () => {
+  it("asks for a key once there is a token", async () => {
+    await vault.set(token, "a-token")
+    expect(await read()).toEqual({
+      "password-managers.command": "ready",
+      "password-managers.token": "set",
+      "password-managers.keys": "none-picked",
+    })
+    expect((await read({}))["password-managers.command"]).toBe("missing")
+  })
+
+  it("reads the token and the command of the manager the owner chose", async () => {
+    await vault.set(token, "a-token")
+    signPass({ token: "set", vendors: ["lumo"], manager: "onepassword" })
+    expect(
+      await read({ proton_pass: "ready", onepassword: "refused" })
+    ).toMatchObject({
+      "password-managers.command": "refused",
+      "password-managers.token": "missing",
+    })
+    expect(
+      (await read({ proton_pass: "ready" }))["password-managers.command"]
+    ).toBe("missing")
+    await vault.set(passTokenKey("onepassword"), "another-token")
+    expect((await read())["password-managers.token"]).toBe("set")
+  })
+
+  it("does not call the token gone while the vault is locked", async () => {
+    expect(await read({}, locked)).toEqual({
+      "password-managers.command": "off",
+    })
     signPass({ token: "set", vendors: ["lumo"] })
-    expect((await read())["proton-pass.token"]).toBe("missing")
-    expect((await read(locked))["proton-pass.token"]).toBeUndefined()
+    expect(await read(undefined, locked)).toEqual({
+      "password-managers.command": "ready",
+      "password-managers.keys": "picked",
+    })
   })
 
   it.each([
     [undefined, "set"],
-    ["2027-06-01", "set"],
-    ["2027-03-10", "ends-soon (Wednesday, March 10)"],
-    ["2027-02-20", "ended"],
+    ["2027-03-16", "set"],
+    ["2027-03-15", "expiring (Monday, March 15)"],
+    ["2027-03-01", "expiring (Monday, March 1)"],
+    ["2027-02-28", "expired (Sunday, February 28)"],
   ])("says when the token ends: %s", async (tokenExpiresOn, said) => {
-    await vault.set(PASS_TOKEN_KEY, "a-token")
+    await vault.set(token, "a-token")
     signPass({
       token: "set",
       vendors: ["lumo"],
       ...(tokenExpiresOn === undefined ? {} : { tokenExpiresOn }),
     })
-    expect((await read())["proton-pass.token"]).toBe(said)
+    expect((await read())["password-managers.token"]).toBe(said)
   })
 
   it.each([
-    ["ok", "set", "readable"],
-    ["sign_in_failed", "refused", "readable"],
-    ["not_readable", "set", "not-readable (Proton's Lumo)"],
-    ["not_a_key", "set", "not-readable (Proton's Lumo)"],
-    ["timeout", "set", "not-answering"],
+    [undefined, "picked"],
+    ["ok", "readable"],
+    ["sign_in_failed", "sign-in-refused"],
+    ["not_readable", "not-readable (Proton's Lumo)"],
+    ["not_a_key", "not-readable (Proton's Lumo)"],
+    ["timeout", "not-answering"],
+    ["cli_unavailable", undefined],
+    ["no_token", undefined],
   ] as const)(
     "says how the last read of a key went: %s",
-    async (answer, token, keys) => {
-      await vault.set(PASS_TOKEN_KEY, "a-token")
-      signPass({ token: "set", vendors: ["lumo"] })
-      seen.pass.set("lumo", answer)
-      expect(await read()).toMatchObject({
-        "proton-pass.token": token,
-        "proton-pass.keys": keys,
-      })
+    async (answer, keys) => {
+      await vault.set(token, "a-token")
+      signPass({ token: "set", vendors: ["lumo", "openai"] })
+      if (answer !== undefined) seen.pass.set("lumo", answer)
+      expect((await read())["password-managers.keys"]).toBe(keys)
     }
   )
 
   it("says when the settings do not match their signature", async () => {
     signPass({ token: "set", vendors: ["lumo"] })
     tamper("approved_proton_pass")
-    expect(await read()).toEqual({
-      "proton-pass.command": "ready",
-      "proton-pass.keys": "unsigned",
-    })
+    expect(await read()).toEqual({ "password-managers.token": "not-verified" })
   })
 })
 
@@ -412,7 +457,7 @@ describe("companyFacts", () => {
     expect((await read(locked))["ai-companies.keys"]).toBe("working")
   })
 
-  it("takes a key in Proton Pass for a key", async () => {
+  it("takes a key in a password manager for a key", async () => {
     route()
     signPass({ token: "set", vendors: ["anthropic"] })
     expect((await read())["ai-companies.keys"]).toBe("working")

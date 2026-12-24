@@ -387,6 +387,22 @@ describe("settings passed through", () => {
   )
 
   it.each([
+    ["EIDO_OP_CLI_PATH", "/opt/op"],
+    ["EIDO_OP_CLI_SHA256", "a".repeat(64)],
+    ["EIDO_BWS_CLI_PATH", "/opt/bws"],
+    ["EIDO_BWS_CLI_SHA256", "b".repeat(64)],
+    ["EIDO_BWS_SERVER_URL", "https://vault.bitwarden.eu"],
+  ])(
+    "passes the password manager setting %s only to the gate",
+    (key, value) => {
+      const config = buildStackConfig(input({ env: { [key]: value } }))
+      expect(byName(config, "gate").env[key]).toBe(value)
+      expect(byName(config, "core").env).not.toHaveProperty(key)
+      expect(byName(config, "web").env).not.toHaveProperty(key)
+    }
+  )
+
+  it.each([
     ["EIDO_ASSISTANT_RELAY_URL", "http://127.0.0.1:23927"],
     ["EIDO_ASSISTANT_SURFACES", "status,things"],
   ])(

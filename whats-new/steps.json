@@ -321,24 +321,31 @@
     "title": "Choose which questions may go there"
   },
   {
-    "step": "proton-pass/vault",
+    "step": "password-managers/vault",
     "version": 1,
-    "title": "Make a vault for eido in Proton Pass"
+    "title": "Make a vault for your AI keys",
+    "optional": true
   },
   {
-    "step": "proton-pass/command",
+    "step": "password-managers/command",
     "version": 1,
-    "title": "Install Proton's command on this Mac"
+    "title": "Install your manager's command",
+    "optional": true,
+    "only": {
+      "platform": "darwin"
+    }
   },
   {
-    "step": "proton-pass/token",
+    "step": "password-managers/token",
     "version": 1,
-    "title": "Give eido the access token"
+    "title": "Give eido an access token",
+    "optional": true
   },
   {
-    "step": "proton-pass/keys",
+    "step": "password-managers/keys",
     "version": 1,
-    "title": "Choose the key for each company"
+    "title": "Pick a key for each AI company",
+    "optional": true
   },
   {
     "step": "backup/tool",

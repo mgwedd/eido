@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { InferenceVendor } from "@eido/schemas"
 import { verifyChain } from "../audit"
 import type { VerifyResult } from "../audit"
-import type { PassFailure } from "../pass/pass-cli"
+import type { PassFailure } from "../pass/reader"
 import type { DriveFailure } from "../proton-drive/reader"
 import type { AlertResult } from "../push-notify"
 
@@ -47,7 +47,7 @@ export type Seen = {
   folders: Map<string, "ok" | "moved" | "refused" | "no_answer">
   /** Whether Google ends a sign-in within a week, by `<connector>:<client>`. */
   googleEnds: Map<string, boolean>
-  /** The last read of each vendor's key from Proton Pass. */
+  /** The last read of each vendor's key from the owner's password manager. */
   pass: Map<InferenceVendor, PassFailure | "ok" | "not_a_key">
   vendors: Map<InferenceVendor, VendorAnswer>
   /** What the last alert to the owner's devices came to. */

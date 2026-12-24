@@ -1,9 +1,9 @@
 import type { Metadata } from "next"
 
-import { ProtonPassView } from "@/components/proton-pass-view"
+import { PasswordManagerView } from "@/components/password-manager-view"
 
-export const metadata: Metadata = { title: "Proton Pass" }
+export const metadata: Metadata = { title: "Password manager" }
 
 export default function Page() {
-  return <ProtonPassView />
+  return <PasswordManagerView />
 }

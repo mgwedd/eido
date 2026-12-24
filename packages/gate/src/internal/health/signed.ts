@@ -12,7 +12,8 @@ import { approvedFileRoots } from "../files/file-roots"
 import { approvedInferenceRoutes } from "../inference/assignments"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import { approvedMessagesAllowlist } from "../messages/allowlist"
-import { PASS_TOKEN_KEY } from "../pass/pass-cli"
+import { managerOf, passTokenKey } from "../pass/reader"
+import type { PassCommandStates } from "../pass/routes"
 import { passSettings } from "../pass/settings"
 import { linkFor, storedLinks } from "../proton-drive/links"
 import type { DriveFailure } from "../proton-drive/reader"
@@ -23,7 +24,7 @@ import type { AssistantLinkState, DriveSeen, Seen } from "./seen"
 import type { Stored } from "./stored"
 
 // Facts about what the owner picked and signed: folders, conversations, Proton Drive links, keys in
-// Proton Pass, questions for AI companies and what Claude may do. Counts and company names only:
+// a password manager, questions for AI companies and what Claude may do. Counts and company names only:
 // never a folder, a file, a conversation or an address.
 
 /**
@@ -166,60 +167,92 @@ const VENDORS = Object.keys(COMPANIES).filter((name): name is InferenceVendor =>
   Object.hasOwn(COMPANIES, name)
 )
 
-/** This long before its end, a token is worth replacing. */
-const TOKEN_WARNING_MS = 14 * 24 * 60 * 60_000
+const DAY_MS = 24 * 60 * 60_000
+/** A token this close to its end is worth replacing; the page warns at the same time. */
+const TOKEN_WARNING_DAYS = 14
 
+function tokenFact(expiresOn: string | undefined, now: number): Fact {
+  if (expiresOn === undefined) return fact("password-managers.token", "set")
+  const today = Date.parse(new Date(now).toISOString().slice(0, 10))
+  const days = Math.round((Date.parse(expiresOn) - today) / DAY_MS)
+  return days > TOKEN_WARNING_DAYS
+    ? fact("password-managers.token", "set")
+    : fact(
+        "password-managers.token",
+        days < 0 ? "expired" : "expiring",
+        dayOf(`${expiresOn}T00:00:00`)
+      )
+}
+
+type LastRead = {
+  vendor: InferenceVendor
+  answer: ReturnType<Seen["pass"]["get"]>
+}
+
+/** How the last reads went. Nothing for a read that never started: the command or the token says why. */
+function keyFacts(last: readonly LastRead[]): Fact[] {
+  const ended = (...answers: readonly LastRead["answer"][]) =>
+    last.find(({ answer }) => answers.includes(answer))
+  if (ended("sign_in_failed") !== undefined)
+    return [fact("password-managers.keys", "sign-in-refused")]
+  const unreadable = ended("not_readable", "not_a_key")
+  if (unreadable !== undefined)
+    return [
+      fact(
+        "password-managers.keys",
+        "not-readable",
+        COMPANIES[unreadable.vendor]
+      ),
+    ]
+  if (ended("timeout") !== undefined)
+    return [fact("password-managers.keys", "not-answering")]
+  if (ended("no_token", "cli_unavailable") !== undefined) return []
+  return [
+    fact(
+      "password-managers.keys",
+      ended("ok") === undefined ? "picked" : "readable"
+    ),
+  ]
+}
+
+/**
+ * The one password manager eido reads AI keys from. It never reads a key to answer: a manager can
+ * limit how often it is asked, so what is said of the keys is how their last use went.
+ */
 export async function passFacts(input: {
   db: DatabaseSync
-  command: CheckCode<"proton-pass.command">
+  commands: PassCommandStates
   stored: Pick<Stored, "has">
   seen: Pick<Seen, "pass">
   now: number
 }): Promise<Fact[]> {
-  const { db, command, stored, seen, now } = input
+  const { db, commands, stored, seen, now } = input
   const settings = signed(() => passSettings.approved(db))
-  const facts: Fact[] = [fact("proton-pass.command", command)]
   if (settings === "unsigned")
-    return [...facts, fact("proton-pass.keys", "unsigned")]
+    return [fact("password-managers.token", "not-verified")]
   const { keys, tokenExpiresOn } = settings.value
-  const last = keys.map(({ vendor }) => ({
-    vendor,
-    answer: seen.pass.get(vendor),
-  }))
-  const held = await stored.has(PASS_TOKEN_KEY)
-  const end =
-    tokenExpiresOn === undefined
-      ? undefined
-      : Date.parse(`${tokenExpiresOn}T00:00:00`)
+  const manager = managerOf(settings.value)
+  // Undefined while the vault cannot be read, which is no sign that a token is missing.
+  const held = await stored.has(passTokenKey(manager))
+  const used = keys.length > 0 || held === true
+  const otherReady = Object.values(commands).includes("ready")
+  const command =
+    commands[manager] ?? (used ? "missing" : otherReady ? "ready" : "off")
+  const facts: Fact[] = [fact("password-managers.command", command)]
+  if (held === true) facts.push(tokenFact(tokenExpiresOn, now))
   if (held === false)
     facts.push(
-      fact("proton-pass.token", keys.length === 0 ? "none" : "missing")
+      fact("password-managers.token", keys.length > 0 ? "missing" : "off")
     )
-  else if (held === true)
-    facts.push(
-      last.some(({ answer }) => answer === "sign_in_failed")
-        ? fact("proton-pass.token", "refused")
-        : end === undefined || end - now > TOKEN_WARNING_MS
-          ? fact("proton-pass.token", "set")
-          : end <= now
-            ? fact("proton-pass.token", "ended")
-            : fact("proton-pass.token", "ends-soon", dayOf(end))
-    )
-  const unreadable = last.find(
-    ({ answer }) => answer === "not_readable" || answer === "not_a_key"
-  )
-  facts.push(
-    keys.length === 0
-      ? fact("proton-pass.keys", "none")
-      : unreadable !== undefined
-        ? fact("proton-pass.keys", "not-readable", COMPANIES[unreadable.vendor])
-        : fact(
-            "proton-pass.keys",
-            last.some(({ answer }) => answer === "timeout")
-              ? "not-answering"
-              : "readable"
-          )
-  )
+  if (keys.length > 0)
+    return [
+      ...facts,
+      ...keyFacts(
+        keys.map(({ vendor }) => ({ vendor, answer: seen.pass.get(vendor) }))
+      ),
+    ]
+  if (held !== undefined)
+    facts.push(fact("password-managers.keys", held ? "none-picked" : "off"))
   return facts
 }
 
@@ -237,16 +270,16 @@ export async function companyFacts(
       )
     )
   )
-  const fromPass = signed(() =>
+  const picked = signed(() =>
     passSettings.approved(db).keys.map(({ vendor }) => vendor)
   )
-  const inPass: readonly InferenceVendor[] =
-    fromPass === "unsigned" ? [] : fromPass.value
+  const inManager: readonly InferenceVendor[] =
+    picked === "unsigned" ? [] : picked.value
   const held = new Map<InferenceVendor, boolean | undefined>()
   for (const vendor of VENDORS)
     held.set(
       vendor,
-      inPass.includes(vendor) || (await stored.has(vendorKeyEntry(vendor)))
+      inManager.includes(vendor) || (await stored.has(vendorKeyEntry(vendor)))
     )
   const first = (
     test: (vendor: InferenceVendor) => boolean
