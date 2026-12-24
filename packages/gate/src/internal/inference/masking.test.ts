@@ -159,8 +159,16 @@ describe("account and card numbers", () => {
     expect(only("Pay 12-3456-7890123-00 now")).not.toMatch(/\d/)
   })
 
-  it("leaves nothing of a phone number that a card number follows", () => {
-    expect(only("Ring 020 7946 0999 5555 5555 5555 4444 now")).not.toMatch(/\d/)
+  it.each([
+    "020 7946 0999",
+    "0161 496 0999",
+    "+44 20 7946 0999",
+    "(202) 555-0199",
+  ])("leaves nothing of %s when a card number follows", (phone) => {
+    for (const gap of [" ", "\n"])
+      expect(only(`Ring ${phone}${gap}5555 5555 5555 4444 now`)).not.toMatch(
+        /\d/
+      )
   })
 
   it("takes spaced digits that the text calls an account or a sort code", () => {
@@ -294,6 +302,18 @@ describe("many names", () => {
 
   it("leaves nothing of a phone number that a name is joined to", () => {
     expect(only("Ring 0296 815 2083-May", ["May Will"])).not.toMatch(/\d|May/)
+  })
+
+  it.each([
+    ["5555555555554444-O'Neil", "Pat O'Neil"],
+    ["5555 5555 5555 4444-Ann-Lee", "Ann-Lee Park"],
+    ["5555 5555 5555 4444-Jérôme Petit", "Jérôme Petit"],
+    ["RENÉE-5555555555554444", "Renée Roy"],
+    ["JÉRÔME-www.example.com", "Jérôme Petit"],
+  ])("leaves nothing of a name joined to a number: %s", (joined, name) => {
+    expect(
+      only(`Ref ${joined} paid`, [name]).replace(/[A-Z]+_[A-Z]{6}/g, "#")
+    ).toMatch(/^Ref [# -]+ paid$/)
   })
 
   it("finds a full name in any case, with letters that fold into others", () => {

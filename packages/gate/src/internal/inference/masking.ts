@@ -48,7 +48,9 @@ const digitCount = (text: string) => text.replace(/\D/g, "").length
 
 const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu
 const EMAIL = /(?<![^\s<>()[\]"',;:&])[^\s<>()[\]"',;:&]+@[^\s<>()[\]"',;:&]+/gu
-const INTERNATIONAL_PHONE = /\+\d[\d\s().-]{6,}\d/g
+/** It may go on over a line break, but not into a house number that starts the next line. */
+const INTERNATIONAL_PHONE =
+  /\+\d(?:[\d().-]|[^\S\n]|\n(?!\d{1,6}[^\S\n]+\p{L})){6,}\d/gu
 const STREET =
   /\b\d{1,6}\s+(?:[\p{Lu}\d][\p{L}\d.'’-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle)\b\.?/giu
 /** Capitals and digits together, as in a booking or tracking code. */
@@ -68,7 +70,7 @@ const LONG_NUMBER = /\b\d{5,}\b/g
 /** What may stand between two groups of one long number. */
 const GAP = "[\\s.\\-\\u2010-\\u2015]{1,3}"
 
-/** Numbers that open an account. They go first, before a shorter shape can take part of one. */
+/** Numbers that open an account. They go before the shorter shapes, which could take part of one. */
 const ACCOUNT_NUMBERS: readonly Rule[] = [
   // An IBAN: country, check digits, a bank code, then groups of four that hold a digit. Words of
   // four letters after it are left alone, unless another group with a digit follows.
@@ -81,21 +83,24 @@ const ACCOUNT_NUMBERS: readonly Rule[] = [
   },
   // A card number without gaps, and any longer run of digits.
   { kind: "NUMBER", pattern: /\d{13,}/g },
-  // A card number in groups of four, but not a list of years. An area code before it goes too: a
-  // phone number with only a space after it would otherwise lose its last groups to the card.
-  {
-    kind: "NUMBER",
-    pattern: new RegExp(
-      `(?<!\\d)(?!(?:(?:19|20)\\d{2}${GAP}){2}(?:19|20)\\d{2}(?!\\d))(?:0\\d{1,2}${GAP})?\\d{4}(?:${GAP}\\d{4}){2,}(?!\\d)(?:[ \\t.\\-\\u00a0\\u2010-\\u2015]{1,3}(?:\\d{3}(?!\\d)|\\d{1,2}(?!\\d|[/:.,]\\d|\\s[A-Z])))?`,
-      "g"
-    ),
-  },
   // The 4-6-5 and 4-6-4 groups some cards use.
   {
     kind: "NUMBER",
     pattern: new RegExp(`(?<!\\d)\\d{4}${GAP}\\d{6}${GAP}\\d{4,5}(?!\\d)`, "g"),
   },
 ]
+
+/**
+ * A card number in groups of four, but not a list of years. An area code before it goes too: a
+ * phone number with only a space after it would otherwise lose its last groups to the card.
+ */
+const CARD_GROUPS: Rule = {
+  kind: "NUMBER",
+  pattern: new RegExp(
+    `(?<!\\d)(?!(?:(?:19|20)\\d{2}${GAP}){2}(?:19|20)\\d{2}(?!\\d))(?:0\\d{1,2}${GAP})?\\d{4}(?:${GAP}\\d{4}){2,}(?!\\d)(?:[ \\t.\\-\\u00a0\\u2010-\\u2015]{1,3}(?:\\d{3}(?!\\d)|\\d{1,2}(?!\\d|[/:.,]\\d|\\s[A-Z])))?`,
+    "g"
+  ),
+}
 
 /**
  * An area code of three digits, then 3-4, with any gaps and brackets and a country code or not:
@@ -228,6 +233,13 @@ function namePatterns(name: string, text: string, folded: string): RegExp[] {
   return parts.length === 1 ? single : [...full, ...single]
 }
 
+/** Kinds whose patterns already start and end where the thing itself does. */
+const WHOLE_ALREADY: ReadonlySet<LabelKind> = new Set([
+  "LINK",
+  "EMAIL",
+  "PERSON",
+])
+
 const WORD_CHARACTER = /\w/
 const DIGIT = /\d/
 /** Joins the parts of one number: 48213377/2, 555-010-4477-12, 12345,67. */
@@ -304,18 +316,22 @@ export function maskTexts(
 
   const all = texts.join("\n")
   const folded = foldCase(all)
-  // The longest and most sensitive shapes first: what one step takes, no later step can split.
+  // The order matters: what one step takes, no later step can split. Names first, so a number
+  // joined to one by a hyphen cannot take its first letters. Account numbers go before phones, but
+  // cards in groups of four after them: a phone cannot take part of one, and such a card could
+  // take the last group of a phone before it.
   const steps: Rule[] = [
     { kind: "LINK", pattern: LINK },
     { kind: "EMAIL", pattern: EMAIL },
-    ...ACCOUNT_NUMBERS,
     ...[...names]
       .sort((a, b) => b.length - a.length)
       .flatMap((name) => namePatterns(name, all, folded))
       .map((pattern) => ({ kind: "PERSON" as const, pattern })),
-    AREA_PHONE,
-    { kind: "ADDRESS", pattern: STREET },
+    ...ACCOUNT_NUMBERS,
     { kind: "PHONE", pattern: INTERNATIONAL_PHONE },
+    AREA_PHONE,
+    CARD_GROUPS,
+    { kind: "ADDRESS", pattern: STREET },
     ...NATIONAL_PHONES,
     ...ACCOUNT_GROUPS,
     ...Object.entries(patterns).flatMap(([name, source]) => {
@@ -344,8 +360,7 @@ export function maskTexts(
         // The match before was widened into this one: they are one run, so one label takes both.
         if (end > last.end)
           last.end = wholeRun(piece, last.start, last.start, end).end
-      } else if (kind === "PERSON") {
-        // A name's pattern already ends where the name does.
+      } else if (WHOLE_ALREADY.has(kind)) {
         spans.push({ start: found.index, end })
       } else spans.push(wholeRun(piece, last?.end ?? 0, found.index, end))
     }
