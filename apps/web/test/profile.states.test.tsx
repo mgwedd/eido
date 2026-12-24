@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { act } from "react"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
 import { ProfileBody } from "../components/profile-view"
 import type { ProfilePageData } from "../lib/profile"
 import {
@@ -15,9 +14,7 @@ import { describeStates } from "./render-states"
 
 type State = Parameters<typeof ProfileBody>[0]["state"]
 const body = (state: State) => () => (
-  <TooltipProvider>
-    <ProfileBody state={state} onRetry={() => undefined} />
-  </TooltipProvider>
+  <ProfileBody state={state} onRetry={() => undefined} />
 )
 const ready = (data: ProfilePageData): State => ({ status: "ready", data })
 

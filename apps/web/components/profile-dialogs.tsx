@@ -139,7 +139,7 @@ function TextField({
 >) {
   return (
     <Field data-invalid={error ? true : undefined}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-1">
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         {tip ? <InfoTip label={tip.label}>{tip.text}</InfoTip> : null}
       </div>
@@ -273,7 +273,7 @@ function YouForm({
       </Field>
       {profile ? (
         <Field data-invalid={form.errors.signature ? true : undefined}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
             <FieldLabel htmlFor="profile-signature">Sign-off</FieldLabel>
             <InfoTip label="About Sign-off">
               Added to the end of every draft Eido writes for you.
