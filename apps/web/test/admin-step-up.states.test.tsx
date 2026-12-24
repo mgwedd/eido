@@ -67,12 +67,12 @@ describeStates("step-up prompt", [
   },
 ])
 
-test("a change to sign shows what it does, and its exact values one press away", async () => {
+test("a change to sign shows what it does, and its exact values one press away", () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const container = document.createElement("div")
   document.body.append(container)
   const root = createRoot(container)
-  await act(async () =>
+  act(() =>
     root.render(
       body({
         ...change,
@@ -87,7 +87,7 @@ test("a change to sign shows what it does, and its exact values one press away",
   const fold = [...container.querySelectorAll("button")].find(
     (button) => button.textContent === "Exact values"
   )
-  await act(async () => fold?.click())
+  act(() => fold?.click())
   expect(shown()).toEqual([
     "Pin",
     "ab12 cd34",

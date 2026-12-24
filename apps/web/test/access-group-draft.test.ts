@@ -207,16 +207,12 @@ describe("the example is one the rule selected decides", () => {
   })
 
   test("for a topic it is about that topic", () => {
-    expect(email({ topic: topic("Boats", "sailing and yards") })).toMatchObject(
-      {
-        about: "Boats",
-        text: expect.stringContaining("This is about sailing and yards."),
-      }
-    )
-    expect(email({ topic: topic("Taxes"), who: ROWAN })).toMatchObject({
-      who: "Rowan Hale <rowan@example.com>",
-      text: expect.stringContaining("This is about Taxes."),
-    })
+    const boats = email({ topic: topic("Boats", "sailing and yards") })
+    expect(boats.about).toBe("Boats")
+    expect(boats.text).toContain("This is about sailing and yards.")
+    const taxes = email({ topic: topic("Taxes"), who: ROWAN })
+    expect(taxes.who).toBe("Rowan Hale <rowan@example.com>")
+    expect(taxes.text).toContain("This is about Taxes.")
   })
 })
 
