@@ -70,6 +70,37 @@ struct ApprovalFieldList: View {
 
     @ViewBuilder
     private func row(_ field: ApprovalField) -> some View {
+        if field.named == .messages, !names.mail.isEmpty { messages(field) } else { labelled(field) }
+    }
+
+    /// The emails a change is about, each with its subject and sender where the Mac has them.
+    private func messages(_ field: ApprovalField) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: field.label).font(.subheadline).foregroundStyle(Palette.muted)
+                Text("As eido has them on your Mac, not part of what you approve")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.muted)
+            }
+            ForEach(Array(field.lines.enumerated()), id: \.offset) { _, id in
+                VStack(alignment: .leading, spacing: 2) {
+                    if let mail = names.mail[id] {
+                        Text(verbatim: mail.subject).foregroundStyle(Palette.ink)
+                        if let sender = mail.sender {
+                            Text(verbatim: "From \(sender)").font(.subheadline).foregroundStyle(Palette.secondary)
+                        }
+                    } else {
+                        Text("eido has no name for this one").foregroundStyle(Palette.muted)
+                    }
+                    Text(verbatim: id).font(.footnote).foregroundStyle(Palette.muted)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func labelled(_ field: ApprovalField) -> some View {
         let value = VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: field.label).font(.subheadline).foregroundStyle(Palette.muted)
             if let name = names.name(of: field) {
@@ -90,6 +121,23 @@ struct ApprovalFieldList: View {
         }
         // A long text keeps its own button, so its parts stay apart for VoiceOver.
         if field.isLong { value } else { value.accessibilityElement(children: .combine) }
+    }
+}
+
+/// Whom approving reaches, right above the buttons, however long the page above is. A long address
+/// wraps and is never cut.
+struct ApprovalReach: View {
+    let text: String?
+
+    var body: some View {
+        if let text {
+            Text(verbatim: text)
+                .fontWeight(.medium)
+                .foregroundStyle(Palette.ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -197,7 +245,7 @@ struct ApprovalOrigin: View {
                 ThingRows {
                     ForEach(found) { source in
                         ThingRow(
-                            title: ApprovalText.visible(source.name ?? "Untitled"), opens: true,
+                            title: ApprovalText.line(source.name ?? "Untitled"), opens: true,
                             action: { opened = ThingRef(.document, ["id": source.sha256]) },
                             leading: {
                                 Image(systemName: "doc.text").foregroundStyle(Palette.muted).accessibilityHidden(true)

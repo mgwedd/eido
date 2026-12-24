@@ -17,9 +17,8 @@ struct ApprovalEventView: View {
         let clock = ApprovalClock.device
         self.clock = clock
         let core = session.core
-        let day = clock.dayKey(event.start)
         _loader = State(initialValue: session.loader {
-            try await ApprovalReads.events(on: day, timeZone: clock.timeZone, core: core)
+            try await ApprovalReads.events(around: event, clock: clock, core: core)
         })
     }
 
@@ -56,9 +55,8 @@ struct ApprovalEventView: View {
             if loader.problem != nil {
                 Text("The rest of that day can't be read right now")
             } else if let around {
-                Text(around.isStale
-                    ? "The rest is Apple Calendar as last read. It can't be read right now."
-                    : "The rest is your Apple Calendar only")
+                Text(around.caution ?? "The rest is your Apple Calendar only")
+                if let checked = ApprovalDay.checked(event, clock: clock) { Text(verbatim: checked) }
             } else if loader.readAt != nil {
                 Text("The rest of that day can't be shown by this version of eido on your Mac")
             }

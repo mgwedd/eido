@@ -26,14 +26,22 @@ enum ApprovalReads {
         return Dictionary(found.todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
-    static func names(for contents: [ApprovalContent], core: CoreClient) async -> ApprovalNames {
+    /// `documentIds` are what the proposals were made from. An email among them can be named.
+    static func names(
+        for contents: [ApprovalContent], documentIds: [String], core: CoreClient
+    ) async -> ApprovalNames {
         var names = ApprovalNames()
         names.todos = (try? await todos(contents.compactMap(\.todoId), core: core)) ?? [:]
-        let named = contents.flatMap(\.fields).compactMap(\.named)
+        let fields = contents.flatMap(\.fields)
+        let named = fields.compactMap(\.named)
         if named.contains(.calendar) || named.contains(.reminderList) {
             let targets: TargetList? = try? await core.api.get("/api/core/apple/targets")
             for target in targets?.calendars ?? [] { names.calendars[target.id] = target.title }
             for target in targets?.reminderLists ?? [] { names.reminderLists[target.id] = target.title }
+        }
+        let messages = fields.filter { $0.named == .messages }.flatMap(\.lines)
+        if !messages.isEmpty, !documentIds.isEmpty {
+            names.mail = (try? await mail(Set(messages), among: documentIds, core: core)) ?? [:]
         }
         return names
     }
@@ -43,6 +51,9 @@ enum ApprovalReads {
     struct Source: Decodable, Equatable, Identifiable, Sendable {
         let sha256: String
         let name: String?
+        /// What the document is called where it came from. For an email, its message id there.
+        let sourceRef: String
+        let mime: String
         var id: String { sha256 }
     }
 
@@ -53,6 +64,33 @@ enum ApprovalReads {
         let list = ids.map(CoreClient.encode).joined(separator: ",")
         let found: SourceList = try await core.api.get("/api/core/documents?ids=\(list)&limit=200")
         return found.documents
+    }
+
+    // MARK: Emails by their id
+
+    struct Mail: Equatable, Sendable {
+        let subject: String
+        /// Nil when it was not read.
+        let sender: String?
+    }
+
+    /// Finding a sender reads a whole conversation, so only this many are looked up.
+    static let mostSenders = 10
+
+    /// The emails with these message ids, by id. Core finds an email by its document, so only those
+    /// the proposal was made from can be named.
+    private static func mail(
+        _ messageIds: Set<String>, among documentIds: [String], core: CoreClient
+    ) async throws -> [String: Mail] {
+        var found: [String: Mail] = [:]
+        for source in try await sources(documentIds, core: core) where source.mime == "message/rfc822" {
+            let id = ApprovalText.line(source.sourceRef)
+            guard messageIds.contains(id) else { continue }
+            let sender = found.count < mostSenders ? (try? await original(source.sha256, core: core))?.sender : nil
+            let subject = source.name ?? ""
+            found[id] = Mail(subject: subject.isEmpty ? "No subject" : ApprovalText.line(subject), sender: sender)
+        }
+        return found
     }
 
     // MARK: The original email
@@ -97,10 +135,10 @@ enum ApprovalReads {
         }
         let who = [message.sender.name, message.sender.address.map { "<\($0)>" }].compactMap { $0 }
         return Original(
-            subject: thread.subject.map(ApprovalText.visible),
-            sender: who.isEmpty ? "Unknown sender" : ApprovalText.visible(who.joined(separator: " ")),
+            subject: thread.subject.map(ApprovalText.line),
+            sender: who.isEmpty ? "Unknown sender" : ApprovalText.line(who.joined(separator: " ")),
             date: message.date.flatMap(ISODate.parse), text: ApprovalText.visible(message.text),
-            isCut: message.textCut, attachments: message.attachments.map { ApprovalText.visible($0.name) },
+            isCut: message.textCut, attachments: message.attachments.map { ApprovalText.line($0.name) },
             signs: message.signals.map(\.kind))
     }
 
@@ -116,23 +154,37 @@ enum ApprovalReads {
 
     struct DayEvents: Equatable, Sendable {
         let events: [DayEvent]
-        /// Apple Calendar can't be read right now, so these may be old.
-        let isStale: Bool
+        /// Why these may be old or incomplete, or nil when the calendar could be read in full.
+        let caution: String?
     }
 
     private struct DayAnswer: Decodable {
+        let timezone: String
         let date: String
         let appleCalendarAvailable: Bool
+        let unavailableCause: String?
         let events: [DayEvent]
     }
 
-    /// The Apple Calendar events of `day`, or nil when the Mac answered for another day.
-    static func events(on day: String, timeZone: TimeZone, core: CoreClient) async throws -> DayEvents? {
-        let zone = CoreClient.encode(timeZone.identifier)
-        let answer: DayAnswer = try await core.api.get(
-            "/api/core/today/events?timezone=\(zone)&day=\(CoreClient.encode(day))")
-        guard answer.date == day else { return nil }
-        return DayEvents(events: answer.events, isStale: !answer.appleCalendarAvailable)
+    /// The Apple Calendar events on the days of `event`, or nil when the Mac answered for another day
+    /// or for a time zone whose days are not these.
+    static func events(
+        around event: ApprovalEvent, clock: ApprovalClock, core: CoreClient
+    ) async throws -> DayEvents? {
+        let zone = CoreClient.encode(clock.timeZone.identifier)
+        let offset = clock.timeZone.secondsFromGMT(for: event.start)
+        var events: [DayEvent] = []
+        var caution: String?
+        for day in ApprovalDay.days(of: event, clock: clock).keys {
+            let answer: DayAnswer = try await core.api.get(
+                "/api/core/today/events?timezone=\(zone)&day=\(CoreClient.encode(day))")
+            guard answer.date == day, let answered = TimeZone(identifier: answer.timezone),
+                  answered.secondsFromGMT(for: event.start) == offset else { return nil }
+            if !answer.appleCalendarAvailable, caution == nil { caution = ApprovalDay.caution(answer.unavailableCause) }
+            // An event that lasts into the next day is in both answers.
+            for found in answer.events where !events.contains(found) { events.append(found) }
+        }
+        return DayEvents(events: events, caution: caution)
     }
 }
 
@@ -141,15 +193,17 @@ struct ApprovalNames: Equatable, Sendable {
     var todos: [String: ApprovalTodo] = [:]
     var calendars: [String: String] = [:]
     var reminderLists: [String: String] = [:]
+    /// By message id.
+    var mail: [String: ApprovalReads.Mail] = [:]
 
     func name(of field: ApprovalField) -> String? {
         let name: String? = switch field.named {
         case .todo: todos[field.value]?.title
         case .calendar: calendars[field.value]
         case .reminderList: reminderLists[field.value]
-        case nil: nil
+        case .messages, nil: nil
         }
         guard let name, !name.isEmpty else { return nil }
-        return ApprovalText.visible(name)
+        return ApprovalText.line(name)
     }
 }

@@ -17,6 +17,11 @@ final class ApprovalScriptGate: @unchecked Sendable {
         #"{"args":{"body":"Hi","subject":"Slides","to":["\#(to)"]},"kind":"email.send"}"#
     }
 
+    /// The hash of the email that `forward` passes on.
+    static let sha = String(repeating: "cd", count: 32)
+    static let forward =
+        #"{"args":{"messageId":"m-1","messageSha256":"\#(sha)","to":["a@example.com"]},"kind":"email.forward"}"#
+
     static func todo(_ title: String) -> String { #"{"args":{"title":"\#(title)"},"kind":"things.add_todo"}"# }
 
     private let lock = NSLock()
@@ -25,11 +30,14 @@ final class ApprovalScriptGate: @unchecked Sendable {
     private var decision: (status: Int, body: String) = (200, "")
     private var isDown = false
     private var decisionIsLost = false
+    private var original: (status: Int, body: String) = (503, "{}")
     private var _nonces = 0
 
     func put(_ item: Prepared) { lock.withLock { prepared[item.id] = item } }
     func failPrepare(_ status: Int?, _ code: String = "") { lock.withLock { prepareFails = status.map { ($0, code) } } }
     func answerDecision(_ status: Int, _ body: String) { lock.withLock { decision = (status, body) } }
+    /// What core has of the email behind a reply or a forward.
+    func answerOriginal(_ status: Int, _ body: String) { lock.withLock { original = (status, body) } }
     func loseDecision() { lock.withLock { decisionIsLost = true } }
     func goDown(_ down: Bool = true) { lock.withLock { isDown = down } }
 
@@ -51,6 +59,7 @@ final class ApprovalScriptGate: @unchecked Sendable {
             guard !decisionIsLost else { throw URLError(.networkConnectionLost) }
             return (decision.status, Data(decision.body.utf8))
         }
+        if parts.last == "thread" { return (original.status, Data(original.body.utf8)) }
         guard parts.last == "nonce", parts.count == 5 else { return (404, Data()) }
         if let failure = prepareFails {
             return (failure.status, Data(#"{"code":"\#(failure.code)","message":"No."}"#.utf8))
@@ -74,16 +83,20 @@ struct ApprovalModelTests {
     private let model: ApprovalModel
     private let approver: Approver
 
-    private init() throws {
+    private init(pause: Duration = .zero) throws {
         let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
+        let api = APIClient(origin: origin, transport: gate.transport)
         let approver = Approver(
-            gate: GateClient(api: APIClient(origin: origin, transport: gate.transport)),
+            gate: GateClient(api: api),
             signer: OwnerSigner(signer: signer, origin: origin))
         self.approver = approver
         let changes = changes
         model = ApprovalModel(
             intentId: "intent-1", approver: approver, changed: { changes.increment() }, refused: { false },
-            clock: { ApprovalFixture.clock })
+            original: { id in
+                Loader(onRefused: { false }) { try await ApprovalReads.original(id, core: CoreClient(api: api)) }
+            },
+            clock: { ApprovalFixture.clock }, pause: pause)
     }
 
     private static let approved = #"{"intentId":"intent-1","state":"approved","execution":"executed"}"#
@@ -258,6 +271,64 @@ struct ApprovalModelTests {
         await t.model.approve()
         #expect(t.gate.bodies("decision").first?["intentId"] as? String == "intent-2")
         #expect(t.gate.bodies("decision").first?["nonce"] as? String == "nonce-9")
+    }
+
+    private static let thread = #"""
+    {"subject":"Plan","messages":[{"documentId":"\#(ApprovalScriptGate.sha)","sender":{"name":"Ada","address":"ada@example.com"},"date":null,"text":"The plan","textCut":false,"attachments":[],"signals":[]}]}
+    """#
+
+    @Test("a forward can't be approved before the email it passes on was read, and can be turned down")
+    func forward() async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.forward", payload: ApprovalScriptGate.forward))
+        await t.model.open()
+        #expect(t.model.waitsForOriginal)
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+        await t.model.original?.refresh()
+        #expect(t.model.original?.problem == .failed)
+        #expect(!t.model.canApprove)
+        #expect(t.model.canTurnDown)
+        #expect(t.model.canEdit)
+
+        t.gate.answerOriginal(200, Self.thread)
+        await t.model.original?.refresh()
+        #expect(t.model.original?.value?.text == "The plan")
+        #expect(t.model.canApprove)
+    }
+
+    @Test("a reply is whole without the email it answers, so it does not wait for it")
+    func reply() async throws {
+        let t = try Self()
+        let payload = ApprovalScriptGate.forward
+            .replacingOccurrences(of: "email.forward", with: "email.reply")
+            .replacingOccurrences(of: #""messageId""#, with: #""body":"Yes","replyAll":false,"messageId""#)
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.reply", payload: payload))
+        await t.model.open()
+        #expect(t.model.original != nil)
+        #expect(t.model.canApprove)
+    }
+
+    @Test("a second quick tap on what was there before approves nothing")
+    func pause() async throws {
+        let t = try Self(pause: .seconds(600))
+        await t.model.open()
+        #expect(t.model.step == .ready)
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+        #expect(t.gate.count("decision") == 0)
+        #expect(t.model.canTurnDown)
+    }
+
+    @Test("approving opens by itself after the pause, and closes again when another payload comes")
+    func pauseEnds() async throws {
+        let t = try Self(pause: .milliseconds(200))
+        await t.model.open()
+        #expect(!t.model.canApprove)
+        #expect(await waitUntil { t.model.canApprove })
+        t.model.edited(try ApprovalFixture.checked("email.send", ApprovalScriptGate.mail("c@example.com"), id: "intent-2"))
+        #expect(!t.model.canApprove)
+        #expect(await waitUntil { t.model.canApprove })
     }
 
     @Test("a key that is gone can't be pressed again")

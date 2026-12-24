@@ -44,38 +44,53 @@ final class ApprovalModel {
     /// The preparation on screen was used or refused, so it has to be read again first.
     private(set) var isSpent = false
     private var hasKey = true
+    /// The email that a reply answers or a forward passes on, as the Mac has it.
+    private(set) var original: Loader<ApprovalReads.Original>?
+    private var originalId: String?
+    private let pause: ApprovalPause
 
     private let approver: Approver
     private let clock: @MainActor () -> ApprovalClock
     private let changed: @MainActor () -> Void
     private let refused: @MainActor () async -> Bool
+    private let readOriginal: @MainActor (String) -> Loader<ApprovalReads.Original>
     private let slowAfter: Duration
     private var generation = 0
 
     init(
         intentId: String, approver: Approver, changed: @escaping @MainActor () -> Void,
         refused: @escaping @MainActor () async -> Bool,
-        clock: @escaping @MainActor () -> ApprovalClock = { .device }, slowAfter: Duration = .seconds(3)
+        original: @escaping @MainActor (String) -> Loader<ApprovalReads.Original>,
+        clock: @escaping @MainActor () -> ApprovalClock = { .device }, slowAfter: Duration = .seconds(3),
+        pause: Duration = ApprovalPause.usual
     ) {
         self.intentId = intentId
         self.approver = approver
         self.changed = changed
         self.refused = refused
+        readOriginal = original
         self.clock = clock
         self.slowAfter = slowAfter
+        self.pause = ApprovalPause(pause)
     }
 
     convenience init(intentId: String, session: Session) {
         self.init(
             intentId: intentId, approver: session.approver, changed: { session.changed() },
-            refused: session.refused)
+            refused: session.refused,
+            original: { id in session.loader { try await ApprovalReads.original(id, core: session.core) } })
     }
 
     var isConfirm: Bool { approval?.kind == "confirm.field" }
 
-    var canApprove: Bool {
+    var canEdit: Bool {
         step == .ready && content != nil && !isConfirm && work == nil && !isSpent && hasKey
     }
+
+    var canApprove: Bool { canEdit && !waitsForOriginal && pause.isOver }
+
+    /// What a forward passes on is not in the proposal, so it has to be on screen before it can go.
+    var waitsForOriginal: Bool { content?.kind == "email.forward" && original?.value == nil }
 
     /// Turning down needs only the id, so it works for a payload that can't be shown too.
     var canTurnDown: Bool {
@@ -140,10 +155,20 @@ final class ApprovalModel {
         if isAnother || approval == nil { version += 1 }
         approval = fresh
         content = fresh.kind == "confirm.field" ? nil : ApprovalContent(fresh, clock: clock())
+        followOriginal()
+        pause.start()
         isSpent = false
         self.notice = isAnother
             ? Notice(text: "This changed while you were reading. Read it again before you approve.") : notice
         step = content == nil && fresh.kind != "confirm.field" ? .blocked(.unreadable) : .ready
+    }
+
+    /// One read serves for as long as the proposal is about the same email.
+    private func followOriginal() {
+        let wanted = content?.message?.original?.documentId
+        guard wanted != originalId else { return }
+        originalId = wanted
+        if let wanted { original = readOriginal(wanted) } else { original = nil }
     }
 
     /// A preparation that failed. What is on screen stays readable, but can't be approved.

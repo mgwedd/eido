@@ -42,7 +42,7 @@ enum WaitingQueue {
     /// what it does.
     static func name(_ item: WaitingItem, todo: ApprovalTodo?) -> String {
         for name in [item.title, todo?.title] {
-            if let name, !name.isEmpty { return ApprovalText.visible(name) }
+            if let name, !name.isEmpty { return ApprovalText.line(name) }
         }
         return ApprovalWords.describe(item.kind)
     }
@@ -52,7 +52,7 @@ enum WaitingQueue {
         let does = ApprovalWords.describe(item.kind)
         var parts: [String] = []
         if let subtitle = item.subtitle {
-            parts.append(ApprovalText.visible(subtitle))
+            parts.append(ApprovalText.line(subtitle))
         } else if name(item, todo: todo) != does {
             parts.append(does)
         }

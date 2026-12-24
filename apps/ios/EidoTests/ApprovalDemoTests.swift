@@ -67,7 +67,7 @@ struct ApprovalDemoTests {
     @Test("two to-dos are approved together, and an email is not one of them")
     func batch() async throws {
         let t = Self()
-        let model = ApprovalBatchModel(approver: t.approver, changed: {}, refused: { false })
+        let model = ApprovalBatchModel(approver: t.approver, changed: {}, refused: { false }, pause: .zero)
         let items = try await t.gate.waitingApprovals()
         #expect(BatchRules.eligible(items).map(\.id) == ["demo-todo", "demo-todo-2"])
         model.choose(BatchRules.all(items, todos: [:]))
@@ -89,6 +89,16 @@ struct ApprovalDemoTests {
         #expect(todos["demo-things-winter"]?.title == "Order the winter cover")
         let sources = try await ApprovalReads.sources(["demo-doc-lease", "unknown"], core: t.core)
         #expect(sources.map(\.name) == ["Slip 22 lease.pdf"])
+    }
+
+    @Test("the demo knows the email behind a message id")
+    func mail() async throws {
+        let t = Self()
+        let content = try #require(try ApprovalFixture.content("email.archive", args: #"{"messageIds":["demo-mail-marina"]}"#))
+        let names = await ApprovalReads.names(for: [content], documentIds: ["demo-mail-marina"], core: t.core)
+        let mail = try #require(names.mail["demo-mail-marina"])
+        #expect(mail.subject == "Slip 22, before you renew")
+        #expect(mail.sender?.contains("office@harbormarina.example.com") == true)
     }
 
     @Test("the payload text is written the way the gate hashes it")

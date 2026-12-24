@@ -129,6 +129,14 @@ enum BatchRules {
         return parts.joined(separator: " ")
     }
 
+    /// What Face ID says. The gate lets nothing in a batch reach other people, and if it ever does,
+    /// this says so.
+    static func faceReason(_ contents: [ApprovalContent]) -> String {
+        let reaching = contents.compactMap(\.reach).count
+        let start = "Approve these \(contents.count)"
+        return reaching == 0 ? start : "\(start). \(reaching == 1 ? "1 reaches" : "\(reaching) reach") other people"
+    }
+
     static func refusal(_ reason: String?, name: String?) -> String {
         let why = switch reason {
         case "duplicate": "One of them was in the list twice."
@@ -177,15 +185,17 @@ final class ApprovalBatchModel {
     private let changed: @MainActor () -> Void
     private let refused: @MainActor () async -> Bool
     private let clock: @MainActor () -> ApprovalClock
+    private let pause: ApprovalPause
 
     init(
         approver: Approver, changed: @escaping @MainActor () -> Void, refused: @escaping @MainActor () async -> Bool,
-        clock: @escaping @MainActor () -> ApprovalClock = { .device }
+        clock: @escaping @MainActor () -> ApprovalClock = { .device }, pause: Duration = ApprovalPause.usual
     ) {
         self.approver = approver
         self.changed = changed
         self.refused = refused
         self.clock = clock
+        self.pause = ApprovalPause(pause)
     }
 
     convenience init(session: Session) {
@@ -203,6 +213,11 @@ final class ApprovalBatchModel {
 
     func canRead(_ items: [WaitingItem]) -> Bool {
         phase == .choosing && (BatchRules.least...BatchRules.most).contains(selection(in: items).count)
+    }
+
+    var canApprove: Bool {
+        guard case .reading(let reads) = phase else { return false }
+        return reads.count >= BatchRules.least && pause.isOver
     }
 
     func toggle(_ item: WaitingItem, in items: [WaitingItem]) {
@@ -239,6 +254,10 @@ final class ApprovalBatchModel {
                 guard let content = ApprovalContent(approval, clock: clock()) else {
                     return again("\(name(item)) can't be shown in full. Nothing was approved.")
                 }
+                // The email behind it has to be read beside it, which only its own screen does.
+                guard content.message?.original == nil else {
+                    return again("\(name(item)) can only be approved on its own. Nothing was approved.")
+                }
                 reads.append(Read(approval: approval, content: content))
             } catch {
                 let problem = ApprovalModel.problem(error)
@@ -247,6 +266,7 @@ final class ApprovalBatchModel {
                 return again("\(name(item)): \(ApprovalModel.readingMessage(problem))")
             }
         }
+        pause.start()
         phase = .reading(reads)
     }
 
@@ -259,14 +279,14 @@ final class ApprovalBatchModel {
 
     /// One Face ID over all of them, sent once.
     func approve() async {
-        guard case .reading(let reads) = phase, reads.count >= BatchRules.least else { return }
+        guard canApprove, case .reading(let reads) = phase else { return }
         notice = nil
         phase = .signing(reads)
         let approvals = reads.map(\.approval)
         let assertion: DeviceAssertion
         do {
             assertion = try await approver.signer.sign(
-                challenge: CheckedApproval.batchChallenge(approvals), reason: "Approve these \(reads.count)")
+                challenge: CheckedApproval.batchChallenge(approvals), reason: BatchRules.faceReason(reads.map(\.content)))
         } catch {
             notice = ApprovalProblem(error).message
             phase = .reading(reads)

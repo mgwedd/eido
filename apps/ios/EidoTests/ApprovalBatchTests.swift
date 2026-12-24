@@ -11,14 +11,14 @@ struct ApprovalBatchTests {
     private let changes = Counter()
     private let model: ApprovalBatchModel
 
-    private init() throws {
+    private init(pause: Duration = .zero) throws {
         let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
         let changes = changes
         model = ApprovalBatchModel(
             approver: Approver(
                 gate: GateClient(api: APIClient(origin: origin, transport: gate.transport)),
                 signer: OwnerSigner(signer: signer, origin: origin)),
-            changed: { changes.increment() }, refused: { false }, clock: { ApprovalFixture.clock })
+            changed: { changes.increment() }, refused: { false }, clock: { ApprovalFixture.clock }, pause: pause)
         for (id, title) in [("t-1", "First"), ("t-2", "Second"), ("t-3", "Third")] {
             gate.put(ApprovalScriptGate.Prepared(id: id, kind: "things.add_todo", payload: ApprovalScriptGate.todo(title)))
         }
@@ -104,6 +104,8 @@ struct ApprovalBatchTests {
     @Test("one that can't be shown, or was flagged, stops the batch before anything is signed", arguments: [
         ApprovalScriptGate.Prepared(id: "t-2", kind: "things.schedule_todo", payload: #"{"args":{"when":"today"},"kind":"things.schedule_todo"}"#),
         ApprovalScriptGate.Prepared(id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"), injected: true),
+        // Its original is read only on a screen of its own.
+        ApprovalScriptGate.Prepared(id: "t-2", kind: "email.forward", payload: ApprovalScriptGate.forward),
     ])
     func stopsBeforeSigning(bad: ApprovalScriptGate.Prepared) async throws {
         let t = try Self()
@@ -155,6 +157,26 @@ struct ApprovalBatchTests {
         #expect(reads.map(\.id) == ["t-1", "t-2"])
         #expect(t.gate.count("decision") == 0)
         #expect(t.model.notice == "Nothing was approved.")
+    }
+
+    @Test("a second quick tap on Read approves nothing, and approving opens by itself")
+    func pause() async throws {
+        let t = try Self(pause: .milliseconds(200))
+        t.model.choose(["t-1", "t-2"])
+        await t.model.read(t.items)
+        #expect(!t.model.canApprove)
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+        #expect(await waitUntil { t.model.canApprove })
+    }
+
+    @Test("Face ID says when something in a batch reaches other people")
+    func faceReason() throws {
+        let todo = try #require(try ApprovalFixture.content("things.add_todo", args: #"{"title":"Order rope"}"#))
+        let event = try #require(try ApprovalFixture.content("calendar.delete", args: #"{"eventUid":"u"}"#))
+        #expect(BatchRules.faceReason([todo, todo]) == "Approve these 2")
+        #expect(BatchRules.faceReason([todo, event]) == "Approve these 2. 1 reaches other people")
+        #expect(BatchRules.faceReason([event, event, todo]) == "Approve these 3. 2 reach other people")
     }
 
     @Test("the results tell what ran, what still runs and what did not")

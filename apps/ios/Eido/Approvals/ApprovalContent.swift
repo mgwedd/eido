@@ -3,7 +3,7 @@ import Foundation
 /// One labelled value of a proposal.
 struct ApprovalField: Equatable, Identifiable, Sendable {
     /// What the value is the id of. The Mac may know its name, which is shown beside it.
-    enum Named: Equatable, Sendable { case todo, calendar, reminderList }
+    enum Named: Equatable, Sendable { case todo, calendar, reminderList, messages }
 
     let id: String
     let label: String
@@ -15,6 +15,9 @@ struct ApprovalField: Equatable, Identifiable, Sendable {
     var named: Named?
     /// Something to know about the value, in eido's words.
     var remark: String?
+
+    /// The items of a value that is a list with one to a line.
+    var lines: [String] { value.split(separator: "\n").map(String.init) }
 }
 
 /// Someone a proposal reaches.
@@ -94,8 +97,11 @@ struct ApprovalContent: Equatable, Sendable {
     /// The Things to-do it names.
     let todoId: String?
 
-    /// What Face ID says: the question without its mark.
-    var faceReason: String { question.replacingOccurrences(of: "?", with: "") }
+    /// Whom approving it reaches, in one line that stays beside the buttons: "To ada@example.com and
+    /// 2 more, 1 hidden from the others". Nil when it reaches nobody.
+    let reach: String?
+    /// What Face ID says: the question without its mark, and whom it reaches.
+    let faceReason: String
 
     /// Nil when the payload can't be shown exactly and in full: a part this kind needs is missing or
     /// of another type, or a number is too large to write out. Then there is nothing to approve.
@@ -114,7 +120,11 @@ struct ApprovalContent: Equatable, Sendable {
         message = parts.takeMessage()
         event = parts.takeEvent()
         move = parts.takeMove()
-        aside = kind == "calendar.edit" ? "Only what is listed here changes." : nil
+        aside = Self.aside(kind, args)
+        let reached = Self.reached(kind, args)
+        reach = reached?.line
+        faceReason = [question.replacingOccurrences(of: "?", with: ""), reached?.reason]
+            .compactMap { $0 }.joined(separator: " ")
         headline = message == nil ? parts.takeHeadline() : nil
         guard let fields = parts.takeFields() else { return nil }
         self.fields = fields
@@ -166,13 +176,62 @@ struct ApprovalContent: Equatable, Sendable {
         }
     }
 
+    // MARK: - Whom it reaches
+
+    /// The one line, and how the question to Face ID goes on.
+    private static func reached(_ kind: String, _ args: [String: JSONValue]) -> (line: String, reason: String)? {
+        switch kind {
+        case "email.send", "email.reply", "email.forward", "messages.send":
+            // One address for a message, a list for an email.
+            let to = args["to"]?.strings ?? [args["to"]?.string].compactMap { $0 }
+            let hidden = args["bcc"]?.strings ?? []
+            let all = to + (args["cc"]?.strings ?? []) + hidden
+            guard let people = firstOf(all) else { return nil }
+            let unseen = hidden.isEmpty || all.count == 1 ? "" : ", \(hidden.count) hidden from the others"
+            return (line: "To \(people)\(unseen)", reason: "to \(people)")
+        case "calendar.create":
+            return firstOf(args["guests"]?.strings ?? []).map { (line: "Invites \($0)", reason: "to \($0)") }
+        case "calendar.edit":
+            guard let guests = args["guests"]?.strings else { return everyone }
+            return firstOf(guests).map { (line: "Invites \($0)", reason: "and email \($0)") }
+        case "calendar.delete": return everyone
+        default: return nil
+        }
+    }
+
+    private static let everyone: (line: String, reason: String) = (
+        line: "Emails everyone already on this event", reason: "and email everyone already on it")
+
+    /// "ada@example.com and 2 more"
+    private static func firstOf(_ addresses: [String]) -> String? {
+        guard let first = addresses.first.map(ApprovalText.line) else { return nil }
+        return addresses.count > 1 ? "\(first) and \(addresses.count - 1) more" : first
+    }
+
+    /// The gate emails every guest of a changed or cancelled event, and the proposal does not name
+    /// them. A change that lists guests sets the whole list, and only those get the email.
+    private static func aside(_ kind: String, _ args: [String: JSONValue]) -> String? {
+        let toAll = "An email goes to everyone already on this event. eido can't show who."
+        switch kind {
+        case "calendar.delete": return toAll
+        case "calendar.edit":
+            let email = switch args["guests"]?.items?.isEmpty {
+            case nil: toAll
+            case false?: "The guests listed here replace the ones on this event, and an email goes to them."
+            case true?: "This takes every guest off this event, and they get no email about it."
+            }
+            return "Only what is listed here changes. \(email)"
+        default: return nil
+        }
+    }
+
     // MARK: - The one line
 
     private static func title(_ kind: String, _ args: [String: JSONValue]) -> String {
-        let named = args["title"]?.string.map(ApprovalText.visible) ?? ""
+        let named = args["title"]?.string.map(ApprovalText.line) ?? ""
         // One address for a message, a list for an email.
         let addresses: [String] = args["to"]?.strings ?? [args["to"]?.string ?? ""]
-        let to = addresses.map(ApprovalText.visible).joined(separator: ", ")
+        let to = addresses.map(ApprovalText.line).joined(separator: ", ")
         func with(_ start: String, _ rest: String, _ join: String) -> String {
             rest.isEmpty ? start : "\(start)\(join)\(rest)"
         }
@@ -190,7 +249,7 @@ struct ApprovalContent: Equatable, Sendable {
         case "calendar.edit", "apple.event_update": return with("Change event", named, ": ")
         case "reminder.create", "apple.reminder_create": return with("Create reminder", named, ": ")
         case "file.create", "file.rename", "file.move", "file.delete":
-            return with(ApprovalWords.action(kind), ApprovalText.visible(args["path"]?.string ?? ""), ": ")
+            return with(ApprovalWords.action(kind), ApprovalText.line(args["path"]?.string ?? ""), ": ")
         default: return named.isEmpty ? ApprovalWords.action(kind) : named
         }
     }
@@ -227,9 +286,9 @@ struct ApprovalContent: Equatable, Sendable {
                 guard let to = args["to"]?.string, let service = args["service"]?.string,
                       let text = args["text"]?.string else { return nil }
                 for key in ["to", "service", "text"] { args[key] = nil }
-                let person = ApprovalPerson(id: 0, role: .to, address: ApprovalText.visible(to), counted: nil)
+                let person = ApprovalPerson(id: 0, role: .to, address: ApprovalText.line(to), counted: nil)
                 return ApprovalMessage(
-                    sender: "You", senderDetail: ApprovalText.visible(service), people: [person], subject: nil,
+                    sender: "You", senderDetail: ApprovalText.line(service), people: [person], subject: nil,
                     text: Self.shown(text), original: nil)
             }
             guard Self.mailKinds.contains(kind) else { return nil }
@@ -242,7 +301,7 @@ struct ApprovalContent: Equatable, Sendable {
             if text != nil { args[textKey] = nil }
             return ApprovalMessage(
                 sender: sender, senderDetail: detail, people: people,
-                subject: subject.map { $0.isEmpty ? "No subject" : ApprovalText.visible($0) },
+                subject: subject.map { $0.isEmpty ? "No subject" : ApprovalText.line($0) },
                 text: text.map(Self.shown), original: takeOriginal())
         }
 
@@ -255,7 +314,7 @@ struct ApprovalContent: Equatable, Sendable {
             let service = beside["connector"]?.string.map(ApprovalWords.connector)
             if address != nil { beside["from"] = nil }
             if service != nil { beside["connector"] = nil }
-            if let address { return (ApprovalText.visible(address), service) }
+            if let address { return (ApprovalText.line(address), service) }
             if let service { return (service, "Your account") }
             return ("You", "It does not say from which account")
         }
@@ -272,7 +331,7 @@ struct ApprovalContent: Equatable, Sendable {
                     let domain = Self.domain(of: address)
                     if domains[domain] != nil { used.insert(domain) }
                     people.append(ApprovalPerson(
-                        id: people.count, role: role, address: ApprovalText.visible(address), counted: domains[domain]))
+                        id: people.count, role: role, address: ApprovalText.line(address), counted: domains[domain]))
                 }
             }
             // Each domain is said beside its people. When one belongs to nobody here, all of them
@@ -322,13 +381,13 @@ struct ApprovalContent: Equatable, Sendable {
             guard Self.eventKinds.contains(kind) else { return nil }
             let guests = takeGuests()
             guard let start = instant("start"), let end = instant("end"), end > start,
-                  args["allDay"]?.bool != true else {
+                  args["allDay"]?.bool != true, !mayBeAllDay else {
                 // Nothing to draw, so the guests are written out with the rest.
                 if let guests { args["guests"] = .array(guests.map { .string($0.address) }) }
                 return nil
             }
             return ApprovalEvent(
-                title: args["title"]?.string.map(ApprovalText.visible) ?? ApprovalWords.action(kind),
+                title: args["title"]?.string.map(ApprovalText.line) ?? ApprovalWords.action(kind),
                 start: start, end: end, guests: guests,
                 changes: kind == "apple.event_update" ? args["id"]?.string : nil)
         }
@@ -337,9 +396,13 @@ struct ApprovalContent: Equatable, Sendable {
             guard let guests = args["guests"]?.strings else { return nil }
             args["guests"] = nil
             return guests.enumerated().map { index, guest in
-                ApprovalPerson(id: index, role: .guest, address: ApprovalText.visible(guest), counted: nil)
+                ApprovalPerson(id: index, role: .guest, address: ApprovalText.line(guest), counted: nil)
             }
         }
+
+        /// A change that does not say how long the event lasts. The event it changes may last all day,
+        /// and then the gate counts only the dates.
+        private var mayBeAllDay: Bool { kind == "calendar.edit" && args["allDay"] == nil }
 
         private func instant(_ key: String) -> Date? { args[key]?.string.flatMap(ISODate.parse) }
 
@@ -351,7 +414,7 @@ struct ApprovalContent: Equatable, Sendable {
                   let from = args["path"]?.string, let to = args[toKey]?.string else { return nil }
             args["path"] = nil
             args[toKey] = nil
-            return ApprovalMove(from: ApprovalText.visible(from), to: ApprovalText.visible(to))
+            return ApprovalMove(from: ApprovalText.line(from), to: ApprovalText.line(to))
         }
 
         // MARK: The rest
@@ -362,7 +425,7 @@ struct ApprovalContent: Equatable, Sendable {
             guard kind != "things.update_todo", kind != "calendar.edit",
                   let title = args["title"]?.string, !title.isEmpty else { return ApprovalWords.action(kind) }
             args["title"] = nil
-            return ApprovalText.visible(title)
+            return ApprovalText.line(title)
         }
 
         /// Shown first, in this order. The others follow by name.
@@ -408,14 +471,15 @@ struct ApprovalContent: Equatable, Sendable {
             case "recipientDomains": ApprovalField(id: "beside.recipientDomains", label: "Domains", value: text)
             case "sensitivity" where value.string == "sensitive":
                 ApprovalField(id: "beside.sensitivity", label: "Marked", value: "Sensitive")
-            default: ApprovalField(id: "beside.\(key)", label: ApprovalText.visible(key), value: text)
+            default: ApprovalField(id: "beside.\(key)", label: ApprovalText.line(key), value: text)
             }
         }
 
         /// The start and the end as one line. Left as two fields when either is missing, as in a
-        /// change to only one of them, or can't be read.
+        /// change to only one of them, can't be read, or may be days as well as times.
         private mutating func takeWhen() -> ApprovalField? {
-            guard Self.eventKinds.contains(kind), let start = args["start"]?.string, let end = args["end"]?.string,
+            guard Self.eventKinds.contains(kind), !mayBeAllDay,
+                  let start = args["start"]?.string, let end = args["end"]?.string,
                   let allDay = args["allDay"]?.bool ?? (args["allDay"] == nil ? false : nil) else { return nil }
             let value: String
             if allDay {
@@ -448,13 +512,13 @@ struct ApprovalContent: Equatable, Sendable {
                 }
             }
             if key == "messageIds" || key == "checklist", let items = value.strings, !items.isEmpty {
-                return items.map(ApprovalText.visible).joined(separator: "\n")
+                return items.map(ApprovalText.line).joined(separator: "\n")
             }
             if key == "priorLabels", let items = value.items, !items.isEmpty {
-                let lines = items.compactMap(ApprovalText.plain)
+                let lines = items.compactMap { ApprovalText.plain($0) }
                 return lines.count == items.count ? lines.joined(separator: "\n") : nil
             }
-            return ApprovalText.plain(value)
+            return ApprovalText.plain(value, isLong: Self.long.contains(key))
         }
 
         /// A calendar day, or one of Things' own words.
@@ -466,7 +530,7 @@ struct ApprovalContent: Equatable, Sendable {
             case "evening": "This evening"
             case "anytime": "Anytime"
             case "someday": "Someday"
-            default: clock.plainDay(text) ?? ApprovalText.visible(text)
+            default: clock.plainDay(text) ?? ApprovalText.line(text)
             }
         }
 
@@ -475,12 +539,17 @@ struct ApprovalContent: Equatable, Sendable {
             case "id" where kind.hasPrefix("things."): .todo
             case "calendarId": .calendar
             case "listId": .reminderList
+            case "messageIds": .messages
             default: nil
             }
         }
 
-        /// Said beside a day that is over: approving still does what it says.
+        /// What a time comes to if the event lasts all day, and that a day is over: approving still
+        /// does what it says.
         private func remark(_ key: String, _ value: JSONValue) -> String? {
+            if mayBeAllDay, key == "start" || key == "end" {
+                return value.string.flatMap { allDayText(key, $0) }.map { "If this event lasts all day, only the day counts: \($0)" }
+            }
             guard kind.hasPrefix("things."), key == "when", let day = value.string,
                   ApprovalClock.plainDay(day) != nil, day < clock.dayKey(clock.now) else { return nil }
             return "This date has passed"

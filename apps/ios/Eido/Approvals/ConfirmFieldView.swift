@@ -1,5 +1,26 @@
 import SwiftUI
 
+/// What the card draws of a field. All of it comes from a document or its name, so each is written
+/// out as one line.
+struct ConfirmFieldWords {
+    let label: String
+    let value: String
+    /// The words in the document, when the value is not just those.
+    let raw: String?
+    let document: String
+    let alsoUsed: String?
+
+    init(_ field: ConfirmField, locale: Locale = .current) {
+        let value = field.value(locale: locale)
+        label = ApprovalText.line(field.label)
+        self.value = ApprovalText.line(value)
+        raw = value == field.raw ? nil : "Written \u{201C}\(ApprovalText.line(field.raw))\u{201D}"
+        document = field.documentTitle.map(ApprovalText.line) ?? "The document"
+        alsoUsed = field.contextSources.isEmpty
+            ? nil : "It also used \(field.contextSources.map(ApprovalText.line).joined(separator: ", "))."
+    }
+}
+
 /// The card that asks about one value eido is not sure it read right.
 struct ConfirmFieldView: View {
     let session: Session
@@ -26,14 +47,17 @@ struct ConfirmFieldView: View {
 private struct ConfirmFieldCard: View {
     let session: Session
     let field: ConfirmField
+    private let words: ConfirmFieldWords
     /// The document holds text that tried to pass as instructions.
     private let isFlagged: Bool
     let onDone: () -> Void
     @State private var model: ConfirmFieldModel
+    @State private var pause = ApprovalPause(ApprovalPause.usual)
 
     init(session: Session, approval: CheckedApproval, field: ConfirmField, onDone: @escaping () -> Void) {
         self.session = session
         self.field = field
+        words = ConfirmFieldWords(field)
         isFlagged = approval.prepared.injection != nil
         self.onDone = onDone
         _model = State(initialValue: ConfirmFieldModel(session: session, approval: approval, field: field))
@@ -60,6 +84,7 @@ private struct ConfirmFieldCard: View {
             buttons
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { pause.start() }
         .onChange(of: model.problem) { _, problem in
             if let problem { AccessibilityNotification.Announcement(problem.message).post() }
         }
@@ -67,10 +92,10 @@ private struct ConfirmFieldCard: View {
 
     private var reading: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(field.label).font(.subheadline).foregroundStyle(Palette.muted)
-            Text(verbatim: field.value()).font(.title2.weight(.semibold)).foregroundStyle(Palette.ink)
-            if field.value() != field.raw {
-                Text("Written \u{201C}\(field.raw)\u{201D}").font(.subheadline).foregroundStyle(Palette.muted)
+            Text(verbatim: words.label).font(.subheadline).foregroundStyle(Palette.muted)
+            Text(verbatim: words.value).font(.title2.weight(.semibold)).foregroundStyle(Palette.ink)
+            if let raw = words.raw {
+                Text(verbatim: raw).font(.subheadline).foregroundStyle(Palette.muted)
             }
             if field.isNotUnderstood {
                 Text(model.isDate ? "eido could not read this as a date." : "eido could not read this as an amount.")
@@ -82,7 +107,7 @@ private struct ConfirmFieldCard: View {
     }
 
     private var source: some View {
-        ThingRow(title: field.documentTitle ?? "The document", detail: field.place, opens: true, spokenState: "Read in", action: {
+        ThingRow(title: words.document, detail: field.place, opens: true, spokenState: "Read in", action: {
             session.chat.show(ThingRef(.document, ["id": field.documentId]))
         }) {
             FlowNode(symbol: "doc.text")
@@ -95,9 +120,7 @@ private struct ConfirmFieldCard: View {
                 Text("eido is \(field.confidence)% sure it read this right.")
                 Tip(about: "When eido asks", text: "eido asks you when it is less than \(field.threshold)% sure.")
             }
-            if !field.contextSources.isEmpty {
-                Text("It also used \(field.contextSources.joined(separator: ", ")).")
-            }
+            if let alsoUsed = words.alsoUsed { Text(verbatim: alsoUsed) }
         }
         .font(.subheadline)
         .foregroundStyle(Palette.muted)
@@ -124,7 +147,7 @@ private struct ConfirmFieldCard: View {
         VStack(spacing: 8) {
             Button(model.confirmTitle()) { finish { await model.confirm() } }
                 .buttonStyle(.primaryWide)
-                .disabled(!model.canConfirm)
+                .disabled(!model.canConfirm || !pause.isOver)
             if !model.isSaved {
                 Button(model.isCorrecting ? "Don't correct it" : "Correct it") { model.isCorrecting.toggle() }
                     .buttonStyle(.outlineWide)

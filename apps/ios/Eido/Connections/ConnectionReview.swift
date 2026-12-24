@@ -49,6 +49,9 @@ struct ConnectionReview: Equatable, Sendable {
     let kept: [ChangeLine]
     let new: [ChangeLine]
     let gone: [ChangeLine]
+    /// Where a paused connection may go and what it signs in for. The gate names only the tools that
+    /// changed, so the rest of what is signed is listed from the rules themselves.
+    let places: [ChangeLine]
 
     /// The change the gate reports for a connection, as the owner sees it.
     struct Change: Equatable, Sendable {
@@ -75,8 +78,8 @@ struct ConnectionReview: Equatable, Sendable {
 
         /// True when `rules` are this connection's, hold everything that is new, and nothing that is gone.
         func describes(_ rules: JSONValue, of connector: String) -> Bool {
-            guard rules["name"]?.string == connector,
-                  let allowed = payloadHash == nil ? ConnectionReview.tools(rules) : ManifestFacts.of(rules)
+            guard rules["name"]?.string == connector, let facts = ManifestFacts.of(rules),
+                  let allowed = payloadHash == nil ? ConnectionReview.tools(rules) : facts
             else { return false }
             return added.allSatisfy { allowed.contains($0) } && !removed.contains { allowed.contains($0) }
         }
@@ -107,6 +110,9 @@ struct ConnectionReview: Equatable, Sendable {
             Self.line(line, operation: operations.first { $0["name"]?.string == line })
         }
         gone = change.removed.map { Self.line($0, operation: nil) }
+        var listed: Set<String> = []
+        places = (isPaused ? ManifestFacts.places(control.payload) ?? [] : [])
+            .filter { listed.insert($0).inserted }.map { Self.line($0, operation: nil) }
     }
 
     /// The names of the tools in a connection's rules. Nil when they are not rules.
@@ -117,18 +123,18 @@ struct ConnectionReview: Equatable, Sendable {
     }
 
     private static func line(_ line: String, operation: JSONValue?) -> ChangeLine {
-        if let operation { return ChangeLine(id: line, title: ToolWords.plain(line), detail: effect(operation)) }
-        guard let colon = line.range(of: ": ") else {
-            return ChangeLine(id: line, title: ToolWords.plain(line), detail: nil)
-        }
+        if let operation { return ChangeLine(id: line, title: tool(line), detail: effect(operation)) }
+        guard let colon = line.range(of: ": ") else { return ChangeLine(id: line, title: tool(line), detail: nil) }
         let subject = String(line[..<colon.lowerBound])
         let title = switch subject {
         case "network": "What it can reach"
         case "sign-in": "What it signs in for"
-        default: ToolWords.plain(subject)
+        default: tool(subject)
         }
-        return ChangeLine(id: line, title: title, detail: String(line[colon.upperBound...]))
+        return ChangeLine(id: line, title: title, detail: ApprovalText.line(String(line[colon.upperBound...])))
     }
+
+    private static func tool(_ name: String) -> String { ApprovalText.line(ToolWords.plain(name)) }
 
     /// What a tool does and when eido may use it, from the rules that are signed.
     static func effect(_ operation: JSONValue) -> String {

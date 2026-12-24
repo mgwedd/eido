@@ -81,18 +81,28 @@ enum DemoConnections {
 
     // MARK: Drive's new rules
 
+    private static let driveHost: JSONValue = "www.googleapis.com"
+
     private static let driveRules: JSONValue = [
         "name": "drive", "version": 2, "description": "Files in Google Drive",
+        "auth": ["type": "oauth2", "scopes": ["https://www.googleapis.com/auth/drive"]],
+        "egress": ["hosts": [["host": driveHost, "methods": ["GET", "PATCH"], "pathPrefixes": ["/drive/v3"]]]],
         "operations": [
-            tool("drive_list_files", "read", "auto"), tool("drive_search_files", "read", "auto"),
-            tool("drive_get_file_text", "read", "auto"), tool("file_move", "write", "approval"),
+            tool("drive_list_files", "read", "auto", "GET", "/drive/v3/files"),
+            tool("drive_search_files", "read", "auto", "GET", "/drive/v3/files"),
+            tool("drive_get_file_text", "read", "auto", "GET", "/drive/v3/files/{id}"),
+            tool("file_move", "write", "approval", "PATCH", "/drive/v3/files/{id}"),
         ],
     ]
 
-    private static func tool(_ name: String, _ effect: String, _ tier: String) -> JSONValue {
-        [
+    private static func tool(
+        _ name: String, _ effect: String, _ tier: String, _ method: String, _ path: String
+    ) -> JSONValue {
+        let route: JSONValue = ["method": .string(method), "host": driveHost, "pathPattern": .string(path)]
+        return [
             "name": .string(name), "effect": .string(effect), "defaultTier": .string(tier),
             "reversibility": "reversible", "sensitivity": "sensitive", "untrustedOutput": true, "authScopes": [],
+            "routes": [route],
         ]
     }
 

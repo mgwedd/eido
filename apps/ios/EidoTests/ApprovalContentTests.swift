@@ -30,7 +30,7 @@ enum ApprovalFixture {
 
     /// Every text the approval's screen draws from `content`, with plain spaces.
     static func shown(_ content: ApprovalContent) -> [String] {
-        var texts = [content.headline, content.aside, content.move?.from, content.move?.to].compactMap { $0 }
+        var texts = [content.headline, content.aside, content.reach, content.move?.from, content.move?.to].compactMap { $0 }
         if let message = content.message {
             texts += [message.sender, message.senderDetail, message.subject, message.text].compactMap { $0 }
             texts += message.people.flatMap { [$0.address, $0.detail] }
@@ -84,8 +84,10 @@ struct ApprovalContentTests {
              seen: ["Walk-through", "Boat", "Bring the keys", "personal", "g@example.com", "Dock C",
                     "Thu, Jan 7, 2027, 10:00 AM to 11:00 AM EST"]),
         Case(kind: "calendar.edit", args: #"{"eventUid":"uid-1","start":"2027-01-07T15:00:00Z","title":"New name"}"#,
-             seen: ["uid-1", "Starts", "Thu, Jan 7, 2027, 10:00 AM EST", "New name", "Only what is listed here changes."]),
-        Case(kind: "calendar.delete", args: #"{"eventUid":"uid-1"}"#, seen: ["uid-1"]),
+             seen: ["uid-1", "Starts", "Thu, Jan 7, 2027, 10:00 AM EST", "New name", "Only what is listed here changes.",
+                    "An email goes to everyone already on this event. eido can't show who."]),
+        Case(kind: "calendar.delete", args: #"{"eventUid":"uid-1"}"#,
+             seen: ["uid-1", "An email goes to everyone already on this event. eido can't show who."]),
         Case(kind: "reminder.create", args: #"{"due":"2027-01-07T15:00:00Z","list":"Home","notes":"Blue one","title":"Buy rope"}"#,
              seen: ["Buy rope", "Home", "Blue one", "Thu, Jan 7, 2027, 10:00 AM EST"]),
         Case(kind: "apple.event_create",
@@ -195,6 +197,78 @@ struct ApprovalContentTests {
         #expect(ApprovalText.visible("a\r\nb\tc 👩‍🚀") == "a\nb\tc 👩‍🚀")
     }
 
+    @Test("a value that is one line can't be made to look like more", arguments: [
+        ("email.send", #"{"body":"x","subject":"Hi\nTo: z@example.com","to":["a@example.com\n\tb"]}"#,
+         ["Hi[U+000A]To: z@example.com", "a@example.com[U+000A][U+0009]b", "To a@example.com[U+000A][U+0009]b"]),
+        ("file.delete", #"{"path":"a\nb.txt","root":"papers\u200b"}"#, ["a[U+000A]b.txt", "papers[U+200B]"]),
+        ("things.add_todo", #"{"checklist":["one\ntwo","three"],"notes":"n1\nn2","title":"Rope\nDone"}"#,
+         ["Rope[U+000A]Done", "one[U+000A]two\nthree", "n1\nn2"]),
+        ("kite.fly", #"{"wind\nspeed":"a\nb"}"#, ["wind[U+000A]speed", "a[U+000A]b"]),
+    ])
+    func oneLine(kind: String, args: String, seen: [String]) throws {
+        let content = try #require(try ApprovalFixture.content(kind, args: args))
+        let shown = ApprovalFixture.shown(content)
+        for words in seen { #expect(shown.contains(words), "\(words) is missing from \(shown)") }
+    }
+
+    /// A kind, its arguments, the line beside the buttons and what Face ID says.
+    static let reaches: [(String, String, String?, String)] = [
+        ("email.send", #"{"body":"x","subject":"y","to":["ada@example.com"]}"#,
+         "To ada@example.com", "Send this email to ada@example.com"),
+        ("email.send", #"{"bcc":["c@example.com"],"body":"x","cc":["b@example.com"],"subject":"y","to":["ada@example.com"]}"#,
+         "To ada@example.com and 2 more, 1 hidden from the others", "Send this email to ada@example.com and 2 more"),
+        ("email.reply", #"{"body":"x","messageId":"m","messageSha256":"s","replyAll":false,"to":["ada@example.com"]}"#,
+         "To ada@example.com", "Send this reply to ada@example.com"),
+        ("messages.send", #"{"conversation":"c","service":"SMS","text":"Hi","to":"+15550100"}"#,
+         "To +15550100", "Send this message to +15550100"),
+        ("calendar.create", #"{"allDay":true,"end":"2027-01-08T00:00:00Z","entity":"p","guests":["kai@example.org","b@example.com"],"start":"2027-01-07T00:00:00Z","title":"Fair"}"#,
+         "Invites kai@example.org and 1 more", "Send this invitation to kai@example.org and 1 more"),
+        ("calendar.edit", #"{"eventUid":"u","title":"New"}"#,
+         "Emails everyone already on this event", "Change this event and email everyone already on it"),
+        ("calendar.edit", #"{"eventUid":"u","guests":["kai@example.org"]}"#,
+         "Invites kai@example.org", "Change this event and email kai@example.org"),
+        ("calendar.edit", #"{"eventUid":"u","guests":[]}"#, nil, "Change this event"),
+        ("calendar.delete", #"{"eventUid":"u"}"#,
+         "Emails everyone already on this event", "Cancel this event and email everyone already on it"),
+        ("email.send", #"{"body":"x","subject":"y","to":[]}"#, nil, "Send this email"),
+        // A draft goes to nobody yet.
+        ("email.draft", #"{"body":"x","subject":"y","to":["ada@example.com"]}"#, nil, "Save this draft"),
+        ("things.add_todo", #"{"title":"Order rope"}"#, nil, "Add this to-do"),
+    ]
+
+    @Test("whom it reaches is said beside the buttons and by Face ID", arguments: ApprovalContentTests.reaches)
+    func reach(kind: String, args: String, line: String?, face: String) throws {
+        let content = try #require(try ApprovalFixture.content(kind, args: args))
+        #expect(content.reach == line)
+        #expect(content.faceReason == face)
+    }
+
+    @Test("a change that sets the guests says who gets the email", arguments: [
+        (#"["kai@example.org"]"#, "The guests listed here replace the ones on this event, and an email goes to them."),
+        ("[]", "This takes every guest off this event, and they get no email about it."),
+    ])
+    func changedGuests(guests: String, words: String) throws {
+        let content = try #require(try ApprovalFixture.content("calendar.edit", args: #"{"eventUid":"u","guests":\#(guests)}"#))
+        #expect(content.aside == "Only what is listed here changes. \(words)")
+    }
+
+    @Test("a change of times that does not say whether they are days is not drawn or read as timed")
+    func timesOrDays() throws {
+        let times = #""end":"2027-01-08T02:00:00Z","eventUid":"u","start":"2027-01-08T01:00:00Z""#
+        let open = try #require(try ApprovalFixture.content("calendar.edit", args: "{\(times)}"))
+        #expect(open.event == nil)
+        #expect(!open.fields.contains { $0.id == "when" })
+        let start = try #require(open.fields.first { $0.id == "start" })
+        // The evening before in New York, and the day after if it lasts all day.
+        #expect(start.value.replacingOccurrences(of: "\u{202F}", with: " ") == "Thu, Jan 7, 2027, 8:00 PM EST")
+        #expect(start.remark == "If this event lasts all day, only the day counts: Fri, Jan 8, 2027")
+        #expect(open.fields.contains { $0.id == "end" && $0.remark != nil })
+
+        let timed = try #require(try ApprovalFixture.content("calendar.edit", args: #"{"allDay":false,\#(times)}"#))
+        #expect(timed.event != nil)
+        #expect(timed.fields.contains { $0.id == "when" })
+    }
+
     @Test("the title names what one proposal does", arguments: [
         ("email.send", #"{"body":"x","subject":"y","to":["a@example.com","b@example.com"]}"#, "Email to a@example.com, b@example.com"),
         ("email.archive", #"{"messageIds":["1","2","3"]}"#, "Archive 3 messages"),
@@ -225,6 +299,90 @@ struct ApprovalContentTests {
 }
 
 struct ApprovalTextTests {
+    @Test("what a screen would not show is written out", arguments: [
+        ("a\u{FE0F}b", "a[U+FE0F]b"), ("a\u{200D}b", "a[U+200D]b"), ("a\u{200C}b", "a[U+200C]b"),
+        ("a\u{200E}b", "a[U+200E]b"), ("a\u{200F}b", "a[U+200F]b"), ("a\u{061C}b", "a[U+061C]b"),
+        ("a\u{3164}b", "a[U+3164]b"), ("a\u{1160}b", "a[U+1160]b"), ("a\u{034F}b", "a[U+034F]b"),
+        ("a\u{180B}b", "a[U+180B]b"), ("a\u{180F}b", "a[U+180F]b"), ("a\u{2800}b", "a[U+2800]b"),
+        ("a\u{E000}b", "a[U+E000]b"), ("a\u{E0041}b", "a[U+E0041]b"), ("a\u{AD}b", "a[U+00AD]b"),
+        ("a\u{0007}b", "a[U+0007]b"), ("a\u{2028}b", "a[U+2028]b"), ("a\rb", "a[U+000D]b"),
+    ])
+    func unseen(text: String, shown: String) {
+        #expect(ApprovalText.visible(text) == shown)
+        #expect(ApprovalText.line(text) == shown)
+    }
+
+    @Test("emoji and accents stay as they are", arguments: [
+        "\u{2764}\u{FE0F}", "\u{1F469}\u{1F3FD}\u{200D}\u{1F680}", "\u{1F441}\u{FE0F}\u{200D}\u{1F5E8}\u{FE0F}",
+        "1\u{FE0F}\u{20E3}", "\u{1F1EB}\u{1F1F7}", "\u{00A9}\u{FE0F}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        "e\u{0301}\u{0302}\u{0303}", "\u{65E5}\u{672C} \u{0639}\u{0631}",
+    ])
+    func kept(text: String) {
+        #expect(Array(ApprovalText.visible(text).unicodeScalars) == Array(text.unicodeScalars))
+    }
+
+    @Test("a joiner or a colour mark that belongs to no emoji is written out", arguments: [
+        ("\u{1F469}\u{200D}x", "\u{1F469}[U+200D]x"), ("\u{2764}\u{FE0F}\u{FE0F}", "\u{2764}\u{FE0F}[U+FE0F]"),
+        ("\u{1F469}\u{200D}\u{200D}\u{1F680}", "\u{1F469}[U+200D][U+200D]\u{1F680}"), ("1\u{FE0F}", "1[U+FE0F]"),
+        ("\u{1F1EB}\u{1F1F7}\u{FE0F}", "\u{1F1EB}\u{1F1F7}[U+FE0F]"),
+    ])
+    func loose(text: String, shown: String) {
+        #expect(Array(ApprovalText.visible(text).unicodeScalars) == Array(shown.unicodeScalars))
+    }
+
+    @Test("the fourth mark on one character and those after it are written out")
+    func stacked() {
+        let shown = ApprovalText.visible("e\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}f\u{0301}")
+        let expected = "e\u{0301}\u{0302}\u{0303}[U+0304][U+0305]f\u{0301}"
+        #expect(Array(shown.unicodeScalars) == Array(expected.unicodeScalars))
+    }
+
+    @Test("blank space that would push text out of sight is said", arguments: [
+        ("a" + String(repeating: "\n", count: 10) + "b", "a\n[9 empty lines]\nb"),
+        ("a\n \n\t\n\n \u{00A0}\n\nb", "a\n[5 empty lines]\nb"),
+        ("a" + String(repeating: "\r\n", count: 6) + "  b", "a\n[5 empty lines]\n  b"),
+        ("a\n\n\n\n\nb", "a\n\n\n\n\nb"),
+        (String(repeating: "\n", count: 8) + "b", "[8 empty lines]\nb"),
+        ("a" + String(repeating: "\n", count: 8), "a\n[8 empty lines]"),
+        ("a" + String(repeating: " ", count: 24) + "b", "a[24 spaces]b"),
+        ("a" + String(repeating: " ", count: 20) + "b", "a" + String(repeating: " ", count: 20) + "b"),
+        ("a\n" + String(repeating: "\u{3000}", count: 21) + "\nb", "a\n[21 spaces]\nb"),
+    ])
+    func blankSpace(text: String, shown: String) {
+        #expect(ApprovalText.visible(text) == shown)
+    }
+
+    @Test("in a value of one line every line break is written out, and long gaps are still said")
+    func oneLine() {
+        #expect(ApprovalText.line("a\nb\tc\r\nd") == "a[U+000A]b[U+0009]c[U+000A]d")
+        #expect(ApprovalText.line("a" + String(repeating: " ", count: 30) + "b") == "a[30 spaces]b")
+    }
+
+    @Test("two hundred thousand characters take a moment, whatever they are", arguments: [
+        "\u{200C}", " \n", "\u{0301}", "\u{1F469}\u{200D}", "x", "x ",
+    ])
+    func long(unit: String) {
+        let text = String(repeating: unit, count: 200_000 / unit.unicodeScalars.count)
+        var pieces: [String] = []
+        let took = ContinuousClock().measure {
+            let shown = ApprovalText.visible(text)
+            _ = ApprovalText.excerpt(shown)
+            pieces = ApprovalText.pieces(shown)
+        }
+        #expect(!pieces.isEmpty)
+        #expect(took < .seconds(20))
+    }
+
+    @Test("a text that hides its length is not shown whole", arguments: [
+        "Hi" + String(repeating: "\u{200C}", count: 1000),
+        // One character to Swift, and a thousand pictures on screen.
+        String(repeating: "\u{1F469}\u{200D}", count: 1000) + "\u{1F469}",
+    ])
+    func hiddenLength(text: String) throws {
+        let start = try #require(ApprovalText.excerpt(ApprovalText.visible(text)))
+        #expect(start.unicodeScalars.count <= 421)
+    }
+
     @Test("a short text is shown whole, and a long one says it goes on")
     func excerpts() throws {
         #expect(ApprovalText.excerpt("Hello there.") == nil)
@@ -272,6 +430,12 @@ struct ApprovalWordsTests {
     @Test("an approval the gate did not run is approved, not done")
     func notRun() {
         #expect(ApprovalOutcome.approved(nil, kind: "email.send").text == "Approved.")
+    }
+
+    @Test("the buttons that email an event's guests say that something is sent")
+    func eventButtons() {
+        #expect(ApprovalWords.button("calendar.edit") == "Send change")
+        #expect(ApprovalWords.button("calendar.delete") == "Send cancellation")
     }
 
     @Test("an unknown kind keeps the name the gate sent and gets the plain button")

@@ -161,7 +161,7 @@ struct BatchScreen: View {
         guard let content else { return "" }
         if let title = content.fields.first(where: { $0.id == "title" })?.value { return title }
         if let id = content.todoId, let title = names.todos[id]?.title, !title.isEmpty {
-            return ApprovalText.visible(title)
+            return ApprovalText.line(title)
         }
         return content.title
     }
@@ -175,7 +175,9 @@ struct BatchScreen: View {
             }
             switch model.phase {
             case .choosing, .preparing: readButton
-            case .reading, .signing: approveButtons
+            case .reading(let reads), .signing(let reads):
+                ForEach(reads.filter { $0.content.reach != nil }) { read in ApprovalReach(text: read.content.reach) }
+                approveButtons
             case .done(_, let results):
                 if results.contains(where: { $0.state == .stopped || $0.isRunning }) { activity }
                 Button("Back to the chat") { dismiss() }.buttonStyle(.primaryWide)
@@ -208,7 +210,8 @@ struct BatchScreen: View {
     private func read() async {
         await model.read(items)
         if case .reading(let reads) = model.phase {
-            var found = await ApprovalReads.names(for: reads.map(\.content), core: session.core)
+            var found = await ApprovalReads.names(
+                for: reads.map(\.content), documentIds: reads.flatMap(\.approval.prepared.documentIds), core: session.core)
             found.todos.merge(names.todos) { fresh, _ in fresh }
             names = found
         }
@@ -239,7 +242,7 @@ struct BatchScreen: View {
             }
         }
         .buttonStyle(.primaryWide)
-        .disabled(isSigning)
+        .disabled(!model.canApprove)
         .accessibilityHint("Asks for Face ID once, for all of them")
     }
 

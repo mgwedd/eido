@@ -84,7 +84,8 @@ private struct ApprovalPane: View {
         .task { await model.open() }
         .task(id: model.version) {
             guard let content = model.content else { return }
-            names = await ApprovalReads.names(for: [content], core: session.core)
+            names = await ApprovalReads.names(
+                for: [content], documentIds: model.approval?.prepared.documentIds ?? [], core: session.core)
         }
         .onChange(of: session.waiting.items, initial: true) { _, items in follow(items) }
         // What left the list behind the edit form is noticed once the form is gone.
@@ -144,7 +145,9 @@ private struct ApprovalPane: View {
                     .foregroundStyle(Palette.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ApprovalBody(content: content, names: names, state: state, session: session) { reading = $0 }
+            ApprovalBody(
+                content: content, names: names, state: state, session: session, original: model.original
+            ) { reading = $0 }
             ApprovalOrigin(approval: approval, waited: waited, session: session)
         }
     }
@@ -214,6 +217,8 @@ struct ApprovalBody: View {
     let names: ApprovalNames
     let state: FlowState
     let session: Session
+    /// The email that the message answers or passes on.
+    var original: Loader<ApprovalReads.Original>?
     let read: (ApprovalReading) -> Void
 
     var body: some View {
@@ -230,7 +235,7 @@ struct ApprovalBody: View {
             }
             if let aside = content.aside { Text(verbatim: aside).foregroundStyle(Palette.secondary) }
             if let message = content.message {
-                ApprovalMessageView(message: message, state: state, session: session, read: read)
+                ApprovalMessageView(message: message, state: state, original: original, read: read)
             }
             if let move = content.move { ApprovalMoveView(move: move, state: state) }
             if !content.fields.isEmpty { ApprovalFieldList(fields: content.fields, names: names, read: read) }

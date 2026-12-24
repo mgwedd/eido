@@ -117,6 +117,33 @@ struct ConnectionsReviewTests {
         #expect(t.model.review == nil)
     }
 
+    @Test("a paused connection also lists where the signed rules let it go and what it signs in for")
+    func places() async throws {
+        let t = try Self()
+        let rules = #"""
+        {"auth":{"scopes":["files.read"],"type":"oauth2"},"egress":{"hosts":[{"host":"files.example.com","methods":["GET"],"pathPrefixes":["/v1"]}]},"name":"drive","operations":[{"defaultTier":"approval","effect":"write","name":"file_move","routes":[{"host":"files.example.com","method":"POST","pathPattern":"/v1/files/{id}"},{"host":"files.example.com","method":"POST","pathPattern":"/v1/files/{id}"}]}]}
+        """#
+        t.gate.prepares("/api/gate/connector-settings/drive/repin", .init(purpose: "manifest.pin", target: "drive", payload: rules))
+        await t.model.openReview(try t.drifted())
+        let review = try #require(t.model.review)
+        #expect(review.places.map(\.title) == ["What it can reach", "What it signs in for", "Move files"])
+        #expect(review.places.map(\.detail) == [
+            "GET files.example.com/v1 and below", "files.read", "POST files.example.com/v1/files/{id}",
+        ])
+    }
+
+    @Test("rules whose hosts or scopes can't be read can't be opened", arguments: [
+        #"{"name":"drive","operations":[{"name":"file_move"}]}"#,
+        #"{"auth":{"scopes":[]},"egress":{"hosts":[{"host":"files.example.com"}]},"name":"drive","operations":[{"name":"file_move"}]}"#,
+    ])
+    func unreadablePlaces(rules: String) async throws {
+        let t = try Self()
+        t.gate.prepares("/api/gate/connector-settings/drive/repin", .init(purpose: "manifest.pin", target: "drive", payload: rules))
+        await t.model.openReview(try t.drifted())
+        #expect(t.model.review == nil)
+        #expect(t.signer.signCount == 0)
+    }
+
     private func updated(hash: String, added: String) throws -> Connector {
         try connectionsTestConnector("drive", #""update":{"manifestHash":"\#(hash)","added":[\#(added)],"removed":["file_delete"]}"#)
     }

@@ -61,39 +61,149 @@ struct ApprovalClock: Equatable, Sendable {
 }
 
 /// How the text of a proposal is put on screen: always as it is, never as markup.
+///
+/// What a screen would not show, or would put out of sight, is written out instead: "[U+202E]",
+/// "[9 empty lines]", "[24 spaces]". What is drawn is all there is, and it looks the way it reads.
+/// The rule is the one the gate holds an assistant's email to (`assistant/email.ts`).
 enum ApprovalText {
-    /// Text with every character that would hide or reorder something written out, as "[U+202E]".
-    /// What is left looks the way it reads.
-    static func visible(_ text: String) -> String {
+    /// A text of any length, such as a body or a note, with its own lines.
+    static func visible(_ text: String) -> String { written(text, isLine: false) }
+
+    /// A value that is one line, such as an address or a title. A line break or a tab in it is
+    /// written out, so it can't pass for a line of eido's own.
+    static func line(_ text: String) -> String { written(text, isLine: true) }
+
+    private static let lineBreak: Unicode.Scalar = "\n"
+    /// As many line breaks, or more than this many spaces, push what follows out of sight.
+    private static let mostBreaks = 6
+    private static let mostSpaces = 20
+    /// More marks than this on one character draw over the text around it.
+    private static let mostMarks = 3
+
+    private static func written(_ text: String, isLine: Bool) -> String {
+        let scalars = Array(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars)
         var out = String.UnicodeScalarView()
-        for scalar in text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars {
-            if isHidden(scalar) {
-                out.append(contentsOf: "[U+\(String(format: "%04X", scalar.value))]".unicodeScalars)
+        var marks = 0
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            var end = index + 1
+            if let emoji = emojiEnd(scalars, index) {
+                end = emoji
+                marks = 0
+                out.append(contentsOf: scalars[index..<end])
+            } else if isBlank(scalar, isLine: isLine) {
+                while end < scalars.count, isBlank(scalars[end], isLine: isLine) { end += 1 }
+                marks = 0
+                let run = blank(scalars[index..<end], isFirst: index == 0, isLast: end == scalars.count)
+                out.append(contentsOf: run.unicodeScalars)
             } else {
-                out.append(scalar)
+                marks = isMark(scalar) ? marks + 1 : 0
+                if marks > mostMarks || isUnseen(scalar) {
+                    out.append(contentsOf: "[U+\(String(format: "%04X", scalar.value))]".unicodeScalars)
+                } else {
+                    out.append(scalar)
+                }
             }
+            index = end
         }
         return String(out)
     }
 
-    /// Control characters, invisible spaces, and marks that change the direction of what follows.
-    /// The joiners inside emoji and some scripts are left alone.
-    private static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x09, 0x0A: false
-        case 0x00..<0x20, 0x7F..<0xA0: true
-        case 0xAD, 0x200B, 0x2028, 0x2029, 0x202A...0x202E, 0x2060...0x2064, 0x2066...0x206F, 0xFEFF: true
-        case 0xE0000...0xE007F: true
+    // MARK: Emoji
+
+    /// Where the emoji that starts at `index` ends, or nil when none does. Only inside one may a
+    /// joiner stand between two pictures, and one mark for the coloured form after a picture.
+    private static func emojiEnd(_ scalars: [Unicode.Scalar], _ index: Int) -> Int? {
+        func value(_ place: Int) -> UInt32 { place < scalars.count ? scalars[place].value : 0 }
+        if isKeycap(scalars[index].value), value(index + 1) == 0xFE0F, value(index + 2) == 0x20E3 { return index + 3 }
+        guard isPicture(scalars[index]) else { return nil }
+        var end = index + 1
+        while true {
+            if value(end) == 0xFE0F || isSkinTone(value(end)) { end += 1 }
+            guard value(end) == 0x200D, end + 1 < scalars.count, isPicture(scalars[end + 1]) else { return end }
+            end += 2
+        }
+    }
+
+    /// The digits, # and *, which are emoji only as keycaps.
+    private static func isKeycap(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x23, 0x2A, 0x30...0x39: true
         default: false
         }
     }
 
-    /// Any value of a payload in plain words, or nil when it can't be shown exactly.
-    static func plain(_ value: JSONValue) -> String? {
+    private static func isSkinTone(_ value: UInt32) -> Bool { (0x1F3FB...0x1F3FF).contains(value) }
+
+    /// Extended_Pictographic, which Swift has no property for: every emoji but the keycaps, the skin
+    /// tones and the letters that flags are made of.
+    private static func isPicture(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return value > 0x7F && scalar.properties.isEmoji && !isSkinTone(value) && !(0x1F1E6...0x1F1FF).contains(value)
+    }
+
+    // MARK: What a screen does not show
+
+    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        if (0x20...0x7E).contains(scalar.value) { return false }
+        // The empty braille cell is drawn as nothing.
+        if scalar.value == 0x2800 || scalar.properties.isDefaultIgnorableCodePoint { return true }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .privateUse, .surrogate, .lineSeparator, .paragraphSeparator: return true
+        default: return false
+        }
+    }
+
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        guard scalar.value >= 0x300 else { return false }
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: return true
+        default: return false
+        }
+    }
+
+    // MARK: Blank space
+
+    private static func isBlank(_ scalar: Unicode.Scalar, isLine: Bool) -> Bool {
+        switch scalar.value {
+        case 0x20: true
+        case 0x09, 0x0A: !isLine
+        case ..<0x80: false
+        default: scalar.properties.generalCategory == .spaceSeparator
+        }
+    }
+
+    /// A run of blank space as it is, or in words when it would push what follows out of sight.
+    private static func blank(_ run: ArraySlice<Unicode.Scalar>, isFirst: Bool, isLast: Bool) -> String {
+        let breaks = run.reduce(0) { count, scalar in scalar == lineBreak ? count + 1 : count }
+        guard breaks >= mostBreaks, let first = run.firstIndex(of: lineBreak), let last = run.lastIndex(of: lineBreak)
+        else {
+            return run.split(separator: lineBreak, omittingEmptySubsequences: false).map(spaces).joined(separator: "\n")
+        }
+        // At either end of the text there is one more, with no words beside the break.
+        let empty = breaks - 1 + (isFirst ? 1 : 0) + (isLast ? 1 : 0)
+        let before = isFirst ? "" : spaces(run[..<first]) + "\n"
+        let after = isLast ? "" : "\n" + spaces(run[(last + 1)...])
+        return "\(before)[\(empty) empty lines]\(after)"
+    }
+
+    private static func spaces(_ run: ArraySlice<Unicode.Scalar>) -> String {
+        guard run.count <= mostSpaces else { return "[\(run.count) spaces]" }
+        var text = String.UnicodeScalarView()
+        text.append(contentsOf: run)
+        return String(text)
+    }
+
+    // MARK: Values
+
+    /// Any value of a payload in plain words, or nil when it can't be shown exactly. Only a text of
+    /// any length keeps its own lines.
+    static func plain(_ value: JSONValue, isLong: Bool = false) -> String? {
         switch value {
         case .null: return "None"
         case .bool(let flag): return flag ? "Yes" : "No"
-        case .string(let text): return text.isEmpty ? "Empty" : visible(text)
+        case .string(let text): return text.isEmpty ? "Empty" : isLong ? visible(text) : line(text)
         case .number(let number):
             if number.rounded() != number { return "\(number)" }
             // Past this a double no longer holds every whole number, so it could show another one.
@@ -101,12 +211,12 @@ enum ApprovalText {
             return String(Int64(number))
         case .array(let items):
             guard !items.isEmpty else { return "None" }
-            return all(items.map(plain))?.joined(separator: ", ")
+            return all(items.map { plain($0) })?.joined(separator: ", ")
         case .object(let members):
             guard !members.isEmpty else { return "None" }
             let parts = members.keys.sorted().map { key -> String? in
                 guard let member = members[key], let text = plain(member) else { return nil }
-                return "\(visible(key)): \(text)"
+                return "\(line(key)): \(text)"
             }
             return all(parts)?.joined(separator: "; ")
         }
@@ -118,19 +228,35 @@ enum ApprovalText {
         return found.count == parts.count ? found : nil
     }
 
+    // MARK: Long texts
+
     /// The start of a long text, or nil when the text is short enough to show whole.
     static func excerpt(_ text: String, characters: Int = 420, lines: Int = 12) -> String? {
         let all = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard text.count > characters * 3 / 2 || all.count > lines + 4 else { return nil }
+        guard text.unicodeScalars.count > characters * 3 / 2 || all.count > lines + 4 else { return nil }
         var start = all.prefix(lines).joined(separator: "\n")
-        if start.count > characters {
-            start = String(start.prefix(characters))
+        if start.unicodeScalars.count > characters {
+            start = String(start[..<end(of: start[...], within: characters)])
             if let space = start.lastIndex(where: \.isWhitespace) { start = String(start[..<space]) }
         }
         return start.trimmingCharacters(in: .whitespacesAndNewlines) + "\u{2026}"
     }
 
     static func words(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+
+    /// How far `text` goes in `size` scalars without parting a character. One character can be made
+    /// of any number of scalars and be drawn as wide as they are, so they are what is counted.
+    private static func end(of text: Substring, within size: Int) -> Substring.Index {
+        var end = text.startIndex
+        var left = size
+        while end < text.endIndex {
+            let next = text.index(after: end)
+            left -= text.unicodeScalars.distance(from: end, to: next)
+            guard left >= 0 else { break }
+            end = next
+        }
+        return end
+    }
 
     /// A long text in pieces small enough to draw one at a time, cut between lines. Only a single
     /// line that is longer than a piece is cut inside it.
@@ -144,14 +270,19 @@ enum ApprovalText {
             size = 0
         }
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            if size + line.count > characters { close() }
             var rest = line
-            while rest.count > characters {
-                pieces.append(String(rest.prefix(characters)))
-                rest = rest.dropFirst(characters)
+            var left = line.unicodeScalars.count
+            if size + left > characters { close() }
+            while left > characters {
+                let fits = end(of: rest, within: characters)
+                // A single character that is longer than a piece is a piece of its own.
+                let cut = fits > rest.startIndex ? fits : rest.index(after: fits)
+                pieces.append(String(rest[..<cut]))
+                left -= rest.unicodeScalars.distance(from: rest.startIndex, to: cut)
+                rest = rest[cut...]
             }
             current.append(rest)
-            size += rest.count + 1
+            size += left + 1
         }
         close()
         return pieces
