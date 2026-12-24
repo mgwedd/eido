@@ -102,6 +102,29 @@ describe("two hundred thousand characters of near-matches", () => {
     quickly(() => findPrivate(text, options))
   })
 
+  it.each(
+    ["\t", " ", "\n", "."].flatMap((sign) =>
+      [
+        "password",
+        "password for",
+        "password is",
+        "code is",
+        "-----BEGIN AAA-----",
+      ].flatMap((said) => [
+        [said, sign, ""],
+        [said, sign, "x"],
+      ])
+    )
+  )(
+    "is read quickly: %j, then one run of %j, then %j",
+    (said, sign, end) => {
+      const text = `${said}${sign.repeat(LONG)}${end}`
+      quickly(() => findPrivate(text, options))
+      quickly(() => holdsPassword(text))
+    },
+    60_000
+  )
+
   it("answers a mix of them quickly", () => {
     const text = `${"A1-".repeat(4_000)} ${"at ".repeat(4_000)} ${"password ".repeat(1_000)}`
     quickly(() => maskedText(maskText(text, options)))
