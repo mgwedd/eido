@@ -1326,7 +1326,7 @@ describe("phoneHandler: authenticated settings reads", () => {
             entry.seq !== executed.seq && entry.description !== undefined
         )
         .map((entry) => [entry.action, entry.description])
-    ).toEqual([["intent.transition", "Allowed by your permission settings"]])
+    ).toEqual([["intent.transition", "Allowed by your rules"]])
   })
 
   it("rejects malformed and unsupported audit page query parameters", async () => {

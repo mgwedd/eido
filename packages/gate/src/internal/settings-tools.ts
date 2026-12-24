@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
-  FORBIDDEN_SETTINGS_TOOLS,
+  isForbiddenSettingsTool,
   validateGateSettingsTools,
 } from "@eido/schemas"
 import type { GateSettingsTools } from "@eido/schemas"
@@ -24,8 +24,7 @@ const STRICTNESS: Readonly<Record<Limit["approval"], number>> = {
 function problem({ tools }: GateSettingsTools): string | undefined {
   const names = tools.map((tool) => tool.name)
   if (new Set(names).size !== names.length) return "a tool is listed twice"
-  const forbidden: readonly string[] = FORBIDDEN_SETTINGS_TOOLS
-  return names.some((name) => forbidden.includes(name))
+  return names.some(isForbiddenSettingsTool)
     ? "a tool that is never offered is named"
     : undefined
 }

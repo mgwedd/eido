@@ -4,6 +4,7 @@ import {
   KIND_ACCESS,
   REVIEWED_MANIFESTS,
   validateConnectorManifest,
+  takeOffers,
 } from "@eido/schemas"
 import type { AssistantSurface, ConnectorManifest } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
@@ -28,7 +29,7 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createExecutor } from "../executor"
-import { accessState } from "../access/layers"
+import { accessHash, accessState, closeAccess } from "../access/layers"
 import { createThingsTransport, THINGS_WRITERS } from "../things/things-writers"
 import { ArgumentError } from "./args"
 import { openRules } from "./rules.test-support"
@@ -211,6 +212,63 @@ describe("offeredTools", () => {
         (tool) => tool.name
       )
     )
+  })
+
+  const opening = (lines: [area: string, see: number][]) => {
+    current = setup(withApple())
+    const { db } = current
+    signedAccess(db, {
+      lines: lines.map(([area, see]) => ({
+        party: "claude",
+        thing: `area:${area}`,
+        see,
+        hide: [],
+      })),
+    })
+    const access = { party: "claude", access: () => accessState(db) }
+    return offeredTools(db, ["answers"], access).map(advertisedDescription)
+  }
+
+  it("offers questions only where eido can answer from what is open, and names those areas", () => {
+    // A payment is no document, so an answer never draws on one.
+    expect(opening([["money", 100]])).toEqual([])
+    current?.cleanup()
+    // An answer is a summary: who and when is not enough for one.
+    expect(opening([["email", 25]])).toEqual([])
+    current?.cleanup()
+    const [described] = opening([
+      ["todos", 100],
+      ["money", 100],
+      ["email", 45],
+      ["texts", 20],
+    ])
+    expect(described).toMatch(
+      /It answers from what is open to you now: email, to-dos\.$/
+    )
+  })
+
+  it("offers no questions before the owner has rules of their own, though to-dos are open", () => {
+    current = setup(withApple())
+    const { db } = current
+    expect(accessState(db).layers[0]?.lines).toContainEqual(
+      expect.objectContaining({
+        party: "claude",
+        thing: "area:todos",
+        see: 100,
+      })
+    )
+    expect(names(["answers"])).toEqual([])
+    // Closing something, or taking none of the new defaults, takes no passkey and opens it to nobody.
+    const rules = accessState(db).layers[0]
+    if (rules === undefined) throw new Error("no rules")
+    closeAccess(db, {
+      rules: takeOffers(rules, false, ["claude"], new Set()),
+      replaces: accessHash(accessState(db).layers),
+    })
+    expect(accessState(db).chosen).toBe(true)
+    expect(names(["answers"])).toEqual([])
+    signedAccess(db, rules)
+    expect(names(["answers"])).toEqual(["ask_local"])
   })
 
   it("offers no proposal in an area the owner closed to changes", () => {
@@ -1925,10 +1983,7 @@ describe("what a proposal tool says about approval", () => {
       offeredTools(s.db, ["proposals"], {
         party: "claude",
         access: () => accessState(s.db),
-      }).map(({ tool, unasked }) => [
-        tool.name,
-        advertisedDescription(tool, unasked),
-      ])
+      }).map((offer) => [offer.tool.name, advertisedDescription(offer)])
     )
   }
   const WAITS = "It waits for the owner to approve it in eido."

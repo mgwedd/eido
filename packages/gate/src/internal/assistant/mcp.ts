@@ -95,11 +95,12 @@ export function negotiateVersion(requested: unknown): string {
   return match ?? SUPPORTED_PROTOCOL_VERSIONS[0]
 }
 
-function descriptor({ tool, unasked }: AssistantOffer) {
+function descriptor(offer: AssistantOffer) {
+  const { tool } = offer
   return {
     name: tool.name,
     title: tool.title,
-    description: advertisedDescription(tool, unasked),
+    description: advertisedDescription(offer),
     inputSchema: tool.inputSchema,
     annotations: {
       readOnlyHint: tool.readOnly,
@@ -266,7 +267,11 @@ export function createAssistantServer(
       JSON.stringify(
         options
           .offers()
-          .map(({ tool, unasked }) => [tool.name, unasked ?? "waits"])
+          .map(({ tool, unasked, areas = [] }) => [
+            tool.name,
+            unasked ?? "waits",
+            ...areas,
+          ])
       )
     )
 

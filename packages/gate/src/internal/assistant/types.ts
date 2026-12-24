@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { AccessState } from "../access/layers"
 import type { StepRules } from "../decisions/places"
 import type { Handler } from "../http"
 import type { MailSender } from "../mail-senders"
@@ -8,7 +9,8 @@ import type { AssistantWork } from "./work"
 // What the remote assistant's tools share: what a call gets and what it answers.
 
 /** The owner's rules in force: the layers every reading and step is decided by. */
-export type AccessNow = Pick<StepRules, "layers" | "carried">
+export type AccessNow = Pick<StepRules, "layers" | "carried"> &
+  Pick<AccessState, "carriedOver">
 
 export type AssistantContext = {
   db: DatabaseSync

@@ -61,12 +61,29 @@ describe("tool registry refusals", () => {
 
   it("lists the capabilities the invariants rule out", () => {
     expect([...FORBIDDEN_TOOLS].sort()).toEqual([
+      "access_rules_change",
       "money_move",
+      "passkey_add",
       "passkey_revoke",
       "permanent_delete",
       "permission_override_set",
+      "stack_control",
       "update_install",
     ])
+  })
+
+  it.each([
+    "access_close",
+    "rules_access_prepare",
+    "passkey_recover",
+    "stack_stop",
+    "stack_settings_set",
+    "control_narrow",
+    "login_item_set",
+  ])("invariant: refuses %s, which the owner alone may do", (name) => {
+    expect(() => createRegistry([tool(name, "read")])).toThrow(
+      `tool "${name}" is never offered`
+    )
   })
 
   it("rejects a duplicate name", () => {

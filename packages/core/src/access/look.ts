@@ -10,7 +10,9 @@ import { queuedModelClient } from "../extraction/ingest"
 import { readSummary, readTopics } from "./cache"
 import { judgeUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
+import type { AccessRules } from "./rules"
 import { TOPIC_LINE, summaryLength } from "./summary"
+import type { SummaryWanted } from "./summary"
 import { cutToWords } from "./text"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
@@ -50,8 +52,10 @@ export interface LookDeps {
   wanted: (
     unit: AccessUnit,
     topics: readonly AccessTopic[],
-    length?: number
+    summary?: SummaryWanted
   ) => void
+  /** The owner's words for sensitive subjects. */
+  terms: () => AccessRules["terms"]
   now?: () => number
   deadlineMs?: number
 }
@@ -166,25 +170,27 @@ export function createLook(deps: LookDeps): Look {
 
   async function summary(
     unit: AccessUnit,
-    length: number,
+    wanted: SummaryWanted,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<string | undefined> {
+    const { length, hide } = wanted
+    const hidden = { hide, terms: deps.terms() }
     // A transaction is one line already, written by code.
     if (unit.area === "money") return cutToWords(unit.text, length)
     const stored =
       model === undefined
         ? undefined
-        : readSummary(db, unit, length, model.modelId)
+        : readSummary(db, unit, length, hidden, model.modelId)
     if (stored?.cap === length) return stored.text
     const made =
       model === undefined
         ? undefined
         : await orNothing(
-            summarizeUnit(asking(model, signal), unit, length),
+            summarizeUnit(asking(model, signal), unit, length, hidden),
             signal
           )
-    if (made === undefined) deps.wanted(unit, [], length)
+    if (made === undefined) deps.wanted(unit, [], wanted)
     // A shorter one is within what the reader may have, and better than none.
     return made ?? stored?.text
   }
@@ -195,7 +201,7 @@ export function createLook(deps: LookDeps): Look {
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<Text> {
-    const { part, cap } = asked
+    const { part, cap, hide } = asked
     const text: Text = {
       id: unit.id,
       names: [...unit.names],
@@ -206,7 +212,12 @@ export function createLook(deps: LookDeps): Look {
     if (unit.about !== undefined) text.about = unit.about
     if (part === "about") {
       if (unit.about !== undefined || unit.text === "") return text
-      const line = await summary(unit, TOPIC_LINE, model, signal)
+      const line = await summary(
+        unit,
+        { length: TOPIC_LINE, hide },
+        model,
+        signal
+      )
       return line === undefined
         ? { ...text, later: true }
         : { ...text, about: line }
@@ -216,7 +227,7 @@ export function createLook(deps: LookDeps): Look {
       return { ...text, text: cutToWords(unit.text, MAX_TEXT_CHARS) }
     const length = summaryLength(cap)
     if (length === 0 || unit.text === "") return text
-    const made = await summary(unit, length, model, signal)
+    const made = await summary(unit, { length, hide }, model, signal)
     return made === undefined
       ? { ...text, later: true }
       : { ...text, summary: made }

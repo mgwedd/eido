@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
 import { simpleParser } from "mailparser"
@@ -16,6 +17,7 @@ import {
 import type { ProposeInput } from "../intents"
 import { mailSenders } from "../mail-senders"
 import type { MailSender } from "../mail-senders"
+import { mailsSentUnasked } from "../mail-unasked"
 import { accessState } from "../access/layers"
 import { mailRules, openRules } from "./rules.test-support"
 import {
@@ -1025,6 +1027,69 @@ describe("the floors under the rules", () => {
       .run(waiting.intentId, waiting.payloadHash, id)
     expect(await m.execute(id)).toEqual({ ok: false, code: "invalid_state" })
     expect(m.gmail.sent).toHaveLength(1)
+  })
+})
+
+describe("the mails core is told not to count as the owner's", () => {
+  const at = new Date(START).toISOString()
+
+  it("invariant: names every email that went without the owner's passkey", async () => {
+    const m = await made(1, { allow: ["ada@example.com"] })
+    expect(mailsSentUnasked(m.s.db)).toEqual([])
+    const signed = await m.email({ to: ["bea@example.com"] })
+    m.approve(signed.id)
+    m.gmail.answer = () => Response.json({ id: "sent-signed" })
+    await m.execute(signed.id)
+    expect(mailsSentUnasked(m.s.db)).toEqual([])
+    m.gmail.answer = () => Response.json({ id: "sent-unasked" })
+    expect((await m.email()).state).toBe("executed")
+    expect(mailsSentUnasked(m.s.db)).toEqual([{ at, ref: "sent-unasked" }])
+  })
+
+  it("names one that may have gone, without an id", async () => {
+    const m = await made(1, { allow: ["ada@example.com"] })
+    m.gmail.answer = () => new Response("", { status: 500 })
+    expect((await m.email()).state).toBe("approved")
+    expect(mailsSentUnasked(m.s.db)).toEqual([{ at }])
+  })
+
+  it("leaves out one to people the owner approved an email to, unless it went to others too", async () => {
+    const m = await made(2, { allow: ["cy@example.com"] })
+    const first = await m.email()
+    m.approve(first.id)
+    await m.execute(first.id)
+    expect((await m.email({ subject: "Again" })).state).toBe("executed")
+    expect(mailsSentUnasked(m.s.db)).toEqual([])
+    m.gmail.answer = () => Response.json({ id: "sent-both" })
+    const both = await m.email({
+      to: ["ada@example.com", "cy@example.com"],
+      subject: "Both",
+    })
+    expect(both.state).toBe("executed")
+    expect(mailsSentUnasked(m.s.db)).toEqual([{ at, ref: "sent-both" }])
+  })
+
+  it("says nothing rather than leave some out when there are too many", async () => {
+    const m = await made(1, { allow: ["ada@example.com"] })
+    const { id } = await m.email()
+    m.s.db.exec(
+      `CREATE TEMP TABLE one AS SELECT * FROM intents WHERE id = '${id}'; BEGIN`
+    )
+    const add = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        const copy = randomUUID()
+        m.s.db.prepare("UPDATE one SET id = ?").run(copy)
+        m.s.db.exec("INSERT INTO intents SELECT * FROM one")
+        m.s.db
+          .prepare("INSERT INTO execution_attempts VALUES (?, 'execute', ?)")
+          .run(copy, at)
+      }
+    }
+    add(1999)
+    expect(mailsSentUnasked(m.s.db)).toHaveLength(2000)
+    add(1)
+    expect(mailsSentUnasked(m.s.db)).toBeUndefined()
+    m.s.db.exec("COMMIT")
   })
 })
 

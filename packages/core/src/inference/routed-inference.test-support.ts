@@ -277,6 +277,7 @@ export type Owner = {
   /** Prepares a list and returns the gate's reply without signing it. */
   prepareRoutes: (buckets: readonly InferenceBucket[]) => Promise<ControlReply>
   setKey: (vendor: InferenceVendor, key: string) => Promise<ControlReply>
+  /** Taking a key away needs no signature. */
   removeKey: (vendor: InferenceVendor) => Promise<ControlReply>
 }
 
