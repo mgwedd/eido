@@ -5,9 +5,13 @@ import {
   APPLE_CALENDAR_CONNECTOR,
   appleCalendarCovers,
 } from "../connectors/apple-calendar/sync"
+import { isIanaTimezone } from "../profile/validate"
 import { dayOf, localDay } from "../triage/day"
 
-/** GET /today/events (#833): today's Apple Calendar events, or those of `?day=YYYY-MM-DD`. */
+/**
+ * GET /today/events (#833): today's Apple Calendar events, or those of `?day=YYYY-MM-DD`, in the
+ * owner's zone or, with `day`, the one `?timezone=` names.
+ */
 export const TODAY_EVENTS_PATH = "/today/events"
 
 /** The gate's `lastError` for a connector it disabled after the platform refused access. */
@@ -99,6 +103,20 @@ export type TodayEventsRouteResult =
     }
 
 /**
+ * The zone a named day is read in: the one `timezone` in `params` names, or undefined for the
+ * owner's. Read only beside a `day`.
+ */
+function requestedZone(
+  params: URLSearchParams
+): { zone: string | undefined } | { error: string } {
+  const [zone, ...rest] = params.has("day") ? params.getAll("timezone") : []
+  if (zone === undefined) return { zone: undefined }
+  if (rest.length > 0 || zone.length > 64 || !isIanaTimezone(zone))
+    return { error: "must be one IANA time zone" }
+  return { zone }
+}
+
+/**
  * The day `params` asks for: null for none (today), or an error message for anything but one real
  * date within `MAX_DAYS_FROM_TODAY` of `today`.
  */
@@ -119,9 +137,17 @@ function requestedDay(
   return { day }
 }
 
+/** Whether an all-day event, whose end date is the day after its last, is on `date` as written. */
+function isOnDate(event: Row, date: string): boolean {
+  const first = event.start.slice(0, 10)
+  return first <= date && (date < event.end.slice(0, 10) || date === first)
+}
+
 /**
- * The current Apple Calendar events that overlap one local day in `timezone`: the day containing
- * `now`, or the one `day` in `params` names. Earliest start first (all-day events share the day's
+ * The current Apple Calendar events that overlap one local day in the owner's zone: the day
+ * containing `now`, or the one `day` in `params` names, read in the zone `timezone` in `params`
+ * names when it does. In such a zone an all-day event counts by its dates as written, since its
+ * instants are midnights on the owner's Mac. Earliest start first (all-day events share the day's
  * first instant, so ties go by uid). An event overlaps when it starts before the day ends and ends
  * after the day starts; an event with no length counts when it starts within the day. Titles are
  * cut at 200 characters and at most 200 events are listed. A connector `health` that is not null
@@ -132,19 +158,22 @@ function requestedDay(
 export function todayEventsRoute(
   db: DatabaseSync,
   params: URLSearchParams,
-  timezone: string,
+  ownZone: string,
   now: Date,
   health: HealthCause | null
 ): TodayEventsRouteResult {
+  const invalid = (field: string, message: string): TodayEventsRouteResult => ({
+    ok: false,
+    code: "invalid",
+    message: "invalid input",
+    fields: [{ field, message }],
+  })
+  const asking = requestedZone(params)
+  if ("error" in asking) return invalid("timezone", asking.error)
+  const timezone = asking.zone ?? ownZone
   const today = localDay(now, timezone)
   const asked = requestedDay(params, today.date)
-  if ("error" in asked)
-    return {
-      ok: false,
-      code: "invalid",
-      message: "invalid input",
-      fields: [{ field: "day", message: asked.error }],
-    }
+  if ("error" in asked) return invalid("day", asked.error)
   const day = asked.day === null ? today : dayOf(asked.day, timezone)
   const dayStart = Date.parse(day.start)
   const dayEnd = Date.parse(day.end)
@@ -160,8 +189,10 @@ export function todayEventsRoute(
       const event = readRow(row)
       if (event === null) return []
       const overlaps =
-        event.startMs < dayEnd &&
-        (event.endMs > dayStart || event.startMs >= dayStart)
+        event.allDay && asking.zone !== undefined
+          ? isOnDate(event, day.date)
+          : event.startMs < dayEnd &&
+            (event.endMs > dayStart || event.startMs >= dayStart)
       return overlaps ? [event] : []
     })
     .sort(

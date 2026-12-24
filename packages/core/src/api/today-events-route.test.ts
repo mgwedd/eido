@@ -395,6 +395,73 @@ describe("GET /today/events?day=", () => {
     expect((await today("?day=2031-03-03")).date).toBe("2031-03-03")
     expect((await request("GET", "?day=2029-02-28")).status).toBe(422)
   })
+
+  describe("with ?timezone=", () => {
+    const AUCKLAND = "timezone=Pacific%2FAuckland"
+
+    test("the day is a day in the named zone, which the answer names", async () => {
+      // Auckland is at UTC+13 on 10 March 2030: the day is 11:00Z on the 9th to 11:00Z on the 10th.
+      index([
+        timed("before", at("10:30", "2030-03-09"), at("10:45", "2030-03-09")),
+        timed("first", at("11:00", "2030-03-09"), at("11:30", "2030-03-09")),
+        timed("last", at("10:30", "2030-03-10"), at("10:45", "2030-03-10")),
+        timed("after", at("11:00", "2030-03-10"), at("11:30", "2030-03-10")),
+      ])
+      const body = await today(`?${AUCKLAND}&day=2030-03-10`)
+      expect(body).toMatchObject({
+        timezone: "Pacific/Auckland",
+        date: "2030-03-10",
+      })
+      expect(ids(body)).toEqual(["first", "last"])
+    })
+
+    test("the range is counted from the date it is there", async () => {
+      // 2 March 2030 in Auckland, 1 March in the owner's UTC.
+      now = new Date("2030-03-01T23:30:00.000Z")
+      expect((await today(`?${AUCKLAND}&day=2031-03-03`)).date).toBe(
+        "2031-03-03"
+      )
+      expect((await request("GET", `?${AUCKLAND}&day=2029-02-28`)).status).toBe(
+        422
+      )
+    })
+
+    test("an all-day event is on the dates it is written with", async () => {
+      const trip = (uid: string, first: string, after: string) =>
+        timed(uid, `${first}T00:00:00-10:00`, `${after}T00:00:00-10:00`, {
+          allDay: true,
+        })
+      index([
+        trip("day-before", "2030-03-09", "2030-03-10"),
+        trip("that-day", "2030-03-10", "2030-03-11"),
+        trip("days-around", "2030-03-08", "2030-03-12"),
+        trip("day-after", "2030-03-11", "2030-03-12"),
+      ])
+      expect(ids(await today(`?${AUCKLAND}&day=2030-03-10`)).sort()).toEqual([
+        "days-around",
+        "that-day",
+      ])
+    })
+
+    test("without a day it changes nothing", async () => {
+      expect(await today(`?${AUCKLAND}`)).toEqual(await today())
+    })
+
+    test.each([
+      ["empty", "timezone="],
+      ["not a zone", "timezone=Mars%2FOlympus"],
+      ["an offset", "timezone=%2B13:00"],
+      ["given twice", `${AUCKLAND}&timezone=Etc%2FUTC`],
+    ])("a zone that is %s is refused", async (_name, query) => {
+      const response = await request("GET", `?day=2030-03-10&${query}`)
+      const body = (await response.json()) as CoreApiError
+      expect(response.status).toBe(422)
+      expect(body.error).toMatchObject({
+        code: "invalid",
+        fields: [{ field: "timezone", message: "must be one IANA time zone" }],
+      })
+    })
+  })
 })
 
 describe("GET /today/events availability", () => {
