@@ -265,7 +265,7 @@ export function MailView() {
       : "Could not load your mail."
 
   return (
-    <div className="-mx-4 -mt-4 flex flex-1 items-start md:-mx-8 md:-mt-6 md:-mb-12">
+    <div className="flex min-w-0 flex-1 items-start">
       <section
         aria-label="Mail list"
         className={cn(
