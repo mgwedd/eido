@@ -107,7 +107,21 @@ describe("proposing", () => {
     }
   )
 
+  it.each([{}, { notes: "By Friday" }, { title: " ", when: "today" }])(
+    "things.add_todo with no words, %j, is refused at propose time",
+    (args) => {
+      const s = fresh([manifest("things", THINGS_OPS)])
+      expect(proposeKind(s, { kind: "things.add_todo", args })).toEqual({
+        ok: false,
+        code: "invalid_payload",
+        errors: ["$.args.title: a to-do needs a title"],
+      })
+      expect(intentCount(s)).toBe(0)
+    }
+  )
+
   it.each([
+    ["things.add_todo", { text: "Water the plants" }],
     ["things.add_todo", { title: "Water the plants", when: "evening" }],
     ["things.add_project", { title: "Garden", when: "evening" }],
     ["things.update_todo", { id: "todo-1", when: "tomorrow" }],

@@ -44,6 +44,7 @@ import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
 import { recipientErrors } from "./recipients"
 import { isSettledReason } from "./settled-reasons"
+import { todoWords } from "./things/todo-words"
 import { atomically } from "./transaction"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
@@ -439,6 +440,11 @@ function check(value: unknown): Checked {
     const error = appleEventDatesError(result.value.args)
     if (error !== undefined) return { ok: false, errors: [error] }
   }
+  if (
+    result.value.kind === "things.add_todo" &&
+    todoWords(result.value.args).title === ""
+  )
+    return { ok: false, errors: ["$.args.title: a to-do needs a title"] }
   const recipients = recipientErrors(result.value)
   if (recipients.length > 0) return { ok: false, errors: recipients }
   let canonical: string
