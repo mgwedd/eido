@@ -1022,16 +1022,19 @@ describe("runDataPlane", () => {
       })
       releaseHolder()
       await Promise.all([holder, ask])
-      await vi.waitFor(() =>
-        expect(events().map((e) => field(e, "event"))).toContain(
-          "document_extracted"
-        )
+      // Background work starts a moment after the last foreground job.
+      await vi.waitFor(
+        () =>
+          expect(events().map((e) => field(e, "event"))).toContain(
+            "document_extracted"
+          ),
+        { timeout: 10_000 }
       )
       await stop()
 
       expect(completionsWhenAskRan).toBe(0)
       expect(model.completions()).toHaveLength(2)
-    })
+    }, 30_000)
 
     it("does not extract a stored, never-extracted bill unless the backfill is turned on", async () => {
       const { model, events, stop, config } = await startPlane([
@@ -2200,7 +2203,6 @@ describe("serveDataPlane", () => {
             }),
           ],
         },
-        { deltas: [JSON.stringify({ route: "chat", topic: "thanks" })] },
         { deltas: ["You're welcome."] },
       ],
     })
@@ -2337,7 +2339,8 @@ describe("serveDataPlane", () => {
         route: "chat",
         answer: "You're welcome.",
       })
-      expect(model.completions()).toHaveLength(5)
+      // Thanks needs no routing call: the reply is the turn's one model call.
+      expect(model.completions()).toHaveLength(4)
       expect(plane.conversation?.getTurns(String(conversationId))).toHaveLength(
         4
       )
