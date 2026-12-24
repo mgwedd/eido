@@ -55,6 +55,14 @@ describe("SimpleFIN client", () => {
     })
   })
 
+  it("outlasts the 30 seconds the gate gives a read, so the gate records why it failed", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout")
+    const { client } = clientAnswering(Response.json({ accounts: [] }))
+    await client.getAccounts()
+    expect(timeout.mock.calls[0]?.[0]).toBeGreaterThan(30_000)
+    timeout.mockRestore()
+  })
+
   it("names each requested account as a repeated account parameter", async () => {
     const { send, client } = clientAnswering(Response.json({ accounts: [] }))
     await client.getAccounts({ startDate: 100, accounts: ["ACT-1", "ACT 2"] })

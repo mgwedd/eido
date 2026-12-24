@@ -172,6 +172,26 @@ describe("the daily budget on Google reads", () => {
     })
   })
 
+  test("gives back a call that never connected: Google cannot have counted it", async () => {
+    const db = pinnedDb()
+    cleanups.push(() => db.close())
+    const google = scriptedGoogle()
+    google.send.mockRejectedValueOnce(
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("ENOTFOUND"), {
+          code: "ENOTFOUND",
+          syscall: "getaddrinfo",
+        }),
+      })
+    )
+    const read = await readProxy({ db, google, clock: { at: NOW } })
+    expect((await read()).status).toBe(502)
+    expect(health(db, NOW)).toMatchObject({
+      lastError: "unreachable",
+      requestsToday: 0,
+    })
+  })
+
   test("counts failed calls: three 404s spend a budget of three", async () => {
     const db = pinnedDb()
     cleanups.push(() => db.close())
