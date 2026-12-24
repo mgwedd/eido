@@ -83,10 +83,12 @@ describe("connectorProblem", () => {
     ])
   })
 
-  test("a refusal of Messages is Full Disk Access, fixed on the Mac only", () => {
+  test("a refusal of Messages is Full Disk Access, and leads to its setup steps", () => {
     expect(connectorProblem(refused("messages"), NOW)).toEqual({
       why: "The Messages reader is not allowed to read your messages.",
       step: "Allow the Messages reader Full Disk Access on the Mac, then run “pnpm stack:gate connect messages” there.",
+      href: "/admin/connectors#connector-messages",
+      linkLabel: "Set up",
       needsOwner: true,
     })
   })

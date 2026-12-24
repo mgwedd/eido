@@ -6,8 +6,10 @@ import type {
   GateMessagesAllowlist,
   GateMessagesAllowlistPrepared,
   GateMessagesConversations,
+  GateMessagesSetup,
   MessagesConversation,
 } from "@eido/schemas"
+import type { ConversationEntry } from "@/lib/messages-choice"
 import type { PreparedAllowlist } from "@/lib/messages-conversations"
 
 /** A Wednesday at noon, local time: the "now" the last-activity column is read against. */
@@ -26,66 +28,153 @@ const conversation = (
   displayName: null,
   participants: [],
   lastMessageAt: null,
+  writtenTo: true,
   ...over,
 })
 
-const direct = conversation("chat-0001", {
-  participants: ["+1 555 0101"],
-  lastMessageAt: at(9, 7, 9, 14),
-})
-const groupOfThree = conversation("chat-0002", {
-  style: "group",
-  displayName: "Trip planning",
-  participants: ["+1 555 0102", "+1 555 0103", "+1 555 0104"],
-  lastMessageAt: at(9, 6),
-})
-const email = conversation("chat-0003", {
-  participants: ["friend@example.invalid"],
-  lastMessageAt: at(9, 5),
-})
-const sms = conversation("chat-0004", {
-  service: "SMS",
-  participants: ["+1 555 0105"],
-  lastMessageAt: at(8, 3),
-})
-const smsGroup = conversation("chat-0005", {
-  service: "SMS",
-  style: "group",
-  participants: ["+1 555 0106", "+1 555 0107"],
-  lastMessageAt: new Date(2025, 2, 14, 12, 0).toISOString(),
-})
-const quiet = conversation("chat-0006", {
-  participants: ["sample@example.invalid"],
+/** The Contacts names; every other handle has none. */
+const NAMES: Readonly<Record<string, string>> = {
+  "+15555550101": "Sam Rivera",
+  "+15555550102": "Ana Lima",
+  "+15555550105": "Sam Rivera",
+  "+15555550109": "Kim Osei",
+}
+
+const entry = (
+  over: MessagesConversation,
+  open: ConversationEntry["open"] = null
+): ConversationEntry => ({
+  conversation: over,
+  open,
+  names: over.participants.flatMap((handle) => {
+    const name = NAMES[handle]
+    return name === undefined ? [] : [{ handle, name }]
+  }),
 })
 
-/** The conversations the reader reports; the owner signed `direct` and `email`. */
-const entries: GateMessagesConversations = {
+/** The signed choice, written out by hand: one chat with Sam and the friend without a name. */
+const signedList: GateMessagesAllowlist = {
+  conversations: ["chat-sam", "chat-friend"],
+}
+
+/** What the reader reports, newest first. Two of the chats are with Sam's one number. */
+const data: GateMessagesConversations = {
+  allowlist: signedList,
+  contacts: "granted",
   conversations: [
-    { conversation: direct, approved: true },
-    { conversation: groupOfThree, approved: false },
-    { conversation: email, approved: true },
-    { conversation: sms, approved: false },
-    { conversation: smsGroup, approved: false },
-    { conversation: quiet, approved: false },
+    entry(
+      conversation("chat-sam", {
+        participants: ["+15555550101"],
+        lastMessageAt: at(9, 7, 9, 14),
+      }),
+      "picked"
+    ),
+    entry(
+      conversation("chat-trip", {
+        style: "group",
+        displayName: "Trip planning",
+        participants: ["+15555550102", "+15555550103"],
+        lastMessageAt: at(9, 6),
+      })
+    ),
+    entry(
+      conversation("chat-friend", {
+        participants: ["friend@example.invalid"],
+        lastMessageAt: at(9, 5),
+      }),
+      "picked"
+    ),
+    entry(
+      conversation("chat-sam-sms", {
+        service: "SMS",
+        participants: ["+15555550101"],
+        lastMessageAt: at(8, 20),
+        writtenTo: false,
+      })
+    ),
+    entry(
+      conversation("chat-sam-work", {
+        service: "SMS",
+        participants: ["+15555550105"],
+        lastMessageAt: at(8, 3),
+      })
+    ),
+    entry(
+      conversation("chat-code", {
+        service: "SMS",
+        participants: ["72345"],
+        lastMessageAt: at(7, 1),
+      })
+    ),
+    entry(
+      conversation("chat-untitled", {
+        service: "SMS",
+        style: "group",
+        participants: ["+15555550106", "+15555550107"],
+        lastMessageAt: new Date(2025, 2, 14, 12, 0).toISOString(),
+      })
+    ),
+    entry(
+      conversation("chat-kim", {
+        participants: ["+15555550109"],
+        lastMessageAt: new Date(2025, 2, 10, 12, 0).toISOString(),
+        writtenTo: false,
+      })
+    ),
+    entry(
+      conversation("chat-sample", { participants: ["sample@example.invalid"] })
+    ),
   ],
 }
 
-/** The edit that waits for a signature: keep `direct`, drop `email`, add the group and `quiet`. */
+/** The edit that waits for a signature: keep Sam, close the friend, open the group and `sample`. */
 const pendingDraft: GateMessagesAllowlist = {
-  conversations: ["chat-0001", "chat-0002", "chat-0006"],
+  conversations: ["chat-sam", "chat-trip", "chat-sample"],
 }
 
-/** The signed list, written out by hand. */
-const signedList: GateMessagesAllowlist = {
-  conversations: ["chat-0001", "chat-0003"],
+/** The rule in place of the picks, with one person it must not open. */
+const ruleDraft: GateMessagesAllowlist = {
+  conversations: ["chat-trip"],
+  everyoneWrittenTo: true,
+  except: ["chat-friend"],
 }
+
+/** `count` people the owner wrote to, newest first, none of them open. */
+const many = (count: number): GateMessagesConversations => ({
+  allowlist: { conversations: [] },
+  contacts: "granted",
+  conversations: Array.from({ length: count }, (_, index) =>
+    entry(
+      conversation(`chat-${index}`, {
+        participants: [`friend${index}@example.invalid`],
+      })
+    )
+  ),
+})
+
+const setup = (over: Partial<GateMessagesSetup> = {}): GateMessagesSetup => ({
+  reader: "ready",
+  connector: "on",
+  contacts: "granted",
+  sending: "ready",
+  sendsOver: ["iMessage", "SMS"],
+  open: 3,
+  ...over,
+})
 
 const NONCE = "N".repeat(43)
 const CONTROL_ID = "ctl-0001"
 
+const jsonList = (guids: readonly string[]) =>
+  `[${guids.map((guid) => JSON.stringify(guid)).join(",")}]`
+
 /** RFC 8785 for this shape only, written independently of the app's canonicalize. */
 const canonicalAllowlist = (list: GateMessagesAllowlist) =>
-  `{"conversations":[${list.conversations.map((guid) => JSON.stringify(guid)).join(",")}]}`
+  `{${[
+    `"conversations":${jsonList(list.conversations)}`,
+    ...(list.everyoneWrittenTo ? ['"everyoneWrittenTo":true'] : []),
+    ...(list.except ? [`"except":${jsonList(list.except)}`] : []),
+  ].join(",")}}`
 
 /** A prepare response the gate would send for `list`, hashed with node:crypto. */
 function preparedFor(
@@ -140,17 +229,14 @@ function preparedAllowlist(list: GateMessagesAllowlist): PreparedAllowlist {
 export {
   challengeHex,
   CONTROL_ID,
-  direct,
-  email,
-  entries,
-  groupOfThree,
+  data,
+  many,
   NONCE,
   now,
   pendingDraft,
   preparedAllowlist,
   preparedFor,
-  quiet,
+  ruleDraft,
+  setup,
   signedList,
-  sms,
-  smsGroup,
 }

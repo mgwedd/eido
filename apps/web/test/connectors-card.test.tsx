@@ -54,11 +54,11 @@ test("on a fresh install every built-in connector is a row that reads Not connec
     "Local foldersNot connectedConnect",
     "ThingsNot connectedConnect",
     "Apple Calendar & RemindersNot connectedConnect",
-    "MessagesNot connected",
+    "MessagesNot connectedConnect",
   ])
 })
 
-test("Connect goes to the connector's card on the Admin page, and Messages has none", () => {
+test("Connect goes to the connector's card on the Admin page", () => {
   render({ status: "ready", connectors: [] })
   expect(links(rows()[0]!)).toEqual([
     ["Connect", "/admin/connectors#connector-gmail"],
@@ -69,7 +69,9 @@ test("Connect goes to the connector's card on the Admin page, and Messages has n
   expect(links(rows()[6]!)).toEqual([
     ["Connect", "/admin/connectors#connector-things"],
   ])
-  expect(links(rows()[8]!)).toEqual([])
+  expect(links(rows()[8]!)).toEqual([
+    ["Connect", "/admin/connectors#connector-messages"],
+  ])
 })
 
 test("a reported connector shows the gate's state and no Connect link", () => {

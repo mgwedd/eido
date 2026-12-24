@@ -344,12 +344,7 @@ There is nothing to type into `stack.env`. Running the command again is safe: an
 
 `pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader and names the fix. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
 
-The Admin page's Messages card says why it is not connected, from `messagesReader` on `GET /connector-settings` (#1248), which holds only a state, never message content:
-
-- `not_configured`: the gate has no reader (`EIDO_MESSAGES_READER_SOCKET` is not set);
-- `unreachable`: the reader's `status` op failed or did not answer within 3 seconds;
-- `no_full_disk_access`: the reader answered but cannot open `chat.db`; grant it Full Disk Access in System Settings, Privacy & Security;
-- `ready`: the reader can read; the card shows the connector's own health.
+The Admin page's Messages card shows each step in order, from `GET /messages/setup`, and one thing to do for the first that is missing: the command to run, the switch to turn on, or a button. The answer holds only states and counts, never message content.
 
 ## Extraction backfill
 

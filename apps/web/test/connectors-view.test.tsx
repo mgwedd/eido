@@ -214,7 +214,7 @@ test("with nothing pinned, every catalog connector reads Not connected and reach
       "Apple Calendar & Reminders",
       "/admin/connectors#connector-apple-eventkit",
     ],
-    ["Messages", null],
+    ["Messages", "/admin/connectors#connector-messages"],
   ]
   expect(
     cards().map((card) => [
@@ -286,6 +286,7 @@ test("the page has no controls other than setup links, Details, Retry and re-pin
     "/admin/connectors#connector-files",
     "/admin/connectors#connector-things",
     "/admin/connectors#connector-apple-eventkit",
+    "/admin/connectors#connector-messages",
   ])
 })
 
