@@ -9,11 +9,9 @@ import type {
   GateAuditActor,
   GateAuditPage,
   GatePasskeyList,
-  GatePermissionList,
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { permissionTiers } from "../policy"
 import { listPasskeys } from "../credentials"
 import { readBackupStatus } from "../backup-status"
 import { describeIntent, describeTransition } from "../audit-description"
@@ -277,10 +275,5 @@ export function passkeyList(
     now
   )
   const body: GatePasskeyList = { passkeys: listPasskeys(state.db, current) }
-  return { status: 200, body }
-}
-
-export function permissionList(state: PhoneState): Reply {
-  const body: GatePermissionList = permissionTiers(state.db, state.policy)
   return { status: 200, body }
 }

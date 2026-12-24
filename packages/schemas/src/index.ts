@@ -83,10 +83,7 @@ export {
   validateGateEnrolOptionsRequest,
   validateGateEnrolRequest,
   validateGateEnrolled,
-  validateAccessArea,
-  validateAccessHide,
   validateGateAccessRules,
-  validateAccessTopicMatches,
   validateAccessTryAnswer,
   validateAccessTryRequest,
   validateGateAccessCompletion,
@@ -405,19 +402,15 @@ export {
   KIND_ACCESS,
   LATEST_EDITION,
   SENDER_KINDS,
-  SUGGESTED_DIAL,
   confirmFor,
-  dialLevel,
   mostAct,
 } from "./access/model"
 export type {
   AccessAct,
   AccessConfirm,
-  AccessLevel,
   AccessParty,
   AccessZone,
   DialTick,
-  KindAccess,
   SenderKind,
 } from "./access/model"
 export {
@@ -436,19 +429,9 @@ export {
   opensAccess,
   widest,
 } from "./access/decide"
-export type {
-  AccessChange,
-  AccessDecision,
-  AccessPlace,
-  AccessThing,
-} from "./access/decide"
+export type { AccessChange, AccessDecision, AccessPlace } from "./access/decide"
 export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
-export {
-  TOPIC_UNJUDGED,
-  groupsOf,
-  lacksCountryCode,
-  matchEntry,
-} from "./access/groups"
+export { groupsOf, lacksCountryCode, matchEntry } from "./access/groups"
 export type { AccessFacts, AccessMatch } from "./access/groups"
 export {
   findPrivate,
@@ -459,12 +442,7 @@ export {
   maskedText,
   sensitiveText,
 } from "./access/mask"
-export type {
-  AccessSegment,
-  HiddenKind,
-  MaskOptions,
-  PrivateStretch,
-} from "./access/mask"
+export type { AccessSegment, MaskOptions } from "./access/mask"
 export { readsAsAddress } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
 export {
@@ -479,7 +457,7 @@ export {
   wordsHeld,
 } from "./access/find"
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
-export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
+export type { AccessItem, AccessItemView } from "./access/view"
 export {
   AREA_WORDS,
   HIDE_WORDS,

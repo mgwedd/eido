@@ -34,7 +34,6 @@ import {
   validateGatePrepareApproval,
   validateGateSession,
   validateGatePasskeyList,
-  validateGatePermissionList,
   validateGateRepinPrepared,
   validateGateRepinResult,
   validateGateNotRunList,
@@ -783,78 +782,6 @@ describe("phoneHandler: connector settings detail", () => {
 })
 
 describe("phoneHandler: authenticated settings reads", () => {
-  it("reports every shipped default independently of the effective tier", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    expect(
-      checked.value.tiers
-        .filter((row) => row.default === "auto")
-        .map((row) => row.kind)
-        .sort()
-    ).toEqual([
-      "calendar.create",
-      "calendar.delete",
-      "calendar.edit",
-      "email.archive",
-      "email.draft",
-      "email.label",
-      "email.markRead",
-      "file.create",
-      "file.move",
-      "file.rename",
-      "things.add_todo",
-    ])
-    expect(checked.value.tiers.every((row) => !("override" in row))).toBe(true)
-  })
-
-  it("reports what the owner's rules let eido do, beside what it starts with", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    signedAccess(s.db, {
-      lines: [
-        { party: "eido", thing: "area:email", act: 1 },
-        { party: "eido", thing: "area:docs", act: 0 },
-      ],
-    })
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    const row = (kind: string) =>
-      checked.value.tiers.find((entry) => entry.kind === kind)
-    expect(row("email.archive")).toEqual({
-      kind: "email.archive",
-      default: "auto",
-      tier: "approval",
-    })
-    expect(row("file.create")).toEqual({
-      kind: "file.create",
-      default: "auto",
-      tier: "forbidden",
-      reason: "closed",
-    })
-    expect(row("things.add_todo")).toMatchObject({ tier: "auto" })
-  })
-
-  it("says why when a connector is disabled, whatever the rules are", async () => {
-    enrol(auth)
-    const cookie = await signIn()
-    checkDrift(s.db, "mail", ["unexpected_tool"])
-    const reply = await call("GET", "/permissions", { cookie })
-    const checked = validateGatePermissionList(reply.body)
-    if (!checked.ok) throw new Error("permission list is invalid")
-    expect(
-      checked.value.tiers.find((row) => row.kind === "email.archive")
-    ).toEqual({
-      kind: "email.archive",
-      default: "auto",
-      tier: "forbidden",
-      reason: "connector_disabled",
-    })
-  })
-
   it("rejects every settings read without a valid session cookie", async () => {
     for (const path of [
       "/audit",
@@ -863,7 +790,6 @@ describe("phoneHandler: authenticated settings reads", () => {
       "/connector-settings",
       "/backup/status",
       "/passkeys",
-      "/permissions",
     ]) {
       expect((await call("GET", path)).status, path).toBe(401)
     }
@@ -890,7 +816,7 @@ describe("phoneHandler: authenticated settings reads", () => {
     expect(checked.value.passkeys.filter((p) => p.current)).toHaveLength(1)
   })
 
-  it("returns live connector, passkey, policy and chain state after login", async () => {
+  it("returns live connector, passkey and chain state after login", async () => {
     enrol(auth)
     const cookie = await signIn()
     const connectors = await call("GET", "/connector-settings", { cookie })
@@ -913,21 +839,6 @@ describe("phoneHandler: authenticated settings reads", () => {
       revokedAt: null,
       current: true,
       kind: "passkey",
-    })
-
-    const permissions = await call("GET", "/permissions", { cookie })
-    const checkedPermissions = validateGatePermissionList(permissions.body)
-    expect(checkedPermissions.ok).toBe(true)
-    if (!checkedPermissions.ok) throw new Error("permission list is invalid")
-    expect(checkedPermissions.value.tiers).toContainEqual({
-      kind: "email.archive",
-      tier: "auto",
-      default: "auto",
-    })
-    expect(checkedPermissions.value.tiers).toContainEqual({
-      kind: "email.send",
-      tier: "approval",
-      default: "approval",
     })
 
     const chain = await call("GET", "/audit/chain", { cookie })

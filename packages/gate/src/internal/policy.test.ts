@@ -16,6 +16,7 @@ import {
   intentTier,
   kindTier,
   loadPolicy,
+  permissionTiers,
 } from "./policy"
 import type { IntentKind } from "./policy"
 import {
@@ -690,6 +691,70 @@ describe("the sensitivity guard", () => {
       s.writeSensitivityOverlay(overlay)
       const { errors } = loadPolicy(s.db, s.options)
       expect(errors).toContain(error)
+    })
+  })
+})
+
+describe("permissionTiers", () => {
+  const rows = ({ db, policy }: ReturnType<typeof fresh>) =>
+    new Map(
+      permissionTiers(db, policy).tiers.map((row) => [String(row.kind), row])
+    )
+
+  it("says what eido does by itself as shipped, whatever the rules are now", () => {
+    const s = fresh()
+    signedAccess(s.db, {})
+    expect(
+      [...rows(s).values()]
+        .filter((row) => row.default === "auto")
+        .map((row) => row.kind)
+        .sort()
+    ).toEqual([
+      "calendar.create",
+      "calendar.delete",
+      "calendar.edit",
+      "email.archive",
+      "email.draft",
+      "email.label",
+      "email.markRead",
+      "file.create",
+      "file.move",
+      "file.rename",
+      "things.add_todo",
+    ])
+  })
+
+  it("says what the owner's rules let eido do, beside what it starts with", () => {
+    const s = fresh()
+    signedAccess(s.db, {
+      lines: [
+        { party: "eido", thing: "area:email", act: 1 },
+        { party: "eido", thing: "area:docs", act: 0 },
+      ],
+    })
+    const row = rows(s)
+    expect(row.get("email.archive")).toEqual({
+      kind: "email.archive",
+      default: "auto",
+      tier: "approval",
+    })
+    expect(row.get("file.create")).toEqual({
+      kind: "file.create",
+      default: "auto",
+      tier: "forbidden",
+      reason: "closed",
+    })
+    expect(row.get("things.add_todo")).toMatchObject({ tier: "auto" })
+  })
+
+  it("says why when a connector is disabled, whatever the rules are", () => {
+    const s = fresh()
+    checkDrift(s.db, "mail", ["unexpected_tool"])
+    expect(rows(s).get("email.archive")).toEqual({
+      kind: "email.archive",
+      default: "auto",
+      tier: "forbidden",
+      reason: "connector_disabled",
     })
   })
 })
