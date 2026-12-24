@@ -286,6 +286,24 @@ export async function loadPushStatus(device: PushDevice): Promise<PushStatus> {
     : { status: "unsubscribed" }
 }
 
+/**
+ * Whether the alerts the owner turned on here stopped by themselves: this device registered, and
+ * now the browser or the gate no longer holds that subscription. Null when it cannot be told.
+ * Alerts never turned on, turned off here, or blocked in the device's own settings have not
+ * stopped by themselves. The gate is asked only where this device registered.
+ */
+export async function pushStopped(device: PushDevice): Promise<boolean | null> {
+  if (storedPushRegistration() === null) return false
+  const { status } = await loadPushStatus(device)
+  if (status === "unsubscribed") return true
+  return status === "subscribed" || status === "denied" ? false : null
+}
+
+/** Forgets that alerts were on here, so nothing says any more that they stopped. */
+export function forgetPushRegistration(): void {
+  storePushRegistration(null)
+}
+
 const sameKey = (held: ArrayBuffer | null, key: Uint8Array) =>
   held !== null &&
   held.byteLength === key.length &&

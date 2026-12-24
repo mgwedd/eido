@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { TodayView } from "../components/needs-you"
+import { storeRegistration } from "./push-device"
 import { eventsReply } from "./fixtures/today-events"
 import {
   briefWith,
@@ -530,4 +531,36 @@ test("on a phone what needs you leads and the connector list ends the page", asy
     "today-connectors-heading",
   ]
   expect(headings.map(place)).toEqual([1, 2, 3])
+})
+
+test("says when this phone's alerts stopped", async () => {
+  storeRegistration("sub-1")
+  vi.stubGlobal("PushManager", class {})
+  vi.stubGlobal("Notification", { permission: "granted" })
+  const pushManager = { getSubscription: () => Promise.resolve(null) }
+  Object.defineProperty(navigator, "serviceWorker", {
+    configurable: true,
+    value: Object.assign(new EventTarget(), {
+      ready: Promise.resolve({ pushManager }),
+    }),
+  })
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        toUrlString(url) === "/api/gate/push/subscriptions"
+          ? Response.json({ subscriptions: [] })
+          : new Response(null, { status: 404 })
+      )
+    )
+  )
+  try {
+    await render()
+    expect(container.textContent).toContain("Alerts stopped on this device")
+  } finally {
+    act(() => root.unmount())
+    root = createRoot(container)
+    Reflect.deleteProperty(navigator, "serviceWorker")
+    localStorage.clear()
+  }
 })
