@@ -38,7 +38,6 @@ import {
   gmailAccount,
   gmailToPersonal,
   owner,
-  SEND_FROM,
 } from "./fixtures/profile"
 import { batchPrepared, batchQueue } from "./fixtures/queue-batch"
 import {
@@ -189,7 +188,6 @@ const ANSWERS: Answers = {
   },
   "/api/core/default-entity": { entityId: null },
   "/api/core/connectors/accounts": { accounts: [gmailAccount] },
-  "/api/core/connectors/send-from": { address: SEND_FROM },
   "/api/gate/admin/models": modelList,
   "/api/gate/admin/stack": stackAvailable(running),
   "/api/gate/inference/routes": routes,

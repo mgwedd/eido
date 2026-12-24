@@ -222,7 +222,8 @@ const CHECK_WORD = {
   ok: "OK",
 } as const satisfies Record<StackCheck["status"], string>
 
-function CheckRow({ check }: { check: StackCheck }) {
+/** One check. How to fix it, often a command to run on the Mac, is for full size. */
+function CheckRow({ check, size }: { check: StackCheck; size: ThingSize }) {
   return (
     <li>
       <ThingRow
@@ -233,7 +234,7 @@ function CheckRow({ check }: { check: StackCheck }) {
             {check.summary}
           </>
         }
-        detail={check.fix?.text}
+        detail={size === "full" ? check.fix?.text : undefined}
       />
     </li>
   )
@@ -246,7 +247,7 @@ function Checks({ checks }: { checks: ChecksState }) {
   const { issues, ok } = splitChecks(checks.checks)
   const shown = open || issues.length === 0
   const row = (check: StackCheck) => (
-    <CheckRow key={`${check.id}: ${check.summary}`} check={check} />
+    <CheckRow key={`${check.id}: ${check.summary}`} check={check} size="full" />
   )
   return (
     <>
@@ -577,7 +578,11 @@ function StatusBody({
         <ThingRows>
           {recordRows}
           {issues.slice(0, CARD_ISSUES).map((check) => (
-            <CheckRow key={`${check.id}: ${check.summary}`} check={check} />
+            <CheckRow
+              key={`${check.id}: ${check.summary}`}
+              check={check}
+              size="card"
+            />
           ))}
         </ThingRows>
         <OpenFull kind="health">

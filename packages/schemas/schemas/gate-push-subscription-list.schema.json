@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GatePushSubscriptionList",
-  "description": "Response of GET /push/subscriptions on the phone listener (#16): the ids of the live subscriptions. Endpoints and keys are never returned.",
+  "description": "Response of GET /push/subscriptions on the phone listener (#16): the ids of the live subscriptions and when each was added. Endpoints and keys are never returned.",
   "type": "object",
   "properties": {
     "subscriptions": {

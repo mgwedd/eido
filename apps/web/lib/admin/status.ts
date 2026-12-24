@@ -224,17 +224,28 @@ export function jobRefusal(
   return `Could not ${verb} ${partList(names)}.`
 }
 
-/** The card's title: everything runs and checks out, a part is off, or something needs a look. */
+/**
+ * The card's title: the worst of what its rows show. Null, the usual title, while everything read
+ * so far is well but the backup or the record is not read yet or could not be.
+ */
 export function healthTitle(
   status: Extract<StatusState, { status: "ready" }>,
   record: { backup?: BackupStatus; chain?: ChainStatus }
-): string {
+): string | null {
   if (status.processes.some((p) => p.state !== "running"))
     return "Part of eido is off"
-  const wrong =
-    status.checks.kind === "failed" ||
-    status.checks.checks.some((check) => check.status === "fail") ||
+  const { checks } = status
+  if (
+    checks.kind === "failed" ||
+    checks.checks.some((check) => check.status === "fail") ||
     (record.backup !== undefined && record.backup.status !== "fresh") ||
     record.chain?.ok === false
-  return wrong ? "eido needs a look" : "eido is healthy"
+  )
+    return "eido needs a look"
+  const waiting = checks.checks.filter((check) => check.status === "warn")
+  if (waiting.length > 0)
+    return `eido works, with ${String(waiting.length)} ${waiting.length === 1 ? "thing" : "things"} to look at`
+  return record.backup === undefined || record.chain === undefined
+    ? null
+    : "eido is healthy"
 }

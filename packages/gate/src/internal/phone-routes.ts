@@ -41,7 +41,10 @@ import {
   getMessagesConversations,
   prepareMessagesConversationsRoute,
 } from "./messages/routes"
-import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
+import {
+  listPushSubscriptions,
+  removePushSubscription,
+} from "./push-subscriptions"
 import {
   completeSettingsToolsRoute,
   getSettingsTools,
@@ -470,11 +473,7 @@ function route(
       return request.method === "GET"
         ? {
             status: 200,
-            body: {
-              subscriptions: pushSubscriptions(state.db).map(({ id }) => ({
-                id,
-              })),
-            },
+            body: { subscriptions: listPushSubscriptions(state.db) },
           }
         : registerPush(state, request)
     case "/push/prepare":

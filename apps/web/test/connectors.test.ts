@@ -9,8 +9,10 @@ import {
   catalogRows,
   healthLabel,
   invitationsWait,
+  sendingAccounts,
   sessionNotice,
 } from "../lib/connectors"
+import { connector } from "./fixtures/connections"
 import {
   AS_OF,
   appleUnavailable,
@@ -225,5 +227,46 @@ describe("catalogRows", () => {
       "apple-eventkit": "/?open=connections&connector=apple-eventkit",
       messages: null,
     })
+  })
+})
+
+describe("sendingAccounts", () => {
+  const sender = connector("gmail", { accountEmail: "a@x.invalid" })
+  const stored = (credentialStored: boolean) => ({
+    gmail: { clientIdConfigured: true, credentialStored },
+  })
+
+  test("names each mail connection that can send, and nothing else", () => {
+    expect(
+      sendingAccounts({
+        connectors: [sender, connector("proton-mail"), connector("drive")],
+        googleTargets: stored(true),
+      })
+    ).toEqual([
+      { name: "Gmail", address: "a@x.invalid" },
+      { name: "Proton Mail" },
+    ])
+  })
+
+  test("a Gmail that may only read does not send", () => {
+    expect(
+      sendingAccounts({ connectors: [sender], googleTargets: stored(false) })
+    ).toEqual([])
+  })
+
+  test("one that is off does not send, and one whose newer setup waits says so", () => {
+    const update = {
+      manifestHash: "a".repeat(64),
+      added: ["send_message"],
+      removed: [],
+    }
+    expect(
+      sendingAccounts({
+        connectors: [
+          { ...sender, enabled: false },
+          connector("proton-mail", { update }),
+        ],
+      })
+    ).toEqual([{ name: "Proton Mail", waits: true }])
   })
 })
