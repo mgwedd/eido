@@ -22,7 +22,7 @@ import { routesPrepared } from "./fixtures/inference"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { readDraft } from "../lib/file-roots-draft"
 import { readTextDraft } from "../lib/text-draft"
-import { withAskThreads } from "./ask-threads-stub"
+import { askedWith, withAskThreads } from "./ask-threads-stub"
 
 vi.mock("../components/things", () => import("./fake-things"))
 
@@ -371,10 +371,10 @@ test("retry resends the failed question; a later failure keeps the earlier turn 
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "Eido couldn't answer this. Try again.Retry"
   )
-  expect(fetcher.mock.calls.map((call) => call[1]?.body)).toEqual([
-    '{"question":"Find invoice"}',
-    '{"question":"Find invoice"}',
-    '{"question":"Different question"}',
+  expect(fetcher.mock.calls.map((call) => askedWith(call[1]))).toEqual([
+    { question: "Find invoice" },
+    { question: "Find invoice" },
+    { question: "Different question" },
   ])
 })
 
@@ -743,8 +743,14 @@ test("each turn joins the transcript, oldest first, and the box clears for the n
 })
 
 test("Cancel stops the turn, puts the question back in the box and sends no answer", async () => {
+  const sent: { url: unknown; body: unknown }[] = []
+  const askedBody = (init?: RequestInit): unknown =>
+    typeof init?.body === "string" ? JSON.parse(init.body) : undefined
   let requestSignal: AbortSignal | null | undefined
-  stubFetch((_url, init) => {
+  stubFetch((url, init) => {
+    sent.push({ url, body: askedBody(init) })
+    if (url === "/api/core/ask/stop")
+      return Promise.reject(new TypeError("the connection dropped"))
     requestSignal = init?.signal
     return new Promise<Response>(() => {})
   })
@@ -754,6 +760,16 @@ test("Cancel stops the turn, puts the question back in the box and sends no answ
   expect(input.disabled).toBe(true)
   await click("Cancel")
   expect(requestSignal?.aborted).toBe(true)
+  // A closed connection alone stops nothing in core: the stop names the question.
+  const askId: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/)
+  expect(sent).toEqual([
+    { url: "/api/core/ask", body: { question: "Find invoice", askId } },
+    { url: "/api/core/ask/stop", body: { askId } },
+  ])
+  const [asked, stopped] = sent.map(({ body }) =>
+    /"askId":"([^"]+)"/.exec(JSON.stringify(body))?.at(1)
+  )
+  expect(stopped).toBe(asked)
   expect(input.value).toBe("Find invoice")
   expect(input.disabled).toBe(false)
   expect(container.querySelector('[aria-label="Your question"]')).toBeNull()

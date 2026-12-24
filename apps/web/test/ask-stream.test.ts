@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest"
-import { readAskStream, type FoundItem } from "../lib/ask-stream"
+import { readAskStream } from "../lib/ask-stream"
 import { answered } from "./fixtures/ask"
 
 const encoder = new TextEncoder()
@@ -101,17 +101,23 @@ describe("readAskStream", () => {
     expect(end).toEqual({ status: "error", reason: "network" })
   })
 
-  const found = { documentId: "d1", source: "gmail", title: "The invoice" }
+  const found = {
+    documentId: "a".repeat(64),
+    source: "gmail",
+    title: "The invoice",
+  }
+  const untitled = {
+    documentId: "b".repeat(64),
+    source: "files",
+    occurredAt: "2030-01-02T00:00:00.000Z",
+  }
 
   test("what the search found is heard before the words", async () => {
     const heard: unknown[] = []
     await readAskStream(
       body([
         event("found", {
-          items: [
-            found,
-            { documentId: "d2", source: "files", occurredAt: "2030-01-02" },
-          ],
+          items: [found, untitled],
         }),
         event("delta", { text: "It was paid." }),
         event("final", answered),
@@ -121,10 +127,7 @@ describe("readAskStream", () => {
         onText: (delta) => heard.push(delta),
       }
     )
-    expect(heard).toEqual([
-      [found, { documentId: "d2", source: "files", occurredAt: "2030-01-02" }],
-      "It was paid.",
-    ])
+    expect(heard).toEqual([[found, untitled], "It was paid."])
   })
 
   test.each([
@@ -132,6 +135,7 @@ describe("readAskStream", () => {
     ["items that are not a list", { items: "many" }],
     ["items with no document", { items: [{ source: "gmail" }, 7, null] }],
     ["items of the wrong type", { items: [{ documentId: 4, source: "x" }] }],
+    ["more items than fit", { items: Array.from({ length: 6 }, () => found) }],
     ["nothing readable", null],
   ])(
     "a found event with %s shows nothing and the answer still comes",
@@ -145,18 +149,6 @@ describe("readAskStream", () => {
       expect(end).toEqual({ status: "ready", value: answered })
     }
   )
-
-  test("at most five found items are heard", async () => {
-    const onFound = vi.fn<(items: readonly FoundItem[]) => void>()
-    await readAskStream(
-      body([
-        event("found", { items: Array.from({ length: 9 }, () => found) }),
-        event("final", answered),
-      ]),
-      { onText: () => {}, onFound }
-    )
-    expect(onFound.mock.calls[0]?.[0]).toHaveLength(5)
-  })
 
   test("an error event ends the stream as an error, whatever follows it", async () => {
     const { hearing } = collect()

@@ -56,6 +56,7 @@ import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   actionableFollowUps,
   loadAnswer,
+  stopAnswer,
   submitFollowUp,
   type AskState,
 } from "@/lib/ask"
@@ -541,7 +542,10 @@ export function AskView() {
   const pending: TurnState | undefined = latest?.turn
   const status: AskState["status"] = pending?.status ?? "idle"
   const offline = useReachability() === "unreachable"
-  const running = React.useRef<AbortController>(undefined)
+  /** The question in flight, and the name core stops it by. */
+  const running = React.useRef<{ controller: AbortController; askId: string }>(
+    undefined
+  )
   const [proposals, setProposals] = React.useState<
     Record<number, ProposalState>
   >({})
@@ -834,7 +838,8 @@ export function AskView() {
     const askedAt = Date.now()
     const controller = new AbortController()
     controllers.current.add(controller)
-    running.current = controller
+    const askId = crypto.randomUUID()
+    running.current = { controller, askId }
     setProposals({})
     setSettings({})
     // Asking an earlier question again leaves what is being typed.
@@ -858,7 +863,8 @@ export function AskView() {
         onFound: (found) => hear({ found }),
         onText: (delta) => hear({ text: (turn.text ?? "") + delta }),
       },
-      threadId
+      threadId,
+      askId
     )
     controllers.current.delete(controller)
     running.current = undefined
@@ -915,9 +921,12 @@ export function AskView() {
   /** Stops the turn in flight and puts its question back in the box, so nothing typed is lost. */
   function cancel() {
     if (latest?.turn.status !== "running") return
-    running.current?.abort()
-    if (running.current !== undefined)
-      controllers.current.delete(running.current)
+    if (running.current !== undefined) {
+      const { controller, askId } = running.current
+      controller.abort()
+      controllers.current.delete(controller)
+      void stopAnswer(askId)
+    }
     running.current = undefined
     lock.current = false
     setInput(latest.turn.question)

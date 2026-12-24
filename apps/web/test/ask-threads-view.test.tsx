@@ -18,7 +18,7 @@ import {
   rentalListed,
   storedConversation,
 } from "./fixtures/ask-threads"
-import { withAskThreads } from "./ask-threads-stub"
+import { askedWith, withAskThreads } from "./ask-threads-stub"
 
 vi.mock("../components/things", async () => ({
   THING_COMPONENTS: {
@@ -157,9 +157,7 @@ async function ask(question: string) {
   })
 }
 const askedBodies = (asks: ReturnType<typeof stubAsk>): unknown[] =>
-  asks.mock.calls.map((call): unknown =>
-    JSON.parse(typeof call[1]?.body === "string" ? call[1].body : "null")
-  )
+  asks.mock.calls.map((call) => askedWith(call[1]))
 
 test(
   "the rail lists Main first and each thread with its reach, and Main is the open one",
@@ -400,7 +398,7 @@ test(
         return Promise.resolve(Response.json({ signals: [] }))
       if (url === "/api/gate/passkey/status")
         return Promise.resolve(new Response(null, { status: 404 }))
-      asked(url, init?.body)
+      asked(url, askedWith(init))
       return Promise.resolve(Response.json(answered))
     })
     await mount()
@@ -410,10 +408,9 @@ test(
       )
     ).toEqual([true])
     await ask("Find invoice")
-    expect(asked).toHaveBeenCalledWith(
-      "/api/core/ask",
-      '{"question":"Find invoice"}'
-    )
+    expect(asked).toHaveBeenCalledWith("/api/core/ask", {
+      question: "Find invoice",
+    })
   },
   WAITING_TEST_TIMEOUT_MS
 )

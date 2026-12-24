@@ -5,7 +5,12 @@ import {
   validateGateProposeResult,
   validateIntent,
 } from "@eido/schemas"
-import type { AskFigure, AskFollowUp, CoreApiAskResponse } from "@eido/schemas"
+import type {
+  AskFigure,
+  AskFollowUp,
+  CoreApiAskResponse,
+  CoreApiAskStopRequest,
+} from "@eido/schemas"
 import type { DroppedCheck } from "@/lib/ask-dropped"
 import { failureOf, readAskStream } from "@/lib/ask-stream"
 import type { AskFailure, AskHearing, FoundItem } from "@/lib/ask-stream"
@@ -52,19 +57,22 @@ export type AskLoad =
  * Asks core a question. Core answers as an event stream when asked to: `hearing` then gets what
  * was found and the provisional text as it is written, and the returned value is the checked
  * answer, which replaces whatever the stream showed. A plain JSON answer is read without it.
- * A question goes to the Main thread unless `conversationId` names another thread.
+ * A question goes to the Main thread unless `conversationId` names another thread. `askId`, a
+ * random UUID, is the name `stopAnswer` stops it by.
  */
 export async function loadAnswer(
   question: string,
   signal: AbortSignal,
   hearing?: AskHearing,
-  conversationId?: string
+  conversationId?: string,
+  askId?: string
 ): Promise<AskLoad> {
   const request = validateCoreApiAskRequest({
     question: question.trim(),
     ...(conversationId === undefined || conversationId === MAIN_THREAD_ID
       ? {}
       : { conversationId }),
+    ...(askId === undefined ? {} : { askId }),
   })
   if (!request.ok) return { status: "error", reason: "other" }
   try {
@@ -102,6 +110,19 @@ export async function loadAnswer(
       reason: error instanceof SyntaxError ? "other" : "network",
     }
   }
+}
+
+/**
+ * Stops a question in core, which goes on with one whose connection only closed. Nothing depends
+ * on the reply: a stop that never arrives lets the question end by itself.
+ */
+export async function stopAnswer(askId: string): Promise<void> {
+  await tracedFetch("/api/core/ask/stop", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ askId } satisfies CoreApiAskStopRequest),
+  }).catch(() => undefined)
 }
 
 export type ProposalLoad =

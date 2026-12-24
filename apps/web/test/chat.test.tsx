@@ -308,6 +308,9 @@ describe("a request that core needs a choice for", () => {
 })
 
 describe("what the search found", () => {
+  const LEASE = "a".repeat(64)
+  const MAIL = "b".repeat(64)
+
   test("shows above the words while they are written, and opens the document", async () => {
     const encoder = new TextEncoder()
     let stream: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -332,8 +335,8 @@ describe("what the search found", () => {
     await send("When does the lease end?")
     await event("found", {
       items: [
-        { documentId: "doc1", source: "files", title: "Lease.pdf" },
-        { documentId: "doc2", source: "gmail" },
+        { documentId: LEASE, source: "files", title: "Lease.pdf" },
+        { documentId: MAIL, source: "gmail" },
       ],
     })
     const links = () =>
@@ -342,8 +345,8 @@ describe("what the search found", () => {
         link.getAttribute("href"),
       ])
     expect(links()).toEqual([
-      ["Lease.pdf", "/?open=document&id=doc1"],
-      ["Gmail", "/?open=document&id=doc2"],
+      ["Lease.pdf", `/?open=document&id=${LEASE}`],
+      ["Gmail", `/?open=document&id=${MAIL}`],
     ])
     await event("delta", { text: "In March" })
     expect(
@@ -355,7 +358,7 @@ describe("what the search found", () => {
         .querySelector<HTMLAnchorElement>('[aria-label="Found"] a')
         ?.click()
     )
-    expect(card("document").textContent).toContain('document {"id":"doc1"}')
+    expect(card("document").textContent).toContain(`document {"id":"${LEASE}"}`)
     await event("final", answered)
     expect(links()).toEqual([])
     expect(container.querySelector("article")).not.toBeNull()
@@ -687,9 +690,8 @@ describe("Everything", () => {
     await settle(() =>
       document.querySelector<HTMLElement>("#everything-ask")?.click()
     )
-    expect(asks.mock.calls.map((call) => call[1]?.body)).toEqual([
-      '{"question":"bills"}',
-    ])
+    expect(asks).toHaveBeenCalledOnce()
+    expect(asks.mock.calls[0]?.[1]?.body).toContain('"question":"bills"')
     expect(cards()).toEqual(["day"])
   })
 

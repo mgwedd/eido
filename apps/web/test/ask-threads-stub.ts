@@ -2,6 +2,7 @@ import type {
   CoreApiConversationGet,
   CoreApiConversationList,
 } from "@eido/schemas"
+import { validateCoreApiAskRequest } from "@eido/schemas"
 
 function urlOf(input: RequestInfo | URL): string {
   if (typeof input === "string") return input
@@ -36,4 +37,15 @@ export function withAskThreads(
       return Promise.resolve(new Response(null, { status: 404 }))
     return fetcher(input, init)
   }
+}
+
+/** What a request to core asked, without the random name it can be stopped by. */
+export function askedWith(init: RequestInit | undefined): object {
+  const checked = validateCoreApiAskRequest(
+    typeof init?.body === "string" ? JSON.parse(init.body) : undefined
+  )
+  if (!checked.ok) throw new Error("not a question core would take")
+  const { askId, ...asked } = checked.value
+  if (askId === undefined) throw new Error("a question nothing can stop")
+  return asked
 }

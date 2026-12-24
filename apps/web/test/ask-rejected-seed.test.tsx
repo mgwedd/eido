@@ -11,7 +11,7 @@ import {
   needsConnectorReply,
   proposedOne,
 } from "./fixtures/proposals"
-import { withAskThreads } from "./ask-threads-stub"
+import { askedWith, withAskThreads } from "./ask-threads-stub"
 
 vi.mock("../components/things", () => import("./fake-things"))
 
@@ -68,7 +68,9 @@ function stub(proposals: unknown[] = []) {
     if (url === "/api/core/ask")
       return Promise.resolve(
         Response.json(
-          init?.body === '{"question":"Email Sam"}' ? refusedTurn : answered
+          JSON.stringify(askedWith(init)) === '{"question":"Email Sam"}'
+            ? refusedTurn
+            : answered
         )
       )
     if (url === "/api/core/proposals")
@@ -115,9 +117,9 @@ async function ask(node = <AskView />) {
 test("a request the gate refuses whole is followed, once, by the question why", async () => {
   const fetcher = stub()
   await ask()
-  expect(asks(fetcher).map((call) => call[1]?.body)).toEqual([
-    JSON.stringify({ question: "Email Sam" }),
-    JSON.stringify({ question: WHY }),
+  expect(asks(fetcher).map((call) => askedWith(call[1]))).toEqual([
+    { question: "Email Sam" },
+    { question: WHY },
   ])
   expect(
     [...container.querySelectorAll('[aria-label="Your question"]')].map(
