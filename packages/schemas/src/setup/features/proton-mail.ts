@@ -1,10 +1,26 @@
 import { defineFeature } from "../model"
+import { CONNECTED, connection, openConnection, sync } from "./shared"
 
-const reconnect = {
-  kind: "open",
-  label: "Enter the Bridge password",
-  thing: "connections",
-  params: { connector: "proton-mail" },
+const lost = "No new Proton mail reaches eido."
+
+const enterPassword = openConnection("Enter the Bridge password", "proton-mail")
+
+const signIn = {
+  kind: "terminal",
+  label: "Open Bridge in Terminal",
+  command: '"/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge" --cli',
+} as const
+
+const keepRunning = {
+  kind: "terminal",
+  label: "Start Bridge",
+  command: "pnpm --filter @eido/infra bridge install",
+} as const
+
+const trust = {
+  kind: "terminal",
+  label: "Trust this Bridge",
+  command: "pnpm --filter @eido/infra bridge trust",
 } as const
 
 export const protonMail = defineFeature({
@@ -33,52 +49,71 @@ export const protonMail = defineFeature({
       id: "bridge-sign-in",
       version: 1,
       title: "Sign in to Bridge",
-      tip: "At Bridge's prompt type login, then info. Keep the username, the two ports and the Bridge password it shows for the next step, then type exit.",
+      tip: "Type login and follow it, then info. Keep the username, the two ports and the password it shows for the next steps. Then type exit.",
       only: { platform: "darwin" },
-      action: {
-        kind: "terminal",
-        label: "Open Bridge in Terminal",
-        command:
-          '"/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge" --cli',
-      },
+      action: signIn,
       done: { check: "proton-mail.bridge", codes: ["running", "stopped"] },
     },
     {
       id: "bridge-start",
       version: 1,
       title: "Keep Bridge running",
+      tip: "Bridge then runs in the background and starts when you log in.",
       only: { platform: "darwin" },
-      action: {
-        kind: "terminal",
-        label: "Start Bridge at login",
-        command: "pnpm --filter @eido/infra bridge install",
-      },
+      action: keepRunning,
       done: { check: "proton-mail.bridge", codes: ["running"] },
     },
     {
       id: "account",
       version: 1,
       title: "Tell eido which account",
+      tip: "Bridge shows the first three when you type info.",
       action: {
         kind: "setting",
         label: "Save",
         settings: [
           { key: "EIDO_BRIDGE_USERNAME", ask: "Username from Bridge" },
-          { key: "EIDO_BRIDGE_IMAP_PORT", ask: "IMAP port", hint: "1143" },
-          { key: "EIDO_BRIDGE_SMTP_PORT", ask: "SMTP port", hint: "1025" },
+          {
+            key: "EIDO_BRIDGE_IMAP_PORT",
+            ask: "IMAP port from Bridge",
+            hint: "1143",
+          },
+          {
+            key: "EIDO_BRIDGE_SMTP_PORT",
+            ask: "SMTP port from Bridge",
+            hint: "1025",
+          },
+          {
+            key: "EIDO_PROTON_USERNAME",
+            ask: "Your Proton address",
+            hint: "you@example.com",
+          },
         ],
       },
+      done: {
+        check: "proton-mail.account",
+        codes: ["set", "not-trusted", "not-read"],
+      },
+    },
+    {
+      id: "trust",
+      version: 1,
+      title: "Trust the Bridge on this Mac",
+      tip: "eido remembers this Bridge's certificate, so no other program on the Mac can pretend to be it.",
+      only: { platform: "darwin" },
+      action: trust,
       done: { check: "proton-mail.account", codes: ["set"] },
     },
     {
       id: "password",
       version: 1,
       title: "Give eido the Bridge password",
+      tip: "It is the password Bridge made, not the one of your Proton account.",
       opens: [
-        "eido can read all your Proton mail on this Mac, and send only what you approve.",
+        "eido can read all your Proton mail on this Mac. It sends only what you approve.",
       ],
-      action: reconnect,
-      done: { check: "proton-mail.connection", codes: ["healthy"] },
+      action: enterPassword,
+      done: { check: "proton-mail.connection", codes: CONNECTED },
     },
   ],
   checks: [
@@ -90,23 +125,14 @@ export const protonMail = defineFeature({
         "not-signed-in": {
           level: "warn",
           says: "Nobody is signed in to Bridge.",
-          means: "No new Proton mail reaches eido.",
-          fix: {
-            kind: "terminal",
-            label: "Sign in to Bridge",
-            command:
-              '"/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge" --cli',
-          },
+          means: lost,
+          fix: { ...signIn, label: "Sign in to Bridge" },
         },
         stopped: {
           level: "warn",
           says: "Bridge is not running.",
-          means: "No new Proton mail reaches eido.",
-          fix: {
-            kind: "terminal",
-            label: "Start Bridge",
-            command: "pnpm --filter @eido/infra bridge install",
-          },
+          means: lost,
+          fix: keepRunning,
         },
       },
     },
@@ -115,54 +141,57 @@ export const protonMail = defineFeature({
       codes: {
         set: { level: "ok", says: "eido knows which Proton account to read." },
         off: { level: "off", says: "No Proton account is set." },
+        "not-trusted": {
+          level: "warn",
+          says: "eido knows your account, but not yet this Bridge.",
+          means: "It does not give the password to a Bridge it does not know.",
+          fix: trust,
+        },
         "not-read": {
           level: "warn",
-          says: "eido is connected to Bridge but was never told which mailbox to read.",
+          says: "eido was never told which mailbox to read.",
           means: "Proton Mail looks connected, and no mail comes in.",
           fix: {
             kind: "setting",
             label: "Set the mailbox",
             settings: [
-              { key: "EIDO_PROTON_USERNAME", ask: "Your Proton address" },
+              {
+                key: "EIDO_PROTON_USERNAME",
+                ask: "Your Proton address",
+                hint: "you@example.com",
+              },
             ],
           },
         },
       },
     },
-    {
-      id: "proton-mail.connection",
-      codes: {
-        healthy: { level: "ok", says: "Proton Mail is connected." },
-        off: { level: "off", says: "Proton Mail is not connected." },
-        "password-refused": {
-          level: "warn",
-          says: "Bridge refused the password eido has.",
-          means: "No new Proton mail reaches eido until you enter it again.",
-          fix: reconnect,
-        },
-        "not-answering": {
-          level: "warn",
-          says: "Bridge is not answering.",
-          means: "No new Proton mail reaches eido.",
-          fix: {
-            kind: "terminal",
-            label: "Restart Bridge",
-            command: "pnpm --filter @eido/infra bridge install",
-          },
-        },
+    connection({
+      id: "proton-mail",
+      name: "Proton Mail",
+      lost,
+      again: enterPassword,
+      after: ["proton-mail.bridge", "proton-mail.account"],
+      refused: {
+        level: "warn",
+        says: "Bridge refused the password eido has.",
+        means: `${lost} Bridge makes a new password when you sign in to it again.`,
+        fix: enterPassword,
+      },
+      notAnswering: {
+        level: "warn",
+        says: "Bridge is not answering.",
+        means: `${lost} eido connects again within a minute once Bridge is back.`,
+        fix: { ...keepRunning, label: "Restart Bridge" },
+      },
+      extra: {
         "certificate-changed": {
           level: "warn",
-          says: "Bridge has a new certificate, so eido stopped trusting it.",
-          means:
-            "This happens after Bridge is reinstalled. No mail comes in until you confirm it.",
-          fix: reconnect,
-        },
-        "not-reading": {
-          level: "warn",
-          says: "Proton Mail is connected, but the last {detail} tries to read new mail failed.",
-          fix: reconnect,
+          says: "Bridge shows a new certificate, so eido stopped trusting it.",
+          means: `This happens after Bridge is installed again. ${lost}`,
+          fix: trust,
         },
       },
-    },
+    }),
+    sync({ id: "proton-mail", name: "Proton Mail", what: "emails" }),
   ],
 })

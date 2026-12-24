@@ -55,7 +55,6 @@ import {
   THINGS_WRITERS,
   createThingsTransport,
 } from "./internal/things/things-writers"
-import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
@@ -107,11 +106,15 @@ import type { ApnsEnvironment, AssistantSetting } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
-import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
+import { ASSISTANT_TOKEN_KEY, lastToolCall } from "./internal/assistant/link"
 import { grantedTools } from "./internal/assistant/access"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { createAssistantWork } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
+import { createCoreFacts } from "./internal/health/core-facts"
+import { healthFacts } from "./internal/health/facts"
+import { checkedChain, createSeen } from "./internal/health/seen"
+import { createStored } from "./internal/health/stored"
 import type { Clock } from "./internal/sessions"
 import {
   policyPending,
@@ -903,7 +906,8 @@ export async function runGate(
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
   // A broken chain does not stop the gate: the owner needs it up to see and repair it.
-  const chain = verifyChain(db)
+  const seen = createSeen()
+  const chain = checkedChain(db, seen)
   if (!chain.ok) {
     log("audit_chain_broken", {
       brokenAtSeq: chain.brokenAtSeq,
@@ -950,6 +954,8 @@ export async function runGate(
   let drive: DriveReader | undefined
   let stopUpdateWatch: (() => void) | undefined
   try {
+    const reviewed = (connector: string) =>
+      readReviewedManifest(config.dataDir, connector)
     const { tracker, calendarOwner, writers, options } = policySource(config)
     const overlayErrors = startGate(db, options, config.webAuthn)
     const push =
@@ -993,6 +999,12 @@ export async function runGate(
         now: () => now().getTime(),
         windowMs: push.windowMs,
         ...(apns === undefined ? {} : { apns }),
+        onAlert: (result) => {
+          seen.alert = result
+        },
+        onApnsKey: (accepted) => {
+          seen.apnsKey = accepted
+        },
       })
     }
     let profileAudit: ProfileAudit | undefined
@@ -1044,7 +1056,9 @@ export async function runGate(
         ? undefined
         : fileHelper(helperCopy, sessionBridge)
     const fileReads =
-      nativeFiles === undefined ? undefined : createFileReads(db, nativeFiles)
+      nativeFiles === undefined
+        ? undefined
+        : createFileReads(db, nativeFiles, seen)
     // FileVault refuses to open without the explicit development flag.
     const mail =
       config.bridge === undefined
@@ -1052,6 +1066,9 @@ export async function runGate(
         : createProtonBridge({
             config: config.bridge.config,
             vault: openVault(config.bridge.vault),
+            onCertificate: (trusted) => {
+              seen.bridgeCertificateChanged = !trusted
+            },
           })
     const gmailOptions =
       config.gmail === undefined
@@ -1059,6 +1076,7 @@ export async function runGate(
         : {
             db,
             vault: openVault(config.gmail.vault),
+            seen,
             clientId: config.gmail.clientId,
           }
     const gmail =
@@ -1069,6 +1087,7 @@ export async function runGate(
         : {
             db,
             vault: openVault(config.egress.vault),
+            seen,
             clientIds: config.egress.clientIds,
           }
     const readProbes: Record<string, ConnectorProbe> =
@@ -1154,8 +1173,12 @@ export async function runGate(
       config.supervisorSocketPath === undefined
         ? undefined
         : createSupervisorClient({ socketPath: config.supervisorSocketPath })
-    const secretVault =
+    const openedVault =
       config.vault === undefined ? undefined : openVault(config.vault)
+    const stored = createStored(openedVault, () => now().getTime())
+    // Every sign-in, key and link the app takes goes in through it, so `stored` sees each change.
+    const secretVault =
+      openedVault === undefined ? undefined : stored.watch(openedVault)
     const bridgePin = config.bridge?.config
     const bridge =
       bridgePin?.certificateSha256 === undefined ||
@@ -1180,8 +1203,7 @@ export async function runGate(
             webOrigin: config.webAuthn.origin,
             clientIds: config.google.clientIds,
             probes,
-            reviewedManifest: (connector: string) =>
-              readReviewedManifest(config.dataDir, connector),
+            reviewedManifest: reviewed,
           }
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
@@ -1212,16 +1234,51 @@ export async function runGate(
             db: gate.db,
             ...(secretVault === undefined ? {} : { vault: secretVault }),
             ...(pass === undefined ? {} : { pass }),
+            seen,
           },
           vendor
         ),
+      onVendor: (vendor, answer) => seen.vendors.set(vendor, answer),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       sensitivity: () => gate.policy.sensitivity,
       headroom: config.headroom ?? headroomAddress({}),
       log,
     })
+    const coreFacts = createCoreFacts()
+    const facts = () =>
+      healthFacts({
+        db: gate.db,
+        seen,
+        stored,
+        vault: secretVault,
+        core: coreFacts,
+        reviewed,
+        configured: {
+          gmail: {
+            read: config.egress?.clientIds[GMAIL_CONNECTOR] !== undefined,
+            write: config.gmail !== undefined,
+          },
+          drive: config.egress?.clientIds[DRIVE_CONNECTOR] !== undefined,
+          simplefin: basicUrlConnectors.includes(SIMPLEFIN_CONNECTOR),
+          fileHelper: nativeFiles !== undefined,
+          pass:
+            config.passCli === undefined
+              ? "missing"
+              : pass === undefined
+                ? "changed"
+                : "ready",
+          alertKey: push === undefined ? undefined : VAPID_KEY,
+          apns: push?.apns !== undefined,
+          assistant: config.assistant?.surfaces,
+        },
+        log,
+        now,
+      })
     const state = () => ({
       inference,
+      seen,
+      coreFacts,
+      facts,
       probes,
       ...(messages === undefined ? {} : { messages }),
       ...(google === undefined ? {} : { google }),
@@ -1241,8 +1298,7 @@ export async function runGate(
       },
       profileAudit,
       backupStampPath: config.backupStampPath ?? defaultBackupStampPath(),
-      reviewedManifest: (connector: string) =>
-        readReviewedManifest(config.dataDir, connector),
+      reviewedManifest: reviewed,
       ...(supervisor === undefined ? {} : { supervisor }),
       notifyPending: notifier?.notifyPending,
       ...(push === undefined
@@ -1361,8 +1417,7 @@ export async function runGate(
       egressProxy = await startEgressProxy({
         ...egressOptions,
         port: config.egress.port,
-        reviewedManifest: (connector) =>
-          readReviewedManifest(config.dataDir, connector),
+        reviewedManifest: reviewed,
         now: () => now().getTime(),
       })
     }
@@ -1416,11 +1471,13 @@ export async function runGate(
       })
       assistantAgent = startAssistantAgent({
         setting: config.assistant,
+        lastCallAt: lastToolCall(db),
         token: () => vault.get(ASSISTANT_TOKEN_KEY),
         handle: server.handle,
         toolsFingerprint: server.fingerprint,
         log,
       })
+      seen.assistant = assistantAgent.status
     }
     // An update that started this gate, or went back to it, is written down once it has ended.
     if (supervisor !== undefined)

@@ -7,6 +7,10 @@ import {
   validateStackModelList,
   validateStackSettings,
   validateStackUpdate,
+  validateStackSetup,
+  type SetupRecordRequest,
+  type SetupRepairRequest,
+  type SetupSettingsRequest,
   type StackDoctorReport,
   type StackError,
   type StackJobRequest,
@@ -17,6 +21,7 @@ import {
   type StackSettingsWrite,
   type StackUpdate,
   type StackUpdateStart,
+  type StackSetup,
   type ValidationResult,
 } from "@eido/schemas"
 
@@ -76,6 +81,13 @@ export type SupervisorClient = {
   updateSeen: () => Promise<StackUpdate>
   /** Resolves on 202 once the supervisor has checked the owner's signature itself and begun. */
   startUpdate: (start: StackUpdateStart) => Promise<StackUpdate>
+  /** What the Mac knows by itself, for the guided setup and the doctor (ADR 0024). */
+  setup: () => Promise<StackSetup>
+  recordSetup: (record: SetupRecordRequest) => Promise<StackSetup>
+  /** Resolves on 202: what reads the settings is started again afterwards. */
+  changeSettings: (settings: SetupSettingsRequest) => Promise<StackSetup>
+  /** Resolves on 202 as the repair begins. */
+  repair: (repair: SetupRepairRequest) => Promise<StackSetup>
 }
 
 type Answer = { status: number; body: unknown }
@@ -83,6 +95,8 @@ type Answer = { status: number; body: unknown }
 const DEFAULT_TIMEOUT_MS = 2000
 /** Before it starts an update the supervisor asks GitHub once more, for up to 10 s a question. */
 const START_UPDATE_TIMEOUT_MS = 45_000
+/** The supervisor looks at several things on the Mac before it answers these. */
+const SETUP_TIMEOUT_MS = 10_000
 
 function call(
   options: Required<SupervisorClientOptions>,
@@ -168,6 +182,23 @@ export function createSupervisorClient(
     socketPath: options.socketPath,
     timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   }
+  const setup = async (
+    method: "GET" | "POST",
+    path: string,
+    status: number,
+    body?: unknown
+  ) =>
+    check(
+      await call(
+        { ...resolved, timeoutMs: options.timeoutMs ?? SETUP_TIMEOUT_MS },
+        method,
+        path,
+        body
+      ),
+      status,
+      validateStackSetup,
+      "StackSetup"
+    )
   const jobs = async (
     verb: "start" | "stop" | "restart",
     names: StackJobRequest["names"]
@@ -278,5 +309,10 @@ export function createSupervisorClient(
         validateStackUpdate,
         "StackUpdate"
       ),
+    setup: () => setup("GET", "/setup", 200),
+    recordSetup: (record) => setup("POST", "/setup/records", 200, record),
+    changeSettings: (settings) =>
+      setup("POST", "/setup/settings", 202, settings),
+    repair: (repair) => setup("POST", "/setup/repairs", 202, repair),
   }
 }

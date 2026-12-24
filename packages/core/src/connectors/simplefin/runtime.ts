@@ -2,7 +2,12 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateConnectorHealth } from "@eido/schemas"
 import { createHealthAwareSync, dailyBudgetSpent } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
-import { countUnassignedAccounts, pendingBackfillAccounts } from "./accounts"
+import type { SyncStatusRecorder } from "../sync-status"
+import {
+  countUnassignedAccounts,
+  listSimpleFinAccounts,
+  pendingBackfillAccounts,
+} from "./accounts"
 import { scrubUrls, SimpleFinError } from "./client"
 import type { SimpleFinClient } from "./client"
 import { SIMPLEFIN_CONNECTOR } from "./config"
@@ -23,6 +28,7 @@ export interface SimpleFinRuntimeOptions {
   config?: Partial<SimpleFinConfig>
   /** The local time of day to sync at; absent: every SIMPLEFIN_SYNC_INTERVAL_MS. */
   syncTime?: SyncTime
+  syncStatus?: SyncStatusRecorder
   log: (event: string, fields?: Readonly<Record<string, string>>) => void
   now?: () => number
 }
@@ -52,6 +58,11 @@ export interface SimpleFinRuntime {
    * assignment shows at once) and the last run's SimpleFIN errors, or the reason it failed locally.
    */
   messages: () => readonly string[]
+  /**
+   * How many accounts are stored, how many of them wait for the owner to say whose they are, and
+   * whether SimpleFIN named a problem with a bank at the last read.
+   */
+  accounts: () => { stored: number; waiting: number; bankProblem: boolean }
   /** When the next scheduled sync starts (now, when one is due), as an ISO time. */
   nextSyncAt: () => string
   /** Resolves once no sync or backfill is running. */
@@ -103,8 +114,10 @@ export function createSimpleFinRuntime(
         })
       )
       if (result.status === "skipped") {
+        options.syncStatus?.idle(SIMPLEFIN_CONNECTOR)
         return { status: "refused", reason: "connector_unavailable" }
       }
+      options.syncStatus?.synced(SIMPLEFIN_CONNECTOR)
       errors = result.result.errors
       localFailure = undefined
       options.log("simplefin_synced", {
@@ -118,6 +131,7 @@ export function createSimpleFinRuntime(
     } catch (error) {
       if (error instanceof SimpleFinError) {
         if (error.code === "daily_limit") return deferred()
+        options.syncStatus?.failed(SIMPLEFIN_CONNECTOR, error)
         options.log("simplefin_sync_failed", { reason: error.code })
         // Bridge's own words (a payment is due, a bad request) are for the owner; the rest is local.
         if (
@@ -131,6 +145,7 @@ export function createSimpleFinRuntime(
         error instanceof Error ? error.message : "unknown error"
       )
       localFailure = reason
+      options.syncStatus?.failed(SIMPLEFIN_CONNECTOR, error)
       options.log("simplefin_sync_failed", { reason })
       return { status: "refused", reason: "sync_failed" }
     }
@@ -206,6 +221,11 @@ export function createSimpleFinRuntime(
       localFailure === undefined
         ? healthMessages(countUnassignedAccounts(options.db), errors)
         : [localFailure],
+    accounts: () => ({
+      stored: listSimpleFinAccounts(options.db).length,
+      waiting: countUnassignedAccounts(options.db),
+      bankProblem: errors.length > 0,
+    }),
     nextSyncAt,
     idle: async () => {
       await running

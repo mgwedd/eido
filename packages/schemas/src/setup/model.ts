@@ -112,6 +112,11 @@ export type CheckWords = {
 
 export type SetupCheck = {
   id: string
+  /**
+   * Checks that can be the reason for this one's problem. While one of them has a problem at least
+   * as bad, this one is left out, so the person is told one cause and one step.
+   */
+  after?: readonly string[]
   /** Every answer the check can give. A producer cannot send another: `fact` is typed from these. */
   codes: Readonly<Record<string, CheckWords>>
 }

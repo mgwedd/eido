@@ -65,6 +65,7 @@ describe("authorizedCall", () => {
         action: "grant_revoked",
         target: "google",
         errorClass: "invalid_grant",
+        client: "read",
       },
     ])
     expect(

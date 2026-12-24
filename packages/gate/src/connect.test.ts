@@ -8,11 +8,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ConnectorManifest } from "@eido/schemas"
 import {
-  APPLE_AGENT_HINT,
   APPLE_HELPER_HINT,
-  APPLE_REFUSED_HINT,
-  MESSAGES_NO_ACCESS_HINT,
-  MESSAGES_NOT_RUNNING_HINT,
   MESSAGES_NOT_SET_UP_HINT,
   MESSAGES_READY_LINE,
   connect as runConnect,
@@ -669,8 +665,8 @@ describe("connect gmail", () => {
     )
     expect(status).toBe(1)
     expect(out.slice(-2)).toEqual([
-      "gmail: open (auth_failed)",
-      "The credential was refused. Run connect again.",
+      "No new Gmail reaches eido. It happens after a password change, or every week while the Google project is in testing.",
+      "Run connect again.",
     ])
   })
 })
@@ -749,8 +745,8 @@ describe("connect drive", () => {
     )
     expect(status).toBe(1)
     expect(out.slice(-2)).toEqual([
-      "drive: open (auth_failed)",
-      "The credential was refused. Run connect again.",
+      "New and changed files in Google Drive do not reach eido. It happens after a password change, or every week while the Google project is in testing.",
+      "Run connect again.",
     ])
     expect(
       s.db
@@ -1028,8 +1024,8 @@ describe("connect gmail-read", () => {
     expect(status).toBe(1)
     expect(await vault.get(readKey("refresh_token"))).toBe(GMAIL_READ_REFRESH)
     expect(out.slice(-2)).toEqual([
-      "gmail: open (auth_failed)",
-      "The credential was refused. Run connect again.",
+      "No new Gmail reaches eido. It happens after a password change, or every week while the Google project is in testing.",
+      "Run connect again.",
     ])
     expect(google.profileReads).toEqual([])
   })
@@ -1051,7 +1047,9 @@ describe("connect gmail-read", () => {
       { vault, fetch: google.send }
     )
     expect(status).toBe(1)
-    expect(out.at(-2)).toBe("gmail: open (auth_failed)")
+    expect(out.at(-2)).toBe(
+      "No new Gmail reaches eido. It happens after a password change, or every week while the Google project is in testing."
+    )
     expect(google.profileReads).toEqual([`Bearer ${GMAIL_WRITE_ACCESS}`])
     expect(
       s.db
@@ -1133,12 +1131,16 @@ describe("connect proton", () => {
     expect(await vault.get(BRIDGE_PASSWORD_KEY)).toBeUndefined()
   })
 
-  it("reports a degraded check with its reason", async () => {
+  it("says that Bridge gave no answer when the check fails", async () => {
     answers = [BRIDGE_PASSWORD]
     probes = { "proton-mail": () => Promise.resolve("handshake_failed") }
     const status = await connect(["proton-mail"], env(), io(), { vault })
     expect(status).toBe(1)
-    expect(out.at(-1)).toBe("proton-mail: degraded (handshake_failed)")
+    expect(out.slice(-3)).toEqual([
+      "proton-mail: eido got no answer from Proton Mail just now.",
+      "It tries again by itself.",
+      "Run connect again.",
+    ])
   })
 
   it("says the password is stored when the gate cannot check the connector", async () => {
@@ -1412,8 +1414,9 @@ describe("connect things and apple-eventkit", () => {
     probes = { things: () => Promise.resolve("auth_failed") }
     expect(await connect(["things"], env(), io())).toBe(1)
     expect(out).toEqual([
-      "things: open (auth_failed)",
-      "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again.",
+      "things: macOS does not let eido use Things.",
+      "Your to-dos in eido are out of date. After you allow it, press Connect on the card.",
+      "On the Mac: Open Automation settings. Turn on Things, under node. Then run connect again.",
     ])
   })
 
@@ -1422,23 +1425,21 @@ describe("connect things and apple-eventkit", () => {
     probes = { "apple-eventkit": () => Promise.resolve("auth_failed") }
     expect(await connect(["apple-eventkit"], env(), io())).toBe(1)
     expect(out).toEqual([
-      "apple-eventkit: open (auth_failed)",
-      APPLE_REFUSED_HINT,
+      "apple-eventkit: macOS does not let eido see Calendar and Reminders.",
+      "eido does not see your calendar or reminders. Once macOS allows it, press Connect on the card.",
+      "Run this, then run connect again: pnpm install:eventkit-helper --authorize",
     ])
-    expect(APPLE_REFUSED_HINT).toContain(
-      "pnpm install:eventkit-helper --authorize"
-    )
   })
 
-  it("tells the owner to load the Helper's LaunchAgent when nothing answers on its socket", async () => {
+  it("says the calendar helper is not running when nothing answers on its socket", async () => {
     reviewed = { "apple-eventkit": manifest("apple-eventkit", CALENDAR_OPS) }
     probes = { "apple-eventkit": () => Promise.resolve("session_unavailable") }
     expect(await connect(["apple-eventkit"], env(), io())).toBe(1)
     expect(out).toEqual([
-      "apple-eventkit: not reached (session_unavailable)",
-      APPLE_AGENT_HINT,
+      "apple-eventkit: The calendar helper is not running.",
+      "eido does not see your calendar or reminders.",
+      "Run this, then run connect again: pnpm install:eventkit-helper",
     ])
-    expect(APPLE_AGENT_HINT).toContain("com.eido.eventkit-helper")
   })
 
   it("says the gate could not check a connector it has no probe for, without mentioning a credential", async () => {
@@ -1490,17 +1491,27 @@ describe("connect messages", () => {
   })
 
   it.each([
-    ["auth_failed", "messages: open (auth_failed)", MESSAGES_NO_ACCESS_HINT],
+    [
+      "auth_failed",
+      [
+        "messages: macOS does not let eido read your texts.",
+        "eido does not see your texts. The reader needs Full Disk Access.",
+        "On the Mac: Open Full Disk Access. Turn on eido-messages-reader. Then run connect again.",
+      ],
+    ],
     [
       "session_unavailable",
-      "messages: not reached (session_unavailable)",
-      MESSAGES_NOT_RUNNING_HINT,
+      [
+        "messages: The Messages reader is not running.",
+        "eido does not see your texts. It should start when you log in on the Mac.",
+        "Run this, then run connect again: pnpm install:messages-reader",
+      ],
     ],
-  ] as const)("says what to do on %s", async (outcome, line, hint) => {
+  ] as const)("says what to do on %s", async (outcome, lines) => {
     messages()
     probes = { messages: () => Promise.resolve(outcome) }
     expect(await connect(["messages"], env(), io())).toBe(1)
-    expect(out).toEqual([line, hint])
+    expect(out).toEqual(lines)
   })
 
   it("says to install the reader when the gate has none", async () => {
@@ -1559,7 +1570,7 @@ describe("connect all", () => {
       "things: not set up on this Mac; see infra/connectors.md",
       "apple-eventkit: not set up on this Mac; run pnpm install:eventkit-helper",
       "gmail: not set up on this Mac; see infra/connectors.md",
-      "drive: skipped, degraded (unavailable)",
+      "drive: skipped, eido got no answer from Google Drive just now.",
       "simplefin: healthy",
       "proton-mail: not connected; what to do is above",
       "proton-calendar: healthy",
@@ -1607,9 +1618,7 @@ describe("connect all", () => {
     reviewed = { things: manifest("things", THINGS_OPS) }
     expect(await connect(["all"], env(), io(), { vault })).toBe(1)
     expect(questions).toEqual([])
-    expect(out).toContain(
-      "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again."
-    )
+    expect(out).toContain("things: macOS does not let eido use Things.")
   })
 
   it("reports a connector the gate refuses to check, and goes on", async () => {

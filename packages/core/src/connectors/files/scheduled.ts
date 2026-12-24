@@ -1,6 +1,10 @@
 import type { Logger } from "@eido/schemas"
 import type { IndexedDocument } from "../../index/ingest"
+import type { SyncStatusRecorder } from "../sync-status"
 import type { FilesFacade } from "./reads"
+
+/** The name the sync status and the doctor know this sync by. */
+export const FILES_CONNECTOR = "files"
 
 /** How often core asks the gate which folders are approved, so a new one is read within a minute. */
 export const FILES_TICK_INTERVAL_MS = 60_000
@@ -16,6 +20,7 @@ export type ScheduledFilesDeps = {
   files: Pick<FilesFacade, "roots" | "sync">
   /** Called with the documents of a read that were not passed on since core started. */
   onIngested: (documents: readonly IndexedDocument[]) => void
+  syncStatus?: SyncStatusRecorder
   log: Logger
   now?: () => number
 }
@@ -35,6 +40,7 @@ function waitAfter(failures: number): number {
 export function createScheduledFiles({
   files,
   onIngested,
+  syncStatus,
   log,
   now = Date.now,
 }: ScheduledFilesDeps): () => Promise<void> {
@@ -47,16 +53,20 @@ export function createScheduledFiles({
     onIngested(fresh)
     for (const { sha256 } of fresh) passedOn.add(sha256)
   }
-  const failed = (): void =>
+  const failed = (error: unknown): void => {
+    syncStatus?.failed(FILES_CONNECTOR, error)
     log("files_sync_failed", { reason: "files_unavailable" })
+  }
   let running: Promise<void> | undefined
   const run = async (): Promise<void> => {
     let roots: { id: string }[]
     try {
       roots = (await files.roots()).roots
-    } catch {
-      return failed()
+    } catch (error) {
+      return failed(error)
     }
+    if (roots.length === 0) syncStatus?.idle(FILES_CONNECTOR)
+    let read = false
     for (const { id } of roots) {
       const at = now()
       const last = next.get(id)
@@ -64,12 +74,16 @@ export function createScheduledFiles({
       try {
         await readFolder(id)
         next.set(id, { dueAt: at + FILES_SYNC_EVERY_MS, failures: 0 })
-      } catch {
+        read = true
+      } catch (error) {
         const failures = (last?.failures ?? 0) + 1
         next.set(id, { dueAt: at + waitAfter(failures), failures })
-        failed()
+        failed(error)
       }
     }
+    // A folder that waits to be tried again is not made good by another that was read.
+    if (read && roots.every(({ id }) => next.get(id)?.failures === 0))
+      syncStatus?.synced(FILES_CONNECTOR)
   }
   return () => {
     running ??= run().finally(() => {

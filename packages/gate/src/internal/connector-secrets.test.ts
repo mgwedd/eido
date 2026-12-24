@@ -89,6 +89,10 @@ function supervisor(): SupervisorClient {
     lookForUpdate: refuse,
     updateSeen: refuse,
     startUpdate: refuse,
+    setup: refuse,
+    recordSetup: refuse,
+    changeSettings: refuse,
+    repair: refuse,
     settings: () => Promise.resolve({ sha256: "a".repeat(64), settings: {} }),
     writeSettings: (write) => {
       writes.push(write)

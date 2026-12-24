@@ -122,6 +122,8 @@ const LABELS = {
   "settings.tool_call.refused": "Ask was refused a settings tool",
   "settings.tool_call.invalid": "Ask used a settings tool wrongly",
   "settings.tool_call.error": "A settings tool did not work for Ask",
+  "setup.setting.changed": "You changed a setting of eido",
+  "setup.repair": "You had eido repair itself",
   // Claude's access to eido.
   "assistant.access.changed": "You changed what Claude can do",
   "assistant.link_token.issued": "Made a new link for Claude",

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  FEATURES,
   validateGateAppleCalendarList,
   validateGateAppleEventList,
   validateGateAppleReminderList,
@@ -8,12 +9,18 @@ import {
   validateGateThingsTagList,
   validateGateThingsTodoItem,
   validateGateThingsTodoList,
+  wordsOf,
 } from "@eido/schemas"
 import type { AssistantSurface, GateThingsTodoItem } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { PROTON_CONNECTOR } from "../bridge/config"
 import { getConnectorHealth } from "../connector-health"
 import { GMAIL_CONNECTOR } from "../gmail-writers"
+import {
+  CONNECTION_CHECKS,
+  connectionFacts,
+  isConnector,
+} from "../health/connections"
 import type { Reply } from "../http"
 import {
   intentStatus,
@@ -94,40 +101,22 @@ export type AssistantTool = {
 }
 
 /**
- * One connector as `connector_health` reports it, in plain words: whether it is on, its health,
- * and for a connector that is not healthy, why. The gate's own breaker word `open` reads as
- * "working" to anyone outside it, so it is reported as `stopped`.
+ * One connector as `connector_health` reports it: whether it is on, its health, and for one that is
+ * not healthy, why, in the words the owner reads in eido. The gate's own breaker word `open` reads
+ * as "working" to anyone outside it, so it is reported as `stopped`.
  */
 export type ConnectorState = {
   name: string
   enabled: boolean
   health: "healthy" | "degraded" | "stopped" | "not_set_up"
   reason?: string
+  says?: string
 }
 
 const HEALTH_WORDS: Readonly<Record<string, ConnectorState["health"]>> = {
   healthy: "healthy",
   degraded: "degraded",
   open: "stopped",
-}
-
-/** The gate's error codes in words a reader can act on; anything else is just `error`. */
-const REASON_WORDS: Readonly<Record<string, string>> = {
-  auth_failed: "access_refused",
-  rate_limited: "rate_limited",
-  "Daily limit": "daily_limit",
-  timeout: "timeout",
-  not_open: "app_not_open",
-  handshake_failed: "handshake_failed",
-}
-
-function reasonFor(connector: {
-  lastError?: string
-  unavailable?: string
-}): string | undefined {
-  if (connector.unavailable !== undefined) return "mac_session_unavailable"
-  if (connector.lastError === undefined) return undefined
-  return REASON_WORDS[connector.lastError] ?? "error"
 }
 
 /**
@@ -145,15 +134,20 @@ export function connectorStates(
       .all()
       .map((row) => String(row["name"]))
   )
+  const facts = connectionFacts({ db, now })
   const states: ConnectorState[] = getConnectorHealth(db, now).map(
-    (connector) => {
-      const health = HEALTH_WORDS[connector.health] ?? "stopped"
-      const reason = health === "healthy" ? undefined : reasonFor(connector)
+    ({ name, health }) => {
+      const stands = isConnector(name)
+        ? facts.find(({ check }) => check === CONNECTION_CHECKS[name])
+        : undefined
+      const words = stands === undefined ? undefined : wordsOf(FEATURES, stands)
       return {
-        name: connector.name,
-        enabled: enabled.has(connector.name),
-        health,
-        ...(reason === undefined ? {} : { reason }),
+        name,
+        enabled: enabled.has(name),
+        health: HEALTH_WORDS[health] ?? "stopped",
+        ...(stands === undefined || words === undefined || words.level === "ok"
+          ? {}
+          : { reason: stands.code, says: words.says }),
       }
     }
   )
@@ -1012,7 +1006,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     sensitivity: "low",
     title: "Connector health",
     description:
-      "Whether each of eido's connectors is on, and its health: healthy, degraded (some calls fail), stopped (eido stopped calling it after errors or refused access) or not_set_up. One that is not healthy has a reason such as access_refused, timeout or mac_session_unavailable. Tools that use a connector are offered only while it is on. No content.",
+      "Whether each of eido's connectors is on, and its health: healthy, degraded (some calls fail), stopped (eido stopped calling it after errors or refused access) or not_set_up. One that is not healthy says why, with a short reason code. Tools that use a connector are offered only while it is on. No content.",
     inputSchema: NO_ARGS,
     readOnly: true,
     run: (args, context) => {

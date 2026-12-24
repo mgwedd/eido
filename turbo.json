@@ -143,6 +143,25 @@
         "!**/dist/**"
       ]
     },
+    "//#check:setup-steps": {
+      "inputs": [
+        "packages/schemas/src/**/*.ts",
+        "packages/schemas/schemas/whats-new.schema.json",
+        "infra/**/*.ts",
+        "infra/package.json",
+        "package.json",
+        "whats-new/**",
+        "**/*.md",
+        "scripts/setup-steps.ts",
+        "!**/*.test.ts",
+        "!**/node_modules/**",
+        "!**/.turbo/**",
+        "!**/coverage/**",
+        "!**/.next*/**",
+        "!**/dist/**"
+      ],
+      "dependsOn": ["@eido/schemas#codegen"]
+    },
     "//#check:no-telemetry": {
       "inputs": [
         "apps/**/*.{ts,tsx,js,jsx,mjs,cjs,swift,json}",

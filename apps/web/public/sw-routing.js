@@ -47,6 +47,8 @@ var SENSITIVE_SEGMENTS = [
   "enroll",
   "unlock",
   "admin",
+  // What the Mac, the gate and core say of themselves (ADR 0024).
+  "setup",
   // Google's sign-in redirect carries the authorization code (#662).
   "connect",
 ]

@@ -10,8 +10,9 @@ import type { WebAuthnConfig } from "../webauthn"
 import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
-import type { AssistantSurface } from "@eido/schemas"
+import type { AssistantSurface, Fact } from "@eido/schemas"
 import type { PassCli } from "../pass/pass-cli"
+import type { Seen } from "../health/seen"
 import type { DriveReader } from "../proton-drive/reader"
 
 export type PhoneState = {
@@ -64,4 +65,8 @@ export type PhoneState = {
   passConfigured?: boolean
   /** Reads the owner's signed Proton Drive folders (ADR 0022). */
   drive?: DriveReader
+  /** What the gate has met since it started, for the doctor (ADR 0024). */
+  seen?: Seen
+  /** The gate's facts and core's, for the guided setup and the doctor. */
+  facts?: () => Promise<readonly Fact[]>
 }

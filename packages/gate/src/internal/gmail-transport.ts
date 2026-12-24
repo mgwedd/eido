@@ -9,6 +9,7 @@ import {
   GMAIL_SEND_PATH,
   GMAIL_WRITERS,
 } from "./gmail-writers"
+import type { Seen } from "./health/seen"
 import type { ConnectorProbe } from "./connector-connect"
 import { recordConnectorAccountEmail } from "./connector-health"
 import { takeDailyRequest } from "./connector-quota"
@@ -47,6 +48,8 @@ type Options = {
   vault: Vault
   fetch?: typeof fetch
   clientId?: string
+  /** Keeps whether Google ends the sign-in by itself. */
+  seen?: Pick<Seen, "googleEnds"> | undefined
   /** Clock, random source and wait for the daily budget and rate-limit retries; tests set them. */
   now?: () => number
   random?: () => number
@@ -149,6 +152,7 @@ async function call(
             connector,
             client: "write",
             clientId: options.clientId,
+            seen: options.seen,
             ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
           },
           refreshToken

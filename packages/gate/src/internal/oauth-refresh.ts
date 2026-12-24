@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateAuditActor } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
+import type { Seen } from "./health/seen"
 import { reportConnectorStopped } from "./connector-stopped"
 import type { RefreshResult } from "./vault/authorized-call"
 import type { RevocationDeps } from "./vault/revocation"
@@ -23,7 +24,10 @@ export type GoogleRefreshOptions = {
   clientId: string | undefined
   fetch?: typeof fetch
   signal?: AbortSignal
+  seen?: Pick<Seen, "googleEnds"> | undefined
 }
+
+const WEEK_SECONDS = 7 * 24 * 60 * 60
 
 /**
  * Exchanges a refresh token at Google's token endpoint, with the client secret stored in the
@@ -72,7 +76,36 @@ export async function refreshGoogleToken(
     typeof value["access_token"] !== "string"
   )
     return { ok: false, error: "temporarily_unavailable" }
+  // Google adds this only to a sign-in it will end: a project in testing gets seven days.
+  const ends = value["refresh_token_expires_in"]
+  options.seen?.googleEnds.set(
+    `${options.connector}:${options.client}`,
+    typeof ends === "number" && ends <= WEEK_SECONDS
+  )
   return { ok: true, accessToken: value["access_token"] }
+}
+
+const revokedDetail = (errorClass: string, client: VaultClient): string =>
+  payloadHash({ errorClass, client })
+
+/**
+ * Which sign-in the connector's last `grant_revoked` row was about; undefined for a row from before
+ * the client was part of it. The row holds a hash, so it is compared with the few it can be.
+ */
+export function revokedClient(
+  db: DatabaseSync,
+  connector: string
+): VaultClient | undefined {
+  const row = db
+    .prepare(
+      "SELECT detail_hash FROM audit_log WHERE action = 'grant_revoked' AND target = ? ORDER BY seq DESC LIMIT 1"
+    )
+    .get(connector)
+  return (["read", "write"] as const).find((client) =>
+    ["invalid_grant", "unauthorized"].some(
+      (errorClass) => revokedDetail(errorClass, client) === row?.["detail_hash"]
+    )
+  )
 }
 
 /**
@@ -109,7 +142,7 @@ export function connectorRevocationDeps(
           actor,
           action: entry.action,
           target: entry.target,
-          detailHash: payloadHash({ errorClass: entry.errorClass }),
+          detailHash: revokedDetail(entry.errorClass, entry.client),
         })
         return Promise.resolve()
       },

@@ -6,6 +6,7 @@ import {
   validateIntent,
 } from "@eido/schemas"
 import type {
+  Fact,
   GateAuditAction,
   GateAuditRecordRequest,
   GateAuditRecordResult,
@@ -17,8 +18,9 @@ import type {
   GatePendingIntentList,
   GateProposeRefusal,
   GateProposeResult,
+  SetupFacts,
 } from "@eido/schemas"
-import { append, verifyChain } from "./audit"
+import { append } from "./audit"
 import { getConnectorHealth } from "./connector-health"
 import { connectedRoute } from "./connector-connect"
 import { googleControlRoute } from "./google-connect"
@@ -63,6 +65,10 @@ import type { MessagesReader } from "./messages/reader-client"
 import { messagesSendRefusal } from "./messages/refusal"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import type { SupervisorClient } from "./supervisor-client"
+import { coreFactsRoute } from "./health/core-facts"
+import type { CoreFacts } from "./health/core-facts"
+import { checkedChain } from "./health/seen"
+import type { Seen } from "./health/seen"
 import type { Vault } from "./vault/vault"
 import type { WebAuthnConfig } from "./webauthn"
 import type { AssistantWork } from "./assistant/work"
@@ -97,6 +103,12 @@ export type GateState = {
   messages?: MessagesReader
   /** The stack supervisor's client (ADR 0009); `GET /settings/stack` reads through it. */
   supervisor?: SupervisorClient
+  /** The gate's facts and core's, for the terminal's doctor (ADR 0024). */
+  facts?: () => Promise<readonly Fact[]>
+  /** Keeps what core reports about its syncs. */
+  coreFacts?: CoreFacts
+  /** Keeps whether the activity log was whole when it was last read. */
+  seen?: Seen
   /** The reviewed manifest a never-pinned connector is auto-pinned from on connect (#1218). */
   reviewedManifest?: (connector: string) => unknown
 }
@@ -500,6 +512,8 @@ export function dataPlaneHandler(
     if (workReply !== undefined) return workReply
     const fileReply = await fileReadRoute(request, state.files)
     if (fileReply !== undefined) return fileReply
+    const factsReply = await coreFactsRoute(request, state.coreFacts)
+    if (factsReply !== undefined) return factsReply
     const driveReply = await driveDataRoute(request, state)
     if (driveReply !== undefined) return driveReply
     const restore = restoreTrashRoute(request, state)
@@ -600,7 +614,11 @@ export function controlHandler(gate: () => GateState, now: Clock): Handler {
       return revokePasskeyRoute(request, state.db)
     }
     if (request.method === "GET" && request.path === "/audit/chain") {
-      return { status: 200, body: verifyChain(state.db) }
+      return { status: 200, body: checkedChain(state.db, state.seen) }
+    }
+    if (request.method === "GET" && request.path === "/health/facts") {
+      const body: SetupFacts = { facts: [...((await state.facts?.()) ?? [])] }
+      return { status: 200, body }
     }
     if (request.method === "GET" && request.path === "/audit/control") {
       return controlStatusRoute(state.db)

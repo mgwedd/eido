@@ -46,7 +46,7 @@ export async function authorizedCall<T extends UpstreamResponse>(
     const result = await options.refresh(refreshToken)
     if (!result.ok) {
       if (result.error === "invalid_grant") {
-        await markGrantRevoked(connector, "invalid_grant", options)
+        await markGrantRevoked(connector, client, "invalid_grant", options)
         throw new GrantRevokedError(connector)
       }
       throw new UpstreamError(connector, result.error)

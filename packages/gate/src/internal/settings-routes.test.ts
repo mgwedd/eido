@@ -159,6 +159,10 @@ function supervisorWith(
     lookForUpdate: unexpected,
     updateSeen: unexpected,
     startUpdate: unexpected,
+    setup: unexpected,
+    recordSetup: unexpected,
+    changeSettings: unexpected,
+    repair: unexpected,
   }
 }
 
