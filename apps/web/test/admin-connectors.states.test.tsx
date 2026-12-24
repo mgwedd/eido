@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { vi } from "vitest"
 import {
   AdminConnectorsBody,
   type ConnectorActions,
@@ -15,17 +16,11 @@ import {
 } from "./fixtures/admin-connectors"
 import { describeStates } from "./render-states"
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
+
 type Props = Parameters<typeof AdminConnectorsBody>[0]
 
 const NOTICE = '[data-region="admin-connectors-notice"]'
-const MESSAGES = '[data-region="messages-reader"]'
-const withReader = (
-  messagesReader:
-    "not_configured" | "unreachable" | "no_full_disk_access" | "ready"
-) =>
-  body({
-    state: { status: "ready", connectors: [gmail], folders: 3, messagesReader },
-  })
 const never = () => Promise.reject(new Error("not used by a state row"))
 const actions: ConnectorActions = {
   sealBridge: never,
@@ -171,35 +166,5 @@ describeStates("Admin connectors", [
     role: "status",
     selector: '[data-region="google-checklist-uri-gmail"]',
     message: "https://mac.tailnet.ts.net:8443/api/gate/connect/google/callback",
-  },
-  {
-    state: "Messages reader not configured",
-    render: withReader("not_configured"),
-    role: "status",
-    selector: MESSAGES,
-    message:
-      "Not connected: the gate has no Messages reader configured (EIDO_MESSAGES_READER_SOCKET is not set).",
-  },
-  {
-    state: "Messages reader not answering",
-    render: withReader("unreachable"),
-    role: "status",
-    selector: MESSAGES,
-    message: "Not connected: the Messages reader on the Mac is not answering.",
-  },
-  {
-    state: "Messages reader without Full Disk Access",
-    render: withReader("no_full_disk_access"),
-    role: "status",
-    selector: MESSAGES,
-    message:
-      "Not connected: the Messages reader has no Full Disk Access on the Mac.",
-  },
-  {
-    state: "Messages reader ready",
-    render: withReader("ready"),
-    role: "status",
-    selector: MESSAGES,
-    message: "",
   },
 ])

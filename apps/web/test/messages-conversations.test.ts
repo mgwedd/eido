@@ -1,32 +1,21 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import {
-  allowlistFrom,
   browserMessagesDevice,
-  changeText,
   checkedAllowlist,
-  differs,
   formatLastActivity,
-  handlesOf,
-  listChange,
   loadConversations,
   MESSAGES_FAILURES,
   prepareAllowlist,
-  reviewRows,
-  rowChange,
   signAllowlist,
-  signedGuids,
   type MessagesDevice,
 } from "@/lib/messages-conversations"
 import {
-  direct,
-  entries,
-  groupOfThree,
+  data,
   now,
-  pendingDraft,
   preparedAllowlist,
   preparedFor,
-  signedList,
+  ruleDraft,
 } from "./fixtures/messages"
 import { stubWebAuthnGlobals } from "./push-device"
 
@@ -90,105 +79,10 @@ describe("formatLastActivity", () => {
   })
 })
 
-describe("the edited list", () => {
-  const signed = new Set(signedList.conversations)
-
-  test("signedGuids holds only the approved conversations", () => {
-    expect([...signedGuids(entries.conversations)]).toEqual([
-      "chat-0001",
-      "chat-0003",
-    ])
-  })
-
-  test.each([
-    [true, true, "keeping"],
-    [true, false, "removing"],
-    [false, true, "adding"],
-    [false, false, "none"],
-  ] as const)(
-    "signed %s, selected %s is %s",
-    (isSigned, selected, expected) => {
-      expect(rowChange(isSigned, selected)).toBe(expected)
-    }
-  )
-
-  test("counts what is added and what is removed", () => {
-    expect(listChange(signed, new Set(pendingDraft.conversations))).toEqual({
-      adding: 2,
-      removing: 1,
-    })
-  })
-
-  test("the signed list itself changes nothing", () => {
-    const change = listChange(signed, new Set(signedList.conversations))
-    expect(differs(change)).toBe(false)
-    expect(changeText(change)).toBe("No changes")
-  })
-
-  test("one addition alone is a change", () => {
-    const change = listChange(
-      signed,
-      new Set(["chat-0001", "chat-0003", "chat-0006"])
-    )
-    expect(differs(change)).toBe(true)
-    expect(changeText(change)).toBe("1 to add · 0 to remove")
-  })
-
-  test("one removal alone is a change", () => {
-    const change = listChange(signed, new Set(["chat-0001"]))
-    expect(changeText(change)).toBe("0 to add · 1 to remove")
-  })
-
-  test("the request keeps the reader's order, not the selection's", () => {
-    expect(
-      allowlistFrom(entries.conversations, new Set(["chat-0006", "chat-0001"]))
-    ).toEqual({ conversations: ["chat-0001", "chat-0006"] })
-  })
-
-  test("a guid the reader no longer reports is left out of the request", () => {
-    expect(
-      allowlistFrom(entries.conversations, new Set(["chat-0001", "gone"]))
-    ).toEqual({ conversations: ["chat-0001"] })
-  })
-
-  test("the review lists every conversation that is kept, added or removed", () => {
-    const rows = reviewRows(entries.conversations, {
-      conversations: ["chat-0001", "chat-0002", "chat-0006"],
-    })
-    expect(rows.map((row) => [row.conversation.guid, row.change])).toEqual([
-      ["chat-0001", "keeping"],
-      ["chat-0002", "adding"],
-      ["chat-0003", "removing"],
-      ["chat-0006", "adding"],
-    ])
-  })
-})
-
-describe("handlesOf", () => {
-  test("joins the handles", () => {
-    expect(handlesOf(groupOfThree)).toBe(
-      "+1 555 0102, +1 555 0103, +1 555 0104"
-    )
-  })
-
-  test("falls back to the name, then the guid, when there are no handles", () => {
-    expect(
-      handlesOf({ ...direct, participants: [], displayName: "Family" })
-    ).toBe("Family")
-    expect(handlesOf({ ...direct, participants: [], displayName: null })).toBe(
-      "chat-0001"
-    )
-  })
-})
-
 describe("loadConversations", () => {
-  test("reads the conversations with their signed flags", async () => {
-    const calls = gate({ [LIST]: json(entries) })
-    const load = await loadConversations()
-    expect(load).toEqual({
-      status: "ready",
-      conversations: entries.conversations,
-    })
+  test("reads the conversations with the signed choice and the Contacts state", async () => {
+    const calls = gate({ [LIST]: json(data) })
+    expect(await loadConversations()).toEqual({ status: "ready", value: data })
     expect(calls.map((call) => call.url)).toEqual([LIST])
   })
 
@@ -265,6 +159,43 @@ describe("checkedAllowlist", () => {
       expect(
         await checkedAllowlist(asked, preparedFor({ conversations: returned }))
       ).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "the rule with an exception",
+      ruleDraft,
+      "e3c5ee557faba0b73d7130a03e3d818f85b084ba9f7194f3a53aa6eac8047884",
+    ],
+    [
+      "the rule alone, with the exceptions left out",
+      { conversations: ["chat-trip"], everyoneWrittenTo: true as const },
+      "c8f4849e7f573293b11d3ef1f7083b98e68ef3ce36c77f65e300b6f19374d08c",
+    ],
+  ])(
+    "hashes %s as the canonical JSON of exactly that",
+    async (_n, asked, hash) => {
+      const prepared = preparedFor(asked)
+      expect(prepared.payloadHash).toBe(hash)
+      expect(
+        (await checkedAllowlist(asked, prepared))?.prepared.payloadHash
+      ).toBe(hash)
+    }
+  )
+
+  test("rejects a rule or an exception that was not asked for, and one that was left out", async () => {
+    const { conversations } = ruleDraft
+    for (const returned of [
+      { conversations },
+      { conversations, everyoneWrittenTo: true as const },
+      { ...ruleDraft, except: ["chat-friend", "chat-sam"] },
+    ])
+      expect(
+        await checkedAllowlist(ruleDraft, preparedFor(returned))
+      ).toBeUndefined()
+    expect(
+      await checkedAllowlist({ conversations }, preparedFor(ruleDraft))
+    ).toBeUndefined()
   })
 })
 

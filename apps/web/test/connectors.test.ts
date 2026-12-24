@@ -249,7 +249,10 @@ describe("catalogRows", () => {
       href: "/admin/connectors#connector-apple-eventkit",
       connectedLabel: "Reconnect",
     })
-    expect(setups["messages"]).toBeNull()
+    expect(setups["messages"]).toEqual({
+      href: "/admin/connectors#connector-messages",
+      connectedLabel: "Manage",
+    })
   })
   test("SimpleFIN has a display name, and the anchor is the gate name behind a prefix", () => {
     expect(displayName("simplefin")).toBe("SimpleFIN")

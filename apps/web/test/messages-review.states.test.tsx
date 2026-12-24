@@ -1,42 +1,40 @@
 // @vitest-environment happy-dom
 import { vi } from "vitest"
 import {
-  MessagesReviewBody,
+  MessagesReview,
   MessagesReviewView,
   type MessagesReviewState,
 } from "../components/messages-review-view"
-import {
-  allowlistFrom,
-  MESSAGES_FAILURES,
-  reviewRows,
-} from "@/lib/messages-conversations"
+import { MESSAGES_FAILURES } from "@/lib/messages-conversations"
 import { clearMessagesDraft, saveMessagesDraft } from "@/lib/messages-draft"
-import { entries, pendingDraft, preparedAllowlist } from "./fixtures/messages"
+import {
+  data,
+  now,
+  pendingDraft,
+  preparedAllowlist,
+  ruleDraft,
+} from "./fixtures/messages"
 import { describeStates } from "./render-states"
 import { waitUntil } from "./wait-until"
 
-const request = allowlistFrom(
-  entries.conversations,
-  new Set(pendingDraft.conversations)
-)
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
-const reviewList = () => ({
-  rows: reviewRows(entries.conversations, request),
-  list: preparedAllowlist(request),
+const reviewed = (asked = pendingDraft) => ({
+  data,
+  list: preparedAllowlist(asked),
 })
 
-const body =
-  (state: MessagesReviewState, compact = false) =>
-  () => (
-    <MessagesReviewBody
-      state={state}
-      compact={compact}
-      label="passkey"
-      reachable
-      onSign={() => undefined}
-      onCancel={() => undefined}
-    />
-  )
+const body = (state: MessagesReviewState) => () => (
+  <MessagesReview
+    state={state}
+    label="passkey"
+    reachable
+    now={now}
+    onSign={() => undefined}
+    onCancel={() => undefined}
+    onDone={() => undefined}
+  />
+)
 
 /** The review page for a kept draft against a gate that cannot be reached. */
 function unreachableGate() {
@@ -58,34 +56,38 @@ describeStates("Messages review", [
   },
   {
     state: "review",
-    render: body({ status: "review", refused: false, ...reviewList() }),
+    render: body({ status: "review", refused: false, ...reviewed() }),
     role: "status",
-    message: "3 conversations will be allowed · check the list, then sign.",
+    message: "Nothing changes until you sign.",
   },
   {
-    state: "review on a phone",
-    render: body({ status: "review", refused: false, ...reviewList() }, true),
+    state: "review with the rule",
+    render: body({
+      status: "review",
+      refused: false,
+      ...reviewed(ruleDraft),
+    }),
     role: "status",
-    message: "3 conversations will be allowed · check the list, then sign.",
+    message: "Nothing changes until you sign.",
   },
   {
     state: "waiting",
-    render: body({ status: "waiting", ...reviewList() }),
+    render: body({ status: "waiting", ...reviewed() }),
     role: "status",
     message: "Waiting for your passkey…",
   },
   {
     state: "refused",
-    render: body({ status: "review", refused: true, ...reviewList() }),
+    render: body({ status: "review", refused: true, ...reviewed() }),
     role: "alert",
     message:
-      "The passkey was not accepted Nothing changed. Sign again to apply the list.",
+      "The passkey was not accepted Nothing changed. Sign again to apply the choice.",
   },
   {
     state: "signed",
-    render: body({ status: "signed", ...reviewList() }),
+    render: body({ status: "signed", ...reviewed() }),
     role: "status",
-    message: "Signed. Allowed conversations updated.",
+    message: "Signed. Your choice is in use.",
   },
   {
     state: "failed",

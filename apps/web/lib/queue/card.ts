@@ -15,6 +15,8 @@ export type CardField = {
   todo?: true
   /** Something the owner should know about the value, in the card's own words. */
   remark?: string
+  /** The Contacts name signed with a text's recipient; shown beside `value`, never alone. */
+  name?: string
 }
 
 export type CardView = {
@@ -259,6 +261,24 @@ const ORDER = [
   "guests",
 ]
 
+/** Letters written right to left, which would pull the number after them out of place. */
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u
+
+/** The signed Contacts name of a text's recipient; undefined for any other kind or none. */
+function recipientName(kind: string, args: Args): string | undefined {
+  const name = args["name"]
+  return kind === "messages.send" && typeof name === "string" && name !== ""
+    ? name
+    : undefined
+}
+
+/** "Sam Rivera (+15555550101)": a text goes to the handle, so the name never stands without it. */
+function textRecipient(name: string | undefined, to: string): string {
+  if (name === undefined) return to
+  const shown = RIGHT_TO_LEFT.test(name) ? `\u2068${name}\u2069` : name
+  return `${shown} (${to})`
+}
+
 function titleFor(kind: string, args: Args): string {
   const subject = typeof args["subject"] === "string" ? args["subject"] : ""
   const title = typeof args["title"] === "string" ? args["title"] : ""
@@ -272,7 +292,9 @@ function titleFor(kind: string, args: Args): string {
     case "email.forward":
       return to ? `Forward to ${to}` : "Forward"
     case "messages.send":
-      return to ? `Message to ${to}` : "Message"
+      return to
+        ? `Message to ${textRecipient(recipientName(kind, args), to)}`
+        : "Message"
     case "email.label":
     case "email.archive":
     case "email.markRead":
@@ -367,7 +389,11 @@ export function buildCard(
   const parsed = parsePayload(payload)
   if (parsed === undefined) return undefined
   const { args } = parsed
-  const keys = Object.keys(args).filter((key) => !HIDDEN.has(key))
+  const name = args["to"] === undefined ? undefined : recipientName(kind, args)
+  // The recipient's name is on its handle's row, so it has none of its own.
+  const keys = Object.keys(args).filter(
+    (key) => !HIDDEN.has(key) && !(key === "name" && name !== undefined)
+  )
   keys.sort((a, b) => {
     const ia = ORDER.indexOf(a)
     const ib = ORDER.indexOf(b)
@@ -385,6 +411,7 @@ export function buildCard(
       ...(source ? { source } : {}),
       ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
       ...(remark === undefined ? {} : { remark }),
+      ...(key === "to" && name !== undefined ? { name } : {}),
     }
   }
   return {

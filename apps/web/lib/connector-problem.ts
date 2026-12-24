@@ -49,6 +49,7 @@ function accessRefused(name: string): ConnectorProblem {
     return {
       why: "The Messages reader is not allowed to read your messages.",
       step: "Allow the Messages reader Full Disk Access on the Mac, then run “pnpm stack:gate connect messages” there.",
+      ...reconnect(name, "Set up"),
       needsOwner: true,
     }
   if (name === "apple-eventkit")
@@ -223,6 +224,7 @@ export function connectorProblem(
       ? {
           why: "The Messages reader is not running on the Mac.",
           step: "It starts when you sign in on the Mac.",
+          ...reconnect(name, "Set up"),
           needsOwner: true,
         }
       : {

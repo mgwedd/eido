@@ -14,7 +14,7 @@ export const CONNECTORS_URL = "/api/gate/connector-settings"
 /** Where a connector is set up: its card on the Admin connectors page. */
 export type ConnectorSetup = {
   href: string
-  /** The action's label once the gate reports the connector: Local folders are managed, the rest reconnected. */
+  /** The action's label once the gate reports the connector: Local folders and Messages are managed, the rest reconnected. */
   connectedLabel: "Reconnect" | "Manage"
 }
 
@@ -22,7 +22,7 @@ export type CatalogEntry = {
   /** The name the gate uses for the connector. */
   id: string
   name: string
-  /** Null where nothing in the web app connects it (Messages: the reader's Full Disk Access is granted on the Mac). */
+  /** Null for a connector the catalog does not know, which has no card. */
   setup: ConnectorSetup | null
 }
 
@@ -65,7 +65,7 @@ export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
     name: "Apple Calendar & Reminders",
     setup: adminSetup("apple-eventkit"),
   },
-  { id: "messages", name: "Messages", setup: null },
+  { id: "messages", name: "Messages", setup: adminSetup("messages", "Manage") },
 ]
 
 /** Display names for the built-in connectors; any other name is shown as sent. */
@@ -269,7 +269,6 @@ export type ConnectorsLoad =
       asOf?: string
       googleRedirectUri?: string
       googleTargets?: GateConnectorSettings["googleTargets"]
-      messagesReader?: GateConnectorSettings["messagesReader"]
     }
   | { status: "offline" }
   | { status: "unauthenticated" }
@@ -303,9 +302,6 @@ export async function loadConnectors(
       ...(parsed.value.googleTargets === undefined
         ? {}
         : { googleTargets: parsed.value.googleTargets }),
-      ...(parsed.value.messagesReader === undefined
-        ? {}
-        : { messagesReader: parsed.value.messagesReader }),
     }
   } catch (error) {
     // An aborted read is ignored by the caller; a TypeError is fetch's network failure.

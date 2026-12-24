@@ -155,7 +155,7 @@ describe("catalogConnectorRows", () => {
         "Not connected",
         "/admin/connectors#connector-apple-eventkit",
       ],
-      ["Messages", "Not connected", null],
+      ["Messages", "Not connected", "/admin/connectors#connector-messages"],
     ])
     expect(rows[0]).toMatchObject({
       dot: "not-connected",

@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { GateMessagesSetup } from "@eido/schemas"
 
 import { AdminConnectorsView } from "../components/admin-connectors-view"
 import { repinConnector } from "../lib/connector-repin"
@@ -30,6 +31,7 @@ import {
   things,
   type Call,
 } from "./fixtures/admin-connectors"
+import { setup as messagesSetup } from "./fixtures/messages"
 
 vi.mock("../lib/connector-repin", () => ({ repinConnector: vi.fn() }))
 const repin = vi.mocked(repinConnector)
@@ -856,7 +858,7 @@ describe("setup anchors", () => {
     const targets = CONNECTOR_CATALOG.flatMap((entry) =>
       entry.setup === null ? [] : [entry.setup.href]
     )
-    expect(targets).toHaveLength(8)
+    expect(targets).toHaveLength(9)
     for (const href of targets) {
       const [path, hash] = href.split("#")
       expect(path).toBe("/admin/connectors")
@@ -985,41 +987,53 @@ describe("Things and Apple Calendar & Reminders (#1248)", () => {
     expect(countOf(gate, "/connector-settings")).toBe(1)
   })
 
-  it("shows the gate's Messages reader state and no button", async () => {
-    stubGate([], {
-      "GET /connector-settings": () =>
-        json(200, { connectors: [], messagesReader: "no_full_disk_access" }),
-    })
+  const withSetup = (over: Partial<GateMessagesSetup>) => ({
+    "GET /messages/setup": () => json(200, messagesSetup(over)),
+  })
+  const messagesLine = () =>
+    card("Messages").querySelector('[data-region="messages-setup"]')
+      ?.textContent
+
+  it("shows what Messages still needs, with one thing to do", async () => {
+    stubGate([], withSetup({ reader: "no_disk_access" }))
     await render()
-    const messages = card("Messages")
-    expect(
-      messages.querySelector('[data-region="messages-reader"]')?.textContent
-    ).toBe(
-      "Not connected: the Messages reader has no Full Disk Access on the Mac."
+    await waitFor(() => messagesLine() !== undefined)
+    expect(card("Messages").textContent).toContain("Needs setup")
+    expect(messagesLine()).toBe(
+      "On the Mac, open System Settings › Privacy & Security › Full Disk Access and turn on eido-messages-reader."
     )
-    expect(messages.querySelectorAll("button")).toHaveLength(0)
+    expect(
+      [...card("Messages").querySelectorAll("button")].map((b) => b.textContent)
+    ).toEqual(["Check again", "Change who"])
   })
 
-  it("says how to turn Messages on again once the gate turned it off", async () => {
-    stubGate([], {
-      "GET /connector-settings": () =>
-        json(200, {
-          connectors: [
-            {
-              ...things,
-              name: "messages",
-              enabled: false,
-              health: "open",
-              lastError: "auth_failed",
-            },
-          ],
-          messagesReader: "ready",
-        }),
-    })
+  it("is one line when Messages needs nothing, and leads to the picker", async () => {
+    stubGate([], withSetup({}))
     await render()
-    expect(card("Messages").textContent).toContain(
-      "Allow the Messages reader Full Disk Access on the Mac, then run “pnpm stack:gate connect messages” there."
+    await waitFor(() => messagesLine() !== undefined)
+    expect(card("Messages").querySelector("ol")).toBeNull()
+    expect(card("Messages").textContent).toBe(
+      "MessagesReady3 chats open · sends over iMessage and SMSChange who"
     )
+    await click(card("Messages"), "Change who")
+    expect(router.push).toHaveBeenCalledWith("/admin/connectors/messages")
+  })
+
+  it("offers the re-pin of a changed Messages connector on its card", async () => {
+    stubGate(
+      [
+        {
+          ...things,
+          name: "messages",
+          enabled: false,
+          drift: { added: ["messages.x"], removed: [] },
+        },
+      ],
+      withSetup({ connector: "off" })
+    )
+    await render()
+    await waitFor(() => messagesLine() !== undefined)
+    expect(card("Messages").textContent).toContain("messages.x")
   })
 
   it("leads a changed Local folders to its review, which this page has no card for", async () => {
@@ -1035,50 +1049,5 @@ describe("Things and Apple Calendar & Reminders (#1248)", () => {
     expect(
       card("Local folders").querySelector('a[href^="/connectors"]')?.outerHTML
     ).toContain('href="/connectors#connector-files"')
-  })
-
-  it("shows Needs access and Missing when the reader lacks Full Disk Access", async () => {
-    stubGate([], {
-      "GET /connector-settings": () =>
-        json(200, { connectors: [], messagesReader: "no_full_disk_access" }),
-    })
-    await render()
-    const messages = card("Messages")
-    expect(messages.textContent).toContain("Needs access")
-    expect(
-      messages.querySelector('[data-region="messages-full-disk-access"]')
-        ?.textContent
-    ).toBe("Missing")
-  })
-
-  it("shows Ready and Granted, and links to the allowed conversations", async () => {
-    stubGate([], {
-      "GET /connector-settings": () =>
-        json(200, { connectors: [], messagesReader: "ready" }),
-    })
-    await render()
-    const messages = card("Messages")
-    expect(messages.textContent).toContain("Ready")
-    expect(
-      messages.querySelector('[data-region="messages-full-disk-access"]')
-        ?.textContent
-    ).toBe("Granted")
-    expect(
-      messages.querySelector('a[href="/admin/connectors/messages"]')
-        ?.textContent
-    ).toBe("Allowed conversations")
-  })
-
-  it("shows no Full Disk Access row when the reader is not answering", async () => {
-    stubGate([], {
-      "GET /connector-settings": () =>
-        json(200, { connectors: [], messagesReader: "unreachable" }),
-    })
-    await render()
-    expect(
-      card("Messages").querySelector(
-        '[data-region="messages-full-disk-access"]'
-      )
-    ).toBeNull()
   })
 })

@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import * as React from "react"
 import {
   CircleCheck,
@@ -46,6 +47,11 @@ import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import { DriftReview, UpdateReview } from "@/components/connector-drift-review"
 import { TierChip, useAdmin } from "@/components/admin-step-up"
 import {
+  MessagesSetup,
+  useMessagesSetup,
+  type SetupState,
+} from "@/components/messages-setup"
+import {
   APPLE,
   changeBridgePin,
   connectNoCredential,
@@ -82,6 +88,8 @@ import {
   type Connector,
 } from "@/lib/connectors"
 import type { GateConnectorSettings } from "@eido/schemas"
+import { MESSAGES_PICKER_URL } from "@/lib/messages-conversations"
+import { nextAction } from "@/lib/messages-setup"
 import { loadFileRoots } from "@/lib/settings"
 
 export type AdminConnectorsState =
@@ -97,7 +105,6 @@ export type AdminConnectorsState =
       asOf?: string
       googleRedirectUri?: string
       googleTargets?: GateConnectorSettings["googleTargets"]
-      messagesReader?: GateConnectorSettings["messagesReader"]
     }
 
 /** A line the page announces after an action or a return from Google. */
@@ -777,94 +784,36 @@ function NoCredentialCard({
   )
 }
 
-/** Why Messages is not connected, per the reader state the gate reports; ready says nothing. */
-export const MESSAGES_REASONS: Readonly<
-  Record<NonNullable<GateConnectorSettings["messagesReader"]>, string>
-> = {
-  not_configured:
-    "Not connected: the gate has no Messages reader configured (EIDO_MESSAGES_READER_SOCKET is not set).",
-  unreachable:
-    "Not connected: the Messages reader on the Mac is not answering.",
-  no_full_disk_access:
-    "Not connected: the Messages reader has no Full Disk Access on the Mac.",
-  ready: "",
-}
-
-/** The header chip: the design's Ready and Needs access where the reader answers, else the gate's word. */
-function MessagesBadge({
-  connector,
-  reader,
-}: {
-  connector: Connector | undefined
-  reader: GateConnectorSettings["messagesReader"]
-}) {
-  if (reader === "ready") return <StatusChip tone="ok" label="Ready" />
-  if (reader === "no_full_disk_access")
-    return <StatusChip tone="warn" label="Needs access" />
-  return reader === undefined ? (
-    <StatusBadge connector={connector} />
+/** The header chip, from the same answer the steps show; nothing while it is being read. */
+function MessagesBadge({ state }: { state: SetupState }) {
+  if (state.status !== "ready") return null
+  return nextAction(state.setup, true) === undefined ? (
+    <StatusChip tone="ok" label="Ready" />
   ) : (
-    <StatusChip tone="off" label="Not connected" />
+    <StatusChip tone="warn" label="Needs setup" />
   )
 }
 
 function MessagesCard({
   connector,
-  reader,
+  onRepinned,
 }: {
   connector: Connector | undefined
-  reader: GateConnectorSettings["messagesReader"]
+  onRepinned: () => void
 }) {
-  const now = React.useContext(StatusTime)
-  const access =
-    reader === "ready"
-      ? "Granted"
-      : reader === "no_full_disk_access"
-        ? "Missing"
-        : null
-  // Without a reader configured nothing about the connector's own row can be fixed first.
-  const problem =
-    reader !== "not_configured" &&
-    connector !== undefined &&
-    connectorProblem(connector, now) !== null
-      ? connector
-      : undefined
+  const setup = useMessagesSetup()
+  const router = useRouter()
   return (
     <ConnectorCard
       id="messages"
       title={displayName("messages")}
-      badges={<MessagesBadge connector={connector} reader={reader} />}
+      badges={<MessagesBadge state={setup.state} />}
     >
-      <p
-        role="status"
-        data-region="messages-reader"
-        className="text-sm text-muted-foreground"
-      >
-        {reader === undefined || problem !== undefined
-          ? ""
-          : MESSAGES_REASONS[reader]}
-      </p>
-      {problem === undefined ? null : (
-        <ProblemLine connectors={[problem]} link />
-      )}
-      {access === null ? null : (
-        <p className="flex items-center justify-between gap-2 text-sm">
-          <span>Full Disk Access</span>
-          <Badge
-            variant="outline"
-            data-region="messages-full-disk-access"
-            className={access === "Missing" ? TONES.warn : TONES.ok}
-          >
-            {access}
-          </Badge>
-        </p>
-      )}
-      <Link
-        href="/admin/connectors/messages"
-        className={`${buttonVariants({ variant: "outline" })} min-h-11 self-start`}
-      >
-        Allowed conversations
-      </Link>
+      <Drift connectors={[connector]} onRepinned={onRepinned} />
+      <MessagesSetup
+        {...setup}
+        onChoose={() => router.push(MESSAGES_PICKER_URL)}
+      />
     </ConnectorCard>
   )
 }
@@ -1066,7 +1015,7 @@ function ConnectorCards({
       <NoCredentialCard id={APPLE} connector={find(APPLE)} actions={actions} />
       <MessagesCard
         connector={find("messages")}
-        reader={state.messagesReader}
+        onRepinned={actions.repinned}
       />
       <RemoveConfirm
         id={removing}
@@ -1139,9 +1088,6 @@ export function AdminConnectorsView({
           ...(connectors.googleTargets === undefined
             ? {}
             : { googleTargets: connectors.googleTargets }),
-          ...(connectors.messagesReader === undefined
-            ? {}
-            : { messagesReader: connectors.messagesReader }),
         })
     })
     return () => controller.abort()
