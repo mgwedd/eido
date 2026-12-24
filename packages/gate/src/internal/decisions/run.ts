@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { Intent } from "@eido/schemas"
 import { accessLayers } from "../access/layers"
-import { ControlStateError } from "../control-checkpoint"
+import { ControlStateError, requireControlState } from "../control-checkpoint"
 import { letGoByEmailRule } from "../email-rule-mark"
 import { CLOSED_REASON, partyOf } from "../intents"
 import { confirmStored, decideStep, unaskedKind } from "./places"
@@ -80,9 +80,11 @@ export function runProblem(
   }
   let act: number
   try {
+    requireControlState(db)
     act = decideStep(accessLayers(db), party, intent).act
   } catch (error) {
-    // The signed tables cannot be read while the Keychain is locked, and nothing runs until they can.
+    // The rules cannot be read while the Keychain is locked. Nothing runs until they can, and what
+    // waits is kept: rules that are only out of reach have not closed anything.
     if (error instanceof ControlStateError) return "connector_unavailable"
     throw error
   }

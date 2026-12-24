@@ -1,9 +1,9 @@
 import type { GateAccessRules, Intent } from "@eido/schemas"
-import { ACCESS_AREAS, KIND_ACCESS } from "@eido/schemas"
+import { ACCESS_AREAS, CLOSED_RULES, KIND_ACCESS } from "@eido/schemas"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { tapApproval } from "../approvals"
 import { createExecutor } from "../executor"
-import { ControlStateError } from "../control-checkpoint"
+import * as checkpoint from "../control-checkpoint"
 import { expireAllClosed, intentStatus, propose } from "../intents"
 import type { ProposeInput } from "../intents"
 import {
@@ -90,14 +90,25 @@ describe("a step nobody was asked about", () => {
     expect(problem(id, sample("email.send"))).toBe("invalid_state")
   })
 
-  it("waits while the rules cannot be read", () => {
-    const { add, problem } = made(2)
+  it("waits while the rules cannot be read, and is not taken for closed", () => {
+    const { s, add, problem } = made(1)
     const id = add()
-    vi.spyOn(layersModule, "accessLayers").mockImplementation(() => {
-      throw new ControlStateError("keychain_locked")
+    // Nothing is open to anyone in the rules that stand in for ones out of reach.
+    vi.spyOn(layersModule, "accessLayers").mockReturnValue([CLOSED_RULES])
+    vi.spyOn(checkpoint, "requireControlState").mockImplementation(() => {
+      throw new checkpoint.ControlStateError("keychain_locked")
+    })
+    expect(() => expireAllClosed(s.db)).toThrow("keychain_locked")
+    expect(() => tapApproval(s.db, id)).toThrow("keychain_locked")
+    expect(intentStatus(s.db, id)?.state).toBe("pending")
+    vi.restoreAllMocks()
+    expect(tapApproval(s.db, id)).toMatchObject({ ok: true })
+    vi.spyOn(layersModule, "accessLayers").mockReturnValue([CLOSED_RULES])
+    vi.spyOn(checkpoint, "requireControlState").mockImplementation(() => {
+      throw new checkpoint.ControlStateError("keychain_locked")
     })
     expect(problem(id)).toBe("connector_unavailable")
-    vi.spyOn(layersModule, "accessLayers").mockImplementation(() => {
+    vi.spyOn(checkpoint, "requireControlState").mockImplementation(() => {
       throw new TypeError("broken")
     })
     expect(() => problem(id)).toThrow("broken")

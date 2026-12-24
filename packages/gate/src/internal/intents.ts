@@ -43,6 +43,7 @@ import {
   kindTier,
 } from "./policy"
 import { intentBindings } from "./connectors"
+import { requireControlState } from "./control-checkpoint"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
@@ -971,6 +972,8 @@ export function recentRemoteTwin(
 export function expireClosed(db: DatabaseSync, intentId: string): boolean {
   return atomically(db, () => {
     if (stored(db, intentId)?.state !== "pending") return false
+    // Rules that cannot be read now have not closed anything.
+    requireControlState(db)
     const intent = storedPayload(db, intentId)
     if (
       intent === undefined ||

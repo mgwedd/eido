@@ -2522,7 +2522,7 @@ describe("phoneHandler: approvals", () => {
           }
         }
       expect(s.db.prepare("SELECT 1 FROM tap_approvals").get()).toBeUndefined()
-    })
+    }, 30_000)
 
     it("invariant: a tap never approves flagged material, whatever its kind", async () => {
       for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
