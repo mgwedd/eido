@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import type { DatabaseSync } from "node:sqlite"
 import { errorFields } from "@eido/schemas"
-import type { GateMailSortStatus, MailSortChange } from "@eido/schemas"
+import type { GateMailSortStatus, Intent, MailSortChange } from "@eido/schemas"
 import { append } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { ControlStateError } from "../control-checkpoint"
@@ -216,6 +216,21 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
     return run
   }
 
+  /** Whether the connector is on and pinned to sort mail, and its mailbox seemed to be there. */
+  function connected(intent: Intent, connector: string): Look {
+    try {
+      const target = pinnedWrite(db, intent)
+      if (target?.connector !== connector)
+        return { end: "connector_unavailable" }
+      return target.open ? "wait" : "go"
+    } catch (error) {
+      // The signed settings cannot be checked while the keychain is locked; that passes.
+      return error instanceof ControlStateError
+        ? "wait"
+        : { end: "connector_unavailable" }
+    }
+  }
+
   /** Whether the job may touch the mailbox now. Everything is read again, nothing is remembered. */
   function look(job: Job): Look {
     const run = mine(job)
@@ -241,17 +256,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
       if (!hasSignedApproval(db, job.id, stored.hash))
         return { end: "missing_approval" }
     }
-    try {
-      const target = pinnedWrite(db, intent)
-      if (target?.connector !== job.connector)
-        return { end: "connector_unavailable" }
-      return target.open ? "wait" : "go"
-    } catch (error) {
-      // The signed settings cannot be checked while the keychain is locked; that passes.
-      return error instanceof ControlStateError
-        ? "wait"
-        : { end: "connector_unavailable" }
-    }
+    return connected(intent, job.connector)
   }
 
   /** Waits before the next try: 5 seconds, doubling to 5 minutes, or what the mailbox asked for. */
@@ -806,19 +811,14 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
     }
     if (stored.state !== "approved" || stored.tier !== "approval")
       return refuse(id, "execute", "invalid_state")
-    const intent = verifiedIntent(stored)
+    const intent = sortIntent(id)?.intent
     const from = workOf(id)
     if (intent === undefined || ("ok" in from && from.code === "hash_mismatch"))
       return failStart(id, stored.state)
     if (!hasSignedApproval(db, id, stored.hash))
       return refuse(id, "execute", "missing_approval")
-    let target
-    try {
-      target = pinnedWrite(db, intent)
-    } catch {
-      target = undefined
-    }
-    if (target === undefined || target.open)
+    // Refused rather than put off: the owner is there, and can run it again when it is back.
+    if (connected(intent, intent.connector) !== "go")
       return refuse(id, "execute", "connector_unavailable")
     if ("ok" in from) return refuse(id, "execute", from.code)
     db.prepare(
@@ -864,6 +864,12 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
       if (run.counts !== null) return refuse(id, "undo", "nothing_to_undo")
       const from = workOf(id)
       if ("ok" in from) return refuse(id, "undo", from.code)
+      const intent = sortIntent(id)?.intent
+      if (
+        intent === undefined ||
+        typeof connected(intent, from.connector) === "object"
+      )
+        return refuse(id, "undo", "connector_unavailable")
       const counts = countGroups(
         db,
         id,

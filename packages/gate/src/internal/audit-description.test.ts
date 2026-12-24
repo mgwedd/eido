@@ -83,6 +83,22 @@ describe("describeIntent", () => {
     expect(describeIntent(json(sample(kind)))).toBe(sentence)
   })
 
+  it.each([
+    [undefined, "Cleared 4,812 emails in Proton Mail"],
+    [
+      '{"done":4800,"skipped":{"gone":12}}',
+      "Cleared 4,800 emails in Proton Mail",
+    ],
+    ['{"done":1}', "Cleared 1 email in Proton Mail"],
+    ["not json", "Cleared 4,812 emails in Proton Mail"],
+  ])("counts what a cleared inbox came to, from %s", (result, sentence) => {
+    const intent = {
+      ...sample("email.sort", { count: 4812 }),
+      connector: "proton-mail",
+    }
+    expect(describeIntent(json(intent), result)).toBe(sentence)
+  })
+
   it("returns undefined for text that is not an intent", () => {
     expect(describeIntent("not json")).toBeUndefined()
     expect(describeIntent(json({ kind: "email.archive" }))).toBeUndefined()

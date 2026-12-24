@@ -22,7 +22,22 @@ A Things inverse is the gate's own `ThingsRestore` (`things/things-undo.ts`, ADR
 
 `POST /api/gate/approvals/batch/decision` (`GateBatchDecisionRequest`: 2 to 10 `{intentId, nonce}` items and one assertion) approves every item or none (ADR 0019 decision 8). The challenge is built by `batchApprovalChallenge` in `webauthn.ts`, with shared vectors in `packages/schemas/vectors/approval-batch-challenge-vectors.json`; the eligible kinds are in `batch-kinds.ts`. A refusal answers `batch_refused` with a `reason` and, when one item caused it, its `intentId` (403 for `signature`, 409 otherwise; 404 `not_found` for an unknown intent). Each approved intent gets its own `approvals` row holding the shared signature, its own spent nonce and its own payload hash, so the executor's checks apply to it unchanged.
 
-After the commit the gate reserves every item as executing, then runs them in order. The reply (`GateBatchDecisionResult`) carries an `execution` per item; any not finished within 20 seconds is `running`, and the gate carries on. A retry of a reserved item answers 409.
+After the commit the gate reserves every item as executing, then runs them in order; an `email.sort` runs beside the others, since its mailbox may be slow or away. The reply (`GateBatchDecisionResult`) carries an `execution` per item; any not finished within 20 seconds is `running`, and the gate carries on. A retry of a reserved item answers 409.
+
+## Clearing an inbox
+
+`email.sort` changes up to 20,000 messages with one approval: archive or a folder, a label, mark read, per group. Core first stores the messages with `POST /mail/sort/lists` on the data plane (`GateMailSortList`, at most 5 MiB; every other route keeps 1 MiB). The gate keeps the canonical JSON under its SHA-256, and the intent carries that hash with the groups, their counts and their changes, so the owner's signature covers every message. `propose` refuses an intent whose list is missing or says something else, a label or folder with a reserved name, and any proposal that is not `reactive` or comes from a remote assistant, a context pack or flagged material. It is always `approval` tier, cannot be edited, and is batch eligible: two mailboxes take one passkey.
+
+`packages/gate/src/internal/mail-sort/run.ts` runs it through the connector's `MailSorter` (`types.ts`) in chunks, one job per connector at a time. Before every chunk it hashes the list again and checks the stored intent, the signed approval, the pin and the connector's health. Before a change the sorter calls `journal`, which checks once more and writes each message's earlier state as `claimed`, in one transaction; the outcome is written after. No transaction is open while a mailbox is waited for. So:
+
+- a mailbox that cannot be reached pauses the run, which tries again after 5 seconds, doubling to 5 minutes, for as long as it takes. An open breaker or a locked keychain pauses it too;
+- a chunk the mailbox refuses is asked about once more, then in halves, and only the single messages it refuses are left (`refused`);
+- after a restart the gate goes on by itself (`resume`): claimed messages are asked about again, and a claimed one that is where the change puts it is done;
+- a revoked passkey, a connector turned off or pinned without `sort`, or a changed intent or list ends the run. What was done stays and can be undone; the rest is `stopped`.
+
+At the end the intent is `executed` with counts as its result, or `failed` when nothing was changed because something refused it. The decision, batch and retry replies wait 20 seconds and then say `running`. A batch that runs, is paused or is being undone is never in the not-run list and can be neither retried nor resolved.
+
+On the phone listener, with the session: `GET /mail/sort/:id` (`GateMailSortStatus`; senders and counts are read from the signed list), `POST /mail/sort/:id/stop` (ends after the chunk under way) and `POST /mail/sort/:id/undo` (all of it, or `{ "group": n }`). Undo needs no new signature, works for 30 days after the run ended, survives a restart like the run, and puts back only what `claimed` said was there; a message the owner has moved since stays where it is (`moved`). `POST /executions/:id/undo` undoes all of it, and answers `undone: false` while a long one still runs. After the 30 days the list and the message rows are dropped and the counts stay; a list no intent needs is dropped after a day. Audit rows hold counts and hashes only.
 
 ## Writes that did not run
 
