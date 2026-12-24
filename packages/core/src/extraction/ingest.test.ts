@@ -229,6 +229,45 @@ describe("extractIngested", () => {
     expect(seen.errors).toEqual([])
   })
 
+  it("lets pending I/O run between documents", async () => {
+    const order: string[] = []
+
+    await extractIngested(
+      {
+        extractDocument: (sha) => {
+          order.push(sha)
+          // Pending work that only a turn of the event loop can reach.
+          if (sha === "aa") setImmediate(() => order.push("io"))
+          return Promise.resolve(RESULT)
+        },
+      },
+      [document("aa", "application/pdf"), document("bb", "application/pdf")],
+      collect()
+    )
+
+    expect(order).toEqual(["aa", "io", "bb"])
+  })
+
+  it("does not start a document aborted while the event loop had its turn", async () => {
+    const controller = new AbortController()
+    const calls: string[] = []
+
+    const attempted = await extractIngested(
+      {
+        extractDocument: (sha) => {
+          calls.push(sha)
+          setImmediate(() => controller.abort())
+          return Promise.resolve(RESULT)
+        },
+      },
+      [document("aa", "application/pdf"), document("bb", "application/pdf")],
+      { ...collect(), signal: controller.signal }
+    )
+
+    expect(calls).toEqual(["aa"])
+    expect(attempted).toBe(1)
+  })
+
   it("passes the signal to the extractor", async () => {
     const controller = new AbortController()
     let received: AbortSignal | undefined

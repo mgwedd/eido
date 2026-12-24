@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 25
+export const SCHEMA_VERSION = 27
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -475,7 +475,19 @@ CREATE TABLE message_answers (
   sent_at TEXT NOT NULL
 );
 `,
-  // v25: which mail is still in the inbox, and which of it is unread (#1424). Unlike the documents
+  // v25: the lookups mail sync and extraction run once per message (#1422). Without these each one
+  // reads every document (or, for Gmail's "already indexed" check, every mailbox row). The
+  // `document_text` ones are partial, since most documents have none of those values. `source_ref`
+  // stands alone: do not add `source` to it, or SQLite drives the Proton "already indexed" lookup,
+  // which names a source and no ref, from it and reads every Proton document again.
+  `
+CREATE INDEX document_text_message_id ON document_text(message_id) WHERE message_id IS NOT NULL;
+CREATE INDEX document_text_attachment_of ON document_text(attachment_of)
+  WHERE attachment_of IS NOT NULL;
+CREATE INDEX document_text_thread_id ON document_text(thread_id) WHERE thread_id IS NOT NULL;
+CREATE INDEX documents_source_ref ON documents(source_ref);
+`,
+  // v26: which mail is still in the inbox, and which of it is unread (#1424). Unlike the documents
   // this is mutable: each read replaces the account's rows, so a message archived or deleted loses
   // its row. `mailbox_id` has the form it has in `mail_message_mailboxes`. An account with no
   // `mail_inbox_reads` row has an unknown state, which is not the same as read.
@@ -494,6 +506,18 @@ CREATE TABLE mail_inbox_reads (
   read_at TEXT NOT NULL,
   PRIMARY KEY (source, mailbox_id)
 );
+`,
+  // v27: the senders the owner marked as not important (#1425), in lower case, and what the mail
+  // list reads: messages by date without their text (a date sits behind the body, and the body is
+  // long), the names on a message, and the mail of an address.
+  `
+CREATE TABLE mail_sender_marks (
+  address TEXT PRIMARY KEY CHECK (length(address) > 0),
+  marked_at TEXT NOT NULL
+);
+CREATE INDEX document_text_by_date ON document_text(occurred_at, sha256);
+CREATE INDEX name_keys_sha256 ON name_keys(sha256);
+CREATE INDEX mail_addresses_address ON mail_addresses(lower(address), role);
 `,
 ]
 
