@@ -97,7 +97,8 @@ describe("dates", () => {
     id,
     kind,
     name: id,
-    match: kind === "topic" ? [] : ["ada@example.com"],
+    match:
+      kind === "topic" ? [] : [kind === "sender" ? "new" : "ada@example.com"],
     about: "",
     areas,
   })
@@ -111,7 +112,11 @@ describe("dates", () => {
     access(0, [], {
       edition: 1,
       dial: 0,
-      groups: [group("ada", "person"), group("beds", "topic", ["calendar"])],
+      groups: [
+        group("ada", "person"),
+        group("beds", "topic", ["calendar"]),
+        group("new", "sender"),
+      ],
       lines,
     })
 
@@ -139,6 +144,15 @@ describe("dates", () => {
     expect(datesIn(at(...lines), "calendar")).toBe("all")
     expect(datesIn(at(...lines), "email")).toBe("some")
     expect(readings(at(...lines), "email")).toHaveLength(2)
+    // An event with guests may be anyone's.
+    const strangers = [
+      line("area:calendar", 80),
+      line("group:new", 80, ["when"]),
+    ]
+    expect(datesIn(at(...strangers), "calendar")).toBe("some")
+    expect(datesIn(at(line("area:todos", 80), ...strangers), "todos")).toBe(
+      "all"
+    )
   })
 
   it("come first, each part in the order it was in", () => {
