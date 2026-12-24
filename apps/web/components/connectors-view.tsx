@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { DriftReview } from "@/components/connector-drift-review"
 import { EntityQuestion } from "@/components/connector-entity-question"
 import { ConnectorCardsSkeleton } from "@/components/skeletons"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   catalogRows,
@@ -64,10 +65,15 @@ function useConnectors(): { state: ConnectorsState; retry: () => void } {
         )
         return
       }
-      setState(loaded.status === "ready" ? { ...loaded, syncStatus } : loaded)
+      setState(
+        keepShown<ConnectorsState>(
+          loaded.status === "ready" ? { ...loaded, syncStatus } : loaded
+        )
+      )
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })

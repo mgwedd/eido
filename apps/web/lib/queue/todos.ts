@@ -17,25 +17,25 @@ export type ThingsTodos = ReadonlyMap<string, ThingsTodo>
 export const NO_TODOS: ThingsTodos = new Map()
 
 /**
- * The current title and status of each to-do, read from core. A failure gives none: the names only
- * help the owner recognize an id, so a card without them is still whole.
+ * The current title and status of each to-do, read from core, or null when they could not be read.
+ * The names only help the owner recognize an id, so a card without them is still whole.
  */
 export async function loadTodos(
   ids: readonly string[],
   signal: AbortSignal
-): Promise<ThingsTodos> {
+): Promise<ThingsTodos | null> {
   if (ids.length === 0) return NO_TODOS
   try {
     const response = await tracedFetch(
       `${TODOS_URL}?ids=${ids.slice(0, MAX_IDS).map(encodeURIComponent).join(",")}`,
       { cache: "no-store", signal }
     )
-    if (!response.ok) return NO_TODOS
+    if (!response.ok) return null
     const parsed = validateCoreApiThingsTodos(await response.json())
-    if (!parsed.ok) return NO_TODOS
+    if (!parsed.ok) return null
     return new Map(parsed.value.todos.map((todo) => [todo.id, todo]))
   } catch {
-    return NO_TODOS
+    return null
   }
 }
 

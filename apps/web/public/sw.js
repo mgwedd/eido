@@ -189,6 +189,10 @@ self.addEventListener("push", function (event) {
   )
 })
 
+// A window already open on the page a notification names is only brought forward, so it is told to
+// read again: what it shows predates the notification. hooks/use-refresh-on-return.ts listens.
+var REFRESH_MESSAGE = "eido:refresh"
+
 self.addEventListener("notificationclick", function (event) {
   event.notification.close()
   var data = event.notification.data
@@ -205,6 +209,7 @@ self.addEventListener("notificationclick", function (event) {
           var client = clients[i]
           var url = new URL(client.url)
           if (url.origin === self.location.origin && url.pathname === path) {
+            client.postMessage(REFRESH_MESSAGE)
             return client.focus()
           }
         }
