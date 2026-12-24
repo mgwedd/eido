@@ -22,9 +22,10 @@ import Foundation
 /// 4. it has a sign-in phrase and, anywhere, 5 to 8 digits, together or split, or 4 digits after
 ///    "use" or "enter" or before "to log in";
 /// 5. it says "do not share" within 80 UTF-16 units of a number as in 2;
-/// 6. within 80 UTF-16 units of a keyword that is not just a word for "password", it has 4 to 16 characters that mix Latin letters and
-///    digits, or two to four groups of them. A number with a unit ("10am", "30min"), a time like
-///    "19h30" and a number hyphened to a word ("24-hour") do not count;
+/// 6. within 80 UTF-16 units of a keyword that is not just a word for "password", it has 4 to 16
+///    characters that mix Latin letters and digits, or two to four groups of them. A number with a
+///    unit ("10am", "30min"), a time like "19h30" and a number hyphened to a word ("24-hour") do
+///    not count;
 /// 7. it has a link with a long random part (a UUID, 16 letters and digits together, 20 characters
 ///    of a token alphabet with 8 letters and digits together, 20 letters, 8 characters of mixed
 ///    case, or a `token=` style value of 16) and either the link has a sign-in word or the body has
