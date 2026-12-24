@@ -19,7 +19,12 @@ import { ownMailboxes } from "./groups"
 import { protonCatchUpAccount } from "./read"
 import { sortInbox } from "./sort"
 import type { Preferences } from "./sort"
-import { filedEntries, storeInbox, storeOwnMailboxes } from "./store"
+import {
+  filedEntries,
+  ownerEdits,
+  storeInbox,
+  storeOwnMailboxes,
+} from "./store"
 
 let db: DatabaseSync
 let entityId: string
@@ -57,7 +62,7 @@ async function sorted(
       senders: new Map(),
       guesses: new Map(),
       filed: filedEntries(db),
-      mailboxes: ownMailboxes(db),
+      mailboxes: ownMailboxes(db, ownerEdits(db)),
       readsPersonal: () => false,
       ...over,
     },

@@ -376,3 +376,4 @@ export type {
   LoggerOptions,
   RecordOptions,
 } from "./log/record"
+export { hasHidden, withoutHidden } from "./hidden-text"

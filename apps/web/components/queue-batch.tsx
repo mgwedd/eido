@@ -23,9 +23,10 @@ import {
 } from "@/lib/approval/batch"
 import { shortHash } from "@/lib/approval/challenge"
 import {
+  APART_TEXT,
   UNCONFIRMED_TEXT,
   aloneText,
-  batchEligible,
+  batchable,
   itemName,
   itemText,
   refusalText,
@@ -64,10 +65,12 @@ function Selection({
   chosen: ReadonlySet<string>
   onToggle: (id: string, checked: boolean) => void
 }) {
+  const together = new Set(batchable(intents, chosen).map(({ id }) => id))
   return (
     <ul className="flex flex-col gap-2">
       {intents.map((intent) => {
         const eligible = intent.batchEligible === true
+        const fits = together.has(intent.id)
         const checked = chosen.has(intent.id)
         const { title, detail } = pendingLabel(intent, now, todos)
         return (
@@ -81,7 +84,7 @@ function Selection({
               <Checkbox
                 data-batch-item={intent.id}
                 checked={checked}
-                disabled={!eligible || (!checked && chosen.size >= BATCH_MAX)}
+                disabled={!fits || (!checked && chosen.size >= BATCH_MAX)}
                 onCheckedChange={(next) => onToggle(intent.id, next)}
               />
               <ItemContent className="min-w-0">
@@ -89,9 +92,9 @@ function Selection({
                   {title}
                 </ItemTitle>
                 <span className="text-xs text-muted-foreground">{detail}</span>
-                {eligible ? null : (
+                {fits ? null : (
                   <span className="text-xs text-muted-foreground">
-                    {aloneText(intent)}
+                    {eligible ? APART_TEXT : aloneText(intent)}
                   </span>
                 )}
               </ItemContent>
@@ -207,11 +210,10 @@ function QueueBatch({
   React.useEffect(() => () => controller.current?.abort(), [])
 
   // Queue order, and only proposals that are still waiting and still eligible.
-  const chosenIds = intents
-    .filter((i) => i.batchEligible === true && selected.has(i.id))
-    .map((i) => i.id)
+  const together = batchable(intents, selected)
+  const chosenIds = together.filter((i) => selected.has(i.id)).map((i) => i.id)
   const chosen = new Set(chosenIds)
-  const eligibleCount = batchEligible(intents).length
+  const eligibleCount = together.length
 
   const toggle = (id: string, checked: boolean) => {
     setPhase({ step: "selecting" })
@@ -225,7 +227,7 @@ function QueueBatch({
 
   const selectAll = () => {
     setPhase({ step: "selecting" })
-    setSelected(new Set(selectable(intents, todos, BATCH_MAX)))
+    setSelected(new Set(selectable(intents, todos, BATCH_MAX, chosen)))
   }
   const selectNone = () => {
     setPhase({ step: "selecting" })

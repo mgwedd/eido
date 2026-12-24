@@ -28,6 +28,10 @@ export type Category = (typeof CATEGORIES)[number]
 export const isCategory = (value: unknown): value is Category =>
   CATEGORIES.some((category) => category === value)
 
+/** How two names compare: a mailbox and the gate take them as one whatever their capitals. */
+export const plainName = (name: string): string =>
+  name.normalize("NFC").toLowerCase()
+
 /** The owner keeps these senders in the inbox. */
 export const KEPT = "kept"
 /** Mail the gate could not name for sure, so no batch may hold it. */

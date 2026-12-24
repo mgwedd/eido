@@ -1,5 +1,5 @@
 // The change of a group as the owner edits it, and the names a label or folder may have.
-import type { MailSortChange } from "@eido/schemas"
+import { hasHidden, type MailSortChange } from "@eido/schemas"
 
 /** What a group gets when it is switched on and its change does nothing yet. */
 export const DEFAULT_CHANGE: MailSortChange = { to: "archive", read: true }
@@ -70,7 +70,7 @@ export function nameProblem(name: string): string | undefined {
   if (text === "") return "Type a name"
   if (text.length > NAME_MAX) return "Use a shorter name"
   if (text.includes("/")) return "Leave out the /"
-  if (/\p{Cc}/u.test(text)) return "Use letters and numbers"
+  if (hasHidden(text)) return "Use letters and numbers"
   if (RESERVED.has(text.toLowerCase())) return "That name is taken by your mail"
   return undefined
 }

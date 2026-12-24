@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { flushSync } from "react-dom"
 import type {
   CoreApiCatchUp,
   CoreApiCatchUpUpdate,
@@ -424,7 +425,11 @@ export function useInbox() {
   const showSigning = (
     approvals: SortApproval[],
     lists: GateMailSortStatus[]
-  ) => setPhase({ step: "approval", approvals, lists, signing: true })
+  ) =>
+    // On screen before the prompt goes up over it, not whenever React comes to it.
+    flushSync(() =>
+      setPhase({ step: "approval", approvals, lists, signing: true })
+    )
 
   const clear = async () => {
     if (data === undefined || phase.step !== "idle") return

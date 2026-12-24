@@ -32,6 +32,8 @@ export interface OwnMailbox {
   id: string
   kind: "label" | "folder"
   name: string
+  /** Set for the label that clearing this category puts on: its senders belong there. */
+  category?: Category
 }
 
 export interface Place {
@@ -202,12 +204,10 @@ const place = (group: string, kind: GroupKind, why: Why): Place => ({
 })
 const UNSURE = place("unsure", "unsure", "unsure")
 
-const ownPlace = (own: OwnMailbox, why: Why): Place => ({
-  group: own.id,
-  kind: "label",
-  why,
-  own,
-})
+const ownPlace = (own: OwnMailbox, why: Why): Place =>
+  own.category === undefined
+    ? { group: own.id, kind: "label", why, own }
+    : place(own.category, own.category, why)
 
 export function sortInbox(
   facts: Facts,

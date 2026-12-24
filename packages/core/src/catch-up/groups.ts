@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import { withoutHidden } from "@eido/schemas"
 import type {
   CoreApiCatchUpGroup,
   CoreApiCatchUpMessages,
@@ -11,8 +12,8 @@ import { defaultChange } from "./change"
 import type { InboxMessage } from "./facts"
 import type { OwnMailbox, Place } from "./sort"
 import type { OwnerEdits } from "./store"
-import { isCategory, KEPT, STUCK } from "./types"
-import type { FiledEntry } from "./types"
+import { CATEGORIES, isCategory, KEPT, plainName, STUCK } from "./types"
+import type { Category, FiledEntry } from "./types"
 
 // The groups of the catch-up, from the place of every message and what the owner changed. Each
 // message is in exactly one, so together they are the inbox.
@@ -53,7 +54,28 @@ export const isLocked = (id: string): boolean => id === KEPT || id === STUCK
 const mailboxId = (kind: FiledEntry["kind"], name: string): string =>
   `label-${createHash("sha256").update(`${kind}\0${name}`).digest("hex").slice(0, 16)}`
 
-export function ownMailboxes(db: DatabaseSync): Map<string, OwnMailbox> {
+/**
+ * The categories by the label that clearing them puts on. Mail that has it was cleared from there,
+ * so its senders go on in that group, with what the owner chose for it.
+ */
+function categoryLabels({ groups }: OwnerEdits): Map<string, Category> {
+  const labels = new Map<string, Category>()
+  for (const id of CATEGORIES) {
+    const edit = groups.get(id)
+    const first = NAME_OF.get(id) ?? id
+    const { label } =
+      edit?.change ?? defaultChange(id, edit?.name ?? first, first)
+    if (label !== undefined && !labels.has(plainName(label)))
+      labels.set(plainName(label), id)
+  }
+  return labels
+}
+
+export function ownMailboxes(
+  db: DatabaseSync,
+  edits: OwnerEdits
+): Map<string, OwnMailbox> {
+  const cleared = categoryLabels(edits)
   return new Map(
     db
       .prepare("SELECT DISTINCT kind, name FROM catch_up_labels")
@@ -62,7 +84,12 @@ export function ownMailboxes(db: DatabaseSync): Map<string, OwnMailbox> {
         const kind = row["kind"] === "folder" ? "folder" : "label"
         const name = String(row["name"])
         const id = mailboxId(kind, name)
-        return [id, { id, kind, name }]
+        const category =
+          kind === "label" ? cleared.get(plainName(name)) : undefined
+        return [
+          id,
+          { id, kind, name, ...(category === undefined ? {} : { category }) },
+        ]
       })
   )
 }
@@ -130,13 +157,10 @@ export function groupInbox(
       known.why.set(message, place.why)
     }
   }
-  return [...found]
+  const groups = [...found]
     .map(([id, { place, messages: held, why }]): Group => {
       const edit = isLocked(id) ? undefined : edits.get(id)
-      const first = (NAME_OF.get(id) ?? place.own?.name ?? id).slice(
-        0,
-        MAX_NAME
-      )
+      const first = cut(NAME_OF.get(id) ?? place.own?.name ?? id, MAX_NAME)
       const name = edit?.name ?? first
       return {
         id,
@@ -158,6 +182,36 @@ export function groupInbox(
         // The owner's own labels come after the categories, before what stays.
         rank(a) - rank(b) || b.messages.length - a.messages.length
     )
+  nameApart(groups)
+  return groups
+}
+
+/**
+ * Gives each group a name the gate takes: no hidden characters, and none that another has. The
+ * owner's labels can have both, and a folder may be called like a category.
+ */
+function nameApart(groups: readonly Group[]): void {
+  const taken = new Set<string>()
+  for (const group of groups) {
+    const name = withoutHidden(group.name).trim() || "No name"
+    let free = name
+    for (let n = 2; taken.has(plainName(free)); n++) {
+      const end = ` ${String(n)}`
+      free = cut(name, MAX_NAME - end.length) + end
+    }
+    taken.add(plainName(free))
+    group.name = free
+  }
+}
+
+/** The start of a name, with no emoji or letter cut in half. */
+function cut(name: string, length: number): string {
+  let start = ""
+  for (const { segment } of new Intl.Segmenter().segment(name)) {
+    if (start.length + segment.length > length) break
+    start += segment
+  }
+  return start.trimEnd()
 }
 
 const FIRST_THAT_STAYS = ORDER.get("replies") ?? 0

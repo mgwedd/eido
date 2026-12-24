@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { ChevronDown } from "lucide-react"
+import { hasHidden } from "@eido/schemas"
 import type {
   CoreApiCatchUp,
   CoreApiCatchUpGroup,
@@ -24,10 +25,19 @@ import { changeWords, count, hasEffect, quoted } from "@/lib/inbox/words"
 
 const GROUP_NAME_MAX = 60
 
-function groupNameProblem(name: string): string | undefined {
+const plain = (name: string) => name.normalize("NFC").toLowerCase()
+
+function groupNameProblem(
+  name: string,
+  others: readonly CoreApiCatchUpGroup[]
+): string | undefined {
   const text = name.trim()
   if (text === "") return "Type a name"
-  return text.length > GROUP_NAME_MAX ? "Use a shorter name" : undefined
+  if (text.length > GROUP_NAME_MAX) return "Use a shorter name"
+  if (hasHidden(text)) return "Use letters and numbers"
+  return others.some((other) => plain(other.name) === plain(text))
+    ? "Another group has this name"
+    : undefined
 }
 
 /** One group: whether Clear covers it, how many, what happens. It opens in place to the rest. */
@@ -124,7 +134,12 @@ export function GroupRow({
                 <NameForm
                   label="Group name"
                   initial={name}
-                  problem={groupNameProblem}
+                  problem={(text) =>
+                    groupNameProblem(
+                      text,
+                      data.groups.filter((other) => other.id !== id)
+                    )
+                  }
                   onCancel={() => setRenaming(false)}
                   onSave={(text) => {
                     setRenaming(false)

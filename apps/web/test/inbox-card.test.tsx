@@ -410,6 +410,12 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       await type(input, " ")
       await press("Save")
       expect(alertText()).toBe("Type a name")
+      await type(input, "newsletters")
+      await press("Save")
+      expect(alertText()).toBe("Another group has this name")
+      await type(input, "Bil\u200bls")
+      await press("Save")
+      expect(alertText()).toBe("Use letters and numbers")
       server.onUpdate = () => {
         server.data = inbox({
           groups: [newsletters, { ...receipts, name: "Bills" }],

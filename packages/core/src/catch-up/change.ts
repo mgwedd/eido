@@ -1,3 +1,4 @@
+import { hasHidden } from "@eido/schemas"
 import type { MailSortChange } from "@eido/schemas"
 import { isCategory } from "./types"
 import type { GroupKind } from "./types"
@@ -53,7 +54,8 @@ export function isUsableName(name: string): boolean {
     plain !== "" &&
     name === name.trim() &&
     name.length <= MAX_LABEL &&
-    !/[/\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name) &&
+    !name.includes("/") &&
+    !hasHidden(name) &&
     !RESERVED.has(plain) &&
     !RESERVED_START.test(plain)
   )

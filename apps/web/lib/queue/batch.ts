@@ -13,16 +13,36 @@ export function batchEligible(
   return intents.filter((intent) => intent.batchEligible === true)
 }
 
+/** Clearing an inbox goes with clearing another one and with nothing else, as the gate has it. */
+const goTogether = (a: PendingIntent, b: PendingIntent): boolean =>
+  (a.kind === "email.sort") === (b.kind === "email.sort")
+
+/** The eligible proposals that can go with what is chosen; all of them while nothing is. */
+export function batchable(
+  intents: readonly PendingIntent[],
+  chosen: ReadonlySet<string>
+): PendingIntent[] {
+  const eligible = batchEligible(intents)
+  const first = eligible.find(({ id }) => chosen.has(id))
+  return first === undefined
+    ? eligible
+    : eligible.filter((intent) => goTogether(first, intent))
+}
+
 /**
- * What "Select all" ticks: every proposal that may be approved together, oldest first, up to `max`.
+ * What "Select all" ticks: every proposal that may be approved together with what is chosen, or
+ * with the first one, oldest first, up to `max`.
  * One whose to-do is already done or cancelled in Things is left for the owner to look at.
  */
 export function selectable(
   intents: readonly PendingIntent[],
   todos: ThingsTodos,
-  max: number
+  max: number,
+  chosen: ReadonlySet<string> = new Set()
 ): string[] {
-  return batchEligible(intents)
+  const [first] = batchable(intents, chosen)
+  if (first === undefined) return []
+  return batchable(intents, new Set([first.id]))
     .filter(
       ({ thingsTodoId }) =>
         thingsTodoId === undefined ||
@@ -52,6 +72,7 @@ const ALONE: Readonly<Partial<Record<Intent["kind"], string>>> = {
   "email.markRead": MAILBOX,
   "email.trash": MAILBOX,
   "email.untrash": MAILBOX,
+  "email.sort": MAILBOX,
   "file.create": FILES,
   "file.rename": FILES,
   "file.move": FILES,
@@ -60,6 +81,9 @@ const ALONE: Readonly<Partial<Record<Intent["kind"], string>>> = {
 }
 
 const REASONS: Readonly<Record<string, string | undefined>> = ALONE
+
+/** Why an eligible proposal cannot join what is chosen. */
+export const APART_TEXT = "Not with the ones you chose"
 
 /** "One at a time: goes to another person". The gate decides; this only says why. */
 export function aloneText(intent: PendingIntent): string {
@@ -124,7 +148,7 @@ const REFUSAL: Readonly<Record<BatchReason, string>> = {
   not_pending: "A proposal was already decided.",
   stale: "A proposal was opened again after you reviewed it. Review it again.",
   changed: "A proposal no longer matched its hash, and the gate rejected it.",
-  ineligible: "A proposal can only be approved on its own.",
+  ineligible: "A proposal cannot be approved with the others.",
   signature: "Signature refused. The gate logged this.",
 }
 

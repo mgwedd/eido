@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { hasHidden } from "@eido/schemas"
 import type { CoreApiCatchUp, Logger } from "@eido/schemas"
 import type { ConnectorHealthReader } from "../connectors/health-aware-sync"
 import { connectorProbeDue } from "../connectors/health"
@@ -38,7 +39,7 @@ import {
   storeOwnMailboxes,
 } from "./store"
 import type { InboxRead } from "./store"
-import { invalid, isCategory } from "./types"
+import { invalid, isCategory, plainName } from "./types"
 import type { CatchUpAccount, CatchUpArea, Outcome } from "./types"
 import { speaksLikeAPerson } from "./words"
 
@@ -184,7 +185,7 @@ export function createEmailCatchUp(deps: EmailCatchUpDeps): EmailCatchUp {
           ])
         ),
         filed: filedEntries(db),
-        mailboxes: ownMailboxes(db),
+        mailboxes: ownMailboxes(db, edits),
         readsPersonal,
       },
       at
@@ -441,11 +442,21 @@ export function createEmailCatchUp(deps: EmailCatchUpDeps): EmailCatchUp {
   ): Promise<Outcome<null>> => {
     const { id, on, change } = group
     if (isLocked(id)) return invalid("group.id", "cannot be changed")
-    if (!current().groups.some((known) => known.id === id))
+    const { groups } = current()
+    if (!groups.some((known) => known.id === id))
       return { ok: false, code: "not_found", message: "no such group" }
     const name = group.name?.trim()
-    if (name !== undefined && (name === "" || /\p{Cc}/u.test(name)))
-      return invalid("group.name", "cannot be used as a name")
+    if (name !== undefined) {
+      if (name === "" || hasHidden(name))
+        return invalid("group.name", "cannot be used as a name")
+      if (
+        groups.some(
+          (other) =>
+            other.id !== id && plainName(other.name) === plainName(name)
+        )
+      )
+        return invalid("group.name", "is the name of another group")
+    }
     if (name === undefined && on === undefined && change === undefined)
       return invalid("group", "changes nothing")
     const problem = change === undefined ? null : changeProblem(change)
@@ -468,7 +479,11 @@ export function createEmailCatchUp(deps: EmailCatchUpDeps): EmailCatchUp {
       return invalid("sender.address", "is not an address")
     if (current().facts.own.has(address))
       return invalid("sender.address", "is one of your own")
-    if (to !== null && !isCategory(to) && !ownMailboxes(db).has(to))
+    if (
+      to !== null &&
+      !isCategory(to) &&
+      !ownMailboxes(db, ownerEdits(db)).has(to)
+    )
       return invalid("sender.to", "is no group for a sender")
     await saveSenderEdit(db, address, to, now())
     return { ok: true, body: null }

@@ -452,6 +452,54 @@ describe("the owner's changes", () => {
     })
   })
 
+  test("go on for the mail that comes after a clearing, whose label is the group's", async () => {
+    const filed = (folder: string) =>
+      Array.from({ length: 3 }, () => write({ ...news, folder }))
+    const { catchUp, read } = start([
+      write(news),
+      ...filed("Labels/reading"),
+      write({ folder: "Labels/Garden" }),
+    ])
+    // No group has this label yet: it is one the owner made.
+    const own = (await read()).groups.map(({ kind, name }) => [kind, name])
+    expect(own).toEqual([["label", "reading"]])
+    await catchUp.update({ sender: { address: news.from, to: "newsletters" } })
+    await catchUp.update({
+      group: { id: "newsletters", name: "Reading", on: false },
+    })
+    await catchUp.update({ sender: { address: news.from, to: null } })
+    db.exec("DELETE FROM catch_up_senders")
+    const after = await read()
+    expect(after.groups).toMatchObject([
+      {
+        id: "newsletters",
+        name: "Reading",
+        on: false,
+        change: { to: "archive", label: "Reading", read: true },
+        senders: [{ address: news.from, why: "label" }],
+      },
+    ])
+  })
+
+  test("a folder called like a group, or with characters nobody sees, gets a name of its own", async () => {
+    const shop = { from: "orders@shop.example.com", list: true }
+    const club = { from: "news@club.example.com", list: true }
+    const filed = (from: string, folder: string) =>
+      Array.from({ length: 3 }, () => write({ from, list: true, folder }))
+    const view = await start([
+      write(news),
+      write({ ...shop, subject: "Hello" }),
+      write({ ...club, subject: "Hello" }),
+      ...filed(shop.from, "Folders/newsletters"),
+      ...filed(club.from, "Folders/✈️ Trips"),
+    ]).read()
+    expect(view.groups.map(({ kind, name }) => [kind, name])).toEqual([
+      ["newsletters", "Newsletters"],
+      ["label", "newsletters 2"],
+      ["label", "✈️ Trips"],
+    ])
+  })
+
   test("to a sender move all of its mail, and a kept one is locked", async () => {
     const { catchUp, read } = start([
       write(news),
@@ -506,6 +554,16 @@ describe("the owner's changes", () => {
     [
       "a blank name",
       { group: { id: "newsletters", name: "  " } },
+      "group.name",
+    ],
+    [
+      "a name that hides something",
+      { group: { id: "newsletters", name: "Read\u202eing" } },
+      "group.name",
+    ],
+    [
+      "the name of another group",
+      { group: { id: "newsletters", name: "people" } },
       "group.name",
     ],
     [
@@ -564,7 +622,7 @@ describe("the owner's changes", () => {
       "sender.to",
     ],
   ])("cannot be %s", async (_name, change, field) => {
-    const { catchUp, read } = start([write(news)])
+    const { catchUp, read } = start([write(news), write()])
     const before = await read()
     expect(await catchUp.update(change)).toMatchObject({
       ok: false,
