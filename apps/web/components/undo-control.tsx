@@ -21,11 +21,14 @@ type Projection = "available" | "done" | "none"
  */
 function UndoControl({
   executionId,
+  name,
   projection,
   onSettled,
   onSignedOut,
 }: {
   executionId: string
+  /** What the change was about, so two Undo buttons can be told apart when read aloud. */
+  name?: string
   projection: Projection
   onSettled: () => void
   onSignedOut: () => void
@@ -78,6 +81,9 @@ function UndoControl({
       size="sm"
       onClick={run}
       disabled={state === "undoing"}
+      aria-label={
+        state === "undoing" || name === undefined ? undefined : `Undo: ${name}`
+      }
       className="min-h-11 self-start md:min-h-7"
     >
       <Undo2 aria-hidden data-icon="inline-start" />

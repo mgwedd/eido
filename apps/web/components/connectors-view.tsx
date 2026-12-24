@@ -16,8 +16,14 @@ import {
 import { DriftReview } from "@/components/connector-drift-review"
 import { EntityQuestion } from "@/components/connector-entity-question"
 import { ConnectorCardsSkeleton } from "@/components/skeletons"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
-import { connectorProblem } from "@/lib/connector-problem"
+import {
+  MAC_OFFLINE,
+  connectorProblem,
+  macOffline,
+  unreachable,
+} from "@/lib/connector-problem"
 import {
   catalogRows,
   bridgeNotice,
@@ -72,10 +78,15 @@ function useConnectors(): { state: ConnectorsState; retry: () => void } {
         )
         return
       }
-      setState(loaded.status === "ready" ? { ...loaded, syncStatus } : loaded)
+      setState(
+        keepShown<ConnectorsState>(
+          loaded.status === "ready" ? { ...loaded, syncStatus } : loaded
+        )
+      )
     })
     return () => controller.abort()
   }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -233,12 +244,15 @@ function ConnectorCard({
   setup,
   sync,
   now,
+  explained,
   onRepinned,
 }: {
   connector: Connector
   setup: CatalogRow["setup"]
   sync: SyncOutcome | undefined
   now: Date
+  /** The line above the cards already says why this one is paused. */
+  explained: boolean
   onRepinned: () => void
 }) {
   const problem = connectorProblem(connector, now)
@@ -256,7 +270,7 @@ function ConnectorCard({
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {problem ? (
+        {problem && !explained ? (
           <p className="text-sm" data-slot="connector-problem">
             {problem.why} {problem.step}
           </p>
@@ -303,9 +317,19 @@ function ConnectorList({
   now: Date
   onRepinned: () => void
 }) {
-  const rows = catalogRows(connectors)
+  // An alert that a connector stopped opens this page without saying which, so what needs the
+  // owner comes first; the rest keep the catalog's order.
+  const catalog = catalogRows(connectors)
+  const stopped = (row: CatalogRow) =>
+    row.connector !== undefined &&
+    connectorProblem(row.connector, now)?.needsOwner === true
+  const rows = [
+    ...catalog.filter(stopped),
+    ...catalog.filter((row) => !stopped(row)),
+  ]
   const notice = bridgeNotice(connectors)
   const session = sessionNotice(connectors)
+  const offline = macOffline(connectors)
   // The cards render after the load, so the browser cannot scroll to a `#connector-…` link itself.
   React.useEffect(() => {
     const target = decodeURIComponent(window.location.hash.slice(1))
@@ -316,6 +340,14 @@ function ConnectorList({
       <p role="status" className="sr-only" data-slot="count">
         {`${rows.filter((row) => isSetUp(row.connector)).length} of ${rows.length} connected`}
       </p>
+      {offline ? (
+        <Alert role={undefined}>
+          <WifiOff aria-hidden />
+          <AlertDescription role="status" data-slot="offline-notice">
+            {MAC_OFFLINE}
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {notice ? (
         <Alert role={undefined}>
           <TriangleAlert aria-hidden />
@@ -341,6 +373,7 @@ function ConnectorList({
               connector={row.connector}
               setup={row.setup}
               now={now}
+              explained={offline && unreachable(row.connector)}
               sync={syncStatus.find((s) => s.name === row.connector?.name)}
               onRepinned={onRepinned}
             />

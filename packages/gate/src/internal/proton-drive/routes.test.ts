@@ -318,7 +318,8 @@ describe("a signed folder", () => {
         message: "the link lets people edit, so eido will not use it",
       },
     })
-    expect(driveRows()).toContain("drive.list")
+    expect(driveRows()).toContain("drive.list.failed.not_view_only")
+    expect(driveRows()).not.toContain("drive.list")
     fails = "timeout"
     expect((await data("list", { folder: "trips" }))?.status).toBe(504)
     // A trouble with one file is told apart from Proton being out of reach.

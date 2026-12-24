@@ -8,7 +8,7 @@ Only HTTPS default-port targets are accepted. Dot segments (checked before URL n
 
 The default body limit is 8 MiB in each direction and the request deadline is 30 seconds, configurable at startup. Upstream bodies are consumed in bounded chunks and inspected before response headers are released, so oversized responses and upstream credential echoes return 502 without partial secret disclosure. Only content type is returned from upstream headers; response caching is disabled. Large downloads need a separately reviewed transport rather than an unbounded pass-through.
 
-Each refusal records `egress_refused` with a hashed reason. Each completed upstream response records `egress_allowed` with hashed method, host, pinned path template and status. No query values, body data, header values or upstream error messages enter the audit log. A 401 revokes the grant through the vault revocation path, disables the connector and clears cached access tokens.
+Each refusal records `egress_refused` with a hashed reason. Each completed upstream response records `egress_allowed`, or `egress_allowed.failed.<status>` when the status is 400 or above, with hashed method, host, pinned path template and status. No query values, body data, header values or upstream error messages enter the audit log. A 401 revokes the grant through the vault revocation path, disables the connector and clears cached access tokens.
 
 The browser edge in [#178](https://github.com/mgwedd/eido/issues/178) uses Tailscale Serve for Next, the core API, and the separate phone gate listener. This outbound data-plane proxy is never mounted by Serve. It remains separate from the Unix-socket intent listener (#42), phone listener (#85), and local admin surface (#78).
 

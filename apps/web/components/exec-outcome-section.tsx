@@ -6,10 +6,13 @@ import Link from "next/link"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useThingsTodos } from "@/hooks/use-things-todos"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { formatTime, formatTimestamp, intentHref } from "@/lib/activity"
 import { displayName } from "@/lib/connectors"
 import {
+  NOT_RUN_ANCHOR,
   RETRY_FAILURE_TEXT,
   SENT_TEXT,
   SETTLE_FAILURE_TEXT,
@@ -23,6 +26,7 @@ import {
   type SettleFailure,
 } from "@/lib/exec-outcome"
 import { notRunCopy } from "@/lib/not-run-copy"
+import { NO_TODOS, settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import { describeKind } from "@/lib/today"
 
 /** One approved write that did not run, as the section shows it: the gate's list item. */
@@ -46,15 +50,29 @@ function signedOut() {
   )
 }
 
+/**
+ * What the write is about: its own title, else what Things calls the to-do, and what became of that
+ * to-do in Things, which can be the answer to whether it happened.
+ */
+function nameOf(row: NotRunRow, todos: ThingsTodos): string | undefined {
+  const todo =
+    row.thingsTodoId === undefined ? undefined : todos.get(row.thingsTodoId)
+  const parts = [row.title ?? (todo?.title || undefined), settledNote(todo)]
+  return parts.filter((part) => part !== undefined).join(" · ") || undefined
+}
+
 const shortId = (id: string) => id.slice(0, 8)
 
 function NotRunItem({
   row,
+  name,
   ui,
   onRetry,
   onSettle,
 }: {
   row: NotRunRow
+  /** What the item is called; undefined when nothing says. */
+  name: string | undefined
   ui: RetryUi | undefined
   onRetry: (id: string) => void
   onSettle: (id: string, happened: boolean) => void
@@ -94,6 +112,11 @@ function NotRunItem({
           {formatTime(row.at)}
         </time>
       </div>
+      {name === undefined ? null : (
+        <p data-name className="font-medium break-words">
+          {name}
+        </p>
+      )}
       <p data-outcome-text>{copy.text}</p>
       {retrying ? <RunningLine label="Retrying…" /> : null}
       {ui?.phase === "answered" && ui.execution === "refused" ? (
@@ -167,6 +190,7 @@ function NotRunItem({
  */
 function NotRunSection({
   rows,
+  todos = NO_TODOS,
   lookup,
   retries,
   onRetry,
@@ -174,6 +198,8 @@ function NotRunSection({
   onCheckAgain,
 }: {
   rows: readonly NotRunRow[]
+  /** What Things calls the to-dos the rows name by id. */
+  todos?: ThingsTodos
   lookup: Lookup
   retries: Readonly<Record<string, RetryUi>>
   onRetry: (id: string) => void
@@ -183,7 +209,11 @@ function NotRunSection({
   return (
     <>
       {rows.length > 0 ? (
-        <section aria-labelledby="not-run-heading" className="flex flex-col">
+        <section
+          id={NOT_RUN_ANCHOR}
+          aria-labelledby="not-run-heading"
+          className="flex flex-col"
+        >
           <h2
             id="not-run-heading"
             className="px-1 py-2 text-xs font-medium text-muted-foreground"
@@ -195,6 +225,7 @@ function NotRunSection({
               <NotRunItem
                 key={row.id}
                 row={row}
+                name={nameOf(row, todos)}
                 ui={retries[row.id]}
                 onRetry={onRetry}
                 onSettle={onSettle}
@@ -267,6 +298,7 @@ function useNotRun(onSettled: () => void) {
   }, [attempt, show])
 
   const reload = React.useCallback(() => setAttempt((n) => n + 1), [])
+  useRefreshOnReturn(reload)
 
   const retry = React.useCallback(
     (id: string) => {
@@ -368,6 +400,14 @@ function useNotRun(onSettled: () => void) {
  */
 function ExecOutcomeSection({ onSettled }: { onSettled: () => void }) {
   const state = useNotRun(onSettled)
+  const todos = useThingsTodos(state.rows)
+  // The rows arrive after the page, so the browser found nothing to scroll to when Today's link
+  // opened it.
+  const listed = state.rows.length > 0
+  React.useEffect(() => {
+    if (listed && window.location.hash === `#${NOT_RUN_ANCHOR}`)
+      document.getElementById(NOT_RUN_ANCHOR)?.scrollIntoView?.()
+  }, [listed])
   return (
     <>
       <p role="status" className="text-sm empty:hidden">
@@ -375,6 +415,7 @@ function ExecOutcomeSection({ onSettled }: { onSettled: () => void }) {
       </p>
       <NotRunSection
         rows={state.rows}
+        todos={todos}
         lookup={state.lookup}
         retries={state.retries}
         onRetry={state.retry}

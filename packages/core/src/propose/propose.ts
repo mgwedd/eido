@@ -168,6 +168,8 @@ export interface ProposedIntent {
   intentId: string
   /** The kind of the intent the gate stored, never the model's words. */
   kind: Intent["kind"]
+  /** The title of a to-do, reminder or event the intent adds or renames. */
+  title?: string
   status: IntentState
   tier: Tier
   /** The gate's reason when policy refused the intent (state rejected), e.g. `connector_disabled`. */
@@ -195,6 +197,11 @@ export interface ProposalResult {
   choice?: ListChoiceAsk
   /** The model's own words (its reason for proposing nothing). Never part of what the owner approves. */
   modelNote?: string
+}
+
+/** What a to-do, reminder or event intent calls its item; mail and files have no title to give. */
+function intentTitle(intent: Intent): string | undefined {
+  return "title" in intent.args ? intent.args.title || undefined : undefined
 }
 
 /** Every intent kind as a write verb, so `selectTools` picks the kinds a request may propose. */
@@ -699,9 +706,11 @@ export async function proposeIntents(
             sources,
             ...injection,
           })
+          const title = intentTitle(intent)
           stored.set(key, {
             intentId: proposed.id,
             kind: intent.kind,
+            ...(title === undefined ? {} : { title }),
             status: proposed.state,
             tier: proposed.tier,
             ...(proposed.reason === undefined

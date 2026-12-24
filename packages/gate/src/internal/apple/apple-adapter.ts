@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateAppleCalendarList,
   validateGateAppleEventList,
@@ -12,6 +13,7 @@ import type {
 import { AppleError } from "./runner"
 import type { AppleRunner } from "./runner"
 import type { ConnectorProbe } from "../connector-connect"
+import { letGoSettled } from "../settled"
 
 /** Every read reports how many items the Helper dropped for failing its output checks. */
 type Counted<T> = T & { skipped: number }
@@ -87,5 +89,33 @@ export function appleProbe(reads: AppleReads): ConnectorProbe {
       if (error.code === "session_unavailable") return "session_unavailable"
       return "unavailable"
     }
+  }
+}
+
+/**
+ * The same reads, with every reminder the Helper lists as completed also checked against the
+ * waiting proposals: one that would complete it is let go. A reminder that is missing from a list
+ * proves nothing, so its proposal stays.
+ */
+export function watchReminders(
+  reads: AppleReads,
+  { db, now }: { db: DatabaseSync; now: () => number }
+): AppleReads {
+  return {
+    ...reads,
+    listReminders: async (listId, completedSince) => {
+      const list = await reads.listReminders(listId, completedSince)
+      letGoSettled(
+        db,
+        "apple",
+        new Map(
+          list.reminders
+            .filter(({ completed }) => completed)
+            .map(({ id }) => [id, "reminder_completed" as const])
+        ),
+        now()
+      )
+      return list
+    },
   }
 }

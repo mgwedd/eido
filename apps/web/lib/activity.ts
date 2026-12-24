@@ -1,10 +1,14 @@
+import { displayName } from "@/lib/connectors"
+import type { ThingsTodos } from "@/lib/queue/todos"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
+  gateAuditActionLabel,
   validateGateAuditChainStatus,
   validateGateAuditPage,
   validateGateIntentHistory,
   type GateAuditChainStatus,
   type GateAuditPage,
+  type GateAuditPageRequest,
   type GateIntentHistory,
 } from "@eido/schemas"
 
@@ -29,9 +33,6 @@ export function intentIdOf(entry: AuditEntry): string | null {
   return UUID.test(entry.target) ? entry.target : null
 }
 
-/** First 8 hex characters of the entry's detail hash. */
-export const shortHash = (detailHash: string) => detailHash.slice(0, 8)
-
 export type RowKind = "alert" | "refused" | "normal"
 
 /** Verification mismatches are alerts; refusals and rejections are policy refusals. */
@@ -47,22 +48,41 @@ export const ROW_KIND_LABEL: Readonly<Record<RowKind, string | null>> = {
   normal: null,
 }
 
-export const ACCESS_AUDIT_LABELS: Readonly<Record<string, string>> = {
-  "audit.access.document_open": "Viewed document",
-  "audit.access.inference_use": "Local inference used",
-  "audit.access.content_copy": "Copied text",
-  "audit.access.instruction_change": "Updated assistant instructions",
-}
-
-/** Gate actions whose code alone would not tell the owner what happened. */
-const GATE_ACTION_LABELS: Readonly<Record<string, string>> = {
-  "undo.refused.item_changed":
-    "Not undone: the item changed in Things since eido changed it",
-}
-
-/** Formats an audit action as a label, without excerpts; an action with none shows as it is. */
+/**
+ * An audit action in plain words. One this version has no words for, which only a newer gate
+ * writes, is its code read out as words.
+ */
 export function formatAction(action: string): string {
-  return ACCESS_AUDIT_LABELS[action] ?? GATE_ACTION_LABELS[action] ?? action
+  const label = gateAuditActionLabel(action)
+  if (label !== undefined) return label
+  const words = action.replace(/[._]+/g, " ").trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** The connector a row is about, for the rows whose words do not name it already. */
+export function entryConnector(entry: AuditEntry): string | null {
+  return /^(?:connector\.|egress_|grant_revoked$)/.test(entry.action)
+    ? displayName(entry.target)
+    : null
+}
+
+/** What a row says happened: the gate's own sentence when it sent one, else the action's label. */
+export function entryTitle(entry: AuditEntry): string {
+  return entry.description ?? formatAction(entry.action)
+}
+
+/**
+ * Which to-do, reminder or event a row is about: its own title, else what Things calls the to-do.
+ * Undefined for a row about anything else, mail included.
+ */
+export function entryName(
+  entry: AuditEntry,
+  todos: ThingsTodos
+): string | undefined {
+  if (entry.title !== undefined) return entry.title
+  return entry.thingsTodoId === undefined
+    ? undefined
+    : todos.get(entry.thingsTodoId)?.title || undefined
 }
 
 export const ACTOR_LABEL = { you: "you", auto: "auto", gate: "gate" } as const
@@ -79,6 +99,30 @@ export function formatTime(iso: string): string {
   return new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(
     new Date(iso)
   )
+}
+
+/** "Today, 9:04 AM", "Yesterday, 9:04 AM" or "Oct 16, 9:04 AM", in the viewer's locale and zone. */
+export function formatDayTime(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso)
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  const key = localDayKey(date)
+  const day =
+    key === localDayKey(now)
+      ? "Today"
+      : key === localDayKey(yesterday)
+        ? "Yesterday"
+        : new Intl.DateTimeFormat(undefined, {
+            month: "short",
+            day: "numeric",
+            ...(date.getFullYear() === now.getFullYear()
+              ? {}
+              : { year: "numeric" }),
+          }).format(date)
+  const time = new Intl.DateTimeFormat(undefined, {
+    timeStyle: "short",
+  }).format(date)
+  return `${day}, ${time}`
 }
 
 export type DayGroup = { key: string; label: string; entries: AuditEntry[] }
@@ -186,13 +230,16 @@ export async function read<T>(
   url: string,
   signal: AbortSignal,
   validate: (body: unknown) => { ok: true; value: T } | { ok: false },
-  whenNotFound?: T
+  whenNotFound?: T,
+  whenBadRequest?: () => Promise<{ status: "ready"; value: T } | Failure>
 ): Promise<{ status: "ready"; value: T } | Failure> {
   try {
     const response = await tracedFetch(url, { cache: "no-store", signal })
     if (response.status === 401) return { status: "unauthenticated" }
     if (response.status === 404 && whenNotFound !== undefined)
       return { status: "ready", value: whenNotFound }
+    if (response.status === 400 && whenBadRequest !== undefined)
+      return await whenBadRequest()
     if (!response.ok) return { status: "error" }
     const parsed = validate(await response.json())
     return parsed.ok
@@ -212,17 +259,36 @@ export async function loadChain(signal: AbortSignal): Promise<ChainLoad> {
     : result
 }
 
-export async function loadAudit(
-  signal: AbortSignal,
-  before?: number
-): Promise<AuditLoad> {
+/** Which rows to read: `actions`, `automatic` (see the page request's schema), or every row. */
+export type AuditView = NonNullable<GateAuditPageRequest["view"]> | "all"
+
+const auditUrl = (view: AuditView, before?: number) => {
   const query = new URLSearchParams({ limit: String(PAGE_SIZE) })
   if (before !== undefined) query.set("before", String(before))
-  const result = await read(
-    `${AUDIT_URL}?${query}`,
-    signal,
-    validateGateAuditPage
-  )
+  if (view !== "all") query.set("view", view)
+  return `${AUDIT_URL}?${query}`
+}
+
+/**
+ * One page of the audit log, newest first. A gate from before the views refuses the request; it
+ * is then asked for every row, which is all such a gate can answer.
+ */
+export async function loadAudit(
+  signal: AbortSignal,
+  { view = "all", before }: { view?: AuditView; before?: number } = {}
+): Promise<AuditLoad> {
+  const everyRow = () =>
+    read(auditUrl("all", before), signal, validateGateAuditPage)
+  const result =
+    view === "all"
+      ? await everyRow()
+      : await read(
+          auditUrl(view, before),
+          signal,
+          validateGateAuditPage,
+          undefined,
+          everyRow
+        )
   return result.status === "ready"
     ? {
         status: "ready",

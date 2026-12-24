@@ -221,10 +221,13 @@ describe("LedgerView", () => {
 
     await renderLedger()
 
-    // Documents link on mobile header
-    const docsLink = container.querySelector('a[href="/documents"]')
-    expect(docsLink).not.toBeNull()
-    expect(docsLink?.className).toContain("min-h-[44px]")
+    // One way to Documents, in the row of views; the header buttons that repeat it stay off a phone
+    const docsLinks = container.querySelectorAll('a[href="/documents"]')
+    expect(docsLinks).toHaveLength(1)
+    expect(docsLinks[0]?.className).toContain("min-h-11")
+    const replies = container.querySelectorAll('a[href="/ledger/replies"]')
+    expect(replies[0]?.closest(".hidden.md\\:flex")).not.toBeNull()
+    expect(replies[1]?.closest(".overflow-x-auto")).not.toBeNull()
 
     // Phone list items have min-h-[44px]
     const listItems = Array.from(container.querySelectorAll("li"))

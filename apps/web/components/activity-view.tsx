@@ -15,6 +15,8 @@ import Link from "next/link"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
+import { Field, FieldLabel } from "@eido/ui/components/field"
+import { Switch } from "@eido/ui/components/switch"
 import {
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -28,12 +30,19 @@ import { ActivityHistory } from "@/components/activity-history"
 import { ExecOutcomeSection } from "@/components/exec-outcome-section"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
+import {
+  useRefreshOnReturn,
+  useRetryOnReturn,
+} from "@/hooks/use-refresh-on-return"
+import { useThingsTodos } from "@/hooks/use-things-todos"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   ACTOR_LABEL,
   ROW_KIND_LABEL,
   chainBrokenMessage,
-  formatAction,
+  entryConnector,
+  entryName,
+  entryTitle,
   formatTime,
   formatTimestamp,
   groupByDay,
@@ -45,11 +54,12 @@ import {
   mergeRefresh,
   nextCursor,
   rowKind,
-  shortHash,
   type AuditEntry,
+  type AuditView,
   type ChainLoad,
   type RowKind,
 } from "@/lib/activity"
+import type { ThingsTodos } from "@/lib/queue/todos"
 
 type ChainState =
   { status: "loading" } | Exclude<ChainLoad, { status: "unauthenticated" }>
@@ -89,15 +99,22 @@ function useChain() {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
+  useRetryOnReturn(
+    state.status === "error" || state.status === "offline",
+    verify
+  )
   return { state, verify }
 }
 
 function useAuditList() {
   const [state, setState] = React.useState<ListState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
+  const [view, setView] = React.useState<AuditView>("actions")
+  // A page asked for before the view changed must not land in the other view's list.
+  const shown = React.useRef<AuditView>(view)
   React.useEffect(() => {
     const controller = new AbortController()
-    void loadAudit(controller.signal).then((next) => {
+    void loadAudit(controller.signal, { view }).then((next) => {
       if (controller.signal.aborted) return
       if (next.status === "unauthenticated") return signedOut()
       if (next.status !== "ready") return setState(next)
@@ -109,7 +126,7 @@ function useAuditList() {
       })
     })
     return () => controller.abort()
-  }, [attempt])
+  }, [attempt, view])
 
   const retry = React.useCallback(() => {
     setState({ status: "loading" })
@@ -117,35 +134,44 @@ function useAuditList() {
   }, [])
 
   const inFlight = React.useRef(false)
+  const show = React.useCallback((next: AuditView) => {
+    shown.current = next
+    inFlight.current = false
+    setState({ status: "loading" })
+    setView(next)
+  }, [])
+
   const loadMore = React.useCallback(
     (current: Extract<ListState, { status: "ready" }>) => {
       if (current.cursor === null || inFlight.current) return
       inFlight.current = true
       setState({ ...current, more: "loading" })
-      void loadAudit(new AbortController().signal, current.cursor).then(
-        (next) => {
-          inFlight.current = false
-          if (next.status === "unauthenticated") return signedOut()
-          if (next.status !== "ready")
-            return setState({ ...current, more: "error" })
-          const entries = mergePage(current.entries, next.entries)
-          setState({
-            status: "ready",
-            entries,
-            cursor: nextCursor(entries, next.nextBefore),
-            more: "idle",
-          })
-        }
-      )
+      void loadAudit(new AbortController().signal, {
+        view,
+        before: current.cursor,
+      }).then((next) => {
+        if (shown.current !== view) return
+        inFlight.current = false
+        if (next.status === "unauthenticated") return signedOut()
+        if (next.status !== "ready")
+          return setState({ ...current, more: "error" })
+        const entries = mergePage(current.entries, next.entries)
+        setState({
+          status: "ready",
+          entries,
+          cursor: nextCursor(entries, next.nextBefore),
+          more: "idle",
+        })
+      })
     },
-    []
+    [view]
   )
 
   /** Re-reads the first page into the list; a failed read leaves the list as it is. */
   const refresh = React.useCallback(() => {
-    void loadAudit(new AbortController().signal).then((next) => {
+    void loadAudit(new AbortController().signal, { view }).then((next) => {
       if (next.status === "unauthenticated") return signedOut()
-      if (next.status !== "ready") return
+      if (next.status !== "ready" || shown.current !== view) return
       setState((current) =>
         current.status === "ready"
           ? {
@@ -160,8 +186,9 @@ function useAuditList() {
           : current
       )
     })
-  }, [])
-  return { state, retry, loadMore, refresh }
+  }, [view])
+  useRefreshOnReturn(state.status === "ready" ? refresh : retry)
+  return { state, retry, loadMore, refresh, view, show }
 }
 
 function ChainBanner({
@@ -239,17 +266,22 @@ const KIND_ICON: Record<RowKind, React.ReactNode> = {
   normal: <Logs />,
 }
 
-/** One audit row as a tool line: what happened, who did it and when. It opens to the exact time and the whole hash. */
+/** One audit row as a tool line: what happened, who did it and when. It opens to the exact time, the code, the id and the hash. */
 function ActivityRow({
   entry,
+  todos,
   onUndoSettled,
 }: {
   entry: AuditEntry
+  /** What Things calls the to-dos the rows name by id. */
+  todos: ThingsTodos
   onUndoSettled: () => void
 }) {
   const kind = rowKind(entry.action)
   const label = ROW_KIND_LABEL[kind]
   const intentId = intentIdOf(entry)
+  const connector = entryConnector(entry)
+  const name = entryName(entry, todos)
   return (
     <li
       data-kind={kind}
@@ -267,9 +299,13 @@ function ActivityRow({
                   {label}
                 </span>
               ) : null}
-              <TraceTitle className="font-mono break-all whitespace-normal text-foreground">
-                {formatAction(entry.action)}
+              <TraceTitle className="whitespace-normal text-foreground">
+                {entryTitle(entry)}
               </TraceTitle>
+              {name === undefined ? null : (
+                <span className="min-w-0 break-words">{name}</span>
+              )}
+              {connector ? <span>{connector}</span> : null}
               <span
                 className={`rounded-full border px-2 text-xs ${ACTOR_STYLE[entry.displayActor]}`}
               >
@@ -284,39 +320,38 @@ function ActivityRow({
             </span>
           </TraceLine>
         </TraceCollapsibleTrigger>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 pl-6 text-sm text-muted-foreground">
-          {intentId ? (
-            <Link
-              href={intentHref(intentId)}
-              className="inline-flex min-h-11 min-w-0 items-center break-all underline underline-offset-2 md:min-h-7"
-              aria-label={`History of ${entry.target}`}
-            >
-              {entry.target}
-            </Link>
-          ) : (
-            <span className="min-w-0 break-all">{entry.target}</span>
-          )}
-          <span className="font-mono text-xs tabular-nums">
-            {shortHash(entry.detailHash)}
-          </span>
-        </div>
         <TraceCollapsibleContent>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
             <dt>Time</dt>
             <dd className="text-foreground tabular-nums">
               {formatTimestamp(entry.ts)}
             </dd>
+            <dt>Code</dt>
+            <dd className="font-mono break-all text-foreground">
+              {entry.action}
+            </dd>
+            <dt>ID</dt>
+            <dd className="break-all text-foreground">{entry.target}</dd>
             <dt>Hash</dt>
             <dd className="font-mono break-all text-foreground">
               {entry.detailHash}
             </dd>
           </dl>
+          {intentId ? (
+            <Link
+              href={intentHref(intentId)}
+              className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-2 md:min-h-7"
+            >
+              See every step
+            </Link>
+          ) : null}
         </TraceCollapsibleContent>
       </TraceCollapsible>
       {entry.undo === "none" ? null : (
         <div className="flex min-h-11 shrink-0 items-center">
           <UndoControl
             executionId={entry.target}
+            name={name ?? entryTitle(entry)}
             projection={entry.undo}
             onSettled={onUndoSettled}
             onSignedOut={signedOut}
@@ -335,6 +370,7 @@ function EntryGroups({
   onUndoSettled: () => void
 }) {
   const groups = groupByDay(entries)
+  const todos = useThingsTodos(entries)
   return (
     <div className="flex flex-col">
       {groups.map((group) => (
@@ -350,6 +386,7 @@ function EntryGroups({
               <ActivityRow
                 key={entry.seq}
                 entry={entry}
+                todos={todos}
                 onUndoSettled={onUndoSettled}
               />
             ))}
@@ -362,11 +399,13 @@ function EntryGroups({
 
 function ActivityBody({
   state,
+  view = "actions",
   onRetry,
   onLoadMore,
   onUndoSettled,
 }: {
   state: ListState
+  view?: AuditView
   onRetry: () => void
   onLoadMore: () => void
   /** Re-reads the audit log after every undo answer. */
@@ -406,7 +445,9 @@ function ActivityBody({
   if (state.entries.length === 0)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        No activity yet.
+        {view === "all"
+          ? "No activity yet."
+          : "Nothing done yet. Turn on Show reads to see what eido looked at."}
       </p>
     )
   return (
@@ -443,13 +484,27 @@ function ActivityList() {
   const list = useAuditList()
   return (
     <>
-      <header>
+      <header className="flex items-center justify-between gap-3">
         <h1 className="text-xl font-semibold tracking-tight">Activity</h1>
+        <Field orientation="horizontal" className="w-auto">
+          <FieldLabel
+            htmlFor="activity-show-reads"
+            className="min-h-11 items-center"
+          >
+            Show reads
+          </FieldLabel>
+          <Switch
+            id="activity-show-reads"
+            checked={list.view === "all"}
+            onCheckedChange={(on) => list.show(on ? "all" : "actions")}
+          />
+        </Field>
       </header>
       <ChainBanner state={chain.state} onVerify={chain.verify} />
       <ExecOutcomeSection onSettled={list.refresh} />
       <ActivityBody
         state={list.state}
+        view={list.view}
         onRetry={list.retry}
         onLoadMore={() => {
           if (list.state.status === "ready") list.loadMore(list.state)

@@ -370,7 +370,7 @@ describe("Queue card", () => {
     }
   )
 
-  test("approving an intent whose write ran says Approved and shows no outcome alert", async () => {
+  test("approving an intent whose write ran says it is done and shows no outcome alert", async () => {
     routed()
     signApproval.mockResolvedValue({
       ok: true,
@@ -378,7 +378,9 @@ describe("Queue card", () => {
     })
     const view = await render()
     await click("Approve")
-    expect(view.querySelector('[role="status"]')?.textContent).toBe("Approved")
+    expect(view.querySelector('[role="status"]')?.textContent).toBe(
+      "Approved and done"
+    )
     expect(view.querySelector('[role="alert"]')).toBeNull()
   })
 

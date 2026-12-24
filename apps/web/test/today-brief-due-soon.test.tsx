@@ -398,3 +398,38 @@ test("TodayView integrates Needs you, Morning brief and Due soon sections", asyn
   )
   expect(container.textContent).toContain("Pay electric bill")
 })
+
+test("DueSoonCard says how many rows it leaves out and links to them", () => {
+  const card = (count: number, activeEntity: string) => {
+    act(() => {
+      root.render(
+        <DueSoonCard
+          state={{
+            status: "ready",
+            entities: sampleEntities,
+            entries: Array.from({ length: count }, (_, i) => ({
+              ...sampleDueEntries[0]!,
+              id: i + 1,
+              dueAt: `2026-11-${String(i + 10)}`,
+            })),
+          }}
+          now={NOW}
+          activeEntity={activeEntity}
+          onSelectEntity={() => undefined}
+          onRetry={() => undefined}
+        />
+      )
+    })
+    return [...container.querySelectorAll("a")]
+      .filter((a) => a.textContent.endsWith("more"))
+      .map((a) => `${a.textContent} ${a.getAttribute("href") ?? ""}`)
+  }
+  // The table shows 5 rows and the phone list 3.
+  expect(card(9, "all")).toEqual([
+    "4 more /ledger?status=open",
+    "6 more /ledger?status=open",
+  ])
+  expect(card(4, "e-pers")).toEqual([
+    "1 more /ledger?entity=e-pers&status=open",
+  ])
+})

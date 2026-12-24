@@ -468,6 +468,38 @@ describe("RecoveryBanner", () => {
     expect(container.textContent).toBe("")
   })
 
+  it("asks every 30 s while the page shows, not while it is hidden, and at once when it shows again", async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchStub = setup(withRecovery(undefined))
+      const visibility = vi.spyOn(document, "visibilityState", "get")
+      const later = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms)
+        })
+      await act(async () => {
+        root.render(<RecoveryBanner />)
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      await later(60_000)
+      expect(fetchStub).toHaveBeenCalledTimes(3)
+
+      visibility.mockReturnValue("hidden")
+      await later(10 * 60_000)
+      expect(fetchStub).toHaveBeenCalledTimes(3)
+
+      visibility.mockReturnValue("visible")
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(fetchStub).toHaveBeenCalledTimes(4)
+      visibility.mockRestore()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("stays out of the way on the recovery page itself", async () => {
     pathname = "/settings/recovery"
     setup(withRecovery(recoveryFixtures.pending))

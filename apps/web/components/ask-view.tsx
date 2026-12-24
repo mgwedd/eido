@@ -64,6 +64,7 @@ import {
 import { useMailSignalCounts } from "@/components/mail-signals"
 import { RunningLine } from "@/components/trace-lines"
 import { useReachability } from "@/components/reachability"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   ASK_ROUTE,
   isSearchRoute,
@@ -85,6 +86,7 @@ import {
   loadAnswer,
   screenState,
   submitFollowUp,
+  MODEL_DOWN_TEXT,
   type AskState,
   type AskTurn,
   type PendingAsk,
@@ -550,7 +552,7 @@ export function AskScreen({
                                   <AlertDescription>
                                     <p>
                                       {state.reason === "busy"
-                                        ? "The local model is not responding. Check the Mac."
+                                        ? MODEL_DOWN_TEXT
                                         : "Eido couldn't answer this. Try again."}
                                     </p>
                                     <Button
@@ -859,10 +861,14 @@ export function AskView() {
   React.useEffect(() => {
     if (consumeAskFocus()) inputRef.current?.focus()
   }, [])
+  // A list that could not be read is asked for again with the conversation.
+  const listRead = React.useRef(false)
   React.useEffect(() => {
+    if (listRead.current) return
     const controller = new AbortController()
     void loadThreads(controller.signal).then((loaded) => {
       if (controller.signal.aborted) return
+      listRead.current = loaded.status === "ready"
       const list = loaded.status === "ready" ? loaded.threads : buildThreads([])
       setThreadList(list)
       // Documents hands over `?thread=<id>`: open it when it exists, else stay on the Main thread.
@@ -873,7 +879,9 @@ export function AskView() {
         setThreadId(requested)
     })
     return () => controller.abort()
-  }, [])
+  }, [transcriptAttempt])
+  const retryTranscript = () => setTranscriptAttempt((n) => n + 1)
+  useRetryOnReturn(transcript.status === "error", retryTranscript)
   React.useEffect(() => {
     if (threadList === undefined) return
     const controller = new AbortController()
@@ -1074,7 +1082,7 @@ export function AskView() {
     open: shownThreads.find((thread) => thread.id === threadId) ?? MAIN_THREAD,
     transcript,
     onSelect: selectThread,
-    onRetryTranscript: () => setTranscriptAttempt((n) => n + 1),
+    onRetryTranscript: retryTranscript,
   }
   if (leanings) return <LeaningsView onBack={() => setLeanings(false)} />
   return (

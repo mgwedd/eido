@@ -43,7 +43,11 @@ import {
   validateGateRetryResult,
   validateGateUndoResult,
 } from "@eido/schemas"
-import type { GateIntentInjection, Intent } from "@eido/schemas"
+import type {
+  GateAuditAction,
+  GateIntentInjection,
+  Intent,
+} from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
@@ -946,13 +950,13 @@ describe("phoneHandler: authenticated settings reads", () => {
 
     append(s.db, {
       actor: "owner",
-      action: "owner.settings_read",
+      action: "connector.enable",
       target: "settings",
       detailHash: payloadHash({ source: "test" }),
     })
     append(s.db, {
       actor: "gate",
-      action: "gate.settings_read",
+      action: "pass.read",
       target: "settings",
       detailHash: payloadHash({ source: "test" }),
     })
@@ -1297,7 +1301,7 @@ describe("phoneHandler: authenticated settings reads", () => {
     ).toMatchObject({ undo: "available" })
   })
 
-  it("describes an automatic execution and leaves every other row without a description", async () => {
+  it("describes the execution and the decision, and leaves every other row without a description", async () => {
     enrol(auth)
     const cookie = await signIn()
     const automatic = propose(s.db, s.policy, {
@@ -1331,10 +1335,13 @@ describe("phoneHandler: authenticated settings reads", () => {
     expect(bySeq(executed.seq)?.description).toMatch(/^Archived 3 messages/)
     expect(bySeq(undone.seq)?.description).toBeUndefined()
     expect(
-      parsed.value.entries.filter(
-        (entry) => entry.seq !== executed.seq && entry.description !== undefined
-      )
-    ).toEqual([])
+      parsed.value.entries
+        .filter(
+          (entry) =>
+            entry.seq !== executed.seq && entry.description !== undefined
+        )
+        .map((entry) => [entry.action, entry.description])
+    ).toEqual([["intent.transition", "Allowed by your permission settings"]])
   })
 
   it("rejects malformed and unsupported audit page query parameters", async () => {
@@ -1922,7 +1929,7 @@ describe("phoneHandler: approvals", () => {
         id,
         kind: "confirm.field",
         title: "Confirm Water Bill amount: $250.00",
-        subtitle: "Extracted from a scan · confidence 0.71",
+        subtitle: "Read from a scan · 71% sure",
       }),
     ])
   })
@@ -2532,7 +2539,7 @@ describe("phoneHandler: approvals", () => {
     }
 
     /** One executor audit row for the intent, as the executor writes it. */
-    function attempt(id: string, action: string): void {
+    function attempt(id: string, action: GateAuditAction): void {
       append(s.db, { actor: "executor", action, target: id, detailHash: HASH })
     }
 
@@ -2577,6 +2584,38 @@ describe("phoneHandler: approvals", () => {
       expect(parsed.value.items).toHaveLength(1)
       expect(Number.isNaN(Date.parse(first?.at ?? ""))).toBe(false)
       expect(transport).not.toHaveBeenCalled()
+    })
+
+    it("names the owner's own to-dos, and never a mail", async () => {
+      const failed = (intent: Intent) => {
+        const result = propose(s.db, s.policy, { intent, origin: "proactive" })
+        if (!result.ok) throw new Error("not proposed")
+        attempt(result.intentId, "execute.failed.upstream_error")
+        setState(result.intentId, "failed")
+        return result.intentId
+      }
+      const complete = failed(sample("things.complete_todo", { id: "todo-7" }))
+      const rename = failed(
+        sample("things.update_todo", { id: "todo-8", title: "Buy blue paint" })
+      )
+      const mail = pendingSend({ subject: "Not in the list" })
+      attempt(mail, "execute.failed.upstream_error")
+      setState(mail, "failed")
+      const reply = await call("GET", "/executions/not-run", { cookie })
+      const parsed = validateGateNotRunList(reply.body)
+      if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+      expect(
+        Object.fromEntries(
+          parsed.value.items.map(({ id, title, thingsTodoId }) => [
+            id,
+            { title, thingsTodoId },
+          ])
+        )
+      ).toEqual({
+        [complete]: { title: undefined, thingsTodoId: "todo-7" },
+        [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
+        [mail]: { title: undefined, thingsTodoId: undefined },
+      })
     })
 
     it("lists a failure when the executor moved the intent to failed", async () => {
@@ -2695,7 +2734,11 @@ describe("phoneHandler: approvals", () => {
         return result.intentId
       }
 
-      function attemptedAt(id: string, action: string, ts: string): void {
+      function attemptedAt(
+        id: string,
+        action: GateAuditAction,
+        ts: string
+      ): void {
         append(s.db, {
           actor: "executor",
           action,
@@ -2911,7 +2954,7 @@ describe("phoneHandler: approvals", () => {
       for (let i = 0; i < 60; i++) {
         append(s.db, {
           actor: "system",
-          action: "noise",
+          action: "push.unavailable",
           target: `n-${i}`,
           detailHash: HASH,
         })

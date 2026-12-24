@@ -10,6 +10,7 @@ import {
   drive,
   gmail,
   gmailNoEntity,
+  macOfflineConnectors,
   sharedBridgeOpen,
   thingsRunFailed,
   thingsUnavailable,
@@ -60,6 +61,17 @@ describeStates("Connectors", [
     }),
     role: "status",
     message: "4 of 9 connected",
+  },
+  {
+    state: "the Mac is offline",
+    render: body({
+      status: "ready",
+      connectors: [...macOfflineConnectors],
+      asOf: AS_OF,
+    }),
+    role: "status",
+    selector: '[data-slot="offline-notice"]',
+    message: "Your Mac is offline. Eido catches up by itself when it is back.",
   },
   {
     state: "disabled",

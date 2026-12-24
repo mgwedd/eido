@@ -100,7 +100,7 @@ export function pendingLabel(
   }
 }
 
-/** "Sunday, October 18" in the viewer's locale and time zone. */
+/** "Sunday, October 18" for the calendar date `now` has on this device. */
 export function formatToday(now: Date): string {
   return new Intl.DateTimeFormat("en-US", {
     weekday: "long",

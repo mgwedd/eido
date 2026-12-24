@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { GateConnectorHealth } from "@eido/schemas"
+import type { ConnectorManifest, GateConnectorHealth } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { reportConnectorStopped } from "./connector-stopped"
@@ -217,6 +217,8 @@ export function recordConnectorReadSuccess(
 /** Why a read failed; the connector's `lastError` while it backs off. */
 export type ReadFailureCode =
   | "handshake_failed"
+  /** No connection was opened, so nothing left this Mac: usually it has no internet. */
+  | "unreachable"
   | "timeout"
   | "unavailable"
   | "rate_limited"
@@ -224,8 +226,24 @@ export type ReadFailureCode =
   | "payment_required"
 
 /**
+ * Whether a failure stayed on this Mac: nothing reached a service that would need fewer requests.
+ * It is an internet read that never connected, or Proton Bridge, an app here, not answering.
+ */
+function failedOnThisMac(
+  errorCode: ReadFailureCode,
+  manifest: ConnectorManifest
+): boolean {
+  return (
+    errorCode === "unreachable" ||
+    (errorCode === "handshake_failed" && manifest.egress.hosts.length === 0)
+  )
+}
+
+/**
  * Record a network/handshake failure, a rate limit or a payment due, using the manifest's breaker
  * and backoff policy. An upstream `Retry-After` (already capped by the caller) sets the floor of the wait.
+ * A failure that stayed on this Mac waits no longer than the first half-open probe does, however
+ * many came before it: the longer wait spares a service, and none was asked (ADR 0003).
  */
 export function recordConnectorReadFailure(
   db: DatabaseSync,
@@ -256,11 +274,14 @@ export function recordConnectorReadFailure(
   const ceiling = Math.min(maxMs, baseMs * BACKOFF_FACTOR ** (failures - 1))
   const state = failures >= failureThreshold ? "open" : "degraded"
   const jittered = jitter ? Math.floor(random() * ceiling) : ceiling
+  const { halfOpenProbeAfterMs } = manifest.health.breaker
+  const backoff =
+    state === "open" ? Math.max(jittered, halfOpenProbeAfterMs) : jittered
   const delay = Math.max(
     retryAfterMs,
-    state === "open"
-      ? Math.max(jittered, manifest.health.breaker.halfOpenProbeAfterMs)
-      : jittered
+    failedOnThisMac(errorCode, manifest)
+      ? Math.min(backoff, halfOpenProbeAfterMs)
+      : backoff
   )
   db.prepare(
     `UPDATE connectors SET health = ?, consecutive_failures = ?,

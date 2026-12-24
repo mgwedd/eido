@@ -5,6 +5,7 @@ import {
   validateGateInferenceKeySet,
 } from "@eido/schemas"
 import type {
+  GateAuditAction,
   GateControlPrepared,
   GateInferenceKeySaved,
   InferenceVendor,
@@ -57,7 +58,7 @@ function payload(action: "set" | "remove", vendor: InferenceVendor) {
 
 function audit(
   db: DatabaseSync,
-  action: string,
+  action: GateAuditAction,
   vendor: InferenceVendor
 ): number {
   return append(db, {

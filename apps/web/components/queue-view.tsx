@@ -61,6 +61,7 @@ import { useReachability } from "@/components/reachability"
 import { ShortcutKeys } from "@/components/shortcuts-provider"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { BATCH_MIN } from "@/lib/approval/batch"
 import { shortHash } from "@/lib/approval/challenge"
@@ -174,18 +175,26 @@ function formatFieldLabel(field: string): string {
   }
 }
 
-function useQueue() {
+/** The waiting list. A decision that starts (`held`) drops a read on its way, which predates it. */
+function useQueue(held: boolean) {
   const [state, setState] = React.useState<ListState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
+  /** When the list on screen was read: waits are counted to it, and the offline notice names it. */
+  const [loadedAt, setLoadedAt] = React.useState(() => new Date())
+  const reading = React.useRef<AbortController>(null)
   React.useEffect(() => {
     const controller = new AbortController()
+    reading.current = controller
     void loadQueue(controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (!result.ok && result.status === 401) return goToUnlock()
+      if (result.ok) setLoadedAt(new Date())
       setState(
-        result.ok
-          ? { status: "ready", intents: result.value }
-          : { status: "unreachable" }
+        keepShown<ListState>(
+          result.ok
+            ? { status: "ready", intents: result.value }
+            : { status: "unreachable" }
+        )
       )
     })
     return () => controller.abort()
@@ -194,9 +203,15 @@ function useQueue() {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
+  React.useEffect(() => {
+    if (held) reading.current?.abort()
+  }, [held])
   return {
     state,
+    loadedAt,
     reload,
+    /** Reads again behind the cards on screen, which stay if the read fails. */
+    refresh: () => setAttempt((n) => n + 1),
     remove: (id: string) =>
       setState((current) =>
         current.status === "ready"
@@ -316,6 +331,7 @@ function ApprovalCard({
   onDecided,
   onReplaced,
   onSkip,
+  onHeld,
   passkeyEnrolled = true,
   todos = NO_TODOS,
 }: {
@@ -333,6 +349,8 @@ function ApprovalCard({
   onReplaced?: (newIntentId: string, message: string) => void
   /** Leaves this one waiting and shows the next. Absent when nothing else waits. */
   onSkip?: () => void
+  /** True while the owner is signing, editing or choosing a reason, so nothing may move under them. */
+  onHeld?: (held: boolean) => void
 }) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
   const [card, setCard] = React.useState<CardState>({ status: "loading" })
@@ -424,6 +442,12 @@ function ApprovalCard({
     now
   )
   const busy = action.status === "signing"
+  const held = busy || editOpen || rejectOpen || isEditing
+  React.useEffect(() => {
+    if (!held) return
+    onHeld?.(true)
+    return () => onHeld?.(false)
+  }, [held, onHeld])
   const offline = useReachability() === "unreachable"
   const canApprove =
     card.status === "ready" &&
@@ -760,7 +784,7 @@ function ApprovalCard({
                     confirmData.value.raw
                   ) ? (
                   <span className="font-mono text-sm text-muted-foreground">
-                    (raw: &ldquo;{confirmData.value.raw}&rdquo;)
+                    (written &ldquo;{confirmData.value.raw}&rdquo;)
                   </span>
                 ) : null}
               </div>
@@ -808,13 +832,11 @@ function ApprovalCard({
               </TraceLine>
             ) : null}
 
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Confidence:</span>
-              <span>
-                {Math.round(confirmData.confidence * 100)}% (threshold{" "}
-                {Math.round(confirmData.threshold * 100)}%)
-              </span>
-            </div>
+            <p className="text-sm text-muted-foreground">
+              Eido is {Math.round(confirmData.confidence * 100)}% sure it read
+              this right. It asks when it is less than{" "}
+              {Math.round(confirmData.threshold * 100)}% sure.
+            </p>
 
             {confirmData.contextSources &&
             confirmData.contextSources.length > 0 ? (
@@ -1080,7 +1102,10 @@ function usePasskeyEnrolled(): boolean | undefined {
 const NONE: readonly PendingIntent[] = []
 
 function QueueView({ initialId }: { initialId?: string }) {
-  const { state, reload, remove } = useQueue()
+  const [deciding, setDeciding] = React.useState(false)
+  const [batching, setBatching] = React.useState(false)
+  const held = deciding || batching
+  const { state, loadedAt: now, reload, refresh, remove } = useQueue(held)
   const refreshCount = useRefreshQueueCount()
   const passkeyEnrolled = usePasskeyEnrolled()
   const offline = useReachability() === "unreachable"
@@ -1092,20 +1117,25 @@ function QueueView({ initialId }: { initialId?: string }) {
   } | null>(null)
   const [notRun, setNotRun] =
     React.useState<ReturnType<typeof queueBanner>>(null)
-  const [now] = React.useState(() => new Date())
-  const [batching, setBatching] = React.useState(false)
 
   const intents = state.status === "ready" ? state.intents : NONE
-  const todos = useThingsTodos(intents)
-  // The link named a proposal that is no longer waiting: say so before another card stands in its place.
+  const todos = useThingsTodos(intents, held)
+  // The card a link named, or the one open when they left, is no longer waiting: say so before
+  // another card stands in its place.
   const gone =
-    initialId !== undefined &&
-    selectedId === initialId &&
+    selectedId !== undefined &&
     intents.length > 0 &&
-    !intents.some((intent) => intent.id === initialId)
+    !intents.some((intent) => intent.id === selectedId)
   const selected =
     intents.find((intent) => intent.id === selectedId) ?? intents[0]
   const position = selected ? intents.indexOf(selected) + 1 : 0
+  useRefreshOnReturn(
+    () => {
+      setSelectedId(selected?.id)
+      refresh()
+    },
+    { paused: held }
+  )
 
   useKeydown((event) => {
     if (batching || !isShortcutEvent(event) || intents.length === 0) return
@@ -1164,7 +1194,14 @@ function QueueView({ initialId }: { initialId?: string }) {
     // An approval whose write did not run says so instead of "Approved".
     const banner = queueBanner(execution)
     setNotRun(banner)
-    setMessage(banner ? null : { text, settled: true })
+    setMessage(
+      banner
+        ? null
+        : {
+            text: execution === "executed" ? "Approved and done" : text,
+            settled: true,
+          }
+    )
     remove(id)
     refreshCount()
     setSelectedId(nextAfter(id))
@@ -1311,6 +1348,7 @@ function QueueView({ initialId }: { initialId?: string }) {
             }
             onReplaced={replaced}
             onSkip={intents.length > 1 ? () => skip(selected.id) : undefined}
+            onHeld={setDeciding}
           />
         </div>
       ) : null}
