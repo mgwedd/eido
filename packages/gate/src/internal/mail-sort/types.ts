@@ -54,6 +54,19 @@ export type SortOutcome =
  */
 export class MailSortRefused extends Error {
   override readonly name = "MailSortRefused"
+  /**
+   * The messages that had a part of the change made before the refusal and are still in the inbox,
+   * with that part. Undo takes it off again. Empty when the mailbox changes a message all at once.
+   */
+  readonly partly: ReadonlyMap<string, SortBefore>
+  // Plain field, not a parameter property: Node runs this file with type stripping only.
+  constructor(
+    message: string,
+    partly: ReadonlyMap<string, SortBefore> = new Map()
+  ) {
+    super(message)
+    this.partly = partly
+  }
 }
 
 /**

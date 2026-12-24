@@ -537,6 +537,33 @@ describe("a mailbox that refuses", () => {
     expect(w.box.calls.apply.length).toBeLessThan(70)
   })
 
+  it.each([
+    ["some", ["m5", "m20"], "done"],
+    ["all", ids(0, 24), "failed"],
+  ])(
+    "lets Undo take off what went through before it would not move %s",
+    async (_, stays, state) => {
+      const w = open(24, 8)
+      const before = snapshot(w.box)
+      w.box.stays = new Set(stays)
+      const id = approved(w, [{ name: "A", ids: ids(0, 24), change: RECEIPTS }])
+      const sorts = w.gate()
+      await sorts.execute(id)
+      expect(statusOf(sorts, id)).toMatchObject({
+        state,
+        done: 24 - stays.length,
+        skipped: [{ reason: "refused", count: stays.length }],
+      })
+      expect(statusOf(sorts, id).undoUntil).not.toBeNull()
+      expect(sorts.undoable(id)).toBe(true)
+      const undone = sorts.undo(id)
+      if (!undone.ok) throw new Error(undone.code)
+      expect(await undone.done).toMatchObject({ ok: true })
+      expect(snapshot(w.box)).toBe(before)
+      expect(statusOf(sorts, id).undoUntil).toBeNull()
+    }
+  )
+
   it("fails the batch when nothing at all was taken", async () => {
     const w = open(10)
     w.box.sorter.prepare = () => Promise.reject(new MailSortRefused("NO"))

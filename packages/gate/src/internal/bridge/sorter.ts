@@ -499,54 +499,83 @@ export function createProtonSorter({
           }
         })
 
-        if (places.label !== undefined && toLabel().length > 0) {
-          const to = places.label
-          const asked = toLabel()
-          const result = await inside(client, INBOX, false, () =>
-            answered(client, () =>
-              client.messageCopy(imapSet(asked.map((row) => row.uid)), to, {
-                uid: true,
-              })
-            )
+        // What went through before a refusal, for the messages it leaves in the inbox.
+        const copied = new Set<string>()
+        const read = new Set<string>()
+        const partly = () =>
+          new Map(
+            [...work].flatMap(([id, { row, before }]) => {
+              const part: SortBefore = {
+                unread: before.unread && (row.seen || read.has(id)),
+                labelled: before.labelled && (tagged.has(id) || copied.has(id)),
+                left: false,
+              }
+              return part.unread || part.labelled ? [[id, part] as const] : []
+            })
           )
-          const unclear = unnamed(result, asked)
-          if (unclear.length > 0) {
-            const ids = unclear.flatMap((row) => row.id ?? [])
-            const labelled = await index.find(client, to, ids)
-            const here = await index.find(client, INBOX, ids)
-            if (ids.some((id) => here.has(id) && !labelled.has(id)))
-              throw new MailSortUnreachable("Bridge left some messages out")
+        const whole = async (step: () => Promise<void>) => {
+          try {
+            await step()
+          } catch (error) {
+            const failure = sortError(error)
+            throw failure instanceof MailSortRefused
+              ? new MailSortRefused(failure.message, partly())
+              : error
           }
         }
 
-        await inside(client, INBOX, false, async () => {
-          await look(false)
-          const unread = rowsOf((id, before) => before.unread).filter(
-            (row) => !row.seen
-          )
-          if (unread.length > 0)
-            await answered(client, () =>
-              client.messageFlagsAdd(
-                imapSet(unread.map((row) => row.uid)),
-                ["\\Seen"],
-                { uid: true, silent: true }
+        await whole(async () => {
+          if (places.label !== undefined && toLabel().length > 0) {
+            const to = places.label
+            const asked = toLabel()
+            const result = await inside(client, INBOX, false, () =>
+              answered(client, () =>
+                client.messageCopy(imapSet(asked.map((row) => row.uid)), to, {
+                  uid: true,
+                })
               )
             )
-        })
-
-        if (places.to !== undefined && work.size > 0) {
-          const moved = await move(
-            client,
-            INBOX,
-            places.to,
-            rowsOf(() => true)
-          )
-          for (const id of [...work.keys()])
-            if (!moved.has(id)) {
-              outcomes.set(id, skip(id, "moved"))
-              work.delete(id)
+            const unclear = unnamed(result, asked)
+            if (unclear.length > 0) {
+              const ids = unclear.flatMap((row) => row.id ?? [])
+              const labelled = await index.find(client, to, ids)
+              const here = await index.find(client, INBOX, ids)
+              if (ids.some((id) => here.has(id) && !labelled.has(id)))
+                throw new MailSortUnreachable("Bridge left some messages out")
             }
-        }
+            for (const { id } of asked) if (id !== undefined) copied.add(id)
+          }
+
+          await inside(client, INBOX, false, async () => {
+            await look(false)
+            const unread = rowsOf((id, before) => before.unread).filter(
+              (row) => !row.seen
+            )
+            if (unread.length > 0)
+              await answered(client, () =>
+                client.messageFlagsAdd(
+                  imapSet(unread.map((row) => row.uid)),
+                  ["\\Seen"],
+                  { uid: true, silent: true }
+                )
+              )
+            for (const { id } of unread) if (id !== undefined) read.add(id)
+          })
+
+          if (places.to !== undefined && work.size > 0) {
+            const moved = await move(
+              client,
+              INBOX,
+              places.to,
+              rowsOf(() => true)
+            )
+            for (const id of [...work.keys()])
+              if (!moved.has(id)) {
+                outcomes.set(id, skip(id, "moved"))
+                work.delete(id)
+              }
+          }
+        })
         for (const [id, { before }] of work)
           outcomes.set(id, { id, done: true, before })
         return items.map(({ id }) => outcomes.get(id) ?? skip(id, "refused"))

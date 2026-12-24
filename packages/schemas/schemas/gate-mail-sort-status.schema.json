@@ -26,7 +26,7 @@
         "failed",
         "rejected"
       ],
-      "description": "paused: the mailbox could not be reached; the gate goes on by itself. failed: nothing was changed."
+      "description": "paused: the mailbox could not be reached; the gate goes on by itself. failed: no message was sorted."
     },
     "total": {
       "type": "integer",

@@ -102,12 +102,9 @@ export function BatchStatus({
 
   const moving =
     state === "running" || state === "paused" || state === "undoing"
-  const canUndo =
-    !moving && status.undoUntil !== null && status.done > status.undone
+  const until = moving ? null : status.undoUntil
+  const canUndo = until !== null
   const reasons = skippedWords(status.skipped)
-  const undoLeft = status.groups.some(
-    (group) => group.done > 0 && group.undone === 0
-  )
 
   return (
     <section
@@ -174,12 +171,10 @@ export function BatchStatus({
               </h3>
               <p className="text-sm break-words text-muted-foreground">
                 {name}
-                {canUndo && status.undoUntil !== null
-                  ? ` · ${undoUntilWords(status.undoUntil)}`
-                  : null}
+                {until !== null ? ` · ${undoUntilWords(until)}` : null}
               </p>
             </div>
-            {canUndo && undoLeft ? (
+            {canUndo ? (
               <Button
                 variant="outline"
                 className="min-h-11"

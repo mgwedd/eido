@@ -38,7 +38,7 @@ export type GroupCounts = {
   /** Changed by the run, whether or not it was undone since. */
   done: number
   undone: number
-  /** Changed and not undone yet, so an undo has something to do. */
+  /** Changed, in full or in part, and not undone yet, so an undo has something to do. */
   open: number
   skipped: Partial<Record<SkipReason, number>>
 }
@@ -131,7 +131,12 @@ export function parseBefore(value: unknown): SortBefore | undefined {
     : undefined
 }
 
-type Item = { state: ItemState; before: SortBefore | undefined }
+type Item = {
+  state: ItemState
+  before: SortBefore | undefined
+  /** Skipped with a part of the change on it, which Undo takes off. */
+  partly: boolean
+}
 
 /** The rows of the places `from` to `to` (left out), by place. */
 export function itemRows(
@@ -152,6 +157,7 @@ export function itemRows(
     rows.set(Number(row["n"]), {
       state,
       before: parseBefore(row["before_json"]),
+      partly: state === "skipped" && row["before_json"] !== null,
     })
   }
   return rows
@@ -207,7 +213,7 @@ export function countGroups(
   ended: boolean
 ): GroupCounts[] {
   const statement = db.prepare(
-    `SELECT state, reason, COUNT(*) AS total FROM mail_sort_items
+    `SELECT state, reason, COUNT(*) AS total, COUNT(before_json) AS kept FROM mail_sort_items
      WHERE intent_id = ? AND n >= ? AND n < ? GROUP BY state, reason`
   )
   let from = 0
@@ -222,6 +228,7 @@ export function countGroups(
       if (state !== "skipped") group.done += total
       if (state === "undone") group.undone += total
       if (state === "done" || state === "undo_claimed") group.open += total
+      if (state === "skipped") group.open += Number(row["kept"])
       if (state === "skipped" || state === "undo_skipped") {
         const reason =
           REASONS.find((known) => known === row["reason"]) ?? "refused"

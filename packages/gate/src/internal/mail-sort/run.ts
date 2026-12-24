@@ -317,7 +317,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
     job: Job,
     places: readonly number[],
     attempt: (places: readonly number[]) => Promise<void>,
-    refuse: (place: number) => void
+    refuse: (place: number, refusal: MailSortRefused) => void
   ): Promise<void> {
     const pieces = [{ places, asked: false }]
     for (let piece = pieces.pop(); piece !== undefined; piece = pieces.pop()) {
@@ -346,7 +346,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
         } else if (first !== undefined) {
           atomically(db, () => {
             mine(job)
-            refuse(first)
+            refuse(first, error)
             answered(job)
           })
         }
@@ -501,9 +501,10 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
           job,
           places,
           (some) => change(job, group, some),
-          (place) => {
+          (place, { partly }) => {
             job.refused++
-            writeItem(db, job.id, place, "skipped", undefined, "refused")
+            const part = partly.get(job.messages[place]?.id ?? "")
+            writeItem(db, job.id, place, "skipped", part, "refused")
           }
         )
         if (job.refused >= job.sorter.chunk) {
@@ -547,7 +548,8 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
         const message = job.messages[place]
         if (
           message === undefined ||
-          (row?.state !== "done" && row?.state !== "undo_claimed")
+          row === undefined ||
+          (row.state !== "done" && row.state !== "undo_claimed" && !row.partly)
         )
           continue
         if (row.before === undefined) {

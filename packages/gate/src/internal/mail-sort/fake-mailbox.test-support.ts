@@ -40,6 +40,8 @@ export type FakeMailbox = {
   at: (step: Step) => void | Promise<void>
   /** Message ids the mailbox answers NO to, whenever they are part of a change. */
   refuses: Set<string>
+  /** Message ids that take a label and a read mark, and then the mailbox will not move. */
+  stays: Set<string>
   /** How often each message was changed, and put back. */
   changes: Map<string, number>
   putBacks: Map<string, number>
@@ -108,6 +110,7 @@ export function fakeMailbox(
     ),
     at: () => undefined,
     refuses: new Set(),
+    stays: new Set(),
     changes: new Map(),
     putBacks: new Map(),
     calls: { apply: [], undo: [] },
@@ -139,7 +142,7 @@ export function fakeMailbox(
               todo.push({
                 id: item.id,
                 message: seen,
-                before: {
+                before: item.claimed ?? {
                   unread: change.read && seen.unread,
                   labelled:
                     change.label !== undefined &&
@@ -153,6 +156,20 @@ export function fakeMailbox(
             await box.at("journalled")
             if (todo.some(({ id }) => box.refuses.has(id)))
               throw new MailSortRefused("NO")
+            const held = todo.filter(({ id }) => box.stays.has(id))
+            for (const { message } of held) {
+              if (change.label !== undefined) message.labels.add(change.label)
+              if (change.read) message.unread = false
+            }
+            if (held.length > 0)
+              throw new MailSortRefused(
+                "NO",
+                new Map(
+                  held
+                    .filter(({ before }) => before.unread || before.labelled)
+                    .map(({ id, before }) => [id, { ...before, left: false }])
+                )
+              )
           }
           for (const { id, message, before } of todo) {
             if (change.label !== undefined) message.labels.add(change.label)

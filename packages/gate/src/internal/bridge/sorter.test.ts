@@ -1030,6 +1030,63 @@ describe("an answer that says less than it should", () => {
   })
 })
 
+describe("a move Bridge refuses after the label went on", () => {
+  it.each([
+    ["the first time", false],
+    ["and again after a restart", true],
+  ])("says what is left on each message, %s", async (_, again) => {
+    const { harness, messages, items } = await mixed()
+    const before = messages.map((message) => truth(harness, message))
+    const journalled = new Map<string, SortBefore>()
+    harness.mishaps = (command) =>
+      command.startsWith("UID MOVE")
+        ? { no: "Gone (Code=2501, Status=422)" }
+        : undefined
+    const attempt = (claimed: boolean) =>
+      harness.sorter
+        .apply(
+          items.map((entry) => {
+            const state = claimed ? journalled.get(entry.id) : undefined
+            return state === undefined ? entry : { ...entry, claimed: state }
+          }),
+          TIDY,
+          (states) => {
+            for (const [id, state] of states)
+              if (!journalled.has(id)) journalled.set(id, state)
+          }
+        )
+        .catch((reason: unknown) => reason)
+    let error = await attempt(false)
+    if (again) {
+      harness.restart()
+      error = await attempt(true)
+    }
+    if (!(error instanceof MailSortRefused)) throw new Error("not refused")
+    const part = (unread: boolean, labelled: boolean) => ({
+      unread,
+      labelled,
+      left: false,
+    })
+    // The fourth was read and had the label, so nothing of the change is on it.
+    expect([...error.partly]).toEqual([
+      [idOf(1), part(true, true)],
+      [idOf(2), part(false, true)],
+      [idOf(3), part(true, false)],
+    ])
+    expect(messages.map((message) => truth(harness, message))).not.toEqual(
+      before
+    )
+    harness.mishaps = () => undefined
+    const outcomes = [...error.partly].map(([id, state]) => ({
+      id,
+      done: true as const,
+      before: state,
+    }))
+    await driveBack(harness, outcomes, TIDY)
+    expect(messages.map((message) => truth(harness, message))).toEqual(before)
+  })
+})
+
 describe("a claimed message", () => {
   const claimed: SortBefore = { unread: true, labelled: true, left: true }
 
