@@ -58,7 +58,7 @@ export type ProposalState = ProposalLoad | { status: "proposing" }
 function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
   return (
     <Link
-      href={thingHref("folders-review", { list: "edited" })}
+      href={thingHref("folders-review", { list: "edited" }, { full: true })}
       onClick={() => {
         saveDraft(request)
       }}

@@ -675,7 +675,9 @@ test(
     const cards = () =>
       container.querySelector('[aria-label="Settings proposals"]')
     const link = cards()?.querySelector("a")
-    expect(link?.getAttribute("href")).toBe("/?open=folders-review&list=edited")
+    expect(link?.getAttribute("href")).toBe(
+      "/?open=folders-review&list=edited&full=1"
+    )
     expect(link?.textContent).toBe("Review and sign")
     link?.addEventListener("click", (event) => {
       event.preventDefault()
