@@ -419,7 +419,14 @@ export type {
   AccessMatch,
   AccessPlace,
 } from "./access/decide"
-export { foldText, maskText, maskedText, sensitiveText } from "./access/mask"
+export { TOPIC_UNJUDGED, groupsOf } from "./access/groups"
+export {
+  foldText,
+  holdsPassword,
+  maskText,
+  maskedText,
+  sensitiveText,
+} from "./access/mask"
 export type { AccessSegment, HiddenKind, MaskOptions } from "./access/mask"
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"

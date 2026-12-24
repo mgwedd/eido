@@ -122,6 +122,8 @@ describe("holdsPassword", () => {
     ["Passcode: 8841", true],
     ["Your sign-in code is 482913", false],
     ["I forgot my password again", false],
+    ["Your password was changed. If this was not you, tell us.", false],
+    ["A password is required to open this file", false],
     ["Dinner on Sunday?", false],
   ])("%s: %s", (text, found) => {
     expect(holdsPassword(text)).toBe(found)
