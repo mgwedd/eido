@@ -63,30 +63,49 @@ extension ButtonStyle where Self == EidoButtonStyle {
     static var quiet: EidoButtonStyle { EidoButtonStyle(weight: .quiet) }
 }
 
-/// A small rounded button in the strip above the composer, and under a message.
+/// A small rounded button in the strip above the composer. It is lower than the area that takes the
+/// tap, and has an outline only where the owner asked for more contrast.
 struct Chip: View {
     let title: String
-    var symbol: String?
-    /// A number that waits for the owner, shown in the waiting colour.
+    let symbol: String
+    /// How many wait for the owner.
     var count = 0
     let action: () -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if let symbol { Image(systemName: symbol).foregroundStyle(Palette.muted) }
-                Text(title).foregroundStyle(Palette.ink)
-                if count > 0 { Text("\(count)").fontWeight(.semibold).foregroundStyle(Palette.waiting) }
+                Image(systemName: symbol).foregroundStyle(Palette.muted)
+                Text(title).foregroundStyle(Palette.secondary)
+                if count > 0 { WaitingCount(count: count) }
             }
             .font(.subheadline)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: 34)
+            .background(Palette.well, in: Capsule())
+            .overlay { if contrast == .increased { Capsule().strokeBorder(Palette.controlBorder) } }
             .frame(minHeight: 44)
-            .background(Palette.control, in: Capsule())
-            .overlay { Capsule().strokeBorder(Palette.border) }
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.press)
         .accessibilityLabel(count > 0 ? "\(title), \(count) waiting" : title)
+    }
+}
+
+/// How many wait for the owner, in the waiting colour. What holds it says so in words.
+struct WaitingCount: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.footnote.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(Palette.background)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1)
+            .background(Palette.waiting, in: Capsule())
     }
 }
 

@@ -7,6 +7,17 @@ struct EverythingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
+    /// What the return key does with what was typed.
+    enum Return: Equatable { case open(Thing.ID), ask }
+
+    /// Opens the one thing that is left and asks when nothing is. With more left, the owner picks one.
+    static func onReturn(_ query: String) -> Return? {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let found = Thing.search(query)
+        guard let only = found.first else { return .ask }
+        return found.count == 1 ? .open(only.kind) : nil
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -18,13 +29,7 @@ struct EverythingView: View {
                     }
                 }
                 if found.isEmpty {
-                    Button {
-                        session.ask.draft = query
-                        dismiss()
-                        session.chat.send()
-                    } label: {
-                        Label("Ask eido “\(query)”", systemImage: "bubble.left")
-                    }
+                    Button("Ask eido “\(query)”", systemImage: "bubble.left", action: ask)
                 }
                 if query.isEmpty {
                     Section {
@@ -37,22 +42,42 @@ struct EverythingView: View {
             }
             .foregroundStyle(Palette.ink)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find anything in eido")
+            .onSubmit(of: .search, submit)
             .navigationTitle("Everything")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } }
             }
         }
+        .presentationDragIndicator(.visible)
+    }
+
+    private func submit() {
+        switch Self.onReturn(query) {
+        case .open(let kind)?: if let thing = Thing.of(kind) { open(thing) }
+        case .ask?: ask()
+        case nil: break
+        }
+    }
+
+    private func open(_ thing: Thing) { session.chat.open(ThingRef(thing.kind), asked: thing.title) }
+
+    private func ask() {
+        session.ask.draft = query
+        dismiss()
+        session.chat.send()
     }
 
     private func row(_ thing: Thing) -> some View {
-        Button { session.chat.open(ThingRef(thing.kind), asked: thing.title) } label: {
+        Button { open(thing) } label: {
             HStack {
-                Label(thing.title, systemImage: thing.symbol)
-                Spacer()
-                if thing.kind == .waiting, session.waiting.count > 0 {
-                    Text("\(session.waiting.count)").foregroundStyle(Palette.waiting)
+                Label {
+                    Text(thing.title)
+                } icon: {
+                    Image(systemName: thing.symbol).foregroundStyle(Palette.muted)
                 }
+                Spacer()
+                if thing.kind == .waiting, session.waiting.count > 0 { WaitingCount(count: session.waiting.count) }
             }
             .contentShape(Rectangle())
         }

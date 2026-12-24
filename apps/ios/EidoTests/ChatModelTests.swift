@@ -120,4 +120,13 @@ struct ChatModelTests {
         #expect(Thing.search("dark theme").map(\.kind) == [.look])
         #expect(Thing.search("zebra").isEmpty)
     }
+
+    @Test("the return key in Everything opens the one thing left, asks when none is, and never guesses")
+    func returnKey() {
+        #expect(EverythingView.onReturn("gma") == .open(.connections))
+        #expect(EverythingView.onReturn("zebra") == .ask)
+        // More than one thing holds this word.
+        #expect(EverythingView.onReturn("search") == nil)
+        #expect(EverythingView.onReturn("  ") == nil)
+    }
 }

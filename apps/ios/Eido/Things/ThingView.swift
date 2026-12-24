@@ -59,6 +59,9 @@ extension View {
 struct ThingCard: View {
     let card: ChatModel.Card
     let session: Session
+    /// Where the full screen grows from, and what opens it.
+    let zoom: Namespace.ID
+    let openFull: () -> Void
     @State private var title: String?
     @AccessibilityFocusState private var titleFocused: Bool
 
@@ -73,7 +76,7 @@ struct ThingCard: View {
                     .foregroundStyle(Palette.muted)
                     .frame(minHeight: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.press)
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline) {
@@ -83,13 +86,7 @@ struct ThingCard: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($titleFocused)
                     Spacer(minLength: 8)
-                    if thing?.opensFull == true {
-                        Button("Open full size", systemImage: "arrow.up.left.and.arrow.down.right") {
-                            session.chat.show(card.ref)
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.quiet)
-                    }
+                    if thing?.opensFull == true { fullSize }
                 }
                 ThingView(ref: card.ref, session: session, size: .card)
             }
@@ -97,9 +94,25 @@ struct ThingCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.card, in: RoundedRectangle(cornerRadius: 18))
             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.border) }
+            .matchedTransitionSource(id: card.ref, in: zoom)
             .onPreferenceChange(ThingTitleKey.self) { [$title] value in $title.wrappedValue = value }
             .onAppear { titleFocused = true }
         }
+    }
+
+    /// The mark sits in the card's corner, and what takes the tap reaches past it to the edge.
+    private var fullSize: some View {
+        Button(action: openFull) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Palette.muted)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel("Open full size")
+        .padding(.vertical, -10)
+        .padding(.trailing, -12)
     }
 }
 

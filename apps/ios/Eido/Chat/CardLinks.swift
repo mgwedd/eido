@@ -92,6 +92,7 @@ enum CardLinks {
 struct AnswerText: View {
     let text: AttributedString
     let session: Session
+    @ScaledMetric(relativeTo: .body) private var lineSpacing: CGFloat = 4
 
     init(_ text: AttributedString, session: Session) {
         self.text = text
@@ -102,6 +103,7 @@ struct AnswerText: View {
 
     var body: some View {
         Text(text)
+            .lineSpacing(lineSpacing)
             .foregroundStyle(Palette.ink)
             .tint(Palette.ink)
             .environment(\.openURL, OpenURLAction { url in
