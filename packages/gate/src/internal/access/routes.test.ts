@@ -13,6 +13,7 @@ import type {
   GateAccessRules,
   GateAccessView,
   GateControlNarrow,
+  GatePassSettings,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { reject } from "../approvals"
@@ -21,7 +22,7 @@ import { pinManifest, prepareManifestPin } from "../connectors"
 import { intentHistory, intentStatus, propose } from "../intents"
 import { messagesAllowlist } from "../messages/allowlist"
 import { ownerTable } from "../owner-table"
-import { PASS_TOKEN_KEY } from "../pass/pass-cli"
+import { passTokenKey } from "../pass/reader"
 import { passSettings } from "../pass/settings"
 import { phoneHandler } from "../phone-routes"
 import type { PhoneState } from "../phone-routes"
@@ -516,29 +517,65 @@ describe("POST /control/narrow", () => {
     expect(closed).toBe(1)
   })
 
-  it("deletes the Proton Pass token and its session when the owner takes it away", async () => {
+  const manager = () => {
+    const forgotten: string[] = []
+    const reader = (name: string) => ({
+      read: () => Promise.reject(new Error("not asked")),
+      items: () => Promise.reject(new Error("not asked")),
+      forget: () => {
+        forgotten.push(name)
+        return Promise.resolve()
+      },
+    })
     const vault = new InMemoryVault()
-    await vault.set(PASS_TOKEN_KEY, "pst_synthetic")
-    let forgotten = 0
     extra = {
       vault,
       pass: {
-        read: () => Promise.reject(new Error("not asked")),
-        items: () => Promise.reject(new Error("not asked")),
-        forget: () => {
-          forgotten++
-          return Promise.resolve()
-        },
+        proton_pass: reader("proton_pass"),
+        onepassword: reader("onepassword"),
+        bitwarden: reader("bitwarden"),
       },
     }
+    return { vault, forgotten }
+  }
+
+  it("deletes a password manager's token and its session when the owner takes it away", async () => {
+    const { vault, forgotten } = manager()
+    await vault.set(passTokenKey("proton_pass"), "synthetic")
     gate.set(passSettings, { token: "set", keys: [] })
     await narrow({
       target: "proton-pass",
       value: { token: "remove", keys: [] },
     })
-    expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
-    expect(forgotten).toBe(1)
+    expect(await vault.get(passTokenKey("proton_pass"))).toBeUndefined()
+    expect(forgotten).toContain("proton_pass")
   })
+
+  it.each([
+    { manager: "bitwarden", token: "keep", keys: [] },
+    { manager: "bitwarden", token: "remove", keys: [] },
+    { token: "keep", keys: [] },
+  ] as const)(
+    "invariant: another password manager opens access, so $manager is refused",
+    async (value) => {
+      const { vault, forgotten } = manager()
+      await vault.set(passTokenKey("onepassword"), "synthetic")
+      const before: GatePassSettings = {
+        manager: "onepassword",
+        token: "set",
+        keys: [],
+      }
+      gate.set(passSettings, before)
+      expect(
+        refused(
+          await narrow({ target: "proton-pass", value: { ...value, keys: [] } })
+        )
+      ).toEqual([409, "opens_access"])
+      expect(passSettings.approved(gate.db)).toEqual(before)
+      expect(await vault.get(passTokenKey("onepassword"))).toBe("synthetic")
+      expect(forgotten).toEqual([])
+    }
+  )
 
   it("stays closed when the vault does not answer, and says that it did not", async () => {
     const locked: Vault = {

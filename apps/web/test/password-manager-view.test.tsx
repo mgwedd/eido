@@ -3,7 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GatePassView } from "@eido/schemas"
-import { ProtonPassView } from "../components/proton-pass-view"
+import { PasswordManagerView } from "../components/password-manager-view"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   json,
@@ -11,6 +11,7 @@ import {
   stubOwnerGate,
   type GateCall,
 } from "./owner-gate"
+import { OP_TOKEN, passCommands } from "./pass-commands"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -18,7 +19,7 @@ import {
 
 const TOKEN = "pst_synthetic::key-0123456789"
 const EMPTY: GatePassView = {
-  cli: "ready",
+  commands: passCommands("not_set_up", { proton_pass: "ready" }),
   tokenSet: false,
   verified: true,
   settings: { token: "keep", keys: [] },
@@ -42,6 +43,7 @@ const ITEMS = {
       itemId: "item-1",
       vault: "eido",
       title: "Lumo API",
+      field: "password",
     },
   ],
 }
@@ -70,7 +72,7 @@ async function settle() {
         await new Promise((resolve) => setTimeout(resolve, 0))
       })
       expect(container.textContent).not.toMatch(
-        /Signing…|Removing…|Saving…|Asking Proton Pass…|Loading Proton Pass…/
+        /Signing…|Removing…|Saving…|Asking your password manager…|Loading the password manager…/
       )
     },
     { timeout: 4000, interval: 5 }
@@ -92,7 +94,7 @@ async function open(
     ...answers,
   })
   act(() => {
-    root.render(<ProtonPassView />)
+    root.render(<PasswordManagerView />)
   })
   await settle()
   return calls
@@ -143,12 +145,19 @@ describe("the access token", () => {
     type(tokenField(), `PROTON_PASS_PERSONAL_ACCESS_TOKEN=${TOKEN}`)
     type(container.querySelector("input[type=date]"), "2027-03-01")
     await press("Save token with passkey")
-    const settings = { token: "set", tokenExpiresOn: "2027-03-01", keys: [] }
+    const settings = {
+      manager: "proton_pass",
+      token: "set",
+      tokenExpiresOn: "2027-03-01",
+      keys: [],
+    }
     expect(sent(calls, "/pass/prepare")).toEqual([settings])
     expect(sent(calls, "/pass/complete")).toMatchObject([
       { settings, token: TOKEN },
     ])
     expect(tokenField()?.value).toBe("")
+    // A browser would fill the saved recovery key into a field that does not say it is new.
+    expect(tokenField()?.autocomplete).toBe("new-password")
     expect(text()).toContain("Signed and saved.")
     expect(container.innerHTML).not.toContain(TOKEN)
   })
@@ -157,7 +166,7 @@ describe("the access token", () => {
     const calls = await open(EMPTY)
     type(tokenField(), "hunter2-hunter2")
     await press("Save token with passkey")
-    expect(text()).toContain("It starts with pst_.")
+    expect(text()).toContain("It starts with pst_")
     type(tokenField(), TOKEN)
     await press("Save token with passkey")
     expect(text()).toContain("Give the expiry date")
@@ -169,7 +178,10 @@ describe("the access token", () => {
     expect(text()).toContain("Expires on 2099-01-01.")
     await press("Remove the token")
     expect(sent(calls, "/control/narrow")).toEqual([
-      { target: "proton-pass", value: { token: "remove", keys: [] } },
+      {
+        target: "proton-pass",
+        value: { manager: "proton_pass", token: "remove", keys: [] },
+      },
     ])
     expect(sent(calls, "/pass/prepare")).toEqual([])
   })
@@ -187,7 +199,12 @@ describe("the vendor keys", () => {
     type(select, "share-1/item-1")
     await press("Save with passkey")
     expect(sent(calls, "/pass/prepare")).toEqual([
-      { token: "keep", tokenExpiresOn: "2099-01-01", keys: [LUMO] },
+      {
+        manager: "proton_pass",
+        token: "keep",
+        tokenExpiresOn: "2099-01-01",
+        keys: [LUMO],
+      },
     ])
   })
 
@@ -198,7 +215,7 @@ describe("the vendor keys", () => {
     })
     const field = () =>
       [...container.querySelectorAll("input")].find(
-        (input) => input.type === "text" || input.getAttribute("type") === null
+        (input) => input.type === "text" && !input.readOnly
       ) ?? null
     type(field(), "")
     expect(button("Save with passkey").disabled).toBe(true)
@@ -254,10 +271,113 @@ describe("the vendor keys", () => {
   })
 })
 
+describe("choosing the manager", () => {
+  const READY = passCommands("ready")
+  const manager = () => container.querySelector("select")
+
+  test("favors none, and asks for nothing until one is chosen", async () => {
+    await open({ ...EMPTY, commands: READY })
+    expect(manager()?.value).toBe("")
+    expect(tokenField()).toBeNull()
+    expect(text()).toContain("They can still keep your eido recovery key.")
+  })
+
+  test("switches whole: says what goes, needs no expiry and drops the old items", async () => {
+    const calls = await open({
+      ...WITH_TOKEN,
+      commands: READY,
+      settings: { ...WITH_TOKEN.settings, keys: [LUMO] },
+    })
+    type(manager(), "onepassword")
+    expect(text()).toContain("eido reads Proton Pass now.")
+    expect(text()).toContain("deletes the Proton Pass token from eido")
+    expect(text()).toContain("eido uses any model key you typed in before")
+    expect(text()).not.toContain("Model API keys")
+    expect(text()).toContain("None")
+    type(tokenField(), `OP_SERVICE_ACCOUNT_TOKEN=${OP_TOKEN}`)
+    await press("Save token with passkey")
+    const settings = { manager: "onepassword", token: "set", keys: [] }
+    expect(sent(calls, "/pass/prepare")).toEqual([settings])
+    expect(sent(calls, "/pass/complete")).toMatchObject([
+      { settings, token: OP_TOKEN },
+    ])
+  })
+
+  test("shows what is signed after the gate took the signature but not the token", async () => {
+    const after: GatePassView = {
+      ...EMPTY,
+      commands: READY,
+      settings: { manager: "onepassword", token: "set", keys: [] },
+    }
+    const before: GatePassView = {
+      ...WITH_TOKEN,
+      commands: READY,
+      settings: { ...WITH_TOKEN.settings, keys: [LUMO] },
+    }
+    const views = [before, after]
+    await open(before, {
+      "/pass": () => json(200, views.shift() ?? after),
+      "/pass/complete": json(503, {
+        code: "unavailable",
+        message: "the vault did not take the change",
+      }),
+    })
+    type(manager(), "onepassword")
+    type(tokenField(), OP_TOKEN)
+    await press("Save token with passkey")
+    expect(text()).toContain("the vault did not take the change")
+    expect(text()).not.toContain("eido reads Proton Pass now.")
+    expect(button("Choose from 1Password").disabled).toBe(true)
+    expect(text()).not.toContain("Lumo API")
+  })
+
+  test("shows a Bitwarden secret with no field to choose", async () => {
+    const calls = await open(
+      {
+        ...EMPTY,
+        commands: READY,
+        tokenSet: true,
+        settings: { manager: "bitwarden", token: "set", keys: [] },
+      },
+      {
+        "/pass/items": json(200, {
+          items: [{ ...ITEMS.items[0], field: "value" }],
+        }),
+      }
+    )
+    await press("Choose from Bitwarden")
+    type(
+      container.querySelector("select[aria-label='Item with the Lumo key']"),
+      "share-1/item-1"
+    )
+    expect(text()).not.toContain("Field with the")
+    await press("Save with passkey")
+    expect(sent(calls, "/pass/prepare")).toEqual([
+      {
+        manager: "bitwarden",
+        token: "keep",
+        keys: [{ ...LUMO, field: "value" }],
+      },
+    ])
+  })
+})
+
 describe("what stops it", () => {
   test.each([
-    [{ ...WITH_TOKEN, cli: "not_set_up" as const }, "is not set up on the Mac"],
-    [{ ...WITH_TOKEN, cli: "refused" as const }, "The gate refused pass-cli"],
+    [
+      {
+        ...WITH_TOKEN,
+        commands: { ...EMPTY.commands, proton_pass: "not_set_up" as const },
+      },
+      "is not set up on the Mac",
+    ],
+    [
+      {
+        ...WITH_TOKEN,
+        commands: { ...EMPTY.commands, proton_pass: "refused" as const },
+      },
+      "The gate refused pass-cli",
+    ],
     [EMPTY, "None"],
   ])("offers no list to choose from: %#", async (view, line) => {
     await open(view)
@@ -267,7 +387,7 @@ describe("what stops it", () => {
 
   test("says when the stored settings do not verify", async () => {
     await open({ ...EMPTY, verified: false })
-    expect(text()).toContain("nothing is read from Proton Pass")
+    expect(text()).toContain("nothing is read from your password manager")
   })
 
   test("offers another try when the gate does not answer", async () => {
@@ -281,7 +401,7 @@ describe("what stops it", () => {
   test("says the gate is unreachable", async () => {
     stubOwnerGate({})
     act(() => {
-      root.render(<ProtonPassView />)
+      root.render(<PasswordManagerView />)
     })
     await settle()
     expect(text()).toContain("Check that Tailscale is connected.")

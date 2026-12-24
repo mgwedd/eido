@@ -244,7 +244,7 @@ test("the access row leads to the one page that says who gets what", async () =>
     ])
   ).toEqual([
     ["Edit Who gets what", "/settings/access"],
-    ["Edit Proton Pass", "/settings/pass"],
+    ["Edit Password manager", "/settings/pass"],
     ["Edit Proton Drive", "/settings/drive"],
   ])
   expect(section?.textContent).toContain("What Claude and Eido may see and do")

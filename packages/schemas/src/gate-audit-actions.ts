@@ -77,7 +77,7 @@ const LABELS = {
   egress_allowed: "Fetched data from a connected service",
   egress_refused: "Blocked a request to a service",
   "inference.remote": "Asked a remote AI model",
-  "pass.read": "Looked up an AI model key in Proton Pass",
+  "pass.read": "Looked up an AI model key in your password manager",
   // Connectors.
   "connector.connected": "Connected",
   "connector.enable": "You turned a connector on",
@@ -112,7 +112,7 @@ const LABELS = {
   "drive.folders.changed": "You changed the Proton Drive folders",
   "access.rules.changed": "You changed who gets what",
   "access.narrowed": "You took some access away",
-  "pass.settings.changed": "You changed the Proton Pass settings",
+  "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "inference.routes.changed": "You changed which AI models are used",
   "inference.key.set": "You saved an AI model key",
