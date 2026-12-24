@@ -1,4 +1,6 @@
-import { copyFileSync } from "node:fs"
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { decide } from "@eido/schemas"
 import type { AccessArea, GateAccessLine, GateAccessRules } from "@eido/schemas"
@@ -535,7 +537,7 @@ describe("accessState", () => {
     }
   )
 
-  it("walks the audit log once per read, and again on the next", () => {
+  it("invariant: walks the audit log once, and again when a row it stands on moved", () => {
     const db = openControlDb(":memory:")
     signedAssistantAccess(db, { tools: [] })
     signedPermissions(db, { version: 1, tiers: {} })
@@ -548,12 +550,42 @@ describe("accessState", () => {
       prepare.mock.calls.filter(([sql]) => sql.includes("ORDER BY seq ASC"))
         .length
     expect(accessState(db).verified).toBe(true)
+    expect(accessState(db).verified).toBe(true)
     expect(walks()).toBe(1)
     db.exec("DROP TRIGGER audit_log_no_update")
     db.exec("UPDATE audit_log SET ts = 'moved' WHERE seq = 1")
     expect(accessState(db).verified).toBe(false)
     expect(walks()).toBe(2)
     db.close()
+  })
+
+  it("invariant: reads again what another process wrote, and what this one closed or rolled back", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eido-access-"))
+    const path = join(dir, "control.db")
+    const db = openControlDb(path)
+    signedAssistantAccess(db, { tools: [] })
+    const before = accessState(db)
+    expect(accessState(db)).toBe(before)
+
+    db.exec("BEGIN")
+    db.exec("UPDATE approved_assistant_access SET payload_hash = 'x'")
+    expect(accessState(db).verified).toBe(false)
+    db.exec("ROLLBACK")
+    expect(accessState(db)).toEqual(before)
+
+    closeAccess(db, {
+      rules: rules([]),
+      replaces: accessHash(accessLayers(db)),
+    })
+    expect(accessLayers(db)).toHaveLength(2)
+
+    const other = new DatabaseSync(path)
+    other.exec("DROP TRIGGER audit_log_no_update")
+    other.exec("UPDATE audit_log SET ts = 'moved' WHERE seq = 1")
+    other.close()
+    expect(accessState(db).verified).toBe(false)
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it("does not hide a database that cannot be read", () => {

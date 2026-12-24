@@ -16,6 +16,7 @@ import {
 import type { Setup } from "../test-fixtures"
 import {
   CALL_LIMIT,
+  REFUSED_ROWS,
   createAssistantServer,
   INTERNAL_ERROR,
   INVALID_PARAMS,
@@ -394,9 +395,9 @@ describe("local answers", () => {
     }
   )
 
-  it("does not count calls with bad arguments against either limit", async () => {
+  it("counts a call with bad arguments for the minute, since it wrote a row, and not for the hour", async () => {
     const { server: s, db } = server(["status", "answers"], { work })
-    for (let i = 0; i < CALL_LIMIT; i += 1)
+    for (let i = 0; i < CALL_LIMIT - ASK_LOCAL_PER_HOUR; i += 1)
       expect(result(await call(s, i, { question: "" }))["isError"]).toBe(true)
     expect(asked).toEqual([])
     expect(auditRows(db).at(-1)?.action).toBe(
@@ -405,6 +406,10 @@ describe("local answers", () => {
     for (let i = 0; i < ASK_LOCAL_PER_HOUR; i += 1)
       expect(result(await call(s, 100 + i))["isError"]).toBeUndefined()
     expect(asked).toHaveLength(ASK_LOCAL_PER_HOUR)
+    await call(s, 999, { question: "" })
+    expect(auditRows(db).at(-1)?.action).toBe(
+      "assistant.tool_call.rate_limited"
+    )
   })
 
   it("limits questions per hour on top of the call limit", async () => {
@@ -498,6 +503,19 @@ describe("tools/call", () => {
     expect(auditRows(db).at(-1)?.action).toBe(
       "assistant.tool_call.rate_limited"
     )
+  })
+
+  it("invariant: a client that never stops calling adds a bounded number of rows", async () => {
+    const { server: s, db } = server(["status"])
+    const before = auditRows(db).length
+    for (let i = 0; i < 1_000; i += 1)
+      await s.handle(
+        request(i, "tools/call", {
+          name: "connector_health",
+          arguments: i % 2 === 0 ? {} : { extra: 1 },
+        })
+      )
+    expect(auditRows(db)).toHaveLength(before + CALL_LIMIT + REFUSED_ROWS)
   })
 
   it("fails closed while the gate cannot give it a context", async () => {

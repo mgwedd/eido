@@ -1,3 +1,4 @@
+import { StatementSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   ASSISTANT_KINDS,
@@ -8,6 +9,7 @@ import {
 } from "@eido/schemas"
 import type { AssistantSurface, ConnectorManifest } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
+import { append } from "../audit"
 import type { GateRequest, Reply } from "../http"
 import {
   decidePending,
@@ -442,6 +444,33 @@ describe("Things reads", () => {
       ],
     })
     expect(JSON.stringify(result)).not.toContain("private notes")
+  })
+
+  it("invariant: verifies the signed log once for a list, however long, and after it only what is new", async () => {
+    const { context: ctx } = context({
+      "/things/lists/Today": () => ({
+        status: 200,
+        body: {
+          items: Array.from({ length: 200 }, (_, index) =>
+            todo(`t${String(index)}`, "Buy stamps")
+          ),
+        },
+      }),
+    })
+    const iterate = vi.spyOn(StatementSync.prototype, "iterate")
+    const walks = () => iterate.mock.calls.splice(0).map(([seq]) => seq)
+    const newest = auditRows(ctx.db).length
+    expect(value(await run("things_list", {}, ctx))["items"]).toHaveLength(200)
+    expect(walks()).toEqual([0])
+    append(ctx.db, {
+      actor: "gate",
+      action: "assistant.tool_call.ok",
+      target: "things_list",
+      detailHash: "0".repeat(64),
+    })
+    await run("things_list", {}, ctx)
+    expect(walks()).toEqual([newest])
+    iterate.mockRestore()
   })
 
   it("withholds a to-do the sensitivity rules flag", async () => {

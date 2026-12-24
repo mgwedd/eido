@@ -11,13 +11,16 @@ import {
   validateGateAccessValue,
 } from "@eido/schemas"
 import type { GateAccessRules, GateAccessValue } from "@eido/schemas"
-import { walkChainOnce } from "../audit"
+import { databaseMark } from "../audit"
+import type { DatabaseMark } from "../audit"
 import { payloadHash } from "../canonical"
 import {
+  controlMark,
   ControlStateError,
   controlTransaction,
   withControlView,
 } from "../control-checkpoint"
+import type { ControlMark } from "../control-checkpoint"
 import {
   NarrowingUnverified,
   storedNarrowing,
@@ -117,35 +120,65 @@ function checkedRules(value: unknown): GateAccessRules {
 }
 
 function verifiedState(db: DatabaseSync): AccessState {
-  return withControlView(db, () =>
-    walkChainOnce(db, () => {
-      const signed = accessTable.approved(db)
-      const first = signed === undefined ? firstRules(db) : undefined
-      const base = signed?.rules ?? first?.rules ?? CLOSED_RULES
-      const stored = storedNarrowing(db, ACCESS_TARGET)
-      const closed = stored === undefined ? undefined : checkedRules(stored)
-      // The first rules leave the dial closed, so a higher one that opened nothing is the answer to
-      // the defaults (`takeOffers`), and nobody is asked again.
-      const chosen =
-        signed !== undefined || (closed !== undefined && closed.dial > 0)
-      return {
-        verified: true,
-        chosen,
-        layers: closed === undefined ? [base] : [base, closed],
-        ...(first === undefined ? {} : { carriedOver: true as const }),
-        // Taking nothing from the defaults changes nothing, so it does not end this either.
-        ...(first === undefined ||
-        first.carried.size === 0 ||
-        closed?.linesOnly === true
-          ? {}
-          : { carried: first.carried }),
-      }
-    })
-  )
+  return withControlView(db, () => {
+    const signed = accessTable.approved(db)
+    const first = signed === undefined ? firstRules(db) : undefined
+    const base = signed?.rules ?? first?.rules ?? CLOSED_RULES
+    const stored = storedNarrowing(db, ACCESS_TARGET)
+    const closed = stored === undefined ? undefined : checkedRules(stored)
+    // The first rules leave the dial closed, so a higher one that opened nothing is the answer to
+    // the defaults (`takeOffers`), and nobody is asked again.
+    const chosen =
+      signed !== undefined || (closed !== undefined && closed.dial > 0)
+    return {
+      verified: true,
+      chosen,
+      layers: closed === undefined ? [base] : [base, closed],
+      ...(first === undefined ? {} : { carriedOver: true as const }),
+      // Taking nothing from the defaults changes nothing, so it does not end this either.
+      ...(first === undefined ||
+      first.carried.size === 0 ||
+      closed?.linesOnly === true
+        ? {}
+        : { carried: first.carried }),
+    }
+  })
 }
 
-/** The rules in force. Never throws for rules that do not verify: those give next to nothing. */
+type Known = {
+  database: DatabaseMark
+  control: ControlMark
+  state: AccessState
+}
+
+const known = new WeakMap<DatabaseSync, Known>()
+
+const same = <T extends object>(a: T, b: T): boolean =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
+    (key) => Reflect.get(a, key) === Reflect.get(b, key)
+  )
+
+/**
+ * The rules in force. Never throws for rules that do not verify: those give next to nothing.
+ * Every item of a list asks, so what was verified stands until this process or any other writes a
+ * row, or the protected record moves; it is then verified again.
+ */
 export function accessState(db: DatabaseSync): AccessState {
+  const now = { database: databaseMark(db), control: controlMark(db) }
+  const last = known.get(db)
+  if (
+    last !== undefined &&
+    same(last.database, now.database) &&
+    same(last.control, now.control)
+  )
+    return last.state
+  const state = readState(db)
+  // What a transaction has written may still be rolled back, and nothing would show it.
+  if (!db.isTransaction) known.set(db, { ...now, state })
+  return state
+}
+
+function readState(db: DatabaseSync): AccessState {
   try {
     return verifiedState(db)
   } catch (error) {
