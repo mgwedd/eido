@@ -39,6 +39,10 @@ export function queuedModelClient(queue: InferenceQueue): ModelClient {
   }
 }
 
+/** A full turn of the event loop, so due timers and ready sockets run. A microtask would not. */
+const nextTurn = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve))
+
 export type ExtractIngestedOptions = {
   /** Stops before the next document and drops the call still queued. */
   signal?: AbortSignal
@@ -51,6 +55,8 @@ export type ExtractIngestedOptions = {
 /**
  * Extracts each distinct extractable document of a freshly ingested batch, one at a time. The
  * extractor skips a document it has already processed, so a re-ingested version costs nothing.
+ * The event loop gets a turn before each document: a skipped one is all synchronous queries, and a
+ * batch of them would otherwise hold up the sync's requests until they time out (#1422).
  * Returns how many documents were handed to the extractor.
  */
 export async function extractIngested(
@@ -67,6 +73,8 @@ export async function extractIngested(
     if (aborted()) break
     if (!isExtractableMime(document.mime) || seen.has(document.sha256)) continue
     seen.add(document.sha256)
+    await nextTurn()
+    if (aborted()) break
     attempted += 1
     try {
       const result = await extractor.extractDocument(

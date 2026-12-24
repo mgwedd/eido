@@ -34,8 +34,8 @@ describe("labels", () => {
   })
   test("a disabled connector reads Disabled whatever its health", () => {
     expect(healthLabel(driveDisabled)).toBe("Disabled")
-    expect(healthLabel({ ...gmail, health: "degraded" })).toBe("Degraded")
-    expect(healthLabel(protonMailOpen)).toBe("Open")
+    expect(healthLabel({ ...gmail, health: "degraded" })).toBe("Paused")
+    expect(healthLabel(protonMailOpen)).toBe("Paused")
   })
   test("breaker follows health", () => {
     expect(breakerLabel("healthy")).toBe("Closed")
@@ -80,10 +80,10 @@ describe("signed out on the Mac", () => {
       "Disabled"
     )
   })
-  test("healthy, degraded and open read as before", () => {
+  test("healthy, degraded and open keep their labels", () => {
     expect(healthLabel(gmail)).toBe("Healthy")
-    expect(healthLabel(driveDegraded)).toBe("Degraded")
-    expect(healthLabel(protonMailOpen)).toBe("Open")
+    expect(healthLabel(driveDegraded)).toBe("Paused")
+    expect(healthLabel(protonMailOpen)).toBe("Paused")
   })
   test("the notice names every unavailable connector in order", () => {
     expect(

@@ -1,6 +1,8 @@
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
+  validateGateApiError,
   validateGateNotRunList,
+  validateGateResolveResult,
   validateGateRetryResult,
   type GateDecisionResult,
   type GateNotRunList,
@@ -34,10 +36,10 @@ export async function loadNotRun(signal: AbortSignal): Promise<NotRunLoad> {
     : result
 }
 
-/** One line per outcome, saying plainly whether anything was sent. */
+/** One line per outcome where the reply gives no reason; the Activity list says more (`not-run-copy.ts`). */
 export const OUTCOME_TEXT: Readonly<Record<NotRun, string>> = {
   refused: "The gate refused it. Nothing was sent.",
-  failed: "It failed before reaching the service. Nothing was created.",
+  failed: "It did not go through. Activity says why and what to do.",
   unknown:
     "Eido can't tell whether this went through. Check the service it was sent to. Eido won't send it again.",
 }
@@ -48,26 +50,10 @@ export const OUTCOME_LABEL: Readonly<Record<NotRun, string>> = {
   unknown: "Unknown",
 }
 
-/**
- * The badge and line for one listed write. `not_started` is an approval the gate never got to run
- * (it stopped partway through a batch): it can be retried, but nothing refused it.
- */
-export function notRunCopy(
-  outcome: NotRun,
-  code?: string
-): { label: string; text: string } {
-  return code === "not_started"
-    ? {
-        label: "Not run",
-        text: "Approved, but it never ran. Nothing was sent.",
-      }
-    : { label: OUTCOME_LABEL[outcome], text: OUTCOME_TEXT[outcome] }
-}
-
 /** The Queue banner after approving, by what the decision reply said happened. */
 const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
   refused: "Approved, but the gate refused it. Nothing was sent.",
-  failed: "Approved, but it failed. Nothing was sent.",
+  failed: "Approved, but it did not go through.",
   unknown: "Approved, but Eido can't tell whether it went through.",
 }
 
@@ -80,11 +66,14 @@ export function queueBanner(
 }
 
 /** Why a retry did not produce an outcome. */
-export type RetryFailure = "unreachable" | "not_retryable" | "error"
+export type RetryFailure =
+  "unreachable" | "not_retryable" | "asks_now" | "error"
 
 export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   unreachable: "Can't reach the gate. Nothing was retried.",
   not_retryable: "Not retried. It is no longer waiting to run.",
+  asks_now:
+    "Not retried. Your permissions no longer let this run without asking. Ask for it again, then approve it.",
   error: "The gate could not run the retry. Reload to see where it stands.",
 }
 
@@ -98,7 +87,8 @@ export type RetryOutcome =
 /**
  * POSTs the empty retry request for one intent. Only a 200 whose body is a GateRetryResult for
  * this id is an answer; a 409 means the intent is not an approved write waiting to run (or it is
- * running now); a TypeError is fetch's network failure.
+ * running now), or with `tier_changed` that the owner's permissions now ask first; a TypeError is
+ * fetch's network failure.
  */
 export async function requestRetry(intentId: string): Promise<RetryOutcome> {
   let response: Response
@@ -116,8 +106,18 @@ export async function requestRetry(intentId: string): Promise<RetryOutcome> {
     }
   }
   if (response.status === 401) return { status: "unauthenticated" }
-  if (response.status === 409)
-    return { status: "failed", reason: "not_retryable" }
+  if (response.status === 409) {
+    const refusal = validateGateApiError(
+      await response.json().catch(() => undefined)
+    )
+    return {
+      status: "failed",
+      reason:
+        refusal.ok && refusal.value.code === "tier_changed"
+          ? "asks_now"
+          : "not_retryable",
+    }
+  }
   if (!response.ok) return { status: "failed", reason: "error" }
   try {
     const parsed = validateGateRetryResult(await response.json())
@@ -127,4 +127,83 @@ export async function requestRetry(intentId: string): Promise<RetryOutcome> {
   } catch {
     return { status: "failed", reason: "error" }
   }
+}
+
+/** The gate's route that records whether a write with an unknown outcome happened. */
+export const resolveUrl = (intentId: string) =>
+  `/api/gate/executions/${encodeURIComponent(intentId)}/resolve`
+
+/**
+ * What became of the owner's answer. `not_unknown` is the gate saying there is nothing to answer;
+ * `lost` is no usable reply, so the answer may or may not be recorded and the list has to be read.
+ */
+export type ResolveOutcome =
+  | { status: "saved" }
+  | { status: "unauthenticated" }
+  | { status: "not_unknown" }
+  | { status: "lost" }
+
+/** POSTs the owner's answer for one intent. It sends nothing to the service and runs nothing again. */
+export async function requestResolve(
+  intentId: string,
+  happened: boolean
+): Promise<ResolveOutcome> {
+  try {
+    const response = await tracedFetch(resolveUrl(intentId), {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ happened }),
+    })
+    if (response.status === 401) return { status: "unauthenticated" }
+    if (response.status === 409) return { status: "not_unknown" }
+    if (!response.ok) return { status: "lost" }
+    const parsed = validateGateResolveResult(await response.json())
+    return parsed.ok && parsed.value.id === intentId
+      ? { status: "saved" }
+      : { status: "lost" }
+  } catch {
+    return { status: "lost" }
+  }
+}
+
+/** The line that replaces a settled row. */
+export const SETTLED_TEXT = {
+  happened: "Saved as done.",
+  notHappened: "Saved as not done. Ask for it again if you still want it.",
+  already: "That one is settled now.",
+} as const
+
+/** Why an answer is still open, by what re-reading the list showed. */
+export type SettleFailure = "not_saved" | "not_unknown" | "unseen"
+
+export const SETTLE_FAILURE_TEXT: Readonly<Record<SettleFailure, string>> = {
+  not_saved: "Your answer was not saved. Try again.",
+  not_unknown: "It may still be running. Try again in a minute.",
+  unseen:
+    "Can't reach Eido, so your answer may not be saved. Try again when you're back online.",
+}
+
+export type SettleResult =
+  { settled: true; notice: string } | { settled: false; reason: SettleFailure }
+
+/**
+ * What to show for an answer. `listed` is whether the list, read again after it, still holds the
+ * row, and null when that read failed too. Without a clear reply the list decides: a row that has
+ * left it was settled, by this answer or an earlier one.
+ */
+export function settleResult(
+  outcome: Exclude<ResolveOutcome["status"], "unauthenticated">,
+  happened: boolean,
+  listed: boolean | null
+): SettleResult {
+  if (outcome === "saved")
+    return {
+      settled: true,
+      notice: happened ? SETTLED_TEXT.happened : SETTLED_TEXT.notHappened,
+    }
+  if (listed === false) return { settled: true, notice: SETTLED_TEXT.already }
+  if (outcome === "not_unknown")
+    return { settled: false, reason: "not_unknown" }
+  return { settled: false, reason: listed === null ? "unseen" : "not_saved" }
 }

@@ -53,7 +53,7 @@ describe("gateAuditActionLabel", () => {
     ["push.sent.201", "Sent a notification about approvals waiting"],
     [
       "push.execution_failed.error",
-      "Couldn't send a notification about an approved change that did not run",
+      "Couldn't send a notification about a change that did not run",
     ],
     [
       "push.apns_recovery_unavailable",

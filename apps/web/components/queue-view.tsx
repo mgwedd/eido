@@ -52,6 +52,7 @@ import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { QueueCardSkeleton } from "@/components/skeletons"
 import { ExecOutcomeBanner } from "@/components/exec-outcome-banner"
 import { QueueBatch } from "@/components/queue-batch"
+import { useRefreshQueueCount } from "@/components/queue-count"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { InjectionFlag } from "@/components/injection-flag"
@@ -60,6 +61,7 @@ import { useReachability } from "@/components/reachability"
 import { ShortcutKeys } from "@/components/shortcuts-provider"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { useThingsTodos } from "@/hooks/use-things-todos"
 import { BATCH_MIN } from "@/lib/approval/batch"
 import { shortHash } from "@/lib/approval/challenge"
 import { prepareApproval, signApproval } from "@/lib/approval/sign"
@@ -92,9 +94,10 @@ import {
   editableFields,
   hasEditForm,
 } from "@/lib/queue/edit"
+import { NO_TODOS, settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import { isInteractiveTarget, isShortcutEvent } from "@/lib/shortcuts"
 import { formatWaiting } from "@/lib/relative-time"
-import { describeKind, type PendingIntent } from "@/lib/today"
+import { describeKind, pendingLabel, type PendingIntent } from "@/lib/today"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 
 /** The session ended: sign in again and come back to this page. */
@@ -291,13 +294,15 @@ function RejectSheet({
             disabled={busy}
             onClick={() => onChoose(undefined)}
           >
-            Skip
+            Reject without a reason
           </Button>
         </SheetFooter>
       </SheetContent>
     </Sheet>
   )
 }
+
+const MAIN_ACTION = "min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
 
 /** Wraps on a phone so no button is cut off; stays above the fixed tab bar while the card scrolls. */
 const ACTION_BAR =
@@ -311,9 +316,12 @@ function ApprovalCard({
   onReplaced,
   onSkip,
   passkeyEnrolled = true,
+  todos = NO_TODOS,
 }: {
   intent: PendingIntent
   now: Date
+  /** What Things calls the to-dos proposals name by id; shown beside the payload, never in it. */
+  todos?: ThingsTodos
   /** False only when the gate says this device has no passkey; unknown counts as enrolled. */
   passkeyEnrolled?: boolean
   onDecided: (
@@ -322,6 +330,7 @@ function ApprovalCard({
   ) => void
   /** The edit replaced this intent with a new pending one that was not approved. */
   onReplaced?: (newIntentId: string, message: string) => void
+  /** Leaves this one waiting and shows the next. Absent when nothing else waits. */
   onSkip?: () => void
 }) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
@@ -393,8 +402,15 @@ function ApprovalCard({
 
   const view =
     card.status === "ready" && !isConfirm
-      ? buildCard(card.prepared.kind, card.prepared.payload)
+      ? buildCard(card.prepared.kind, card.prepared.payload, now)
       : undefined
+  const todo = view?.todoId === undefined ? undefined : todos.get(view.todoId)
+  const settled = settledNote(todo)
+  // Nothing is left to complete, cancel or schedule. A finished to-do can still be edited, unless
+  // Things no longer has it.
+  const rejectFirst =
+    settled !== undefined &&
+    (intent.kind !== "things.update_todo" || todo?.status === "gone")
   const messageSha256 =
     card.status === "ready"
       ? mailMessageSha256(card.prepared.kind, card.prepared.payload)
@@ -498,7 +514,11 @@ function ApprovalCard({
 
   useKeydown((event) => {
     if (!isShortcutEvent(event) || event.repeat) return
-    if (isConfirm) {
+    if (event.key === "s") {
+      if (busy || !onSkip) return
+      event.preventDefault()
+      onSkip()
+    } else if (isConfirm) {
       if (
         (event.key === "c" || event.key === "a") &&
         canConfirm &&
@@ -509,9 +529,6 @@ function ApprovalCard({
       } else if (event.key === "e" && !busy) {
         event.preventDefault()
         setIsEditing((prev) => !prev)
-      } else if (event.key === "s" && !busy) {
-        event.preventDefault()
-        onSkip?.()
       } else if (event.key === "Enter" && !isInteractiveTarget(event.target)) {
         event.preventDefault()
         heading.current?.focus()
@@ -569,7 +586,7 @@ function ApprovalCard({
         : "Approve"
       : dx <= -40
         ? isConfirm
-          ? "Skip"
+          ? onSkip && "Skip"
           : "Reject"
         : null
 
@@ -584,6 +601,34 @@ function ApprovalCard({
           : ""
       }&from=${encodeURIComponent(`/queue?intent=${intent.id}`)}`
     : undefined
+
+  const rejectButton = (
+    <Button
+      variant={rejectFirst ? "default" : "destructive"}
+      size="lg"
+      className={rejectFirst ? MAIN_ACTION : "min-h-11"}
+      disabled={!canReject}
+      aria-keyshortcuts="r"
+      onClick={() => setRejectOpen(true)}
+    >
+      Reject
+      <ShortcutKeys keys={["r"]} />
+    </Button>
+  )
+
+  const skipButton = onSkip ? (
+    <Button
+      variant="outline"
+      size="lg"
+      className="min-h-11"
+      disabled={busy}
+      aria-keyshortcuts="s"
+      onClick={onSkip}
+    >
+      Skip
+      <ShortcutKeys keys={["s"]} />
+    </Button>
+  ) : null
 
   return (
     <article
@@ -769,7 +814,16 @@ function ApprovalCard({
             ) : null}
           </div>
         ) : view ? (
-          <PayloadFields fields={view.fields} />
+          <>
+            {settled ? (
+              <OutcomeLine role="status" icon={<CircleCheck />}>
+                {rejectFirst
+                  ? `${settled}. Reject clears this card and changes nothing.`
+                  : settled}
+              </OutcomeLine>
+            ) : null}
+            <PayloadFields fields={view.fields} todos={todos} />
+          </>
         ) : null}
 
         {card.status === "ready" && !confirmData ? (
@@ -827,7 +881,7 @@ function ApprovalCard({
         ) : null}
         <p className="text-center text-xs text-muted-foreground md:hidden">
           {isConfirm
-            ? "Swipe right to confirm · left to skip"
+            ? `Swipe right to confirm${onSkip ? " · left to skip" : ""}`
             : "Swipe right to approve · left to reject"}
         </p>
         {isConfirm ? (
@@ -855,24 +909,16 @@ function ApprovalCard({
               {isEditing ? "Cancel edit" : "Edit value"}
               <ShortcutKeys keys={["e"]} />
             </Button>
-            <Button
-              variant="outline"
-              size="lg"
-              className="min-h-11"
-              disabled={busy}
-              aria-keyshortcuts="s"
-              onClick={onSkip}
-            >
-              Skip
-              <ShortcutKeys keys={["s"]} />
-            </Button>
+            {skipButton}
           </ItemActions>
         ) : (
           <ItemActions className={ACTION_BAR}>
+            {rejectFirst ? rejectButton : null}
             {passkeyEnrolled ? (
               <Button
+                variant={rejectFirst ? "outline" : "default"}
                 size="lg"
-                className="min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
+                className={rejectFirst ? "min-h-11" : MAIN_ACTION}
                 disabled={!canApprove}
                 aria-keyshortcuts="a"
                 onClick={() => void approve()}
@@ -886,7 +932,7 @@ function ApprovalCard({
             ) : (
               <Link
                 href={enrolUrl("/queue")}
-                className={`${buttonVariants({ size: "lg" })} min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1`}
+                className={`${buttonVariants({ size: "lg" })} ${MAIN_ACTION}`}
               >
                 Enroll this device
               </Link>
@@ -912,17 +958,8 @@ function ApprovalCard({
                 <ShortcutKeys keys={["e"]} />
               </Button>
             ) : null}
-            <Button
-              variant="destructive"
-              size="lg"
-              className="min-h-11"
-              disabled={!canReject}
-              aria-keyshortcuts="r"
-              onClick={() => setRejectOpen(true)}
-            >
-              Reject
-              <ShortcutKeys keys={["r"]} />
-            </Button>
+            {rejectFirst ? null : rejectButton}
+            {skipButton}
           </ItemActions>
         )}
         {offline && !isConfirm ? (
@@ -956,15 +993,18 @@ function ApprovalCard({
 function QueueRow({
   intent,
   now,
+  todos,
   selected,
   onSelect,
 }: {
   intent: PendingIntent
   now: Date
+  todos: ThingsTodos
   selected: boolean
   onSelect: () => void
 }) {
   const isConfirm = intent.kind === "confirm.field"
+  const { title, detail } = pendingLabel(intent, now, todos)
   return (
     <li>
       <Item
@@ -981,12 +1021,8 @@ function QueueRow({
         }
       >
         <ItemContent className="min-w-0">
-          <ItemTitle className="line-clamp-none">
-            {describeKind(intent.kind)}
-          </ItemTitle>
-          <span className="text-xs text-muted-foreground">
-            {formatWaiting(intent.createdAt, now)}
-          </span>
+          <ItemTitle className="line-clamp-none break-words">{title}</ItemTitle>
+          <span className="text-xs text-muted-foreground">{detail}</span>
         </ItemContent>
         {isConfirm ? (
           <Badge
@@ -1029,8 +1065,11 @@ function usePasskeyEnrolled(): boolean | undefined {
   return enrolled
 }
 
+const NONE: readonly PendingIntent[] = []
+
 function QueueView({ initialId }: { initialId?: string }) {
   const { state, reload, remove } = useQueue()
+  const refreshCount = useRefreshQueueCount()
   const passkeyEnrolled = usePasskeyEnrolled()
   const offline = useReachability() === "unreachable"
   const [selectedId, setSelectedId] = React.useState(initialId)
@@ -1044,7 +1083,14 @@ function QueueView({ initialId }: { initialId?: string }) {
   const [now] = React.useState(() => new Date())
   const [batching, setBatching] = React.useState(false)
 
-  const intents = state.status === "ready" ? state.intents : []
+  const intents = state.status === "ready" ? state.intents : NONE
+  const todos = useThingsTodos(intents)
+  // The link named a proposal that is no longer waiting: say so before another card stands in its place.
+  const gone =
+    initialId !== undefined &&
+    selectedId === initialId &&
+    intents.length > 0 &&
+    !intents.some((intent) => intent.id === initialId)
   const selected =
     intents.find((intent) => intent.id === selectedId) ?? intents[0]
   const position = selected ? intents.indexOf(selected) + 1 : 0
@@ -1066,7 +1112,7 @@ function QueueView({ initialId }: { initialId?: string }) {
     }
   })
 
-  // After a decision the card is gone: move focus to the next card's heading,
+  // After a decision or a skip the card is gone: move focus to the next card's heading,
   // or to the "Queue clear" message, so a keyboard or screen-reader user keeps their place.
   const refocus = React.useRef(false)
   const pendingRefocusId = React.useRef<string | null>(null)
@@ -1089,6 +1135,14 @@ function QueueView({ initialId }: { initialId?: string }) {
     target.focus()
   }, [state, selected])
 
+  /** The one after `id` in the list, then round to the first. Undefined when nothing else waits. */
+  const nextAfter = (id: string) =>
+    intents.length > 1
+      ? intents[
+          (intents.findIndex((intent) => intent.id === id) + 1) % intents.length
+        ]?.id
+      : undefined
+
   const decided = (
     id: string,
     text: string,
@@ -1100,7 +1154,8 @@ function QueueView({ initialId }: { initialId?: string }) {
     setNotRun(banner)
     setMessage(banner ? null : { text, settled: true })
     remove(id)
-    setSelectedId(undefined)
+    refreshCount()
+    setSelectedId(nextAfter(id))
   }
 
   const replaced = (id: string, text: string) => {
@@ -1120,13 +1175,12 @@ function QueueView({ initialId }: { initialId?: string }) {
     setNotRun(null)
     setMessage(null)
     reload()
+    refreshCount()
   }
 
-  const handleSkip = () => {
-    if (intents.length <= 1) return
-    const currentIndex = selected ? intents.indexOf(selected) : 0
-    const nextIndex = (currentIndex + 1) % intents.length
-    setSelectedId(intents[nextIndex]?.id)
+  const skip = (id: string) => {
+    refocus.current = true
+    setSelectedId(nextAfter(id))
   }
 
   return (
@@ -1160,6 +1214,11 @@ function QueueView({ initialId }: { initialId?: string }) {
           icon={message.settled ? <CircleCheck /> : <CircleAlert />}
         >
           {message.text}
+        </OutcomeLine>
+      ) : null}
+      {gone && !batching ? (
+        <OutcomeLine role="status" icon={<CircleAlert />}>
+          That request is no longer waiting. Showing the oldest one that is.
         </OutcomeLine>
       ) : null}
       {notRun ? (
@@ -1210,6 +1269,7 @@ function QueueView({ initialId }: { initialId?: string }) {
         <QueueBatch
           intents={intents}
           now={now}
+          todos={todos}
           offline={offline}
           onClose={closeBatch}
           onUnauthenticated={goToUnlock}
@@ -1222,6 +1282,7 @@ function QueueView({ initialId }: { initialId?: string }) {
                 key={intent.id}
                 intent={intent}
                 now={now}
+                todos={todos}
                 selected={intent.id === selected.id}
                 onSelect={() => setSelectedId(intent.id)}
               />
@@ -1231,12 +1292,13 @@ function QueueView({ initialId }: { initialId?: string }) {
             key={selected.id}
             intent={selected}
             now={now}
+            todos={todos}
             passkeyEnrolled={passkeyEnrolled !== false}
             onDecided={(text, execution) =>
               decided(selected.id, text, execution)
             }
             onReplaced={replaced}
-            onSkip={handleSkip}
+            onSkip={intents.length > 1 ? () => skip(selected.id) : undefined}
           />
         </div>
       ) : null}

@@ -7,6 +7,7 @@ import { insertObligation } from "../../ledger/store"
 import type { ObligationStatus } from "../../ledger/types"
 import type { IngestEntities } from "../ingest-entity"
 import { EntityRequiredError } from "../ingest-entity"
+import { GateRequestError } from "@eido/gate"
 import type { ThingsClient } from "@eido/gate"
 import type { GateThingsTodoItem } from "@eido/schemas"
 
@@ -23,16 +24,42 @@ export const THINGS_SYNC_LISTS = [
   "Someday",
 ] as const
 
+/** Where Things keeps a deleted to-do until the Trash is emptied; asked by id, it still reads open there. */
+const THINGS_TRASH = "Trash"
+
+/** The source reference a to-do's documents are stored under. */
+export const thingsTodoRef = (id: string): string =>
+  `things:///show?id=${encodeURIComponent(id)}`
+
+/** The most to-dos one run asks Things for by id, after they left every list. */
+export const THINGS_LOOKUPS_PER_RUN = 10
+/**
+ * How long until a to-do that is in no list but still open in Things is asked for again: one in a
+ * Someday project, for example.
+ */
+export const THINGS_LOOKUP_AGAIN_MS = 24 * 60 * 60_000
+/**
+ * How long until a to-do whose lookup failed, or that Things did not find, is asked for again. The
+ * read script answers "not found" for some failures too, so a to-do is let go of only when a second
+ * lookup does not find it either.
+ */
+export const THINGS_LOOKUP_RETRY_MS = 60 * 60_000
+
 export interface ThingsSyncOptions {
   db: DatabaseSync
   client: ThingsClient
   entities: IngestEntities
+  now?: () => number
 }
 
 export interface ThingsSyncResult {
   itemsFetched: number
   itemsIngested: number
   obligationsCreated: number
+  /** To-dos cancelled or deleted in Things after they left every list, so eido let go of them. */
+  itemsRetired: number
+  /** Things did not answer for a to-do that is in no list; it is asked for again in an hour. */
+  lookupFailed: boolean
 }
 
 function sha256(content: string): string {
@@ -71,16 +98,17 @@ function recordTodoFacts(db: DatabaseSync, items: GateThingsTodoItem[]): void {
 }
 
 /**
- * Resolve the obligations that earlier versions of a to-do left open, so a changed to-do keeps
- * one. Each version is its own document and an obligation keeps its source document, so the
- * previous obligation is closed and the new version gets its own. Returns how many obligations
- * of any status earlier versions of this to-do have, counted before the closing.
+ * Resolve the obligations that versions of a to-do left open, except those of `currentDocId`, so a
+ * changed to-do keeps one and a to-do that is gone keeps none. Each version is its own document and
+ * an obligation keeps its source document, so the previous obligation is closed and the new version
+ * gets its own. Returns how many obligations of any status those versions have, counted before the
+ * closing.
  */
-function closeEarlierVersions(
+function closeVersions(
   db: DatabaseSync,
   sourceRef: string,
-  currentDocId: string,
-  closeAs: ObligationStatus
+  closeAs: ObligationStatus,
+  currentDocId = ""
 ): Promise<number> {
   return writeQueueFor(db).run(() => {
     const earlier = db
@@ -99,52 +127,189 @@ function closeEarlierVersions(
   })
 }
 
+/** What the index holds for each to-do now: its version's digest, or null once retired. */
+function indexedHeads(db: DatabaseSync): Map<string, string | null> {
+  return new Map(
+    db
+      .prepare("SELECT source_ref, sha256 FROM document_heads WHERE source = ?")
+      .all(THINGS_CONNECTOR)
+      .map((row) => [
+        String(row["source_ref"]),
+        row["sha256"] === null ? null : String(row["sha256"]),
+      ])
+  )
+}
+
+/** The ids of the to-dos whose indexed version is open. */
+function openTodoIds(db: DatabaseSync): string[] {
+  return db
+    .prepare(
+      `SELECT f.todo_id FROM document_heads h
+       JOIN things_todo_facts f ON f.sha256 = h.sha256
+       WHERE h.source = ? AND f.status = 'open' ORDER BY f.todo_id`
+    )
+    .all(THINGS_CONNECTOR)
+    .map((row) => String(row["todo_id"]))
+}
+
+/**
+ * The cursor: for each open to-do that is in no list, when to ask Things for it by id again, and
+ * which of them Things did not find last time. A cursor of the earlier shape (a modification date per
+ * to-do) reads as empty: what changed is told from the index.
+ */
+function readCursor(cursor: string | undefined): {
+  nextLookups: Map<string, number>
+  missed: Set<string>
+} {
+  const nextLookups = new Map<string, number>()
+  const missed = new Set<string>()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(cursor ?? "null")
+  } catch {
+    return { nextLookups, missed }
+  }
+  if (typeof parsed !== "object" || parsed === null)
+    return { nextLookups, missed }
+  const lookups: unknown = Reflect.get(parsed, "nextLookups")
+  if (typeof lookups === "object" && lookups !== null)
+    for (const [id, at] of Object.entries(lookups))
+      if (typeof at === "number") nextLookups.set(id, at)
+  const ids: unknown = Reflect.get(parsed, "missed")
+  if (Array.isArray(ids))
+    for (const id of ids) if (typeof id === "string") missed.add(id)
+  return { nextLookups, missed }
+}
+
+type Lookup =
+  | { status: "open" | "missing" | "failed" }
+  | { status: "completed"; item: GateThingsTodoItem }
+  | { status: "gone"; closeAs: ObligationStatus }
+
+/** What Things says about one to-do that is in none of the lists. */
+async function lookUp(client: ThingsClient, id: string): Promise<Lookup> {
+  try {
+    const item = await client.getItem(id)
+    if (item.status === "open") return { status: "open" }
+    if (item.status === "canceled")
+      return { status: "gone", closeAs: "dismissed" }
+    // A to-do turned into a project keeps its id, and a project is not indexed.
+    return "modificationDate" in item
+      ? { status: "completed", item }
+      : { status: "gone", closeAs: "done" }
+  } catch (error) {
+    if (!(error instanceof GateRequestError) || error.status !== 404)
+      return { status: "failed" }
+    return { status: "missing" }
+  }
+}
+
+/** The ids of the to-dos in the Trash; none when it cannot be read, and then nothing is let go of. */
+async function trashedIds(client: ThingsClient): Promise<Set<string>> {
+  try {
+    const trashed = await client.listTodos(THINGS_TRASH)
+    return new Set(trashed.map(({ id }) => id))
+  } catch {
+    return new Set()
+  }
+}
+
 export async function syncThingsTodos({
   db,
   client,
   entities,
+  now = Date.now,
 }: ThingsSyncOptions): Promise<ThingsSyncResult> {
   const byId = new Map<string, GateThingsTodoItem>()
+  // One list that fails fails the run, so a to-do is only called missing after all five were read.
   for (const list of THINGS_SYNC_LISTS) {
     for (const item of await client.listTodos(list)) {
       if (!byId.has(item.id)) byId.set(item.id, item)
     }
   }
+  const itemsFetched = byId.size
+
+  // A finished to-do moves to the Logbook, and a deleted one to the Trash: neither is in a list any
+  // more, so an open one that left them all is asked for by id.
+  const cursor = getCursor(db, THINGS_CONNECTOR, THINGS_STREAM)?.cursor
+  const known = readCursor(cursor)
+  const lookups = new Map<string, number>()
+  const due: string[] = []
+  for (const id of openTodoIds(db)) {
+    if (byId.has(id)) continue
+    const at = known.nextLookups.get(id) ?? 0
+    if (at > now()) lookups.set(id, at)
+    else due.push(id)
+  }
+  // Missing once already, and not asked for in this run: still missing once.
+  const missed = new Set([...known.missed].filter((id) => lookups.has(id)))
+  const gone: { id: string; closeAs: ObligationStatus }[] = []
+  const unsettled: { id: string; missing: boolean }[] = []
+  let lookupFailed = false
+  for (const id of due.slice(0, THINGS_LOOKUPS_PER_RUN)) {
+    const found = await lookUp(client, id)
+    if (found.status === "completed") byId.set(id, found.item)
+    else if (found.status === "gone") gone.push({ id, closeAs: found.closeAs })
+    else if (found.status === "failed") {
+      // Things or the gate may be away, and the rest would fail too.
+      lookups.set(id, now() + THINGS_LOOKUP_RETRY_MS)
+      if (known.missed.has(id)) missed.add(id)
+      lookupFailed = true
+      break
+    } else unsettled.push({ id, missing: found.status === "missing" })
+  }
+  const trashed =
+    unsettled.length === 0 ? new Set<string>() : await trashedIds(client)
+  for (const { id, missing } of unsettled) {
+    if (trashed.has(id)) gone.push({ id, closeAs: "dismissed" })
+    else if (!missing) lookups.set(id, now() + THINGS_LOOKUP_AGAIN_MS)
+    // Five empty lists can be a Things that has not loaded its database, where nothing is found.
+    else if (known.missed.has(id) && itemsFetched > 0)
+      gone.push({ id, closeAs: "dismissed" })
+    else {
+      lookups.set(id, now() + THINGS_LOOKUP_RETRY_MS)
+      if (itemsFetched > 0) missed.add(id)
+    }
+  }
+
   const items = [...byId.values()]
-  const stored = getCursor(db, THINGS_CONNECTOR, THINGS_STREAM)
-  let lastKnown: Record<string, string> = {}
-  if (stored?.cursor) {
-    try {
-      lastKnown = JSON.parse(stored.cursor) as Record<string, string>
-    } catch {
-      lastKnown = {}
-    }
-  }
+  // Things gives a modification date with no time, so a second change on one day keeps the date.
+  // The digest covers every stored field, and tells such a change too.
+  const heads = indexedHeads(db)
+  const changedItems = items.filter(
+    (item) => heads.get(thingsTodoRef(item.id)) !== todoDigest(item)
+  )
+  const nextCursor = JSON.stringify({
+    nextLookups: Object.fromEntries(lookups),
+    missed: [...missed],
+  })
 
-  const newKnown: Record<string, string> = { ...lastKnown }
-  const changedItems: GateThingsTodoItem[] = []
-
-  for (const item of items) {
-    const modMarker =
-      item.modificationDate ?? `${item.status}:${item.dueDate ?? ""}`
-    if (!lastKnown[item.id] || lastKnown[item.id] !== modMarker) {
-      changedItems.push(item)
-    }
-    newKnown[item.id] = modMarker
-  }
-
-  if (changedItems.length === 0) {
+  if (changedItems.length === 0 && gone.length === 0) {
+    if (nextCursor !== cursor)
+      ingestBatch(db, {
+        connector: THINGS_CONNECTOR,
+        stream: THINGS_STREAM,
+        documents: [],
+        nextCursor,
+      })
     recordTodoFacts(db, items)
     return {
-      itemsFetched: items.length,
+      itemsFetched,
       itemsIngested: 0,
       obligationsCreated: 0,
+      itemsRetired: 0,
+      lookupFailed,
     }
   }
 
-  const defaultEntity = await entities.getDefaultEntityId()
+  const defaultEntity =
+    changedItems.length === 0 ? null : await entities.getDefaultEntityId()
   const documents: IndexedDocument[] = []
-  const heads: DocumentHeadChange[] = []
+  const headChanges: DocumentHeadChange[] = gone.map(({ id }) => ({
+    source: THINGS_CONNECTOR,
+    sourceRef: thingsTodoRef(id),
+    sha256: null,
+  }))
   const itemsWithDocs: {
     item: GateThingsTodoItem
     doc: IndexedDocument
@@ -167,7 +332,7 @@ export async function syncThingsTodos({
       throw new EntityRequiredError(THINGS_CONNECTOR)
     }
 
-    const sourceRef = `things:///show?id=${encodeURIComponent(item.id)}`
+    const sourceRef = thingsTodoRef(item.id)
     const body = item.name + (item.notes ? `\n\n${item.notes}` : "")
     const docDigest = todoDigest(item)
 
@@ -183,7 +348,7 @@ export async function syncThingsTodos({
     }
 
     documents.push(doc)
-    heads.push({
+    headChanges.push({
       source: THINGS_CONNECTOR,
       sourceRef,
       sha256: docDigest,
@@ -191,12 +356,15 @@ export async function syncThingsTodos({
     itemsWithDocs.push({ item, doc, entityId })
   }
 
+  // Closed before the head is retired: a run stopped in between finds the to-do open and asks again.
+  for (const { id, closeAs } of gone)
+    await closeVersions(db, thingsTodoRef(id), closeAs)
   ingestBatch(db, {
     connector: THINGS_CONNECTOR,
     stream: THINGS_STREAM,
     documents,
-    heads,
-    nextCursor: JSON.stringify(newKnown),
+    heads: headChanges,
+    nextCursor,
   })
   recordTodoFacts(db, items)
 
@@ -211,11 +379,11 @@ export async function syncThingsTodos({
           : "open"
     // A completed or canceled to-do closes its earlier obligation as done or dismissed; an edit
     // supersedes it, so it is dismissed and the new version's obligation takes over.
-    const earlierCount = await closeEarlierVersions(
+    const earlierCount = await closeVersions(
       db,
       doc.sourceRef,
-      doc.sha256,
-      finished ? status : "dismissed"
+      finished ? status : "dismissed",
+      doc.sha256
     )
     // A finished to-do whose earlier version had an obligation is already recorded by closing it.
     if (!item.dueDate || (finished && earlierCount > 0)) continue
@@ -233,8 +401,10 @@ export async function syncThingsTodos({
   }
 
   return {
-    itemsFetched: items.length,
+    itemsFetched,
     itemsIngested: documents.length,
     obligationsCreated,
+    itemsRetired: gone.length,
+    lookupFailed,
   }
 }

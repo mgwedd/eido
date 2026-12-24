@@ -69,6 +69,7 @@ import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
 import type { CallerRole, RoleGuard } from "./caller-role"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
+import { THINGS_TODOS_PATH, thingsTodosRoute } from "./things-todos-route"
 import { dueSoonRoute } from "./due-soon"
 import {
   TODAY_EVENTS_PATH,
@@ -207,8 +208,8 @@ export interface ApiDeps {
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
   now?: () => Date
   /**
-   * The caller's role check for state-changing requests (ADR 0010). Absent (single-owner mode,
-   * no Auth0): core has no caller check, as before.
+   * The caller's role check for state-changing requests and owner-only reads (ADR 0010). Absent
+   * (single-owner mode, no Auth0): core has no caller check, as before.
    */
   roleGuard?: RoleGuard
   /**
@@ -1078,6 +1079,13 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     if (mailSignalsMatch !== null && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
       const result = mailSignalsRoute(deps.documents.db, mailSignalsMatch)
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message)
+    }
+
+    if (path === THINGS_TODOS_PATH && deps.documents !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      const result = thingsTodosRoute(deps.documents.db, url.searchParams)
       if (result.ok) return json(result.body)
       return failure(result.code, result.message)
     }

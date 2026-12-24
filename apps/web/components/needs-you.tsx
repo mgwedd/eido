@@ -7,10 +7,17 @@ import * as React from "react"
 
 import { validateGatePendingIntentList } from "@eido/schemas"
 import { Badge } from "@eido/ui/components/badge"
-import { Button, buttonVariants } from "@eido/ui/components/button"
+import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemTitle,
+} from "@eido/ui/components/item"
 import { NeedsYouSkeleton } from "@/components/skeletons"
 import {
+  ConnectorNoticeLine,
   ConnectorsCard,
   type ConnectorsCardState,
 } from "@/components/connectors-card"
@@ -22,13 +29,14 @@ import { DueSoonCard } from "@/components/due-soon-card"
 import { MorningBriefCard } from "@/components/morning-brief-card"
 import { PhoneMoreLinks } from "@/components/phone-more-links"
 import { TodayEventsCard, useTodayEvents } from "@/components/today-events-card"
+import { useThingsTodos } from "@/hooks/use-things-todos"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { loadConnectors } from "@/lib/connectors"
-import { formatWaiting } from "@/lib/relative-time"
+import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import {
-  describeKind,
   formatToday,
   needsYouSummary,
+  pendingLabel,
   selectNeedsYou,
   type PendingIntent,
 } from "@/lib/today"
@@ -309,10 +317,13 @@ function NeedsYouCard({
   state,
   now,
   onRetry,
+  todos = NO_TODOS,
 }: {
   state: NeedsYouState
   now: Date
   onRetry: () => void
+  /** What Things calls the to-dos proposals name by id. */
+  todos?: ThingsTodos
 }) {
   const shown = state.status === "ready" ? selectNeedsYou(state.intents) : []
   const total = state.status === "ready" ? state.intents.length : 0
@@ -355,47 +366,39 @@ function NeedsYouCard({
             <p role="status" className="sr-only">
               {needsYouSummary(total)}
             </p>
-            <ul className="flex flex-col divide-y divide-border">
+            <ul className="flex flex-col gap-2">
               {shown.map((intent) => {
-                const isConfirm = intent.kind === "confirm.field"
-                const title =
-                  isConfirm && intent.title
-                    ? intent.title
-                    : describeKind(intent.kind)
-                const subtitle =
-                  isConfirm && intent.subtitle
-                    ? intent.subtitle
-                    : formatWaiting(intent.createdAt, now)
-
+                const { title, detail } = pendingLabel(intent, now, todos)
                 return (
-                  <li
-                    key={intent.id}
-                    className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                  >
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-sm font-medium">{title}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {subtitle}
-                      </span>
-                    </div>
-                    {isConfirm ? (
-                      <div className="flex items-center gap-2">
-                        <Badge className="border-confirm-border bg-confirm text-confirm-foreground hover:bg-confirm/80">
-                          Confirm
-                        </Badge>
+                  <li key={intent.id}>
+                    <Item
+                      variant="outline"
+                      size="sm"
+                      className="min-h-11 flex-nowrap items-start hover:bg-muted"
+                      render={
                         <Link
                           href={`/queue?intent=${encodeURIComponent(intent.id)}`}
-                          className={
-                            buttonVariants({ variant: "outline", size: "sm" }) +
-                            " h-7 text-xs"
-                          }
-                        >
-                          Review
-                        </Link>
-                      </div>
-                    ) : (
-                      <Badge variant="outline">Approval</Badge>
-                    )}
+                        />
+                      }
+                    >
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className="line-clamp-none break-words">
+                          {title}
+                        </ItemTitle>
+                        <span className="text-xs text-muted-foreground">
+                          {detail}
+                        </span>
+                      </ItemContent>
+                      <ItemActions>
+                        {intent.kind === "confirm.field" ? (
+                          <Badge className="border-confirm-border bg-confirm text-confirm-foreground">
+                            Confirm
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline">Approval</Badge>
+                        )}
+                      </ItemActions>
+                    </Item>
                   </li>
                 )
               })}
@@ -407,6 +410,8 @@ function NeedsYouCard({
   )
 }
 
+const NONE: readonly PendingIntent[] = []
+
 const subscribeNever = () => () => undefined
 /** The date line comes from the browser's clock and time zone; the server renders none. */
 const readToday = () => formatToday(new Date())
@@ -414,6 +419,9 @@ const readToday = () => formatToday(new Date())
 function TodayView() {
   const router = useRouter()
   const { state: needsState, loadedAt, retry: retryNeeds } = useNeedsYou()
+  const todos = useThingsTodos(
+    needsState.status === "ready" ? needsState.intents : NONE
+  )
   const { state: eventsState, retry: retryEvents } = useTodayEvents()
   const { state: briefState, retry: retryBrief } = useMorningBrief()
   const { state: dueSoonState, retry: retryDueSoon } = useDueSoon()
@@ -451,8 +459,8 @@ function TodayView() {
       </header>
 
       {/* Responsive layout:
-          Desktop: 2 columns with wide column (Today's events + Morning brief + Due soon) and narrow column (Needs you).
-          Phone: single column ordered Needs you -> Today's events -> Morning brief -> Due soon. */}
+          Desktop: 2 columns with wide column (Today's events + Morning brief + Due soon) and narrow column (Needs you + Connectors).
+          Phone: single column ordered Needs you -> a connector that needs you -> Today's events -> Morning brief -> Due soon -> Done automatically -> Connectors. */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="order-2 flex flex-col gap-6 lg:order-1 lg:col-span-2">
           <TodayEventsCard
@@ -481,17 +489,24 @@ function TodayView() {
             onSignedOut={signedOut}
           />
         </div>
-        <div className="order-1 flex flex-col gap-6 lg:order-2 lg:col-span-1">
-          <NeedsYouCard
-            state={needsState}
-            now={loadedAt}
-            onRetry={retryNeeds}
-          />
-          <ConnectorsCard
-            state={connectorsState}
-            now={loadedAt}
-            onRetry={retryConnectors}
-          />
+        {/* On phones the column dissolves: what needs you leads, the connector list ends the page. */}
+        <div className="contents lg:order-2 lg:col-span-1 lg:flex lg:flex-col lg:gap-6">
+          <div className="order-1 flex flex-col gap-6">
+            <NeedsYouCard
+              state={needsState}
+              now={loadedAt}
+              onRetry={retryNeeds}
+              todos={todos}
+            />
+            <ConnectorNoticeLine state={connectorsState} now={loadedAt} />
+          </div>
+          <div className="order-3">
+            <ConnectorsCard
+              state={connectorsState}
+              now={loadedAt}
+              onRetry={retryConnectors}
+            />
+          </div>
         </div>
       </div>
     </>

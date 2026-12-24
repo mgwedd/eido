@@ -43,7 +43,11 @@ import {
   validateGateRetryResult,
   validateGateUndoResult,
 } from "@eido/schemas"
-import type { GateAuditAction, GateIntentInjection } from "@eido/schemas"
+import type {
+  GateAuditAction,
+  GateIntentInjection,
+  Intent,
+} from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
@@ -64,7 +68,7 @@ import {
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
 import { loadPolicy, SHIPPED_DEFAULT_PATH } from "./policy"
-import { propose } from "./intents"
+import { pendingIntents, propose } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
 import { checkEnrolmentCode, issueEnrolmentCode } from "./enrolment"
@@ -84,6 +88,7 @@ import {
 import { apnsTokens, registerApnsToken } from "./apns-tokens"
 import { readReviewedManifest } from "./repin"
 import { DATA_DIR_ENV, placeReviewedManifest } from "../reviewed-manifest"
+import { prepareAssistantAccess, setAssistantAccess } from "./assistant/access"
 import { createExecutor } from "./executor"
 import type { ExecutionResult } from "./executor"
 import {
@@ -91,6 +96,7 @@ import {
   registerPushSubscription,
 } from "./push-subscriptions"
 import type { PhoneState } from "./phone-routes"
+import { executeUnasked } from "./phone/approvals"
 import {
   assertion,
   signedFileRoots,
@@ -1928,6 +1934,53 @@ describe("phoneHandler: approvals", () => {
     ])
   })
 
+  it("names the owner's own to-dos, reminders and events in the list", async () => {
+    const apple = validateConnectorManifest(
+      structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+    )
+    if (!apple.ok) throw new Error(apple.errors.join("; "))
+    signedPin(s.db, apple.value)
+    const proposed = (intent: Intent) => {
+      const result = propose(s.db, s.policy, { intent, origin: "proactive" })
+      if (!result.ok || result.state !== "pending")
+        throw new Error("not pending")
+      return result.intentId
+    }
+    const complete = proposed(sample("things.complete_todo", { id: "todo-7" }))
+    const rename = proposed(
+      sample("things.update_todo", { id: "todo-8", title: "Buy blue paint" })
+    )
+    const capture = proposed({
+      kind: "things.add_todo",
+      args: { text: "  Order seeds\nfor spring" },
+    })
+    const reminder = proposed(
+      sample("apple.reminder_create", { title: "Return the ladder" })
+    )
+    const mail = pendingSend({ subject: "Not in the list" })
+    const reply = await call("GET", "/approvals", { cookie })
+    const parsed = validateGatePendingIntentList(reply.body)
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+    expect(
+      Object.fromEntries(
+        parsed.value.intents.map(({ id, title, thingsTodoId }) => [
+          id,
+          { title, thingsTodoId },
+        ])
+      )
+    ).toEqual({
+      [complete]: { title: undefined, thingsTodoId: "todo-7" },
+      [rename]: { title: "Buy blue paint", thingsTodoId: "todo-8" },
+      [capture]: { title: "Order seeds", thingsTodoId: undefined },
+      [reminder]: { title: "Return the ladder", thingsTodoId: undefined },
+      [mail]: { title: undefined, thingsTodoId: undefined },
+    })
+    // Core's list, over the data socket, carries none of it.
+    expect(JSON.stringify(pendingIntents(s.db))).not.toMatch(
+      /todo-7|blue paint|Order seeds|ladder/
+    )
+  })
+
   it("prepares the card: payload, its hash, a nonce, the sources and the rationale", async () => {
     const id = pendingSend({ rationale: "lorem ipsum dolor" })
     const reply = await call("POST", `/approvals/${id}/nonce`, { cookie })
@@ -2628,6 +2681,239 @@ describe("phoneHandler: approvals", () => {
       attempt(second, "execute.refused.session_unavailable")
       attempt(first, "execute.refused.connector_unavailable")
       expect((await list()).map((item) => item.id)).toEqual([first, second])
+    })
+
+    it("lists a write the gate stopped in the middle of, once it is no longer running", async () => {
+      const id = approvedIntent()
+      // What the executor records with its claim, before it sends.
+      attempt(id, "execute.started")
+      expect(await list()).toEqual([
+        { id, outcome: "unknown", code: "outcome_unresolved" },
+      ])
+    })
+
+    describe("writes that ran without asking", () => {
+      function unaskedIntent(): string {
+        const result = propose(s.db, s.policy, {
+          intent: sample("email.label"),
+          origin: "reactive",
+        })
+        if (!result.ok || result.tier !== "auto") throw new Error("not auto")
+        return result.intentId
+      }
+
+      function attemptedAt(
+        id: string,
+        action: GateAuditAction,
+        ts: string
+      ): void {
+        append(s.db, {
+          actor: "executor",
+          action,
+          target: id,
+          detailHash: HASH,
+          ts,
+        })
+      }
+
+      it("lists the last week's, refused and failed, and not older ones", async () => {
+        const day = 24 * 60 * 60 * 1000
+        const ago = (days: number) =>
+          new Date(START.getTime() - days * day).toISOString()
+        const old = unaskedIntent()
+        attemptedAt(old, "execute.refused.connector_unavailable", ago(7.1))
+        const failed = unaskedIntent()
+        attemptedAt(failed, "execute.failed.upstream_error", ago(6.9))
+        setState(failed, "failed")
+        const refused = unaskedIntent()
+        attemptedAt(refused, "execute.refused.connector_unavailable", ago(1))
+        expect(await list()).toEqual([
+          { id: refused, outcome: "refused", code: "connector_unavailable" },
+          { id: failed, outcome: "failed", code: "upstream_error" },
+        ])
+      })
+
+      it("keeps an approved one listed however old it is", async () => {
+        const id = approvedIntent()
+        attemptedAt(
+          id,
+          "execute.refused.connector_unavailable",
+          "2020-01-01T00:00:00.000Z"
+        )
+        expect((await list()).map((item) => item.id)).toEqual([id])
+      })
+
+      it("runs again on Retry", async () => {
+        const id = unaskedIntent()
+        attemptedAt(
+          id,
+          "execute.refused.connector_unavailable",
+          START.toISOString()
+        )
+        const reply = await call("POST", `/executions/${id}/retry`, {
+          cookie,
+          body: {},
+          execute: () =>
+            Promise.resolve({ ok: true, upstreamRef: null, result: null }),
+        })
+        expect(reply.body).toEqual({ id, execution: "executed" })
+      })
+
+      describe("Retry after the owner changed what may run without asking", () => {
+        const retried = async (id: string) => {
+          const execute = vi.fn(() =>
+            Promise.resolve({
+              ok: true,
+              upstreamRef: null,
+              result: null,
+            } as const)
+          )
+          const reply = await call("POST", `/executions/${id}/retry`, {
+            cookie,
+            body: {},
+            execute,
+          })
+          return { reply, ran: execute.mock.calls.length }
+        }
+        const permissions = (tiers: Record<string, string>) => {
+          signedPolicy(s.db, { version: 1, tiers })
+          state = { ...state, policy: loadPolicy(s.db, s.options).policy }
+        }
+
+        it("refuses a kind that now asks first, and runs it once it is automatic again", async () => {
+          const id = unaskedIntent()
+          permissions({ "email.label": "approval" })
+          const { reply, ran } = await retried(id)
+          expect([reply.status, code(reply)]).toEqual([409, "tier_changed"])
+          expect(ran).toBe(0)
+          expect(intentState(id)).toBe("approved")
+          permissions({ "email.label": "auto" })
+          expect((await retried(id)).reply.body).toEqual({
+            id,
+            execution: "executed",
+          })
+        })
+
+        it("answers refused, and runs nothing, while its connector is switched off", async () => {
+          const id = unaskedIntent()
+          s.db.exec("UPDATE connectors SET enabled = 0")
+          const { reply, ran } = await retried(id)
+          expect(reply.body).toEqual({ id, execution: "refused" })
+          expect(ran).toBe(0)
+        })
+
+        it("refuses one whose stored payload no longer checks out", async () => {
+          const id = unaskedIntent()
+          for (const payload of ["not json", "{}"]) {
+            s.db
+              .prepare("UPDATE intents SET payload_json = ? WHERE id = ?")
+              .run(payload, id)
+            const { reply, ran } = await retried(id)
+            expect([reply.status, code(reply), ran]).toEqual([
+              409,
+              "tier_changed",
+              0,
+            ])
+          }
+        })
+
+        const TOOLS = [
+          ["things.add_todo", "propose_things_todo"],
+          ["things.schedule_todo", "propose_things_schedule"],
+          ["things.complete_todo", "propose_things_complete"],
+          ["things.update_todo", "propose_things_update"],
+          ["things.cancel_todo", "propose_things_cancel"],
+          ["things.add_project", "propose_things_project"],
+        ] as const
+        const toolRuns = (
+          name: string,
+          approval: "each" | "policy" | "auto",
+          enabled = true
+        ) => {
+          const table = { tools: [{ name, enabled, approval }] }
+          setAssistantAccess(
+            s.db,
+            table,
+            controlAuthorization(s.db, prepareAssistantAccess(s.db, table))
+          )
+        }
+        it.each(TOOLS)(
+          "runs an assistant's %s again only while %s still runs without asking",
+          async (kind, tool) => {
+            const things = validateConnectorManifest(
+              structuredClone(REVIEWED_MANIFESTS["things"])
+            )
+            if (!things.ok) throw new Error(things.errors.join("; "))
+            signedPin(s.db, { ...things.value, version: 100 })
+            state = { ...state, assistantSurfaces: ["proposals"] }
+            const result = propose(s.db, s.policy, {
+              // An update of the text waits whatever the owner set, so this one moves the to-do.
+              intent:
+                kind === "things.update_todo"
+                  ? { kind, args: { id: "todo-1", when: "today" } }
+                  : sample(kind),
+              origin: "reactive",
+              remote: true,
+              remoteApproval: "auto",
+            })
+            if (!result.ok || result.tier !== "auto")
+              throw new Error("not auto")
+            const id = result.intentId
+
+            for (const tighten of [
+              () => toolRuns(tool, "each"),
+              () => toolRuns(tool, "auto", false),
+            ]) {
+              tighten()
+              const { reply, ran } = await retried(id)
+              expect([reply.status, code(reply), ran]).toEqual([
+                409,
+                "tier_changed",
+                0,
+              ])
+            }
+            toolRuns(tool, "auto")
+            expect((await retried(id)).reply.body).toEqual({
+              id,
+              execution: "executed",
+            })
+          }
+        )
+      })
+
+      it("reports one that did not run, passes the answer on, and lists none while it runs", async () => {
+        const notify = vi.fn(() => Promise.reject(new Error("push is down")))
+        const answers: (() => Promise<ExecutionResult>)[] = [
+          () => Promise.resolve({ ok: true, upstreamRef: null, result: null }),
+          () => Promise.resolve({ ok: false, code: "session_unavailable" }),
+          () => Promise.resolve({ ok: false, code: "outcome_unknown" }),
+          () => Promise.reject(new Error("synthetic crash")),
+        ]
+        const listed: unknown[] = []
+        const run = executeUnasked(
+          s.db,
+          async (id) => {
+            attempt(id, "execute.started")
+            listed.push(await list())
+            const next = answers.shift()
+            if (next === undefined) throw new Error("no answer left")
+            return next()
+          },
+          notify
+        )
+        expect(await run(unaskedIntent())).toMatchObject({ ok: true })
+        expect(notify).not.toHaveBeenCalled()
+        const second = await run(unaskedIntent())
+        expect(second).toEqual({ ok: false, code: "session_unavailable" })
+        await run(unaskedIntent())
+        await expect(run(unaskedIntent())).rejects.toThrow("synthetic crash")
+        expect(notify.mock.calls).toEqual([
+          ["refused"],
+          ["unknown"],
+          ["unknown"],
+        ])
+        expect(listed[0]).toEqual([])
+      })
     })
 
     it("does not depend on audit paging: an old refusal is listed after the audit page moved on", async () => {

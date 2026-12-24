@@ -88,6 +88,10 @@
           "type": "string",
           "maxLength": 4096
         },
+        "EIDO_UPDATE_CHECK": {
+          "type": "string",
+          "maxLength": 4096
+        },
         "EIDO_WEBAUTHN_RP_ID": {
           "type": "string",
           "maxLength": 4096
@@ -305,6 +309,10 @@
           "maxLength": 4096
         },
         "EIDO_STACK_PLANE": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "EIDO_THINGS_SYNC_MINUTES": {
           "type": "string",
           "maxLength": 4096
         },

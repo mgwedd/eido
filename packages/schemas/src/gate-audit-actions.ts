@@ -85,6 +85,7 @@ const LABELS = {
   "connector.oauth.started": "Started a Google sign-in",
   "connector.oauth.connected": "Google sign-in finished",
   "connector.oauth.failed": "Google sign-in did not finish",
+  "connector.rechecked": "Checked again whether a connector works",
   "connector.pin.set": "You approved the Proton Bridge certificate",
   "connector.secret.set": "You saved a sign-in",
   "connector.secret.deleted": "Deleted a saved sign-in",
@@ -187,11 +188,13 @@ const FAMILIES = {
 /** What a notification was about, by the middle of its action. */
 const PUSH_SUBJECTS = {
   "": "approvals waiting",
-  execution_: "an approved change that did not run",
+  execution_: "a change that did not run",
+  connector_: "a connector that stopped",
   recovery_: "account recovery",
   probe_: "a delivery test",
   apns_pending_: "approvals waiting",
-  apns_execution_: "an approved change that did not run",
+  apns_execution_: "a change that did not run",
+  apns_connector_: "a connector that stopped",
   apns_recovery_: "account recovery",
 } as const
 

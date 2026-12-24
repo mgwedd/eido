@@ -51,6 +51,17 @@ function isItemLine(value: Record<string, unknown>): value is BriefItemLine {
   )
 }
 
+function isRest(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    (value["of"] === "replies" ||
+      value["of"] === "due" ||
+      value["of"] === "items") &&
+    Array.isArray(value["refs"]) &&
+    value["refs"].every(isLedger)
+  )
+}
+
 function isMoreLine(value: Record<string, unknown>): value is BriefMoreLine {
   const ledger = value["ledger"]
   return (
@@ -58,7 +69,8 @@ function isMoreLine(value: Record<string, unknown>): value is BriefMoreLine {
     value["kind"] === "more" &&
     typeof value["count"] === "number" &&
     isRecord(ledger) &&
-    (ledger["type"] === "ledger" || ledger["type"] === "replies")
+    (ledger["type"] === "ledger" || ledger["type"] === "replies") &&
+    (value["rest"] === undefined || isRest(value["rest"]))
   )
 }
 

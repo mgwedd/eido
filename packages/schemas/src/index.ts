@@ -221,6 +221,7 @@ export {
   validateCoreApiError,
   validateCoreApiTodayDueSoon,
   validateCoreApiTodayEvents,
+  validateCoreApiThingsTodos,
   validateCoreApiBrief,
   validateCoreApiMailSignals,
   validateCoreApiAskLeanings,

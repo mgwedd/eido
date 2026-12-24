@@ -129,7 +129,7 @@ test("a 401 sends the user to Unlock, remembering the page", async () => {
   expect(container.querySelector("[role=alert]")).toBeNull()
 })
 
-test("renders confirm.field row with title, confidence subtitle, blue Confirm chip and Review link", async () => {
+test("renders confirm.field row with title, confidence subtitle, blue Confirm chip, all of it a link to its card", async () => {
   const confirmIntent = {
     id: "intent-confirm-1",
     kind: "confirm.field",
@@ -160,7 +160,73 @@ test("renders confirm.field row with title, confidence subtitle, blue Confirm ch
     'a[href="/queue?intent=intent-confirm-1"]'
   )
   expect(reviewLink).not.toBeNull()
-  expect(reviewLink?.textContent).toContain("Review")
+  expect(reviewLink?.textContent).toContain("Confirm Total: CHF 1,200.00")
+})
+
+test("a row opens its own card and is named by the gate's title, or by what Things calls the to-do", async () => {
+  const waiting = {
+    tier: "approval",
+    state: "pending",
+    origin: "reactive",
+  } as const
+  const asked: string[] = []
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url) => {
+      const urlStr = toUrlString(url)
+      if (urlStr.includes("/things/todos")) {
+        asked.push(urlStr)
+        return Promise.resolve(
+          Response.json({
+            todos: [{ id: "t/1", title: "Water the ferns", status: "open" }],
+          })
+        )
+      }
+      if (!urlStr.includes("/api/gate/approvals"))
+        return Promise.resolve(new Response(null, { status: 404 }))
+      return Promise.resolve(
+        Response.json({
+          intents: [
+            {
+              ...waiting,
+              id: "i-add",
+              kind: "things.add_todo",
+              title: "Buy stamps",
+              createdAt: "2026-10-18T06:00:00.000Z",
+            },
+            {
+              ...waiting,
+              id: "i-done",
+              kind: "things.complete_todo",
+              thingsTodoId: "t/1",
+              createdAt: "2026-10-18T07:00:00.000Z",
+            },
+            {
+              ...waiting,
+              id: "i-gone",
+              kind: "things.cancel_todo",
+              thingsTodoId: "t-unknown",
+              createdAt: "2026-10-18T08:00:00.000Z",
+            },
+          ],
+        })
+      )
+    })
+  )
+  await render()
+  const links = [
+    ...container.querySelectorAll('[aria-labelledby="needs-you-heading"] li a'),
+  ]
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    "/queue?intent=i-add",
+    "/queue?intent=i-done",
+    "/queue?intent=i-gone",
+  ])
+  const text = links.map((link) => link.textContent)
+  expect(text[0]).toMatch(/^Buy stampsThings · Add a to-do · Waiting/)
+  expect(text[1]).toMatch(/^Water the fernsThings · Complete a to-do · Waiting/)
+  expect(text[2]).toMatch(/^Things · Cancel a to-doWaiting/)
+  expect(asked).toEqual(["/api/core/things/todos?ids=t%2F1,t-unknown"])
 })
 
 const EVENTS_SELECTOR = '[aria-labelledby="today-events-heading"]'
@@ -293,4 +359,27 @@ test("opening a deferred confirm card from the brief navigates in the app, not w
     "/queue?intent=intent-extraction-fixture"
   )
   expect(assign).not.toHaveBeenCalled()
+})
+
+test("on a phone what needs you leads and the connector list ends the page", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(null, { status: 404 }))
+    )
+  )
+  await render()
+  /** The place of a card on a phone: the order class of the grid item it is in. */
+  const place = (heading: string) => {
+    const item = container
+      .querySelector(`[aria-labelledby="${heading}"]`)
+      ?.closest('[class*="order-"]:not(.contents)')
+    return Number(/(?:^| )order-(\d)/.exec(item?.className ?? "")?.[1])
+  }
+  const headings = [
+    "needs-you-heading",
+    "morning-brief-heading",
+    "today-connectors-heading",
+  ]
+  expect(headings.map(place)).toEqual([1, 2, 3])
 })

@@ -26,6 +26,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - You approve an intent on your phone or in the app. The approval is signed with your passkey and bound to the exact intent by its hash.
 - The gate then loads the stored, schema-validated intent, checks its hash and the approval reference, resolves the pinned connector operation and executes it through a gate-owned transport (`docs/gate-executor.md`). There is no browser or HTTP write proxy, and the web and core processes cannot write on their own.
 - An intent with no valid approval, a changed body, or an operation outside the pinned manifest is refused and the refusal is audited.
+- An approved write that did not run is listed on Activity under Did not run, with why and the next step. A refused one can be retried. For one whose outcome Eido never learned, you say whether it happened; that settles it, and Eido never sends it again.
 
 ## Approvals and passkeys
 
@@ -33,6 +34,9 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - Control changes are signed too: pinning a connector manifest (`manifest.pin`) and changing a permission override (`policy.set`) each need a fresh assertion (`docs/gate-signed-control-changes.md`). Control state is anchored to a checkpoint; if it does not verify, the gate routes nothing (`docs/adr/0005-control-state-anchor.md`, `infra/control-checkpoint.md`).
 - Enrolling a new device uses a single-use enrolment code, valid for ten minutes. Revoking a device in Settings, Devices and passkeys stops its approvals from then on.
 - The approval queue lists pending approvals. When enough wait at once, the gate sends a nudge push (`EIDO_APPROVAL_NUDGE_THRESHOLD` and `EIDO_APPROVAL_NUDGE_WINDOW_MS`).
+- Today and the queue name each waiting to-do, reminder and event by its title. A proposal to complete, cancel or schedule a to-do holds only the to-do's id, so its card also shows what Things calls it, read from core's last sync. That name is there to recognize the to-do by; it is marked as not part of what you sign, and an id core does not know shows nothing extra. When the to-do is already completed or cancelled in Things, or gone from it, the card says so and Reject becomes the main button, and a schedule date that has passed is pointed out. None of this changes what an approval does.
+- After a decision the queue shows the next waiting card, and after the last one the first of those still waiting. Skip does the same without deciding: the card stays in the queue.
+- "Approve several" starts with nothing ticked. "Select all" ticks every proposal that may be approved together, up to 10, except those whose to-do is already finished in Things when you press it. Each one that has to be approved on its own says why. The review of every field before the passkey stays.
 - Sign-in to the web app is separate from approval and is set up as `docs/adr/0011-web-sign-in-secrets.md` and `docs/auth0-setup.md` describe.
 
 ## Activity and "Done automatically"
@@ -58,23 +62,41 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 | Job                                | Interval   |
 | ---------------------------------- | ---------- |
 | Gmail, Proton Mail, Apple Calendar | 5 minutes  |
-| Things, Messages                   | 60 seconds |
+| Things                             | 10 minutes |
+| Messages                           | 60 seconds |
+| Local files                        | 30 minutes |
 | Drive                              | 24 hours   |
+| SimpleFIN check                    | 15 minutes |
 | Conversation digest sweep          | 60 seconds |
 | Triage tick                        | 15 minutes |
 | Extraction backfill tick           | 5 minutes  |
 
+- Things is read every 10 minutes (`EIDO_THINGS_SYNC_MINUTES`), and sooner when it matters: before the morning brief, before a question to Ask, a voice turn or the request box is answered when the last read is over 2 minutes old (it waits up to 3 seconds), and when the Mac wakes. A change Eido made in Things itself reaches Core on the next of these reads.
+- Local files, when you turn them on (`EIDO_FILES_SYNC`), are read every 30 minutes, and a newly approved folder within a minute. A folder that could not be read is tried again after a minute, then after five. An unchanged file is not sent to the model again.
+- An Apple Calendar run that finds nothing new starts no other work. Replies and due dates are still looked at every 15 minutes, on the triage tick.
 - Drive is asked what changed once a day (`EIDO_DRIVE_CHECK_HOURS`), and when you put a question to Ask and the last check is over 15 minutes old. Files whose content changed are then downloaded, newest first, at most 20 a minute and never with the last fifth of the daily request budget, so a first read of a large Drive takes days. A file waiting its turn is not in the index yet (ADR 0014 Google).
-- SimpleFIN syncs on the same 5-minute timer, or once a day at `EIDO_SIMPLEFIN_SYNC_TIME` when that is set, within SimpleFIN's 24 requests a day.
+- A to-do finished in Things is finished in Eido. A change is told from the to-do itself, not only from its modification date, which Things gives without a time. An open to-do that is in none of the five lists any more is asked for by its id, at most 10 a run: a completed one is marked done, a cancelled or deleted one is dismissed and leaves search (one that Things does not find at all, only after a second look an hour later), and one still open (in a Someday project, for example) is left alone and asked for again a day later. When a list cannot be read, nothing is closed.
+- A due date Eido finds in your mail or files raises an "add to calendar" card. A dated Things to-do does not: it already has its date in Things, and it shows in the brief.
+- SimpleFIN is checked every 15 minutes and synced when its last sync is 6 hours old, or once a day at `EIDO_SIMPLEFIN_SYNC_TIME` when that is set, within SimpleFIN's 24 requests a day. A read that never connected (no network, or the name did not resolve) does not count against the 24; a timeout or a dropped connection does.
 - Reply drafts and proposals are each limited to 30 per hour, and at most 5 proposal intents are kept per request.
 - A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).
+- Today, Connectors and Admin say why a connector is not working and the one step that fixes it, from the same rule (`apps/web/lib/connector-problem.ts`). On a phone, Today names one that needs you in a line above the day; the rest of the connectors are at the end of the page.
 - A connector the gate has not pinned is skipped, not queued.
 - Core logs `connector_health_changed` to its log when a connector's health differs from the last projection it read from the gate: one record with `connector`, `from`, `to` (`healthy`, `degraded`, `open`, `unavailable` or `unknown`) and `reason` (the gate's last error code through the log redactor, or `recovered`; warn level, info on recovery). A poll that changes nothing logs nothing. A connector first seen healthy logs nothing; one first seen unhealthy logs `from: unknown`.
 - Reply tracking is described in `docs/reply-tracking.md`; mobile push in `docs/push-reliability.md`.
 
+## Morning brief
+
+- One brief is made a day, at the first minute past 07:00 in your timezone, from the ledger, with no model call.
+- After core starts, or the Mac was asleep for more than about 3 minutes, a brief that is due waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted, so it is not made from yesterday's data. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
+- `GET /brief/latest`, which Today shows, leaves out a line once its obligation is done or dismissed or its extraction is confirmed, and "3 more" counts only what is still open. When everything is settled the brief says so. The stored brief keeps every line, and `GET /brief/:date` serves it as it was made.
+
 ## Ask panel
 
 - The Ask panel answers from your local index with the local model. It cites the items it used.
+- Core goes on with a question when the phone locks or loses signal, and stores the answer in the thread. Ask then looks in the thread before anything runs again: at once, when the Mac is reachable again, and every 15 seconds for the first 5 minutes while the page is open. It shows the answer, or says whether Eido is still working on the question or never got it. "Ask again" is the only thing that runs it twice.
+- "The local model is not responding" is shown only when core says the model failed or is busy. An ended session goes to unlock.
+- Text typed in Ask or in the Queue's request box stays in the browser tab until it is sent, through a switch of pages and a reload. Signing out, locking and an ended session clear it with the rest of the kept data.
 - It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
 - A proposed settings change shows as a card with its from and to values and the ceremony that makes it. A tool-limit card is signed in place with your passkey; a connector re-pin card opens Connectors. Nothing changes until you sign.
