@@ -46,7 +46,7 @@ describeStates("Allowed folders review", [
     state: "preparing",
     render: body({ status: "preparing" }),
     role: "status",
-    message: "Asking the host to identify each folder…",
+    message: "Checking the folders on the Mac…",
   },
   {
     state: "review",
@@ -77,7 +77,7 @@ describeStates("Allowed folders review", [
     }),
     role: "status",
     selector: '[data-slot="alert"][role="status"] [data-slot="alert-title"]',
-    message: "1 folder resolved to a different place.",
+    message: "studio is a link to another place.",
   },
   {
     state: "waiting",
@@ -94,13 +94,13 @@ describeStates("Allowed folders review", [
     state: "cancelled",
     render: body({ status: "cancelled" }),
     role: "status",
-    message: "Not signed. The allowed folders are unchanged.",
+    message: "Not signed. Nothing changed.",
   },
   {
     state: "no signed folders",
     render: body({ status: "empty", edited: false }),
     role: "status",
-    message: "No allowed folders are signed.",
+    message: "No folders are allowed yet.",
   },
   {
     state: "no edited list",
@@ -112,14 +112,14 @@ describeStates("Allowed folders review", [
     state: "folder missing",
     render: () => folderRefused("root_missing", "studio"),
     role: "alert",
-    message: "studio doesn't exist on the host. Remove it or fix the path.",
+    message: "studio isn't on the Mac. Remove it or fix the path.",
   },
   {
     state: "not on the host's list",
     render: () => folderRefused("root_not_approved", "studio"),
     role: "alert",
     message:
-      "studio is not on the host's approved folders list. Add it on the Mac first.",
+      "studio is not on the Mac's approved folders list. Add it on the Mac first.",
   },
   {
     state: "changed since review",
@@ -129,14 +129,13 @@ describeStates("Allowed folders review", [
       unreachable: false,
     }),
     role: "alert",
-    message:
-      "A folder changed on the host since you reviewed it. Review again.",
+    message: "A folder changed on the Mac since you reviewed it. Review again.",
   },
   {
     state: "gate unreachable",
     render: () => <FolderReviewView />,
     fetch: { kind: "network-failure" },
     role: "alert",
-    message: "Can't reach the gate on the host. Nothing was changed.",
+    message: "Can't reach eido on the Mac. Nothing changed.",
   },
 ])

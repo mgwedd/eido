@@ -135,7 +135,7 @@ function useFolderEditor() {
 }
 
 const FIELD_LABELS: Record<DraftField, string> = {
-  id: "Id",
+  id: "Name",
   path: "Path",
   trashDir: "Trash name",
 }
@@ -193,7 +193,7 @@ function FolderEditorBody({
     case "loading":
       return (
         <p role="status" className="text-sm text-muted-foreground">
-          Reading the allowed folders…
+          Loading the allowed folders…
         </p>
       )
     case "failed":
@@ -210,7 +210,7 @@ function FolderEditorBody({
             className="min-h-11 self-start"
             onClick={onRetry}
           >
-            Try again
+            Retry
           </Button>
         </>
       )

@@ -30,10 +30,6 @@ import {
 } from "@/components/messages-parts"
 import { useOpenThing } from "@/components/things/context"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
-import {
-  useAuthenticatorLabel,
-  type AuthenticatorLabel,
-} from "@/lib/authenticator"
 import { onConnectionsChanged } from "@/lib/connections"
 import {
   allowlistFrom,
@@ -174,7 +170,7 @@ function ReaderAlert({
         {children === undefined ? null : <> {children}</>}
       </AlertDescription>
       <AlertAction>
-        <Button size="sm" variant="outline" onClick={onAction}>
+        <Button variant="outline" className="min-h-11" onClick={onAction}>
           <RefreshCw aria-hidden />
           {actionLabel}
         </Button>
@@ -183,22 +179,17 @@ function ReaderAlert({
   )
 }
 
-const yourLabel = (label: AuthenticatorLabel) =>
-  label === "passkey" ? "your passkey" : `your ${label}`
-
 function PendingBanner({
   text,
-  label,
   onReview,
 }: {
   text: string
-  label: AuthenticatorLabel
   onReview: () => void
 }) {
   return (
     <Alert role="status">
       <Info aria-hidden />
-      <AlertTitle>Waiting for {yourLabel(label)}</AlertTitle>
+      <AlertTitle>Not saved yet</AlertTitle>
       <AlertDescription>{text}</AlertDescription>
       <AlertAction>
         <Button className="min-h-11" onClick={onReview}>
@@ -259,10 +250,7 @@ function ConversationCard({
             <span>{formatLastActivity(conversation.lastMessageAt, now)}</span>
           </span>
         </span>
-        <ChangeChip
-          change={rowChange(entry.approved, selected)}
-          keepLabel="Allowed"
-        />
+        <ChangeChip change={rowChange(entry.approved, selected)} />
       </button>
     </li>
   )
@@ -291,7 +279,7 @@ function ConversationTable({
             <TableHead>Service</TableHead>
             <TableHead>Type</TableHead>
             <TableHead>Last activity</TableHead>
-            <TableHead>Status</TableHead>
+            <TableHead>Change</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -319,10 +307,7 @@ function ConversationTable({
                   {formatLastActivity(conversation.lastMessageAt, now)}
                 </TableCell>
                 <TableCell>
-                  <ChangeChip
-                    change={rowChange(entry.approved, on)}
-                    keepLabel="Allowed"
-                  />
+                  <ChangeChip change={rowChange(entry.approved, on)} />
                 </TableCell>
               </TableRow>
             )
@@ -336,7 +321,6 @@ function ConversationTable({
 function MessagesPickerBody({
   state,
   compact,
-  label,
   now,
   onToggle,
   onRetry,
@@ -345,7 +329,6 @@ function MessagesPickerBody({
   state: PickerState
   /** Phone layout: a card per conversation instead of the table. */
   compact: boolean
-  label: AuthenticatorLabel
   now: Date
   onToggle: (guid: string) => void
   onRetry: () => void
@@ -357,25 +340,24 @@ function MessagesPickerBody({
     case "empty":
       return (
         <p role="status" className="text-sm text-muted-foreground">
-          No conversations found on this Mac
+          No conversations on this Mac.
         </p>
       )
     case "no-access":
       return (
         <ReaderAlert
-          title="Full Disk Access is missing"
+          title="The Messages reader has no Full Disk Access."
           actionLabel="Check again"
           onAction={onRetry}
         >
-          Grant it to the Messages reader on the Mac, in System Settings ›
-          Privacy &amp; Security.
+          Turn it on in System Settings › Privacy &amp; Security on the Mac.
         </ReaderAlert>
       )
     case "unreachable":
       return (
         <ReaderAlert
           title="The Messages reader on the Mac is not answering."
-          actionLabel="Try again"
+          actionLabel="Retry"
           onAction={onRetry}
         />
       )
@@ -388,14 +370,12 @@ function MessagesPickerBody({
         <>
           {saved ? (
             <p role="status" data-region="messages-saved" className="text-sm">
-              Allowed conversations updated.
+              Saved.
             </p>
           ) : null}
-          {pending ? (
-            <PendingBanner text={text} label={label} onReview={onReview} />
-          ) : null}
+          {pending ? <PendingBanner text={text} onReview={onReview} /> : null}
           <p className="text-sm text-muted-foreground">
-            {signed.size} of {entries.length} conversations allowed
+            {signed.size} of {entries.length} allowed
           </p>
           {compact ? (
             <ul aria-label="Conversations" className="flex flex-col gap-2">
@@ -454,7 +434,6 @@ function MessagesPickerView({
   saved?: boolean
 }) {
   const { state, toggle, retry, review } = useMessagesPicker(saved)
-  const label = useAuthenticatorLabel()
   const compact = useIsMobile()
   const [now] = React.useState(() => new Date())
   return (
@@ -462,7 +441,6 @@ function MessagesPickerView({
       <MessagesPickerBody
         state={state}
         compact={compact}
-        label={label}
         now={now}
         onToggle={toggle}
         onRetry={retry}

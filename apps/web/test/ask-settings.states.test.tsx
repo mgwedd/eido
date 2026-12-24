@@ -57,7 +57,7 @@ describeStates("Ask settings proposal states", [
     selector: `${CARDS} [role="alert"]`,
     render: () => render({ 0: { status: "mismatch" } }),
     role: "alert",
-    message: "The gate prepared a different change. Nothing was signed.",
+    message: "eido prepared a different change. Nothing was signed.",
   },
   {
     state: "refused",
@@ -84,6 +84,6 @@ describeStates("Ask settings proposal states", [
     selector: `${CARDS} [role="alert"]`,
     render: () => render({ 0: { status: "unreachable" } }),
     role: "alert",
-    message: "The gate did not answer. Nothing changed.",
+    message: "eido did not answer. Nothing changed.",
   },
 ])

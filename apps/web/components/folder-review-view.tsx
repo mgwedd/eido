@@ -32,7 +32,6 @@ import {
 } from "@/lib/authenticator"
 import {
   browserFileRootsDevice,
-  challengeCode,
   FILE_ROOTS_MESSAGES,
   identity,
   onlyThese,
@@ -66,11 +65,8 @@ const toUnlock = () =>
     expiredUnlockUrl(window.location.pathname + window.location.search)
   )
 
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`
-
 /**
- * Reads the list the editor kept, or the signed one, asks the host to identify each folder again,
+ * Reads the list the editor kept, or the signed one, asks the Mac to identify each folder again,
  * then signs on request.
  */
 function useFolderReview(
@@ -212,7 +208,7 @@ function LinkChip() {
   return (
     <Badge variant="outline" className="gap-1 border-wait text-wait">
       <Link2 aria-hidden className="size-3" />
-      Resolved through a link
+      Through a link
     </Badge>
   )
 }
@@ -224,16 +220,12 @@ function LinkBanner({ folders }: { folders: readonly ReviewFolder[] }) {
     <Alert role="status" className="border-wait text-wait">
       <TriangleAlert aria-hidden />
       <AlertTitle>
-        {plural(linked.length, "folder", "folders")} resolved to a different
-        place.
+        {linked.length === 1
+          ? `${linked[0]?.id ?? ""} is a link to another place.`
+          : `${String(linked.length)} folders are links to other places.`}
       </AlertTitle>
       <AlertDescription className="text-current/90">
-        {linked.map((folder) => (
-          <span key={folder.id} className="block break-all">
-            {folder.id} points through a link to {folder.root.path}.
-          </span>
-        ))}
-        <span className="block">Sign only if that is the folder you mean.</span>
+        Sign only if the place on the Mac is the one you mean.
       </AlertDescription>
     </Alert>
   )
@@ -272,8 +264,8 @@ function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
           <dl className="flex flex-col gap-2">
             {resolvedThroughLink(folder) ? (
               <>
-                <Field term="Requested">{folder.requested}</Field>
-                <Field term="On the host" changed>
+                <Field term="Asked for">{folder.requested}</Field>
+                <Field term="On the Mac" changed>
                   {folder.root.path}
                 </Field>
               </>
@@ -281,7 +273,7 @@ function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
               <Field term="Folder">{folder.root.path}</Field>
             )}
             <Field term="Identity">{identity(folder.root)}</Field>
-            <Field term="Trash">{trashPath(folder.root)}</Field>
+            <Field term="Eido Trash">{trashPath(folder.root)}</Field>
           </dl>
         </li>
       ))}
@@ -296,9 +288,9 @@ function FolderTable({ folders }: { folders: readonly ReviewFolder[] }) {
       <Table className="[&_td]:align-top [&_td]:whitespace-normal">
         <TableHeader>
           <TableRow>
-            <TableHead>Id</TableHead>
-            {linked ? <TableHead>Requested</TableHead> : null}
-            <TableHead>{linked ? "On the host" : "Folder"}</TableHead>
+            <TableHead>Name</TableHead>
+            {linked ? <TableHead>Asked for</TableHead> : null}
+            <TableHead>{linked ? "On the Mac" : "Folder"}</TableHead>
             <TableHead>Identity</TableHead>
             <TableHead>Eido Trash</TableHead>
           </TableRow>
@@ -353,7 +345,7 @@ function FolderReviewBody({
     case "preparing":
       return (
         <p role="status" className="text-sm text-muted-foreground">
-          Asking the host to identify each folder…
+          Checking the folders on the Mac…
         </p>
       )
     case "empty":
@@ -361,13 +353,13 @@ function FolderReviewBody({
         <p role="status" className="text-sm text-muted-foreground">
           {state.edited
             ? "There is no change to review."
-            : "No allowed folders are signed."}
+            : "No folders are allowed yet."}
         </p>
       )
     case "cancelled":
       return (
         <p role="status" className="text-sm">
-          Not signed. The allowed folders are unchanged.
+          Not signed. Nothing changed.
         </p>
       )
     case "failed":
@@ -381,7 +373,7 @@ function FolderReviewBody({
       )
     case "review":
     case "waiting": {
-      const { folders, challenge } = state.folders
+      const { folders } = state.folders
       const waiting = state.status === "waiting"
       const tap = state.strength === "tap"
       return (
@@ -397,31 +389,23 @@ function FolderReviewBody({
           <LinkBanner folders={folders} />
           <FolderCards folders={folders} />
           <FolderTable folders={folders} />
-          <div className="flex flex-col gap-3 border-t pt-4">
-            {tap ? null : (
-              <p className="text-sm">
-                <span className="text-muted-foreground">Challenge · </span>
-                <span className="font-mono">{challengeCode(challenge)}</span>
-              </p>
-            )}
-            <div className="flex flex-col-reverse gap-2 @md:flex-row @md:justify-end">
-              <Button
-                variant="ghost"
-                className="min-h-11"
-                disabled={tap && waiting}
-                onClick={onCancel}
-              >
-                Cancel
-              </Button>
-              <ConfirmButton
-                strength={state.strength}
-                action={tap ? "Save" : "Sign"}
-                className="min-h-11"
-                busy={waiting}
-                disabled={!reachable}
-                onConfirm={onSign}
-              />
-            </div>
+          <div className="flex flex-col-reverse gap-2 border-t pt-4 @md:flex-row @md:justify-end">
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              disabled={tap && waiting}
+              onClick={onCancel}
+            >
+              Cancel
+            </Button>
+            <ConfirmButton
+              strength={state.strength}
+              action={tap ? "Save" : "Sign"}
+              className="min-h-11"
+              busy={waiting}
+              disabled={!reachable}
+              onConfirm={onSign}
+            />
           </div>
         </>
       )
@@ -429,7 +413,7 @@ function FolderReviewBody({
   }
 }
 
-/** The folders as the host sees them, and the passkey that signs them. */
+/** The folders as the Mac sees them, and the passkey that signs them. */
 function FolderReviewView({
   edited = false,
   device,

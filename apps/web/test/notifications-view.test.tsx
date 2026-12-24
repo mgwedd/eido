@@ -148,7 +148,7 @@ test("a failed subscribe leaves push off and says why", async () => {
   })
   await render(fakeBrowser())
   await click()
-  await until(() => expect(alert()).toBe("Push is not set up on the gate."))
+  await until(() => expect(alert()).toBe("Alerts are not set up on the Mac."))
   expect(status()).toBe("Off")
   expect(toggle()?.textContent).toBe("Turn alerts on with passkey")
 })
@@ -226,10 +226,10 @@ test.each([
 })
 
 test.each([
-  [json({ sends: "x" }), "The gate sent an unreadable answer."],
+  [json({ sends: "x" }), "eido sent an answer this device could not read."],
   [
     json({ code: "unavailable", message: "push is not configured" }, 503),
-    "Push is not set up on the gate.",
+    "Alerts are not set up on the Mac.",
   ],
 ])("a test alert that fails says why", async (answer, line) => {
   storeRegistration("sub-1")

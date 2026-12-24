@@ -15,12 +15,7 @@ import {
   readMessagesDraft,
   saveMessagesDraft,
 } from "@/lib/messages-draft"
-import {
-  challengeHex,
-  entries,
-  pendingDraft,
-  preparedFor,
-} from "./fixtures/messages"
+import { entries, pendingDraft, preparedFor } from "./fixtures/messages"
 import { stubWebAuthnGlobals } from "./push-device"
 
 ;(
@@ -185,14 +180,6 @@ describe("reviewing", () => {
     ])
   })
 
-  test("shows the challenge beside Sign", async () => {
-    gate(reviewable)
-    await render()
-    expect(container.querySelector("p.text-sm .font-mono")?.textContent).toBe(
-      challengeHex(preparedFor(request).challenge)
-    )
-  })
-
   test("a phone gets cards, and what signing does too", async () => {
     vi.stubGlobal("matchMedia", () => ({
       matches: true,
@@ -254,7 +241,7 @@ describe("a shorter list", () => {
     gate(routes)
     await render(prompt().device)
     await click(button(/^Save$/))
-    expect(alertText()).toContain("The gate did not answer. Nothing changed.")
+    expect(alertText()).toContain("eido did not answer. Nothing changed.")
     expect(readMessagesDraft()).toEqual(shorter)
   })
 })
@@ -271,7 +258,7 @@ describe("signing", () => {
     await sign(approve)
     await vi.waitFor(async () => {
       await act(settle)
-      expect(status()).toBe("Allowed conversations updated.")
+      expect(status()).toBe("Saved.")
     })
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE, COMPLETE])
     expect(calls[2]?.body).toMatchObject({ allowlist: request })
@@ -294,7 +281,7 @@ describe("signing", () => {
     await vi.waitFor(async () => {
       await act(settle)
       expect(alertText()).toBe(
-        "The passkey was not accepted Nothing changed. Sign again to apply the list."
+        "The passkey was not accepted. Nothing changed. Sign again."
       )
     })
     expect(button(/Sign with/).disabled).toBe(false)

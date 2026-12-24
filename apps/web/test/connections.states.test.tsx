@@ -177,7 +177,7 @@ describeStates("Connections", [
     state: "the allowed folders cannot be read",
     render: ready(data({ connectors: [connector("files")], roots: null })),
     role: "alert",
-    message: "Could not read the allowed folders from the gate.",
+    message: "Couldn't load the allowed folders.",
   },
   {
     state: "no conversations allowed yet",

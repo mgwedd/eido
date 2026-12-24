@@ -56,6 +56,7 @@ import {
   type Connector,
   type SyncOutcome,
 } from "@/lib/connectors"
+import { FOLDERS_READ_FAILED } from "@/lib/file-roots-draft"
 import {
   handlesOf,
   loadConversations,
@@ -517,7 +518,7 @@ function FoldersPanel(props: PanelProps) {
       <Review {...props} />
       {data.roots === null ? (
         <p role="alert" className="text-sm">
-          Could not read the allowed folders from the gate.
+          {FOLDERS_READ_FAILED}
         </p>
       ) : null}
       <Options

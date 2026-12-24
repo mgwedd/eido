@@ -97,7 +97,7 @@ describeStates("Messages review", [
     state: "saved on a tap",
     render: body({ status: "signed", ...reviewList(), strength: "tap" }),
     role: "status",
-    message: "Allowed conversations updated.",
+    message: "Saved.",
   },
   {
     state: "waiting",
@@ -115,14 +115,13 @@ describeStates("Messages review", [
       strength: "passkey",
     }),
     role: "alert",
-    message:
-      "The passkey was not accepted Nothing changed. Sign again to apply the list.",
+    message: "The passkey was not accepted. Nothing changed. Sign again.",
   },
   {
     state: "signed",
     render: body({ status: "signed", ...reviewList(), strength: "passkey" }),
     role: "status",
-    message: "Allowed conversations updated.",
+    message: "Saved.",
   },
   {
     state: "nothing to review",
@@ -138,8 +137,7 @@ describeStates("Messages review", [
       unreachable: false,
     }),
     role: "alert",
-    message:
-      "The list the gate prepared does not match the list asked for. Nothing was signed.",
+    message: "eido prepared a different list. Nothing was signed.",
   },
   {
     state: "gate unreachable",
@@ -152,6 +150,6 @@ describeStates("Messages review", [
       clearMessagesDraft()
     },
     role: "alert",
-    message: "Can't reach the Messages reader on the Mac. Nothing was changed.",
+    message: "Can't reach the Messages reader on the Mac. Nothing changed.",
   },
 ])

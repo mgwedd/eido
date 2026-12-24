@@ -108,17 +108,16 @@ const cancelledMessage = () =>
   `${authenticatorCopy(currentAuthenticatorLabel()).subject} did not complete.`
 
 const MESSAGES = {
-  network: "The gate could not be reached.",
-  unavailable: "Push is not set up on the gate.",
-  refused: "The gate refused the push registration.",
+  network: "Can't reach eido on the Mac.",
+  unavailable: "Alerts are not set up on the Mac.",
+  refused: "eido refused the change. Nothing changed.",
   hostRefused:
-    "This browser's push service is not supported. Use Safari or the Home Screen app.",
-  unreadable: "The gate sent an unreadable answer.",
-  notAllowed: "Notifications were not allowed.",
-  browser: "This browser could not create a push subscription.",
-  storage: "This browser could not save the push registration.",
-  mismatch:
-    "The gate prepared a different subscription. Nothing was registered.",
+    "This browser can't show alerts. Use Safari or the Home Screen app.",
+  unreadable: "eido sent an answer this device could not read.",
+  notAllowed: "This browser was not allowed to show alerts.",
+  browser: "This browser couldn't turn alerts on.",
+  storage: "This browser couldn't save the change.",
+  mismatch: "eido prepared a different change. Nothing was signed.",
 } as const
 
 export function storedPushRegistration(): PushRegistration | null {
