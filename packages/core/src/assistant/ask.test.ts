@@ -40,7 +40,11 @@ function queueAnswering(replies: string[]) {
 }
 
 /** An indexed item that is not mail, with the head that makes it live. */
-const otherDocument = (source: string, body: string): void => {
+const otherDocument = (
+  source: string,
+  body: string,
+  threadId?: string
+): void => {
   const head = { sha256: sha(`${source}-1`), source, sourceRef: `${source}-1` }
   ingestBatch(db, {
     connector: source,
@@ -52,6 +56,7 @@ const otherDocument = (source: string, body: string): void => {
         body,
         occurredAt: "2030-01-09T09:00:00Z",
         names: [],
+        ...(threadId === undefined ? {} : { headers: { threadId } }),
       },
     ],
     heads: [head],
@@ -132,6 +137,60 @@ describe("assistantAsk", () => {
       expect(requests.map((request) => request.kind)).toEqual(["ask.plan"])
     }
   )
+
+  test.each([
+    "gmail",
+    "proton",
+    "drive",
+    "files",
+    "proton-drive",
+    "upload",
+    "apple-eventkit",
+  ])("draws on a %s item", async (source) => {
+    otherDocument(source, "The regatta starts at nine.")
+    const { queue } = queueAnswering([plan("regatta"), "At nine [M1]."])
+    expect(
+      await assistantAsk("When is the regatta?", {
+        db,
+        queue,
+        budgetTokens: 3000,
+      })
+    ).toEqual({ status: "answered", answer: "At nine [M1]." })
+  })
+
+  test("an overview reads nothing around a mail that comes from elsewhere", async () => {
+    otherDocument("gmail", "The regatta starts at nine.", "thread-1")
+    otherDocument("messages", "The spare key is at home.", "thread-1")
+    const { requests, queue } = queueAnswering([
+      JSON.stringify({ terms: ["regatta"], wants: "summarize" }),
+      "At nine.",
+    ])
+    await assistantAsk("Sum up the regatta", { db, queue, budgetTokens: 3000 })
+    const content = requests[1]?.messages[0]?.content
+    if (content === undefined || typeof content === "string")
+      throw new Error("expected prompt parts")
+    const read = plainContent(content, "B")
+    expect(read).toContain("starts at nine")
+    expect(read).not.toContain("spare key")
+  })
+
+  test("a word used only elsewhere does not change what mail matches", async () => {
+    const written = mail({
+      id: "avery-1",
+      date: "2030-01-05T09:00:00.000Z",
+      body: "The regatta starts at nine.",
+    })
+    ingest(db, [{ ...written, names: [{ role: "from", name: "Avery Jon" }] }])
+    otherDocument("messages", "john says hi")
+    const { queue } = queueAnswering([plan("john"), "At nine [M1]."])
+    expect(
+      await assistantAsk("What did John write?", {
+        db,
+        queue,
+        budgetTokens: 3000,
+      })
+    ).toEqual({ status: "answered", answer: "At nine [M1]." })
+  })
 
   test("cuts an over-long answer to the schema limit, for the gate to refuse by size", async () => {
     const { queue } = queueAnswering([
