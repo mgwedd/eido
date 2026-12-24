@@ -28,6 +28,13 @@ export function cutToWords(text: string, cap: number): string {
 }
 
 /**
+ * Lets whatever else waits run first. Reading and hiding an item are synchronous, and anyone can
+ * send one that takes long, so this stands before each item and each step of one.
+ */
+export const breathe = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve))
+
+/**
  * Whether what a reader may see of a text still holds one of the words it was found by, as the
  * search matches them. An item found only by a word that is hidden from the reader would confirm a
  * guess at it, so it is not reported at all.

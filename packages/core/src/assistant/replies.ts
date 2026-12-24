@@ -35,10 +35,14 @@ function subjectOf(title: string | null): string | null {
     : subject.slice(0, MAX_SUBJECT)
 }
 
-/** The open replies owed and waited on, read from core's obligation index. */
+/**
+ * The open replies owed and waited on, read from core's obligation index. `sensitive` says whether
+ * the thread a mail is in is about a sensitive subject (`access/look.ts`).
+ */
 export function replyTracking(
   db: DatabaseSync,
-  now: Date
+  now: Date,
+  sensitive: (mail: string) => boolean
 ): GateAssistantReplyTracking {
   const rows = db
     .prepare(
@@ -75,6 +79,7 @@ export function replyTracking(
         ),
         subject: subjectOf(text(row, "title")),
         days,
+        sensitive: sensitive(String(row["doc_id"])),
       })
     }
   }

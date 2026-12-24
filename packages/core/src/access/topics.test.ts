@@ -169,6 +169,33 @@ describe("judgeTopics", () => {
     expect(model.prompts[5]).toContain("END")
   })
 
+  it.each([
+    ["with parts left unread", { text: "word ".repeat(20_000) }],
+    ["that was cut", { text: "word", cut: true }],
+  ])(
+    "invariant: a text %s is never judged not to be about a topic, or to be about it all",
+    async (_, over) => {
+      const judge = async (yes: number) => {
+        const judged = await judgeTopics(
+          fakeModel({ topic: () => yes }).client,
+          { ...item, ...over },
+          [garden, SENSITIVE_TOPIC],
+          options
+        )
+        return matchesOf([garden], judged)
+      }
+      expect(await judge(0.01)).toEqual({
+        matches: { topics: [], unjudged: ["garden"] },
+        sensitive: true,
+      })
+      // Found in every part that was read, so it closes, and opens nothing.
+      expect(await judge(0.99)).toEqual({
+        matches: { topics: [{ group: "garden", sure: 69 }], unjudged: [] },
+        sensitive: true,
+      })
+    }
+  )
+
   it("passes on that the model is away, and does not take it for an answer", async () => {
     const model = fakeModel({
       before: () => Promise.reject(new Error("model server unreachable")),

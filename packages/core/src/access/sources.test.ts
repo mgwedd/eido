@@ -8,8 +8,8 @@ import {
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
-import { mail, sha } from "../context/context.test-support"
-import type { MailSpec } from "../context/context.test-support"
+import { indexEvents, mail, sha } from "../context/context.test-support"
+import type { EventSpec, MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import {
   fakeModel,
@@ -98,7 +98,8 @@ describe("a remote question", () => {
       {
         area: "email",
         id: sha("a"),
-        addresses: ["cleo.varn@example.invalid", "bram.oster@example.invalid"],
+        addresses: ["cleo.varn@example.invalid"],
+        others: ["bram.oster@example.invalid"],
         matches: { topics: [], unjudged: [] },
         sensitive: true,
       },
@@ -349,6 +350,64 @@ describe("a remote question", () => {
       )
     )
     expect(reply.used.map(({ id }) => id)).toEqual([sha("open")])
+  })
+})
+
+describe("invariant: an event's notes", () => {
+  const event = (over: Partial<EventSpec> = {}) =>
+    indexEvents(
+      db,
+      [
+        {
+          uid: "e1",
+          title: "Plot inspection",
+          start: "2030-01-04T09:00:00Z",
+          hasAttendees: false,
+          location: "Fern Road",
+          notes: "Bring the greenhouse key",
+          ...over,
+        },
+      ],
+      entityId
+    )
+  const asked = async (see: number, hide: AccessHide[] = [], word?: string) => {
+    const model = modelFor([word ?? "inspection"])
+    const { status } = await ask(
+      model,
+      rulesOf(layer([line("area:calendar", see, hide)]))
+    )
+    return { status, prompt: shown(model) }
+  }
+
+  it.each([45, 95])(
+    "reach no model when the calendar is at %i",
+    async (see) => {
+      event()
+      const { status, prompt } = await asked(see)
+      expect(status).toBe("answered")
+      expect(prompt).toMatch(/Plot inspection[^]*Fern Road/)
+      expect(prompt).not.toContain("greenhouse key")
+      // Nor does a word in them tell that the event is there.
+      expect((await asked(see, [], "greenhouse")).status).toBe("no_match")
+    }
+  )
+
+  it("reach it at every word", async () => {
+    event()
+    expect((await asked(100)).prompt).toContain("greenhouse key")
+    expect((await asked(100, [], "greenhouse")).status).toBe("answered")
+  })
+
+  it("leave the place out as well where dates and places are hidden", async () => {
+    event()
+    const { status, prompt } = await asked(80, ["when"])
+    expect(status).toBe("answered")
+    expect(prompt).not.toMatch(/Fern Road|greenhouse key/)
+  })
+
+  it("stay out when they were stored before they could be told from the place", async () => {
+    event({ location: undefined, notes: undefined, title: "Plot inspection" })
+    expect((await asked(80)).status).toBe("answered")
   })
 })
 

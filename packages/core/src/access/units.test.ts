@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { maskText, maskedText } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import {
   GROUP_CHAT,
@@ -112,8 +113,8 @@ describe("a mail", () => {
       length: 29,
       material: "mail",
     })
-    expect([...(unit?.addresses ?? [])].sort()).toEqual([
-      "ada.quill@example.invalid",
+    expect(unit?.addresses).toEqual(["ada.quill@example.invalid"])
+    expect([...(unit?.others ?? [])].sort()).toEqual([
       "cleo.varn@example.net",
       "desk@example.org",
       "dov@example.com",
@@ -147,8 +148,25 @@ describe("a mail", () => {
       letter("m3", { addresses: crowd(60) }),
       letter("m4", { addresses: crowd(61) })
     )
-    expect(reader.ofDocument(sixty)?.addresses).toHaveLength(60)
+    expect(reader.ofDocument(sixty)?.others).toHaveLength(60)
     expect(reader.ofDocument(more)).toBeUndefined()
+  })
+
+  it("invariant: is left out when its senders' names hold more words than can be hidden in time", () => {
+    const words = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => `Name${String(from + i)}`).join(
+        " "
+      )
+    const named = (id: string, people: number, each: number) =>
+      letter(id, {
+        names: Array.from({ length: people }, (_, i) => ({
+          role: "cc" as const,
+          name: words(i * each, each),
+        })),
+      })
+    const [few = "", many = ""] = store(named("n1", 40, 4), named("n2", 40, 20))
+    expect(reader.ofDocument(few)?.names.length).toBeGreaterThan(39)
+    expect(reader.ofDocument(many)).toBeUndefined()
   })
 
   it("invariant: no password or sign-in code is in what is read of it", () => {
@@ -173,6 +191,7 @@ describe("a mail", () => {
       area: "email",
       addresses: ["ada.quill@example.invalid"],
       material: "attachment",
+      within: { id: sha("m6"), about: "Plot inspection", material: "mail" },
     })
     expect(reader.ofDocument(stray)).toBeUndefined()
   })
@@ -195,6 +214,7 @@ describe("a file", () => {
   it("says how long a very long one is and reads only its start", () => {
     const id = storeFile("f2", "word ".repeat(40_000))
     const unit = reader.ofDocument(id)
+    expect(unit?.cut).toBe(true)
     expect(unit?.length).toBe(200_000)
     expect(unit?.text.length).toBeLessThanOrEqual(120_000)
   })
@@ -215,7 +235,8 @@ describe("a conversation", () => {
       `${TOBIN}: Who brings cake?\nOwner: I will`,
       `${MIRA}: Hello all`,
     ])
-    expect([...(units[0]?.addresses ?? [])].sort()).toEqual([MIRA, TOBIN])
+    expect(units[0]?.addresses).toEqual([])
+    expect([...(units[0]?.others ?? [])].sort()).toEqual([MIRA, TOBIN])
     expect(units[0]?.when).toBe("2030-01-03T10:00:00.000Z")
   })
 
@@ -247,6 +268,26 @@ describe("a conversation", () => {
 })
 
 describe("a transaction", () => {
+  it.each([
+    ["Checking 4471", "Checking [hidden]"],
+    ["VISA *4471", "VISA [hidden]"],
+    ["Everyday ...4471", "Everyday [hidden]"],
+    ["Savings (4471)", "Savings [hidden]"],
+    ["Amex 44712290", "Amex [hidden]"],
+    ["Debit xxxx-4471 joint", "Debit [hidden] joint"],
+    ["Joint 360", "Joint 360"],
+  ])("lets the number in the account name %s be hidden", (name, shown) => {
+    storeTransaction("TRN-1", -100, "GREENHOUSE SUPPLY")
+    db.prepare("UPDATE accounts SET name = ?").run(name)
+    const [unit] = reader.list({ area: "money", since: SINCE, limit: 1 }).units
+    const masked = maskedText(
+      maskText(unit?.text ?? "", { hide: ["numbers"], terms: {} })
+    )
+    expect(masked).toBe(
+      `Payment: 1.00 USD to GREENHOUSE SUPPLY. Account: ${shown}.`
+    )
+  })
+
   it("is one line, under an id that is not the bank's", () => {
     storeTransaction("TRN-1", -12050, "GREENHOUSE SUPPLY")
     const { units } = reader.list({ area: "money", since: SINCE, limit: 5 })
@@ -275,14 +316,14 @@ describe("to-dos and events", () => {
       documents.map(({ spec }) => spec)
     )
     indexEvents(db, [
-      { uid: "event-1", title: "Haul out", start: "2030-01-04T09:00:00Z" },
+      { uid: "event-1", title: "Repotting", start: "2030-01-04T09:00:00Z" },
     ])
     expect(plain.ofDocument(sha("todo:todo-1:open"))).toMatchObject({
       area: "todos",
       id: "todo-1",
     })
     expect(
-      plain.ofDocument(sha("event:apple-eventkit:event-1:Haul out"))
+      plain.ofDocument(sha("event:apple-eventkit:event-1:Repotting"))
     ).toMatchObject({ area: "calendar", id: "event-1" })
   })
 
@@ -294,7 +335,7 @@ describe("to-dos and events", () => {
       [
         { uid: "own", title: "Swim", start, hasAttendees: false },
         { uid: "met", title: "Meet", start, hasAttendees: true },
-        { uid: "old", title: "Moor", start },
+        { uid: "old", title: "Weed", start },
       ],
       entityId
     )
@@ -305,7 +346,7 @@ describe("to-dos and events", () => {
     }
     expect(kinds("own", "Swim")).toEqual([])
     expect(kinds("met", "Meet")).toBeUndefined()
-    expect(kinds("old", "Moor")).toBeUndefined()
+    expect(kinds("old", "Weed")).toBeUndefined()
   })
 })
 

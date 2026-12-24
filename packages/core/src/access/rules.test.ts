@@ -23,6 +23,7 @@ const item = (
   area: "email",
   id: "one",
   addresses: [ADA],
+  others: [],
   senderKinds: ["written"],
   ...over,
 })

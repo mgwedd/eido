@@ -459,7 +459,6 @@ describe("someone typed into the test bench", () => {
     ],
     ["a text from a stranger", ["texts", [TOBIN]], ["new"]],
     ["a text from no number", ["texts", ["Mira"]], undefined],
-    ["a file, which has no sender", ["docs", [GREENHOUSE]], []],
   ])("is told for %s", (_, [area, addresses], kinds) => {
     expect(senders.ofTyped(area, addresses)).toEqual(kinds)
   })
