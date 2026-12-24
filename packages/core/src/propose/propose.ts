@@ -42,7 +42,7 @@ import type { InferenceQueue } from "../inference/queue"
 import type { ToolDef } from "../inference/types"
 import { carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
-import { draftBounds } from "./draft-recipients"
+import { draftBounds, withBareRecipients } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
 import type { EmailConnectorChoice } from "./email-connectors"
 import { emptyContextPack } from "./empty-pack"
@@ -634,7 +634,9 @@ export async function proposeIntents(
     const checked = checkReply(text, context, deps.config.maxIntentsPerRequest)
     failures = checked.ok ? [] : checked.failures
     if (checked.ok) {
-      const chosen = checked.intents.slice(0, deps.config.maxIntentsPerRequest)
+      const chosen = checked.intents
+        .slice(0, deps.config.maxIntentsPerRequest)
+        .map(withBareRecipients)
       const mailConnector = await emailConnectorFor(
         request,
         mailChoices,

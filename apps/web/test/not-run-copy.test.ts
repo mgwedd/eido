@@ -117,6 +117,7 @@ describe("the gate's codes", () => {
     "hash_mismatch",
     "item_changed",
     "event_changed",
+    "bad_recipient",
     "automation_denied",
     "unknown_script",
     "unknown_op",

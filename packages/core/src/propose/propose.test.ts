@@ -104,6 +104,34 @@ describe("proposeIntents", () => {
     ])
   })
 
+  test("a recipient written with a name goes to the gate as its bare address", async () => {
+    const { h, request } = await setup({
+      replies: [
+        reply([
+          {
+            ...DRAFT,
+            args: {
+              ...DRAFT.args,
+              to: ['"Varn, Cleo" <Cleo.Varn@Example.Invalid>'],
+              cc: ["Desk <desk@m\u00fcller.example>"],
+            },
+          },
+        ]),
+      ],
+    })
+    await proposeIntents({ ...request, kinds: ["email.draft"] }, h.deps)
+    expect(h.gate.proposals.map((p) => p.intent)).toEqual([
+      {
+        ...DRAFT,
+        args: {
+          ...DRAFT.args,
+          to: ["Cleo.Varn@Example.Invalid"],
+          cc: ["desk@xn--mller-kva.example"],
+        },
+      },
+    ])
+  })
+
   test("a policy refusal keeps the gate's tier and reason on the intent", async () => {
     const { h, request } = await setup({
       replies: [reply([DRAFT])],

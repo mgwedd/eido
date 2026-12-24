@@ -42,6 +42,7 @@ import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
+import { recipientErrors } from "./recipients"
 import { isSettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
@@ -438,6 +439,8 @@ function check(value: unknown): Checked {
     const error = appleEventDatesError(result.value.args)
     if (error !== undefined) return { ok: false, errors: [error] }
   }
+  const recipients = recipientErrors(result.value)
+  if (recipients.length > 0) return { ok: false, errors: recipients }
   let canonical: string
   try {
     canonical = canonicalize(result.value)

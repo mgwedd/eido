@@ -96,6 +96,9 @@ const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
   sender_changed: () => ({
     text: "The account it sends from changed since you approved it, so nothing was sent. Ask for it again.",
   }),
+  bad_recipient: () => ({
+    text: "One of the people it goes to was not a single email address, so nothing was sent. Ask for it again.",
+  }),
   undelivered: () => ({
     text: "Messages tried to send it and could not deliver it. Try again in Messages.",
   }),

@@ -27,6 +27,7 @@ import {
   sendOutcomeUnknown,
   sentFromApproved,
 } from "./mail-send"
+import { withAsciiDomain } from "./recipients"
 import { authorizedCall } from "./vault/authorized-call"
 import { connectorRevocationDeps, refreshGoogleToken } from "./oauth-refresh"
 import { ConnectorDisabledError, GrantRevokedError } from "./vault/revocation"
@@ -399,7 +400,9 @@ function addressList(
   const groups =
     value === undefined ? [] : Array.isArray(value) ? value : [value]
   return groups.flatMap((group) =>
-    group.value.flatMap((entry) => (entry.address ? [entry.address] : []))
+    group.value.flatMap((entry) =>
+      entry.address ? [withAsciiDomain(entry.address)] : []
+    )
   )
 }
 
