@@ -43,7 +43,8 @@
           "answer": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 8000
+            "maxLength": 8000,
+            "description": "It cites the documents of `documentIds` by their place: [M1] is the first."
           },
           "documentIds": {
             "type": "array",

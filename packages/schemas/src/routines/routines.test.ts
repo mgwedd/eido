@@ -319,6 +319,23 @@ describe("what the owner can save", () => {
       "eido can’t fill in {who}",
     ],
     [
+      "an email to someone eido has no address of",
+      {
+        ...note,
+        steps: [
+          {
+            do: "email",
+            account: "gmail",
+            to: ["rowan@hill.example"],
+            cc: ["my landlord"],
+            subject: "Rent",
+            body: "Hello",
+          },
+        ],
+      },
+      "my landlord is no mail address",
+    ],
+    [
       "a brief that waits for mail",
       {
         ...BRIEF_ROUTINE,
