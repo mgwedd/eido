@@ -11,6 +11,7 @@ import {
   sentences,
 } from "./mask"
 import { readsAsAddress } from "./exact"
+import { foldKeepingPlace } from "./mask-text"
 import type { MaskOptions } from "./mask"
 
 const terms = { health: ["surgery", "prescription"], legal: ["lawsuit"] }
@@ -398,9 +399,7 @@ describe("a stretch with a label", () => {
       for (const b of marks)
         for (const c of marks) {
           const text = a + b + c
-          expect(findPrivate(text, { hide: [], terms: {} }).text).toBe(
-            foldText(text)
-          )
+          expect(foldKeepingPlace(text).text).toBe(foldText(text))
         }
   })
 })
