@@ -8,7 +8,6 @@ import {
   checkProfileForm,
   createEntity,
   inUseMessage,
-  initialOf,
   loadProfilePage,
   removeEntity,
   saveDefaultEntity,
@@ -104,7 +103,7 @@ describe("form checks", () => {
       checkProfileForm({ displayName: " ", timezone: "", signature: "" })
     ).toEqual({
       displayName: "Enter a name.",
-      timezone: "Choose a timezone from the list.",
+      timezone: "Choose a time zone from the list.",
     })
   })
 })
@@ -125,7 +124,7 @@ describe("mutations", () => {
     expect(await saveProfile({ timezone: "Mars/Base" })).toEqual({
       status: "invalid",
       errors: {
-        timezone: "Choose a timezone from the list.",
+        timezone: "Choose a time zone from the list.",
         address: "This address is already listed.",
       },
     })
@@ -142,11 +141,11 @@ describe("mutations", () => {
       await createEntity({ kind: "company", name: "A", tag: "T" })
     ).toEqual({
       status: "invalid",
-      errors: { tag: "Another entity uses this tag." },
+      errors: { tag: "Another business uses this tag." },
     })
     expect(await updateEntity("x", { name: "A", tag: "T" })).toEqual({
       status: "invalid",
-      errors: { name: "Another entity uses this name." },
+      errors: { name: "Another business uses this name." },
     })
   })
 
@@ -423,10 +422,5 @@ describe("what the page shows", () => {
     expect(zones).toContain("UTC")
     expect(zones).toContain("Etc/Odd")
     expect(zones).toEqual([...zones].sort((a, b) => a.localeCompare(b)))
-  })
-
-  test("initialOf takes the first character, upper-cased", () => {
-    expect(initialOf("  sam")).toBe("S")
-    expect(initialOf("")).toBe("?")
   })
 })

@@ -4,7 +4,6 @@ import {
   aboutInfo,
   chainReason,
   chainSummary,
-  folderCount,
   loadAuditChain,
   loadBackupStatus,
   loadPasskeys,
@@ -148,9 +147,9 @@ describe("labels", () => {
     expect(reasonLabel("something_new")).toBe("something_new")
   })
   test("chain summary and reason", () => {
-    expect(chainSummary(chainOk)).toBe("OK, 42 rows")
-    expect(chainSummary(chainOneRow)).toBe("OK, 1 row")
-    expect(chainSummary(chainBroken)).toBe("Broken at sequence 7")
+    expect(chainSummary(chainOk)).toBe("Complete, 42 steps")
+    expect(chainSummary(chainOneRow)).toBe("Complete, 1 step")
+    expect(chainSummary(chainBroken)).toBe("Broken at step 7")
     expect(chainReason(chainOk)).toBeNull()
     expect(chainReason(chainBroken)).toBe(
       "A row does not link to the one before it."
@@ -186,13 +185,5 @@ describe("aboutInfo", () => {
   })
   test("no version means no About section", () => {
     expect(aboutInfo({})).toBeNull()
-  })
-})
-
-describe("folderCount", () => {
-  test("names none, one and many folders", () => {
-    expect(folderCount(0)).toBe("No allowed folders")
-    expect(folderCount(1)).toBe("1 allowed folder")
-    expect(folderCount(3)).toBe("3 allowed folders")
   })
 })

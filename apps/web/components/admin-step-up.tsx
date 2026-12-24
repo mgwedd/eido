@@ -271,7 +271,7 @@ export function ElevatedChip() {
 }
 
 /** Holds the step-up for every Admin page and renders the one prompt they share. */
-export function AdminProvider({
+function StepUpScope({
   children,
   onElevated,
 }: {
@@ -410,4 +410,13 @@ export function AdminProvider({
       />
     </AdminContext.Provider>
   )
+}
+
+/**
+ * Every card that needs the step-up brings a provider. Inside another it steps aside, so one
+ * passkey unlocks every card under it and only one prompt can show.
+ */
+export function AdminProvider(props: React.ComponentProps<typeof StepUpScope>) {
+  const outer = React.useContext(AdminContext)
+  return outer === null ? <StepUpScope {...props} /> : <>{props.children}</>
 }

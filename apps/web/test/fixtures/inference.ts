@@ -129,7 +129,6 @@ export function ready(overrides: Partial<ReadyState> = {}): ReadyState {
     editor: null,
     sign: { phase: "idle" },
     keys: { vendor: null, busy: false, notice: null },
-    leaving: null,
     ...overrides,
   }
 }
@@ -151,6 +150,4 @@ export const noHandlers: InferenceHandlers = {
   onCancelKey: () => undefined,
   onSignKey: () => Promise.resolve(),
   onRemoveKey: () => undefined,
-  onStay: () => undefined,
-  onLeave: () => undefined,
 }

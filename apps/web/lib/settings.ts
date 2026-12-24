@@ -71,12 +71,6 @@ export const loadAuditChain = (signal: AbortSignal) =>
 export const loadFileRoots = (signal: AbortSignal) =>
   loadSection(FILE_ROOTS_URL, validateGateFileRoots, signal)
 
-/** "1 allowed folder", "3 allowed folders", "No allowed folders". */
-export function folderCount(count: number): string {
-  if (count === 0) return "No allowed folders"
-  return `${count} allowed ${count === 1 ? "folder" : "folders"}`
-}
-
 /** First eight hex characters of the credential fingerprint: enough to tell keys apart. */
 export function shortFingerprint(fingerprint: string): string {
   return fingerprint.slice(0, 8)
@@ -130,8 +124,10 @@ export function reasonLabel(reason: string | undefined): string | null {
 
 export function chainSummary(status: ChainStatus): string {
   if (status.ok)
-    return status.rows === 1 ? "OK, 1 row" : `OK, ${status.rows} rows`
-  return `Broken at sequence ${status.brokenAtSeq}`
+    return status.rows === 1
+      ? "Complete, 1 step"
+      : `Complete, ${status.rows} steps`
+  return `Broken at step ${status.brokenAtSeq}`
 }
 
 const CHAIN_REASONS: Readonly<Record<string, string>> = {

@@ -415,10 +415,23 @@ describe("RecoveryCancelView", () => {
     expect(JSON.parse(bodyText(cancelCall?.[1]))).toMatchObject({
       approval: { id: "cancel-1" },
     })
-    expect(container.textContent).toContain("Recovery cancelled")
+    expect(status()).toBe("The recovery is cancelled.")
     expect(container.querySelector('[role="group"]')?.textContent).toContain(
       "9876-5432-1ZYX-WVTS"
     )
+
+    // Closing the card or changing its size must not lose a key that is shown once.
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render(<RecoveryCancelView />)
+    expect(container.textContent).toContain("9876-5432-1ZYX-WVTS")
+    act(() => container.querySelector("label")?.click())
+    await click("Continue")
+    expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render(<RecoveryCancelView />)
+    expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
   })
 
   it("keeps the recovery on screen when the gate refuses the cancel", async () => {
@@ -438,7 +451,7 @@ describe("RecoveryCancelView", () => {
   it("says nothing is pending when there is no recovery", async () => {
     setup({ "/passkey/status": () => json(200, SIGNED_IN) })
     await render(<RecoveryCancelView />)
-    expect(status()).toBe("No recovery is pending.")
+    expect(status()).toBe("No one is trying to recover this eido")
     expect(button("Cancel recovery")).toBeUndefined()
   })
 })

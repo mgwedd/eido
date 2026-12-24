@@ -370,6 +370,32 @@ export function keyFlag(
   return undefined
 }
 
+/** Where a signed list sends work outside this Mac. */
+export type OutsideUse = {
+  /** The vendors that can get work: named in the list, with a key. */
+  vendors: string[]
+  /** How many kinds of work can reach them. */
+  kinds: number
+  /** Named in the list but without a key, so their requests stay on the local model. */
+  noKey: string[]
+}
+
+export function outsideUse(
+  buckets: readonly DraftBucket[],
+  capabilities: Pick<GateInferenceCapabilities, "keys">
+): OutsideUse {
+  const vendors = new Set<string>()
+  const noKey = new Set<string>()
+  const kinds = new Set<InferenceTaskKind>()
+  for (const bucket of buckets)
+    for (const { vendor } of vendorProviders(bucket)) {
+      const set = capabilities.keys.some((k) => k.vendor === vendor && k.set)
+      ;(set ? vendors : noKey).add(VENDOR_LABELS[vendor])
+      if (set) for (const kind of bucket.kinds) kinds.add(kind)
+    }
+  return { vendors: [...vendors], kinds: kinds.size, noKey: [...noKey] }
+}
+
 // ---------------------------------------------------------------------------
 // Editing helpers (pure, so the components stay thin)
 // ---------------------------------------------------------------------------

@@ -17,8 +17,7 @@ describeStates("Admin Inference page states", [
     state: "loading: the routing list and its pickers are being read",
     render: () => body({ status: "loading" }),
     role: "status",
-    selector: '[aria-label="Loading routing"]',
-    message: null,
+    message: "Loading routes…",
   },
   {
     state: "gate unreachable",
