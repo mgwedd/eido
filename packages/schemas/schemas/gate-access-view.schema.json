@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAccessView",
+  "description": "Response of GET /access on the phone listener (ADR 0023): the rules in force. `verified` is false when the stored rules failed verification; then every party outside the Mac gets nothing. `chosen` is false until the owner first saves rules here; the rules then are the closest match to their earlier settings that opens nothing new.",
+  "type": "object",
+  "properties": {
+    "verified": {
+      "type": "boolean"
+    },
+    "chosen": {
+      "type": "boolean"
+    },
+    "rules": {
+      "$ref": "gate-access-rules.schema.json"
+    },
+    "hash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The hash of the rules in force. A save names it, and is refused when it is no longer current."
+    },
+    "suggestions": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "gate-access-suggestion.schema.json"
+      }
+    }
+  },
+  "required": ["verified", "chosen", "rules", "hash", "suggestions"],
+  "additionalProperties": false
+}

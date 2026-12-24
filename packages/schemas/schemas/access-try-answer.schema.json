@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AccessTryAnswer",
+  "description": "Response of POST /access/try on core: what the party would get from this text under these rules, and why. `gets` is `nothing`, `count` (only that something is there), `withheld` (the whole item is a sensitive subject the owner hides) or `view`.",
+  "type": "object",
+  "properties": {
+    "matches": {
+      "$ref": "access-topic-matches.schema.json"
+    },
+    "sensitive": {
+      "type": "boolean"
+    },
+    "password": {
+      "type": "boolean",
+      "description": "The text holds a password. Which one is never said."
+    },
+    "see": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "hide": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "$ref": "access-hide.schema.json"
+      }
+    },
+    "act": {
+      "type": "integer",
+      "enum": [0, 1, 2]
+    },
+    "readFrom": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "actFrom": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "gets": {
+      "type": "string",
+      "enum": ["nothing", "count", "withheld", "view"]
+    },
+    "who": {
+      "type": "array",
+      "maxItems": 4000,
+      "items": {
+        "title": "AccessSegmentView",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "string",
+            "enum": [
+              "secret",
+              "numbers",
+              "sensitive",
+              "contact",
+              "amounts",
+              "people",
+              "when"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "description": "Either text the reader gets, or the kind of thing hidden there."
+      }
+    },
+    "about": {
+      "type": "array",
+      "maxItems": 4000,
+      "items": {
+        "title": "AccessSegmentView",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "string",
+            "enum": [
+              "secret",
+              "numbers",
+              "sensitive",
+              "contact",
+              "amounts",
+              "people",
+              "when"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "description": "Either text the reader gets, or the kind of thing hidden there."
+      }
+    },
+    "text": {
+      "type": "array",
+      "maxItems": 4000,
+      "items": {
+        "title": "AccessSegmentView",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "string",
+            "enum": [
+              "secret",
+              "numbers",
+              "sensitive",
+              "contact",
+              "amounts",
+              "people",
+              "when"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "description": "Either text the reader gets, or the kind of thing hidden there."
+      }
+    },
+    "summarized": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "matches",
+    "sensitive",
+    "password",
+    "see",
+    "hide",
+    "act",
+    "readFrom",
+    "actFrom",
+    "gets",
+    "summarized"
+  ],
+  "additionalProperties": false
+}

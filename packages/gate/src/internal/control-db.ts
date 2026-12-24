@@ -396,6 +396,15 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'mail.read.flags', 'apple.read.list_calendars', 'apple.read.list_events',
      'apple.read.list_reminder_lists', 'apple.read.list_reminders', 'files.list', 'files.read',
      'drive.list', 'drive.read', 'things.read.items.not_found', 'egress_allowed');`,
+  // The owner-signed access rules (ADR 0023): who gets what, for every area. Read only after their
+  // policy.set approval on target access-rules, its audit row and the chain verify, and only if it
+  // is the latest.
+  `CREATE TABLE approved_access_rules (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
 ]
 
 function userVersion(db: DatabaseSync): number {

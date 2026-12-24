@@ -11,8 +11,44 @@
     "answer": {
       "type": "string",
       "maxLength": 16000
+    },
+    "used": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "title": "GateAssistantAskSource",
+        "type": "object",
+        "properties": {
+          "area": {
+            "$ref": "access-area.schema.json"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "addresses": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 254
+            }
+          },
+          "matches": {
+            "$ref": "access-topic-matches.schema.json"
+          },
+          "sensitive": {
+            "type": "boolean"
+          }
+        },
+        "required": ["area", "id", "addresses", "matches", "sensitive"],
+        "additionalProperties": false
+      },
+      "description": "What the answer drew on, as facts for the gate to check against the owner's rules. Never sent on."
     }
   },
-  "required": ["status", "answer"],
+  "required": ["status", "answer", "used"],
   "additionalProperties": false
 }

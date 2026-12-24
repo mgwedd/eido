@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAccessValue",
+  "description": "What the owner signs when they open access (ADR 0023): the whole new rules, and the hash of the rules in force when they looked, so a signature never replaces a state the owner did not see.",
+  "type": "object",
+  "properties": {
+    "rules": {
+      "$ref": "gate-access-rules.schema.json"
+    },
+    "replaces": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": ["rules", "replaces"],
+  "additionalProperties": false
+}

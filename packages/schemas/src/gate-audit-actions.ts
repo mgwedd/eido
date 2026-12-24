@@ -111,6 +111,7 @@ const LABELS = {
   "owner_config.rejected": "Your addresses and folders could not be read",
   "files.roots.changed": "You changed the folders eido may use",
   "drive.folders.changed": "You changed the Proton Drive folders",
+  "access.rules.changed": "You changed who gets what",
   "pass.settings.changed": "You changed the Proton Pass settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "inference.routes.changed": "You changed which AI models are used",

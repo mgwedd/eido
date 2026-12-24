@@ -1,0 +1,121 @@
+import type { AccessHide } from "../generated/types"
+import { maskText, maskedText, sensitiveText } from "./mask"
+import type { AccessSegment, MaskOptions } from "./mask"
+
+// What a reader gets of one item at a point on the scale (ADR 0023). `see` runs from 0 to 100 and
+// passes through zones that hold different things; inside "a summary" it is truly continuous,
+// because it sets how long the summary may be.
+
+export type SeeZone =
+  "nothing" | "count" | "who" | "about" | "summary" | "every"
+
+export function seeZone(see: number): SeeZone {
+  if (see <= 0) return "nothing"
+  if (see <= 10) return "count"
+  if (see <= 20) return "who"
+  if (see < 30) return "about"
+  return see < 96 ? "summary" : "every"
+}
+
+const SHORTEST = 80
+const LONGEST = 4_000
+
+/** The most characters a summary may have at this point on the scale, for a text this long. */
+export function summaryCap(see: number, length: number): number {
+  if (seeZone(see) !== "summary") return 0
+  return Math.min(
+    LONGEST,
+    Math.max(SHORTEST, Math.round((length * (see - 15)) / 90))
+  )
+}
+
+export type AccessItem = {
+  id: string
+  /** Who it is from or with, as eido shows it. */
+  who?: string
+  /** Every name eido knows on it, for hiding them in the text. */
+  names?: readonly string[]
+  when?: string
+  /** Its subject or title. */
+  about?: string
+  /** Its whole text, and a summary of it within `summaryCap`. */
+  text?: string
+  summary?: string
+  /** The model on the Mac marked it as sensitive. */
+  sensitive?: boolean
+}
+
+export type AccessItemView = {
+  id: string
+  who?: AccessSegment[]
+  when?: AccessSegment[]
+  about?: AccessSegment[]
+  text?: AccessSegment[]
+  summarized?: true
+  /** The owner hides sensitive subjects and this is one: only that it is there. */
+  withheld?: true
+}
+
+const hiddenWhole = (
+  hide: readonly AccessHide[],
+  kind: AccessHide,
+  value: string,
+  options: MaskOptions
+): AccessSegment[] =>
+  hide.includes(kind) ? [{ hidden: kind }] : maskText(value, options)
+
+/** One item as a reader gets it; undefined when it gets nothing, `count` when only that it is there. */
+export function viewItem(
+  item: AccessItem,
+  level: { see: number; hide: readonly AccessHide[] },
+  terms: MaskOptions["terms"]
+): AccessItemView | "count" | undefined {
+  const zone = seeZone(level.see)
+  if (zone === "nothing") return undefined
+  if (zone === "count") return "count"
+  const names = [
+    ...(item.names ?? []),
+    ...(item.who === undefined ? [] : [item.who]),
+  ]
+  const options: MaskOptions = { hide: level.hide, names, terms }
+  if (
+    level.hide.includes("sensitive") &&
+    (item.sensitive === true ||
+      [item.who, item.about].some(
+        (text) => text !== undefined && sensitiveText(text, terms)
+      ))
+  )
+    return { id: item.id, withheld: true }
+  const view: AccessItemView = { id: item.id }
+  if (item.who !== undefined)
+    view.who = hiddenWhole(level.hide, "people", item.who, options)
+  if (item.when !== undefined)
+    view.when = level.hide.includes("when")
+      ? [{ hidden: "when" }]
+      : [{ text: item.when }]
+  if (zone === "who") return view
+  if (item.about !== undefined) view.about = maskText(item.about, options)
+  if (zone === "about") return view
+  if (zone === "every") {
+    if (item.text !== undefined) view.text = maskText(item.text, options)
+    return view
+  }
+  if (item.summary !== undefined) {
+    const cap = summaryCap(level.see, (item.text ?? item.summary).length)
+    view.text = maskText(item.summary.slice(0, cap), options)
+    view.summarized = true
+  }
+  return view
+}
+
+/** The view as plain strings, the shape that leaves the Mac. */
+export function plainView(
+  view: AccessItemView
+): Record<string, string | boolean> {
+  return Object.fromEntries(
+    Object.entries(view).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? maskedText(value) : value,
+    ])
+  )
+}

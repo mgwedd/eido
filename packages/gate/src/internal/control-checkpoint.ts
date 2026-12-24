@@ -135,6 +135,7 @@ type ValueKind =
   | "assistant-access"
   | "proton-pass"
   | "proton-drive"
+  | "access-rules"
 const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["policy", "approved_policy"],
   ["sensitivity", "approved_sensitivity"],
@@ -145,6 +146,7 @@ const VALUE_TABLES: readonly (readonly [ValueKind, string])[] = [
   ["assistant-access", "approved_assistant_access"],
   ["proton-pass", "approved_proton_pass"],
   ["proton-drive", "approved_proton_drive"],
+  ["access-rules", "approved_access_rules"],
 ]
 
 // Audit actions that move control state. The newest one's sequence and row hash are bound into
@@ -160,6 +162,7 @@ const CONTROL_ACTIONS = [
   "assistant.access.changed",
   "pass.settings.changed",
   "drive.folders.changed",
+  "access.rules.changed",
   "credential.registered",
   "credential.revoked",
   "connector.disabled_unanchored",
