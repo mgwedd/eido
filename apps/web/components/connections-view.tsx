@@ -36,6 +36,7 @@ import {
   connectionsFrom,
   firstChosen,
   onConnectionsChanged,
+  countLine,
   shortList,
   type ConnectionsData,
 } from "@/lib/connections"
@@ -286,7 +287,7 @@ export function ConnectionsBody({
         {only === undefined ? (
           <div className="flex flex-col gap-2">
             <p role="status" className="sr-only" data-slot="count">
-              {`${all.filter(({ mark }) => mark !== "none").length} of ${all.length} connected`}
+              {countLine(all)}
             </p>
             <ConnectionGraph
               connections={shown}

@@ -261,6 +261,7 @@ function RecoveryCancelView() {
         </p>
         <RecoveryKeyPanel
           recoveryKey={replacementKey}
+          done="Done"
           onContinue={() => {
             unsavedKey = null
             setReplacementKey(null)
