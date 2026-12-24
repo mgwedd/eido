@@ -1,4 +1,6 @@
 import type { AccessHide } from "../generated/types"
+import { foldText } from "./mask-text"
+import type { Span } from "./mask-text"
 
 // What eido can tell for what it is, with where it ends: links, addresses, phone and account
 // numbers, codes and the names it knows (ADR 0012, ADR 0023). The finder in mask.ts runs these
@@ -42,8 +44,6 @@ const LINKS: readonly Rule[] = [
   { label: "email", pattern: EMAIL },
 ]
 const INTERNATIONAL_PHONE = /\+\d[\d\s().-]{6,}\d/g
-const STREET =
-  /\b\d{1,6}\s+(?:[\p{Lu}\d][\p{L}\d.'’-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle)\b\.?/giu
 /** Capitals and digits together, as in a booking or tracking code. */
 const CODE: Rule = {
   label: "code",
@@ -177,7 +177,17 @@ export const escapeRegex = (text: string) =>
 /** Lower case for looking up plain letters; the "iu" flags also match a long s with an s. */
 export const foldCase = (text: string) =>
   text.toLowerCase().replaceAll("\u017F", "s").replaceAll("\u212A", "k")
-export const PLAIN = /^[\x20-\x7e]*$/
+const PLAIN = /^[\x20-\x7e]*$/
+
+/** The words of a name that are long enough to look for. */
+export const nameWords = (name: string): string[] =>
+  foldText(name)
+    .split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
+    .filter((word) => [...word].length >= 2)
+
+/** Whether a text in lower case (`foldCase`) may hold these words, so a pattern is worth building. */
+export const mayHold = (folded: string, words: readonly string[]): boolean =>
+  words.every((word) => !PLAIN.test(word) || folded.includes(foldCase(word)))
 
 const whole = (body: string, flags: string) =>
   new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, flags)
@@ -189,14 +199,9 @@ const whole = (body: string, flags: string) =>
  * each pattern reads the whole text.
  */
 function namePatterns(name: string, text: string, folded: string): RegExp[] {
-  const clean = name.normalize("NFKC").trim()
-  const parts = clean
-    .split(/[^\p{L}\p{M}\p{N}'’-]+/u)
-    .filter((part) => [...part].length >= 2)
+  const parts = nameWords(name)
   if (parts.length === 0) return []
-  const full = parts.every(
-    (part) => !PLAIN.test(part) || folded.includes(part.toLowerCase())
-  )
+  const full = mayHold(folded, parts)
     ? [whole(parts.map(escapeRegex).join("[\\s,.]+"), "giu")]
     : []
   const single = parts
@@ -240,11 +245,7 @@ const joins = (text: string, index: number) =>
  * Widens a match that stops inside a word or a run of digits to the whole of it, so no part of
  * the number stays readable next to its label.
  */
-function wholeRun(
-  text: string,
-  start: number,
-  end: number
-): { start: number; end: number } {
+function wholeRun(text: string, start: number, end: number): Span {
   for (;;) {
     if (at(text, start - 1, WORD_CHARACTER)) start -= 1
     else if (start > 1 && joins(text, start - 1)) start -= 2
@@ -259,12 +260,7 @@ function wholeRun(
 }
 
 /** A find: where it stands, and how long the longest single match in it was, which names it. */
-export type Found = {
-  start: number
-  end: number
-  label: PrivateLabel
-  longest: number
-}
+export type Found = Span & { label: PrivateLabel; longest: number }
 
 function* overlappingFinds(text: string, pattern: RegExp) {
   pattern.lastIndex = 0
@@ -320,21 +316,25 @@ export function joined(spans: readonly Found[]): Found[] {
 
 // An address written out: dana [at] yard [dot] example, dana at yard dot com, dana @ yard . example.
 const HOST_WORD = String.raw`[\p{L}\p{N}][\p{L}\p{N}_-]{0,62}`
+/** A host with its own dots, where a bracket already says that this is an address. */
+const HOST = String.raw`[\p{L}\p{N}_.-]{0,99}[\p{L}\p{N}]`
 const SENDER = String.raw`[\p{L}\p{N}._%+-]{1,64}`
 const BRACKET_AT = String.raw`[\[({<]\s*at\s*[\])}>]`
 const BRACKET_DOT = String.raw`\s*[\[({<]\s*dot\s*[\])}>]\s*`
 const DOT = String.raw`(?:\s*\.\s*|\s+dot\s+|${BRACKET_DOT})`
 // A spelled-out at is common English ("lunch at noon"), so there the dot must be tight or spelled
-// out and the last word must start with a letter, as a top-level domain does ("at 3.30" is a time).
-const TIGHT_DOT = String.raw`(?:\.|\s+dot\s+|${BRACKET_DOT})`
+// out, and after a tight one the last word must start with a letter, as a top-level domain does
+// ("at 3.30" is a time).
+const SPELLED_DOT = String.raw`(?:\s+dot\s+|${BRACKET_DOT})`
+const TIGHT_DOT = String.raw`(?:\.|${SPELLED_DOT})`
 const LAST_WORD = String.raw`\p{L}[\p{L}\p{N}-]{0,62}`
 const WRITTEN_OUT: readonly RegExp[] = [
   new RegExp(
-    String.raw`${SENDER}\s*${BRACKET_AT}\s*${HOST_WORD}(?:${DOT}${HOST_WORD}){0,4}`,
+    String.raw`${SENDER}\s*${BRACKET_AT}\s*${HOST}(?:${DOT}${HOST}){0,4}`,
     "giu"
   ),
   new RegExp(
-    String.raw`${SENDER}\s+at\s+${HOST_WORD}(?:${TIGHT_DOT}${HOST_WORD}){0,4}${TIGHT_DOT}${LAST_WORD}`,
+    String.raw`${SENDER}\s+at\s+${HOST_WORD}(?:${TIGHT_DOT}${HOST_WORD}){0,4}(?:\.${LAST_WORD}|${SPELLED_DOT}${HOST_WORD})`,
     "giu"
   ),
   new RegExp(
@@ -347,7 +347,7 @@ const ADDRESS_SIGNS: readonly RegExp[] = [
   // user@host, with a dot in the host or not.
   /[\p{L}\p{N}._%+-]@[\p{L}\p{N}[]/gu,
   // Letters spaced out on either side of the @: "a v e r y @ x", "x @ e x a m p l e".
-  /(?:[\p{L}\p{N}]\s){2,}@|@\s?(?:[\p{L}\p{N}]\s){2,}/gu,
+  /(?:[\p{L}\p{N}]\s){2}@|@\s?(?:[\p{L}\p{N}]\s){2}/gu,
 ]
 
 /** Whether a folded text holds something that reads as a mail address, in any of those forms. */
@@ -357,9 +357,8 @@ export const readsAsAddress = (text: string): boolean =>
 /** These may hold a link or an address, so they read the text with nothing taken out. */
 const AROUND_LINKS: readonly Rule[] = [
   ...WRITTEN_OUT.map((pattern) => ({ label: "email" as const, pattern })),
-  // One street can end where the next one starts, or take a phone number for its house number.
-  { label: "address", pattern: STREET, overlapping: true },
-  // With the letter after a house number, and the flat after the street.
+  // With the letter after a house number, and the flat after the street. One street can end where
+  // the next one starts, or take a phone number for its house number.
   {
     label: "address",
     overlapping: true,
@@ -440,12 +439,12 @@ export function exactFinder(options: {
         .flatMap((name) => namePatterns(name, text, folded))
         .map((pattern) => [String(pattern), pattern])
     )
-    const found: Found[] = []
+    let found: Found[] = []
     let rest = text
     for (const rule of LINKS) {
       const links = spansOf(rest, rule)
       rest = blanked(rest, links)
-      if (wanted(rule)) found.push(...links)
+      if (wanted(rule)) found = found.concat(links)
     }
     const rules: Rule[] = [
       ...[...people.values()].map((pattern) => ({

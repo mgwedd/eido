@@ -401,6 +401,7 @@ const sameList = (a: readonly unknown[], b: readonly unknown[]): boolean =>
 export const sameRules = (a: GateAccessRules, b: GateAccessRules): boolean =>
   a.edition === b.edition &&
   a.dial === b.dial &&
+  a.linesOnly === b.linesOnly &&
   sameList(a.groups, b.groups) &&
   sameList(a.lines, b.lines)
 

@@ -1,0 +1,519 @@
+// Builds fixtures/access/before-access-rules.{sql,json}: a control database, its protected record
+// and what each party could do with it, all by the gate as it was before the access rules
+// (f500eb4a). It imports that gate's code, so it does not build here. To run it again, unpack that
+// commit, copy this file to packages/gate/src/internal/assistant/make-before.test.ts, and run it
+// with EIDO_FIXTURE_DIR set to the folder to write to.
+import { createHash } from "node:crypto"
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+import {
+  ASSISTANT_SURFACES,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+} from "@eido/schemas"
+import type { GateAssistantAccess, Intent } from "@eido/schemas"
+import { expect, it, vi } from "vitest"
+import { issueNonce, verifyApproval } from "../approvals"
+import { pinManifest, prepareManifestPin } from "../connectors"
+import {
+  attachControlCheckpoint,
+  MemoryControlStore,
+} from "../control-checkpoint"
+import type { PreparedControlApproval } from "../control-approvals"
+import { openControlDb } from "../control-db"
+import { beginRegistration, registerCredential } from "../credentials"
+import type { GateRequest, Reply } from "../http"
+import { propose, transition } from "../intents"
+import { loadPolicy, preparePolicyChange, setPolicyOverrides } from "../policy"
+import {
+  assertion,
+  deviceChallenge,
+  registration,
+  sample,
+  testAuthenticator,
+  WEBAUTHN,
+} from "../test-fixtures"
+import {
+  grantedTools,
+  prepareAssistantAccess,
+  setAssistantAccess,
+} from "./access"
+import { recipientDomains } from "./email-rules"
+import { createAssistantServer } from "./mcp"
+import type { AssistantWork } from "./work"
+
+const NOW = Date.parse("2026-12-20T09:00:00.000Z")
+const POLICY = {
+  dataDir: "/nonexistent",
+  ownerAddresses: ["owner@example.com"],
+  allowedRoots: ["notes"],
+}
+
+const todo = (id: string, name: string, extra: object = {}) => ({
+  id,
+  name,
+  status: "open",
+  notes: "",
+  tags: [],
+  area: null,
+  project: null,
+  dueDate: null,
+  activationDate: null,
+  modificationDate: null,
+  creationDate: null,
+  ...extra,
+})
+const TODOS = [
+  todo("t1", "Buy stamps", { notes: "Two sheets", dueDate: "2026-12-22" }),
+  todo("t2", "Call 555-010-0123 about the boat"),
+  todo("t3", "Ask the doctor for the biopsy results"),
+]
+const event = (id: string, title: string, location: string) => ({
+  id,
+  calendarId: "c1",
+  title,
+  start: "2026-12-21T10:00:00.000Z",
+  end: "2026-12-21T11:00:00.000Z",
+  allDay: false,
+  location,
+  notes: "Bring the papers",
+  hasAttendees: false,
+  recurring: false,
+  modifiedAt: "2026-12-19T09:00:00.000Z",
+})
+const PROJECT = {
+  id: "p1",
+  name: "Boat",
+  area: null,
+  status: "open",
+  headings: [],
+  todoCount: 1,
+  notes: "",
+  dueDate: null,
+  activationDate: null,
+  tags: [],
+}
+/** What the gate's connectors answer, by path. */
+const DATA: Readonly<Record<string, unknown>> = {
+  ...Object.fromEntries(
+    ["Inbox", "deadline"].map((list) => [
+      `/things/lists/${list}`,
+      { items: TODOS },
+    ])
+  ),
+  ...Object.fromEntries(TODOS.map((item) => [`/things/items/${item.id}`, item])),
+  "/things/projects": { projects: [PROJECT] },
+  "/things/areas": { areas: [{ id: "a1", name: "Home" }] },
+  "/things/tags": { tags: ["errand"] },
+  "/apple/calendars": {
+    calendars: [{ id: "c1", title: "Home", writable: true }],
+  },
+  "/apple/events": {
+    events: [
+      event("e1", "Lunch with Ada", "12 Harbor Street"),
+      event("e2", "Oncology appointment", "Clinic"),
+    ],
+  },
+  "/apple/reminder-lists": {
+    calendars: [{ id: "l1", title: "Errands", writable: true }],
+  },
+  "/apple/reminders": {
+    reminders: [
+      {
+        id: "r1",
+        listId: "l1",
+        title: "Water the plants",
+        notes: "",
+        due: null,
+        completed: false,
+        completedAt: null,
+        modifiedAt: "2026-12-19T09:00:00.000Z",
+      },
+    ],
+  },
+}
+/** What core answers, by job. */
+const CORE: Readonly<Record<string, unknown>> = {
+  reply_tracking: {
+    owed: { count: 1, oldestDays: 2 },
+    waiting: { count: 0, oldestDays: null },
+    threads: [
+      { direction: "owed", counterparty: "Ada", subject: "The boat", days: 2 },
+    ],
+  },
+  ask: { status: "answered", answer: "The survey is on Tuesday." },
+}
+
+type Call = { tool: string; args: Record<string, unknown> }
+const email = (to: string[], subject: string, body = "See you then."): Call => ({
+  tool: "propose_email",
+  args: { to, subject, body },
+})
+const CALLS: readonly Call[] = [
+  { tool: "approvals_waiting", args: {} },
+  { tool: "connector_health", args: {} },
+  { tool: "reply_tracking", args: {} },
+  { tool: "ask_local", args: { question: "When is the survey?" } },
+  { tool: "things_list", args: { list: "Inbox" } },
+  { tool: "things_due", args: {} },
+  ...TODOS.map(({ id }) => ({ tool: "things_todo", args: { id } })),
+  { tool: "things_projects", args: {} },
+  { tool: "things_areas_tags", args: {} },
+  { tool: "calendar_busy", args: {} },
+  { tool: "calendar_events", args: {} },
+  { tool: "calendar_list", args: {} },
+  { tool: "reminders_list", args: {} },
+  { tool: "propose_things_todo", args: { title: "Order rope" } },
+  { tool: "propose_things_todo", args: { title: "Pay 1200 to the doctor" } },
+  { tool: "propose_things_schedule", args: { id: "t1", when: "today" } },
+  { tool: "propose_things_complete", args: { id: "t1" } },
+  { tool: "propose_things_update", args: { id: "t1", title: "Stamps" } },
+  { tool: "propose_things_update", args: { id: "t1", when: "today" } },
+  { tool: "propose_things_cancel", args: { id: "t1" } },
+  { tool: "propose_things_project", args: { title: "Fence" } },
+  { tool: "propose_reminder", args: { listId: "l1", title: "Call" } },
+  { tool: "propose_reminder_complete", args: { id: "r1" } },
+  {
+    tool: "propose_calendar_event",
+    args: {
+      calendarId: "c1",
+      title: "Survey",
+      start: "2026-12-26T12:00:00Z",
+      end: "2026-12-26T13:00:00Z",
+    },
+  },
+  {
+    tool: "propose_calendar_event_update",
+    args: { id: "e1", calendarId: "c1", title: "Dinner with Ada" },
+  },
+  email(["pat@harbor.example"], "Slip for March"),
+  email(["pat@harbor.example"], "Read this", "See https://harbor.example/x"),
+  email(["sales@harbor.example"], "Slip for April"),
+  email(["lee@northpier.example"], "The survey"),
+  email(["kim@northpier.example"], "The survey too"),
+  email(["ann@quayworks.example"], "A quote"),
+  email(["someone@gmail.com"], "Hello"),
+  email(["lee@northpier.example", "sales@harbor.example"], "Both of you"),
+]
+const OWN: readonly Intent["kind"][] = [
+  "email.draft",
+  "email.label",
+  "email.archive",
+  "email.markRead",
+  "email.send",
+  "email.reply",
+  "email.trash",
+  "things.add_todo",
+  "things.update_todo",
+  "things.complete_todo",
+  "apple.event_create",
+  "apple.reminder_create",
+]
+
+/** The owner, with one passkey. */
+function gateOf(path: string, record?: string) {
+  const store = new MemoryControlStore()
+  store.value = record
+  const db = openControlDb(path)
+  const guard = attachControlCheckpoint(db, { store })
+  expect(guard.denied()).toBeUndefined()
+  return {
+    db,
+    store,
+    close: () => {
+      guard.close()
+      db.close()
+    },
+  }
+}
+
+async function build(path: string): Promise<string> {
+  const { db, store, close } = gateOf(path)
+  const owner = testAuthenticator()
+  const begun = beginRegistration(db, "admin")
+  if (!begun.ok) throw new Error("enrolment refused")
+  expect(
+    registerCredential(db, WEBAUTHN, "admin", registration(owner, begun.challenge))
+      .ok
+  ).toBe(true)
+  const sign = (p: PreparedControlApproval) => ({
+    config: WEBAUTHN,
+    request: {
+      id: p.id,
+      nonce: p.nonce,
+      assertion: assertion(
+        owner,
+        createHash("sha256")
+          .update(
+            JSON.stringify([
+              "eido.control.v1",
+              p.purpose,
+              p.target,
+              p.id,
+              p.payloadHash,
+              p.nonce,
+            ])
+          )
+          .digest("base64url")
+      ),
+    },
+  })
+  for (const name of ["things", "apple-eventkit", "gmail"]) {
+    const checked = validateConnectorManifest(
+      structuredClone(REVIEWED_MANIFESTS[name])
+    )
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    pinManifest(
+      db,
+      checked.value,
+      "owner",
+      sign(prepareManifestPin(db, checked.value))
+    )
+  }
+  const { policy } = loadPolicy(db, POLICY)
+  const wait = (intent: Intent, remote: boolean): string => {
+    const result = propose(db, policy, {
+      intent:
+        intent.kind === "email.send"
+          ? { ...intent, recipientDomains: recipientDomains(db, intent.args) }
+          : intent,
+      origin: "task",
+      rationale: "",
+      ...(remote ? { remote: true } : {}),
+    })
+    if (!result.ok || result.tier !== "approval") throw new Error("not waiting")
+    return result.intentId
+  }
+  // An email the owner approved and that went, so its address and its domain are known.
+  const sent = wait(
+    sample("email.send", { to: ["lee@northpier.example"], subject: "First" }),
+    true
+  )
+  const nonce = issueNonce(db, sent)
+  if (!nonce.ok) throw new Error(nonce.code)
+  expect(
+    verifyApproval(db, WEBAUTHN, {
+      intentId: sent,
+      nonce: nonce.nonce,
+      assertion: assertion(
+        owner,
+        deviceChallenge(nonce.payloadHash, sent, nonce.nonce)
+      ),
+    }).ok
+  ).toBe(true)
+  transition(db, sent, "executed", "executor")
+
+  const overlay = {
+    version: 1,
+    tiers: { "email.archive": "approval" },
+  }
+  setPolicyOverrides(db, overlay, "approver", sign(preparePolicyChange(db, overlay)))
+  const table = (email: GateAssistantAccess["email"]): GateAssistantAccess => ({
+    tools: [
+      { name: "propose_things_todo", enabled: true, approval: "auto" },
+      { name: "propose_things_update", enabled: true, approval: "each" },
+      { name: "propose_things_schedule", enabled: true, approval: "policy" },
+      { name: "propose_things_complete", enabled: true, approval: "auto" },
+      { name: "propose_things_cancel", enabled: false },
+      { name: "propose_email", enabled: true, approval: "rules" },
+      { name: "reply_tracking", enabled: true },
+      { name: "ask_local", enabled: true },
+    ],
+    ...(email === undefined ? {} : { email }),
+  })
+  // Signed once as suggested, then again with the owner's edits.
+  for (const [allow, ask] of [
+    [[], []],
+    [["pat@harbor.example"], ["sales@harbor.example"]],
+  ]) {
+    const value = table({
+      business: "known_address",
+      holdSensitive: true,
+      perDay: 10,
+      allow: allow ?? [],
+      ask: ask ?? [],
+    })
+    setAssistantAccess(db, value, sign(prepareAssistantAccess(db, value)))
+  }
+  // What waits on the day of the update: two of Claude's and one of eido's own. One email of
+  // Claude's had gone under the rules.
+  expect(await claude(db, email(["ann@quayworks.example"], "A slip"))).toBe(
+    "waits"
+  )
+  expect(
+    await claude(db, {
+      tool: "propose_things_update",
+      args: { id: "t1", deadline: "2026-12-30" },
+    })
+  ).toBe("waits")
+  expect(await claude(db, email(["pat@harbor.example"], "It went"))).toBe("runs")
+  wait(sample("email.trash"), false)
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+  const record = store.value
+  close()
+  if (record === undefined) throw new Error("no record")
+  return record
+}
+
+const dataPlane = (request: GateRequest): Reply => {
+  const found = DATA[request.path]
+  return found === undefined
+    ? { status: 404, body: { code: "not_found", message: "not found" } }
+    : { status: 200, body: found }
+}
+
+/** What became of the newest proposal, when there is one more than before. */
+const stored = (db: DatabaseSync, before: number) => {
+  const rows = db.prepare("SELECT tier, state FROM intents ORDER BY rowid").all()
+  return rows.length > before ? rows.at(-1) : undefined
+}
+const count = (db: DatabaseSync) =>
+  Number(db.prepare("SELECT COUNT(*) AS n FROM intents").get()?.["n"])
+
+/** `offered: false`, what was read, or whether the proposal runs or waits. */
+async function claude(db: DatabaseSync, { tool, args }: Call) {
+  const { policy } = loadPolicy(db, POLICY)
+  const grants = () => grantedTools(db, ASSISTANT_SURFACES)
+  const work: AssistantWork = {
+    ask: (job) => Promise.resolve(CORE[job.kind]),
+    route: () => undefined,
+    stop: () => undefined,
+  }
+  const server = createAssistantServer(
+    {
+      grants,
+      context: () => ({
+        db,
+        policy,
+        dataPlane,
+        work,
+        execute: () => Promise.resolve(undefined),
+        mailSenders: () =>
+          Promise.resolve([
+            { connector: "gmail" as const, address: "owner@example.com" },
+          ]),
+        now: () => NOW,
+      }),
+    },
+    () => NOW
+  )
+  if (!grants().some((grant) => grant.tool.name === tool)) return "not offered"
+  const before = count(db)
+  const reply = await server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: tool, arguments: args },
+  })
+  const row = stored(db, before)
+  if (row !== undefined) return row["tier"] === "auto" ? "runs" : "waits"
+  if (reply === undefined || !("result" in reply))
+    throw new Error(`${tool}: ${JSON.stringify(reply)}`)
+  const result = reply.result as {
+    isError?: boolean
+    structuredContent?: unknown
+    content: { text: string }[]
+  }
+  if (result.isError === true) throw new Error(`${tool}: ${JSON.stringify(result)}`)
+  return JSON.parse(result.content[0]?.text ?? "") as unknown
+}
+
+function own(db: DatabaseSync, kind: Intent["kind"]) {
+  const { policy } = loadPolicy(db, POLICY)
+  const result = propose(db, policy, {
+    intent: sample(kind),
+    origin: "reactive",
+    rationale: "",
+  })
+  if (!result.ok) return "refused"
+  return result.tier === "auto" ? "runs" : "waits"
+}
+
+const literal = (value: unknown): string =>
+  value === null
+    ? "NULL"
+    : typeof value === "number" || typeof value === "bigint"
+      ? String(value)
+      : typeof value === "string"
+        ? `'${value.replaceAll("'", "''")}'`
+        : (() => {
+            throw new Error("no such value in this database")
+          })()
+
+/** The whole database as SQL: the tables, their rows, then what hangs on them. */
+function dump(db: DatabaseSync): string {
+  const made = (types: string) =>
+    db
+      .prepare(
+        `SELECT name, sql FROM sqlite_master WHERE type IN (${types})
+         AND name NOT LIKE 'sqlite_%' ORDER BY rowid`
+      )
+      .all()
+  const tables = made("'table'")
+  const rows = [...tables.map(({ name }) => String(name)), "sqlite_sequence"].flatMap(
+    (name) =>
+      db
+        .prepare(`SELECT * FROM "${name}"`)
+        .all()
+        .map(
+          (row) =>
+            `INSERT INTO "${name}" (${Object.keys(row).join(", ")}) VALUES (${Object.values(row).map(literal).join(", ")});`
+        )
+  )
+  const version = Number(db.prepare("PRAGMA user_version").get()?.["user_version"])
+  return [
+    "PRAGMA foreign_keys = OFF;",
+    "BEGIN;",
+    ...tables.map(({ sql }) => `${String(sql)};`),
+    ...rows,
+    ...made("'index', 'trigger', 'view'").map(({ sql }) => `${String(sql)};`),
+    `PRAGMA user_version = ${String(version)};`,
+    "COMMIT;",
+    "",
+  ].join("\n")
+}
+
+it("writes the fixture", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW })
+  const dir = mkdtempSync(join(tmpdir(), "eido-before-"))
+  const path = join(dir, "control.db")
+  const record = await build(path)
+  let copies = 0
+  const fresh = async <T>(use: (db: DatabaseSync) => T | Promise<T>) => {
+    const copy = join(dir, `copy-${String(copies++)}.db`)
+    copyFileSync(path, copy)
+    const gate = gateOf(copy, record)
+    try {
+      return await use(gate.db)
+    } finally {
+      gate.close()
+    }
+  }
+  const claudeBefore = []
+  for (const call of CALLS)
+    claudeBefore.push({ ...call, before: await fresh((db) => claude(db, call)) })
+  const eidoBefore: Record<string, string> = {}
+  for (const kind of OWN)
+    eidoBefore[kind] = await fresh((db) => own(db, kind))
+  const out = process.env["EIDO_FIXTURE_DIR"]
+  if (out === undefined) throw new Error("set EIDO_FIXTURE_DIR")
+  const sql = await fresh((db) => dump(db))
+  writeFileSync(join(out, "before-access-rules.sql"), sql)
+  writeFileSync(
+    join(out, "before-access-rules.json"),
+    `${JSON.stringify(
+      {
+        now: new Date(NOW).toISOString(),
+        record: JSON.parse(record) as unknown,
+        data: DATA,
+        core: CORE,
+        claude: claudeBefore,
+        eido: eidoBefore,
+      },
+      null,
+      2
+    )}\n`
+  )
+})

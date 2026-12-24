@@ -1,4 +1,21 @@
-import type { GateAccessView } from "@eido/schemas"
+"use client"
+
+import * as React from "react"
+
+import {
+  areaThing,
+  type AccessConfirm,
+  type GateAccessValue,
+  type GateAccessView,
+} from "@eido/schemas"
+import {
+  noticeOf,
+  SaveNotice,
+  type BarNotice,
+} from "@/components/access/access-bar"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import type { AccessSave } from "@/lib/access/api"
+import { levelAt, placeOf } from "@/lib/access/draft"
 import { kindAction } from "@/lib/today"
 
 const SAID = {
@@ -11,14 +28,45 @@ const SAID = {
  * screen and never in a tooltip: without it the rule would read as if it were the whole answer.
  */
 export function AccessCarried({
-  carried = [],
+  view,
   ends,
+  onSave,
+  onEnded,
+  onStale,
 }: {
-  carried: GateAccessView["carried"]
-  /** What puts an end to it, from where this is shown. */
+  view: GateAccessView
+  /** What else puts an end to it, from where this is shown. */
   ends: string
+  onSave: (
+    value: GateAccessValue,
+    strength: AccessConfirm
+  ) => Promise<AccessSave>
+  /** It ended: these rules are in force. */
+  onEnded: (view: GateAccessView) => void
+  /** The rules had changed somewhere else, so nothing ended. */
+  onStale: (view: GateAccessView) => void
 }) {
+  const [busy, setBusy] = React.useState(false)
+  const [notice, setNotice] = React.useState<BarNotice | null>(null)
+  const { rules, hash, carried = [] } = view
   if (carried.length === 0) return null
+  const todos = areaThing("todos")
+  const asks = levelAt(rules, placeOf(rules, todos, "todos"), "claude").act > 0
+
+  /** Sends the rules in force and never a draft, so this one tap can open nothing. */
+  async function end() {
+    setBusy(true)
+    setNotice(null)
+    const outcome = await onSave(
+      { rules: { ...rules, linesOnly: true }, replaces: hash },
+      "tap"
+    )
+    setBusy(false)
+    if (outcome.status === "saved") return onEnded(outcome.view)
+    if (outcome.status === "stale") onStale(outcome.view)
+    setNotice(noticeOf(outcome))
+  }
+
   return (
     <div className="flex flex-col gap-1 text-sm">
       {([2, 1] as const).map((act) => {
@@ -31,6 +79,15 @@ export function AccessCarried({
         )
       })}
       <p className="text-muted-foreground">{ends}</p>
+      <SaveNotice notice={notice} />
+      <ConfirmButton
+        strength="tap"
+        action={asks ? "Ask me every time" : "Stop these"}
+        variant="outline"
+        className="my-1 min-h-11 self-start"
+        busy={busy}
+        onConfirm={end}
+      />
     </div>
   )
 }

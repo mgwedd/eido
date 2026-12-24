@@ -5,9 +5,23 @@ import {
   foldCase,
   joined,
   LABEL_KIND,
-  PLAIN,
+  mayHold,
+  nameWords,
 } from "./exact"
 import type { Found, PrivateLabel } from "./exact"
+import { findSecrets } from "./mask-secrets"
+import {
+  MONEY,
+  MONTH,
+  foldKeepingPlace,
+  foldText,
+  placesOf,
+  sentences,
+} from "./mask-text"
+import type { Span } from "./mask-text"
+
+export { holdsPassword } from "./mask-secrets"
+export { foldText, sentences } from "./mask-text"
 
 // Takes the hidden kinds out of a text before a reader outside the Mac gets it (ADR 0023). The
 // gate runs it on what leaves, and the owner's test bench runs the same function, so what they
@@ -33,87 +47,19 @@ export type MaskOptions = {
   patterns?: Readonly<Record<string, string>>
 }
 
-const INVISIBLE = /[\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u2064\uFEFF]/gu
-
-/** Folds look-alike characters and drops invisible ones, so neither hides a match. */
-export function foldText(text: string): string {
-  return text.normalize("NFKC").replace(INVISIBLE, "")
-}
-
-// Characters that can melt into the one before them when a text is folded: marks, the vowels and
-// final consonants of Hangul, and the halfwidth forms of both and of the voiced marks.
-const JOINS = "\\p{M}\\u1160-\\u11FF\\u3131-\\u318E\\uFF9E-\\uFFDC"
-const PIECE = new RegExp(`[^${JOINS}]?[${JOINS}]*`, "gu")
-
-/** A folded text, with the way from it to the text as given and back. */
-type Folded = {
-  text: string
-  /** The folded stretch that holds this stretch of the given text. */
-  fold: (start: number, end: number) => { start: number; end: number }
-  /** The stretch of the given text that became this stretch of the folded one. */
-  unfold: (start: number, end: number) => { start: number; end: number }
-}
-
-function foldKeepingPlace(raw: string): Folded {
-  const whole = foldText(raw)
-  if (whole === raw) {
-    const same = (start: number, end: number) => ({ start, end })
-    return { text: raw, fold: same, unfold: same }
-  }
-  let text = ""
-  // Where the piece each character belongs to starts and ends in the other text.
-  const rawStart: number[] = []
-  const rawEnd: number[] = []
-  const textStart: number[] = []
-  const textEnd: number[] = []
-  let read = 0
-  for (const { 0: piece } of raw.matchAll(PIECE)) {
-    const folded = foldText(piece)
-    for (let i = 0; i < folded.length; i++) {
-      rawStart.push(read)
-      rawEnd.push(read + piece.length)
-    }
-    for (let i = 0; i < piece.length; i++) {
-      textStart.push(text.length)
-      textEnd.push(text.length + folded.length)
-    }
-    text += folded
-    read += piece.length
-    // What is dropped goes with the character before it.
-    if (folded === "" && rawEnd.length > 0) rawEnd[rawEnd.length - 1] = read
-  }
-  return {
-    text,
-    fold: (start, end) => ({
-      start: textStart[start] ?? text.length,
-      end: textEnd[end - 1] ?? text.length,
-    }),
-    unfold: (start, end) => ({
-      start: rawStart[start] ?? raw.length,
-      end: rawEnd[end - 1] ?? raw.length,
-    }),
-  }
-}
-
-/** Sentences, each with the space after it. A title such as "Dr." does not end one. */
-export function sentences(text: string): { at: number; text: string }[] {
-  const found: { at: number; text: string }[] = []
-  const ends = /(?:[.!?]+["')\]]*\s+|\n+)/g
-  let start = 0
-  for (const end of text.matchAll(ends)) {
-    const stop = end.index + end[0].length
-    if (
-      /\b(?:Dr|Mr|Mrs|Ms|Prof|St|No|vs|e\.g|i\.e)$/i.test(
-        text.slice(start, end.index)
-      ) &&
-      end[0].startsWith(".")
-    )
-      continue
-    found.push({ at: start, text: text.slice(start, stop) })
-    start = stop
-  }
-  if (start < text.length) found.push({ at: start, text: text.slice(start) })
-  return found
+/** The owner's words for sensitive subjects as one pattern, or undefined when there are none. */
+function termPattern(terms: MaskOptions["terms"]): RegExp | undefined {
+  const words = Object.values(terms)
+    .flat()
+    .map((term) => escape(term.trim()))
+    .filter((term) => term !== "")
+  // Beside a letter of another script a word still stands alone, so \b counts too.
+  return words.length === 0
+    ? undefined
+    : new RegExp(
+        `(?:(?<![\\p{L}\\p{N}])|\\b)(?:${words.join("|")})(?:(?![\\p{L}\\p{N}])|\\b)`,
+        "iu"
+      )
 }
 
 /** Whether the text is about one of the owner's sensitive subjects. */
@@ -121,50 +67,16 @@ export function sensitiveText(
   text: string,
   terms: MaskOptions["terms"]
 ): boolean {
+  const about = termPattern(terms)
   // Dropping an invisible character can join a word to the next one, so both are read.
-  const forms = new Set([text, foldText(text)])
-  return Object.values(terms).some((list) =>
-    list.some((term) => {
-      if (term.trim() === "") return false
-      // Beside a letter of another script a word still stands alone, so \b counts too.
-      const word = new RegExp(
-        `(?:(?<![\\p{L}\\p{N}])|\\b)${escape(term.trim())}(?:(?![\\p{L}\\p{N}])|\\b)`,
-        "iu"
-      )
-      return [...forms].some((form) => word.test(form))
-    })
+  return (
+    about !== undefined &&
+    [text, foldText(text)].some((form) => about.test(form))
   )
 }
 
-const SECRET_WORD =
-  /\b(?:pass ?(?:word|code|phrase)|pwd|pin|cvv|cvc|otp|codes?|log(?:ging|ged)?[- ]?in|sign(?:ing|ed)?[- ]?in|one[- ]time|2fa|verif\w{1,12}|token|secret|api key|(?:recovery|seed) (?:key|phrase|words?)|combination|lock ?box|door code|gate code)\b/iu
-/** A value a secret word points at: digits, spaced or not, or a word with a digit in it. */
-const SECRET_VALUE =
-  /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,60}|\b\d(?:[ -]?\d){3,11}\b/gu
-const SECRET_SAID =
-  /\b(?:pass ?(?:word|code|phrase)|pwd|pin|secret|token|recovery key)\b(?:\s+(?:for|to)\s+[^\n:=]{1,40}?)?\s*(?:is|are|was|:|=|-|\u2013|\u2014)+\s*["'\u201C]?([^\s"'\u201D]{3,80})/giu
-
-/** What stands after these is the secret whole, spaces and all. */
-const SECRET_REST: readonly RegExp[] = [
-  /\b(?:pass ?(?:word|phrase)|passwd|pwd|pw|(?:recovery|seed) (?:key|phrase|words?))\b[^\n:=]{0,40}[:=][ \t]*([^\n]{3,300})/giu,
-  /\bpass[ \t]*[:=][ \t]*([^\n]{3,300})/giu,
-  /\b(?:pass ?(?:word|code|phrase)|pwd|pin)\b[^\n"\u201C]{0,40}["\u201C]([^"\u201D\n]{3,80})/giu,
-  // A code of letters alone, which only its capitals tell from a word.
-  /\b[Cc](?:ode|ODE)s?\b[ \t]*(?:is|are|:|=|-)+\s*([A-Z0-9][A-Z0-9-]{3,30})\b/gu,
-]
-const PASSWORD_WORD =
-  /\b(?:pass ?(?:word|code|phrase)s?|passwd|pwd|pin|(?:recovery|seed) (?:key|phrase|words?)|log[- ]?in|combination)\b/iu
-
-const SECRETS: readonly RegExp[] = [
-  /-----BEGIN [A-Z ]{3,40}-----[\s\S]{0,8000}?(?:-----END [A-Z ]{3,40}-----|$)/g,
-  /\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[abprs]|AKIA|AIza|eyJ)[-_A-Za-z0-9.]{12,}/g,
-  /\b\d{3}-\d{2}-\d{4}\b/g,
-  // A link that carries a long random part signs someone in or resets something.
-  /\bhttps?:\/\/[^\s<>"']*(?=[^\s<>"'/?&=]*\d)[A-Za-z0-9_-]{16,}[^\s<>"']*/gi,
-]
-
 const NUMBERS: readonly RegExp[] = [
-  /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s+(?:number|no\.?|id|code|ending(?: in)?|#))?\s*[:#]?\s*[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
+  /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s+(?:number|no\.?|id|code|ending(?: in)?|#))?\s*(?:[:#]\s*)?[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
   /\b[A-Z]{2}\d{2}[ ]?(?:[A-Z0-9]{4}[ ]?){2,7}[A-Z0-9]{0,4}\b/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d(?:[ .-]?\d){7,}(?![\d,])/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d{5,}(?![\d,])/g,
@@ -175,13 +87,12 @@ const CONTACT: readonly RegExp[] = [
   /\b[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9-]{1,62}){0,3}\.(?:com|org|net|io|co|us|uk|gov|edu|info|biz|app|dev|me|ai|invalid|example)\b(?:\/[^\s<>"']*)?/giu,
   /(?<![\d$\u20AC\u00A3\u00A5.,])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]\d{3,4}[ .-]?\d{3,4}(?!\d)/g,
   /(?<!\d)\d{3}[ .-]\d{4}(?!\d)/g,
-  /\+\d[\d ().-]{6,20}\d/g,
 ]
 
 const CURRENCY =
   "usd|eur|gbp|cad|aud|nzd|chf|jpy|dollars?|euros?|pounds?|bucks|cents"
 const AMOUNTS: readonly RegExp[] = [
-  /(?:[$\u20AC\u00A3\u00A5\u20B9]|\b(?:usd|eur|gbp|cad|aud|us\$)\s?)\s?-?\d[\d.,]{0,20}\d?(?:\s?(?:k|m|bn|million|billion|thousand))?\b/giu,
+  MONEY,
   new RegExp(
     `\\b\\d[\\d.,]{0,20}(?:\\s?(?:k|m|million|billion|thousand))?\\s?(?:${CURRENCY})\\b`,
     "giu"
@@ -191,8 +102,6 @@ const AMOUNTS: readonly RegExp[] = [
 
 const DAY =
   "mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?"
-const MONTH =
-  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
 const WHEN: readonly RegExp[] = [
   new RegExp(`\\b(?:${DAY})s?\\b`, "giu"),
   new RegExp(
@@ -221,25 +130,18 @@ const PEOPLE: readonly RegExp[] = [
   new RegExp(`${WORD}(?:\\s+(?:de|la|van|von|der|of)?\\s?${WORD}){1,2}`, "gu"),
   new RegExp(`(?<=[\\p{Ll}\\d,;:&]\\s)${WORD}`, "gu"),
   // A name alone on a line, as a greeting or a signature.
-  new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s*,?\\s*(?=\\n|$)`, "gu"),
+  new RegExp(`(?<=^|\\n)\\s{0,8}${WORD}\\s*(?:,\\s*)?(?=\\n|$)`, "gu"),
 ]
 
 /** Only for words the text holds: an item may name hundreds of people. */
 function nameParts(names: readonly string[], text: string): RegExp[] {
   const folded = foldCase(text)
   const forms = names.flatMap((name) => {
-    const parts = foldText(name)
-      .split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
-      .filter((part) => [...part].length >= 2)
-    return [parts.join(" "), ...parts]
+    const words = nameWords(name)
+    return [words.join(" "), ...words]
   })
-  const held = (part: string): boolean =>
-    part !== "" &&
-    part
-      .split(" ")
-      .every((word) => !PLAIN.test(word) || folded.includes(foldCase(word)))
   return [...new Set(forms)]
-    .filter(held)
+    .filter((part) => part !== "" && mayHold(folded, part.split(" ")))
     .map(
       (part) =>
         new RegExp(
@@ -249,22 +151,8 @@ function nameParts(names: readonly string[], text: string): RegExp[] {
     )
 }
 
-/** What mail about a password says of it ("your password was changed") without giving one. */
-const NOT_A_PASSWORD =
-  /^(?:about|again|also|already|always|an|any|being|changed|correct|created|due|encrypted|expired|expiring|for|going|hidden|incorrect|invalid|just|kept|long|lost|missing|needed|never|no|not|now|ok|okay|only|out|please|private|protected|recently|removed|required|reset|safe|same|secret|secure|sent|set|still|stolen|stored|strong|successfully|temporary|that|the|too|unchanged|updated|used|valid|weak|what|wrong|your)[.!?]*$/iu
-const PASSWORD_SAID = /\b(?:pass ?(?:word|code|phrase)|pwd|recovery key)\b/iu
-
-/**
- * Whether a text holds a password someone wrote down: what the password manager advice is shown
- * for. It answers yes or no and never hands the password on. A sign-in code that a site sent is
- * not one: it is gone in minutes.
- */
-export function holdsPassword(raw: string): boolean {
-  return [...foldText(raw).matchAll(SECRET_SAID)].some(
-    (match) =>
-      PASSWORD_SAID.test(match[0]) && !NOT_A_PASSWORD.test(match[1] ?? "")
-  )
-}
+/** Something found, of one kind. */
+type Mark = Span & { kind: HiddenKind }
 
 /** The kinds in the order a stretch is named when two of them cover it. */
 const FIRST: readonly HiddenKind[] = [
@@ -276,6 +164,116 @@ const FIRST: readonly HiddenKind[] = [
   "people",
   "when",
 ]
+
+/** Every guess of the kinds asked for, in one form of the text. They can overlap. */
+function guessesIn(text: string, options: MaskOptions): Mark[] {
+  const hidden = new Set<AccessHide>(options.hide)
+  const all = (kind: AccessHide, patterns: readonly RegExp[]): Mark[] =>
+    hidden.has(kind)
+      ? patterns.flatMap((pattern) =>
+          placesOf(text, pattern).map((place) => ({ ...place, kind }))
+        )
+      : []
+  const about = hidden.has("sensitive") ? termPattern(options.terms) : undefined
+  return [
+    about === undefined
+      ? []
+      : sentences(text)
+          .filter((part) => about.test(part.text))
+          .map((part) => ({
+            kind: "sensitive" as const,
+            start: part.at,
+            end: part.at + part.text.trimEnd().length,
+          })),
+    all("contact", CONTACT),
+    all("numbers", NUMBERS),
+    all("amounts", AMOUNTS),
+    all("when", WHEN),
+    all(
+      "people",
+      hidden.has("people") ? nameParts(options.names ?? [], text) : []
+    ),
+    all("people", PEOPLE),
+  ].flat()
+}
+
+/** Whether a stretch of a text stands whole in one of these. */
+function within(size: number, spans: readonly Span[]): (one: Span) => boolean {
+  // How far the furthest one that covers each character goes.
+  const reach = new Uint32Array(size)
+  for (const { start, end } of spans)
+    for (let i = start; i < end; i++) reach[i] = Math.max(reach[i] ?? 0, end)
+  return ({ start, end }) => (reach[start] ?? 0) >= end
+}
+
+/** All that is found in a text, in places of the folded one. */
+function findAll(raw: string, options: MaskOptions) {
+  const folded = foldKeepingPlace(raw)
+  const { text } = folded
+  const hidden = new Set<AccessHide>(options.hide)
+  const under = foldText(options.under ?? "")
+  const find = exactFinder({
+    hide: hidden,
+    names: options.names ?? [],
+    patterns: options.patterns ?? {},
+  })
+  // An amount is a kind of its own: with amounts shown, the digits of one are not a number.
+  const inAmount = within(
+    text.length,
+    hidden.has("amounts")
+      ? []
+      : AMOUNTS.flatMap((pattern) => placesOf(text, pattern))
+  )
+  // Folding can join two things that stood apart, so the text as given is read too.
+  const both = <Place extends Span>(
+    read: (form: string) => Place[]
+  ): Place[] =>
+    text === raw
+      ? read(text)
+      : read(text).concat(
+          read(raw).map((each) => ({ ...each, ...folded.fold(each) }))
+        )
+  const exact = both(find)
+  return {
+    folded,
+    guesses: both((form) => guessesIn(form, options)),
+    secrets: both((form) => findSecrets(form, under)),
+    /** What has a label, whole; `more` is joined with what it overlaps. */
+    exact: (more: readonly Found[] = []) =>
+      joined([...exact, ...more]).filter(
+        (one) =>
+          one.end > one.start &&
+          !(LABEL_KIND[one.label] === "numbers" && inAmount(one))
+      ),
+  }
+}
+
+/** Where a detail stands in the text as given. Places can overlap. */
+export type PrivatePlace = { kind: HiddenKind; from: number; to: number }
+
+/**
+ * Every detail of the kinds asked for, with its place in the text as given. No part of a password
+ * is given as anything else.
+ */
+export function privatePlaces(
+  raw: string,
+  options: MaskOptions
+): PrivatePlace[] {
+  const { folded, guesses, secrets, exact } = findAll(raw, options)
+  const inSecret = within(folded.text.length, secrets)
+  const places = new Map<string, PrivatePlace>()
+  for (const { kind, ...span } of [
+    ...secrets.map((each) => ({ ...each, kind: "secret" as const })),
+    ...guesses,
+    ...exact().map((each) => ({ ...each, kind: LABEL_KIND[each.label] })),
+  ]) {
+    if (span.end <= span.start || (kind !== "secret" && inSecret(span)))
+      continue
+    const { start: from, end: to } = folded.unfold(span)
+    places.set(`${kind} ${String(from)} ${String(to)}`, { kind, from, to })
+  }
+  return [...places.values()]
+}
 
 /** A stretch of a text that a reader does not get. `value` stays on the Mac. */
 export type PrivateStretch = {
@@ -300,133 +298,44 @@ export function findPrivate(
   raw: string,
   options: MaskOptions
 ): { text: string; stretches: PrivateStretch[] } {
-  const folded = foldKeepingPlace(raw)
+  const { folded, guesses, secrets, exact } = findAll(raw, options)
   const { text } = folded
-  const cover = new Array<HiddenKind | undefined>(text.length)
-  const mark = (kind: HiddenKind, from: number, to: number) => {
-    for (let i = from; i < to; i++) {
-      const held = cover[i]
-      if (held === undefined || FIRST.indexOf(kind) < FIRST.indexOf(held))
-        cover[i] = kind
-    }
+  // For each character, the rank of the first kind that covers it.
+  const cover = new Uint8Array(text.length).fill(FIRST.length)
+  const mark = ({ start, end }: Span, rank: number) => {
+    for (let i = start; i < end; i++)
+      if (rank < (cover[i] ?? 0)) cover[i] = rank
   }
-  const markAll = (kind: HiddenKind, patterns: readonly RegExp[]) => {
-    for (const pattern of patterns)
-      for (const match of text.matchAll(pattern))
-        mark(kind, match.index, match.index + match[0].length)
-  }
-
+  for (const each of secrets) mark(each, FIRST.indexOf("secret"))
+  for (const each of guesses) mark(each, FIRST.indexOf(each.kind))
   // Secrets are labelled only where nothing else in them has a finer label: their length is 0.
-  const secrets: Found[] = []
-  const secret = (start: number, end: number) => {
-    mark("secret", start, end)
-    if (end > start) secrets.push({ start, end, label: "code", longest: 0 })
-  }
-  for (const pattern of SECRETS)
-    for (const { 0: match, index } of text.matchAll(pattern))
-      secret(index, index + match.length)
-  for (const pattern of [SECRET_SAID, ...SECRET_REST])
-    for (const match of text.matchAll(pattern)) {
-      const value = match[1] ?? ""
-      const from = match.index + match[0].lastIndexOf(value)
-      secret(from, from + value.length)
-    }
-  const under = foldText(options.under ?? "")
-  const titled = SECRET_WORD.test(under)
-  const parts = sentences(text)
-  // Under a title such as "Wifi password", a word alone on its line is the password, and so is a
-  // row of plain words that is no sentence.
-  if (PASSWORD_WORD.test(under))
-    for (const part of parts)
-      if (
-        /^\S{3,80}$|^[\p{Ll}\d-]{2,20}(?:[ ,]{1,2}[\p{Ll}\d-]{2,20}){1,29}$/u.test(
-          part.text.trim()
-        )
-      )
-        secret(part.at, part.at + part.text.trimEnd().length)
-  parts.forEach((part, index) => {
-    // The value often stands on the next line.
-    const near =
-      titled ||
-      [parts[index - 1], part].some(
-        (one) => one !== undefined && SECRET_WORD.test(one.text)
-      )
-    if (!near) return
-    for (const { 0: match, index: at } of part.text.matchAll(SECRET_VALUE)) {
-      if (/^[$\u20AC\u00A3]/.test(match)) continue
-      // The dot after a code of digits ends the sentence.
-      const length = match.length - (/^\d+\.$/.test(match) ? 1 : 0)
-      secret(part.at + at, part.at + at + length)
-    }
-  })
-
-  const hidden = new Set<AccessHide>(options.hide)
-  if (hidden.has("sensitive"))
-    for (const part of parts)
-      if (sensitiveText(part.text, options.terms))
-        mark("sensitive", part.at, part.at + part.text.trimEnd().length)
-  if (hidden.has("contact")) markAll("contact", CONTACT)
-  if (hidden.has("numbers")) markAll("numbers", NUMBERS)
-  if (hidden.has("amounts")) markAll("amounts", AMOUNTS)
-  if (hidden.has("when")) markAll("when", WHEN)
-  if (hidden.has("people"))
-    markAll("people", [...nameParts(options.names ?? [], text), ...PEOPLE])
-
-  const find = exactFinder({
-    hide: hidden,
-    names: options.names ?? [],
-    patterns: options.patterns ?? {},
-  })
-  // An amount is a kind of its own: with amounts shown, the digits of one are not a number.
-  const amounts = hidden.has("amounts")
-    ? []
-    : AMOUNTS.flatMap((pattern) =>
-        [...text.matchAll(pattern)].map(({ 0: match, index }) => ({
-          start: index,
-          end: index + match.length,
-        }))
-      )
-  const exact = joined([
-    ...find(text),
-    // Folding can join two things that stood apart, so the text as given is read too.
-    ...(text === raw
-      ? []
-      : find(raw).map((each) => ({
-          ...each,
-          ...folded.fold(each.start, each.end),
-        }))),
-    ...secrets,
-  ]).filter(
-    ({ start, end, label }) =>
-      end > start &&
-      !(
-        LABEL_KIND[label] === "numbers" &&
-        amounts.some((amount) => amount.start <= start && end <= amount.end)
-      )
+  const whole = exact(
+    secrets.map((each) => ({ ...each, label: "code", longest: 0 }))
   )
   // One of these is one stretch, of the first of the kinds that cover any of it.
-  const labels = new Array<number>(text.length).fill(0)
-  exact.forEach(({ start, end, label }, index) => {
-    mark(LABEL_KIND[label], start, end)
-    const kinds = new Set(cover.slice(start, end))
-    const first = FIRST.find((kind) => kinds.has(kind))
-    if (first !== undefined) mark(first, start, end)
-    labels.fill(index + 1, start, end)
+  const labels = new Uint32Array(text.length)
+  whole.forEach((each, index) => {
+    mark(each, FIRST.indexOf(LABEL_KIND[each.label]))
+    mark(
+      each,
+      cover.subarray(each.start, each.end).reduce((a, b) => Math.min(a, b))
+    )
+    labels.fill(index + 1, each.start, each.end)
   })
 
   const stretches: PrivateStretch[] = []
   for (let i = 0; i < text.length;) {
-    const kind = cover[i]
+    const kind = FIRST[cover[i] ?? FIRST.length]
     let end = i + 1
     while (
       end < text.length &&
-      cover[end] === kind &&
+      cover[end] === cover[i] &&
       labels[end] === labels[i]
     )
       end++
     if (kind !== undefined) {
-      const label = exact[(labels[i] ?? 0) - 1]?.label
-      const given = folded.unfold(i, end)
+      const label = whole[(labels[i] ?? 0) - 1]?.label
+      const given = folded.unfold({ start: i, end })
       stretches.push({
         at: i,
         kind,

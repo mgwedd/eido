@@ -11,7 +11,8 @@ import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
 import type { AssistantSurface } from "@eido/schemas"
-import type { PassCli } from "../pass/pass-cli"
+import type { PassReaders } from "../pass/reader"
+import type { PassCommandStates } from "../pass/routes"
 import type { DriveReader } from "../proton-drive/reader"
 
 export type PhoneState = {
@@ -58,10 +59,10 @@ export type PhoneState = {
   messages?: MessagesReader
   /** The assistant connector's Mac-local ceiling (ADR 0019); empty when the link is not set up. */
   assistantSurfaces?: readonly AssistantSurface[]
-  /** The pinned Proton Pass CLI (ADR 0021); undefined when not set up or refused at start. */
-  pass?: PassCli
-  /** Whether the Mac names a Proton Pass CLI at all. */
-  passConfigured?: boolean
+  /** The password managers' readers (ADR 0021); undefined without a vault. */
+  pass?: PassReaders
+  /** Whether each password manager's pinned command can run. */
+  passCommands?: PassCommandStates
   /** Reads the owner's signed Proton Drive folders (ADR 0022). */
   drive?: DriveReader
 }

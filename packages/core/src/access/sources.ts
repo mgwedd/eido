@@ -144,7 +144,14 @@ export function createAskSources(deps: {
         const view = byItem.get(item)
         if (
           view === undefined ||
-          !stillFound(view.text(`${unit.about ?? ""}\n${unit.text}`), words)
+          !stillFound(
+            [
+              // The search also finds a mail by who is on it.
+              ...(view.people ? [unit.who ?? "", ...unit.names] : []),
+              view.text(`${unit.about ?? ""}\n${unit.text}`),
+            ].join("\n"),
+            words
+          )
         )
           continue
         itemOf.set(sha256, item)

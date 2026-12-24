@@ -277,6 +277,7 @@ export type Owner = {
   /** Prepares a list and returns the gate's reply without signing it. */
   prepareRoutes: (buckets: readonly InferenceBucket[]) => Promise<ControlReply>
   setKey: (vendor: InferenceVendor, key: string) => Promise<ControlReply>
+  /** Taking a key away needs no signature. */
   removeKey: (vendor: InferenceVendor) => Promise<ControlReply>
 }
 
@@ -335,7 +336,6 @@ export function createOwner(gate: Gate): Owner {
         key,
         authorization: await keyCeremony(vendor),
       }),
-    // Taking a key away only closes something, so it is not signed (ADR 0023).
     removeKey: (vendor) =>
       controlRequest(gate, "POST", "/inference/keys/remove", { vendor }),
   }

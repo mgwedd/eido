@@ -3,9 +3,16 @@ import { createServer } from "node:http"
 import type { Server, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { validateGateAssistantLookFacts } from "@eido/schemas"
 import type { GateAssistantWorkPoll } from "@eido/schemas"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { layer, line, topicGroup } from "./access/access.test-support"
+import type { UnaskedMail } from "./access/senders"
+import {
+  markSentComplete,
+  recordSentMail,
+  recordSentSenders,
+} from "./connectors/mail/sent"
 import { mail, sha } from "./context/context.test-support"
 import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
@@ -216,7 +223,9 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
         id: jobId(2),
         job: {
           kind: "look_texts",
-          items: [{ id: sha("a"), part: "summary", cap: 80 }],
+          items: [
+            { id: sha("a"), part: "summary", cap: 80, hide: ["sensitive"] },
+          ],
         },
       },
     ],
@@ -227,6 +236,50 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
   expect(run.model.completions()).toHaveLength(2)
   // A signed assignment names these kinds, and still nothing went to it.
   expect(run.gate.seen).not.toContain("POST /inference/remote")
+}, 30_000)
+
+it("counts a mail in the sent folder as the owner's only once the gate says it is", async () => {
+  const run = await start([])
+  const topics: [] = []
+  const eve = letter("in", "Hello again.")
+  const sentMail = {
+    ...letter("out", "Hello."),
+    addresses: [
+      { role: "from" as const, address: "owner@example.invalid" },
+      { role: "to" as const, address: "ada.quill@example.invalid" },
+    ],
+    mailFacts: { listUnsubscribe: false },
+  }
+  store(run.plane.db, { ...eve, mailFacts: { listUnsubscribe: false } })
+  store(run.plane.db, sentMail)
+  recordSentMail(run.plane.db, [sha("out")])
+  recordSentSenders(run.plane.db, "gmail", [sentMail])
+  markSentComplete(run.plane.db, "gmail")
+  let id = 4
+  const kinds = async (unasked?: UnaskedMail) => {
+    id += 1
+    const rules = { layers: [layer([line("area:email", 15)])], terms: [] }
+    await run.gate.poll({
+      jobs: [
+        {
+          id: jobId(id),
+          job: { kind: "look", area: "email", days: 7, limit: 5, topics },
+        },
+      ],
+      access: { ...rules, ...(unasked === undefined ? {} : { unasked }) },
+    })
+    const answer = await run.gate.answer(jobId(id))
+    const checked = validateGateAssistantLookFacts(answer)
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    const item = checked.value.items.find((one) => one.id === sha("in"))
+    expect(item).toBeDefined()
+    return item?.senderKinds
+  }
+  const asOf = "9999-12-31T00:00:00.000Z"
+  expect(await kinds()).toBeUndefined()
+  expect(await kinds({ asOf, mails: [] })).toContain("written")
+  const at = new Date().toISOString()
+  expect(await kinds({ asOf, mails: [{ at, ref: "out" }] })).toEqual(["new"])
 }, 30_000)
 
 it("answers an ask only from what the job's rules open", async () => {

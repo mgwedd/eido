@@ -192,7 +192,7 @@ describe("the graph", () => {
       "Things Waits for you",
       "Calendar at",
       "Messages Not connected",
-      "Proton Pass Not connected",
+      "Password manager Not connected",
       "Proton Drive Not connected",
     ])
     // Each connection is drawn twice, for a narrow and a wide card; a stopped one in two pieces.
@@ -481,12 +481,12 @@ describe("folders, conversations, keys and shared folders", () => {
     expect(reads).not.toContain("/api/gate/messages/conversations")
   })
 
-  test("Proton Pass lists the keys it hands over, Proton Drive its folders", async () => {
+  test("a password manager lists the keys it hands over, Proton Drive its folders", async () => {
     serve([], {
       "/api/gate/pass": passSet,
       "/api/gate/proton-drive": { ...driveSet, locked: ["trips"] },
     })
-    await render({ connector: "proton-pass" })
+    await render({ connector: "password-manager" })
     expect(rowsOf("Keys read from Proton Pass")).toEqual(["OpenAIWork key"])
     await click("Choose keys")
     expect(open).toHaveBeenLastCalledWith("pass", {}, { full: true })
@@ -498,8 +498,8 @@ describe("folders, conversations, keys and shared folders", () => {
 
   test("a Proton service that is not connected offers just that", async () => {
     serve([])
-    await render({ connector: "proton-pass" })
-    expect(button("Connect Proton Pass")).toBeTruthy()
+    await render({ connector: "password-manager" })
+    expect(button("Connect a password manager")).toBeTruthy()
     await render({ connector: "proton-drive" })
     expect(button("Add a folder")).toBeTruthy()
   })
@@ -509,7 +509,7 @@ describe("the things that open from here", () => {
   const all: [string, React.ReactElement, string][] = [
     ["folders", <FoldersCard key="f" params={{}} size="card" />, "Folders"],
     ["messages", <MessagesCard key="m" params={{}} size="card" />, "Messages"],
-    ["pass", <PassCard key="p" params={{}} size="card" />, "Proton Pass"],
+    ["pass", <PassCard key="p" params={{}} size="card" />, "Password manager"],
     ["drive", <DriveCard key="d" params={{}} size="card" />, "Proton Drive"],
   ]
   test.each(all)(

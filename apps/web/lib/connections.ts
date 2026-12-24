@@ -19,7 +19,12 @@ import {
   type SyncStatus,
 } from "@/lib/connectors"
 import type { ViewLoad } from "@/lib/owner-settings"
-import { CLI_MESSAGES, expiryNote } from "@/lib/proton-pass"
+import {
+  MANAGERS,
+  commandProblem,
+  expiryNote,
+  managerOf,
+} from "@/lib/password-manager"
 import { formatTime } from "@/lib/simplefin-sync"
 
 /**
@@ -58,7 +63,7 @@ export type ConnectionsData = {
   drive: ViewLoad<GateProtonDriveView>
 }
 
-export const PASS_CONNECTION = "proton-pass"
+export const PASS_CONNECTION = "password-manager"
 export const PROTON_DRIVE_CONNECTION = "proton-drive"
 
 /** The gate's connectors that share one node. Proton Calendar signs in with Proton Mail's password. */
@@ -178,16 +183,21 @@ const count = (n: number, one: string, many: string) =>
 
 function passStanding(load: ConnectionsData["pass"], now: Date): Standing {
   if (load.status !== "ready")
-    return stopped("Proton Pass could not be read from the gate.", false)
-  const { tokenSet, verified, cli, settings } = load.view
+    return stopped(
+      "The password manager could not be read from the gate.",
+      false
+    )
+  const { tokenSet, verified, commands, settings } = load.view
   if (!verified)
     return stopped(
       "The stored settings could not be verified. Sign them again.",
       true
     )
   if (!tokenSet) return NOT_CONNECTED
-  if (cli !== "ready") return stopped(CLI_MESSAGES[cli], true)
-  const expiry = expiryNote(settings.tokenExpiresOn, now.getTime())
+  const manager = managerOf(settings)
+  const problem = commandProblem(manager, commands[manager])
+  if (problem !== undefined) return stopped(problem, true)
+  const expiry = expiryNote(manager, settings.tokenExpiresOn, now.getTime())
   if (expiry.urgent)
     return settings.tokenExpiresOn !== undefined &&
       settings.tokenExpiresOn < now.toISOString().slice(0, 10)
@@ -195,6 +205,12 @@ function passStanding(load: ConnectionsData["pass"], now: Date): Standing {
       : waits(expiry.text)
   return works(count(settings.keys.length, "key", "keys"))
 }
+
+/** The manager eido reads by its own name, once one is connected. */
+const passName = (load: ConnectionsData["pass"]): string =>
+  load.status === "ready" && load.view.tokenSet
+    ? MANAGERS[managerOf(load.view.settings)].name
+    : "Password manager"
 
 function driveStanding(load: ConnectionsData["drive"]): Standing {
   if (load.status !== "ready")
@@ -267,7 +283,7 @@ export function connectionsFrom(
     {
       ...passStanding(data.pass, today),
       id: PASS_CONNECTION,
-      name: "Proton Pass",
+      name: passName(data.pass),
       connectors: [],
     },
     {

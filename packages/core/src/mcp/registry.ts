@@ -1,5 +1,6 @@
 import {
   FORBIDDEN_SETTINGS_TOOLS,
+  isForbiddenSettingsTool,
   type GateFileRootsRequest,
   type GateInferenceRoutes,
   type GateSettingsTools,
@@ -91,9 +92,9 @@ export interface ToolDefinition<T = unknown> {
 }
 
 /**
- * Capabilities the toolkit never offers, whatever the configuration says (ADR 0009: passkey
- * revocation and permission-override writes stay off the phone listener; invariants: no money
- * movement, no permanent deletes). `createRegistry` refuses a tool with one of these names.
+ * Capabilities the toolkit never offers, whatever the configuration says (ADR 0009, ADR 0023;
+ * invariants: no money movement, no permanent deletes). `createRegistry` refuses a tool with one of
+ * these names, or with any other for the access rules, a passkey or the control of eido.
  */
 export const FORBIDDEN_TOOLS = FORBIDDEN_SETTINGS_TOOLS
 
@@ -142,16 +143,12 @@ export function effectiveConfig(
   }
 }
 
-function isForbidden(name: string): boolean {
-  return FORBIDDEN_TOOLS.some((forbidden) => forbidden === name)
-}
-
 export function createRegistry(tools: readonly ToolDefinition[]): Registry {
   const seen = new Set<string>()
   for (const tool of tools) {
     if (!TOOL_NAME.test(tool.name))
       throw new Error(`tool name "${tool.name}" is not lowercase words with _`)
-    if (isForbidden(tool.name))
+    if (isForbiddenSettingsTool(tool.name))
       throw new Error(`tool "${tool.name}" is never offered`)
     if (seen.has(tool.name)) throw new Error(`tool "${tool.name}" is twice`)
     seen.add(tool.name)

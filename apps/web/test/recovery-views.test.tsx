@@ -121,7 +121,9 @@ async function render(ui: React.ReactNode) {
 }
 
 async function type(value: string) {
-  const input = container.querySelector("input")
+  const input = container.querySelector<HTMLInputElement>(
+    "input[autocomplete$='password']"
+  )
   if (input === null) throw new Error("no input")
   await act(async () => {
     // React tracks the value through the instance, so the prototype setter is the way to change it from a test.
@@ -201,7 +203,9 @@ describe("RecoveryKeyCard", () => {
     expect(group?.textContent).toContain("TVWX-YZ01-2345-6789")
     expect(button("Continue")?.disabled).toBe(true)
     await act(async () => {
-      container.querySelector("label")?.click()
+      ;[...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
     })
     expect(button("Continue")?.disabled).toBe(false)
     await click("Continue")
@@ -211,7 +215,7 @@ describe("RecoveryKeyCard", () => {
   it("recommends a password manager, and names none", async () => {
     await render(card())
     expect(container.querySelector('[role="note"]')?.textContent).toBe(
-      "Shown once. Save it in a password manager."
+      "Shown once. Save it in your password manager. If your passkey is in the same one, keep a printed copy too."
     )
   })
 
@@ -224,6 +228,32 @@ describe("RecoveryKeyCard", () => {
     await click("Copy key")
     expect(writeText).toHaveBeenCalledWith(KEY)
     expect(status()).toBe("Copied")
+  })
+
+  it("is a login a password manager can save, apart from any other on this address", async () => {
+    await render(card())
+    const form = container.querySelector("form")
+    const fields = [...(form?.querySelectorAll("input") ?? [])].map(
+      ({ autocomplete, type, value }) => ({ autocomplete, type, value })
+    )
+    expect(fields).toEqual([
+      { autocomplete: "username", type: "text", value: "eido recovery key" },
+      { autocomplete: "new-password", type: "password", value: KEY },
+    ])
+    await click("Save in password manager")
+    expect(status()).toBe(
+      "Accept the offer to save. If your password manager made none, copy the key and add it there yourself."
+    )
+    await type("something else")
+    expect(
+      form?.querySelector("input[autocomplete$='password']")
+    ).toHaveProperty("value", KEY)
+  })
+
+  it("does not take pressing Save as proof that the key was saved", async () => {
+    await render(card())
+    await click("Save in password manager")
+    expect(button("Continue")?.disabled).toBe(true)
   })
 
   it("points to the file when the browser refuses the clipboard", async () => {
@@ -290,6 +320,24 @@ describe("RecoverView", () => {
     expect(status()).toBe("")
   })
 
+  it("lets a password manager fill the key, and shows it only when asked", async () => {
+    setup(start(() => json(200, recoveryFixtures.pending)))
+    await render(<RecoverView />)
+    const field = () =>
+      container.querySelector("input[autocomplete$='password']")
+    expect(field()?.getAttribute("autocomplete")).toBe("current-password")
+    expect(field()?.hasAttribute("data-1p-ignore")).toBe(false)
+    expect(
+      container.querySelector("input[autocomplete=username]")
+    ).toHaveProperty("value", "eido recovery key")
+    expect(field()?.getAttribute("type")).toBe("password")
+    const toggle = container.querySelector<HTMLButtonElement>(
+      "button[aria-label='Show the key']"
+    )
+    await act(async () => toggle?.click())
+    expect(field()?.getAttribute("type")).toBe("text")
+  })
+
   it("keeps the key out of storage", async () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem")
     setup(start(() => json(200, recoveryFixtures.pending)))
@@ -305,7 +353,9 @@ describe("RecoverView", () => {
     await type(KEY)
     await submit()
     expect(alertText()).toBe("Key not accepted. Check the key and try again.")
-    expect(container.querySelector("input")?.value).toBe(KEY)
+    expect(
+      container.querySelector("input[autocomplete$='password']")
+    ).toHaveProperty("value", KEY)
     expect(button("Start recovery")?.disabled).toBe(false)
   })
 
@@ -354,7 +404,9 @@ describe("RecoverView", () => {
     expect(container.textContent).not.toContain("ABCD")
     expect(replace).not.toHaveBeenCalled()
     await act(async () => {
-      container.querySelector("label")?.click()
+      ;[...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
     })
     await click("Continue")
     expect(replace).toHaveBeenCalledWith("/")
@@ -426,7 +478,11 @@ describe("RecoveryCancelView", () => {
     root = createRoot(container)
     await render(<RecoveryCancelView />)
     expect(container.textContent).toContain("9876-5432-1ZYX-WVTS")
-    act(() => container.querySelector("label")?.click())
+    act(() =>
+      Array.from(container.querySelectorAll("label"))
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
+    )
     await click("Continue")
     expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
     act(() => root.unmount())
