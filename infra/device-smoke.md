@@ -109,8 +109,9 @@ asks something.
 10. **Draft:** open Ledger, then "Replies owed", find the first thread and tap
     "Draft reply". Pass: the button shows "Drafting…" and then a "Draft saved"
     link to Activity, and a new card appears in Queue.
-11. **Approve:** open Queue and tap "Approve" on that card, confirming with
-    Face ID. Pass: the card status says "Approved", the Activity page lists
+11. **Approve:** open Queue and tap "Approve" on that card. A draft tells
+    nobody and can be undone, so it takes a tap and no Face ID (ADR 0023).
+    Pass: the card status says "Approved", the Activity page lists
     the approval and the execution with a hash, and a draft appears in the
     Drafts folder of the test mail account. An approved `email.draft` creates a
     draft; it does not send anything, so no reply reaches the other address.
@@ -149,9 +150,9 @@ asks something.
 
 ## Not in the app
 
-The app has no page for the first passkey or for revoking one. Both are Mac
-commands: the enrolment code (#78, `pnpm stack:gate enrol-code`) and the
-revoke (#419, `pnpm stack:gate passkeys revoke`). Settings, "Devices and
-passkeys" is read-only. Admin, Devices can issue an enrolment code for a
+The app has no page for the first passkey or for revoking the last one. Both
+are Mac commands: the enrolment code (#78, `pnpm stack:gate enrol-code`) and
+the revoke (#419, `pnpm stack:gate passkeys revoke`). Settings, "Devices and
+passkeys" revokes any other. Admin, Devices can issue an enrolment code for a
 further phone, but only with an existing passkey, so the first code comes from
 bootstrap.
