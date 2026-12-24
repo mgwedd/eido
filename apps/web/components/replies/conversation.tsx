@@ -58,8 +58,11 @@ function MessageItem({
           <bdi className="font-medium">
             {fromOwner ? "You" : partyName(sender)}
           </bdi>
-          {/* A name is whatever the sender wrote, so the address stands beside it. */}
-          {fromOwner || sender.name === null || address === "" ? null : (
+          {/* A name is whatever the sender wrote. In a card the reply's own "To" has the address. */}
+          {!whole ||
+          fromOwner ||
+          sender.name === null ||
+          address === "" ? null : (
             <bdi className="text-muted-foreground"> {address}</bdi>
           )}
         </span>

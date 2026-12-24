@@ -8,6 +8,7 @@ import type {
   CoreApiMailThread,
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
+import { cn } from "@eido/ui/lib/utils"
 import { Conversation } from "@/components/replies/conversation"
 import { ReplyBox, type Signing } from "@/components/replies/reply-box"
 import { SenderActions, type Said } from "@/components/replies/sender-actions"
@@ -111,7 +112,13 @@ function Heading({
           : oneLine(item.row.subject, "No subject")
   return (
     <div>
-      <h4 className="font-semibold [overflow-wrap:anywhere]">
+      <h4
+        className={cn(
+          "font-semibold [overflow-wrap:anywhere]",
+          // Its row right above says it too, unless the two stand side by side.
+          item.group !== "doc" && "sr-only @3xl:not-sr-only"
+        )}
+      >
         <bdi>{about}</bdi>
       </h4>
       {facts.length === 0 ? null : (
@@ -180,7 +187,9 @@ export function Detail({
     )
   return (
     <>
-      <Heading item={item} read={read} accounts={list.accounts} now={now} />
+      {full || item.group === "doc" ? (
+        <Heading item={item} read={read} accounts={list.accounts} now={now} />
+      ) : null}
       {item.group === "waiter" ? (
         <ReplyBox
           waiter={item.waiter}

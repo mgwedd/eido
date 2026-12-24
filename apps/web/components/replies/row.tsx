@@ -95,7 +95,9 @@ export function ReplyRow({
   const done = closing.status === "done"
   return (
     <li data-reply-item={itemKey} className="contents">
-      <div className={`${LIST_CELL} flex flex-col`}>
+      <div
+        className={`${LIST_CELL} flex flex-col [li:first-child>&]:border-t-0`}
+      >
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -131,7 +133,12 @@ export function ReplyRow({
                   <span className="sr-only">{kind.text}, </span>
                 </>
               )}
-              {done ? <span role="status">done</span> : aside}
+              <span
+                role={done ? "status" : undefined}
+                className="whitespace-nowrap"
+              >
+                {done ? "done" : aside}
+              </span>
             </span>
           </button>
           {done && closing.closed.length > 0 ? (

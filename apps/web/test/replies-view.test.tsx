@@ -289,7 +289,7 @@ describe("one conversation in the card", () => {
     expect(isOff("Send")).toBe(true)
   })
 
-  test("a message from outside stays text: no markup, no link, its address beside its name", async () => {
+  test("a message from outside stays text: no markup and no link", async () => {
     await card({
       [THREAD]: {
         ...thread,
@@ -317,7 +317,6 @@ describe("one conversation in the card", () => {
       "<b>Pay</b> at https://pay.example.invalid/now"
     )
     expect(messages()).not.toContain("\u202e")
-    expect(messages()).toContain(`Kai Mercer ${KAI}`)
     expect(messages()).toContain("Unread, ")
     expect(messages()).toContain("Possible phishing")
     expect(messages()).toContain("Unnamed file")
@@ -902,6 +901,8 @@ describe("full size", () => {
     await fullSize()
     expect(isOpen("Kai Mercer")).toBe("true")
     expect(messages()).toContain("First hello")
+    // A name is whatever the sender wrote, so its address stands beside it.
+    expect(messages()).toContain(`Kai Mercer ${KAI}`)
     expect(page.text()).toContain("Kai invites you to dinner.")
     expect(page.text()).toContain("Wants A yes or a no, by Friday")
     expect(page.text()).toContain("Dinner last monthsame person, Sep 12")

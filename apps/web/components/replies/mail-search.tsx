@@ -102,7 +102,7 @@ export function MailSearch({
             <Toggle
               key={flag}
               variant="outline"
-              className="h-auto min-h-11 rounded-full px-4 aria-pressed:bg-foreground aria-pressed:text-background"
+              className="min-h-11 rounded-full px-4 aria-pressed:bg-foreground aria-pressed:text-background"
               pressed={filters[flag]}
               onPressedChange={(on) => onChange({ ...filters, [flag]: on })}
             >
