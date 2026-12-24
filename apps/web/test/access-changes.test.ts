@@ -231,7 +231,7 @@ describe("the offers of the newest defaults", () => {
 
   test("each is one short line with only what is different from now", () => {
     expect(short(first)).toEqual([
-      "Email: a short summary, now nothing. Eido also answers its questions and says who’s owed a reply",
+      "Email: a short summary, now nothing. eido also answers its questions and says who’s owed a reply",
       "Texts: who, when and a line Eido writes about what was said, now nothing",
       "Money: who, when and the subject, now nothing",
       "Documents: a short summary, now nothing",
@@ -263,7 +263,7 @@ describe("the offers of the newest defaults", () => {
       })
     expect(offer("eido", 0)).toEqual({ name: "Email for Eido", text: "" })
     expect(offer("claude", 25).text).toBe(
-      "who, when and the subject, now nothing. Eido also says who’s owed a reply"
+      "who, when and the subject, now nothing. eido also says who’s owed a reply"
     )
     expect(offer("claude", 5).text).toBe("only a count, now nothing")
   })
@@ -302,7 +302,7 @@ describe("what a wrong guess does", () => {
 
   test("a topic that closes could miss one", () => {
     const missed =
-      "Eido can miss one. What it misses follows the rule for the area."
+      "eido can miss one. What it misses follows the rule for the area."
     expect(
       guess([line("group:garden", { see: 0, hide: [...ALL] })], "group:garden")
     ).toBe(missed)
@@ -336,11 +336,11 @@ describe("what was switched off before the rules", () => {
     })
   test("is said before the signature that switches it on again", () => {
     expect(offWords({ off }, rules(100, 2))).toBe(
-      "Also back on, though you had switched it off: questions to Eido, events, changing to-dos."
+      "Also back on, though you had switched it off: questions to eido, events, changing to-dos."
     )
     // What reads or acts where nothing is given stays off by that rule.
     expect(offWords({ off }, rules(100, 0))).toBe(
-      "Also back on, though you had switched it off: questions to Eido, events."
+      "Also back on, though you had switched it off: questions to eido, events."
     )
     expect(offWords({ off: ["events_v2"] }, rules(0, 0))).toBe(
       "Also back on, though you had switched it off: events v2."
@@ -394,7 +394,7 @@ describe("what the gate adds to the view", () => {
     expect(
       stoppedWords({ ...accessView(), stopped: ["replies", "questions"] })
     ).toBe(
-      "Claude can’t ask Eido questions or see who is owed a reply until you let it."
+      "Claude can’t ask eido questions or see who is owed a reply until you let it."
     )
   })
 })

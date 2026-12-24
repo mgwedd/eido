@@ -93,7 +93,7 @@ export function OutsideProviders() {
         message={
           state.status === "unreachable"
             ? UNREACHABLE
-            : "Could not read the outside providers from the gate."
+            : "The outside providers could not be read."
         }
         onRetry={() => setAttempt((n) => n + 1)}
       />

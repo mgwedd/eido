@@ -183,7 +183,7 @@ describe("BankSyncRow", () => {
       await flush()
     })
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not reach core. Nothing was synced."
+      "No answer from your Mac. Nothing was synced."
     )
   })
 

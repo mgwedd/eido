@@ -43,14 +43,18 @@ import {
 } from "@/lib/access/draft"
 import {
   alongLine,
+  fitsStacked,
   graphLayout,
   lineEnds,
   lineGaps,
   linePath,
   lineWidth,
-  LIST_WIDTH,
   PORT,
+  STACKED_WIDTH,
+  stackedLines,
   type Box,
+  type Point,
+  type StackedLine,
 } from "@/lib/access/graph"
 
 const AREA_ICONS: Readonly<Record<AccessArea, LucideIcon>> = {
@@ -90,6 +94,8 @@ const DRAG_FROM_PX = 8
 const MORE = "more"
 /** How wide 1rem is at the usual text size. */
 const REM_PX = 16
+/** The narrowest party in a row that has room for its icon. */
+const ICON_FROM = 112
 
 /** How wide the graph may be, and how large its text is, 1 being the usual size. */
 function useRoom(
@@ -126,6 +132,42 @@ type Line = {
   was: AccessDecision
 }
 
+/** What is so is solid; what the draft changes is dashed and waits for the owner. */
+const DRAFT_DASH = "8 5"
+const lineClass = (changed: boolean, quiet: boolean) =>
+  cn(
+    "fill-none stroke-current",
+    changed ? "text-wait" : "text-flow",
+    quiet && !changed && "opacity-50"
+  )
+
+/** An arrow back to the thing: it may change something. The ring is the stop where it asks first. */
+function Arrow({
+  tip: [x, y],
+  act,
+  turn = 0,
+  scale = 1,
+}: {
+  tip: Point
+  act: number
+  turn?: number
+  scale?: number
+}) {
+  return (
+    <g
+      data-arrow={act}
+      transform={`translate(${String(x)} ${String(y)}) rotate(${String(turn)}) scale(${String(scale)})`}
+      className="stroke-background"
+      strokeWidth={2}
+    >
+      <path d="M13 -8L0 0l13 8z" className="fill-current" />
+      {act === 1 ? (
+        <circle cx={23} r={6} className="fill-background stroke-current" />
+      ) : null}
+    </g>
+  )
+}
+
 /** One result as a line: thickness is how much gets through, gaps are what is hidden. */
 function GraphLine({
   line: { level, was },
@@ -155,11 +197,7 @@ function GraphLine({
   return (
     <g
       data-line={level.see === 0 && level.act === 0 ? "closed" : "open"}
-      className={cn(
-        "cursor-pointer fill-none stroke-current",
-        changed ? "text-confirm-foreground" : "text-foreground/80",
-        quiet && !changed && "opacity-50"
-      )}
+      className={cn("cursor-pointer", lineClass(changed, quiet))}
       onClick={onSelect}
     >
       <path d={path} className="stroke-transparent" strokeWidth={20} />
@@ -173,7 +211,7 @@ function GraphLine({
       {level.see > 0 ? (
         <path
           d={path}
-          strokeDasharray={lineGaps(level.hide.length)}
+          strokeDasharray={changed ? DRAFT_DASH : lineGaps(level.hide.length)}
           style={{ strokeWidth: lineWidth(level.see) }}
           className="transition-[stroke-width] duration-200 motion-reduce:transition-none"
         />
@@ -185,22 +223,54 @@ function GraphLine({
           strokeWidth={3}
         />
       )}
-      {level.act > 0 ? (
-        // An arrow back: it may change something. The ring is the stop where it asks first.
-        <g data-arrow={level.act} className="stroke-background" strokeWidth={2}>
-          <path
-            d={`M${String(x + 7)} ${String(y - 8)}l-13 8l13 8z`}
-            className="fill-current"
-          />
-          {level.act === 1 ? (
-            <circle
-              cx={x + 17}
-              cy={y}
-              r={6}
-              className="fill-background stroke-current"
-            />
-          ) : null}
+      {level.act > 0 ? <Arrow tip={[x - 6, y]} act={level.act} /> : null}
+    </g>
+  )
+}
+
+/** The same result in the stacked layout, where the nodes are pressed and the lines are not. */
+function StackedGraphLine({
+  line: { level, was },
+  drawn: { pipe, end },
+  quiet,
+}: {
+  line: Line
+  drawn: StackedLine
+  quiet: boolean
+}) {
+  const changed = !sameLevel(level, was)
+  const [x, y] = end.at
+  const gaps =
+    level.see === 0 ? "1 5" : changed ? DRAFT_DASH : lineGaps(level.hide.length)
+  return (
+    <g
+      data-line={pipe === undefined ? "closed" : "open"}
+      className={lineClass(changed, quiet)}
+    >
+      {pipe === undefined ? (
+        <path
+          d={`M${String(x)} ${String(y)}${end.down ? "v10m-7 0h14" : "h-10m0 -7v14"}`}
+          strokeWidth={3}
+        />
+      ) : (
+        <g
+          style={{ strokeWidth: pipe.width }}
+          className="transition-[stroke-width] duration-200 motion-reduce:transition-none"
+        >
+          {pipe.trunk === undefined ? null : (
+            <path d={pipe.trunk} className={changed ? "opacity-60" : ""} />
+          )}
+          {/* It starts half way through a dash, so a short stretch shows a gap too. */}
+          <path d={pipe.path} strokeDasharray={gaps} strokeDashoffset={20} />
         </g>
+      )}
+      {level.act > 0 ? (
+        <Arrow
+          tip={end.down ? [x, y + 18] : [x - 1, y]}
+          act={level.act}
+          turn={end.down ? -90 : 180}
+          scale={0.6}
+        />
       ) : null}
     </g>
   )
@@ -237,12 +307,14 @@ function Port({
         "absolute flex cursor-crosshair touch-none items-center",
         before ? "justify-end" : "justify-start",
         "after:size-3 after:rounded-full after:border-2 after:border-muted-foreground after:bg-card",
-        "hover:after:border-confirm-foreground hover:after:bg-confirm-foreground",
-        armed && "after:border-confirm-foreground after:bg-confirm-foreground"
+        "hover:after:border-wait hover:after:bg-wait",
+        armed && "after:border-wait after:bg-wait"
       )}
     />
   )
 }
+
+const NOWHERE: Box = { x: 0, y: 0, w: 0, h: 0 }
 
 type Drag = {
   node: string
@@ -252,9 +324,11 @@ type Drag = {
 }
 
 /**
- * The graph: things on the left, parties on the right, and a line for each result. Selecting a
- * party shows everything it can reach; selecting a thing shows everyone it can reach. Every node
- * is a button and says its result, so the drawing itself is hidden from a screen reader.
+ * The graph: things on the left, parties on the right, and a line for each result. On a phone the
+ * parties stand in a row over one column of things. Selecting a party shows everything it can
+ * reach; selecting a thing shows everyone it can reach. Every node is a button and says its result,
+ * so the drawing itself is hidden from a screen reader. Where text is too large for a drawing, a
+ * list with the same words stands in for it.
  */
 export function AccessGraph({
   saved,
@@ -279,7 +353,8 @@ export function AccessGraph({
   /** Draws a line between the two, or opens the one that is there. */
   onConnect: (pair: AccessPair) => void
   onClosePair: (pair: AccessPair) => void
-  onMore: () => void
+  /** Opens the list of the rest. Without it they are not counted here. */
+  onMore?: () => void
 }) {
   const stage = React.useRef<HTMLDivElement>(null)
   const figure = React.useRef<HTMLElement>(null)
@@ -291,10 +366,11 @@ export function AccessGraph({
   const { by, thing, party, area } = selection
 
   // Worked out once for each change of the rules or the selection, not while a line is dragged.
-  const { shown, rest } = React.useMemo(
+  const { shown, rest: left } = React.useMemo(
     () => shownExtras(saved, draft, thing, room),
     [saved, draft, thing, room]
   )
+  const rest = onMore === undefined ? 0 : left
   const things = React.useMemo(
     () =>
       [...ACCESS_AREAS.map(areaThing), ...shown].map((id) => ({
@@ -329,6 +405,21 @@ export function AccessGraph({
         compact,
       }),
     [width, scale, shown, rest, parties, compact]
+  )
+  const stacked = React.useMemo(
+    () =>
+      layout.stacked
+        ? stackedLines(
+            lines.map(({ pair, level }) => ({
+              thing: layout.boxes.get(pair.thing) ?? NOWHERE,
+              party: layout.boxes.get(pair.party) ?? NOWHERE,
+              see: level.see,
+              open: level.see > 0 || level.act > 0,
+            })),
+            by === "thing" ? "party" : "thing"
+          )
+        : undefined,
+    [layout, lines, by]
   )
   const isParty = (node: string) => parties.some((one) => one.id === node)
   const lineAt = (node: string) =>
@@ -378,6 +469,8 @@ export function AccessGraph({
       )
       return
     }
+    if (!event.key.startsWith("Arrow")) return
+    event.preventDefault()
     const column = isParty(node) ? "party" : "thing"
     const nodes = (name: string) => [
       ...(stage.current?.querySelectorAll<HTMLElement>(
@@ -386,23 +479,28 @@ export function AccessGraph({
     ]
     const own = nodes(column)
     const at = own.findIndex((element) => element === event.currentTarget)
+    const other = column === "party" ? "thing" : "party"
     const pressed = (name: string) =>
       nodes(name).find(
         (element) => element.getAttribute("aria-pressed") === "true"
       ) ?? nodes(name)[0]
-    const next =
-      event.key === "ArrowDown"
-        ? own[at + 1]
-        : event.key === "ArrowUp"
-          ? own[at - 1]
-          : event.key === "ArrowRight" && column === "thing"
-            ? pressed("party")
-            : event.key === "ArrowLeft" && column === "party"
-              ? pressed("thing")
-              : undefined
-    if (!event.key.startsWith("Arrow")) return
-    event.preventDefault()
-    next?.focus()
+    const before = own[at - 1]
+    const after = own[at + 1]
+    // Along a side, and across to the selected end of the other: as they are drawn.
+    const moves: Partial<Record<string, HTMLElement>> = !layout.stacked
+      ? {
+          ArrowDown: after,
+          ArrowUp: before,
+          [column === "thing" ? "ArrowRight" : "ArrowLeft"]: pressed(other),
+        }
+      : column === "party"
+        ? {
+            ArrowRight: after,
+            ArrowLeft: before,
+            ArrowDown: pressed(other),
+          }
+        : { ArrowDown: after, ArrowUp: before ?? pressed(other) }
+    moves[event.key]?.focus()
   }
 
   const point = (event: React.PointerEvent): readonly [number, number] => {
@@ -440,6 +538,9 @@ export function AccessGraph({
     const on = id === thing || id === party
     const changed = line !== undefined && !sameLevel(line.level, line.was)
     const { name, Icon, column } = options
+    const icon = layout.stacked
+      ? column === "thing" || box.w >= ICON_FROM * scale
+      : !layout.small
     return (
       <button
         key={id}
@@ -458,16 +559,18 @@ export function AccessGraph({
         style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
         className={cn(
           "absolute grid content-center items-center gap-x-2.5 border bg-card px-3 text-left text-sm leading-tight font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-          layout.small
-            ? "grid-cols-[minmax(0,1fr)] px-2.5"
-            : "grid-cols-[1rem_minmax(0,1fr)]",
-          column === "party" ? "rounded-full px-4" : "rounded-xl",
+          icon
+            ? "grid-cols-[1rem_minmax(0,1fr)]"
+            : "grid-cols-[minmax(0,1fr)] px-2.5",
+          column === "party"
+            ? cn("rounded-full", !layout.stacked && "px-4")
+            : "rounded-xl",
           on
             ? "border-primary bg-primary text-primary-foreground"
             : "hover:bg-muted"
         )}
       >
-        {layout.small ? null : (
+        {!icon ? null : (
           <Icon
             aria-hidden
             className={cn(
@@ -482,11 +585,11 @@ export function AccessGraph({
           <span
             className={cn(
               "truncate text-xs font-normal",
-              layout.small ? "" : "col-start-2",
+              icon && "col-start-2",
               on
                 ? "text-primary-foreground/80"
                 : changed
-                  ? "text-confirm-foreground"
+                  ? "text-wait"
                   : "text-muted-foreground"
             )}
           >
@@ -497,8 +600,7 @@ export function AccessGraph({
     )
   }
 
-  const boxOf = (id: string): Box =>
-    layout.boxes.get(id) ?? { x: 0, y: 0, w: 0, h: 0 }
+  const boxOf = (id: string): Box => layout.boxes.get(id) ?? NOWHERE
   const more = layout.boxes.get(MORE)
 
   const asked = parties.find((one) => one.id === party)
@@ -509,40 +611,50 @@ export function AccessGraph({
         ? `What may ${asked.name} do?`
         : `What does ${asked?.name ?? party} get?`
 
+  // In a card the picture says it, so only a line being drawn takes a row, under the graph.
+  const head = (
+    <figcaption
+      className={
+        compact && armed === null
+          ? "sr-only"
+          : "flex min-h-11 flex-wrap items-center gap-x-3 px-4 text-sm font-medium @2xl/access:px-6"
+      }
+      onKeyDown={disarm}
+    >
+      <span id={caption} className={compact ? "sr-only" : undefined}>
+        {question}
+      </span>
+      <span role="status" className="text-wait">
+        {armed === null
+          ? ""
+          : isParty(armed)
+            ? "Now tap what it gets"
+            : "Now tap who gets it"}
+      </span>
+      {armed === null ? null : (
+        <Button
+          variant="outline"
+          size="sm"
+          className="min-h-11"
+          onClick={() => {
+            setArmed(null)
+            figure.current
+              ?.querySelector<HTMLElement>(`[data-node="${CSS.escape(armed)}"]`)
+              ?.focus()
+          }}
+        >
+          Cancel
+        </Button>
+      )}
+    </figcaption>
+  )
+
   return (
     <figure ref={figure} className="flex flex-col" aria-labelledby={caption}>
       <span ref={rem} aria-hidden className="h-0 w-4" />
-      <figcaption
-        className="flex min-h-11 flex-wrap items-center gap-x-3 px-4 text-sm font-medium @2xl/access:px-6"
-        onKeyDown={disarm}
-      >
-        <span id={caption}>{question}</span>
-        <span role="status" className="text-confirm-foreground">
-          {armed === null
-            ? ""
-            : isParty(armed)
-              ? "Now tap what it gets"
-              : "Now tap who gets it"}
-        </span>
-        {armed === null ? null : (
-          <Button
-            variant="outline"
-            size="sm"
-            className="min-h-11"
-            onClick={() => {
-              setArmed(null)
-              figure.current
-                ?.querySelector<HTMLElement>(
-                  `[data-node="${CSS.escape(armed)}"]`
-                )
-                ?.focus()
-            }}
-          >
-            Cancel
-          </Button>
-        )}
-      </figcaption>
-      {width < LIST_WIDTH * scale ? (
+      {compact ? null : head}
+      {width < STACKED_WIDTH * scale &&
+      !fitsStacked(width, scale, parties.length) ? (
         <div>
           <AccessList
             things={things}
@@ -552,7 +664,7 @@ export function AccessGraph({
             saved={saved}
             rest={rest}
             onSelect={onSelect}
-            onMore={onMore}
+            {...(onMore === undefined ? {} : { onMore })}
           />
         </div>
       ) : (
@@ -592,24 +704,36 @@ export function AccessGraph({
                 strokeLinecap="round"
               />
             )}
-            {lines.map((line, index) => (
-              <GraphLine
-                key={`${line.pair.thing} ${line.pair.party}`}
-                line={line}
-                from={boxOf(line.pair.thing)}
-                to={boxOf(line.pair.party)}
-                index={index}
-                count={lines.length}
-                spread={by === "thing" ? "from" : "to"}
-                quiet={line.pair.thing !== thing || line.pair.party !== party}
-                small={layout.small}
-                onSelect={() => onSelect({ ...line.pair, by })}
-              />
-            ))}
+            {lines.map((line, index) => {
+              const quiet =
+                line.pair.thing !== thing || line.pair.party !== party
+              const drawn = stacked?.[index]
+              return drawn !== undefined ? (
+                <StackedGraphLine
+                  key={`${line.pair.thing} ${line.pair.party}`}
+                  line={line}
+                  drawn={drawn}
+                  quiet={quiet}
+                />
+              ) : (
+                <GraphLine
+                  key={`${line.pair.thing} ${line.pair.party}`}
+                  line={line}
+                  from={boxOf(line.pair.thing)}
+                  to={boxOf(line.pair.party)}
+                  index={index}
+                  count={lines.length}
+                  spread={by === "thing" ? "from" : "to"}
+                  quiet={quiet}
+                  small={layout.small}
+                  onSelect={() => onSelect({ ...line.pair, by })}
+                />
+              )
+            })}
             {drag?.to === undefined ? null : (
               <path
                 d={`M${drag.from.join(" ")}L${drag.to.join(" ")}`}
-                className="fill-none stroke-confirm-foreground"
+                className="fill-none stroke-wait"
                 strokeWidth={4}
               />
             )}
@@ -642,7 +766,9 @@ export function AccessGraph({
               }}
               className="absolute flex items-center gap-2.5 rounded-xl border border-dashed bg-card px-3 text-sm text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
             >
-              {layout.small ? null : <List aria-hidden className="size-4" />}
+              {layout.small && !layout.stacked ? null : (
+                <List aria-hidden className="size-4" />
+              )}
               {rest} more
             </button>
           )}
@@ -653,7 +779,7 @@ export function AccessGraph({
               column: "party",
             })
           )}
-          {[...things, ...parties].map(({ id }) => {
+          {(layout.stacked ? [] : [...things, ...parties]).map(({ id }) => {
             const box = boxOf(id)
             const at = [
               isParty(id) ? box.x : box.x + box.w,
@@ -674,6 +800,7 @@ export function AccessGraph({
           })}
         </div>
       )}
+      {compact ? head : null}
     </figure>
   )
 }

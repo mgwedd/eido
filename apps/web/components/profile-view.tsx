@@ -406,7 +406,6 @@ function Businesses({
   return (
     <Group
       title="Businesses"
-      tip="The tag starts every calendar invitation and title for that business."
       action={
         <Button
           variant="outline"

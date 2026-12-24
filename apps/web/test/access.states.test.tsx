@@ -59,10 +59,9 @@ describeStates("Who gets what", [
     state: "gate unreachable",
     render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "network-failure" },
-    settle: regionSays(ACCESS_ALERT, "Eido"),
+    settle: regionSays(ACCESS_ALERT, "No answer"),
     role: "alert",
-    message:
-      "Eido on your Mac did not answer. Check that Tailscale is connected.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error",
@@ -70,7 +69,7 @@ describeStates("Who gets what", [
     fetch: { kind: "response", status: 500 },
     settle: regionSays(ACCESS_ALERT, "The"),
     role: "alert",
-    message: "The access rules could not be read.",
+    message: "The rules could not be read.",
   },
   {
     state: "signed out",
@@ -109,10 +108,10 @@ describeStates("Who gets what", [
     render: answering({
       "/access": json(200, accessView({ verified: false, chosen: false })),
     }),
-    settle: regionSays(ACCESS_ALERT, "Eido"),
+    settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
     message:
-      "Eido couldn’t check your rules, so nothing leaves your Mac and it asks before every step. Set what you want, then sign.",
+      "Your rules could not be checked. Nothing leaves your Mac and eido asks before every step. Set what you want, then sign.",
   },
 ])
 
@@ -295,7 +294,7 @@ describeStates("The bar", [
     { words: { ...OPENS, drops: 1, outside: "Claude" } },
     {
       selector: "ul + p",
-      message: "1 change waiting in the Queue will be dropped.",
+      message: "1 change waiting for you will be dropped.",
     }
   ),
   barRow(

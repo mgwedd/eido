@@ -153,8 +153,8 @@ export type DraftWords = {
 
 export const dropsWords = (drops: number): string =>
   drops === 1
-    ? "1 change waiting in the Queue will be dropped."
-    : `${String(drops)} changes waiting in the Queue will be dropped.`
+    ? "1 change waiting for you will be dropped."
+    : `${String(drops)} changes waiting for you will be dropped.`
 
 /** Whether there is more than the bar has room for, so the one list holds the button. */
 export const needsList = ({ opens }: Pick<DraftWords, "opens">): boolean =>
@@ -210,9 +210,7 @@ export function AccessBar({
       aria-label="Changes"
       className={cn(
         "sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t-2 bg-card px-4 py-3 @2xl/access:px-6",
-        words !== undefined && strength === "passkey"
-          ? "border-confirm-foreground"
-          : "border-primary"
+        words !== undefined && "border-dashed border-wait"
       )}
     >
       <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1 text-sm">

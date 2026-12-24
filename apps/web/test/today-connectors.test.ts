@@ -59,16 +59,16 @@ describe("connectorRow", () => {
       mark: "stopped",
       status: "Paused",
       detail:
-        "Proton Bridge is not answering. Open Proton Mail Bridge on the Mac. Eido connects again within about a minute.",
+        "Proton Bridge is not answering. Open Proton Mail Bridge on the Mac. eido connects again within about a minute.",
       action: null,
     })
   })
-  test("degraded says why and when Eido tries again", () => {
+  test("degraded says why and when eido tries again", () => {
     expect(connectorRow(driveDegraded, NOW)).toEqual({
       name: "Drive",
       mark: "stopped",
       status: "Paused",
-      detail: `Google did not answer. Eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
+      detail: `Google did not answer. eido tries again at ${formatTime("2026-10-18T12:05:00.000Z")}.`,
       action: null,
     })
   })
@@ -79,7 +79,7 @@ describe("connectorRow", () => {
       name: "Drive",
       mark: "stopped",
       status: "Disabled",
-      detail: "Google refused Eido's access. Sign in again.",
+      detail: "Google refused eido's access. Sign in again.",
       action: "Reconnect",
     })
   })
@@ -191,7 +191,7 @@ describe("stoppedConnections", () => {
     ).toEqual([
       {
         names: "Gmail",
-        why: "Google refused Eido's access.",
+        why: "Google refused eido's access.",
         href: "/?open=connections&connector=gmail",
       },
       {

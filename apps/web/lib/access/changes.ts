@@ -235,7 +235,7 @@ export function offerRow({ party, area, before, after }: AccessOffer): {
   return {
     name:
       party === "claude" ? AREA_WORDS[area] : `${AREA_WORDS[area]} for Eido`,
-    text: `${words.join("; ")}${more === "" ? "" : `. Eido also ${more}`}`,
+    text: `${words.join("; ")}${more === "" ? "" : `. eido also ${more}`}`,
   }
 }
 
@@ -294,6 +294,6 @@ export function guessWords(
   if (!noWider(level, missed))
     return `A wrong guess would show ${name ?? pair.party} ${seeInWords(level.see, here.area)} of something else.`
   if (!noWider(missed, level) || level.act < missed.act)
-    return "Eido can miss one. What it misses follows the rule for the area."
+    return "eido can miss one. What it misses follows the rule for the area."
   return undefined
 }

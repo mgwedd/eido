@@ -114,6 +114,6 @@ describeStates("Profile", [
     interact: chooseRental,
     role: "alert",
     selector: '[data-slot="default-entity-error"]',
-    message: "Not saved. Retry.",
+    message: "Not saved. Try again.",
   },
 ])

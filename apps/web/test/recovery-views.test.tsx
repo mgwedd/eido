@@ -377,7 +377,7 @@ describe("RecoverView", () => {
     await render(<RecoverView />)
     await type(KEY)
     await submit()
-    expect(alertText()).toBe("Cannot reach the Mac.")
+    expect(alertText()).toBe("No answer from your Mac.")
   })
 
   it("completes a matured recovery with a new passkey and shows the replacement key once", async () => {
@@ -501,14 +501,14 @@ describe("RecoveryCancelView", () => {
     })
     await render(<RecoveryCancelView />)
     await click("Cancel recovery")
-    expect(alertText()).toBe("The gate did not accept the cancel. Try again.")
+    expect(alertText()).toBe("eido did not cancel it. Try again.")
     expect(button("Cancel recovery")?.disabled).toBe(false)
   })
 
   it("says nothing is pending when there is no recovery", async () => {
     setup({ "/passkey/status": () => json(200, SIGNED_IN) })
     await render(<RecoveryCancelView />)
-    expect(status()).toBe("No one is trying to recover this eido")
+    expect(status()).toBe("No recovery is under way")
     expect(button("Cancel recovery")).toBeUndefined()
   })
 })

@@ -276,7 +276,7 @@ function YouForm({
           <div className="flex items-center gap-1">
             <FieldLabel htmlFor="profile-signature">Sign-off</FieldLabel>
             <InfoTip label="About Sign-off">
-              Added to the end of every draft Eido writes for you.
+              Added to the end of every draft eido writes for you.
             </InfoTip>
           </div>
           <Textarea
@@ -463,7 +463,7 @@ function EntityForm({
       onClose()
     } else if (result.status === "in_use")
       setRemoveMessage(inUseMessage(result.referencedBy))
-    else setRemoveMessage("Not removed. Retry.")
+    else setRemoveMessage("Not removed. Try again.")
   }
 
   return (

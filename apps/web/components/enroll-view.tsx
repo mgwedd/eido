@@ -33,7 +33,7 @@ type EnrollState =
 const MESSAGES = {
   offline: "Enrollment needs a connection to the Mac.",
   "wrong-origin":
-    "Open Eido from its Tailscale address to enroll. Passkeys are bound to that address.",
+    "Open eido from its Tailscale address to enroll. Passkeys are bound to that address.",
   unsupported:
     "This browser cannot create passkeys. Use Safari on iOS 17+ or a current desktop browser.",
 } as const
@@ -54,7 +54,7 @@ function alertMessage(
     case "check-failed":
       return state.offline
         ? MESSAGES.offline
-        : "Couldn't check this device with the gate."
+        : "This device could not be checked."
     default:
       return null
   }

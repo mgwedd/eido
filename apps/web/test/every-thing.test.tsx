@@ -279,7 +279,7 @@ const SHOWS: Readonly<
   look: { shows: "Dark" },
   health: { shows: "Core Running" },
   dev: { shows: "Web, gate and core are answering." },
-  recovery: { shows: "No one is trying to recover this eido" },
+  recovery: { shows: "No recovery is under way" },
 }
 /** Nothing on it failed to read or to draw, and every link on it leads to a thing. */
 function healthy(kind: ThingKind) {

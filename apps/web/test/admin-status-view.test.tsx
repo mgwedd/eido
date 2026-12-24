@@ -284,7 +284,9 @@ test("losing the gate during a job shows the unreachable state", async () => {
   admin.tapped.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click(button("Turn both off"))
-  expect(alert()).toContain("Can't reach the gate on the host.")
+  expect(alert()).toContain(
+    "No answer from your Mac. Check that Tailscale is connected."
+  )
 })
 
 test("while the supervisor reports a job running, the processes are read again until it settles", async () => {
@@ -324,7 +326,7 @@ test("Retry reads the gate again after an error", async () => {
   const table: Table = { "/admin/stack": () => apiError(500, "internal") }
   const fetchMock = gate(table)
   await render()
-  expect(alert()).toContain("Could not read how eido is from the gate.")
+  expect(alert()).toContain("eido's state could not be read.")
   Object.assign(table, healthy())
   await click(button("Retry"))
   expect(callsTo(fetchMock, "/admin/stack")).toHaveLength(2)
@@ -395,7 +397,9 @@ test("losing the gate while changing the login item shows the unreachable state"
   admin.tapped.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click(container.querySelector('[role="switch"]'))
-  expect(alert()).toContain("Can't reach the gate on the host.")
+  expect(alert()).toContain(
+    "No answer from your Mac. Check that Tailscale is connected."
+  )
 })
 
 test("on a platform without a login item the row links the issue and has no switch", async () => {

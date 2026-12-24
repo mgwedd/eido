@@ -63,7 +63,7 @@ describeStates("Alerts on this device", [
     render: section({}),
     fetch: { kind: "network-failure" },
     role: "alert",
-    message: "Can't reach the gate on the host.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "read failed",

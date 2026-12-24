@@ -115,10 +115,7 @@ export function AccessControls({
     level.act,
     isNamed(partsOf(draft, selection.thing) ?? {})
   )
-  const value = cn(
-    "text-right font-medium",
-    changed && "text-confirm-foreground"
-  )
+  const value = cn("text-right font-medium", changed && "text-wait")
   return (
     <div className="flex flex-col gap-1">
       {party.reads ? (

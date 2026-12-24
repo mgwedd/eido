@@ -222,12 +222,12 @@ async function chooseVendor(name: string) {
 }
 
 async function pick(name: string) {
-  await click(container, `Bucket ${name}`)
+  await click(container, `Route ${name}`)
 }
 
 const bucketNames = () =>
-  [...container.querySelectorAll('section[aria-label="Buckets"] ol > li')]
-    .map((li) => li.querySelector("button[aria-label^='Bucket ']"))
+  [...container.querySelectorAll('section[aria-label="Routes"] ol > li')]
+    .map((li) => li.querySelector("button[aria-label^='Route ']"))
     .filter((b) => b !== null)
     .map((b) => b.getAttribute("aria-label"))
 
@@ -236,7 +236,7 @@ const calls = (gate: { calls: Call[] }, path: string) =>
   gate.calls.filter((c) => c.path === path)
 
 async function apply() {
-  await click(container, "Apply to list")
+  await click(container, "Apply")
 }
 
 /** The whole list the last save sent. */
@@ -250,24 +250,24 @@ describe("loading", () => {
     stubGate()
     await render()
     expect(bucketNames()).toStrictEqual([
-      "Bucket 1, Summaries",
-      "Bucket 2, Private asks",
-      "Bucket 3, Extraction",
+      "Route 1, Summaries",
+      "Route 2, Private asks",
+      "Route 3, Extraction",
     ])
     expect(field("Name").value).toBe("Summaries")
     expect(field("Max input tokens").value).toBe("8000")
     expect(field("Model").value).toBe("claude-example-1")
     expect(bar()).toBeNull()
-    expect(text()).toContain("No bucket matches → Local model")
+    expect(text()).toContain("Anything else → Local model")
   })
 
   it("shows the empty state and lets the first bucket be added", async () => {
     stubGate(emptyRoutes)
     await render()
     expect(text()).toContain("Everything runs on this Mac")
-    await click(container, "Add bucket")
+    await click(container, "Add route")
     expect(field("Name").value).toBe("")
-    expect(text()).toContain("Bucket 1 of 1")
+    expect(text()).toContain("Route 1 of 1")
     expect(text()).toContain("Kinds of work")
   })
 
@@ -275,7 +275,7 @@ describe("loading", () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("down")))
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "Can't reach the gate"
+      "No answer from your Mac"
     )
     stubGate()
     await click(container, "Retry")
@@ -288,7 +288,7 @@ describe("loading", () => {
     })
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "Could not read the routing list from the gate."
+      "The routes could not be read."
     )
   })
 
@@ -307,8 +307,8 @@ describe("loading", () => {
     expect(text()).toContain("Vendor keys")
     await pick("2, Private asks")
     expect(field("Name").value).toBe("Private asks")
-    expect(has(container, "Add bucket")).toBe(false)
-    await click(container, "Buckets")
+    expect(has(container, "Add route")).toBe(false)
+    await click(container, "Routes")
     expect(bucketNames()).toHaveLength(3)
     expect(text()).not.toContain("Kinds of work")
   })
@@ -321,14 +321,14 @@ describe("editing a bucket", () => {
     typeInto(field("Name"), "Digests")
     await apply()
     expect(bar()?.textContent).toContain(
-      "1 bucket edited. Not live until saved."
+      "1 route edited. Not live until saved."
     )
-    expect(bucketNames()[0]).toBe("Bucket 1, Digests")
+    expect(bucketNames()[0]).toBe("Route 1, Digests")
     await click(container, "Review and save")
     await waitFor(prompting)
-    expect(text()).toContain("Replace the routing list with 3 buckets")
+    expect(text()).toContain("Save 3 routes")
     expect(text()).toContain("Summaries")
-    expect(text()).toContain("Buckets after")
+    expect(text()).toContain("Routes after")
     await click(document.body, "Sign with passkey")
     await waitFor(() => !prompting())
     await settle()
@@ -341,7 +341,7 @@ describe("editing a bucket", () => {
     expect(calls(gate, "/inference/routes/complete")[0]?.body).toMatchObject({
       authorization: { id: "routes-1", assertion: FAKE_ASSERTION },
     })
-    expect(text()).toContain("Routing saved. It applies to the next request.")
+    expect(text()).toContain("Routes saved. They apply to the next request.")
     expect(bar()).toBeNull()
   })
 
@@ -363,7 +363,7 @@ describe("editing a bucket", () => {
     await render()
     typeInto(field("Name"), "Extraction")
     await apply()
-    expect(text()).toContain("Another bucket already has this name.")
+    expect(text()).toContain("Another route already has this name.")
   })
 
   it("keeps a local-only kind from a vendor, and leaves a kind another bucket holds open", async () => {
@@ -383,7 +383,7 @@ describe("editing a bucket", () => {
   it("lets a later bucket take a kind an earlier one holds, and says it is a fall-through", async () => {
     const gate = stubGate()
     await render()
-    expect(text()).not.toContain("An earlier bucket")
+    expect(text()).not.toContain("An earlier route")
     expect(text()).not.toContain("also sits in")
     await pick("3, Extraction")
     await click(container, "Summaries")
@@ -391,8 +391,8 @@ describe("editing a bucket", () => {
       "Summaries also sits in Summaries, which comes first."
     )
     await apply()
-    expect(text()).not.toContain("Another bucket")
-    expect(text()).toContain("An earlier bucket also takes Summaries")
+    expect(text()).not.toContain("Another route")
+    expect(text()).toContain("An earlier route also takes Summaries")
     await pick("1, Summaries")
     expect(text()).not.toContain("also sits in")
     await click(container, "Review and save")
@@ -461,11 +461,11 @@ describe("editing a bucket", () => {
     await render()
     await pick("3, Extraction")
     typeInto(field("Max input tokens"), "")
-    expect(text()).not.toContain("A larger request skips to the next bucket.")
+    expect(text()).not.toContain("A larger request skips to the next route.")
     const tip = () => button(container, "What the input limit does")
     await click(container, "What the input limit does")
     expect(text()).toContain(
-      "A larger request skips to the next bucket. Leave it empty for no limit."
+      "A larger request skips to the next route. Leave it empty for no limit."
     )
     act(() => tip().click())
     await click(container, "Apple on-device")
@@ -504,7 +504,7 @@ describe("editing a bucket", () => {
     typeInto(field("Model", 1), "model-b")
     expect(button(container, "Add step").disabled).toBe(true)
     expect(button(container, "Add step").title).toBe(
-      "A bucket takes at most 2 steps."
+      "A route takes at most 2 steps."
     )
     await click(container, "Move step 2 up")
     expect(field("Model").value).toBe("model-b")
@@ -558,7 +558,7 @@ describe("editing a bucket", () => {
         json(200, { ...capabilities, remoteEligibleKinds: ["ask.plan"] }),
     })
     await render()
-    await click(container, "Add bucket")
+    await click(container, "Add route")
     typeInto(field("Name"), "Proton mail")
     await click(container, "Summaries")
     expect(text()).not.toContain("Sends mail from Proton Mail only")
@@ -597,9 +597,9 @@ describe("editing a bucket", () => {
   it("drops a new bucket on Discard and opens the first one", async () => {
     stubGate()
     await render()
-    await click(container, "Add bucket")
-    expect(text()).toContain("Bucket 4 of 4")
-    expect(has(container, "Delete bucket")).toBe(false)
+    await click(container, "Add route")
+    expect(text()).toContain("Route 4 of 4")
+    expect(has(container, "Delete route")).toBe(false)
     await click(container, "Discard")
     expect(field("Name").value).toBe("Summaries")
   })
@@ -611,7 +611,7 @@ describe("editing a bucket", () => {
     typeInto(field("Name"), "Changed")
     await click(container, "Discard")
     expect(text()).not.toContain("Kinds of work")
-    expect(bucketNames()[0]).toBe("Bucket 1, Summaries")
+    expect(bucketNames()[0]).toBe("Route 1, Summaries")
   })
 })
 
@@ -619,14 +619,14 @@ describe("the list", () => {
   it("adds a bucket, and stops at the gate's maximum", async () => {
     const gate = stubGate()
     await render()
-    await click(container, "Add bucket")
+    await click(container, "Add route")
     typeInto(field("Name"), "Fresh intents")
     await click(container, "Turning requests into steps")
     await apply()
     expect(bucketNames()).toHaveLength(4)
-    expect(button(container, "Add bucket").disabled).toBe(true)
-    expect(button(container, "Add bucket").title).toBe(
-      "A list holds at most 4 buckets."
+    expect(button(container, "Add route").disabled).toBe(true)
+    expect(button(container, "Add route").title).toBe(
+      "There is room for 4 routes."
     )
     await click(container, "Review and save")
     await sign()
@@ -641,7 +641,7 @@ describe("the list", () => {
   it("applies a new bucket on a phone and returns to the list", async () => {
     stubGate()
     await render(true)
-    await click(container, "Add bucket")
+    await click(container, "Add route")
     typeInto(field("Name"), "Fresh")
     await click(container, "Turning requests into steps")
     await apply()
@@ -653,10 +653,10 @@ describe("the list", () => {
     const gate = stubGate()
     await render()
     await pick("2, Private asks")
-    await click(container, "Delete bucket")
+    await click(container, "Delete route")
     expect(bucketNames()).toStrictEqual([
-      "Bucket 1, Summaries",
-      "Bucket 2, Extraction",
+      "Route 1, Summaries",
+      "Route 2, Extraction",
     ])
     expect(field("Name").value).toBe("Extraction")
     await click(container, "Review and save")
@@ -677,7 +677,7 @@ describe("the list", () => {
   it("deletes the last bucket and shows the empty state", async () => {
     stubGate({ buckets: routes.buckets.slice(2) })
     await render()
-    await click(container, "Delete bucket")
+    await click(container, "Delete route")
     expect(text()).toContain("Everything runs on this Mac")
     await click(container, "Discard")
     expect(bucketNames()).toHaveLength(1)
@@ -690,11 +690,11 @@ describe("the list", () => {
     expect(button(container, "Move Extraction down").disabled).toBe(true)
     await click(container, "Move Private asks up")
     expect(bucketNames()).toStrictEqual([
-      "Bucket 1, Private asks",
-      "Bucket 2, Summaries",
-      "Bucket 3, Extraction",
+      "Route 1, Private asks",
+      "Route 2, Summaries",
+      "Route 3, Extraction",
     ])
-    expect(bar()?.textContent).toContain("2 buckets edited")
+    expect(bar()?.textContent).toContain("2 routes edited")
     await click(container, "Move Summaries down")
     await click(container, "Review and save")
     await sign()
@@ -720,15 +720,15 @@ describe("the list", () => {
         await tick(10)
       })
     }
-    await key("Bucket 1, Summaries", { key: "ArrowUp", altKey: true })
-    await key("Bucket 3, Extraction", { key: "ArrowDown", altKey: true })
-    await key("Bucket 2, Private asks", { key: "ArrowDown" })
-    await key("Bucket 2, Private asks", { key: "Enter", altKey: true })
+    await key("Route 1, Summaries", { key: "ArrowUp", altKey: true })
+    await key("Route 3, Extraction", { key: "ArrowDown", altKey: true })
+    await key("Route 2, Private asks", { key: "ArrowDown" })
+    await key("Route 2, Private asks", { key: "Enter", altKey: true })
     expect(bar()).toBeNull()
-    await key("Bucket 2, Private asks", { key: "ArrowDown", altKey: true })
-    expect(bucketNames()[2]).toBe("Bucket 3, Private asks")
-    await key("Bucket 3, Private asks", { key: "ArrowUp", altKey: true })
-    expect(bucketNames()[1]).toBe("Bucket 2, Private asks")
+    await key("Route 2, Private asks", { key: "ArrowDown", altKey: true })
+    expect(bucketNames()[2]).toBe("Route 3, Private asks")
+    await key("Route 3, Private asks", { key: "ArrowUp", altKey: true })
+    expect(bucketNames()[1]).toBe("Route 2, Private asks")
     expect(bar()).toBeNull()
   })
 
@@ -738,13 +738,13 @@ describe("the list", () => {
     await click(container, "Move Private asks up")
     typeInto(field("Name"), "Other")
     await apply()
-    expect(bar()?.textContent).toContain("2 buckets edited")
+    expect(bar()?.textContent).toContain("2 routes edited")
     await click(bar() as ParentNode, "Discard")
     expect(bar()).toBeNull()
     expect(bucketNames()).toStrictEqual([
-      "Bucket 1, Summaries",
-      "Bucket 2, Private asks",
-      "Bucket 3, Extraction",
+      "Route 1, Summaries",
+      "Route 2, Private asks",
+      "Route 3, Extraction",
     ])
     expect(field("Name").value).toBe("Summaries")
   })
@@ -774,14 +774,14 @@ describe("signing the list", () => {
     await click(container, "Review and save")
     await sign()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Not saved: the passkey signature was refused. The list is unchanged."
+      "Not saved: your passkey was not accepted. Nothing changed."
     )
-    expect(bar()?.textContent).toContain("1 bucket edited")
+    expect(bar()?.textContent).toContain("1 route edited")
     refuse = false
     await click(container, "Try again")
     await sign()
     expect(container.querySelector('[role="alert"]')).toBeNull()
-    expect(text()).toContain("Routing saved.")
+    expect(text()).toContain("Routes saved.")
     expect(calls(gate, "/inference/routes/complete")).toHaveLength(2)
   })
 
@@ -799,7 +799,7 @@ describe("signing the list", () => {
     await click(container, "Review and save")
     await waitFor(() => container.querySelector('[role="alert"]') !== null)
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Not saved: Too many buckets for this gate. The list is unchanged."
+      "Not saved: Too many buckets for this gate. Nothing changed."
     )
     expect(prompting()).toBe(false)
   })
@@ -813,7 +813,7 @@ describe("signing the list", () => {
     await click(container, "Review and save")
     await sign()
     expect(calls(gate, "/inference/routes/complete")).toHaveLength(0)
-    expect(bar()?.textContent).toContain("1 bucket edited")
+    expect(bar()?.textContent).toContain("1 route edited")
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
@@ -836,9 +836,9 @@ describe("signing the list", () => {
     await apply()
     await click(container, "Review and save")
     await sign()
-    expect(text()).toContain("Routing saved.")
+    expect(text()).toContain("Routes saved.")
     await click(container, "Move Private asks up")
-    expect(text()).not.toContain("Routing saved.")
+    expect(text()).not.toContain("Routes saved.")
   })
 })
 
@@ -878,7 +878,7 @@ describe("vendor keys", () => {
     expect(typed.autocomplete).toBe("new-password")
     typeInto(typed, KEY)
     await act(async () => {
-      button(card(), "Sign and save key").click()
+      button(card(), "Save key").click()
       await tick(10)
     })
     await sign()
@@ -909,10 +909,10 @@ describe("vendor keys", () => {
     const typed = keyField()
     if (typed === null) throw new Error("no key field")
     // What to know before signing a key away is on the page, not behind a tip.
-    expect(card().textContent).toContain("Never shown again.")
+    expect(card().textContent).toContain("It is not shown again.")
     typeInto(typed, "short")
     await act(async () => {
-      button(card(), "Sign and save key").click()
+      button(card(), "Save key").click()
       await tick(10)
     })
     expect(card().textContent).toContain(
@@ -932,12 +932,12 @@ describe("vendor keys", () => {
     if (typed === null) throw new Error("no key field")
     typeInto(typed, KEY)
     await act(async () => {
-      button(card(), "Sign and save key").click()
+      button(card(), "Save key").click()
       await tick(10)
     })
     await sign()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Key not saved: the passkey signature was refused. The field is cleared; type it again."
+      "Key not saved: your passkey was not accepted. The field is cleared; type it again."
     )
     expect(keyField()?.value).toBe("")
     expect(document.body.innerHTML).not.toContain(KEY)
@@ -952,7 +952,7 @@ describe("vendor keys", () => {
     if (typed === null) throw new Error("no key field")
     typeInto(typed, KEY)
     await act(async () => {
-      button(card(), "Sign and save key").click()
+      button(card(), "Save key").click()
       await tick(10)
     })
     await sign()
@@ -1074,8 +1074,8 @@ describe("an unsigned list", () => {
     typeInto(field("Name"), "Digests")
     await apply()
     await reopen()
-    expect(bucketNames()[0]).toBe("Bucket 1, Digests")
-    expect(bar()?.textContent).toContain("1 bucket edited.")
+    expect(bucketNames()[0]).toBe("Route 1, Digests")
+    expect(bar()?.textContent).toContain("1 route edited.")
   })
 
   it("is gone after Discard", async () => {
@@ -1085,7 +1085,7 @@ describe("an unsigned list", () => {
     await apply()
     await click(bar() as ParentNode, "Discard")
     await reopen()
-    expect(bucketNames()[0]).toBe("Bucket 1, Summaries")
+    expect(bucketNames()[0]).toBe("Route 1, Summaries")
     expect(bar()).toBeNull()
   })
 
@@ -1099,8 +1099,8 @@ describe("an unsigned list", () => {
     stubGate({ buckets: routes.buckets.slice(1) })
     await render()
     expect(bucketNames()).toStrictEqual([
-      "Bucket 1, Private asks",
-      "Bucket 2, Extraction",
+      "Route 1, Private asks",
+      "Route 2, Extraction",
     ])
     expect(bar()).toBeNull()
   })

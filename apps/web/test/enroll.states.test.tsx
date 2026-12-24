@@ -109,14 +109,14 @@ describeStates("Enroll states", [
     state: "gate answered something unreadable while checking",
     render: card({ status: "check-failed", offline: false }),
     role: "alert",
-    message: "Couldn't check this device with the gate.",
+    message: "This device could not be checked.",
   },
   {
     state: "opened from the wrong address",
     render: card({ status: "wrong-origin" }),
     role: "alert",
     message:
-      "Open Eido from its Tailscale address to enroll. Passkeys are bound to that address.",
+      "Open eido from its Tailscale address to enroll. Passkeys are bound to that address.",
   },
   {
     state: "browser without passkeys",
