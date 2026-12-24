@@ -101,7 +101,7 @@ import {
   briefInputsReady,
   scheduleBrief,
 } from "./brief/index"
-import { openDataDb } from "./ledger/db"
+import { assertKnownLedger, openDataDb } from "./ledger/db"
 import {
   connectModelClient,
   loopbackBaseUrl,
@@ -1404,7 +1404,7 @@ export function openDataPlaneDb(
   path: string,
   log: DataPlane["log"]
 ): DatabaseSync {
-  const index = openIndex(path)
+  const index = openIndex(path, assertKnownLedger)
   let defaultEntityId: string | null
   try {
     defaultEntityId = readDefaultEntityId(index)

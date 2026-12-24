@@ -78,7 +78,7 @@ function RepairButton({
         action={action.label}
         variant={primary ? "default" : "outline"}
         busy={state === "busy"}
-        onClick={repair}
+        onConfirm={repair}
         className="h-11 self-start px-4"
       />
       <p

@@ -452,11 +452,14 @@ export const CONTROL_SCHEMA_VERSION = MIGRATIONS.length
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */
 export class ControlDbTooNew extends Error {
+  /** The schema version it has. */
+  readonly found: number
   constructor(found: number) {
     super(
       `the control database is from a newer eido (version ${String(found)}, this one knows ${String(CONTROL_SCHEMA_VERSION)}): update eido, or restore the backup from before the update`
     )
     this.name = "ControlDbTooNew"
+    this.found = found
   }
 }
 

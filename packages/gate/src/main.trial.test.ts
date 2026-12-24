@@ -349,10 +349,18 @@ describe("a trial of the whole gate", () => {
 
   it("keeps the migrations it made", async () => {
     mkdirSync(dataDir, { recursive: true })
-    openControlDb(dbPath).close()
+    // What an owner's Mac had before the access rules.
     const old = new DatabaseSync(dbPath)
-    // The last migration builds the index again, so the version before it takes it once more.
-    old.exec(`PRAGMA user_version = ${CONTROL_SCHEMA_VERSION - 1}`)
+    old.exec(
+      readFileSync(
+        new URL(
+          "../../../fixtures/access/before-access-rules.sql",
+          import.meta.url
+        ),
+        "utf8"
+      )
+    )
+    expect(userVersion(old)).toBeLessThan(CONTROL_SCHEMA_VERSION)
     old.close()
     const { answer } = await trial(base())
     expect(answer).toMatchObject({ ok: true, schema: CONTROL_SCHEMA_VERSION })

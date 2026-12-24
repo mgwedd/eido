@@ -60,19 +60,27 @@ function backfillDocumentEntities(
   )
 }
 
+/** Throws when the ledger in this file was written by a newer eido. Reads only. */
+export function assertKnownLedger(db: DatabaseSync): void {
+  const version = ledgerVersion(db)
+  if (version > LEDGER_SCHEMA_VERSION)
+    throw new LedgerError(
+      "newer_schema",
+      `ledger schema version ${version} is newer than supported ${LEDGER_SCHEMA_VERSION}`
+    )
+}
+
 /** Apply any pending ledger migrations to an already-open index database. */
 export function activateDataLedger(
   db: DatabaseSync,
   options: OpenDataDbOptions = {}
 ): void {
-  const version = ledgerVersion(db)
-  if (version > LEDGER_SCHEMA_VERSION) {
-    throw new LedgerError(
-      "newer_schema",
-      `ledger schema version ${version} is newer than supported ${LEDGER_SCHEMA_VERSION}`
-    )
-  }
-  for (let next = version + 1; next <= LEDGER_SCHEMA_VERSION; next++) {
+  assertKnownLedger(db)
+  for (
+    let next = ledgerVersion(db) + 1;
+    next <= LEDGER_SCHEMA_VERSION;
+    next++
+  ) {
     db.exec("BEGIN IMMEDIATE")
     try {
       db.exec(LEDGER_MIGRATIONS[next - 1] ?? "")
@@ -92,12 +100,13 @@ export function activateDataLedger(
 /**
  * Open (or create) eido-data.db with the index schema and the ledger schema at their current
  * versions. Idempotent. Each ledger migration, its backfill and its version bump commit together.
+ * A newer version of either schema is refused before the other one is migrated.
  */
 export function openDataDb(
   path: string = DEFAULT_DB_PATH,
   options: OpenDataDbOptions = {}
 ): DatabaseSync {
-  const db = openIndex(path)
+  const db = openIndex(path, assertKnownLedger)
   try {
     activateDataLedger(db, options)
   } catch (error) {

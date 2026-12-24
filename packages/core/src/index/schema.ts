@@ -578,8 +578,15 @@ DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
 `,
 ]
 
-/** Open (or create) the index database and bring its schema to the current version. Idempotent. */
-export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
+/**
+ * Open (or create) the index database and bring its schema to the current version. Idempotent.
+ * One from a newer eido is refused before anything is written to it, so that eido can still use it.
+ * `check` runs then too: it throws when another schema in the same file is newer.
+ */
+export function openIndex(
+  path: string = DEFAULT_DB_PATH,
+  check?: (db: DatabaseSync) => void
+): DatabaseSync {
   const db = new DatabaseSync(path)
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA busy_timeout = 5000")
@@ -590,6 +597,12 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
     throw new Error(
       `index schema version ${version} is newer than supported ${SCHEMA_VERSION}`
     )
+  }
+  try {
+    check?.(db)
+  } catch (error) {
+    db.close()
+    throw error
   }
   // Each migration and its version bump commit together, so a failure leaves the previous version.
   for (let next = version + 1; next <= SCHEMA_VERSION; next++) {

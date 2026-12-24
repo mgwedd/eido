@@ -8,11 +8,7 @@ import {
   attachControlCheckpoint,
 } from "./control-checkpoint"
 import type { ControlStore } from "./control-checkpoint"
-import {
-  CONTROL_SCHEMA_VERSION,
-  openControlDb,
-  userVersion,
-} from "./control-db"
+import { ControlDbTooNew, openControlDb, userVersion } from "./control-db"
 import { checkFileHelperCopy } from "./files/file-helper-copy"
 import { assertFileHelperInstall } from "./files/file-install"
 import { close, createGateServer, hostHeader, listenTcp } from "./http"
@@ -73,8 +69,6 @@ export async function tryGate(
     problem = "database"
     db = openControlDb(input.dbPath)
     schema = userVersion(db)
-    if (schema !== CONTROL_SCHEMA_VERSION)
-      throw new Error("the control database is newer than this version")
     const chain = verifyChain(db, { last: RECENT_AUDIT_ROWS })
     if (!chain.ok) throw new Error(`the audit chain is broken: ${chain.reason}`)
     problem = "checkpoint"
@@ -104,6 +98,7 @@ export async function tryGate(
     }
     return { ok: true, schema }
   } catch (error) {
+    if (error instanceof ControlDbTooNew) schema = error.found
     onProblem(problem, error)
     return { ok: false, problem, schema }
   } finally {

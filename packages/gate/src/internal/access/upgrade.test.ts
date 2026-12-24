@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { decide } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -175,7 +176,9 @@ describe("a database from a newer eido", () => {
     const newer = new DatabaseSync(gate.dbPath)
     newer.exec("PRAGMA user_version = 99")
     newer.close()
+    const before = readFileSync(gate.dbPath)
     expect(() => openControlDb(gate.dbPath)).toThrow(ControlDbTooNew)
+    expect(readFileSync(gate.dbPath).equals(before)).toBe(true)
     const after = new DatabaseSync(gate.dbPath)
     expect(after.prepare("PRAGMA user_version").get()).toEqual({
       user_version: 99,

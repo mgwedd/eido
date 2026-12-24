@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -64,7 +64,9 @@ describe("schema", () => {
     const first = openIndex(path)
     first.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`)
     first.close()
+    const before = readFileSync(path)
     expect(() => openIndex(path)).toThrow(/newer/)
+    expect(readFileSync(path).equals(before)).toBe(true)
   })
 
   test("reopening an existing current-version database keeps its data", () => {

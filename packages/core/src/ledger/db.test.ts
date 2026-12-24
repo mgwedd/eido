@@ -1,10 +1,11 @@
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { describe, expect, test } from "vitest"
 import { ingestBatch } from "../index/ingest"
-import { MIGRATIONS, openIndex } from "../index/schema"
+import { MIGRATIONS, openIndex, SCHEMA_VERSION } from "../index/schema"
+import { openDataPlaneDb } from "../main"
 import { createProfileStore } from "../profile/store"
 import { LedgerError, openDataDb } from "./index"
 import { addDocs, ledgerFixture, sha, testDoc } from "./ledger.test-support"
@@ -145,14 +146,21 @@ describe("migrations", () => {
     ).toBe("entity_not_found")
   })
 
-  test("a database from a newer ledger version is refused", () => {
+  test("a database from a newer ledger version is refused before anything is written", () => {
     const path = tempPath()
     const db = openDataDb(path)
     db.exec(
       `UPDATE ledger_schema SET version = ${String(LEDGER_SCHEMA_VERSION + 1)}`
     )
+    // An index that is behind would be migrated first, if nothing looked at the ledger before.
+    db.exec(`PRAGMA user_version = ${String(SCHEMA_VERSION - 1)}`)
     db.close()
+    const before = readFileSync(path)
     expect(codeOf(() => openDataDb(path))).toBe("newer_schema")
+    expect(codeOf(() => openDataPlaneDb(path, () => undefined))).toBe(
+      "newer_schema"
+    )
+    expect(readFileSync(path).equals(before)).toBe(true)
   })
 
   test("a database at ledger v1 migrates: stored rows stay, provenance defaults clean, new checks apply", async () => {

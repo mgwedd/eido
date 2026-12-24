@@ -69,7 +69,9 @@ describe("accessFacts", () => {
     gate.open(
       rules({
         groups: [harbor],
-        lines: [{ party: "claude", thing: "group:harbor", see: 45, hide: [], act: 0 }],
+        lines: [
+          { party: "claude", thing: "group:harbor", see: 45, hide: [], act: 0 },
+        ],
       })
     )
     expect(read()["claude.tools"]).toBe("chosen")
