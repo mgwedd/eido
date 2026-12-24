@@ -6,7 +6,7 @@ What is in this version:
 
 - Enrolment with the one-time code from the Mac, and the recovery key screen for the gate's first device.
 - Recovery with the recovery key, from the enrolment screen, when no enrolled device can make a code (see Recovery).
-- Unlock with Face ID. Every signature asks for a fresh Face ID match.
+- Unlock with Face ID. Every signature asks for a fresh Face ID match. "Lock eido" holds: only Face ID opens the app again (see Session).
 - Typed Ask: send a question, watch the answer being written (`Accept: text/event-stream` on `POST /api/core/ask`), read the checked answer with its citations, search coverage and counts, and search past conversations.
 - A chat reply (`route: "chat"` on the answer, for a greeting, thanks or a general question) shows only its text: core searched nothing, so there are no sources, counts or coverage line, and none is read out. An answer with any other route, no route, or a route this app does not know shows them as before.
 - Voice Ask: tap Talk, ask out loud, hear the answer, and keep talking hands-free until you tap Stop (see Voice).
@@ -63,25 +63,42 @@ For a lost or replaced iPhone when no other device is enrolled. Voice and a pass
 
 The gate answers every refusal (wrong, used or replaced key, too early, too late, cancelled) with the same 403, and the app says so in one message. A Face ID cancel or a refusal deletes the key the app just made.
 
+## When the answer to a new key is lost
+
+Enrolment and recovery both end with one POST that hands the gate the new key. From that moment the gate may know it, so the app deletes the key only on a refusal (a 4xx). After no answer, an unreadable one, or a 5xx it signs in with the key:
+
+- The login works: the iPhone is set up. The answer that was lost may have held a recovery key (the gate makes one for its first device and at every recovery). The app then says that it is gone. The gate can't show it again and makes a new one only at a recovery, so the way out is a second device, or a code made on the Mac with `pnpm stack:gate enrol-code`.
+- The login is refused: the gate does not know the key. The app deletes it and says that this iPhone was not set up.
+- The gate can't be reached: the key stays, also over a relaunch, and "Check again with Face ID" tries the login again. No new code is needed.
+
+## Session
+
+- A session lasts as long as the gate says, 12 hours at most. The app locks itself when that time comes, with a timer while it is in front and before any request when it comes back, so an expired session is not readable off the network either.
+- "Lock eido" deletes the session's cookies before anything else, then asks the gate to end the session (`POST /api/gate/auth/logout`, which carries those cookies itself and stores none). `UserDefaults` remembers that you locked it, so a relaunch, a session the gate still has, or an answer that was on its way opens nothing: only a new signed login does. Siri gets no answer until then.
+- The gate answers a login with an unknown key and one with an expired challenge with the same 403. One refusal keeps the key and asks to try again. The app forgets the key when the gate's status says that no device is set up, or when a second login in a row is refused.
+
 ## Voice
 
 - Tap Talk in the Ask composer. The app asks for speech-recognition and microphone permission the first time. If either is denied the Ask screen says so and has an Open Settings button.
 - Recognition is on the device only: every request sets `requiresOnDeviceRecognition`, so audio never goes to Apple's servers. A language with no on-device model gets a plain message instead of listening.
-- A pause of 1.5 seconds ends the question. It goes to the same Ask call as a typed question and shows in the thread. Core answers in one piece, so the whole answer is spoken once it arrives; citation tags, sources and figures stay on screen and are not read out.
-- After the answer the app listens again until you tap Stop. Speaking over the answer stops it at once and starts the next question. Two minutes of silence, a phone call, or leaving the app also end the loop and release the microphone.
-- Voice never approves a write. What you say is only ever a question for Ask: no spoken word signs, approves or confirms anything. An approval needs a press on its own screen, and Face ID wherever the gate asks for a signature.
+- A pause of 1.5 seconds ends the question. It goes to the same Ask call as a typed question, marked `spoken: true`, and shows in the thread. Core answers in one piece, so the whole answer is spoken once it arrives; citation tags, sources and figures stay on screen and are not read out.
+- After the answer the app listens again until you tap Stop. Speaking over the answer stops it at once and starts the next question, where the app can keep its own voice out of the microphone (see the last point). Two minutes of silence, a phone call, or leaving the app also end the loop and release the microphone.
+- Voice never approves a write. What you say is only ever a question for Ask: no spoken word signs, approves or confirms anything. A typed request may run by itself where your rules allow that; one you spoke never does, because core sees `spoken: true` and leaves every change that comes of it waiting for a press, with Face ID wherever the gate asks for a signature.
 - Audio and transcripts stay in memory. Nothing in the voice code writes to disk or to a log (`DeviceSpeechTests` scans it), and the transcript is dropped when the turn ends.
-- The echo canceller (voice processing) keeps the app's own voice out of what it hears; whether barge-in works well on the speaker can only be checked on an iPhone (#1181).
+- The echo canceller (voice processing) keeps the app's own voice out of what it hears. Where it can't be turned on, the app does not listen while it speaks and starts again when the answer has ended. Whether speaking over the answer works well on the speaker can only be checked on an iPhone (#1181).
 
 ## Security model
 
 - The device key is a P-256 key in the Secure Enclave (`kSecAttrTokenIDSecureEnclave`) with access control `.privateKeyUsage` and `.biometryCurrentSet`, available only with a passcode set and only on this device. Every signature uses a fresh `LAContext`, so each one prompts for Face ID.
 - When Face ID is re-enrolled the system deletes the key. The app notices and sends you back to enrolment with a message saying so; re-enrol this device from the Mac.
 - There is no software-key fallback. A device without a Secure Enclave and Face ID (the simulator) cannot enrol and says so.
-- The session is the gate's cookie pair, kept by `URLSession` in the system cookie storage. The app sends no bearer token and reads no token.
-- `UserDefaults` holds the server address, whether the device is enrolled, why it is not (revoked or key lost), and the light or dark look you chose. None of it is secret.
-- The chat and every card live in memory and are dropped when the session ends or the app locks: `Session` holds them, and one is made per unlock. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and speaks the answer.
+- The session is the gate's cookie pair, kept by `URLSession` in the system cookie storage. The app sends no bearer token. It reads the cookies only to end their session after it has deleted them.
+- No redirect is followed. A 3xx is a failed request, so a server can't turn a harmless request into an approval or send it to another host.
+- `UserDefaults` holds the server address, whether the device is enrolled, why it is not (revoked, key lost, or an answer that was lost), whether you locked the app, and the light or dark look you chose. None of it is secret.
+- The chat and every card live in memory and are dropped when the session ends or the app locks: `Session` holds them, and one is made per unlock. Nothing is written to disk and the app writes no logs, so no question, answer or search text is logged. The Siri intent keeps nothing: it sends the question and hands the answer to Siri or the shortcut that asked.
 - The recovery key lives in memory on its own screen, until you confirm you stored it. The key typed for recovery stays in that screen's field; it is never stored, and the app keeps only the pending window's times.
+- A recovery key and a restored text can't be selected, because the system's Copy sends what it takes to your other devices. Their Copy buttons use a clipboard entry that stays on this iPhone and goes after 10 minutes.
+- An open session and a recovery key are covered while the app is not in front, by a window above every sheet and card. A screen recording or a mirrored screen shows what you see.
 
 ## Approving
 
@@ -93,7 +110,7 @@ The gate decides what an approval needs; the phone never lowers it.
 4. Face ID signs `SHA-256` of the canonical JSON `[payloadHash, intentId, nonce]`, computed on the phone. Several approved together sign `["eido.approval-batch.v1", [[payloadHash, intentId, nonce], ...]]`, in the order shown.
 5. Where the gate answers `confirm: "tap"` (eido can undo it and nobody else is told), a press is enough and goes to `POST /api/gate/intents/:id/tap`. Anything else, or no answer, asks for Face ID. The gate checks again and refuses a tap for a kind that needs a signature.
 
-A decision is sent once. When no answer comes back the screen says that it may or may not have happened, and opens What eido did. Turning something down needs no Face ID. An edit is stored by the gate as a new proposal, which is shown again and approved like any other.
+A decision is sent once. When no answer comes back, or a 5xx, the screen says that it may or may not have happened, and opens What eido did. Turning something down needs no Face ID. An edit is stored by the gate as a new proposal, which is shown again and approved like any other.
 
 Changes to eido's own settings go through `ControlApproval`: the gate prepares, the phone checks that the prepared change is the one asked for and computes the challenge `["eido.control.v1", purpose, target, id, payloadHash, nonce]` itself, and Face ID signs it.
 
@@ -104,7 +121,7 @@ The three layouts are tested against `packages/schemas/vectors`, the same files 
 The app builds the same envelope a platform authenticator would. Binary fields are unpadded base64url.
 
 - `authenticatorData` is `SHA-256(rpId) || 0x05 || 00 00 00 00`. The rpId is the host.
-- `clientDataJSON` is `{"type","challenge","origin"}` with type `eido.device.create` at enrolment and `eido.device.get` after.
+- `clientDataJSON` is `{"type","challenge","origin"}` with type `eido.device.create` at enrolment, `eido.device.login` for a login, and `eido.device.get` for approvals and settings changes. The gate picks a login's challenge, so a login signature must never pass for an approval.
 - The signature is DER ECDSA P-256 SHA-256 over `authenticatorData || SHA-256(clientDataJSON)`.
 - The credential id is `base64url(SHA-256(SPKI DER))`, and the public key is sent as SPKI DER.
 
