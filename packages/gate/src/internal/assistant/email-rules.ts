@@ -287,6 +287,8 @@ const SECRETS: readonly RegExp[] = [
   /\b\d{3}-\d{2}-\d{4}\b/,
   // A long run of letters and digits reads as encoded data.
   /[A-Za-z0-9+/_=-]{60}/,
+  // So does any unbroken run this long, on which the patterns below would also take seconds.
+  /[!-~]{200}/,
 ]
 
 /**
