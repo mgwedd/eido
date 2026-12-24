@@ -22,8 +22,8 @@ enum ApprovalWords {
         "email.trash": Kind(source: "Email", action: "Move to trash", question: "Move this to the trash?", button: "Move to trash"),
         "email.untrash": Kind(source: "Email", action: "Restore from trash", question: "Restore this email?", button: "Restore"),
         "calendar.create": Kind(source: "Calendar", action: "Send invitation", question: "Send this invitation?", button: "Send"),
-        "calendar.edit": Kind(source: "Calendar", action: "Change event", question: "Change this event?", button: "Change event"),
-        "calendar.delete": Kind(source: "Calendar", action: "Cancel event", question: "Cancel this event?", button: "Cancel event"),
+        "calendar.edit": Kind(source: "Calendar", action: "Change event", question: "Change this event?", button: "Send change"),
+        "calendar.delete": Kind(source: "Calendar", action: "Cancel event", question: "Cancel this event?", button: "Send cancellation"),
         "reminder.create": Kind(source: "Reminders", action: "Create reminder", question: "Add this reminder?", button: "Add"),
         "apple.event_create": Kind(source: "Apple Calendar", action: "Create event", question: "Add this event?", button: "Add"),
         "apple.event_update": Kind(source: "Apple Calendar", action: "Change event", question: "Change this event?", button: "Change event"),
@@ -44,11 +44,11 @@ enum ApprovalWords {
     ]
 
     /// "Complete a to-do". An unknown kind as it was sent.
-    static func action(_ kind: String) -> String { kinds[kind]?.action ?? kind }
+    static func action(_ kind: String) -> String { kinds[kind]?.action ?? ApprovalText.line(kind) }
 
     /// "Email \u{00B7} Send". An unknown kind as it was sent.
     static func describe(_ kind: String) -> String {
-        kinds[kind].map { "\($0.source) \u{00B7} \($0.action)" } ?? kind
+        kinds[kind].map { "\($0.source) \u{00B7} \($0.action)" } ?? ApprovalText.line(kind)
     }
 
     static func question(_ kind: String) -> String { kinds[kind]?.question ?? "Approve this?" }
@@ -74,7 +74,7 @@ enum ApprovalWords {
             if kind == "apple.reminder_complete" { return "Reminder ID" }
         }
         if key == "text", kind.hasPrefix("things.") { return "To-do" }
-        return labels[key] ?? ApprovalText.visible(key)
+        return labels[key] ?? ApprovalText.line(key)
     }
 
     private static let labels: [String: String] = [
@@ -92,7 +92,7 @@ enum ApprovalWords {
     ]
 
     /// The mail account's service, or a connector's name as the web app shows it.
-    static func connector(_ name: String) -> String { connectors[name] ?? ApprovalText.visible(name) }
+    static func connector(_ name: String) -> String { connectors[name] ?? ApprovalText.line(name) }
 
     private static let connectors: [String: String] = [
         "gmail": "Gmail", "proton-mail": "Proton Mail", "drive": "Drive",
@@ -108,7 +108,7 @@ enum ApprovalWords {
         case "template-marker": "Template marker"
         case "boundary-confusion": "A line that fakes where the text ends"
         case "hidden-characters": "Hidden characters"
-        default: ApprovalText.visible(reason)
+        default: ApprovalText.line(reason)
         }
     }
 
@@ -123,7 +123,7 @@ enum ApprovalWords {
         case "mixed_script_domain": "Sender domain mixes scripts"
         case "lookalike_domain": "Sender domain looks like one you write to"
         case "link_mismatch": "A link's text shows another domain"
-        default: ApprovalText.visible(kind)
+        default: ApprovalText.line(kind)
         }
     }
 

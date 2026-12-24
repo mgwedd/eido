@@ -5,7 +5,7 @@ import SwiftUI
 struct ApprovalMessageView: View {
     let message: ApprovalMessage
     let state: FlowState
-    let session: Session
+    let original: Loader<ApprovalReads.Original>?
     let read: (ApprovalReading) -> Void
 
     var body: some View {
@@ -50,8 +50,8 @@ struct ApprovalMessageView: View {
             } else {
                 Text("No note of yours").foregroundStyle(Palette.muted)
             }
-            if let original = message.original {
-                ApprovalOriginalView(original: original, session: session, read: read)
+            if let use = message.original?.use, let original {
+                ApprovalOriginalView(use: use, loader: original, read: read)
             }
         }
         .multilineTextAlignment(.leading)
@@ -68,28 +68,23 @@ struct ApprovalMessageView: View {
 /// The earlier email behind a reply or a forward, read from the Mac. It is not in the proposal, so
 /// it says what it is and may be missing.
 struct ApprovalOriginalView: View {
-    let original: ApprovalMessage.Original
-    let session: Session
+    let use: ApprovalMessage.Original.Use
+    let loader: Loader<ApprovalReads.Original>
     let read: (ApprovalReading) -> Void
-    @State private var loader: Loader<ApprovalReads.Original>
-
-    init(original: ApprovalMessage.Original, session: Session, read: @escaping (ApprovalReading) -> Void) {
-        self.original = original
-        self.session = session
-        self.read = read
-        let core = session.core
-        let id = original.documentId
-        _loader = State(initialValue: session.loader { try await ApprovalReads.original(id, core: core) })
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Rectangle().fill(Palette.border).frame(height: 1).accessibilityHidden(true)
-            Text(original.use == .forwarded
-                ? "The original email goes with it, with its attachments"
-                : "The email this answers")
-                .foregroundStyle(Palette.ink)
-                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(use == .forwarded
+                    ? "The original email goes with it, with its attachments"
+                    : "The email this answers")
+                    .foregroundStyle(Palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text("As eido has it on your Mac, not part of what you approve")
+                    .font(.footnote)
+                    .foregroundStyle(Palette.muted)
+            }
             Loaded(loader: loader) { found in details(found) }
         }
         .task { if loader.value == nil { await loader.refresh() } }
@@ -118,7 +113,7 @@ struct ApprovalOriginalView: View {
                     .foregroundStyle(Palette.secondary)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(
-                        original.use == .forwarded ? "Attachment, goes with it: \(name)" : "Attachment: \(name)")
+                        use == .forwarded ? "Attachment, goes with it: \(name)" : "Attachment: \(name)")
             }
         }
     }

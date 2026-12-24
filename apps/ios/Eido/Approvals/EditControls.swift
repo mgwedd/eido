@@ -58,7 +58,7 @@ struct EditLabel: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(.subheadline).foregroundStyle(Palette.muted)
+            Text(verbatim: ApprovalText.line(title)).font(.subheadline).foregroundStyle(Palette.muted)
             if isChanged { Text("Changed").font(.footnote.weight(.semibold)).foregroundStyle(Palette.secondary) }
         }
         .accessibilityElement(children: .combine)
@@ -143,7 +143,7 @@ private struct EditRowsView: View {
             ForEach(model.rows[field.key] ?? []) { row in
                 HStack(spacing: 4) {
                     input(row)
-                    Button("Remove \(row.text.isEmpty ? "empty row" : row.text)", systemImage: "xmark") {
+                    Button("Remove \(row.text.isEmpty ? "empty row" : ApprovalText.line(row.text))", systemImage: "xmark") {
                         model.removeRow(field, row.id)
                     }
                     .labelStyle(.iconOnly)
@@ -185,8 +185,8 @@ private struct EditTagsView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(model.value(field).list, id: \.self) { tag in
                 HStack(spacing: 4) {
-                    Text(verbatim: tag).foregroundStyle(Palette.ink).editBox()
-                    Button("Remove \(tag)", systemImage: "xmark") { model.removeTag(field, tag) }
+                    Text(verbatim: ApprovalText.line(tag)).foregroundStyle(Palette.ink).editBox()
+                    Button("Remove \(ApprovalText.line(tag))", systemImage: "xmark") { model.removeTag(field, tag) }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.quiet)
                 }
@@ -303,12 +303,12 @@ struct EditMenu: View {
     let options: [EditChoices.Option]
     @Binding var selection: String
 
-    private var current: String { options.first { $0.value == selection }?.label ?? selection }
+    private var current: String { ApprovalText.line(options.first { $0.value == selection }?.label ?? selection) }
 
     var body: some View {
         Menu {
             Picker(title, selection: $selection) {
-                ForEach(options) { option in Text(verbatim: option.label).tag(option.value) }
+                ForEach(options) { option in Text(verbatim: ApprovalText.line(option.label)).tag(option.value) }
             }
             .pickerStyle(.inline)
         } label: {

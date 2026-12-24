@@ -49,6 +49,20 @@ struct ConfirmFieldTests {
         #expect(try parsed(name, value).value(locale: Self.english) == expected)
     }
 
+    @Test("what the document says is written out before it is drawn")
+    func words() throws {
+        let hostile = #"""
+        {"kind":"confirm.field","args":{"extractionId":"42","field":"party","value":{"raw":"Gale\u200b\nMutual","typed":"Gale\u202eMutual"},
+        "source":{"docSha256":"doc-1"},"confidence":0.71,"threshold":0.8,"documentTitle":"Boat\u2066.pdf","contextSources":["mail\n","notes"]}}
+        """#
+        let words = ConfirmFieldWords(try #require(ConfirmField(try editChecked(hostile))), locale: Self.english)
+        #expect(words.value == "Gale[U+202E]Mutual")
+        #expect(words.raw == "Written \u{201C}Gale[U+200B][U+000A]Mutual\u{201D}")
+        #expect(words.document == "Boat[U+2066].pdf")
+        #expect(words.alsoUsed == "It also used mail[U+000A], notes.")
+        #expect(ConfirmFieldWords(try parsed("reference_number", #"{"raw":"A-17"}"#)).raw == nil)
+    }
+
     @Test("it says where the words stand and how sure eido is")
     func place() throws {
         let field = try parsed("amount", amountRead)

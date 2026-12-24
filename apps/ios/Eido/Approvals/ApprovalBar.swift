@@ -53,6 +53,8 @@ struct ApprovalBar: View {
 
     @ViewBuilder
     private var ready: some View {
+        ApprovalReach(text: model.content?.reach)
+        if model.waitsForOriginal, !model.isSpent { original }
         if model.isSpent, model.work == nil {
             if model.isSlow { LoadingNote(isSlow: true) }
             HStack(spacing: 10) {
@@ -75,6 +77,18 @@ struct ApprovalBar: View {
         }
     }
 
+    /// A forward can't go before the email it passes on was on screen. Turning it down needs no wait.
+    @ViewBuilder
+    private var original: some View {
+        if let loader = model.original, loader.problem != nil {
+            note("The original can't be read right now.", state: .stopped, isProblem: true)
+            Button("Try again") { Task { await loader.refresh() } }
+                .buttonStyle(.outlineWide)
+                .disabled(loader.isLoading)
+        }
+        Text("Approve opens once the original has loaded").font(.subheadline).foregroundStyle(Palette.muted)
+    }
+
     private var canEdit: Bool { model.approval.map { EditForm.canEdit($0) } ?? false }
 
     private var approveButton: some View {
@@ -94,7 +108,7 @@ struct ApprovalBar: View {
     }
 
     private var editButton: some View {
-        Button("Edit", action: edit).buttonStyle(.outline).disabled(!model.canApprove)
+        Button("Edit", action: edit).buttonStyle(.outline).disabled(!model.canEdit)
     }
 
     private var turnDownButton: some View {

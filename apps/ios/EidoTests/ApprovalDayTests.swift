@@ -103,22 +103,91 @@ struct ApprovalDayTests {
         #expect(ApprovalDay.length(seconds) == text)
     }
 
+    /// An event from `start` to `end` with no guests.
+    private func event(_ start: String, _ end: String) throws -> ApprovalEvent {
+        ApprovalEvent(title: "Crossing", start: try date(start), end: try date(end), guests: nil, changes: nil)
+    }
+
+    /// Core, answering each day it is asked for with `more`, which holds a `timezone`.
+    private func core(_ transport: FakeTransport) throws -> CoreClient {
+        CoreClient(api: APIClient(
+            origin: try #require(ServerOrigin(parsing: "https://eido.example.invalid")), transport: transport))
+    }
+
+    private static func asked(_ request: URLRequest, _ name: String) -> String? {
+        let parts = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        return parts?.queryItems?.first { $0.name == name }?.value
+    }
+
+    private func answering(_ more: String) -> FakeTransport {
+        FakeTransport { request in
+            (200, Data(#"{"date":"\#(Self.asked(request, "day") ?? "")",\#(more)}"#.utf8))
+        }
+    }
+
     @Test("the day asked for is the one the event falls on here, and another day's answer is not drawn")
     func reads() async throws {
         let transport = FakeTransport { request in
-            let asked = URLComponents(url: request.url ?? URL(filePath: "/"), resolvingAgainstBaseURL: false)?.queryItems ?? []
             #expect(request.url?.path == "/api/core/today/events")
-            #expect(asked.first { $0.name == "timezone" }?.value == "America/New_York")
-            #expect(asked.first { $0.name == "day" }?.value == "2027-01-07")
+            #expect(Self.asked(request, "timezone") == "America/New_York")
+            #expect(Self.asked(request, "day") == "2027-01-07")
             return (200, Data(#"{"timezone":"America/New_York","date":"2027-01-06","appleCalendarAvailable":true,"events":[]}"#.utf8))
         }
-        let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
-        let core = CoreClient(api: APIClient(origin: origin, transport: transport))
-        // 11 PM in New York is the next day in UTC.
-        let day = clock.dayKey(try date("2027-01-08T04:00:00Z"))
-        let events = try await ApprovalReads.events(on: day, timeZone: clock.timeZone, core: core)
+        // 11 PM in New York is the next day in UTC. It ends at midnight, so it is on one day only.
+        let late = try event("2027-01-08T04:00:00Z", "2027-01-08T05:00:00Z")
+        let events = try await ApprovalReads.events(around: late, clock: clock, core: try core(transport))
         #expect(events == nil)
         #expect(transport.requests.count == 1)
+    }
+
+    @Test("an answer for a zone with other hours is not taken for the day here", arguments: [
+        ("UTC", false), ("Pacific/Honolulu", false), ("Not/AZone", false), ("America/Toronto", true),
+    ])
+    func otherZone(zone: String, isKnown: Bool) async throws {
+        let transport = answering(#""timezone":"\#(zone)","appleCalendarAvailable":true,"events":[]"#)
+        let events = try await ApprovalReads.events(around: try proposed(), clock: clock, core: try core(transport))
+        #expect((events != nil) == isKnown)
+        #expect(events?.caution == nil)
+    }
+
+    @Test("a day the Mac could not read in full says why it may be incomplete", arguments: [
+        ("not_synced", "eido has not read all of that day from Apple Calendar, so something may be missing."),
+        ("degraded", "The rest is Apple Calendar as last read. It can't be read right now."),
+    ])
+    func cautions(cause: String, words: String) async throws {
+        let transport = answering(
+            #""timezone":"America/New_York","appleCalendarAvailable":false,"unavailableCause":"\#(cause)","events":[]"#)
+        let events = try await ApprovalReads.events(around: try proposed(), clock: clock, core: try core(transport))
+        #expect(events?.caution == words)
+    }
+
+    @Test("an event past midnight is checked against each of its days, up to three")
+    func laterDays() async throws {
+        let overnight = #"{"id":"n","title":"Night shift","start":"2027-01-08T04:30:00Z","end":"2027-01-08T06:00:00Z","allDay":false}"#
+        let transport = answering(#""timezone":"America/New_York","appleCalendarAvailable":true,"events":[\#(overnight)]"#)
+        // 10 PM on Thursday to 4 AM on Friday.
+        let crossing = try event("2027-01-08T03:00:00Z", "2027-01-08T09:00:00Z")
+        let found = try await ApprovalReads.events(around: crossing, clock: clock, core: try core(transport))
+        #expect(transport.requests.map { Self.asked($0, "day") } == ["2027-01-07", "2027-01-08"])
+        // It is in both answers and counts once.
+        #expect(found?.events.map(\.title) == ["Night shift"])
+        #expect(ApprovalDay.checked(crossing, clock: clock) == "Checked on each of its 2 days. The first is drawn.")
+
+        let week = try event("2027-01-07T15:00:00Z", "2027-01-12T15:00:00Z")
+        #expect(ApprovalDay.days(of: week, clock: clock).keys == ["2027-01-07", "2027-01-08", "2027-01-09"])
+        #expect(ApprovalDay.checked(week, clock: clock) == "Checked only on its first 3 days. The first is drawn.")
+        #expect(ApprovalDay.checked(try proposed(), clock: clock) == nil)
+    }
+
+    @Test("an overlap on a later day is named with its day and not drawn on the first")
+    func laterOverlap() throws {
+        let day = ApprovalDay(event: try event("2027-01-08T03:00:00Z", "2027-01-08T09:00:00Z"), around: [
+            other("Early run", "2027-01-08T08:30:00Z", "2027-01-08T10:00:00Z"),
+            other("Holiday", "2027-01-08T05:00:00Z", "2027-01-09T05:00:00Z", allDay: true),
+        ], clock: clock)
+        #expect(day.overlaps == ["30 min overlap with Early run on Fri, Jan 8, 2027"])
+        #expect(day.allDay == ["Holiday on Fri, Jan 8, 2027"])
+        #expect(day.blocks.map(\.title) == ["Crossing"])
     }
 }
 
@@ -155,18 +224,40 @@ struct ApprovalReadsTests {
     @Test("names that can't be read leave the approval without names, not without its values")
     func noNames() async throws {
         let content = try #require(try ApprovalFixture.content("things.complete_todo", args: #"{"id":"td-1"}"#))
-        let names = await ApprovalReads.names(for: [content], core: try core(503, "{}"))
+        let names = await ApprovalReads.names(for: [content], documentIds: [], core: try core(503, "{}"))
         #expect(names == ApprovalNames())
         let field = try #require(content.fields.first)
         #expect(names.name(of: field) == nil)
         #expect(field.value == "td-1")
     }
 
+    @Test("emails are named by their message id, from what the proposal was made from")
+    func mail() async throws {
+        let list = #"""
+        {"documents":[{"sha256":"\#(Self.sha)","name":"Plan\nB","sourceRef":"m-1","mime":"message/rfc822"},
+        {"sha256":"d2","name":"m-2","sourceRef":"m-2","mime":"application/pdf"},
+        {"sha256":"d3","name":"Other","sourceRef":"m-3","mime":"message/rfc822"}]}
+        """#
+        let thread = #"{"subject":"Plan","messages":[\#(Self.message(Self.sha, "x"))]}"#
+        let transport = FakeTransport { request in
+            (200, Data((request.url?.lastPathComponent == "thread" ? thread : list).utf8))
+        }
+        let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
+        let core = CoreClient(api: APIClient(origin: origin, transport: transport))
+        let content = try #require(try ApprovalFixture.content("email.trash", args: #"{"messageIds":["m-1","m-2"]}"#))
+        let names = await ApprovalReads.names(for: [content], documentIds: [Self.sha, "d2", "d3"], core: core)
+        #expect(names.mail == ["m-1": ApprovalReads.Mail(subject: "Plan[U+000A]B", sender: "Ada <ada@example.com>")])
+        // The ids are what is approved, so they stay whatever they are called.
+        #expect(content.fields.first { $0.id == "messageIds" }?.lines == ["m-1", "m-2"])
+        // The third was not asked about, so its conversation is not read.
+        #expect(transport.requests.filter { $0.url?.lastPathComponent == "thread" }.count == 1)
+    }
+
     @Test("a to-do is named by the id in the proposal")
     func names() async throws {
         let todo = try #require(try ApprovalFixture.content("things.complete_todo", args: #"{"id":"td-1"}"#))
         let todos = await ApprovalReads.names(
-            for: [todo], core: try core(200, #"{"todos":[{"id":"td-1","title":"Order rope","status":"completed"}]}"#))
+            for: [todo], documentIds: [], core: try core(200, #"{"todos":[{"id":"td-1","title":"Order rope","status":"completed"}]}"#))
         let field = try #require(todo.fields.first)
         #expect(todos.name(of: field) == "Order rope")
         #expect(todos.todos["td-1"]?.settled == "Already completed in Things")

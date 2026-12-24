@@ -89,9 +89,11 @@ The gate decides what an approval needs; the phone never lowers it.
 
 1. `POST /api/gate/approvals/:id/nonce` returns the exact payload text, its hash and a single-use nonce.
 2. `CheckedApproval` hashes the bytes it received, compares that with the gate's hash, and parses the same bytes with `StrictJSON`, which refuses a repeated key, so the text has one reading. The kind must be the one the gate named. Only a `CheckedApproval` can be drawn or signed.
-3. `ApprovalContent` turns the payload into the screen. A field it does not know is shown as it is; a payload it cannot show in full has no Approve button.
+3. `ApprovalContent` turns the payload into the screen. A field it does not know is shown as it is; a payload it cannot show in full has no Approve button. `ApprovalText` writes out what a screen would hide: characters with no shape ("[U+200B]"), line breaks inside a value of one line, and long blank gaps ("[9 empty lines]"). Whom it reaches stands right above the buttons and in the Face ID prompt.
 4. Face ID signs `SHA-256` of the canonical JSON `[payloadHash, intentId, nonce]`, computed on the phone. Several approved together sign `["eido.approval-batch.v1", [[payloadHash, intentId, nonce], ...]]`, in the order shown.
 5. Where the gate answers `confirm: "tap"` (eido can undo it and nobody else is told), a press is enough and goes to `POST /api/gate/intents/:id/tap`. Anything else, or no answer, asks for Face ID. The gate checks again and refuses a tap for a kind that needs a signature.
+
+Approve stays off for 0.7 seconds after another proposal comes on screen, so a second quick tap approves nothing unread. A forward can be approved only once the email it passes on has loaded: that email comes from core and is not part of the signed payload.
 
 A decision is sent once. When no answer comes back the screen says that it may or may not have happened, and opens What eido did. Turning something down needs no Face ID. An edit is stored by the gate as a new proposal, which is shown again and approved like any other.
 

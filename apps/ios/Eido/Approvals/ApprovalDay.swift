@@ -1,7 +1,7 @@
 import Foundation
 
-/// A proposed event on its day, with that day's Apple Calendar around it. It says where things
-/// overlap and never that a time is free, because it knows one calendar only.
+/// A proposed event on its first day, with that day's Apple Calendar around it. It says where things
+/// overlap, on its later days too, and never that a time is free, because it knows one calendar only.
 struct ApprovalDay: Equatable, Sendable {
     struct Block: Equatable, Identifiable, Sendable {
         let id: Int
@@ -45,6 +45,37 @@ struct ApprovalDay: Equatable, Sendable {
     /// How far around the proposed event the drawing goes to keep an overlapping one whole.
     private static let reach: TimeInterval = 3 * 3600
 
+    /// The most days read around one event.
+    static let mostDays = 3
+
+    /// The days here that an event falls on, as "2027-01-07", and whether those are all of them.
+    static func days(of event: ApprovalEvent, clock: ApprovalClock) -> (keys: [String], isAll: Bool) {
+        let calendar = clock.calendar
+        var keys: [String] = []
+        var day = calendar.startOfDay(for: event.start)
+        while day < event.end {
+            guard keys.count < mostDays else { return (keys: keys, isAll: false) }
+            keys.append(clock.dayKey(day))
+            day = calendar.date(byAdding: .day, value: 1, to: day) ?? event.end
+        }
+        return (keys: keys, isAll: true)
+    }
+
+    /// Which days of an event that runs past midnight were looked at. Nil for one on a single day.
+    static func checked(_ event: ApprovalEvent, clock: ApprovalClock) -> String? {
+        let days = Self.days(of: event, clock: clock)
+        guard days.isAll else { return "Checked only on its first \(mostDays) days. The first is drawn." }
+        return days.keys.count > 1 ? "Checked on each of its \(days.keys.count) days. The first is drawn." : nil
+    }
+
+    /// Why what the Mac has of the calendar may be old or incomplete, by the cause core gives.
+    static func caution(_ cause: String?) -> String {
+        switch cause {
+        case "not_synced": "eido has not read all of that day from Apple Calendar, so something may be missing."
+        default: "The rest is Apple Calendar as last read. It can't be read right now."
+        }
+    }
+
     init(event: ApprovalEvent, around others: [ApprovalReads.DayEvent], clock: ApprovalClock) {
         let calendar = clock.calendar
         let midnight = calendar.startOfDay(for: event.start)
@@ -58,23 +89,29 @@ struct ApprovalDay: Equatable, Sendable {
         var overlaps: [String] = []
         var now: String?
         for other in others.sorted(by: { $0.start < $1.start }) {
-            let title = other.title.isEmpty ? "Untitled" : ApprovalText.visible(other.title)
+            let start = ISODate.parse(other.start)
+            let named = other.title.isEmpty ? "Untitled" : ApprovalText.line(other.title)
+            // Only the first day is drawn, so what is on a later one says so.
+            let later = start.flatMap { $0 >= next ? clock.day($0) : nil }
+            let title = later.map { "\(named) on \($0)" } ?? named
             if other.allDay {
                 if other.id == event.changes { now = "\(title), all day" } else { allDay.append(title) }
                 continue
             }
-            guard let from = ISODate.parse(other.start), let to = ISODate.parse(other.end), to >= from else { continue }
+            guard let from = start, let to = ISODate.parse(other.end), to >= from else { continue }
             let span = DateInterval(start: from, end: to)
             if other.id == event.changes {
                 now = "\(title), \(Self.times(span, clock))"
                 continue
             }
+            let shared = span.intersection(with: proposed).flatMap { $0.duration > 0 ? $0 : nil }
+            if let shared { overlaps.append("\(Self.length(shared.duration)) overlap with \(title)") }
+            guard later == nil else { continue }
             var block = Block(
                 id: blocks.count, title: title, times: Self.times(span, clock), start: max(from, midnight),
                 end: min(to, next), isProposed: false)
-            if let shared = span.intersection(with: proposed), shared.duration > 0 {
-                block.shared = DateInterval(start: shared.start, end: max(shared.start, min(shared.end, next)))
-                overlaps.append("\(Self.length(shared.duration)) overlap with \(title)")
+            block.shared = shared.map {
+                DateInterval(start: $0.start, end: max($0.start, min($0.end, next)))
             }
             blocks.append(block)
         }
