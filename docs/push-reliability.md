@@ -39,7 +39,7 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 | `POST /push/receipts`   | The service worker's upload: `{deviceNow, receipts:[{probe, receivedAt}]}`, max 200. |
 | `GET /push/reliability` | The verdict: counts and `pass`, `fail` or `insufficient`.                            |
 
-All three are reached from the web through `/api/gate/push/...`. There is no probe control in the app: the design has none, so a run is driven with the signed-in session, 20 or more sends over seven days.
+All three are reached from the web through `/api/gate/push/...`. "Send a test alert" in Look, alerts and shortcuts sends one probe, so each press also counts here. A run is driven with the signed-in session, 20 or more sends over seven days.
 
 ## The verdict
 

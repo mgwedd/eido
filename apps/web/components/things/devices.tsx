@@ -1,7 +1,13 @@
 "use client"
 
-import { AdminDevicesView } from "@/components/admin-devices-view"
+import { AdminProvider } from "@/components/admin-step-up"
+import { DevicesView } from "@/components/devices-view"
+import type { ThingProps } from "@/components/things/context"
 
-export default function DevicesCard() {
-  return <AdminDevicesView />
+export default function DevicesCard({ size }: ThingProps) {
+  return (
+    <AdminProvider>
+      <DevicesView size={size} />
+    </AdminProvider>
+  )
 }
