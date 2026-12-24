@@ -395,7 +395,9 @@ test("the title says how eido is, and the rest opens at full size", async () => 
       </ThingTitleProvider>
     </OpenThingProvider>
   )
-  expect(title).toHaveBeenLastCalledWith("eido needs a look")
+  expect(title).toHaveBeenLastCalledWith(
+    "eido works, with one thing to look at"
+  )
   expect(card.text()).not.toContain("This version")
   await card.press("Start at login and version")
   expect(openThing).toHaveBeenCalledWith("health", {}, { full: true })

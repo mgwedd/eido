@@ -4,7 +4,7 @@ import { ExternalLink } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
-import type { SetupActionView } from "@eido/schemas"
+import { MAC_PANES, type SetupActionView } from "@eido/schemas"
 import { buttonVariants } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
@@ -18,28 +18,18 @@ type Of<K extends SetupActionView["kind"]> = Extract<
   { kind: K }
 >
 
-const PRIVACY = "Privacy & Security"
-/** Where each pane is, with the names macOS shows. */
-const PANE: Record<Of<"mac">["pane"], readonly string[]> = {
-  automation: [PRIVACY, "Automation"],
-  calendars: [PRIVACY, "Calendars"],
-  reminders: [PRIVACY, "Reminders"],
-  "full-disk-access": [PRIVACY, "Full Disk Access"],
-  "login-items": ["General", "Login Items & Extensions"],
-  filevault: [PRIVACY, "FileVault"],
-  storage: ["General", "Storage"],
-}
-
 function MacSetting({ action }: { action: Of<"mac"> }) {
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm font-medium">{action.label}</p>
       <div className="flex flex-col gap-0.5 rounded-xl border bg-muted/50 px-3 py-2.5">
         <span className="text-xs text-muted-foreground">
-          {["System Settings on the Mac", ...PANE[action.pane]].join(" › ")}
+          {["System Settings on the Mac", ...MAC_PANES[action.pane]].join(
+            " › "
+          )}
         </span>
         {/* Some panes are one switch, named like the pane itself. */}
-        {PANE[action.pane].at(-1) === action.where ? null : (
+        {MAC_PANES[action.pane].at(-1) === action.where ? null : (
           <span className="text-sm break-words">{action.where}</span>
         )}
       </div>

@@ -8,8 +8,8 @@ import type {
   GateSettingsTools,
 } from "@eido/schemas"
 import { canonicalize } from "@/lib/approval/canonical"
-import { managerOf } from "@/lib/password-manager"
 import { anyJson, callGate, type GateOutcome } from "@/lib/admin/gate"
+import { managerOf } from "@/lib/password-manager"
 
 // Settings the owner signs whole, when a change only takes something away (ADR 0023): a folder, a
 // conversation, a route, a tool or a key fewer. That needs no passkey, so the page asks for a tap.

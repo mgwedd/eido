@@ -15,27 +15,28 @@ export type SetupGroup =
   | "ai"
   | "devices"
 
-/** A System Settings pane on the Mac that only the owner can change. */
-export type MacPane =
-  | "automation"
-  | "calendars"
-  | "reminders"
-  | "full-disk-access"
-  | "login-items"
-  | "filevault"
-  | "storage"
+const PRIVACY = "Privacy & Security"
+/** The System Settings panes on the Mac that only the owner can change, by the names macOS shows. */
+export const MAC_PANES = {
+  automation: [PRIVACY, "Automation"],
+  calendars: [PRIVACY, "Calendars"],
+  reminders: [PRIVACY, "Reminders"],
+  "full-disk-access": [PRIVACY, "Full Disk Access"],
+  "login-items": ["General", "Login Items & Extensions"],
+  filevault: [PRIVACY, "FileVault"],
+  storage: ["General", "Storage"],
+} as const
+export type MacPane = keyof typeof MAC_PANES
 
 /** Repairs eido can make by itself: each is safe to run twice and can be undone (infra/stack/repairs.ts). */
-const REPAIRS = [
-  "start-again",
-  "start-core",
-  "restart-core",
-  "start-model",
-  "apply-routes",
-  "start-relay-agent",
-  "clean-old-versions",
-] as const
-export type Repair = (typeof REPAIRS)[number]
+export type Repair =
+  | "start-again"
+  | "start-core"
+  | "restart-core"
+  | "start-model"
+  | "apply-routes"
+  | "start-relay-agent"
+  | "clean-old-versions"
 
 /** What the person does, or presses, for one step or one fix. */
 export type SetupAction =
