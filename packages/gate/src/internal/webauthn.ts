@@ -146,11 +146,23 @@ export type CeremonyFailure =
 export type CredentialKind = "passkey" | "device"
 
 export type CeremonyType =
-  "webauthn.get" | "webauthn.create" | "eido.device.get" | "eido.device.create"
+  | "webauthn.get"
+  | "webauthn.create"
+  | "eido.device.get"
+  | "eido.device.login"
+  | "eido.device.create"
 
-/** The clientData type an assertion from a credential row must carry; the column holds the kind. */
+/** The clientData type an approving assertion from a credential row must carry; the column holds the kind. */
 export function assertionType(kind: unknown): CeremonyType {
   return kind === "device" ? "eido.device.get" : "webauthn.get"
+}
+
+/**
+ * The clientData type a login or step-up assertion must carry. The app signs a login challenge
+ * the server chose, so a device key signs it under a type that no approval accepts.
+ */
+export function loginAssertionType(kind: unknown): CeremonyType {
+  return kind === "device" ? "eido.device.login" : "webauthn.get"
 }
 
 /** The relying-party checks every ceremony shares: type, origin, rpIdHash and the UP and UV flags. */

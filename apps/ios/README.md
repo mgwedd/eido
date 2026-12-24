@@ -104,7 +104,7 @@ The three layouts are tested against `packages/schemas/vectors`, the same files 
 The app builds the same envelope a platform authenticator would. Binary fields are unpadded base64url.
 
 - `authenticatorData` is `SHA-256(rpId) || 0x05 || 00 00 00 00`. The rpId is the host.
-- `clientDataJSON` is `{"type","challenge","origin"}` with type `eido.device.create` at enrolment and `eido.device.get` after.
+- `clientDataJSON` is `{"type","challenge","origin"}` with type `eido.device.create` at enrolment and recovery, `eido.device.login` to sign in and step up, and `eido.device.get` to approve something or change a setting. The gate refuses each type anywhere else.
 - The signature is DER ECDSA P-256 SHA-256 over `authenticatorData || SHA-256(clientDataJSON)`.
 - The credential id is `base64url(SHA-256(SPKI DER))`, and the public key is sent as SPKI DER.
 

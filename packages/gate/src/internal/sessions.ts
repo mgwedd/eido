@@ -12,8 +12,8 @@ import {
   type WebSessionKeyPair,
 } from "./web-sessions"
 import {
-  assertionType,
   checkCeremony,
+  loginAssertionType,
   parseAuthenticatorData,
   parseClientData,
   sha256,
@@ -154,7 +154,7 @@ function checkLogin(
   if (credential["revoked_at"] !== null) return refuse("revoked_credential")
   const ceremony = checkCeremony(
     config,
-    assertionType(credential["kind"]),
+    loginAssertionType(credential["kind"]),
     clientData,
     authData
   )

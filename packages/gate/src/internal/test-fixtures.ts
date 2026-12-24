@@ -492,13 +492,21 @@ export function deviceRegistration(
   }
 }
 
-/** A device-key assertion over `challenge`: clientData type `eido.device.get`. */
+/** A device key's approving assertion over `challenge`: clientData type `eido.device.get`. */
 export function deviceAssertion(
   key: TestAuthenticator,
   challenge: string,
   options: CeremonyOptions = {}
 ): ApprovalAssertion {
   return assertion(key, challenge, { type: "eido.device.get", ...options })
+}
+
+/** A device key's login or step-up assertion over `challenge`: clientData type `eido.device.login`. */
+export function deviceLogin(
+  key: TestAuthenticator,
+  challenge: string
+): ApprovalAssertion {
+  return assertion(key, challenge, { type: "eido.device.login" })
 }
 
 /** A real synthetic WebAuthn signature for a prepared control change. */
