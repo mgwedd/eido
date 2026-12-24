@@ -19,7 +19,12 @@ import {
 } from "@eido/ui/components/collapsible"
 import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
-import { outcomeMessage } from "@/lib/ask-settings"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import {
+  closeSetting,
+  outcomeMessage,
+  type ToolLimitOutcome,
+} from "@/lib/ask-settings"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import type { ViewLoad } from "@/lib/owner-settings"
 import {
@@ -136,14 +141,14 @@ function FolderCard({
           >
             Show what eido sees
           </Button>
-          <Button
+          <ConfirmButton
+            strength="tap"
+            action="Remove"
             variant="outline"
             disabled={busy}
             className="min-h-11"
-            onClick={onRemove}
-          >
-            Remove
-          </Button>
+            onConfirm={onRemove}
+          />
         </div>
         <NoticeLine notice={notice} />
         {listing === null ? null : (
@@ -261,9 +266,13 @@ function AddFolder({
             </FieldLabel>
             <Input ref={password} id={`${id}-password`} {...secret} />
           </Field>
-          <Button type="submit" disabled={busy} className="min-h-11 self-start">
-            Sign and add
-          </Button>
+          <ConfirmButton
+            type="submit"
+            strength="passkey"
+            action="Add"
+            disabled={busy}
+            className="min-h-11 self-start"
+          />
           <NoticeLine
             notice={
               problem === null ? notice : { role: "alert", text: problem }
@@ -309,21 +318,20 @@ function useProtonDrive() {
 
   const folders = load.status === "ready" ? load.view.settings.folders : []
 
-  async function sign(
+  async function save(
     at: string,
-    next: ProtonDriveFolder[],
-    readSecrets: Parameters<typeof signDrive>[1]
+    waiting: string,
+    run: () => Promise<ToolLimitOutcome>
   ) {
     setBusy(true)
     setLook(null)
-    setNotice({ at, role: "status", text: "Signing…" })
-    const outcome = await signDrive({ folders: next }, readSecrets)
-    const message = outcomeMessage(outcome)
+    setNotice({ at, role: "status", text: waiting })
+    const outcome = await run()
+    const done = outcome.status === "saved" || outcome.status === "closed"
     // A removed folder's card is gone, so its line is shown under the form.
-    const shown = outcome.status === "saved" ? "add" : at
-    setNotice(message === null ? null : { at: shown, ...message })
+    setNotice({ at: done ? "add" : at, ...outcomeMessage(outcome) })
     setBusy(false)
-    if (outcome.status === "saved") setAttempt((n) => n + 1)
+    if (done) setAttempt((n) => n + 1)
   }
 
   return {
@@ -337,15 +345,17 @@ function useProtonDrive() {
       read: () => { key: string; password?: string }
     ) => {
       const id = folderId(folder.name, folders)
-      return sign("add", [...folders, { id, ...folder }], () => [
-        { id, ...read() },
-      ])
+      return save("add", "Signing…", () =>
+        signDrive({ folders: [...folders, { id, ...folder }] }, () => [
+          { id, ...read() },
+        ])
+      )
     },
     onRemove: (id: string) =>
-      void sign(
-        id,
-        folders.filter((folder) => folder.id !== id),
-        () => []
+      void save(id, "Removing…", () =>
+        closeSetting("proton-drive", {
+          folders: folders.filter((folder) => folder.id !== id),
+        })
       ),
     onLook: async (id: string) => {
       setBusy(true)
@@ -397,8 +407,8 @@ function ProtonDriveScreen(state: ReturnType<typeof useProtonDrive>) {
     <>
       <p className="text-sm text-muted-foreground">
         eido reads only the folders listed here, and can change nothing in them.
-        Their files join what eido searches on this Mac. Every change here is
-        signed with your passkey.
+        Their files join what eido searches on this Mac. Adding one takes your
+        passkey.
       </p>
       {load.view.verified ? null : (
         <p role="alert" className="text-sm text-destructive">

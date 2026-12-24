@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { vi } from "vitest"
-import type { GatePasskeyRevokePrepared } from "@eido/schemas"
 import { SettingsBody, type SettingsState } from "../components/settings-view"
 import {
   activePasskey,
@@ -8,50 +7,30 @@ import {
   backupFresh,
   backupNeverRun,
   chainOk,
-  permissions,
 } from "./fixtures/settings"
 import { NOW, recoveryFixtures } from "./fixtures/recovery"
 import { signedRoots } from "./fixtures/file-roots"
 import { fakeBrowser } from "./push-device"
 import { describeStates } from "./render-states"
-import { prepareControl, submitControl } from "../lib/admin/control"
 
-const admin = vi.hoisted(() => ({ signed: vi.fn(), sessionEnded: vi.fn() }))
+const admin = vi.hoisted(() => ({ tapped: vi.fn(), sessionEnded: vi.fn() }))
 vi.mock("../components/admin-step-up", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useAdmin: () => ({
     elevatedUntil: null,
     elevated: vi.fn(),
-    signed: admin.signed,
+    signed: vi.fn(),
+    tapped: admin.tapped,
     sessionEnded: admin.sessionEnded,
   }),
 }))
-vi.mock("../lib/admin/control", () => ({
-  prepareControl: vi.fn(),
-  submitControl: vi.fn(),
-}))
-
-const revokePrepared: GatePasskeyRevokePrepared = {
-  id: "ctl-1",
-  purpose: "policy.set",
-  target: "credential",
-  payload: `{"action":"passkey.revoke","fingerprint":"${"a".repeat(64)}"}`,
-  payloadHash: "e".repeat(64),
-  nonce: "n".repeat(43),
-  challenge: "c".repeat(43),
-}
-
-/** Clicks the first key's Revoke after the gate has been set to answer as given. */
+/** Clicks the first key's Revoke with the gate set to answer as given. */
 async function revokeFirst(
   container: HTMLElement,
-  prepare: Awaited<ReturnType<typeof prepareControl>>,
-  submit: Awaited<ReturnType<typeof submitControl>> = {
-    kind: "invalid",
-  }
+  answer: () => Promise<Response>
 ) {
-  vi.mocked(prepareControl).mockResolvedValue(prepare)
-  vi.mocked(submitControl).mockResolvedValue(submit)
-  admin.signed.mockImplementation((_change: unknown, send: () => unknown) =>
+  vi.stubGlobal("fetch", vi.fn(answer))
+  admin.tapped.mockImplementation((_change: unknown, send: () => unknown) =>
     send()
   )
   container
@@ -59,6 +38,8 @@ async function revokeFirst(
     ?.click()
   await Promise.resolve()
 }
+const refused = (status: number, code: string, message: string) => () =>
+  Promise.resolve(Response.json({ code, message }, { status }))
 
 const DEVICES_STATUS = '[aria-labelledby="settings-devices"] [role="status"]'
 const DEVICES_ALERT = '[aria-labelledby="settings-devices"] [role="alert"]'
@@ -73,7 +54,6 @@ const loaded = (
   status: "loaded",
   recovery: { status: "ready", value: null },
   passkeys: { status: "ready", value: [activePasskey] },
-  permissions: { status: "ready", value: permissions },
   backup: { status: "ready", value: backupFresh },
   chain: { status: "ready", value: chainOk },
   fileRoots: { status: "ready", value: signedRoots },
@@ -112,19 +92,15 @@ describeStates("Settings", [
     state: "passkey revoked",
     render: body(twoKeys()),
     interact: (container) =>
-      revokeFirst(
-        container,
-        { kind: "ok", status: 200, value: revokePrepared },
-        {
-          kind: "ok",
-          status: 200,
-          value: {
+      revokeFirst(container, () =>
+        Promise.resolve(
+          Response.json({
             passkeys: [
               { ...activePasskey, revokedAt: "2026-10-20T09:00:00.000Z" },
               currentPasskey,
             ],
-          },
-        }
+          })
+        )
       ),
     role: "status",
     selector: DEVICES_STATUS,
@@ -134,38 +110,23 @@ describeStates("Settings", [
     state: "revoke refused: last passkey",
     render: body(twoKeys()),
     interact: (container) =>
-      revokeFirst(container, {
-        kind: "refused",
-        status: 409,
-        code: "forbidden",
-        message: "the last passkey can only be revoked on the Mac",
-      }),
+      revokeFirst(
+        container,
+        refused(
+          409,
+          "forbidden",
+          "the last passkey can only be revoked on the Mac"
+        )
+      ),
     role: "alert",
     selector: DEVICES_ALERT,
     message: "Not revoked: the last passkey can only be revoked on the Mac.",
   },
   {
-    state: "revoke signature refused",
-    render: body(twoKeys()),
-    interact: (container) =>
-      revokeFirst(
-        container,
-        { kind: "ok", status: 200, value: revokePrepared },
-        {
-          kind: "refused",
-          status: 403,
-          code: "verification_failed",
-          message: "passkey revoke refused",
-        }
-      ),
-    role: "alert",
-    selector: DEVICES_ALERT,
-    message: "Not revoked: the passkey signature was refused.",
-  },
-  {
     state: "revoke: gate unreachable",
     render: body(twoKeys()),
-    interact: (container) => revokeFirst(container, { kind: "unreachable" }),
+    interact: (container) =>
+      revokeFirst(container, () => Promise.reject(new TypeError("network"))),
     role: "alert",
     selector: DEVICES_ALERT,
     message: "Not revoked: can't reach the gate on the host.",
@@ -231,8 +192,8 @@ describeStates("Settings", [
   },
   {
     state: "read failed",
-    render: body(loaded({ permissions: { status: "error" } })),
+    render: body(loaded({ backup: { status: "error" } })),
     role: "alert",
-    message: "Could not read permissions from the gate.",
+    message: "Could not read backup status from the gate.",
   },
 ])

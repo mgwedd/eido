@@ -420,7 +420,8 @@ function AdminStatusView() {
   async function act(verb: StackVerb) {
     setActing(verb)
     setNotice(null)
-    const result = await admin.elevated(`${VERBS[verb]} core and llama`, () =>
+    const confirm = verb === "stop" ? admin.closing : admin.elevated
+    const result = await confirm(`${VERBS[verb]} core and llama`, () =>
       requestJob(verb)
     )
     setActing(null)
@@ -439,7 +440,8 @@ function AdminStatusView() {
   async function toggleLogin(enabled: boolean) {
     setLoginPending(true)
     setNotice(null)
-    const result = await admin.elevated(
+    const confirm = enabled ? admin.elevated : admin.closing
+    const result = await confirm(
       enabled ? "Start the stack at login" : "Stop starting the stack at login",
       () => setLoginItem(enabled)
     )

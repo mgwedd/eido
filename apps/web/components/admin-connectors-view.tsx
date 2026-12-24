@@ -1188,7 +1188,7 @@ export function AdminConnectorsView({
       remove: (id) => {
         void (async () => {
           const copy = removeCopy(id)
-          const outcome = await admin.elevated(copy.button, () =>
+          const outcome = await admin.closing(copy.button, () =>
             removeConnector(id)
           )
           if (outcome.kind === "cancelled") return

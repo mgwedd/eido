@@ -187,7 +187,7 @@ describe("AdminProvider elevated", () => {
     await click("Confirm with passkey")
     expect(promptText()).toContain("Not confirmed")
     stubGate(null)
-    await click("Try again")
+    await click("Try again with passkey")
     expect(await pending).toEqual({ kind: "ok", status: 200, value: 3 })
   })
 

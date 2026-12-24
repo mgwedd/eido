@@ -223,8 +223,8 @@ export function MessagesLoading() {
   )
 }
 
-/** Claude access: back link and title, then the line the page opens with and its groups. */
-export function AssistantAccessLoading() {
+/** A page of signed settings: back link and title, then the line it opens with and its cards. */
+export function SignedSettingsLoading() {
   return (
     <RouteSkeleton>
       <div className="flex flex-col gap-1">

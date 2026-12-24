@@ -3,21 +3,16 @@
 import { KeyRound } from "lucide-react"
 import * as React from "react"
 
-import {
-  validateGatePasskeyList,
-  validateGatePasskeyRevokePrepared,
-} from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { CodePanel, useEnrolmentCode } from "@/components/admin-devices-view"
 import { useAdmin } from "@/components/admin-step-up"
-import { prepareControl, submitControl } from "@/lib/admin/control"
 import { formatDateTime } from "@/lib/connectors"
 import {
   isRevoked,
   revocable,
-  revokePayload,
+  revokePasskey,
   shortFingerprint,
   type Passkey,
 } from "@/lib/settings"
@@ -25,14 +20,11 @@ import {
 /** Where one revoke stands. `refused` carries the line to show; `done` the key that went. */
 type RevokeState =
   | { status: "idle" }
-  | { status: "signing"; fingerprint: string }
+  | { status: "revoking"; fingerprint: string }
   | { status: "done"; fingerprint: string }
   | { status: "refused"; message: string }
 
-const REVOKE_TARGET = "credential"
-
 const NOT_REACHED = "Not revoked: can't reach the gate on the host."
-const NOT_SIGNED = "Not revoked: the passkey signature was refused."
 const NOT_ANSWERED =
   "Not revoked: the gate did not answer as expected. Nothing changed."
 
@@ -46,8 +38,7 @@ function badgeOf(passkey: Passkey): {
 }
 
 /** The line a refused revoke shows: the gate's own reason when it gave one. */
-function refusalLine(status: number, message: string | undefined): string {
-  if (status === 403) return NOT_SIGNED
+function refusalLine(message: string | undefined): string {
   return message === undefined ? NOT_ANSWERED : `Not revoked: ${message}.`
 }
 
@@ -154,8 +145,8 @@ function AddPasskey() {
 }
 
 /**
- * The owner's passkeys and device keys, with a signed Revoke on each key the phone listener may
- * revoke, and "Add a passkey". Revoking the key that opened this session ends it.
+ * The owner's passkeys and device keys, with a Revoke on each key the phone listener may revoke
+ * (a tap: it only takes away), and "Add a passkey". Revoking the key that opened this session ends it.
  */
 function PasskeyManager({ initial }: { initial: Passkey[] }) {
   const admin = useAdmin()
@@ -172,53 +163,22 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
   const revoke = React.useCallback(
     async (passkey: Passkey) => {
       const { fingerprint } = passkey
-      setState({ status: "signing", fingerprint })
-      const prepared = await prepareControl(
-        {
-          preparePath: "/passkeys/revoke/prepare",
-          prepareBody: { fingerprint },
-          target: REVOKE_TARGET,
-          payload: revokePayload(fingerprint),
-        },
-        validateGatePasskeyRevokePrepared
-      )
-      if (!mounted.current) return
-      if (prepared.kind !== "ok") {
-        if (prepared.kind === "expired") {
-          admin.sessionEnded()
-          setState({ status: "idle" })
-          return
-        }
-        setState({
-          status: "refused",
-          message:
-            prepared.kind === "unreachable"
-              ? NOT_REACHED
-              : prepared.kind === "refused"
-                ? refusalLine(prepared.status, prepared.message)
-                : NOT_ANSWERED,
-        })
-        return
-      }
+      setState({ status: "revoking", fingerprint })
       const kind = passkey.kind === "device" ? "device key" : "passkey"
-      const outcome = await admin.signed(
+      const outcome = await admin.tapped(
         {
           action: `Revoke ${kind}`,
           fields: [
             ["Key", `${kind} ${shortFingerprint(fingerprint)}`],
-            ...(passkey.current
-              ? ([["Effect", "Signs you out on this device"]] as const)
-              : []),
+            [
+              "Effect",
+              passkey.current
+                ? "Signs you out on this device"
+                : "It can no longer sign in or approve",
+            ],
           ],
-          payloadHash: prepared.value.payloadHash,
         },
-        () =>
-          submitControl(
-            prepared.value,
-            "/passkeys/revoke",
-            validateGatePasskeyList,
-            () => ({ fingerprint })
-          )
+        () => revokePasskey(fingerprint)
       )
       if (!mounted.current) return
       switch (outcome.kind) {
@@ -241,7 +201,7 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
         case "refused":
           setState({
             status: "refused",
-            message: refusalLine(outcome.status, outcome.message),
+            message: refusalLine(outcome.message),
           })
           return
         default:
@@ -251,7 +211,6 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
     [admin]
   )
 
-  const signing = state.status === "signing"
   const canAdd = passkeys.some((p) => !isRevoked(p) && p.kind !== "device")
   return (
     <>
@@ -266,17 +225,12 @@ function PasskeyManager({ initial }: { initial: Passkey[] }) {
               key={passkey.fingerprint}
               passkey={passkey}
               canRevoke={revocable(passkeys, passkey)}
-              busy={signing}
+              busy={state.status === "revoking"}
               onRevoke={() => void revoke(passkey)}
             />
           ))}
         </ul>
       )}
-      {signing ? (
-        <p role="status" className="sr-only">
-          Waiting for your passkey…
-        </p>
-      ) : null}
       {state.status === "done" ? (
         <p role="status" className="text-sm text-muted-foreground">
           Revoked {shortFingerprint(state.fingerprint)}.
