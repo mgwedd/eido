@@ -30,7 +30,7 @@ final class DemoServer: HTTPTransport, @unchecked Sendable {
             let writing = Task {
                 for event in events {
                     try? await Task.sleep(for: .milliseconds(45))
-                    guard !Task.isCancelled else { break }
+                    guard !Task.isCancelled, !self.lock.withLock({ DemoChat.isStopped(asked, self.world) }) else { break }
                     continuation.yield(Data(event.utf8))
                 }
                 continuation.finish()

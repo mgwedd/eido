@@ -152,14 +152,14 @@ struct AskModelTests {
         }
     }
 
-    @Test("cancel stops the question on the Mac too, keeps it in the thread, reads what waits and ignores the late answer")
+    @Test("cancel stops the question on the Mac too, keeps it in the thread and reads what waits")
     func cancel() async throws {
         let gate = AsyncGate()
         let server = try server()
         let transport = FakeTransport { request in
             if request.url?.path == "/api/core/ask/stop" { return (204, Data()) }
             gate.wait()
-            return (200, Data(FakeServer.answeredBody.utf8))
+            return (502, Data(#"{"error":{"code":"unconfirmed","message":"x"}}"#.utf8))
         }
         let ask = AskModel(
             core: CoreClient(api: APIClient(origin: server.origin, transport: transport)), onRefused: { false })
@@ -175,7 +175,9 @@ struct AskModelTests {
         gate.open()
         #expect(await waitUntil { read.value == 1 })
         try await Task.sleep(for: .milliseconds(100))
+        // An answer that says nothing of what came of it changes nothing.
         #expect(ask.entries.first?.state == .stopped)
+        #expect(read.value == 1)
         // The next question can be asked, and the stopped one is not sent again.
         ask.retry(try #require(ask.entries.first?.id))
         #expect(!ask.isPending)
@@ -183,8 +185,9 @@ struct AskModelTests {
 
     @Test("a stop names the question it stops, once, and each question has a name of its own")
     func stopNames() async throws {
-        let feed = StreamFeed()
-        let (ask, transport) = try streaming(feed)
+        let transport = FakeTransport({ _ in (404, Data()) }, stream: { _ in StreamFeed().reply })
+        let ask = AskModel(
+            core: CoreClient(api: APIClient(origin: try server().origin, transport: transport)), onRefused: { false })
         ask.draft = "first"
         ask.send()
         #expect(await waitUntil { askIds(transport, "/api/core/ask").count == 1 })
@@ -221,10 +224,14 @@ struct AskModelTests {
         #expect(ask.entries.first?.found.isEmpty == true)
     }
 
-    private func streaming(_ feed: StreamFeed) throws -> (AskModel, FakeTransport) {
+    private func streaming(
+        _ feed: StreamFeed, lateAnswer: Duration = .seconds(3)
+    ) throws -> (AskModel, FakeTransport) {
         let server = try server()
         let transport = FakeTransport({ _ in (404, Data()) }, stream: { _ in feed.reply })
-        let ask = AskModel(core: CoreClient(api: APIClient(origin: server.origin, transport: transport)), onRefused: { false })
+        let ask = AskModel(
+            core: CoreClient(api: APIClient(origin: server.origin, transport: transport)), lateAnswer: lateAnswer,
+            onRefused: { false })
         return (ask, transport)
     }
 
@@ -295,7 +302,7 @@ struct AskModelTests {
         #expect(await waitUntil { ask.entries.first?.state == .failed(.unclear) })
     }
 
-    @Test("cancel mid-stream drops the text and ignores what core sends after")
+    @Test("cancel mid-stream drops the text and the words after it, and shows an answer that still comes")
     func cancelMidStream() async throws {
         let feed = StreamFeed()
         let (ask, _) = try streaming(feed)
@@ -306,6 +313,51 @@ struct AskModelTests {
         ask.cancel()
         #expect(ask.entries.map(\.state) == [.stopped])
         feed.send(Self.delta(" is due"))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ask.entries.map(\.state) == [.stopped])
+        #expect(!ask.isPending)
+        feed.send(Self.final)
+        #expect(await waitUntil { ask.entries.first?.state != .stopped })
+        guard case .answered = ask.entries.first?.state else {
+            Issue.record("expected the answer that came after the stop")
+            return
+        }
+    }
+
+    @Test("a change that got through before the stop is shown, and what waits is read again")
+    func stoppedChange() async throws {
+        let feed = StreamFeed()
+        let (ask, _) = try streaming(feed)
+        let read = Counter()
+        ask.onProposed = { read.increment() }
+        ask.draft = "Remind me to call the marina"
+        ask.send()
+        ask.cancel()
+        #expect(await waitUntil { read.value == 1 })
+        feed.send("""
+        event: final
+        data: {"status":"answered","answer":"Proposed 1 change.","citations":[],"coverage":{"searched":0,"matched":0,"readInFull":0,"label":"nothing searched"},"figures":[],"possiblyTruncated":false,"proposalResult":{"status":"proposed","intents":[{"intentId":"i-1","kind":"things.add_todo","title":"Call the marina","tier":"approval","state":"pending"}]}}
+
+
+        """)
+        #expect(await waitUntil { ask.entries.first?.request != nil })
+        guard case .answered(let result)? = ask.entries.first?.request?.step else {
+            Issue.record("expected what came of the request")
+            return
+        }
+        #expect(result.intents.map(\.intentId) == ["i-1"])
+        #expect(read.value == 2)
+    }
+
+    @Test("a stopped question is heard for a moment and no longer, and holds nobody up")
+    func stoppedForGood() async throws {
+        let feed = StreamFeed()
+        let (ask, _) = try streaming(feed, lateAnswer: .milliseconds(20))
+        let outcome = Task { await ask.sendSpoken("q") }
+        #expect(await waitUntil { ask.isPending })
+        ask.cancel()
+        #expect(await outcome.value == .stopped)
+        try await Task.sleep(for: .milliseconds(100))
         feed.send(Self.final)
         try await Task.sleep(for: .milliseconds(100))
         #expect(ask.entries.map(\.state) == [.stopped])
