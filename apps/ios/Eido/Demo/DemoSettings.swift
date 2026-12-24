@@ -58,7 +58,6 @@ enum DemoSettings {
             world.settings.profile.merge(request.body.members ?? [:]) { _, new in new }
             return .ok(.object(world.settings.profile))
         }
-        if request.matches("GET", "/api/core/connectors/send-from") { return .ok(["address": "studio@example.com"]) }
         if request.matches("GET", "/api/core/connectors/accounts") {
             return .ok(["accounts": [
                 ["connector": "gmail", "accountRef": "sam@example.com", "label": "Gmail"],
