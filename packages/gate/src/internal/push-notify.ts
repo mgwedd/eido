@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { GatePushOutcome } from "@eido/schemas"
+import type { GatePushOutcome, GateRoutineAlertRequest } from "@eido/schemas"
 import { apnsTokens, removeApnsToken } from "./apns-tokens"
 import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
@@ -14,6 +14,7 @@ import {
   removePushSubscription,
 } from "./push-subscriptions"
 import { recordProbe } from "./push-reliability"
+import { suggestedCount } from "./routines/suggestions"
 import { atomically } from "./transaction"
 
 /** One probe's send: its id, the subscription it went to and how it ended. */
@@ -50,13 +51,22 @@ function retryDelay(tries: number): number {
 }
 
 /** What an alert is about. A newer alert of one type replaces an undelivered older one. */
-type AlertType = "pending" | "recovery" | "execution" | "connector"
+type AlertType =
+  | "pending"
+  | "recovery"
+  | "execution"
+  | "connector"
+  // Apart, so that a result never takes the place of a step that did not run.
+  | "routine_result"
+  | "routine_not_run"
 
 const APNS_CATEGORY: Readonly<Record<AlertType, ApnsCategory>> = {
   pending: "approval_waiting",
   recovery: "recovery_started",
   execution: "execution_not_run",
   connector: "connector_stopped",
+  routine_result: "routine_result",
+  routine_not_run: "routine_not_run",
 }
 
 /**
@@ -125,6 +135,17 @@ export function connectorStoppedPayload(): string {
   return JSON.stringify({ v: 1, connector: "stopped" })
 }
 
+/** What an alert about a routine says (ADR 0025), and all it says. */
+export type RoutineAlert = GateRoutineAlertRequest["about"]
+
+/**
+ * A routine alert's only wire payload: that a run has something to show, or did not do a step. It
+ * names no routine.
+ */
+export function routinePayload(about: RoutineAlert): string {
+  return JSON.stringify({ v: 1, routine: about })
+}
+
 /** What one send came to. `status` is the push service's HTTP status, when it answered. */
 export type Delivery = {
   outcome: "refused_egress" | "unavailable" | "gone" | "sent" | "failed"
@@ -158,11 +179,12 @@ export function deliveryAction(delivery: Delivery): GatePushOutcome {
   return `${delivery.outcome}.${delivery.status ?? "error"}`
 }
 
+/** What waits for the owner: changes to approve, and routines an assistant suggested. */
 function pendingCount(db: DatabaseSync): number {
   const row = db
     .prepare("SELECT count(*) AS count FROM intents WHERE state = 'pending'")
     .get()
-  return Number(row?.["count"] ?? 0)
+  return Number(row?.["count"] ?? 0) + suggestedCount(db)
 }
 
 /**
@@ -520,6 +542,19 @@ export function createPushNotifier(options: PushOptions) {
   }
 
   /**
+   * Alerts the owner that a run of a routine has something to show, or did not do a step. Runs that
+   * come together share one alert, and a card shows each of them.
+   */
+  async function notifyRoutine(about: RoutineAlert): Promise<void> {
+    const type = `routine_${about}` as const
+    await alertOncePerWindow(type, 0, () =>
+      alertUntilTaken(type, 0, () =>
+        alert(type, routinePayload(about), { routine: about })
+      )
+    )
+  }
+
+  /**
    * Sends every verified subscription one measurement probe (#40): a fresh id and the send time,
    * nothing else. Each send is audited with the push service's status, and stored with its id so
    * the device's receipt for it can be matched when it uploads. Not coalesced.
@@ -578,16 +613,15 @@ export function createPushNotifier(options: PushOptions) {
     if (!claimed) return false
     sending = true
     try {
-      const newest = newestPendingId(options.db)
       const count = pendingCount(options.db)
       const result =
-        newest === undefined
+        count === 0
           ? "nobody"
           : await alert(
               "pending",
               pushPayload(count),
               { pending: count },
-              newest
+              newestPendingId(options.db)
             )
       if (result !== "later") pendingTries = 0
       else if (dueAt() === undefined)
@@ -607,6 +641,7 @@ export function createPushNotifier(options: PushOptions) {
     notifyExecution,
     notifyUnaskedExecution,
     notifyConnectorStopped,
+    notifyRoutine,
     probe,
     flushDue,
     close: () => {

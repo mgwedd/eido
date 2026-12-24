@@ -24,6 +24,7 @@ it("exports only the intent API, audit, mail/file/inference/settings/assistant w
     "createMessagesClient",
     "createProtonDriveClient",
     "createProtonMailClient",
+    "createRoutineClient",
     "createSettingsClient",
     "createThingsClient",
     "currentTrace",

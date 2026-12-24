@@ -3,6 +3,7 @@ import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
 import { isRemoteIntent, pendingIntents, putUpAgain } from "../intents"
+import { routineOf } from "../routines/record"
 import { markUnseen } from "../unseen"
 
 type Summary = GatePendingIntentList["intents"][number]
@@ -119,7 +120,7 @@ function waitingOf(payloadJson: string): Pick<Summary, "title" | "event"> {
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
  * what waits, who a waiting email goes to, which file it is, when a new event would be, and the hash
  * of each payload, which a tap on several names;
- * and, for any kind, that a remote assistant proposed it. Only the phone listener adds them: its
+ * and, for any kind, that a remote assistant proposed it, or which routine did. Only the phone listener adds them: its
  * session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
@@ -140,8 +141,10 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
   )
   return pendingIntents(db).map((summary) => {
     const payload = payloads.get(summary.id)
+    const routine = routineOf(db, summary.id)
     return {
       ...summary,
+      ...(routine === undefined ? {} : { routine }),
       ...(isRemoteIntent(db, summary.id)
         ? { rationaleFrom: "gate" as const }
         : {}),

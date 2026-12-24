@@ -447,6 +447,55 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TRIGGER altered_resends_decided AFTER UPDATE OF state ON intents WHEN NEW.state IN ('approved', 'rejected') BEGIN DELETE FROM approved_payloads WHERE intent_id IN (SELECT original_id FROM altered_resends WHERE intent_id = NEW.id); END;
    CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
    CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
+  // The owner-signed routines (ADR 0025). Read only after their policy.set approval on target
+  // routines, its audit row and the chain verify, and only if it is the latest.
+  `CREATE TABLE approved_routines (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
+  // What the gate keeps beside the routines (ADR 0025). routine_since says from when a routine
+  // counts: nothing from before then starts it. routine_intents names the one intent each step of
+  // a run proposed, with the routine's name as it was then and the hash of its steps; its key is
+  // what makes a step propose once only. subject is what a mail or a bill was about, NULL for a
+  // time. routine_alerts holds each alert a run sent, by its kind. routine_suggestions holds what
+  // a remote assistant proposed: nothing reads it to run anything.
+  `CREATE TABLE routine_since (
+     routine_id TEXT PRIMARY KEY,
+     since      TEXT NOT NULL
+   ) STRICT;
+   CREATE TABLE routine_intents (
+     intent_id  TEXT PRIMARY KEY REFERENCES intents (id),
+     routine_id TEXT NOT NULL,
+     name       TEXT NOT NULL,
+     slot       TEXT NOT NULL,
+     step       INTEGER NOT NULL CHECK (step >= 0),
+     subject    TEXT,
+     steps_hash TEXT NOT NULL,
+     at         TEXT NOT NULL,
+     UNIQUE (routine_id, slot, step)
+   ) STRICT;
+   CREATE TRIGGER routine_intents_no_update BEFORE UPDATE ON routine_intents BEGIN SELECT RAISE(ABORT, 'routine_intents is append-only'); END;
+   CREATE TRIGGER routine_intents_no_delete BEFORE DELETE ON routine_intents BEGIN SELECT RAISE(ABORT, 'routine_intents is append-only'); END;
+   CREATE INDEX intents_edited_from ON intents (edited_from) WHERE edited_from IS NOT NULL;
+   CREATE TABLE routine_alerts (
+     routine_id TEXT NOT NULL,
+     slot       TEXT NOT NULL,
+     about      TEXT NOT NULL CHECK (about IN ('result', 'not_run')),
+     at         TEXT NOT NULL,
+     PRIMARY KEY (routine_id, slot, about)
+   ) STRICT;
+   CREATE TABLE routine_suggestions (
+     id           TEXT PRIMARY KEY,
+     party        TEXT NOT NULL,
+     content_hash TEXT NOT NULL,
+     payload_json TEXT NOT NULL,
+     at           TEXT NOT NULL,
+     answer       TEXT CHECK (answer IN ('on', 'declined')),
+     answered_at  TEXT,
+     CHECK ((answer IS NULL) = (answered_at IS NULL))
+   ) STRICT;`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */

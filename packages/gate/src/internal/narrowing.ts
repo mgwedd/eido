@@ -10,7 +10,9 @@ import { captureNarrowing } from "./control-checkpoint"
 // control checkpoint covers the rows, and signing the setting again deletes its row
 // (control-approvals.ts).
 
-const ACTION = "access.narrowed"
+/** What a target's rows are called in the log: a paused routine is no access taken away. */
+const actionOf = (target: string) =>
+  target === "routines" ? "routines.stopped" : "access.narrowed"
 
 /** A stored narrowing that is not the one the gate last wrote, so its setting cannot be trusted. */
 export class NarrowingUnverified extends Error {
@@ -51,7 +53,7 @@ export function storeNarrowing(
   const base = latestSignature(db, target)?.id
   const { seq } = append(db, {
     actor: "owner",
-    action: ACTION,
+    action: actionOf(target),
     target,
     detailHash: detail(hash, base),
   })
@@ -83,7 +85,7 @@ export function storedNarrowing(db: DatabaseSync, target: string): unknown {
     .prepare(
       "SELECT seq, detail_hash FROM audit_log WHERE action = ? AND target = ? AND seq > ? ORDER BY seq DESC LIMIT 1"
     )
-    .get(ACTION, target, signed?.auditSeq ?? 0)
+    .get(actionOf(target), target, signed?.auditSeq ?? 0)
   if (row === undefined && written === undefined) return undefined
   if (
     row === undefined ||

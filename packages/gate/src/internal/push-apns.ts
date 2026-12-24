@@ -29,6 +29,8 @@ export type ApnsCategory =
   | "recovery_started"
   | "execution_not_run"
   | "connector_stopped"
+  | "routine_result"
+  | "routine_not_run"
 
 /**
  * The only wire payload. `aps` carries a localisation key the app resolves to its own text, so

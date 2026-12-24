@@ -6,6 +6,7 @@ import {
   RESOLVED_HAPPENED,
   RESOLVED_NOT_HAPPENED,
 } from "./intents"
+import { ROUTINE_REASONS, isRoutineReason } from "./routines/reasons"
 import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
@@ -133,6 +134,7 @@ export function describeTransition(
       if (reason === AGAIN_REASON)
         return "Asked for again meanwhile, so eido let this one go"
       if (isSettledReason(reason)) return SETTLED_REASONS[reason]
+      if (isRoutineReason(reason)) return ROUTINE_REASONS[reason]
       return actor === "policy"
         ? "Not allowed by eido's rules"
         : "Stopped, because it no longer matched what was shown"

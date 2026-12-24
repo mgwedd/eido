@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { AssistantSurface } from "@eido/schemas"
 import type { AccessState } from "../access/layers"
 import type { StepRules } from "../decisions/places"
 import type { Handler } from "../http"
@@ -29,6 +30,8 @@ export type AssistantContext = {
   execute?: (id: string) => Promise<unknown>
   /** The accounts an email can be sent from now; absent, none can. */
   mailSenders?: () => Promise<readonly MailSender[]>
+  /** The Mac-local ceiling (EIDO_ASSISTANT_SURFACES); absent, nothing is held back by it. */
+  surfaces?: readonly AssistantSurface[]
   /** The work channel to core (#1337); absent, a tool that needs core fails. */
   work?: AssistantWork
   now: () => number

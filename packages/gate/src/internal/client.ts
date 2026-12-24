@@ -5,6 +5,11 @@ import type {
   GateProtonDriveListing,
   GateLocalFileRequest,
   GateFileHelperResponse,
+  GateRoutineAlertRequest,
+  GateRoutineCheck,
+  GateRoutineCheckRequest,
+  GateRoutineInForce,
+  GateRoutineProposeRequest,
 } from "@eido/schemas"
 import { request as httpRequest } from "node:http"
 import { currentTrace } from "./trace"
@@ -37,6 +42,8 @@ import {
   validateGatePendingIntentList,
   validateGateProposeRefusal,
   validateGateProposeResult,
+  validateGateRoutineCheck,
+  validateGateRoutineList,
   validateGateInferenceCapabilities,
   validateGateSettingsModels,
   validateGateSettingsStack,
@@ -237,6 +244,19 @@ export function expect<T>(
   return result.value
 }
 
+/** The error for a 422: the intent does not match its schema, with the paths and reasons. */
+function invalidIntent(answer: Answer): GateRequestError {
+  const refused = validateGateProposeRefusal(answer.body)
+  return refused.ok
+    ? new GateRequestError(
+        422,
+        refused.value.code,
+        "the intent does not match its schema",
+        refused.value.errors
+      )
+    : badResponse(422, "GateProposeRefusal")
+}
+
 const intentPath = (id: string) => `/intents/${encodeURIComponent(id)}`
 
 /** A client for the gate's data-plane listener at `socketPath`. */
@@ -248,16 +268,7 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
   return {
     propose: async (proposal) => {
       const answer = await call(resolved, "POST", "/intents", proposal)
-      if (answer.status === 422) {
-        const refused = validateGateProposeRefusal(answer.body)
-        if (!refused.ok) throw badResponse(422, "GateProposeRefusal")
-        throw new GateRequestError(
-          422,
-          refused.value.code,
-          "the intent does not match its schema",
-          refused.value.errors
-        )
-      }
+      if (answer.status === 422) throw invalidIntent(answer)
       return expect(
         answer,
         [201, 403],
@@ -305,6 +316,77 @@ export function createIntentClient(options: IntentClientOptions): IntentClient {
         validateGateConnectorHealth,
         "GateConnectorHealth"
       ).connectors,
+  }
+}
+
+/**
+ * Core's view of the routines (ADR 0025): the ones in force, what a step would come to, and one step
+ * or alert of a run. `propose` answers with the same intent when a step is asked for again. It
+ * rejects with a GateRequestError whose `code` says why a step was not proposed, in the words of
+ * RoutineWhy (`rules`, `connection`, `account`, `stopped`, `limit`, `failed`), or is
+ * `invalid_payload` with `errors` for a change the model wrote that is not a valid one; `check`
+ * rejects with that one too. Nothing here can store, change or start a routine.
+ */
+export type RoutineClient = {
+  list: () => Promise<GateRoutineInForce[]>
+  check: (request: GateRoutineCheckRequest) => Promise<GateRoutineCheck>
+  propose: (
+    routineId: string,
+    request: GateRoutineProposeRequest
+  ) => Promise<GateProposeResult>
+  /** One alert for each run and kind: sent again, it is not. */
+  alert: (routineId: string, request: GateRoutineAlertRequest) => Promise<void>
+}
+
+/** `propose` waits for a to-do that is added without asking: longer than the gate gives its script. */
+const ROUTINE_TIMEOUT_MS = 60_000
+
+export function createRoutineClient(
+  options: IntentClientOptions
+): RoutineClient {
+  const resolved = {
+    socketPath: options.socketPath,
+    timeoutMs: options.timeoutMs ?? ROUTINE_TIMEOUT_MS,
+  }
+  const routinePath = (id: string, what: "propose" | "alert") =>
+    `/routines/${encodeURIComponent(id)}/${what}`
+  return {
+    list: async () =>
+      expect(
+        await call(resolved, "GET", "/routines"),
+        [200],
+        validateGateRoutineList,
+        "GateRoutineList"
+      ).routines,
+    check: async (request) => {
+      const answer = await call(resolved, "POST", "/routines/check", request)
+      if (answer.status === 422) throw invalidIntent(answer)
+      return expect(answer, [200], validateGateRoutineCheck, "GateRoutineCheck")
+    },
+    propose: async (routineId, request) => {
+      const answer = await call(
+        resolved,
+        "POST",
+        routinePath(routineId, "propose"),
+        request
+      )
+      if (answer.status === 422) throw invalidIntent(answer)
+      return expect(
+        answer,
+        [200, 201],
+        validateGateProposeResult,
+        "GateProposeResult"
+      )
+    },
+    alert: async (routineId, request) => {
+      const answer = await call(
+        resolved,
+        "POST",
+        routinePath(routineId, "alert"),
+        request
+      )
+      if (answer.status !== 200) throw refusal(answer)
+    },
   }
 }
 

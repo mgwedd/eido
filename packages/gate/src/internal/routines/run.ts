@@ -1,0 +1,479 @@
+import type { DatabaseSync } from "node:sqlite"
+import {
+  addDays,
+  confirmFor,
+  endedBy,
+  isCalendarDate,
+  localParts,
+  parseSlot,
+  runsOn,
+  validateIntent,
+} from "@eido/schemas"
+import type {
+  BlankFacts,
+  GateProposeResult,
+  GateRoutine,
+  GateRoutineAlertRequest,
+  GateRoutineCheck,
+  GateRoutineCheckRequest,
+  GateRoutineInForce,
+  GateRoutineProposeRequest,
+  GateRoutineStep,
+  GateRoutineWhen,
+  RoutineWhy,
+} from "@eido/schemas"
+import { append } from "../audit"
+import { payloadHash } from "../canonical"
+import { GMAIL_CONNECTOR, gmailSendsExactly } from "../gmail-writers"
+import { foresee, intentStatus, newestOf, propose } from "../intents"
+import type { ProposeInput } from "../intents"
+import type { MailSender } from "../mail-senders"
+import type { MessagesReader } from "../messages/reader-client"
+import { messagesSendRefusal } from "../messages/refusal"
+import { isExecuting } from "../phone/approvals"
+import type { ForbiddenReason, Policy } from "../policy"
+import { atomically } from "../transaction"
+import {
+  lapseEarlier,
+  newestDate,
+  otherRunsSince,
+  proposedFor,
+  recordProposed,
+} from "./record"
+import { routinesState } from "./table"
+import { emailOf, todoOf } from "./words"
+
+// One step of one run of a routine (ADR 0025). Core says which routine, which run and which step,
+// and the gate looks up the rest in the list the owner signed. So core can ask only for what is
+// there, on a day it is there for, and once. The change itself goes through `propose` like any of
+// eido's own: a routine has no access of its own.
+
+const DAY_MS = 86_400_000
+const HOUR_MS = 3_600_000
+/** The most runs of one routine that mail or a bill can start in a day. */
+export const EVENT_RUNS_PER_DAY = 20
+
+export type RoutineRunState = {
+  db: DatabaseSync
+  policy: Policy
+  notifyPending?: () => void
+  /** Alerts the owner's devices that a run has something to show, or did not do a step. */
+  notifyRoutine?: (about: GateRoutineAlertRequest["about"]) => Promise<void>
+  /** The accounts an email can be sent from now; absent, none can. */
+  mailSenders?: () => Promise<readonly MailSender[]>
+  messages?: MessagesReader
+}
+
+/** Why a step was not proposed. `invalid` is a request that no version of the routine explains. */
+export type Refused = {
+  ok: false
+  why: RoutineWhy | "invalid"
+  message: string
+}
+/** An intent the model wrote that no schema takes; core shows it the errors. */
+export type BadIntent = { ok: false; errors: string[] }
+
+const refused = (why: Refused["why"], message: string): Refused => ({
+  ok: false,
+  why,
+  message,
+})
+
+type ChangeStep = Extract<GateRoutineStep, { do: "email" | "todo" | "write" }>
+
+/** The date it is somewhere on earth, this many hours off UTC. */
+const dateAt = (now: Date, hours: number): string =>
+  new Date(now.getTime() + hours * HOUR_MS).toISOString().slice(0, 10)
+
+/** The date on this Mac: what an event's blanks count from, since its run has no date of its own. */
+const today = (now: Date): string =>
+  localParts(now, Intl.DateTimeFormat().resolvedOptions().timeZone).date
+
+/** The dates the blanks of a run are filled in from: its slot, and nothing anybody else wrote. */
+function factsOf(slot: string, now: Date): BlankFacts {
+  const run = parseSlot(slot)
+  if (run.type === "time") return { date: run.date }
+  return { date: today(now), ...(run.type === "bill" ? { due: run.due } : {}) }
+}
+
+/** The step a run may propose, or why it has none. */
+function stepOf(
+  routine: GateRoutine,
+  slot: string,
+  at: number
+): { ok: true; step: ChangeStep } | Refused {
+  const run = parseSlot(slot)
+  const date = run.type === "time" ? run.date : run.type === "bill" && run.due
+  if (typeof date === "string" && !isCalendarDate(date))
+    return refused("invalid", "the run has no real date")
+  if (run.type !== routine.when.type)
+    return refused("stopped", "the routine is no longer started this way")
+  const step = routine.steps[at]
+  if (step === undefined)
+    return refused("stopped", "the routine no longer has this step")
+  return step.do === "brief" || step.do === "ask"
+    ? refused("invalid", "this step changes nothing")
+    : { ok: true, step }
+}
+
+/** Why a run on this date is not one the routine has, or undefined. */
+function dateProblem(
+  db: DatabaseSync,
+  { routine, since }: GateRoutineInForce,
+  when: Extract<GateRoutineWhen, { type: "time" }>,
+  date: string,
+  now: Date
+): Refused | undefined {
+  if (!runsOn(when, date))
+    return refused("stopped", "the routine does not run on this date")
+  if (date > dateAt(now, 14))
+    return refused("invalid", "this date has not come anywhere yet")
+  // `since` is an instant, and the owner may have been a day behind or ahead of UTC then.
+  if (date < addDays(since.slice(0, 10), -1))
+    return refused("stopped", "the routine was turned on after this date")
+  const newest = newestDate(db, routine.id)
+  return newest !== undefined && date < newest
+    ? refused("stopped", "the routine has run for a later date since")
+    : undefined
+}
+
+/** The step to propose as the routines stand now, or why there is none. */
+function planOf(
+  db: DatabaseSync,
+  routineId: string,
+  { slot, step: at }: Pick<GateRoutineProposeRequest, "slot" | "step">,
+  now: Date
+): { ok: true; routine: GateRoutine; step: ChangeStep } | Refused {
+  const held = routinesState(db).routines.find(
+    ({ routine }) => routine.id === routineId
+  )
+  if (held === undefined)
+    return refused("stopped", "no such routine is turned on")
+  const { routine } = held
+  if (!routine.on) return refused("stopped", "the routine is paused")
+  const run = parseSlot(slot)
+  // An event has no date, so its routine has ended once the last date is past everywhere.
+  const date = run.type === "time" ? run.date : dateAt(now, -12)
+  if (endedBy(routine, { date, runs: 0 }) !== undefined)
+    return refused("stopped", "the routine has ended")
+  const found = stepOf(routine, slot, at)
+  if (!found.ok) return found
+  if (routine.when.type === "time") {
+    const problem = dateProblem(db, held, routine.when, date, now)
+    if (problem !== undefined) return problem
+  } else if (
+    otherRunsSince(db, routineId, slot, new Date(now.getTime() - DAY_MS)) >=
+    EVENT_RUNS_PER_DAY
+  )
+    return refused(
+      "limit",
+      `the routine ran ${String(EVENT_RUNS_PER_DAY)} times in a day`
+    )
+  return { ok: true, routine, step: found.step }
+}
+
+/**
+ * The change a step makes, for `propose`. The owner's words come from the step alone. What the
+ * model wrote comes from core, and waits for the owner whatever the rules say.
+ */
+async function inputOf(
+  gate: RoutineRunState,
+  routineId: string,
+  step: ChangeStep,
+  request: Omit<GateRoutineProposeRequest, "step">,
+  now: Date
+): Promise<{ ok: true; input: ProposeInput } | Refused> {
+  const about = {
+    taskId: routineId,
+    ...(request.sources ?? {}),
+    ...(request.injection === undefined
+      ? {}
+      : { injection: request.injection }),
+  }
+  if (step.do === "write") {
+    if (request.intent === undefined)
+      return refused("invalid", "this step needs the change that was written")
+    const { intent, sensitivity } = request
+    const messagesRefusal = await textRefusal(gate, intent)
+    return messagesRefusal === "unavailable"
+      ? refused("connection", "the Messages reader is not available")
+      : {
+          ok: true,
+          input: {
+            ...about,
+            intent,
+            origin: "proactive",
+            waits: true,
+            ...(sensitivity === undefined ? {} : { sensitivity }),
+            ...(messagesRefusal === undefined ? {} : { messagesRefusal }),
+          },
+        }
+  }
+  if (request.intent !== undefined)
+    return refused("invalid", "this step says only what the owner wrote")
+  const facts = factsOf(request.slot, now)
+  if (step.do === "todo")
+    return {
+      ok: true,
+      input: { ...about, intent: todoOf(step, facts), origin: "task" },
+    }
+  const from = ((await gate.mailSenders?.()) ?? []).find(
+    (sender) => sender.connector === step.account
+  )
+  if (from === undefined)
+    return refused("account", "there is no account to send this from now")
+  const intent = emailOf(step, facts, from)
+  // The executor sends only what reads back as signed, so the owner is not asked for less.
+  if (from.connector === GMAIL_CONNECTOR && !(await gmailSendsExactly(intent)))
+    return refused("failed", "Gmail would not send this exactly as written")
+  return { ok: true, input: { ...about, intent, origin: "task" } }
+}
+
+/** Why the conversation of a text cannot be sent to, or `unavailable` when nobody can say. */
+async function textRefusal(gate: RoutineRunState, intent: unknown) {
+  const checked = validateIntent(intent)
+  if (!checked.ok || checked.value.kind !== "messages.send") return undefined
+  try {
+    return gate.messages === undefined
+      ? "unavailable"
+      : messagesSendRefusal(
+          checked.value.args,
+          await gate.messages.conversations()
+        )
+  } catch {
+    return "unavailable"
+  }
+}
+
+/** What the owner is told of a change that policy forbids. Anything not here went wrong. */
+const FORBIDDEN_WHY: Readonly<Partial<Record<ForbiddenReason, RoutineWhy>>> = {
+  closed: "rules",
+  root_not_allowed: "rules",
+  conversation_not_allowed: "rules",
+  manifest_forbidden: "rules",
+  connector_disabled: "connection",
+  no_operation: "connection",
+  ambiguous_operation: "connection",
+  no_writer: "connection",
+}
+
+const whyForbidden = (reason: ForbiddenReason): RoutineWhy =>
+  FORBIDDEN_WHY[reason] ?? "failed"
+
+/** What a proposal of a routine is about: nothing for a time, else the mail or bill at least. */
+const subjectOf = ({
+  slot,
+  subject,
+}: Pick<GateRoutineProposeRequest, "slot" | "subject">): string | null => {
+  const run = parseSlot(slot)
+  if (run.type === "time") return null
+  return subject ?? (run.type === "bill" ? `bill:${run.obligation}` : slot)
+}
+
+type Stored = { id: string; created: boolean }
+
+/**
+ * Proposes one step of one run, or answers with what it proposed before. The routine is looked up
+ * again in the transaction that stores the intent: one paused, changed or deleted meanwhile
+ * proposes nothing.
+ */
+async function storeStep(
+  gate: RoutineRunState,
+  routineId: string,
+  request: GateRoutineProposeRequest,
+  now: Date
+): Promise<({ ok: true } & Stored) | Refused | BadIntent> {
+  const { db, policy } = gate
+  const { slot, step } = request
+  const key = { routineId, slot, step }
+  const before = proposedFor(db, key)
+  if (before !== undefined) return { ok: true, id: before, created: false }
+  const first = planOf(db, routineId, request, now)
+  if (!first.ok) return first
+  const change = await inputOf(gate, routineId, first.step, request, now)
+  if (!change.ok) return change
+  return atomically(db, () => {
+    const meanwhile = proposedFor(db, key)
+    if (meanwhile !== undefined)
+      return { ok: true, id: meanwhile, created: false }
+    const plan = planOf(db, routineId, request, now)
+    if (!plan.ok) return plan
+    if (payloadHash(plan.step) !== payloadHash(first.step))
+      return refused("stopped", "the routine changed meanwhile")
+    // A change the rules do not allow is not stored: the run says why, and the owner has nothing
+    // to answer.
+    const seen = foresee(db, policy, change.input)
+    if (!seen.ok)
+      return plan.step.do === "write"
+        ? seen
+        : refused("failed", "the change would not be a valid one")
+    if (seen.decision.tier === "forbidden")
+      return refused(
+        whyForbidden(seen.decision.reason),
+        `eido may not do this: ${seen.decision.reason}`
+      )
+    const subject = subjectOf(request)
+    lapseEarlier(db, routineId, step, subject)
+    const result = propose(db, policy, change.input)
+    // It was looked at a moment ago in this same transaction. Throwing keeps what was let go.
+    if (!result.ok) throw new Error(`a routine’s change is ${result.code}`)
+    recordProposed(
+      db,
+      plan.routine,
+      { slot, step, subject, intentId: result.intentId },
+      now
+    )
+    return { ok: true, id: result.intentId, created: true }
+  })
+}
+
+/** Whether a step that runs without asking was let go and nothing ever tried to run it. */
+function notStarted(db: DatabaseSync, id: string): boolean {
+  const status = intentStatus(db, id)
+  return (
+    status?.state === "approved" &&
+    status.tier === "auto" &&
+    !isExecuting(db, id) &&
+    db
+      .prepare("SELECT 1 FROM execution_attempts WHERE intent_id = ?")
+      .get(id) === undefined
+  )
+}
+
+/** `POST /routines/:id/propose`, once its body is checked. */
+export async function proposeStep(
+  gate: RoutineRunState,
+  routineId: string,
+  request: GateRoutineProposeRequest,
+  execute?: (id: string) => Promise<unknown>,
+  now = new Date()
+): Promise<
+  | { ok: true; created: boolean; result: GateProposeResult }
+  | Refused
+  | BadIntent
+> {
+  const { db } = gate
+  const stored = await storeStep(gate, routineId, request, now)
+  if (!stored.ok) {
+    const why = "why" in stored ? stored.why : "invalid"
+    append(db, {
+      actor: "policy",
+      action: `routine.refused.${why}`,
+      target: routineId,
+      detailHash: payloadHash({ slot: request.slot, step: request.step, why }),
+    })
+    return stored
+  }
+  // Asked for again after a stop between storing and running it, it runs now if the routine would
+  // still have it, and still only once: the executor claims each write.
+  if (
+    execute !== undefined &&
+    notStarted(db, stored.id) &&
+    (stored.created || planOf(db, routineId, request, now).ok)
+  )
+    await execute(stored.id)
+  // The owner may have changed it since, and theirs is the one that counts.
+  const { id } = newestOf(db, stored.id)
+  const status = intentStatus(db, id)
+  if (status === undefined) throw new Error("a stored intent went missing")
+  if (stored.created && status.state === "pending") gate.notifyPending?.()
+  return {
+    ok: true,
+    created: stored.created,
+    result: { id, tier: status.tier, state: status.state },
+  }
+}
+
+/**
+ * `POST /routines/check`, once its body is checked: what would become of a step if it ran now. The
+ * routine may be one the owner is still writing. Stores and runs nothing.
+ */
+export async function checkStep(
+  gate: RoutineRunState,
+  { routine, slot, step: at, intent }: GateRoutineCheckRequest,
+  now = new Date()
+): Promise<{ ok: true; check: GateRoutineCheck } | Refused | BadIntent> {
+  const found = stepOf(routine, slot, at)
+  if (!found.ok) return refused("invalid", found.message)
+  const { step } = found
+  const request = { slot, ...(intent === undefined ? {} : { intent }) }
+  const change = await inputOf(gate, routine.id, step, request, now)
+  if (!change.ok)
+    return change.why === "invalid"
+      ? change
+      : { ok: true, check: { outcome: "not_run", why: change.why } }
+  const seen = foresee(gate.db, gate.policy, change.input)
+  if (!seen.ok)
+    return step.do === "write"
+      ? seen
+      : { ok: true, check: { outcome: "not_run", why: "failed" } }
+  const { decision } = seen
+  if (decision.tier === "forbidden")
+    return {
+      ok: true,
+      check: {
+        outcome: "not_run",
+        why: whyForbidden(decision.reason),
+        intent: { ...seen.intent },
+      },
+    }
+  return {
+    ok: true,
+    check:
+      decision.tier === "auto"
+        ? { outcome: "runs", intent: { ...seen.intent } }
+        : {
+            outcome: "waits",
+            confirm: confirmFor(seen.intent.kind, false),
+            intent: { ...seen.intent },
+          },
+  }
+}
+
+/**
+ * `POST /routines/:id/alert`, once its body is checked: one alert for each run and kind, with
+ * nothing in it. That a run has something to show alerts only when the owner asked for it.
+ */
+export function alertRun(
+  gate: RoutineRunState,
+  routineId: string,
+  { slot, about }: GateRoutineAlertRequest,
+  now = new Date()
+): { ok: true } | Refused {
+  const { db } = gate
+  const sends = atomically(db, () => {
+    const held = routinesState(db).routines.find(
+      ({ routine }) => routine.id === routineId
+    )
+    if (held === undefined)
+      return refused("stopped", "no such routine is turned on")
+    if (about === "result" && !held.routine.alert)
+      return refused("stopped", "the routine now shows its result quietly")
+    const told = Number(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM routine_alerts WHERE routine_id = ? AND about = ? AND at > ? AND slot <> ?"
+        )
+        .get(
+          routineId,
+          about,
+          new Date(now.getTime() - DAY_MS).toISOString(),
+          slot
+        )?.["n"]
+    )
+    if (told >= EVENT_RUNS_PER_DAY)
+      return refused("limit", "the routine alerted too often in a day")
+    const { changes } = db
+      .prepare(
+        "INSERT OR IGNORE INTO routine_alerts (routine_id, slot, about, at) VALUES (?, ?, ?, ?)"
+      )
+      .run(routineId, slot, about, now.toISOString())
+    return { ok: true as const, fresh: Number(changes) === 1 }
+  })
+  if (!sends.ok) return sends
+  if (sends.fresh)
+    void gate.notifyRoutine?.(about).catch(() => {
+      // The run is on its card either way; an alert that cannot be sent changes nothing.
+    })
+  return { ok: true }
+}

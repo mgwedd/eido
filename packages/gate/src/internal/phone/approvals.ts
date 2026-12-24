@@ -29,6 +29,7 @@ import type { EditResult } from "../intents"
 import { proposeDraftDiscard } from "../draft-discard"
 import { resolveUnknownOutcome } from "../resolve-unknown"
 import { worstOutcome } from "../push-notify"
+import { routineOf } from "../routines/record"
 import type { Clock } from "../sessions"
 import { notRunOutcome } from "./execution-outcome"
 import type { NotRunOutcome } from "./execution-outcome"
@@ -45,6 +46,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
   }
   const card = approvalCard(state.db, approval.intentId)
   if (card === undefined) return apiError(404, "not_found", "no such intent")
+  const routine = routineOf(state.db, approval.intentId)
   const body: GatePrepareApproval = {
     intentId: approval.intentId,
     kind: card.kind,
@@ -65,6 +67,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
           ...(card.gateRationale ? { rationaleFrom: "gate" as const } : {}),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
+    ...(routine === undefined ? {} : { routine }),
     ...(putUpAgain(state.db, approval.intentId)
       ? { confirm: "passkey" as const }
       : {}),

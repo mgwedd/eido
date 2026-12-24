@@ -100,6 +100,18 @@ describe("describeTransition", () => {
     [
       "rejected",
       "system",
+      "lapsed",
+      "Nobody answered before its routine asked again, so eido let this one go",
+    ],
+    [
+      "rejected",
+      "system",
+      "routine_changed",
+      "You changed or deleted its routine, so eido let it go",
+    ],
+    [
+      "rejected",
+      "system",
       "approval_mismatch",
       "Stopped, because it no longer matched what was shown",
     ],

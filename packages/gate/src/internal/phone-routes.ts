@@ -148,6 +148,13 @@ import {
   prepareDriveRoute,
 } from "./proton-drive/routes"
 import type { PhoneState } from "./phone/types"
+import {
+  completeRoutinesRoute,
+  declineRoutineRoute,
+  getRoutines,
+  prepareRoutinesRoute,
+  stopRoutinesRoute,
+} from "./routines/routes"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
 // passkey and to list, prepare, edit and decide approvals. It answers only the Host headers it
@@ -271,6 +278,12 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/access/close", tier: "session" },
   { method: "POST", path: "/access/suggestions/decline", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
+  // Pausing and deleting only stop something, so "/routines/stop" takes the session alone.
+  { method: "GET", path: "/routines", tier: "session" },
+  { method: "POST", path: "/routines/prepare", tier: "session" },
+  { method: "POST", path: "/routines/complete", tier: "signed" },
+  { method: "POST", path: "/routines/stop", tier: "session" },
+  { method: "POST", path: "/routines/suggestions/decline", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
   { method: "POST", path: "/pass/prepare", tier: "session" },
   { method: "POST", path: "/pass/complete", tier: "signed" },
@@ -564,6 +577,17 @@ function route(
       return declineSuggestionRoute(request, state, now)
     case "/control/narrow":
       return narrowRoute(request, state)
+    // The routines (ADR 0025): the same signed ceremony over the whole list.
+    case "/routines":
+      return getRoutines(state)
+    case "/routines/prepare":
+      return prepareRoutinesRoute(request, state)
+    case "/routines/complete":
+      return completeRoutinesRoute(request, state)
+    case "/routines/stop":
+      return stopRoutinesRoute(request, state)
+    case "/routines/suggestions/decline":
+      return declineRoutineRoute(request, state)
     // The owner's password manager (ADR 0021): the signed list of vendor keys read from it and its access token.
     // Listing titles and testing a read reach Proton, so both ask for a fresh passkey step-up.
     case "/pass":
