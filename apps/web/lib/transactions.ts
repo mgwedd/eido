@@ -200,22 +200,27 @@ export function formatPostedDate(postedAt: string, now: Date): string {
 }
 
 /**
- * A stored amount with its sign shown in text: "−$84.12" for money out, "+$2,000.00" for money
- * in. A currency code the runtime does not know is written after the number.
+ * An amount with no sign: "$84.12". A currency code the runtime does not know is written after the
+ * number.
  */
-export function formatAmount(amountCents: number, currency: string): string {
-  const sign = amountCents < 0 ? "−" : amountCents > 0 ? "+" : ""
+export function formatMoney(amountCents: number, currency: string): string {
   const value = Math.abs(amountCents) / 100
   try {
-    return `${sign}${new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat("en-US", {
       style: "currency",
       currency,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
-    }).format(value)}`
+    }).format(value)
   } catch {
-    return `${sign}${value.toFixed(2)} ${currency}`
+    return `${value.toFixed(2)} ${currency}`
   }
+}
+
+/** A stored amount with its sign shown in text: "−$84.12" for money out, "+$2,000.00" for money in. */
+export function formatAmount(amountCents: number, currency: string): string {
+  const sign = amountCents < 0 ? "−" : amountCents > 0 ? "+" : ""
+  return `${sign}${formatMoney(amountCents, currency)}`
 }
 
 /** The summary line, counted from the rows shown: "Oct 1 – Oct 17 · 6 transactions". */

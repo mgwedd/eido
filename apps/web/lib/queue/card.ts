@@ -1,6 +1,6 @@
 import type { GateIntentHistory, GateRejectReason } from "@eido/schemas"
 import type { ChoiceSource } from "@/lib/queue/edit"
-import { describeKind } from "@/lib/today"
+import { describeKind, kindAction } from "@/lib/today"
 
 export type CardField = {
   label: string
@@ -9,6 +9,10 @@ export type CardField = {
   block?: boolean
   /** `value` is an id in this list: the card shows the name core gives it. */
   source?: ChoiceSource
+  /** `value` is a Things to-do's id: the card can say what Things calls it. */
+  todo?: true
+  /** Something the owner should know about the value, in the card's own words. */
+  remark?: string
 }
 
 export type CardView = {
@@ -16,6 +20,8 @@ export type CardView = {
   heading: string
   title: string
   fields: CardField[]
+  /** The Things to-do the payload names by id. */
+  todoId?: string
 }
 
 type Args = Readonly<Record<string, unknown>>
@@ -47,6 +53,8 @@ export function mailMessageSha256(
     : undefined
 }
 
+const isThings = (kind: string): boolean => kind.startsWith("things.")
+
 /** Text from an unknown payload value, never markup: arrays are comma joined. */
 function plain(value: unknown): string {
   if (typeof value === "string") return value
@@ -57,6 +65,7 @@ function plain(value: unknown): string {
 }
 
 const TIME_FIELDS = new Set(["start", "end", "due", "modifiedAt"])
+const DAY_FIELDS = new Set(["when", "deadline"])
 
 const DATE: Intl.DateTimeFormatOptions = {
   weekday: "short",
@@ -87,8 +96,54 @@ function timeText(kind: string, key: string, text: string, args: Args): string {
   )
 }
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+const WHEN_WORDS: Readonly<Record<string, string>> = {
+  today: "Today",
+  tomorrow: "Tomorrow",
+  evening: "This evening",
+  anytime: "Anytime",
+  someday: "Someday",
+}
+
+/** A Things date: a calendar day as written, or one of Things' own words. Anything else stays as sent. */
+function dayText(text: string): string {
+  if (text === "") return "None"
+  if (Object.hasOwn(WHEN_WORDS, text)) return WHEN_WORDS[text] ?? text
+  const at = new Date(`${text}T00:00:00Z`)
+  return DATE_ONLY.test(text) && !Number.isNaN(at.getTime())
+    ? new Intl.DateTimeFormat("en-US", { ...DATE, timeZone: "UTC" }).format(at)
+    : text
+}
+
+const pad = (value: number) => String(value).padStart(2, "0")
+
+/** Said beside a day to schedule for that is over on this device: approving still runs as signed. */
+function passedRemark(
+  kind: string,
+  key: string,
+  value: unknown,
+  now: Date
+): string | undefined {
+  if (!isThings(kind) || key !== "when") return undefined
+  if (typeof value !== "string" || !DATE_ONLY.test(value)) return undefined
+  const today = `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  return value < today ? "This date has passed" : undefined
+}
+
+/** "INBOX, Work": the labels each message gets back, one message after another. */
+function priorLabelsText(value: unknown): string {
+  if (!Array.isArray(value)) return plain(value)
+  return value
+    .map((entry) => (isRecord(entry) ? plain(entry["labels"]) : plain(entry)))
+    .join("; ")
+}
+
 function fieldText(kind: string, key: string, args: Args): string {
   const value = args[key]
+  if (isThings(kind) && typeof value === "string" && DAY_FIELDS.has(key))
+    return dayText(value)
+  if (key === "priorLabels") return priorLabelsText(value)
   if (typeof value === "string" && TIME_FIELDS.has(key))
     return timeText(kind, key, value, args)
   if (Array.isArray(value) && value.length === 0) return "None"
@@ -124,6 +179,8 @@ const LABELS: Readonly<Record<string, string>> = {
   content: "Content",
   messageIds: "Messages",
   messageId: "Message",
+  inReplyToMessageId: "Replies to message",
+  draftId: "Saved draft",
   add: "Add labels",
   remove: "Remove labels",
   read: "Mark as read",
@@ -132,6 +189,25 @@ const LABELS: Readonly<Record<string, string>> = {
   conversation: "Conversation",
   service: "Service",
   text: "Message",
+  when: "When",
+  deadline: "Deadline",
+  tags: "Tags",
+  checklist: "Checklist",
+  project: "Project",
+  area: "Area",
+  sourceIntentId: "Undoes action",
+  priorLabels: "Labels to restore",
+}
+
+/** "To-do ID": an id, or a field whose name means something else for this kind. */
+function labelFor(kind: string, key: string): string {
+  if (key === "id") {
+    if (isThings(kind)) return "To-do ID"
+    if (kind === "apple.event_update") return "Event ID"
+    if (kind === "apple.reminder_complete") return "Reminder ID"
+  }
+  if (key === "text" && isThings(kind)) return "To-do"
+  return LABELS[key] ?? key
 }
 
 /** Fields never shown: a hash of the target message says nothing to the reader. */
@@ -186,7 +262,8 @@ function titleFor(kind: string, args: Args): string {
     case "email.archive":
     case "email.markRead":
     case "email.trash":
-      return `${describeKind(kind).split(" · ")[1] ?? kind} ${plain(args["messageIds"] ?? "").split(", ").length} message(s)`
+    case "email.untrash":
+      return `${kindAction(kind)} ${plain(args["messageIds"] ?? "").split(", ").length} message(s)`
     case "calendar.create":
     case "apple.event_create":
       return title ? `Create event: ${title}` : "Create event"
@@ -198,6 +275,13 @@ function titleFor(kind: string, args: Args): string {
     case "reminder.create":
     case "apple.reminder_create":
       return title ? `Create reminder: ${title}` : "Create reminder"
+    case "things.add_todo":
+    case "things.update_todo":
+    case "things.schedule_todo":
+    case "things.complete_todo":
+    case "things.cancel_todo":
+    case "things.add_project":
+      return title || kindAction(kind)
     case "confirm.field": {
       const field =
         typeof args["field"] === "string"
@@ -228,7 +312,11 @@ function titleFor(kind: string, args: Args): string {
  * is hidden (apart from message hashes), so what is shown is what is signed.
  * Returns undefined when the payload cannot be read, so the card has no Approve.
  */
-export function buildCard(kind: string, payload: string): CardView | undefined {
+export function buildCard(
+  kind: string,
+  payload: string,
+  now: Date = new Date()
+): CardView | undefined {
   const args = parseArgs(payload)
   if (args === undefined) return undefined
   const keys = Object.keys(args).filter((key) => !HIDDEN.has(key))
@@ -237,16 +325,22 @@ export function buildCard(kind: string, payload: string): CardView | undefined {
     const ib = ORDER.indexOf(b)
     return (ia === -1 ? ORDER.length : ia) - (ib === -1 ? ORDER.length : ib)
   })
+  const id = args["id"]
+  const todoId = isThings(kind) && typeof id === "string" ? id : undefined
   return {
     heading: describeKind(kind),
     title: titleFor(kind, args),
+    ...(todoId === undefined ? {} : { todoId }),
     fields: keys.map((key) => {
       const source = SOURCES[key]
+      const remark = passedRemark(kind, key, args[key], now)
       return {
-        label: LABELS[key] ?? key,
+        label: labelFor(kind, key),
         value: fieldText(kind, key, args),
         ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
         ...(source ? { source } : {}),
+        ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
+        ...(remark === undefined ? {} : { remark }),
       }
     }),
   }
@@ -323,6 +417,9 @@ export const REJECT_REASONS: readonly {
 /** The swipe commits past this many pixels, and labels show past the lower one. */
 const SWIPE_COMMIT_PX = 110
 const SWIPE_LABEL_PX = 40
+
+/** How far a press must move sideways, in px, before it is a swipe and no longer a click. */
+export const SWIPE_START_PX = 8
 
 /**
  * The card's transform while a finger drags it. It follows the finger and tilts dx/24 degrees,

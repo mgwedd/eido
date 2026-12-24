@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import type {
   CoreApiError,
+  CoreApiLooksPaid,
   CoreApiObligationList,
   CoreApiObligationState,
   SourceSpan,
@@ -8,6 +9,7 @@ import type {
 import { validateCoreApiObligationList } from "@eido/schemas"
 import type { IntentClient } from "@eido/gate"
 import { LedgerError } from "../ledger/errors"
+import { looksPaid } from "../ledger/looks-paid"
 import type {
   ObligationChange,
   ObligationStateStore,
@@ -80,7 +82,8 @@ function draftThread(row: Record<string, unknown>): string | null {
 
 function toObligationEntry(
   row: Record<string, unknown>,
-  hasDraftIntent: boolean
+  hasDraftIntent: boolean,
+  payment: CoreApiLooksPaid | undefined
 ): CoreApiObligationList["obligations"][number] {
   const id = Number(row["id"])
   const action = String(row["action"])
@@ -118,14 +121,25 @@ function toObligationEntry(
       span,
       ...(documentTitle ? { title: documentTitle } : {}),
     },
+    ...(payment === undefined ? {} : { looksPaid: payment }),
   }
 }
+
+/**
+ * Leaves out the dismissed obligation of a Things to-do that was edited since: each version of a
+ * to-do is a document of its own, so an edit closes one row and opens the next, and the closed one
+ * says "dismissed" of a to-do nobody dismissed. The newest row of a to-do always shows.
+ */
+const NOT_REPLACED = `(o.status != 'dismissed' OR d.source != 'things' OR o.id IN (
+  SELECT max(latest.id) FROM obligations latest
+  JOIN documents todo ON todo.sha256 = latest.doc_id
+  WHERE todo.source = 'things' GROUP BY todo.source_ref))`
 
 /**
  * Serves GET /obligations?id=&entity=&status=&direction=&order=&limit=&offset= from the ledger,
  * earliest due first, or newest source mail first with `order=newest`. An owed
  * reply has `hasDraftIntent` when its thread has a live stored draft (#548); without the gate's
- * `status`, no row has one.
+ * `status`, no row has one. An open bill has `looksPaid` when the bank shows its payment.
  */
 export async function listObligationsRoute(
   db: DatabaseSync,
@@ -201,7 +215,7 @@ export async function listObligationsRoute(
     }
   }
 
-  const conditions: string[] = []
+  const conditions: string[] = [NOT_REPLACED]
   const values: SQLInputValue[] = []
 
   if (id !== undefined) {
@@ -225,7 +239,7 @@ export async function listObligationsRoute(
     values.push(direction)
   }
 
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
+  const where = `WHERE ${conditions.join(" AND ")}`
 
   const rows = db
     .prepare(
@@ -252,10 +266,21 @@ export async function listObligationsRoute(
       ? new Set<string>()
       : await threadsWithLiveDraft(db, { status: intentStatus }, threads)
 
+  const paid = looksPaid(
+    db,
+    selected
+      .filter((row) => row["status"] === "open")
+      .map((r) => Number(r["id"]))
+  )
+
   const body: CoreApiObligationList = {
     obligations: selected.map((row) => {
       const thread = draftThread(row)
-      return toObligationEntry(row, thread !== null && drafted.has(thread))
+      return toObligationEntry(
+        row,
+        thread !== null && drafted.has(thread),
+        paid.get(Number(row["id"]))
+      )
     }),
     nextOffset: more ? offset + limit : null,
   }

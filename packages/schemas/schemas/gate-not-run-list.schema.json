@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateNotRunList",
-  "description": "Response 200 of GET /executions/not-run: every approved write whose latest execution did not complete, newest first, independent of audit paging. outcome has the meanings GateRetryResult.execution gives it; code is the refusal or failure code the executor recorded.",
+  "description": "Response 200 of GET /executions/not-run: every approved write, and every write of the last seven days that ran without asking, whose latest execution did not complete, newest first, independent of audit paging. outcome has the meanings GateRetryResult.execution gives it; code is the refusal or failure code the executor recorded.",
   "type": "object",
   "properties": {
     "items": {
@@ -9,7 +9,7 @@
       "maxItems": 500,
       "items": {
         "title": "GateNotRunItem",
-        "description": "One approved write that did not run.",
+        "description": "One write that did not run.",
         "type": "object",
         "properties": {
           "id": { "type": "string", "minLength": 1, "maxLength": 64 },
@@ -19,6 +19,18 @@
             "minLength": 1,
             "maxLength": 64,
             "description": "The connector the write goes through. Absent when the intent names none and no single enabled connector binds its kind."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "The title in the payload of a to-do, reminder or event. Absent for every other kind and when the payload has none."
+          },
+          "thingsTodoId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The Things to-do the write is about, for the to-do kinds that name one by id."
           },
           "outcome": {
             "type": "string",

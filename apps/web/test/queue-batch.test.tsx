@@ -69,7 +69,7 @@ const prepareCalls = () =>
     .filter((url) => url.endsWith("/nonce"))
 
 async function review() {
-  // Ticked newest first: the batch must still go in queue order.
+  // The older one is ticked last: the batch must still go in queue order.
   await step(() => tick(container, "reminder-2"))
   await step(() => tick(container, "todo-1"))
   await step(() => press(container, "Review 2"))
@@ -91,7 +91,16 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await step(() => tick(container, "mail-3"))
     await step(() => tick(container, "todo-1"))
     expect(ready(container, "Review 1 selected")).toBe(false)
-    expect(container.textContent).toContain("one at a time")
+    expect(container.textContent).toContain(
+      "One at a time: goes to another person"
+    )
+  })
+
+  test("Select none unticks what Select all ticked", async () => {
+    await step(() => press(container, "Select all"))
+    expect(ready(container, "Review 2 selected")).toBe(true)
+    await step(() => press(container, "Select none"))
+    expect(container.textContent).toContain("Review 0 selected")
   })
 
   test("the review shows every field of every proposal before signing", async () => {
@@ -105,7 +114,7 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
         "Call the plumber",
         "Notes",
         "Ask about the deposit.",
-        "tags",
+        "Tags",
         "home",
       ],
       ["Title", "Buy stamps", "List", "Errands"],

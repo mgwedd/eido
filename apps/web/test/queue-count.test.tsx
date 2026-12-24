@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { SidebarProvider } from "@eido/ui/components/sidebar"
 import { AppSidebar } from "../components/app-sidebar"
 import { PhoneTabBar } from "../components/phone-tab-bar"
-import { QueueCountProvider } from "../components/queue-count"
+import ShellLayout from "../app/(shell)/layout"
+import {
+  QueueCountProvider,
+  useRefreshQueueCount,
+} from "../components/queue-count"
 import { queued } from "./fixtures/queue"
 
 ;(
@@ -13,7 +17,10 @@ import { queued } from "./fixtures/queue"
 ).IS_REACT_ACT_ENVIRONMENT = true
 
 const navigation = vi.hoisted(() => ({ pathname: "/" }))
-vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }))
+vi.mock("next/navigation", () => ({
+  usePathname: () => navigation.pathname,
+  useRouter: () => ({ push: () => undefined }),
+}))
 vi.mock("next/link", () => ({
   default: ({
     href,
@@ -85,6 +92,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount())
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   document.body.innerHTML = ""
 })
@@ -133,7 +141,7 @@ describe("Queue nav badge", () => {
     }
   })
 
-  test("recounts when the window regains focus", async () => {
+  test("recounts when the owner comes back after a while", async () => {
     const gate = stubGate(
       Response.json({ intents: intents(1) }),
       Response.json({ intents: intents(2) })
@@ -141,11 +149,57 @@ describe("Queue nav badge", () => {
     await mount()
     expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 1 pending")
     await act(async () => {
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
       window.dispatchEvent(new Event("focus"))
       await flush()
     })
     expect(gate).toHaveBeenCalledTimes(2)
     expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 2 pending")
+  })
+
+  describe("the app icon and the alerts on the lock screen", () => {
+    const setAppBadge = vi.fn<(count: number) => Promise<void>>()
+    const close = vi.fn()
+    const getNotifications = vi.fn<(filter: object) => Promise<object[]>>()
+
+    beforeEach(() => {
+      vi.resetAllMocks()
+      setAppBadge.mockResolvedValue()
+      getNotifications.mockResolvedValue([{ close }, { close }])
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        setAppBadge,
+        serviceWorker: {
+          getRegistration: () => Promise.resolve({ getNotifications }),
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        },
+      })
+    })
+
+    test("the icon carries the count while approvals wait, and their alerts stay", async () => {
+      stubGate(Response.json({ intents: intents(3) }))
+      await mount()
+      expect(setAppBadge.mock.calls).toEqual([[3]])
+      expect(getNotifications).not.toHaveBeenCalled()
+    })
+
+    test("an empty queue clears the icon and closes only the queue's alerts", async () => {
+      // A refused badge does not keep the old alerts open.
+      setAppBadge.mockRejectedValue(new Error("not allowed"))
+      stubGate(Response.json({ intents: [] }))
+      await mount()
+      expect(setAppBadge.mock.calls).toEqual([[0]])
+      expect(getNotifications.mock.calls).toEqual([[{ tag: "eido-queue" }]])
+      expect(close).toHaveBeenCalledTimes(2)
+    })
+
+    test("an unreachable gate leaves both as they were", async () => {
+      stubGate(new TypeError("network"))
+      await mount()
+      expect(setAppBadge).not.toHaveBeenCalled()
+      expect(getNotifications).not.toHaveBeenCalled()
+    })
   })
 
   test("recounts on navigation", async () => {
@@ -162,4 +216,45 @@ describe("Queue nav badge", () => {
     expect(gate).toHaveBeenCalledTimes(2)
     expect(queueLinks()[0]?.hasAttribute("aria-label")).toBe(false)
   })
+})
+
+/** A page that decides something, as the Queue does. */
+function Decide() {
+  const recount = useRefreshQueueCount()
+  return <button onClick={recount}>Decide</button>
+}
+
+test("a page in the shell recounts what the navigation shows", async () => {
+  let waiting = 3
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((input) =>
+      Promise.resolve(
+        input === "/api/gate/approvals"
+          ? Response.json({ intents: intents(waiting) })
+          : new Response(null, { status: 404 })
+      )
+    )
+  )
+  container = document.createElement("div")
+  document.body.appendChild(container)
+  root = createRoot(container)
+  await act(async () => {
+    root.render(
+      <ShellLayout>
+        <Decide />
+      </ShellLayout>
+    )
+    await flush()
+  })
+  expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 3 pending")
+  waiting = 2
+  const decide = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Decide"
+  )
+  await act(async () => {
+    decide?.click()
+    await flush()
+  })
+  expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 2 pending")
 })

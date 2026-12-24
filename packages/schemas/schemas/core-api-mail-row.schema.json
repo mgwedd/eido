@@ -60,7 +60,7 @@
       "description": "How many messages the thread has."
     },
     "unread": {
-      "description": "Null when it is not known: a text, an account whose state was never read, or mail older than the state covers. Never show null as read.",
+      "description": "True when any received message is unread, false when the newest received one is read. Null when it is not known: a text, an account whose state was never read, mail older than the state covers, or mail no longer in the inbox. Never show null as read.",
       "oneOf": [
         {
           "type": "boolean"

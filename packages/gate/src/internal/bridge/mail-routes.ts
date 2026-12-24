@@ -1,8 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
 import type {
+  GateMailFlagList,
   GateMailFolderList,
   GateMailFolderState,
   GateMailMessagePage,
+  GateReadOutcome,
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
@@ -26,7 +28,7 @@ import {
 /** The adapter reads these routes use. */
 export type MailReads = Pick<
   ProtonBridge,
-  "listFolders" | "folderState" | "fetchRaw"
+  "listFolders" | "folderState" | "fetchRaw" | "listFlags"
 >
 
 export const DEFAULT_PAGE_LIMIT = 50
@@ -38,19 +40,22 @@ const MAX_UID = 4294967295
 export const BUSY_RETRY_AFTER_SECONDS = 5
 
 const FOLDERS_PATH = "/mail/proton/folders"
-const FOLDER_PATH = /^\/mail\/proton\/folders\/([^/]+)\/(state|messages)$/
+const FOLDER_PATH = /^\/mail\/proton\/folders\/([^/]+)\/(state|messages|flags)$/
 
-type Read = "folders" | "state" | "messages"
+type Read = "folders" | "state" | "messages" | "flags"
 
 function audit(
   db: DatabaseSync,
   read: Read,
-  outcome: string | undefined,
+  outcome: GateReadOutcome | undefined,
   counts: Readonly<Record<string, number>>
 ): void {
   append(db, {
     actor: "data-plane",
-    action: `mail.read.${read}${outcome === undefined ? "" : `.${outcome}`}`,
+    action:
+      outcome === undefined
+        ? `mail.read.${read}`
+        : `mail.read.${read}.${outcome}`,
     target: PROTON_CONNECTOR,
     detailHash: payloadHash(counts),
   })
@@ -166,6 +171,35 @@ async function messages(
   return { status: 200, body }
 }
 
+/** Midnight UTC of a real `YYYY-MM-DD` day, or undefined. */
+function utcDay(value: string | null): Date | undefined {
+  if (value === null || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined
+  const day = new Date(`${value}T00:00:00.000Z`)
+  // 2026-02-30 is an invalid date or rolls over to March; neither is a day.
+  return !Number.isNaN(day.getTime()) &&
+    day.toISOString().slice(0, 10) === value
+    ? day
+    : undefined
+}
+
+async function flags(
+  db: DatabaseSync,
+  bridge: MailReads,
+  folder: string,
+  since: Date
+): Promise<Reply> {
+  let list: Awaited<ReturnType<MailReads["listFlags"]>>
+  try {
+    list = await bridge.listFlags(folder, since)
+  } catch (error) {
+    return failed(db, "flags", error)
+  }
+  if (list === undefined) return missing(db, "flags")
+  const body: GateMailFlagList = list
+  audit(db, "flags", undefined, { messages: list.messages.length })
+  return { status: 200, body }
+}
+
 /** The mail read routes, or undefined when the request is not one of them. */
 export function mailRoute(
   request: GateRequest,
@@ -181,7 +215,9 @@ export function mailRoute(
       ? "folders"
       : match?.[2] === "state"
         ? "state"
-        : "messages"
+        : match?.[2] === "flags"
+          ? "flags"
+          : "messages"
   let folder: string | undefined
   if (match !== null && match !== undefined) {
     try {
@@ -208,6 +244,12 @@ export function mailRoute(
         invalid(db, "messages", "limit must be a whole number from 1")
       )
   }
+  const since =
+    read === "flags" ? utcDay(request.query.get("since")) : undefined
+  if (read === "flags" && since === undefined)
+    return Promise.resolve(
+      invalid(db, "flags", "since must be a day such as 2026-01-31")
+    )
   const attempt = beginConnectorRead(db, PROTON_CONNECTOR)
   if (!attempt.allowed) {
     const reason = attempt.reason ?? "connector_open"
@@ -227,7 +269,9 @@ export function mailRoute(
       ? folders(db, bridge)
       : read === "state"
         ? state(db, bridge, folder ?? "")
-        : messages(db, bridge, folder ?? "", request.query)
+        : since !== undefined
+          ? flags(db, bridge, folder ?? "", since)
+          : messages(db, bridge, folder ?? "", request.query)
   return operation
     .then((reply) => {
       const code =

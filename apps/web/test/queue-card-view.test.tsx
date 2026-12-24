@@ -276,11 +276,11 @@ describe("Queue card", () => {
     expect(view.textContent).toContain("Queue clear")
   })
 
-  test("reject with Skip sends no reason", async () => {
+  test("rejecting without a reason sends no reason", async () => {
     const calls = routed()
     const view = await render()
     await click("Reject")
-    await click("Skip")
+    await click("Reject without a reason")
     const decision = calls.find((c) => c.url.endsWith("/decision"))
     expect(JSON.parse(decision?.body ?? "{}")).toEqual({
       intentId: "intent-a",
@@ -293,7 +293,7 @@ describe("Queue card", () => {
     routed()
     await render()
     await click("Reject")
-    await click("Skip")
+    await click("Reject without a reason")
     expect(document.activeElement?.textContent).toContain("Queue clear")
   })
 
@@ -326,7 +326,7 @@ describe("Queue card", () => {
     routed({ decision: 409 })
     const view = await render()
     await click("Reject")
-    await click("Skip")
+    await click("Reject without a reason")
     expect(view.textContent).toContain("Already decided")
   })
 
@@ -346,7 +346,7 @@ describe("Queue card", () => {
 
   test.each([
     ["refused", "Approved, but the gate refused it. Nothing was sent."],
-    ["failed", "Approved, but it failed. Nothing was sent."],
+    ["failed", "Approved, but it did not go through."],
     ["unknown", "Approved, but Eido can't tell whether it went through."],
   ] as const)(
     "approving an intent whose write is %s says so in an alert, not Approved, and links to Activity",
@@ -370,7 +370,7 @@ describe("Queue card", () => {
     }
   )
 
-  test("approving an intent whose write ran says Approved and shows no outcome alert", async () => {
+  test("approving an intent whose write ran says it is done and shows no outcome alert", async () => {
     routed()
     signApproval.mockResolvedValue({
       ok: true,
@@ -378,7 +378,9 @@ describe("Queue card", () => {
     })
     const view = await render()
     await click("Approve")
-    expect(view.querySelector('[role="status"]')?.textContent).toBe("Approved")
+    expect(view.querySelector('[role="status"]')?.textContent).toBe(
+      "Approved and done"
+    )
     expect(view.querySelector('[role="alert"]')).toBeNull()
   })
 
@@ -609,6 +611,65 @@ describe("Queue swipe", () => {
     expect(signApproval).toHaveBeenCalledWith(
       expect.objectContaining({ nonce: NONCE, payloadHash: HASH })
     )
+  })
+})
+
+describe("Queue swipe and the buttons in the card", () => {
+  async function pointer(
+    target: Element,
+    steps: readonly (readonly [type: string, x: number, buttons: number])[]
+  ) {
+    for (const [type, clientX, buttons] of steps) {
+      await act(async () => {
+        const event = new Event(type, { bubbles: true })
+        Object.assign(event, { clientX, buttons, pointerId: 1 })
+        target.dispatchEvent(event)
+        await Promise.resolve()
+      })
+    }
+  }
+
+  // A browser sends the click of a captured pointer to the capturing card, not to the button.
+  test("a press on Approve that barely moves leaves the pointer to the button", async () => {
+    routed()
+    const view = await render()
+    const capture = vi.fn()
+    Object.assign(view.querySelector("article")!, {
+      setPointerCapture: capture,
+    })
+    await pointer(button("Approve")!, [
+      ["pointerdown", 100, 1],
+      ["pointermove", 103, 1],
+      ["pointerup", 103, 0],
+    ])
+    expect(capture).not.toHaveBeenCalled()
+  })
+
+  test("a swipe takes the pointer, so it goes on outside the card", async () => {
+    routed()
+    const view = await render()
+    const capture = vi.fn()
+    Object.assign(view.querySelector("article")!, {
+      setPointerCapture: capture,
+    })
+    await pointer(view.querySelector("article")!, [
+      ["pointerdown", 100, 1],
+      ["pointermove", 120, 1],
+    ])
+    expect(capture).toHaveBeenCalledWith(1)
+  })
+
+  test("a press released outside the card does not leave it following the mouse", async () => {
+    routed()
+    const view = await render()
+    const article = view.querySelector("article") as HTMLElement
+    Object.assign(article, { setPointerCapture: () => undefined })
+    await pointer(article, [
+      ["pointerdown", 100, 1],
+      ["pointermove", 200, 0],
+      ["pointermove", 220, 0],
+    ])
+    expect(article.style.transform).toBe("")
   })
 })
 

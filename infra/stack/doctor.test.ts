@@ -5,6 +5,7 @@ import {
   defaultVaultFile,
   formatCheck,
   meetsEngines,
+  nextCommand,
   quote,
   runDoctor,
   type Check,
@@ -75,6 +76,8 @@ function machine() {
   const health = { status: 200 as number | undefined }
   const calls: string[] = []
   let hashed = 0
+  const remote = { main: undefined as string | undefined, asked: 0 }
+  const disk = { free: 100 * 1024 ** 3 }
   const netstat = { stdout: "" }
   const readerAsked: string[] = []
   const reader: { reply: ReaderReply } = { reply: { kind: "absent" } }
@@ -120,6 +123,12 @@ function machine() {
       exists: (path) => files.has(path),
       read: (path) => files.get(path),
       stat: (path) => stats.get(path),
+      write: (path, text) => files.set(path, text),
+    },
+    freeBytes: () => disk.free,
+    remoteMain: () => {
+      remote.asked++
+      return Promise.resolve(remote.main)
     },
     sha256: () => {
       hashed++
@@ -141,6 +150,8 @@ function machine() {
     listeners,
     groups,
     netstat,
+    remote,
+    disk,
     health,
     calls,
     hashed: () => hashed,
@@ -185,6 +196,9 @@ describe("runDoctor", () => {
       "llama-pin",
       "llama-health",
       "gmail",
+      "disk",
+      "stack",
+      "update",
       "ports",
       "ports",
       "ports",
@@ -596,6 +610,184 @@ function windows() {
   return m
 }
 
+const LOGS = "/home/u/Library/Logs/eido-dev"
+
+describe("the running stack", () => {
+  const record = (name: string, pid: number) =>
+    JSON.stringify({ name, pid, marker: "main.ts", mode: "prod", startedAt: 5 })
+  /** Gate and core were started; `ps` answers for the pids in `alive`. */
+  const started = (alive: readonly number[]) => {
+    const m = machine()
+    m.files.set(`${RUN}/gate.pid`, record("gate", 700))
+    m.files.set(`${RUN}/core.pid`, record("core", 701))
+    for (const pid of alive)
+      m.commands.set(`ps -o args= -p ${pid}`, ok("node src/main.ts\n"))
+    const { exec } = m.deps
+    m.deps.exec = (command, args) =>
+      command === "ps" && args.includes("args=")
+        ? Promise.resolve(
+            m.commands.get([command, ...args].join(" ")) ?? missing
+          )
+        : exec(command, args)
+    return m
+  }
+
+  it("fails with what stopped when a pid file is there and its process is gone", async () => {
+    const [check] = await only(started([700]), "stack")
+    expect(check).toMatchObject({
+      status: "fail",
+      summary: `core stopped unexpectedly; see ${LOGS}/core.log`,
+      fix: { action: "restart-stack", text: "pnpm stack:update" },
+    })
+    expect((await only(started([]), "stack"))[0]?.summary).toBe(
+      `gate, core stopped unexpectedly; see ${LOGS}/gate.log, ${LOGS}/core.log`
+    )
+    expect((await only(started([700, 701]), "stack"))[0]).toMatchObject({
+      status: "ok",
+      summary: "gate, core running",
+    })
+  })
+
+  it("does not take another program that has the pid for the stack", async () => {
+    const m = started([700, 701])
+    m.commands.set("ps -o args= -p 701", ok("/usr/libexec/other\n"))
+    expect((await only(m, "stack"))[0]?.summary).toBe(
+      `core stopped unexpectedly; see ${LOGS}/core.log`
+    )
+  })
+
+  it("says that eido keeps trying while a restart is owed", async () => {
+    const m = started([700])
+    m.files.set(
+      `${RUN}/heal.json`,
+      JSON.stringify({ attempts: 2, at: 0, pending: true })
+    )
+    expect((await only(m, "stack"))[0]?.summary).toBe(
+      `core stopped unexpectedly; see ${LOGS}/core.log; eido keeps trying to start it by itself`
+    )
+  })
+
+  it("names why the last start failed, and passes a stack stopped on purpose", async () => {
+    const m = machine()
+    expect((await only(m, "stack"))[0]?.status).toBe("ok")
+    m.files.set(`${RUN}/start-failed`, "web exited with code 1\n")
+    expect((await only(m, "stack"))[0]).toMatchObject({
+      status: "fail",
+      summary: "the last start failed: web exited with code 1",
+    })
+  })
+})
+
+describe("the relay, free space and a waiting update", () => {
+  const relayed = (status: number | undefined) => {
+    const m = machine()
+    m.deps.env = {
+      ...m.deps.env,
+      EIDO_ASSISTANT_RELAY_URL: "http://127.0.0.1:23917",
+    }
+    const { fetch } = m.deps
+    m.deps.fetch = (url) =>
+      url === "http://127.0.0.1:23917/agent/poll" && status !== undefined
+        ? Promise.resolve(new Response(null, { status }))
+        : fetch(url)
+    return m
+  }
+
+  it("takes the relay's 401 for up, and anything else for down", async () => {
+    expect((await only(relayed(401), "relay"))[0]?.status).toBe("ok")
+    expect((await only(relayed(undefined), "relay"))[0]).toMatchObject({
+      status: "fail",
+      summary:
+        "Claude cannot reach eido: the relay does not answer on http://127.0.0.1:23917",
+      fix: { action: "check-relay" },
+    })
+    expect((await only(relayed(404), "relay"))[0]?.summary).toBe(
+      "Claude cannot reach eido: what answers on http://127.0.0.1:23917 is not the relay (status 404)"
+    )
+  })
+
+  it("does not ask for a relay that is not set", async () => {
+    expect(await only(machine(), "relay")).toEqual([])
+  })
+
+  it("warns below 5 GB free", async () => {
+    const m = machine()
+    m.disk.free = 5 * 1024 ** 3
+    expect((await only(m, "disk"))[0]?.status).toBe("ok")
+    m.disk.free = 1.5 * 1024 ** 3
+    expect((await only(m, "disk"))[0]).toMatchObject({
+      status: "warn",
+      summary:
+        "the disk is nearly full (1.5 GB free), and eido cannot save anything once it is",
+      fix: { action: "free-disk" },
+    })
+  })
+
+  it("warns about an update, with the command as the fix", async () => {
+    const m = machine()
+    m.commands.set("git -C /repo rev-parse HEAD", ok(`${"a".repeat(40)}\n`))
+    m.commands.set("git -C /repo rev-parse --abbrev-ref HEAD", ok("main\n"))
+    m.remote.main = "b".repeat(40)
+    // GitHub is asked only when the owner turned it on.
+    expect((await only(m, "update"))[0]?.status).toBe("ok")
+    expect(m.remote.asked).toBe(0)
+    m.deps.env = { ...m.deps.env, EIDO_UPDATE_CHECK: "1" }
+    expect((await only(m, "update"))[0]).toMatchObject({
+      status: "warn",
+      fix: {
+        action: "update-stack",
+        text: "cd '/repo' && git pull && pnpm stack:update",
+      },
+    })
+  })
+
+  it("leaves them all out of the checks before a start, so none can hold it up", async () => {
+    const m = relayed(undefined)
+    m.disk.free = 0
+    m.files.set(`${RUN}/start-failed`, "web exited with code 1\n")
+    const checks = await runDoctor(m.deps, { ...full, starting: true })
+    expect(checks.filter((c) => c.status === "fail")).toEqual([])
+    expect(checks.map((c) => c.id)).not.toContain("update")
+    expect(m.remote.asked).toBe(0)
+  })
+})
+
+describe("nextCommand", () => {
+  const check = (
+    id: Check["id"],
+    status: Check["status"],
+    more: Partial<Check> = {}
+  ): Check => ({
+    id,
+    status,
+    platforms: ["darwin"],
+    summary: id,
+    fix: { action: "run-setup", text: `fix ${id}` },
+    ...more,
+  })
+  const optional = { startsWithoutIt: true } as const
+
+  it("gives what stops a start first, then a stack that is down, then the rest", () => {
+    const llama = check("llama-health", "fail", optional)
+    const stack = check("stack", "fail", optional)
+    const update = check("update", "warn")
+    expect(
+      nextCommand([llama, stack, check("tailscale", "fail"), update])
+    ).toBe("fix tailscale")
+    expect(nextCommand([llama, update, stack])).toBe("fix stack")
+    expect(nextCommand([update, llama])).toBe("fix llama-health")
+  })
+
+  it("gives a waiting update with no failure, and nothing for other warnings", () => {
+    expect(nextCommand([check("push", "warn"), check("update", "warn")])).toBe(
+      "fix update"
+    )
+    expect(
+      nextCommand([check("push", "warn"), check("update", "ok")])
+    ).toBeUndefined()
+  })
+})
+
 describe("runDoctor on Windows", () => {
   it("runs the vault and settings notes instead of the keychain, with no failures", async () => {
     const m = windows()
@@ -612,6 +804,9 @@ describe("runDoctor on Windows", () => {
       "llama-pin",
       "llama-health",
       "gmail",
+      "disk",
+      "stack",
+      "update",
       "ports",
       "ports",
       "ports",

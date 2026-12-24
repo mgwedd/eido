@@ -244,11 +244,11 @@ Core environment:
 
 Assign each SimpleFIN account an entity in Settings, under SimpleFIN accounts. Until an account has one, none of its transactions are stored, and connector health says how many accounts need one. Assigning an entity to an account that has already synced reads its older transactions once (one request, back as far as `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`), when the daily budget allows.
 
-SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily limit defaults to that; set `EIDO_SIMPLEFIN_REQUESTS_PER_DAY` when building the manifest (`connector-manifest simplefin`) to pin a lower one (the committed copy the Admin page pins declares 24, so place this one first). When the limit is spent the proxy answers `daily_limit` and core waits for the next day.
+SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily limit defaults to that; set `EIDO_SIMPLEFIN_REQUESTS_PER_DAY` when building the manifest (`connector-manifest simplefin`) to pin a lower one (the committed copy the Admin page pins declares 24, so place this one first). When the limit is spent the proxy answers `daily_limit` and core waits for the next day. A read that fails before it connects (the name does not resolve, or the connection is refused or unreachable) is given back to the budget, so a Mac that is awake and offline does not spend the day's reads; a timeout or a reset is not given back, because SimpleFIN may have counted it.
 
 ### What the fakes prove (#1096)
 
-`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `beta-bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector (a 429 also backs the connector off as `rate_limited`), and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
+`packages/gate/src/internal/fakes/fake-simplefin.test-support.ts` is a fake SimpleFIN Bridge: the claim host, the access URL, Basic auth, 24 requests per UTC day and 90 days per request. `fake-simplefin.test.ts` and `connect/simplefin-claim.test.ts` prove the claim is made once, from `beta-bridge.simplefin.org` only. `egress-simplefin-fake.test.ts` proves the gate's own budget refuses request 25, an upstream 402, 429 or over-range 400 passes through without disabling the connector (a 429 also backs the connector off as `rate_limited`, and a 402 as `payment_required`), and a revoked access URL disables it with one audit row. `packages/gate/src/account-day.test.ts` syncs a bank account in core through the proxy.
 
 Only a live account shows the status code and text Bridge answers with for its own over-limit and over-range cases. The gate treats an upstream 401 or 403 as a revoked credential, so if Bridge answers 403 for the limit, the connector would be disabled; the "daily limit" box below records which it is.
 
@@ -309,7 +309,7 @@ Run this once on the Mac, against a synthetic calendar and a synthetic reminder 
 
 Core reads Things to-dos through the gate's read-only Things routes; the gate runs them through the owner's session bridge, and core never sees a credential (#944).
 
-The Things sync is always on. Core starts it when it starts its data plane (`runDataPlane`), and nothing turns it on: no environment variable, no setting and no connect command. It reads every 60 seconds (`THINGS_SYNC_INTERVAL_MS`, matching the `intervalSeconds` of the Things manifest's poll trigger), once at start and then on each tick, and only one run is in flight at a time.
+The Things sync is always on. Core starts it when it starts its data plane (`runDataPlane`), and nothing turns it on: no environment variable, no setting and no connect command. Core looks every 60 seconds whether a read is due (`THINGS_TICK_INTERVAL_MS`, matching the `intervalSeconds` of the Things manifest's poll trigger). It reads at start, then every 10 minutes (`EIDO_THINGS_SYNC_MINUTES`), at the first tick after the Mac slept, and before the morning brief, a question or a request when the last read is over 2 minutes old. Only one run is in flight at a time. A read is five scripts on the Mac and five audit rows; a look that finds nothing due sends nothing. A skipped run is tried again on the next look. So is one that failed at once; after one that failed slowly, Things is first left alone for five times as long as the run took, at most until the next read would be due (`THINGS_REST_FACTOR`).
 
 The sync is health-gated. Before each run core asks the gate for connector health (`GET /connector-health`) and finds the `things` record. With no record it counts as healthy and the run goes ahead. A run is skipped, with no request to the gate's Things routes and no log line, while the record is:
 
@@ -317,11 +317,11 @@ The sync is health-gated. Before each run core asks the gate for connector healt
 - `open` with no retry time. That is a connector the gate disabled after macOS refused Eido's Automation access to Things (`automation_denied`): the gate sets `enabled` to 0 and the health to `open`, and clears the retry time, so the sync stays skipped until the gate enables the connector again;
 - `degraded` with a retry time that has not passed (the backoff after a failed read, before the third).
 
-A session that is signed out is different: the gate marks the connector `session_unavailable` but leaves its health and failure count as they were, so the sync keeps trying every minute. Each try fails and core logs `things_sync_failed` with the fixed reason `run_failed`; when the session is back, the next run succeeds and clears the mark. A run that finds no default or assigned entity logs `things_sync_failed` with the reason `entity_required`, and the to-dos are not stored. The Connectors card then asks you which entity the accounts belong to; your pick is saved as the default entity (`PUT /default-entity`, owner only), and the next run stores the to-dos. No model reply picks an entity. A run that stores to-dos logs `things_synced` with counts only (`fetched`, `ingested`, `obligations`); a run that changes nothing logs nothing.
+A session that is signed out is different: the gate marks the connector `session_unavailable` but leaves its health and failure count as they were, so the sync keeps trying about every minute. Each try fails and core logs `things_sync_failed` with the fixed reason `run_failed`; when the session is back, the next run succeeds and clears the mark. A run that finds no default or assigned entity logs `things_sync_failed` with the reason `entity_required`, and the to-dos are not stored. The Connectors card then asks you which entity the accounts belong to; your pick is saved as the default entity (`PUT /default-entity`, owner only), and the next run stores the to-dos. No model reply picks an entity. A run that changes to-dos logs `things_synced` with counts only (`fetched`, `ingested`, `obligations`, `retired`); a run that changes nothing logs nothing. An open to-do that is in none of the five lists is asked for by its id (`GET /things/items/:id`) and closed when it was completed, cancelled or deleted; when that request fails core logs `things_lookup_failed`, closes nothing, and asks again an hour later.
 
 ### Recovering a disabled Things connector
 
-The gate has a health probe for Things (#1021): one read of the areas list through the session bridge, which writes nothing to Things. After you grant Automation again (System Settings, Privacy & Security, Automation: allow the app that runs the session bridge to control Things), ask the running gate to run the probe, as the gate user:
+The gate has a health probe for Things (#1021): one read of the areas list through the session bridge, which writes nothing to Things. After you grant Automation again (System Settings, Privacy & Security, Automation: turn on Things under the program that runs the script: `node` on the login stack, the terminal app if you started the stack from one, `eido-helper` with the session bridge), ask the running gate to run the probe, as the gate user:
 
 ```bash
 pnpm stack:gate connect things
@@ -329,7 +329,7 @@ pnpm stack:gate connect things
 
 The command posts to the gate's control socket, the same as `curl --unix-socket "$EIDO_GATE_CONTROL_SOCKET" --request POST http://localhost/connectors/things/connected`. The same command turns Things on the first time.
 
-A connector disabled for `automation_denied` is enabled again for the check, and the reply is its health. It is `healthy` when the read worked, and core's next sync run (within a minute) goes ahead. It stays `open` with `auth_failed` when macOS still refuses Automation, and `degraded` or `open` with `unavailable` when Things is not running or the owner's session is signed out; fix that and run the command again. The gate writes one `connector.connected` audit row that holds only a hash of the outcome. A Things connector disabled for any other reason (manifest drift or a missing signed pin) is not enabled by this check.
+A connector disabled for `automation_denied` is enabled again for the check, and the reply is its health. It is `healthy` when the read worked, and core's next sync run (within a minute) goes ahead. It stays `open` with `auth_failed` when macOS still refuses Automation, and `degraded` or `open` with the reason otherwise: `timeout` when Things did not answer in time, `not_open` when it is not running, `unavailable` for anything else, such as a signed-out owner's session; fix that and run the command again. The gate writes one `connector.connected` audit row that holds only a hash of the outcome. A Things connector disabled for any other reason (manifest drift or a missing signed pin) is not enabled by this check.
 
 ## Messages
 
@@ -377,7 +377,9 @@ For example, `EIDO_EXTRACTION_BACKFILL_CONFIG={"enabled":true,"perTick":10,"maxA
 - The same health shows on `/connectors` in the web app, which reads it from the gate. It shows healthy once the check passes.
 - When the check fails, the line gives the reason:
   - `auth_failed`: the credential was refused; run connect again.
-  - `handshake_failed`, `timeout` or `unavailable`: the upstream could not be reached; the gate retries with backoff.
+  - `unreachable`: no connection was opened, so nothing left the Mac; usually it has no internet. The gate allows another read within a minute.
+  - `handshake_failed`, `timeout` or `unavailable`: the upstream did not answer, or answered with an error; the gate retries with backoff. For Proton Mail, `handshake_failed` means Bridge is not running or refused the connection.
+  - `payment_required`: SimpleFIN answered 402; it reads nothing until its bill is paid, and the gate keeps trying with backoff.
   - `rate_limited`: Google answered 429, or a 403 naming a rate limit; the gate waits at least the `Retry-After` it sent (see "Google request budget and back-off").
 
 ## Not verified by the tests

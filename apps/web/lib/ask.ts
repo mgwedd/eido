@@ -6,23 +6,34 @@ import {
   validateIntent,
 } from "@eido/schemas"
 import type { AskFigure, AskFollowUp, CoreApiAskResponse } from "@eido/schemas"
-import { readAskStream } from "@/lib/ask-stream"
+import type { DroppedCheck } from "@/lib/ask-dropped"
+import { failureOf, readAskStream } from "@/lib/ask-stream"
+import type { AskFailure } from "@/lib/ask-stream"
 import { MAIN_THREAD_ID } from "@/lib/ask-threads"
 import { isInjectionSuspected } from "@/lib/injection"
 
 /** One finished exchange in the Ask transcript. */
 export type AskTurn = { question: string; result: CoreApiAskResponse }
 
-/** The turn in flight, or the one that failed, after the finished turns. */
+/** Why Ask or the request box got no answer when core said the model failed, and where to look. */
+export const MODEL_DOWN_TEXT =
+  "The local model is not responding. Check the Mac."
+
+/** The turn in flight, the one that failed, or the one whose connection dropped, after the finished turns. */
 export type PendingAsk =
   | { status: "running"; question: string; text?: string }
-  | { status: "error"; question: string }
+  | { status: "error"; question: string; reason: "busy" | "other" }
+  | {
+      status: "dropped"
+      question: string
+      askedAt: number
+      check: DroppedCheck
+    }
 
 /** What the screen shows for the latest turn: nothing yet, one in flight, a failure, or its answer. */
 export type AskState =
   | { status: "idle" }
-  | { status: "running"; question: string; text?: string }
-  | { status: "error"; question: string }
+  | PendingAsk
   | { status: "ready"; question: string; result: CoreApiAskResponse }
 
 /**
@@ -48,7 +59,8 @@ export function isChatReply(result: CoreApiAskResponse): boolean {
 }
 
 export type AskLoad =
-  { status: "ready"; value: CoreApiAskResponse } | { status: "error" }
+  | { status: "ready"; value: CoreApiAskResponse }
+  | { status: "error"; reason: AskFailure }
 
 /**
  * Asks core a question. Core answers as an event stream when asked to: `onText` then hears the
@@ -68,7 +80,7 @@ export async function loadAnswer(
       ? {}
       : { conversationId }),
   })
-  if (!request.ok) return { status: "error" }
+  if (!request.ok) return { status: "error", reason: "other" }
   try {
     const response = await tracedFetch("/api/core/ask", {
       method: "POST",
@@ -80,7 +92,13 @@ export async function loadAnswer(
       body: JSON.stringify(request.value),
       signal,
     })
-    if (!response.ok) return { status: "error" }
+    if (response.status === 401)
+      return { status: "error", reason: "unauthenticated" }
+    if (!response.ok)
+      return {
+        status: "error",
+        reason: failureOf(await response.json().catch(() => undefined)),
+      }
     if (
       onText !== undefined &&
       response.body !== null &&
@@ -90,9 +108,13 @@ export async function loadAnswer(
     const checked = validateCoreApiAskResponse(await response.json())
     return checked.ok
       ? { status: "ready", value: checked.value }
-      : { status: "error" }
-  } catch {
-    return { status: "error" }
+      : { status: "error", reason: "other" }
+  } catch (error) {
+    // `json()` throws a SyntaxError for a body that arrived whole and is not JSON.
+    return {
+      status: "error",
+      reason: error instanceof SyntaxError ? "other" : "network",
+    }
   }
 }
 

@@ -21,7 +21,8 @@ Rejected for option 2: trusting `Tailscale-User-Login`. It names a tailnet ident
 - When the key is set, every state-changing request (anything but GET, HEAD, OPTIONS) needs a valid, unexpired assertion that lists a permission the route accepts (`packages/core/src/api/caller-role.ts`, the `ROUTE_PERMISSIONS` table). No or invalid assertion: 401. Missing permission: 403. A state-changing route with no row is refused for everyone, so a new route is closed until it is added to the table.
 - When the key is unset (single-owner mode, no Auth0), core behaves as before. There is no assistant in that mode.
 - The native app has no Auth0 session and signs nothing (#1330). It signs in to the gate with its Secure Enclave key, and the gate sets `eido_web_session` (#678), an Ed25519 token that names the owner. Core accepts that token as an owner assertion when no valid `eido_core_role` cookie is present: it reads the gate's public key once over the data-plane socket (`GET /web-session/key`, read-only, returns the public key and nothing else) and checks the token against it. A valid role cookie decides alone, so an assistant's cookie is never upgraded by a session. The owner holds every permission in the table. An unreachable gate means no key, and the request is refused (401). Nothing is configured by hand and core holds no secret. The gate's session is a bearer for its 12 hours; the gate revokes it on lock, but core does not ask, so a locked app keeps core write access until `exp` (the gate still needs the passkey or device signature for every external write).
-- Reads are not restricted: the tailnet still decides who may read. Restricting reads by role is a separate decision and issue.
+- Reads are not restricted, with the exception below: the tailnet still decides who may read. Restricting other reads by role is a separate decision and issue.
+- Amendment: a read can have a row too, and then needs an assertion like a state-changing request does. The first is `GET /things/todos`, which names the to-dos that waiting approvals are about. Only the owner decides approvals, so only the owner may read it. A read with no row stays open.
 
 | Route                                                                                    | Permission (any of)            |
 | ---------------------------------------------------------------------------------------- | ------------------------------ |
@@ -33,6 +34,7 @@ Rejected for option 2: trusting `Tailscale-User-Login`. It names a tailnet ident
 | `POST /intents`                                                                          | `document:update`, `ask:query` |
 | `POST /obligations/:id/(done\|resolve\|reopen)`                                          | `obligation:resolve`           |
 | `PUT /documents/:sha/type`, `POST /extractions/:id/confirm`                              | `document:update`              |
+| `GET /things/todos`                                                                      | `approval:decide`              |
 
 ## Consequences
 

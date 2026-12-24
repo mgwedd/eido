@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { validateGateGoogleConnectLocalRequest } from "@eido/schemas"
 import type {
+  GateAuditAction,
   GateConnectorHealth,
   GateGoogleConnectFlow,
   GateGoogleConnectPrepared,
@@ -220,7 +221,7 @@ const SECRET_REQUIRED = () =>
 
 function audit(
   db: DatabaseSync,
-  action: string,
+  action: GateAuditAction,
   target: GoogleTarget,
   detail: Record<string, string>
 ): number {

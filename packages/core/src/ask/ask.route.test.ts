@@ -17,6 +17,7 @@ import type {
 import { openIndex } from "../index/schema"
 import { ask } from "./ask"
 import { FULL_PROMPT, answerReply, ingestMatching } from "./ask.test-support"
+import { runChat } from "./chat"
 import type { AskChatHandler, AskDeps, AskResult } from "./types"
 
 // Turn routing in `ask` (#1291): the dispatch after the code checks, the search route's plan, the
@@ -214,10 +215,58 @@ describe("a routed Ask turn", () => {
   test("a chat route goes to the chat handler, in the same job, and comes back as chat", async () => {
     const { client, requests } = fakeClient([GREETING])
     const chat = vi.fn<AskChatHandler>(() => Promise.resolve(CHAT_REPLY))
-    const result = await ask("hi", deps(client, { routing: { chat } }))
-    expect(chat).toHaveBeenCalledWith("hi", "greeting", client)
+    const result = await ask(
+      "hi, how are you?",
+      deps(client, { routing: { chat } })
+    )
+    expect(chat).toHaveBeenCalledWith("hi, how are you?", "greeting", client)
     expect(requests.map((r) => r.kind)).toEqual(["ask.route"])
     expect(result).toEqual({ ...CHAT_REPLY, route: "chat" })
+  })
+
+  test.each([
+    ["Good morning!", "greeting"],
+    ["Thanks, Eido.", "thanks"],
+    ["What can you do?", "capabilities"],
+  ])(
+    "%s makes one model call, the reply, and no routing call",
+    async (message, topic) => {
+      const { client, requests } = fakeClient(["Hello."])
+      const chat = vi.fn<AskChatHandler>((question, _topic, c) =>
+        runChat(
+          question,
+          {
+            leanings: { email: 0, calendar: 0, files: 0, things: 0 },
+            budgetTokens: 3000,
+          },
+          c
+        )
+      )
+      const result = await ask(message, deps(client, { routing: { chat } }))
+      expect(requests.map((r) => r.kind)).toEqual(["ask.chat"])
+      expect(chat.mock.calls[0]?.[1]).toBe(topic)
+      expect(result).toMatchObject({ answer: "Hello.", route: "chat" })
+    }
+  )
+
+  test("a question about a secret is answered while a background job holds the model", async () => {
+    const { client, requests } = fakeClient([])
+    const queue = createInferenceQueue(client)
+    void queue.run("background", () => new Promise(() => undefined))
+    const result = await ask(
+      "Set my OpenAI API key",
+      deps(client, {
+        queue,
+        settings: {
+          role: "owner",
+          toolkit: () => {
+            throw new Error("no toolkit is needed")
+          },
+        },
+      })
+    )
+    expect(result.answer).toContain("Secrets never pass through the assistant.")
+    expect(requests).toEqual([])
   })
 
   test("a chat route that names a person goes to search with its own plan step, not to chat", async () => {

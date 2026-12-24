@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type {
+  GateAuditAction,
   GateDeviceRegistration,
   GatePasskeyList,
   GateWebAuthnRegistration,
@@ -113,7 +114,7 @@ const hex = (value: string) => sha256(value).toString("hex")
 function audit(
   db: DatabaseSync,
   surface: Surface,
-  action: string,
+  action: GateAuditAction,
   credentialId: string,
   outcome: string
 ): void {

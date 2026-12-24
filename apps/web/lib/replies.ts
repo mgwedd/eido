@@ -1,13 +1,16 @@
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiError,
-  validateCoreApiObligationState,
   validateCoreApiReplyDraftResponse,
   type CoreApiError,
   type CoreApiReplyDraftRequest,
 } from "@eido/schemas"
 import type { Connector } from "@/lib/connectors"
-import type { ObligationItem } from "@/lib/ledger"
+import {
+  requestObligationChange,
+  type ObligationChangeFailure,
+  type ObligationItem,
+} from "@/lib/ledger"
 
 export interface PartitionedReplies {
   owed: ObligationItem[]
@@ -212,13 +215,7 @@ export function draftFailureMessage(reason: DraftReplyFailure): string {
   }
 }
 
-/** Core's local resolve route for one obligation, reached through the web's core proxy. */
-function resolveObligationUrl(obligationId: number): string {
-  return `/api/core/obligations/${obligationId}/resolve`
-}
-
-export type ResolveFailure =
-  CoreApiError["error"]["code"] | "network" | "unreadable"
+export type ResolveFailure = ObligationChangeFailure
 
 /** What one resolve request came to. `resolved` only for a 200 that says this obligation is done. */
 export type ResolveOutcome =
@@ -235,42 +232,8 @@ export type ResolveState =
 export async function requestResolveObligation(
   obligationId: number
 ): Promise<ResolveOutcome> {
-  let response: Response
-  try {
-    response = await tracedFetch(resolveObligationUrl(obligationId), {
-      method: "POST",
-      cache: "no-store",
-    })
-  } catch {
-    return { status: "failed", reason: "network" }
-  }
-
-  if (response.status === 401) {
-    return { status: "failed", reason: "unauthenticated" }
-  }
-
-  let body: unknown
-  try {
-    body = await response.json()
-  } catch {
-    return { status: "failed", reason: "unreadable" }
-  }
-
-  if (response.status === 200) {
-    const state = validateCoreApiObligationState(body)
-    if (
-      !state.ok ||
-      state.value.id !== obligationId ||
-      state.value.status !== "done"
-    ) {
-      return { status: "failed", reason: "unreadable" }
-    }
-    return { status: "resolved" }
-  }
-
-  const error = validateCoreApiError(body)
-  if (!error.ok) return { status: "failed", reason: "unreadable" }
-  return { status: "failed", reason: error.value.error.code }
+  const outcome = await requestObligationChange(obligationId, "resolve")
+  return outcome.status === "changed" ? { status: "resolved" } : outcome
 }
 
 /** The row's message for a failed resolve. Core's own message is not shown: it is for logs. */

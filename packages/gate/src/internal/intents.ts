@@ -8,6 +8,7 @@ import {
 import type {
   ConfirmFieldIntent,
   FileDeleteIntent,
+  GateAuditAction,
   GateIntentInjection,
   GateIntentStatus,
   Intent,
@@ -28,6 +29,7 @@ import {
 import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
+import { isSettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
@@ -85,8 +87,8 @@ export type ProposeResult =
       payloadHash: string
       /** A remote proposal identical to one already pending: nothing new was stored. */
       duplicate?: true
-      /** Why an `auto` mode proposal waits; absent for sensitive text, so it reveals nothing. */
-      autoHeld?: "limit" | "owner_rule" | "replaces_text"
+      /** Why an `auto` mode proposal waits; absent for any other reason than these two. */
+      autoHeld?: "limit" | "owner_rule"
     }
   | { ok: false; code: "invalid_payload"; errors: string[] }
   | {
@@ -275,7 +277,7 @@ type EventInput = {
   to: IntentState
   actor: Actor
   reason: string | null
-  action: string
+  action: GateAuditAction
   detailHash: string
 }
 
@@ -547,7 +549,9 @@ export function remoteIntentStatus(
       "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
     )
     .get(id)
-  const reason = optionalText(last?.["reason"])
+  const stated = optionalText(last?.["reason"])
+  // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds.
+  const reason = isSettledReason(stated) ? null : stated
   return {
     state: intent.state,
     // Only a code leaves the gate: anything that is not one is dropped.
@@ -663,14 +667,14 @@ export function propose(
       mode === "auto" && autoRunsInLastHour(db) >= AUTO_RUNS_PER_HOUR
     const decision: TierDecision =
       limited && escalated.tier === "auto" ? { tier: "approval" } : escalated
-    // The reasons the answer may give. They do not depend on the text being sensitive, which is
-    // never one of them, so the answer is no test of the sensitivity rules.
+    // The reasons the answer may give. Core's sensitivity mark is never one of them, so the
+    // answer does not reveal it.
     const hold =
       mode === "auto" ? assistantAutoHold(policy, checked.intent) : undefined
     const autoHeld =
       mode !== "auto" || decision.tier !== "approval"
         ? undefined
-        : hold === "owner_rule" || hold === "replaces_text"
+        : hold === "owner_rule"
           ? hold
           : limited
             ? ("limit" as const)
@@ -1061,7 +1065,7 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
             const docSource = args.documentSource
               ? String(args.documentSource)
               : "a scan"
-            subtitle = `Extracted from ${docSource} · confidence ${String(args.confidence)}`
+            subtitle = `Read from ${docSource} · ${String(Math.round(Number(args.confidence) * 100))}% sure`
           }
         } catch {
           // Ignore unparseable payload for display title

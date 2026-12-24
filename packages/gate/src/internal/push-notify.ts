@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto"
+import { createHmac, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { GatePushOutcome } from "@eido/schemas"
 import { apnsTokens, removeApnsToken } from "./apns-tokens"
 import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
@@ -34,8 +35,31 @@ export type PushOptions = {
   apns?: ApnsSender
 }
 
-/** Seconds a push may wait at the push service before it is dropped: the same 60 as Web Push's `ttl`. */
-const TTL_SECONDS = 60
+/** A probe measures delivery within 60 seconds (#40), so the push service drops a later one. */
+const PROBE_TTL_SECONDS = 60
+/** An alert waits at the push service this long for a phone with no signal or no power. */
+const ALERT_TTL_SECONDS = 12 * 60 * 60
+
+/** What an alert is about. A newer alert of one type replaces an undelivered older one. */
+type AlertType = "pending" | "recovery" | "execution" | "connector"
+
+const APNS_CATEGORY: Readonly<Record<AlertType, ApnsCategory>> = {
+  pending: "approval_waiting",
+  recovery: "recovery_started",
+  execution: "execution_not_run",
+  connector: "connector_stopped",
+}
+
+/**
+ * The Web Push `Topic` (RFC 8030, at most 32 base64url characters) for one alert type. The push
+ * service reads it, so it is keyed with the subscription's own secret and says nothing there.
+ */
+function pushTopic(type: AlertType, auth: string): string {
+  return createHmac("sha256", auth)
+    .update(type)
+    .digest("base64url")
+    .slice(0, 32)
+}
 
 /** The only wire payload. Callers cannot pass an intent or its contents. */
 export function pushPayload(pending: number): string {
@@ -70,6 +94,28 @@ export function executionPayload(outcome: ExecutionNotRun): string {
   return JSON.stringify({ v: 1, execution: outcome })
 }
 
+/** Which outcome the owner most needs to hear about, when one alert stands for several writes. */
+const NEED: Readonly<Record<ExecutionNotRun, number>> = {
+  refused: 1,
+  failed: 2,
+  unknown: 3,
+}
+
+/** The outcome one alert names for several writes: the one that most needs the owner, if any. */
+export function worstOutcome(
+  outcomes: Iterable<ExecutionNotRun>
+): ExecutionNotRun | undefined {
+  return [...outcomes].sort((a, b) => NEED[b] - NEED[a])[0]
+}
+
+/**
+ * The stopped connector alert's only wire payload: that one stopped until the owner acts. It
+ * names no connector; the page it opens does.
+ */
+export function connectorStoppedPayload(): string {
+  return JSON.stringify({ v: 1, connector: "stopped" })
+}
+
 /** What one send came to. `status` is the push service's HTTP status, when it answered. */
 export type Delivery = {
   outcome: "refused_egress" | "unavailable" | "gone" | "sent" | "failed"
@@ -81,36 +127,13 @@ export type Delivery = {
  * it did not answer). The row hash covers it, so the status cannot be edited afterwards, and a
  * reader of the log sees it without the payload (#40).
  */
-export function deliveryAction(delivery: Delivery): string {
+export function deliveryAction(delivery: Delivery): GatePushOutcome {
   if (
     delivery.outcome === "refused_egress" ||
     delivery.outcome === "unavailable"
   )
     return delivery.outcome
   return `${delivery.outcome}.${delivery.status ?? "error"}`
-}
-
-function auditRecoveryPush(db: DatabaseSync, action: string, id: string): void {
-  append(db, {
-    actor: "system",
-    action: `push.recovery_${action}`,
-    target: id,
-    detailHash: payloadHash({ subscriptionId: id, recovery: "started" }),
-  })
-}
-
-function auditExecutionPush(
-  db: DatabaseSync,
-  action: string,
-  id: string,
-  outcome: ExecutionNotRun
-): void {
-  append(db, {
-    actor: "system",
-    action: `push.execution_${action}`,
-    target: id,
-    detailHash: payloadHash({ subscriptionId: id, execution: outcome }),
-  })
 }
 
 function pendingCount(db: DatabaseSync): number {
@@ -133,20 +156,6 @@ function newestPendingId(db: DatabaseSync): string | undefined {
   return row === undefined ? undefined : String(row["id"])
 }
 
-function auditPush(
-  db: DatabaseSync,
-  action: string,
-  id: string,
-  count: number
-): void {
-  append(db, {
-    actor: "system",
-    action: `push.${action}`,
-    target: id,
-    detailHash: payloadHash({ subscriptionId: id, pending: count }),
-  })
-}
-
 /** Durable window: a restart resumes a scheduled push, and no pending intent body is stored. */
 export function createPushNotifier(options: PushOptions) {
   const now = options.now ?? Date.now
@@ -156,6 +165,8 @@ export function createPushNotifier(options: PushOptions) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let closed = false
   let sending = false
+  // The last alert of each type that is sent once per window, however many events ask for it.
+  const lastAlert = new Map<AlertType, { at: number; need: number }>()
 
   function dueAt(): number | undefined {
     const value = options.db
@@ -203,7 +214,8 @@ export function createPushNotifier(options: PushOptions) {
     payload: string,
     key: string | undefined,
     current: number,
-    record: (action: string) => void
+    wait: { ttlSeconds: number; topic?: string },
+    record: (action: GatePushOutcome) => void
   ): Promise<Delivery> {
     const finish = (delivery: Delivery): Delivery => {
       record(deliveryAction(delivery))
@@ -231,7 +243,8 @@ export function createPushNotifier(options: PushOptions) {
           "content-encoding": "aes128gcm",
           "content-type": "application/octet-stream",
           "content-length": String(wire.length),
-          ttl: "60",
+          ttl: String(wait.ttlSeconds),
+          ...(wait.topic === undefined ? {} : { topic: wait.topic }),
         },
         body: new Uint8Array(wire),
       })
@@ -259,14 +272,15 @@ export function createPushNotifier(options: PushOptions) {
     category: ApnsCategory,
     id: string,
     current: number,
-    event: string
+    event: AlertType
   ): Promise<Delivery> {
     const apns = options.apns
     if (apns === undefined) return { outcome: "unavailable" }
     const sent = await apns.send(
       target.token,
       apnsPayload(category, id),
-      Math.floor(current / 1000) + TTL_SECONDS
+      Math.floor(current / 1000) + ALERT_TTL_SECONDS,
+      category
     )
     let delivery: Delivery
     let reason: string | undefined
@@ -297,58 +311,121 @@ export function createPushNotifier(options: PushOptions) {
     return delivery
   }
 
-  async function notifyApns(
-    category: ApnsCategory,
-    current: number,
-    event: string,
-    id: string = randomUUID()
-  ): Promise<void> {
-    if (options.apns === undefined) return
-    for (const target of apnsTokens(options.db))
-      await deliverApns(target, category, id, current, event)
+  /**
+   * Sends one alert to every verified subscription and every device token. `detail` is what the
+   * payload says, hashed into each Web Push audit row. Answers whether any push service took it.
+   */
+  async function alert(
+    type: AlertType,
+    payload: string,
+    detail: Record<string, string | number>,
+    apnsId: string = randomUUID()
+  ): Promise<boolean> {
+    if (closed) return false
+    const current = now()
+    const deliveries: Delivery[] = []
+    const subscriptions = pushSubscriptions(options.db)
+    if (subscriptions.length > 0) {
+      const key = await options.privateKey()
+      const prefix = type === "pending" ? "push." : (`push.${type}_` as const)
+      for (const subscription of subscriptions)
+        deliveries.push(
+          await deliver(
+            subscription,
+            payload,
+            key,
+            current,
+            {
+              ttlSeconds: ALERT_TTL_SECONDS,
+              topic: pushTopic(type, subscription.auth),
+            },
+            (action) =>
+              append(options.db, {
+                actor: "system",
+                action: `${prefix}${action}`,
+                target: subscription.id,
+                detailHash: payloadHash({
+                  subscriptionId: subscription.id,
+                  ...detail,
+                }),
+              })
+          )
+        )
+    }
+    if (options.apns !== undefined)
+      for (const target of apnsTokens(options.db))
+        deliveries.push(
+          await deliverApns(target, APNS_CATEGORY[type], apnsId, current, type)
+        )
+    return deliveries.some((delivery) => delivery.outcome === "sent")
   }
 
   /**
-   * Alerts every verified subscription at once that a passkey recovery started (issue 682). Not
-   * coalesced: the owner must see it inside the delay. The payload says only that, never why.
+   * Sends an alert at once, then no other of its type until the window has passed, unless the
+   * new one needs the owner more. An alert no push service took does not hold back the next.
+   */
+  async function alertOncePerWindow(
+    type: AlertType,
+    need: number,
+    send: () => Promise<boolean>
+  ): Promise<void> {
+    const at = now()
+    const last = lastAlert.get(type)
+    if (
+      last !== undefined &&
+      Math.abs(at - last.at) < windowMs &&
+      need <= last.need
+    )
+      return
+    const mark = { at, need }
+    lastAlert.set(type, mark)
+    let taken = false
+    try {
+      taken = await send()
+    } finally {
+      if (!taken && lastAlert.get(type) === mark) lastAlert.delete(type)
+    }
+  }
+
+  /**
+   * Alerts the owner at once that a passkey recovery started (issue 682). Not coalesced: the
+   * owner must see it inside the delay. The payload says only that, never why.
    */
   async function notifyRecovery(): Promise<void> {
-    if (closed) return
-    const subscriptions = pushSubscriptions(options.db)
-    const current = now()
-    if (subscriptions.length > 0) {
-      const key = await options.privateKey()
-      for (const subscription of subscriptions) {
-        await deliver(subscription, recoveryPayload(), key, current, (action) =>
-          auditRecoveryPush(options.db, action, subscription.id)
-        )
-      }
-    }
-    await notifyApns("recovery_started", current, "recovery")
+    await alert("recovery", recoveryPayload(), { recovery: "started" })
+  }
+
+  const alertExecution = (outcome: ExecutionNotRun): Promise<boolean> =>
+    alert("execution", executionPayload(outcome), { execution: outcome })
+
+  /**
+   * Alerts the owner at once that a write they approved did not run (#952). Not coalesced: the
+   * owner decides what to do next. The payload names the outcome and nothing else.
+   */
+  async function notifyExecution(outcome: ExecutionNotRun): Promise<void> {
+    await alertExecution(outcome)
   }
 
   /**
-   * Alerts every verified subscription at once that an approved write did not run (#952). Not
-   * coalesced: the owner decides what to do next. The payload names the outcome and nothing else.
+   * Alerts the owner that a write which runs without asking did not run. An outage can stop many
+   * in a row, so one alert stands for all of them within the window.
    */
-  async function notifyExecution(outcome: ExecutionNotRun): Promise<void> {
-    if (closed) return
-    const subscriptions = pushSubscriptions(options.db)
-    const current = now()
-    if (subscriptions.length > 0) {
-      const key = await options.privateKey()
-      for (const subscription of subscriptions) {
-        await deliver(
-          subscription,
-          executionPayload(outcome),
-          key,
-          current,
-          (action) =>
-            auditExecutionPush(options.db, action, subscription.id, outcome)
-        )
-      }
-    }
-    await notifyApns("execution_not_run", current, "execution")
+  async function notifyUnaskedExecution(
+    outcome: ExecutionNotRun
+  ): Promise<void> {
+    await alertOncePerWindow("execution", NEED[outcome], () =>
+      alertExecution(outcome)
+    )
+  }
+
+  /**
+   * Alerts the owner that a connector stopped until they act. One refused Google grant stops
+   * several connectors together, and the page the alert opens shows them all.
+   */
+  async function notifyConnectorStopped(): Promise<void> {
+    await alertOncePerWindow("connector", 0, () =>
+      alert("connector", connectorStoppedPayload(), { connector: "stopped" })
+    )
   }
 
   /**
@@ -370,6 +447,7 @@ export function createPushNotifier(options: PushOptions) {
         probePayload(id, current),
         key,
         current,
+        { ttlSeconds: PROBE_TTL_SECONDS },
         (action) =>
           append(options.db, {
             actor: "system",
@@ -412,20 +490,7 @@ export function createPushNotifier(options: PushOptions) {
       const newest = newestPendingId(options.db)
       if (newest === undefined) return true
       const count = pendingCount(options.db)
-      const subscriptions = pushSubscriptions(options.db)
-      if (subscriptions.length > 0) {
-        const key = await options.privateKey()
-        for (const subscription of subscriptions) {
-          await deliver(
-            subscription,
-            pushPayload(count),
-            key,
-            current,
-            (action) => auditPush(options.db, action, subscription.id, count)
-          )
-        }
-      }
-      await notifyApns("approval_waiting", current, "pending", newest)
+      await alert("pending", pushPayload(count), { pending: count }, newest)
       return true
     } finally {
       sending = false
@@ -438,6 +503,8 @@ export function createPushNotifier(options: PushOptions) {
     notifyPending,
     notifyRecovery,
     notifyExecution,
+    notifyUnaskedExecution,
+    notifyConnectorStopped,
     probe,
     flushDue,
     close: () => {

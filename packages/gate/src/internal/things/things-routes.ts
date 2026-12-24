@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditActor, GateReadOutcome } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { apiError } from "../http"
@@ -13,6 +14,7 @@ import {
 } from "../connector-health"
 import type { ThingsReads } from "./things-adapter"
 import { ThingsError } from "./runner"
+import type { ThingsFailure } from "./runner"
 
 export const THINGS_CONNECTOR = "things"
 
@@ -26,38 +28,57 @@ type ThingsReadAction = "lists" | "items" | "projects" | "areas" | "tags"
 
 function audit(
   db: DatabaseSync,
+  actor: GateAuditActor,
   action: ThingsReadAction,
-  outcome: string | undefined,
+  outcome: GateReadOutcome | undefined,
   counts: Readonly<Record<string, number>>
 ): void {
   append(db, {
-    actor: "data-plane",
-    action: `things.read.${action}${outcome === undefined ? "" : `.${outcome}`}`,
+    actor,
+    action:
+      outcome === undefined
+        ? `things.read.${action}`
+        : `things.read.${action}.${outcome}`,
     target: THINGS_CONNECTOR,
     detailHash: payloadHash(counts),
   })
 }
 
+/** What whoever asked is told, the assistant included: why, and what to do next. */
+const FAILURE_WORDS: Readonly<Record<ThingsFailure, string>> = {
+  timeout:
+    "Things did not answer in time. Nothing was read or changed. A long list can take it a while, so try again in a few minutes",
+  not_open:
+    "Things is not open on the Mac, so nothing was read. Open Things there, then try again",
+  busy: "Things is still answering an earlier read, so this one was not started. Try again in a minute",
+}
+
 function handleFailure(
   db: DatabaseSync,
+  actor: GateAuditActor,
   action: ThingsReadAction,
   error: unknown
 ): Reply {
   const code = error instanceof ThingsError ? error.code : "things_unavailable"
+  const reason = error instanceof ThingsError ? error.reason : undefined
   const message =
     code === "automation_denied"
-      ? "macOS Automation permission denied for Things"
+      ? "macOS does not let Eido use Things. The owner can allow it on the Mac, in System Settings > Privacy & Security > Automation"
       : code === "session_unavailable"
         ? "The owner's session is unavailable"
-        : "Things is unavailable"
-  audit(db, action, `failed.${code}`, {})
+        : reason === undefined
+          ? "Things is unavailable"
+          : FAILURE_WORDS[reason]
+  audit(db, actor, action, `failed.${code}`, {})
   return apiError(502, code, message)
 }
 
+/** `actor` is who asked: core and the assistant, or the gate itself for a waiting proposal. */
 export async function thingsRoute(
   request: GateRequest,
   db: DatabaseSync,
-  things: ThingsReads
+  things: ThingsReads,
+  actor: GateAuditActor = "data-plane"
 ): Promise<Reply | undefined> {
   if (request.method !== "GET") return undefined
 
@@ -81,7 +102,7 @@ export async function thingsRoute(
               daysParam ? Math.max(0, parseInt(daysParam, 10) || 7) : 7
             )
           : await things.listTodos(listName)
-      audit(db, "lists", undefined, { items: result.items.length })
+      audit(db, actor, "lists", undefined, { items: result.items.length })
       return { status: 200, body: result }
     }
   } else if (ITEM_ROUTE.exec(request.path)) {
@@ -92,10 +113,10 @@ export async function thingsRoute(
     runOp = async () => {
       const item = await things.getItem(id)
       if (!item) {
-        audit(db, "items", "not_found", {})
+        audit(db, actor, "items", "not_found", {})
         return apiError(404, "not_found", "no such item")
       }
-      audit(db, "items", undefined, { items: 1 })
+      audit(db, actor, "items", undefined, { items: 1 })
       return { status: 200, body: item }
     }
   } else if (request.path === PROJECTS_PATH) {
@@ -107,21 +128,23 @@ export async function thingsRoute(
       )
       const area = url.searchParams.get("area") ?? undefined
       const result = await things.listProjects(area)
-      audit(db, "projects", undefined, { projects: result.projects.length })
+      audit(db, actor, "projects", undefined, {
+        projects: result.projects.length,
+      })
       return { status: 200, body: result }
     }
   } else if (request.path === AREAS_PATH) {
     action = "areas"
     runOp = async () => {
       const result = await things.listAreas()
-      audit(db, "areas", undefined, { areas: result.areas.length })
+      audit(db, actor, "areas", undefined, { areas: result.areas.length })
       return { status: 200, body: result }
     }
   } else if (request.path === TAGS_PATH) {
     action = "tags"
     runOp = async () => {
       const result = await things.listTags()
-      audit(db, "tags", undefined, { tags: result.tags.length })
+      audit(db, actor, "tags", undefined, { tags: result.tags.length })
       return { status: 200, body: result }
     }
   }
@@ -131,13 +154,13 @@ export async function thingsRoute(
   const attempt = beginConnectorRead(db, THINGS_CONNECTOR)
   if (!attempt.allowed) {
     const reason = attempt.reason ?? "connector_open"
-    audit(db, action, `refused.${reason}`, {})
+    audit(db, actor, action, `refused.${reason}`, {})
     return apiError(
       503,
       "unavailable",
       reason === "connector_disabled"
         ? "connector is disabled"
-        : "connector is waiting for its next read probe"
+        : "Things did not answer earlier, so Eido waits before it asks again. Try again in a few minutes"
     )
   }
 
@@ -148,7 +171,7 @@ export async function thingsRoute(
     }
     return reply
   } catch (err) {
-    const reply = handleFailure(db, action, err)
+    const reply = handleFailure(db, actor, action, err)
     const code =
       typeof reply.body === "object" &&
       reply.body !== null &&
@@ -160,7 +183,15 @@ export async function thingsRoute(
     } else if (code === "session_unavailable") {
       markConnectorSessionUnavailable(db, THINGS_CONNECTOR)
     } else {
-      recordConnectorReadFailure(db, THINGS_CONNECTOR, "unavailable", attempt)
+      const reason = err instanceof ThingsError ? err.reason : undefined
+      // A read that never got its turn says nothing about Things.
+      if (reason !== "busy")
+        recordConnectorReadFailure(
+          db,
+          THINGS_CONNECTOR,
+          reason ?? "unavailable",
+          attempt
+        )
     }
     return reply
   } finally {

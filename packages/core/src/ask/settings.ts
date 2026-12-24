@@ -139,6 +139,12 @@ export function secretAnswer(question: string): string | null {
   return `Secrets never pass through the assistant. Set it at ${place} (${path}), where you approve the change with your passkey.`
 }
 
+/** The whole turn for a request about a secret, or null. It needs no model. */
+export function secretTurn(question: string): AskResult | null {
+  const secret = secretAnswer(question)
+  return secret === null ? null : settingsResult(secret, [])
+}
+
 const QUESTION_CHARS = 300
 
 /** Stable across requests, so the server's prompt cache keeps it. */
@@ -353,8 +359,8 @@ export async function askSettings(
   deps: AskSettingsDeps,
   client: ModelClient
 ): Promise<AskResult> {
-  const secret = secretAnswer(question)
-  if (secret !== null) return settingsResult(secret, [])
+  const secret = secretTurn(question)
+  if (secret !== null) return secret
   const parts: PromptPart[] = [`The owner asks: ${question}\n\n`]
   const toolkit = deps.toolkit(() => ({ fenced: holdsFencedMaterial(parts) }))
   const mcp = createMcpClient(toolkit.server.handle)

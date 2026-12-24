@@ -131,6 +131,7 @@ describe("the key map", () => {
       "a",
       "e",
       "r",
+      "s",
       "Esc",
     ])
   })

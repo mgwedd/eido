@@ -3,7 +3,11 @@ import { BridgeError } from "./bridge/errors"
 import { payloadHash } from "./canonical"
 import { bridgeProbe } from "./connector-connect"
 import type { ConnectorProbe, ProbeOutcome } from "./connector-connect"
-import { getConnectorHealth } from "./connector-health"
+import {
+  disableConnectorAfterAuthFailure,
+  getConnectorHealth,
+} from "./connector-health"
+import { onConnectorStopped } from "./connector-stopped"
 import type { GateRequest } from "./http"
 import { prepareRepin } from "./repin"
 import { controlHandler, dataPlaneHandler } from "./routes"
@@ -95,7 +99,7 @@ describe("POST /connectors/{name}/connected", () => {
         .map((r) => [r.actor, r.action])
     ).toEqual([
       ["gate", "connector.pinned"],
-      ["admin", "connector.connected"],
+      ["owner", "connector.connected"],
     ])
   })
 
@@ -133,6 +137,28 @@ describe("POST /connectors/{name}/connected", () => {
     })
   })
 
+  it("does not push what the connect page answers: the refused credential it just checked", async () => {
+    const setUp = gate()
+    const stopped = vi.fn()
+    onConnectorStopped(setUp.db, stopped)
+    const reply = await connected(setUp, "gmail", {
+      gmail: () => {
+        // As the read probe does when Google refuses the grant itself.
+        disableConnectorAfterAuthFailure(setUp.db, "gmail")
+        // Another connector that stops meanwhile is still news.
+        disableConnectorAfterAuthFailure(setUp.db, "proton-mail")
+        return Promise.resolve("auth_failed")
+      },
+    })
+    expect(reply).toMatchObject({
+      body: { connectors: [{ name: "gmail", lastError: "auth_failed" }] },
+    })
+    expect(stopped).toHaveBeenCalledTimes(1)
+    setRow(setUp, "gmail", "enabled = 1")
+    disableConnectorAfterAuthFailure(setUp.db, "gmail")
+    expect(stopped).toHaveBeenCalledTimes(2)
+  })
+
   it("re-enables a connector whose credential was refused, once the new one works", async () => {
     const setUp = gate()
     setRow(
@@ -149,7 +175,7 @@ describe("POST /connectors/{name}/connected", () => {
       last_error: null,
     })
     expect(auditRows(setUp.db).at(-1)).toMatchObject({
-      actor: "admin",
+      actor: "owner",
       action: "connector.connected",
       target: "gmail",
       detail_hash: payloadHash({ outcome: "ok", reenabled: true }),

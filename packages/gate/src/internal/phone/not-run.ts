@@ -4,16 +4,24 @@ import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { intentBindings } from "../connectors"
 import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
+import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
+import { displayOf } from "./pending"
 import type { PhoneState } from "./types"
 
 /** The most rows the list carries (the response schema's `maxItems`); the newest attempts win. */
 const LIMIT = 500
 
 /**
+ * How long a write that ran without asking stays listed. The owner approved the others, so those
+ * stay until they are settled.
+ */
+const UNASKED_DAYS_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
  * The executor's audit actions that record an execution attempt (actor `executor`, target the
- * intent id): `execute`, `execute.refused.<code>`, `execute.failed.<code>`,
+ * intent id): `execute`, `execute.started`, `execute.refused.<code>`, `execute.failed.<code>`,
  * `execute.outcome_unknown` and `alert.hash_mismatch`, the last being what a stored intent that
  * changed before it ran leaves. `undo.*` rows are a different write and are not attempts.
  */
@@ -39,6 +47,8 @@ const NEVER_RECORDED = `SELECT i.id, i.kind, i.payload_json, p.decided_at AS ts,
 function attemptCode(action: string): string | undefined {
   if (action === "execute") return undefined
   if (action === "alert.hash_mismatch") return "hash_mismatch"
+  // The write was claimed and nothing after it was recorded: the gate stopped while it ran.
+  if (action === "execute.started") return "outcome_unresolved"
   if (action === "execute.outcome_unknown") return "outcome_unknown"
   return /^execute\.(?:refused|failed)\.(.+)$/.exec(action)?.[1]
 }
@@ -65,20 +75,24 @@ function connectorOf(
 }
 
 /**
- * Every approved write whose latest execution attempt did not complete, newest first. The latest
- * attempt is read per intent from the whole audit log, so the list does not depend on how far the
- * audit page has been scrolled. An intent that later executed has `executed` as its state and is
- * left out, as is any intent that is neither waiting to run again (`approved`) nor `failed`. An
- * intent the owner answered "it did not happen" for (#981) is `failed` with that answer on its
- * history, so it is left out too: the question is settled and nothing is waiting to run.
+ * Every write whose latest execution attempt did not complete, newest first: the approved ones,
+ * and those of the last week that ran without asking. The latest attempt is read per intent from
+ * the whole audit log, so the list does not depend on how far the audit page has been scrolled.
+ * An intent that later executed has `executed` as its state and is left out, as is any intent
+ * that is neither waiting to run again (`approved`) nor `failed`. An intent the owner answered
+ * "it did not happen" for (#981) is `failed` with that answer on its history, so it is left out
+ * too: the question is settled and nothing is waiting to run. A to-do, reminder or event is named as
+ * the pending list names it, since the owner has to know which one to look for.
  */
-export function notRunList(state: PhoneState): Reply {
+export function notRunList(state: PhoneState, now: Clock): Reply {
+  const unaskedSince = new Date(now().getTime() - UNASKED_DAYS_MS)
   const rows = state.db
     .prepare(
       `SELECT a.seq, a.ts, a.action, i.id, i.kind, i.state, i.payload_json
        FROM audit_log a JOIN intents i ON i.id = a.target
        WHERE ${ATTEMPT}
-         AND i.tier = 'approval' AND i.state IN ('approved', 'failed')
+         AND (i.tier = 'approval' OR (i.tier = 'auto' AND a.ts >= ?))
+         AND i.state IN ('approved', 'failed')
          AND NOT EXISTS (
            SELECT 1 FROM intent_events e
            WHERE e.intent_id = i.id AND e.reason = '${RESOLVED_NOT_HAPPENED}')
@@ -87,7 +101,7 @@ export function notRunList(state: PhoneState): Reply {
            WHERE a.target = i.id AND ${ATTEMPT})
        ORDER BY a.seq DESC LIMIT ?`
     )
-    .all(LIMIT)
+    .all(unaskedSince.toISOString(), LIMIT)
   const items: GateNotRunList["items"] = []
   const add = (
     row: Record<string, unknown>,
@@ -95,11 +109,13 @@ export function notRunList(state: PhoneState): Reply {
     storedState: unknown
   ) => {
     const kind = String(row["kind"])
-    const connector = connectorOf(state.db, kind, String(row["payload_json"]))
+    const payloadJson = String(row["payload_json"])
+    const connector = connectorOf(state.db, kind, payloadJson)
     items.push({
       id: String(row["id"]),
       kind,
       ...(connector === undefined ? {} : { connector }),
+      ...displayOf(kind, payloadJson),
       outcome: notRunOutcome(code, storedState),
       code,
       at: String(row["ts"]),
@@ -107,7 +123,13 @@ export function notRunList(state: PhoneState): Reply {
   }
   for (const row of rows) {
     const code = attemptCode(String(row["action"]))
-    if (code !== undefined) add(row, code, row["state"])
+    if (
+      code === undefined ||
+      (code === "outcome_unresolved" &&
+        isExecuting(state.db, String(row["id"])))
+    )
+      continue
+    add(row, code, row["state"])
   }
   for (const row of state.db.prepare(NEVER_RECORDED).all(LIMIT)) {
     if (isExecuting(state.db, String(row["id"]))) continue

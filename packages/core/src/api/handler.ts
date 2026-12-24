@@ -25,6 +25,8 @@ import {
   validateCoreApiConversationCreate,
   validateCoreApiConfirmExtractionRequest,
   validateCoreApiDefaultEntityRequest,
+  validateCoreApiMailArchiveRequest,
+  validateCoreApiMailSenderRequest,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
@@ -68,7 +70,21 @@ import { BRIEF_PATH, briefRoute } from "./brief-route"
 import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
 import type { CallerRole, RoleGuard } from "./caller-role"
+import {
+  MAIL_ARCHIVE_PATH,
+  MAIL_COUNT_PATH,
+  MAIL_PATH,
+  MAIL_SENDERS_PATH,
+  MAIL_THREAD_PATH,
+  mailArchiveRoute,
+  mailCountRoute,
+  mailListRoute,
+  mailSendersRoute,
+  mailThreadRoute,
+} from "./mail-route"
+import type { MailDeps } from "./mail-route"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
+import { THINGS_TODOS_PATH, thingsTodosRoute } from "./things-todos-route"
 import { dueSoonRoute } from "./due-soon"
 import {
   TODAY_EVENTS_PATH,
@@ -202,13 +218,15 @@ export interface ApiDeps {
   obligations?: ObligationStateStore
   /** The data DB the Documents list and viewer, Today due-soon and morning brief read. When absent, none of them is served. */
   documents?: DocumentsDeps
+  /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
+  mail?: MailDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
   now?: () => Date
   /**
-   * The caller's role check for state-changing requests (ADR 0010). Absent (single-owner mode,
-   * no Auth0): core has no caller check, as before.
+   * The caller's role check for state-changing requests and owner-only reads (ADR 0010). Absent
+   * (single-owner mode, no Auth0): core has no caller check, as before.
    */
   roleGuard?: RoleGuard
   /**
@@ -244,6 +262,7 @@ const STATUS: Record<ErrorCode, number> = {
   method_not_allowed: 405,
   misdirected_request: 421,
   busy: 503,
+  rate_limited: 429,
   gate_unavailable: 503,
   gate_refused: 422,
   connector_paused: 409,
@@ -702,15 +721,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       try {
         result = await deps.draftReply(
           validation.value.obligationId,
-          validation.value.body
+          validation.value.body,
+          validation.value.send
         )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "drafting is temporarily unavailable")
       }
       if (result.ok) return json(result.body, result.status)
-      const { code, message, fields } = result
-      return failure(code, message, fields ? { fields } : {})
+      const { code, message, fields, live } = result
+      return failure(code, message, {
+        ...(fields === undefined ? {} : { fields }),
+        ...(live === undefined ? {} : { live }),
+      })
     }
 
     // Preparations are made only with a local model, like the drafts.
@@ -749,7 +772,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         return failure("busy", "proposing is temporarily unavailable")
       }
       if (outcome.limited)
-        return failure("busy", "too many proposals this hour")
+        return failure("rate_limited", "too many proposals this hour")
       if (outcome.unknownConnector)
         return failure("invalid", "invalid input", {
           fields: [
@@ -1074,10 +1097,80 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       return failure(result.code, result.message)
     }
 
+    if (path === MAIL_PATH && deps.mail !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const result = await mailListRoute(
+        deps.mail,
+        url.searchParams,
+        deps.now?.() ?? new Date(),
+        timezone
+      )
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message, { fields: result.fields })
+    }
+
+    if (path === MAIL_COUNT_PATH && deps.mail !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(mailCountRoute(deps.mail.db, deps.now?.() ?? new Date()))
+    }
+
+    if (path === MAIL_THREAD_PATH && deps.mail !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      const result = mailThreadRoute(deps.mail, url.searchParams)
+      if (!result.ok)
+        return failure(result.code, result.message, { fields: result.fields })
+      await deps.documents?.accessAudit?.recordDocumentOpen({
+        documentSha256: url.searchParams.get("doc") ?? "",
+      })
+      return json(result.body)
+    }
+
+    if (path === MAIL_SENDERS_PATH && deps.mail !== undefined) {
+      if (method !== "PUT") return notAllowed("PUT")
+      const validation = validateCoreApiMailSenderRequest(
+        await readJson(request)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const result = await mailSendersRoute(
+        deps.mail,
+        validation.value,
+        deps.now?.() ?? new Date()
+      )
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message, { fields: result.fields })
+    }
+
+    if (path === MAIL_ARCHIVE_PATH && deps.mail !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiMailArchiveRequest(
+        await readJson(request)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const result = await mailArchiveRoute(deps.mail, validation.value.address)
+      if (result.ok) return json(result.body, 201)
+      return failure(result.code, result.message)
+    }
+
     const mailSignalsMatch = MAIL_SIGNALS_PATH.exec(path)
     if (mailSignalsMatch !== null && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
       const result = mailSignalsRoute(deps.documents.db, mailSignalsMatch)
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message)
+    }
+
+    if (path === THINGS_TODOS_PATH && deps.documents !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      const result = thingsTodosRoute(deps.documents.db, url.searchParams)
       if (result.ok) return json(result.body)
       return failure(result.code, result.message)
     }

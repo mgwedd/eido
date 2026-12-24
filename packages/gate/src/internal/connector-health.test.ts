@@ -1,14 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ConnectorManifest } from "@eido/schemas"
 import { openControlDb } from "./control-db"
 import {
   beginConnectorRead,
   disableConnectorAfterAuthFailure,
   getConnectorHealth,
+  markConnectorSessionUnavailable,
   recordConnectorReadFailure,
   recordConnectorReadSuccess,
   releaseConnectorProbe,
 } from "./connector-health"
+import { onConnectorStopped } from "./connector-stopped"
 import { MAIL_OPS, manifest, signedPin } from "./test-fixtures"
 
 const databases: ReturnType<typeof openControlDb>[] = []
@@ -108,6 +110,59 @@ describe("gate-owned connector health", () => {
     })
   })
 
+  it("waits no longer than the first probe after a read that never left this Mac", () => {
+    const db = setup()
+    const failAt = (
+      at: number,
+      code: "unreachable" | "handshake_failed"
+    ): number => {
+      const attempt = beginConnectorRead(db, "mail", at)
+      expect(attempt.allowed).toBe(true)
+      recordConnectorReadFailure(db, "mail", code, attempt, at)
+      return Date.parse(getConnectorHealth(db)[0]?.nextAttemptAt ?? "") - at
+    }
+    // The breaker still opens at the third failure; only the wait stops growing at 20.
+    expect(failAt(1_000, "unreachable")).toBe(10)
+    expect(failAt(2_000, "unreachable")).toBe(20)
+    expect(failAt(3_000, "unreachable")).toBe(20)
+    expect(getConnectorHealth(db)[0]?.health).toBe("open")
+    expect(failAt(4_000, "unreachable")).toBe(20)
+    // A service that was reached is spared as before.
+    expect(failAt(5_000, "handshake_failed")).toBe(30)
+  })
+
+  it("asks an app that was not open again as soon as the first probe allows", () => {
+    const db = setup()
+    for (const at of [1_000, 2_000, 3_000, 4_000]) {
+      const attempt = beginConnectorRead(db, "mail", at)
+      recordConnectorReadFailure(db, "mail", "not_open", attempt, at)
+    }
+    expect(getConnectorHealth(db)[0]).toMatchObject({
+      health: "open",
+      lastError: "not_open",
+      nextAttemptAt: new Date(4_020).toISOString(),
+    })
+  })
+
+  it("counts Bridge not answering as staying on this Mac, since it reads from no host", () => {
+    const db = openControlDb(":memory:")
+    databases.push(db)
+    signedPin(db, {
+      ...manifest("mail", MAIL_OPS),
+      egress: { hosts: [] },
+      health: {
+        backoff: { baseMs: 10, maxMs: 30, jitter: false },
+        breaker: { failureThreshold: 3, halfOpenProbeAfterMs: 20 },
+      },
+    })
+    for (const at of [1_000, 2_000, 3_000, 4_000]) failRead(db, at)
+    expect(getConnectorHealth(db)[0]).toMatchObject({
+      health: "open",
+      consecutiveFailures: 4,
+      nextAttemptAt: new Date(4_020).toISOString(),
+    })
+  })
+
   it("keeps jitter bounded by the exponential cap", () => {
     const db = setup(true)
     const attempt = beginConnectorRead(db, "mail", 4_000)
@@ -182,7 +237,27 @@ describe("gate-owned connector health", () => {
       allowed: false,
       reason: "connector_disabled",
     })
+  })
+
+  it("reports a connector that stopped for good once, and never a failure that heals", () => {
+    const db = setup()
+    const stopped = vi.fn()
+    onConnectorStopped(db, stopped)
+    for (const at of [1_000, 100_000, 200_000, 300_000])
+      recordConnectorReadFailure(
+        db,
+        "mail",
+        "unavailable",
+        beginConnectorRead(db, "mail", at),
+        at,
+        () => 0
+      )
+    markConnectorSessionUnavailable(db, "mail")
+    expect(getConnectorHealth(db)[0]?.health).toBe("open")
+    expect(stopped).not.toHaveBeenCalled()
     disableConnectorAfterAuthFailure(db, "mail")
+    disableConnectorAfterAuthFailure(db, "mail")
+    expect(stopped).toHaveBeenCalledTimes(1)
   })
 
   it("refuses missing connectors and permits healthy non-probe reads", () => {

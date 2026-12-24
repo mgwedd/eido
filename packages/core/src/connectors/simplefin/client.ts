@@ -54,6 +54,12 @@ export interface SimpleFinClientOptions {
   timeoutMs?: number
 }
 
+/**
+ * Longer than the 30 seconds the gate gives a read, so the gate's own timeout comes first and it
+ * records why the read failed. It records nothing for a caller that left.
+ */
+export const SIMPLEFIN_TIMEOUT_MS = 35_000
+
 export type SimpleFinErrorCode =
   | "daily_limit"
   | "payment_required"
@@ -267,7 +273,7 @@ export function createSimpleFinClient(
   options: SimpleFinClientOptions
 ): SimpleFinClient {
   const send = options.fetch ?? fetch
-  const timeoutMs = options.timeoutMs ?? 30_000
+  const timeoutMs = options.timeoutMs ?? SIMPLEFIN_TIMEOUT_MS
   const endpoint = new URL("/", options.proxyUrl).href
   return {
     async getAccounts(params: GetAccountsParams = {}) {

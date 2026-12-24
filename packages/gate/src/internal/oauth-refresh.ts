@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditActor } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
+import { reportConnectorStopped } from "./connector-stopped"
 import type { RefreshResult } from "./vault/authorized-call"
 import type { RevocationDeps } from "./vault/revocation"
 import type { Vault, VaultClient } from "./vault/vault"
@@ -80,23 +82,24 @@ export async function refreshGoogleToken(
 export function connectorRevocationDeps(
   db: DatabaseSync,
   vault: Vault,
-  actor: string
+  actor: GateAuditActor
 ): RevocationDeps {
+  const enabled = (name: string): boolean =>
+    db.prepare("SELECT enabled FROM connectors WHERE name=?").get(name)?.[
+      "enabled"
+    ] === 1
   return {
     vault,
     connectors: {
-      isEnabled: (name) =>
-        Promise.resolve(
-          db.prepare("SELECT enabled FROM connectors WHERE name=?").get(name)?.[
-            "enabled"
-          ] === 1
-        ),
+      isEnabled: (name) => Promise.resolve(enabled(name)),
       disable: (name) => {
+        const wasEnabled = enabled(name)
         db.prepare(
           `UPDATE connectors SET enabled=0, health='open', last_error='auth_failed',
              next_attempt_at=NULL, probe_started_at=NULL, probe_lease_id=NULL,
              health_generation=health_generation + 1 WHERE name=?`
         ).run(name)
+        if (wasEnabled) reportConnectorStopped(db, name)
         return Promise.resolve()
       },
     },

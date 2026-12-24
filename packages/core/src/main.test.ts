@@ -19,6 +19,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { GateUnavailableError } from "@eido/gate"
 import type { ThingsClient } from "@eido/gate"
+import type { ConnectorHealthReader } from "./connectors/health-aware-sync"
 import type { GateThingsTodoItem, LogFields } from "@eido/schemas"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest"
@@ -74,7 +75,8 @@ import {
   CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
   DEFAULT_CORE_PORT,
   DRIVE_TICK_INTERVAL_MS,
-  THINGS_SYNC_INTERVAL_MS,
+  THINGS_FRESH_MS,
+  THINGS_TICK_INTERVAL_MS,
   TRIAGE_TICK_INTERVAL_MS,
   FIRST_ENTITY_RETRY_INTERVAL_MS,
   derivedRepliesConfig,
@@ -274,6 +276,7 @@ describe("dataPlaneConfig", () => {
         triage: {},
         extractionBackfill: DEFAULT_BACKFILL_CONFIG,
       },
+      thingsSyncMs: 10 * 60_000,
     })
   })
 
@@ -585,6 +588,18 @@ describe("dataPlaneParser", () => {
     expect(
       dataPlaneParser(dir, undefined, "win32", "/run/parser.sock")
     ).toBeUndefined()
+  })
+})
+
+describe("EIDO_THINGS_SYNC_MINUTES", () => {
+  const base = { EIDO_DATA_DIR: "/data", EIDO_GATE_SOCKET: "/gate.sock" }
+  it("is ten minutes unless it is set, and reaches the data plane", () => {
+    expect(dataPlaneConfig(base).thingsSyncMs).toBe(10 * 60_000)
+    const env = dataPlaneEnv({ ...base, EIDO_THINGS_SYNC_MINUTES: "30" })
+    expect(dataPlaneConfig(env).thingsSyncMs).toBe(30 * 60_000)
+    expect(() =>
+      dataPlaneConfig({ ...base, EIDO_THINGS_SYNC_MINUTES: "0" })
+    ).toThrow("EIDO_THINGS_SYNC_MINUTES must be a positive integer")
   })
 })
 
@@ -1007,16 +1022,19 @@ describe("runDataPlane", () => {
       })
       releaseHolder()
       await Promise.all([holder, ask])
-      await vi.waitFor(() =>
-        expect(events().map((e) => field(e, "event"))).toContain(
-          "document_extracted"
-        )
+      // Background work starts a moment after the last foreground job.
+      await vi.waitFor(
+        () =>
+          expect(events().map((e) => field(e, "event"))).toContain(
+            "document_extracted"
+          ),
+        { timeout: 10_000 }
       )
       await stop()
 
       expect(completionsWhenAskRan).toBe(0)
       expect(model.completions()).toHaveLength(2)
-    })
+    }, 30_000)
 
     it("does not extract a stored, never-extracted bill unless the backfill is turned on", async () => {
       const { model, events, stop, config } = await startPlane([
@@ -1286,6 +1304,7 @@ describe("Gmail sync runtime", () => {
         digest: { sectionTokens: 2000 },
         extractionBackfill: DEFAULT_BACKFILL_CONFIG,
       },
+      thingsSyncMs: 10 * 60_000,
     }
     expect(() => runDataPlane(config, {})).toThrow(
       "Gmail sync requires EIDO_DATA_DIR to configure its parser"
@@ -2184,7 +2203,6 @@ describe("serveDataPlane", () => {
             }),
           ],
         },
-        { deltas: [JSON.stringify({ route: "chat", topic: "thanks" })] },
         { deltas: ["You're welcome."] },
       ],
     })
@@ -2321,7 +2339,8 @@ describe("serveDataPlane", () => {
         route: "chat",
         answer: "You're welcome.",
       })
-      expect(model.completions()).toHaveLength(5)
+      // Thanks needs no routing call: the reply is the turn's one model call.
+      expect(model.completions()).toHaveLength(4)
       expect(plane.conversation?.getTurns(String(conversationId))).toHaveLength(
         4
       )
@@ -2404,6 +2423,42 @@ describe("serveDataPlane", () => {
       }
     }
   )
+
+  it("freshens what it reads before a typed request is answered", async () => {
+    // Nothing listens on port 1, so the request fails at the model, after the freshening.
+    const env = servedEnv({
+      EIDO_LLAMA_HOST: "127.0.0.1",
+      EIDO_LLAMA_PORT: "1",
+    })
+    const config = dataPlaneConfig(env)
+    const plane = runDataPlane(config, env)
+    let freshened = 0
+    const api = await serveDataPlane(
+      {
+        ...plane,
+        freshen: () => {
+          freshened += 1
+          return Promise.resolve()
+        },
+      },
+      config.api
+    )
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${String(api.port)}/proposals`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text: "Remind me to renew the permit" }),
+        }
+      )
+      expect(response.ok).toBe(false)
+      expect(freshened).toBe(1)
+    } finally {
+      await api.close()
+      await plane.close()
+    }
+  })
 
   it("answers 421 misdirected_request to a Host outside allowedHosts", async () => {
     const env = servedEnv({ EIDO_CORE_ALLOWED_HOSTS: "eido.example.invalid" })
@@ -2851,6 +2906,43 @@ describe("createAppleCalendarSyncRuntime", () => {
     db.close()
   })
 
+  it("signals a batch only when an event was stored or retired", async () => {
+    const db = dbWithEntity()
+    let committed = 0
+    let events = [appleEvent]
+    let selection: AppleCalendarSelection = { kind: "all" }
+    const run = () =>
+      createAppleCalendarSyncRuntime({
+        db,
+        gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+        client: {
+          listCalendars: () => Promise.resolve(calendars),
+          listEvents: () => Promise.resolve({ events }),
+        },
+        entities,
+        selection,
+        now: () => new Date("2026-12-01T12:00:00Z"),
+        onBatchCommitted: () => (committed += 1),
+        log: () => undefined,
+      })()
+    await run()
+    expect(committed).toBe(1)
+    await run()
+    expect(committed).toBe(1)
+    events = [{ ...appleEvent, title: "Moved synthetic event" }]
+    await run()
+    expect(committed).toBe(2)
+    events = []
+    await run()
+    expect(committed).toBe(3)
+    events = [{ ...appleEvent, id: "evt-2" }]
+    await run()
+    selection = { kind: "ids", ids: ["cal-other"] }
+    await run()
+    expect(committed).toBe(5)
+    db.close()
+  })
+
   it("logs the retirement of a calendar that is no longer enabled or no longer listed, with counts only", async () => {
     const db = dbWithEntity()
     const logged: [string, LogFields | undefined][] = []
@@ -3129,8 +3221,8 @@ const thingsTodo = (
   project: null,
   dueDate: null,
   activationDate: null,
-  modificationDate: "2026-12-01T10:00:00Z",
-  creationDate: "2026-12-01T09:00:00Z",
+  modificationDate: "2026-12-01",
+  creationDate: "2026-12-01",
   ...overrides,
 })
 
@@ -3161,6 +3253,7 @@ describe("createThingsSyncRuntime", () => {
     const logged: [string, LogFields | undefined][] = []
     let committed = 0
     await createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() =>
@@ -3172,9 +3265,12 @@ describe("createThingsSyncRuntime", () => {
       entities,
       onBatchCommitted: () => (committed += 1),
       log: (event, fields) => logged.push([event, fields]),
-    })()
+    }).tick()
     expect(logged).toEqual([
-      ["things_synced", { fetched: "2", ingested: "2", obligations: "1" }],
+      [
+        "things_synced",
+        { fetched: "2", ingested: "2", obligations: "1", retired: "0" },
+      ],
     ])
     expect(committed).toBe(1)
     expect(
@@ -3195,6 +3291,7 @@ describe("createThingsSyncRuntime", () => {
     const logged: string[] = []
     let committed = 0
     const sync = createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
@@ -3202,10 +3299,42 @@ describe("createThingsSyncRuntime", () => {
       onBatchCommitted: () => (committed += 1),
       log: (event) => logged.push(event),
     })
-    await sync()
-    await sync()
+    await sync.tick()
+    await sync.tick()
     expect(logged).toEqual(["things_synced"])
     expect(committed).toBe(1)
+    db.close()
+  })
+
+  it("signals a batch when a to-do was only retired, and logs a lookup that failed", async () => {
+    const db = dbWithEntity()
+    const logged: string[] = []
+    let committed = 0
+    let todos = [thingsTodo("t-1"), thingsTodo("t-2")]
+    let getItem: ThingsClient["getItem"] = () =>
+      Promise.resolve({ ...thingsTodo("t-1"), status: "canceled" })
+    const sync = createThingsSyncRuntime({
+      readEveryMs: 0,
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+      client: {
+        ...clientOf(() => Promise.resolve(todos)),
+        getItem: (id) => getItem(id),
+      },
+      entities,
+      onBatchCommitted: () => (committed += 1),
+      log: (event) => logged.push(event),
+    })
+    await sync.tick()
+    todos = [thingsTodo("t-2")]
+    await sync.tick()
+    expect(committed).toBe(2)
+    expect(logged).toEqual(["things_synced", "things_synced"])
+    todos = []
+    getItem = () => Promise.reject(new Error("socket closed"))
+    await sync.tick()
+    expect(committed).toBe(2)
+    expect(logged.slice(2)).toEqual(["things_lookup_failed"])
     db.close()
   })
 
@@ -3214,6 +3343,7 @@ describe("createThingsSyncRuntime", () => {
     const logged: string[] = []
     let reads = 0
     const sync = createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: {
         getConnectorHealth: () =>
@@ -3234,7 +3364,7 @@ describe("createThingsSyncRuntime", () => {
       entities,
       log: (event) => logged.push(event),
     })
-    for (let n = 0; n < 5; n++) await sync()
+    for (let n = 0; n < 5; n++) await sync.tick()
     expect(reads).toBe(0)
     expect(logged).toEqual([])
     db.close()
@@ -3245,6 +3375,7 @@ describe("createThingsSyncRuntime", () => {
     const logged: [string, LogFields | undefined][] = []
     let reads = 0
     const sync = createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() => {
@@ -3254,7 +3385,7 @@ describe("createThingsSyncRuntime", () => {
       entities,
       log: (event, fields) => logged.push([event, fields]),
     })
-    await Promise.all([sync(), sync()])
+    await Promise.all([sync.tick(), sync.tick()])
     expect(reads).toBe(1)
     expect(logged).toEqual([["things_sync_failed", { reason: "run_failed" }]])
     db.close()
@@ -3264,6 +3395,7 @@ describe("createThingsSyncRuntime", () => {
     const db = openDataDb(":memory:")
     const logged: [string, LogFields | undefined][] = []
     await createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
@@ -3272,11 +3404,200 @@ describe("createThingsSyncRuntime", () => {
         getDefaultEntityId: () => Promise.resolve(null),
       },
       log: (event, fields) => logged.push([event, fields]),
-    })()
+    }).tick()
     expect(logged).toEqual([
       ["things_sync_failed", { reason: "entity_required" }],
     ])
     db.close()
+  })
+
+  describe("when it reads", () => {
+    const EVERY = 10 * 60_000
+    const open = {
+      name: "things",
+      health: "open" as const,
+      consecutiveFailures: 3,
+      nextAttemptAt: "2999-01-01T00:00:00Z",
+    }
+    /** A runtime over a clock the test moves; `reads` counts runs that asked Things for its lists. */
+    function scheduled(
+      listTodos: ThingsClient["listTodos"] = () =>
+        Promise.resolve([thingsTodo("t-1")])
+    ) {
+      const db = dbWithEntity()
+      const state = {
+        at: Date.parse("2026-12-01T10:00:00Z"),
+        reads: 0,
+        health: ALL_PINNED as Awaited<
+          ReturnType<ConnectorHealthReader["getConnectorHealth"]>
+        >,
+      }
+      const sync = createThingsSyncRuntime({
+        db,
+        gate: { getConnectorHealth: () => Promise.resolve(state.health) },
+        client: clientOf((list) => {
+          if (list === "Inbox") state.reads += 1
+          return listTodos(list)
+        }),
+        entities,
+        readEveryMs: EVERY,
+        log: () => undefined,
+        now: () => state.at,
+      })
+      const minutes = async (count: number) => {
+        for (let n = 0; n < count; n++) {
+          state.at += 60_000
+          await sync.tick()
+        }
+      }
+      return { db, state, sync, minutes }
+    }
+
+    it("reads at the first tick and then once every ten minutes", async () => {
+      const { db, state, sync, minutes } = scheduled()
+      await sync.tick()
+      expect(state.reads).toBe(1)
+      await minutes(9)
+      expect(state.reads).toBe(1)
+      await minutes(1)
+      expect(state.reads).toBe(2)
+      await minutes(50)
+      expect(state.reads).toBe(7)
+      db.close()
+    })
+
+    it("reads at the first tick after the Mac slept", async () => {
+      const { db, state, sync, minutes } = scheduled()
+      await sync.tick()
+      await minutes(1)
+      state.at += 4 * 60_000
+      await sync.tick()
+      expect(state.reads).toBe(2)
+      db.close()
+    })
+
+    it("tries again at the next tick after a failed run and after a skipped one", async () => {
+      let fail = true
+      const { db, state, sync, minutes } = scheduled(() =>
+        fail ? Promise.reject(new Error("away")) : Promise.resolve([])
+      )
+      await sync.tick()
+      await minutes(1)
+      expect(state.reads).toBe(2)
+      state.health = [open]
+      await minutes(1)
+      expect(state.reads).toBe(2)
+      state.health = ALL_PINNED
+      fail = false
+      await minutes(1)
+      expect(state.reads).toBe(3)
+      await minutes(5)
+      expect(state.reads).toBe(3)
+      db.close()
+    })
+
+    it("leaves Things alone for five times as long as a run that failed slowly", async () => {
+      let answer = () => Promise.reject<GateThingsTodoItem[]>(new Error("slow"))
+      const { db, state, sync, minutes } = scheduled(() => {
+        state.at += 45_000
+        return answer()
+      })
+      await sync.tick()
+      expect(state.reads).toBe(1)
+      await minutes(3)
+      await sync.freshen(5000)
+      expect(state.reads).toBe(1)
+      answer = () => Promise.resolve([])
+      await minutes(1)
+      expect(state.reads).toBe(2)
+      db.close()
+    })
+
+    it("rests no longer than until the next read is due, and not across a sleep", async () => {
+      let took = 4 * 60_000
+      const { db, state, sync, minutes } = scheduled(() => {
+        state.at += took
+        return Promise.reject(new Error("slow"))
+      })
+      await sync.tick()
+      took = 60_000
+      state.at += 60_000
+      await sync.tick()
+      // The gap since the last tick is a sleep, so the rest is over.
+      expect(state.reads).toBe(2)
+      await minutes(4)
+      expect(state.reads).toBe(2)
+      took = 8 * 3_600_000
+      await minutes(1)
+      expect(state.reads).toBe(3)
+      took = 0
+      await minutes(1)
+      expect(state.reads).toBe(4)
+      db.close()
+    })
+
+    it("does not rest when only the owner's pick was missing", async () => {
+      const db = openDataDb(":memory:")
+      let at = 0
+      let reads = 0
+      const sync = createThingsSyncRuntime({
+        db,
+        gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+        client: clientOf(() => {
+          reads += 1
+          at += 20_000
+          return Promise.resolve([thingsTodo("t-1")])
+        }),
+        entities: {
+          entityForAccount: () => Promise.resolve(null),
+          getDefaultEntityId: () => Promise.resolve(null),
+        },
+        readEveryMs: EVERY,
+        log: () => undefined,
+        now: () => at,
+      })
+      await sync.tick()
+      at += 60_000
+      await sync.tick()
+      expect(reads).toBe(10)
+      db.close()
+    })
+
+    it("reads before a question only when the last read is two minutes old", async () => {
+      const { db, state, sync } = scheduled()
+      await sync.tick()
+      state.at += THINGS_FRESH_MS - 1
+      await sync.freshen(5000)
+      expect(state.reads).toBe(1)
+      state.at += 1
+      await sync.freshen(5000)
+      expect(state.reads).toBe(2)
+      db.close()
+    })
+
+    it("answers after the wait when Things is slow, and stores what it read once it ends", async () => {
+      let release: (() => void) | undefined
+      const { db, state, sync } = scheduled(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve([thingsTodo("t-1")])
+          })
+      )
+      const stored = () =>
+        db.prepare("SELECT count(*) AS n FROM things_todo_facts").get()
+      await sync.freshen(10)
+      expect(stored()).toEqual({ n: 0 })
+      let idle = false
+      const ended = sync.idle().then(() => (idle = true))
+      while (!idle) {
+        release?.()
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      await ended
+      expect(state.reads).toBe(1)
+      expect(stored()).toEqual({ n: 1 })
+      db.close()
+    })
   })
 })
 
@@ -3322,13 +3643,14 @@ describe("createThingsSyncRuntime sync status", () => {
   it("records a finished sync, even when nothing changed", async () => {
     const { db, board } = setup()
     await createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() => Promise.resolve([])),
       entities,
       syncStatus: board.recorder,
       log: () => undefined,
-    })()
+    }).tick()
     expect(board.list()).toEqual([
       { name: "things", outcome: "synced", at: "2030-01-01T10:00:00.000Z" },
     ])
@@ -3338,13 +3660,14 @@ describe("createThingsSyncRuntime sync status", () => {
   it("records the missing entity as a failure with its fixed reason", async () => {
     const { db, board } = setup()
     await createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
       entities: noEntities,
       syncStatus: board.recorder,
       log: () => undefined,
-    })()
+    }).tick()
     expect(board.list()).toEqual([
       {
         name: "things",
@@ -3359,6 +3682,7 @@ describe("createThingsSyncRuntime sync status", () => {
   it("records any other failure as run_failed without the error text", async () => {
     const { db, board } = setup()
     await createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
       client: clientOf(() =>
@@ -3367,7 +3691,7 @@ describe("createThingsSyncRuntime sync status", () => {
       entities,
       syncStatus: board.recorder,
       log: () => undefined,
-    })()
+    }).tick()
     expect(JSON.stringify(board.list())).not.toContain("synthetic name")
     expect(board.list()).toEqual([
       {
@@ -3383,13 +3707,14 @@ describe("createThingsSyncRuntime sync status", () => {
   it("records nothing while the gate reports the connector open", async () => {
     const { db, board } = setup()
     await createThingsSyncRuntime({
+      readEveryMs: 0,
       db,
       gate: open,
       client: clientOf(() => Promise.resolve([thingsTodo("t-1")])),
       entities,
       syncStatus: board.recorder,
       log: () => undefined,
-    })()
+    }).tick()
     expect(board.list()).toEqual([])
     db.close()
   })
@@ -3405,7 +3730,13 @@ describe("runDataPlane Things sync", () => {
     rmSync(thingsDir, { recursive: true, force: true })
   })
 
-  type Health = { name: string; health: string; consecutiveFailures: number }
+  type Health = {
+    name: string
+    health: string
+    consecutiveFailures: number
+    lastError?: string
+    nextAttemptAt?: string
+  }
   async function withGate(
     state: {
       todos: GateThingsTodoItem[]
@@ -3484,10 +3815,14 @@ describe("runDataPlane Things sync", () => {
       .all()
       .map((row) => String(row["todo_id"]))
 
-  it("stores the gate's to-dos when the plane starts and again on every timer tick", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+  it("stores the gate's to-dos when the plane starts, then every ten minutes and before a question", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
+    // Before the day's brief is due (07:00), which reads Things once more.
+    vi.setSystemTime(new Date("2026-12-24T03:00:00.000Z"))
     const state = { todos: [thingsTodo("t-1")], health: ALL_PINNED as Health[] }
-    await withGate(state, async (env) => {
+    await withGate(state, async (env, requests) => {
+      const inboxReads = () =>
+        requests.filter((path) => path === "/things/lists/Inbox").length
       const plane = runDataPlane(dataPlaneConfig(env), env)
       try {
         await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1"]), {
@@ -3495,13 +3830,68 @@ describe("runDataPlane Things sync", () => {
         })
         state.todos = [
           thingsTodo("t-1"),
-          thingsTodo("t-2", { modificationDate: "2026-12-02T10:00:00Z" }),
+          thingsTodo("t-2", { modificationDate: "2026-12-02" }),
         ]
-        vi.advanceTimersByTime(THINGS_SYNC_INTERVAL_MS)
+        vi.advanceTimersByTime(5 * THINGS_TICK_INTERVAL_MS)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(inboxReads()).toBe(1)
+        vi.advanceTimersByTime(5 * THINGS_TICK_INTERVAL_MS)
         await vi.waitFor(() => expect(todoIds(plane)).toEqual(["t-1", "t-2"]), {
           timeout: 5000,
         })
+
+        state.todos = [...state.todos, thingsTodo("t-3")]
+        vi.advanceTimersByTime(THINGS_FRESH_MS)
+        expect(inboxReads()).toBe(2)
+        await plane.freshen()
+        expect(todoIds(plane)).toEqual(["t-1", "t-2", "t-3"])
       } finally {
+        await plane.close()
+      }
+    })
+  }, 30_000)
+
+  it("comes back for mail and bank data when their last read failed on this Mac", async () => {
+    const MINUTE = 60_000
+    const now = Date.now()
+    // Each wait differs and is far longer than any timer the plane sets, so a delay names its
+    // connector.
+    const failed = (name: string, lastError: string, minutes: number) => ({
+      name,
+      health: "open",
+      consecutiveFailures: 3,
+      lastError,
+      nextAttemptAt: new Date(now + minutes * MINUTE).toISOString(),
+    })
+    const state = {
+      todos: [],
+      health: [
+        ...ALL_PINNED.filter(({ name }) => name === "things"),
+        failed("gmail", "unreachable", 100),
+        failed("proton-mail", "handshake_failed", 200),
+        failed("simplefin", "unreachable", 300),
+      ] as Health[],
+    }
+    const timers = vi.spyOn(globalThis, "setTimeout")
+    await withGate(state, async (env) => {
+      const full = {
+        ...env,
+        EIDO_GMAIL_PROXY_URL: "http://127.0.0.1:9",
+        EIDO_SIMPLEFIN_PROXY_URL: "http://127.0.0.1:9",
+        EIDO_PROTON_USERNAME: "assistant@example.invalid",
+      }
+      const plane = runDataPlane(dataPlaneConfig(full), full)
+      try {
+        const waits = () =>
+          timers.mock.calls
+            .map(([, delay]) => Math.round((delay ?? 0) / MINUTE))
+            .filter((minutes) => minutes >= 90)
+            .sort((a, b) => a - b)
+        await vi.waitFor(() => expect(waits()).toEqual([100, 200, 300]), {
+          timeout: 5000,
+        })
+      } finally {
+        timers.mockRestore()
         await plane.close()
       }
     })
@@ -3614,7 +4004,7 @@ describe("runDataPlane Things sync", () => {
           // ticking until a fresh run has asked the gate for the connector's health.
           await vi.waitFor(
             () => {
-              vi.advanceTimersByTime(THINGS_SYNC_INTERVAL_MS)
+              vi.advanceTimersByTime(THINGS_TICK_INTERVAL_MS)
               expect(healthChecks()).toBeGreaterThan(before)
             },
             { timeout: 5000 }
@@ -4226,7 +4616,7 @@ describe("runDataPlane Drive sync", () => {
           `UPDATE cursors SET cursor = json_set(cursor, '$.checkedAt', '2026-01-01T00:00:00.000Z')
            WHERE connector = 'drive'`
         )
-        await plane.freshenDrive?.()
+        await plane.freshen()
         expect(driveRefs(plane)).toEqual(["f-1", "f-2"])
       } finally {
         await plane.close()

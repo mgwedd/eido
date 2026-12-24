@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { IndexedDocument } from "../index/ingest"
 import { createInferenceQueue } from "../inference/queue"
 import type {
@@ -132,20 +132,29 @@ describe("queuedModelClient", () => {
 
   it("passes the signal to the model call that is running", async () => {
     let received: AbortSignal | undefined
+    let finish = (): void => undefined
     const client: ModelClient = {
       complete: (_req, opts) => {
         received = opts?.signal
-        return Promise.resolve(REPLY)
+        return new Promise((resolve) => {
+          finish = () => {
+            resolve(REPLY)
+          }
+        })
       },
     }
     const controller = new AbortController()
 
-    await queuedModelClient(createInferenceQueue(client)).complete(
+    const running = queuedModelClient(createInferenceQueue(client)).complete(
       request("only"),
       { signal: controller.signal }
     )
 
-    expect(received).toBe(controller.signal)
+    await vi.waitFor(() => expect(received?.aborted).toBe(false))
+    controller.abort()
+    expect(received?.aborted).toBe(true)
+    finish()
+    await running
   })
 })
 
@@ -227,6 +236,45 @@ describe("extractIngested", () => {
 
     expect(calls).toEqual(["aa"])
     expect(seen.errors).toEqual([])
+  })
+
+  it("lets pending I/O run between documents", async () => {
+    const order: string[] = []
+
+    await extractIngested(
+      {
+        extractDocument: (sha) => {
+          order.push(sha)
+          // Pending work that only a turn of the event loop can reach.
+          if (sha === "aa") setImmediate(() => order.push("io"))
+          return Promise.resolve(RESULT)
+        },
+      },
+      [document("aa", "application/pdf"), document("bb", "application/pdf")],
+      collect()
+    )
+
+    expect(order).toEqual(["aa", "io", "bb"])
+  })
+
+  it("does not start a document aborted while the event loop had its turn", async () => {
+    const controller = new AbortController()
+    const calls: string[] = []
+
+    const attempted = await extractIngested(
+      {
+        extractDocument: (sha) => {
+          calls.push(sha)
+          setImmediate(() => controller.abort())
+          return Promise.resolve(RESULT)
+        },
+      },
+      [document("aa", "application/pdf"), document("bb", "application/pdf")],
+      { ...collect(), signal: controller.signal }
+    )
+
+    expect(calls).toEqual(["aa"])
+    expect(attempted).toBe(1)
   })
 
   it("passes the signal to the extractor", async () => {

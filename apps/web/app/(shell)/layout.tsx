@@ -24,22 +24,23 @@ export default function ShellLayout({
         Skip to content
       </a>
       <ShortcutsProvider>
+        {/* Around the pages too: a decision on one recounts what the navigation shows */}
         <MailCountProvider>
           <QueueCountProvider>
             <AppSidebar />
             <PhoneTabBar />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <ConnectionBanner />
+              <RecoveryBanner />
+              <main
+                id="main"
+                tabIndex={-1}
+                className="flex flex-1 flex-col gap-5 p-4 pb-[calc(52px+env(safe-area-inset-bottom)+1rem)] outline-none md:px-8 md:pt-6 md:pb-12"
+              >
+                {children}
+              </main>
+            </div>
           </QueueCountProvider>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <ConnectionBanner />
-            <RecoveryBanner />
-            <main
-              id="main"
-              tabIndex={-1}
-              className="flex flex-1 flex-col gap-5 p-4 pb-[calc(52px+env(safe-area-inset-bottom)+1rem)] outline-none md:px-8 md:pt-6 md:pb-12"
-            >
-              {children}
-            </main>
-          </div>
         </MailCountProvider>
       </ShortcutsProvider>
     </SidebarProvider>

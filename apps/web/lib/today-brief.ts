@@ -10,11 +10,11 @@ export type BriefMoreLine = Extract<BriefLine, { kind: "more" }>
 export type BriefDeferredLine = Extract<BriefLine, { kind: "deferred" }>
 
 /**
- * The extraction id an extraction deferred line stands for: core emits it as a decimal string
- * (`ledger.id`). A line whose id is not one has nothing to open, so it is not rendered.
+ * The extraction whose confirm card a line opens: core emits its id as a decimal string
+ * (`ledger.id`). A line whose id is not one has nothing to open.
  */
-export function deferredExtractionId(line: BriefDeferredLine): number | null {
-  if (line.ledger.type !== "extraction") return null
+export function confirmExtractionId(line: BriefLine): number | null {
+  if (line.kind === "more" || line.ledger.type !== "extraction") return null
   if (!/^[1-9][0-9]*$/.test(line.ledger.id)) return null
   const id = Number(line.ledger.id)
   return Number.isSafeInteger(id) ? id : null
@@ -25,7 +25,10 @@ export function ledgerObligationUrl(obligationId: string): string {
   return `/ledger?obligation=${encodeURIComponent(obligationId)}`
 }
 
-/** Where a brief row leads: the replies list, the Ledger row, or the whole Ledger. */
+/**
+ * Where a brief row leads: the replies list, the Ledger row, or the whole Ledger. Null for an
+ * extraction, whose confirm card core opens on request (`confirmExtractionId`).
+ */
 export function briefLineHref(
   line: BriefMoreLine | BriefDeferredLine | BriefItemLine
 ): string | null {
@@ -51,7 +54,7 @@ export function filterRenderableBriefLines(
     if (line.kind === "more") return true
     if (line.kind === "deferred") {
       return (
-        line.ledger.type === "obligation" || deferredExtractionId(line) !== null
+        line.ledger.type === "obligation" || confirmExtractionId(line) !== null
       )
     }
     return (
@@ -66,14 +69,15 @@ export function filterRenderableBriefLines(
   })
 }
 
-/** Formats generation time, e.g. "7:02 AM". */
-export function formatBriefTime(isoString: string): string {
+/** Formats generation time, e.g. "7:02 AM", in `timeZone` or this device's. */
+export function formatBriefTime(isoString: string, timeZone?: string): string {
   try {
     const date = new Date(isoString)
     if (isNaN(date.getTime())) return ""
     return new Intl.DateTimeFormat("en-US", {
       hour: "numeric",
       minute: "2-digit",
+      timeZone,
     }).format(date)
   } catch {
     return ""
@@ -117,9 +121,10 @@ export function isBriefFromEarlierDay(briefDate: string, now: Date): boolean {
 /** Formats the header info line: generation time or "Date · Time" if earlier. */
 export function formatBriefHeaderMeta(
   brief: Pick<CoreApiBrief, "date" | "generatedAt">,
-  now: Date
+  now: Date,
+  timeZone?: string
 ): string {
-  const time = formatBriefTime(brief.generatedAt)
+  const time = formatBriefTime(brief.generatedAt, timeZone)
   if (isBriefFromEarlierDay(brief.date, now)) {
     const date = formatBriefDate(brief.date)
     return `${date} · ${time}`

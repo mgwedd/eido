@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import {
   briefLineHref,
-  deferredExtractionId,
+  confirmExtractionId,
   filterRenderableBriefLines,
   formatBriefDate,
   formatBriefHeaderMeta,
@@ -109,10 +109,10 @@ describe("deferred lines in filterRenderableBriefLines", () => {
   })
 })
 
-describe("deferredExtractionId", () => {
+describe("confirmExtractionId", () => {
   test("returns the number for an extraction line", () => {
     expect(
-      deferredExtractionId({
+      confirmExtractionId({
         kind: "deferred",
         text: "Lorem ipsum",
         ledger: { type: "extraction", id: "17" },
@@ -122,7 +122,7 @@ describe("deferredExtractionId", () => {
 
   test("returns null for an obligation line", () => {
     expect(
-      deferredExtractionId({
+      confirmExtractionId({
         kind: "deferred",
         text: "Lorem ipsum",
         ledger: { type: "obligation", id: "17" },
@@ -136,6 +136,12 @@ describe("formatBriefTime and formatBriefDate", () => {
     const time = formatBriefTime("2026-10-18T07:02:00.000Z")
     expect(typeof time).toBe("string")
     expect(time).toMatch(/\d{1,2}:\d{2}\s?(AM|PM)/i)
+  })
+
+  test("formatBriefTime reads the time in the owner's zone when it is given", () => {
+    const made = "2026-12-24T14:02:00.000Z"
+    expect(formatBriefTime(made, "America/Denver")).toBe("7:02 AM")
+    expect(formatBriefTime(made, "Asia/Tokyo")).toBe("11:02 PM")
   })
 
   test("formatBriefDate formats calendar date to Mon D", () => {

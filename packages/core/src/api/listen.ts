@@ -25,6 +25,7 @@ import { MAX_UPLOAD_BYTES } from "../uploads/uploads"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import type { PendingApprovals } from "./brief-route"
 import type { Proposer } from "./proposal-route"
+import type { MailDeps } from "./mail-route"
 import type { ReplyDrafter } from "./reply-draft-route"
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import type { SimpleFinSyncer } from "./simplefin-sync-route"
@@ -124,6 +125,8 @@ export type CoreApiOptions = {
   conversations?: ConversationStore
   /** File uploads (#1302). Absent: no parser is configured, so `/uploads` is not served. */
   uploads?: UploadsDeps
+  /** The Mail page's data and gate calls, behind `/mail` (#1425). */
+  mail?: MailDeps
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
   collections?: CollectionDeps
   /**
@@ -196,6 +199,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       documents: options.documents,
       conversations: options.conversations,
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
+      ...(options.mail === undefined ? {} : { mail: options.mail }),
       ...(options.collections === undefined
         ? {}
         : { collections: options.collections }),

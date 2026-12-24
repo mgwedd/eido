@@ -54,6 +54,12 @@ function stubGate(reply: unknown) {
           pending.push({ ...queued[0], id: "intent-approval-1" })
         return Promise.resolve(Response.json(reply))
       }
+      if (url.endsWith("/decision")) {
+        const id = pending.splice(0, 1)[0]?.id
+        return Promise.resolve(
+          Response.json({ intentId: id, state: "rejected" })
+        )
+      }
       if (url.endsWith("/approvals")) {
         approvalLoads.count += 1
         return Promise.resolve(Response.json({ intents: pending }))
@@ -110,7 +116,8 @@ describe("the Queue count after a proposal", () => {
     expect(queueLinkLabels()).toEqual(["Queue, 1 pending", "Queue, 1 pending"])
     expect(container.querySelector("header p")?.textContent).toBe("1 of 1")
     await propose("Remind me to call the plumber")
-    expect(container.querySelector("header p")?.textContent).toBe("1 of 2")
+    // The card just asked for is the one that opens.
+    expect(container.querySelector("header p")?.textContent).toBe("2 of 2")
     expect(queueLinkLabels()).toEqual(["Queue, 2 pending", "Queue, 2 pending"])
   })
 
@@ -120,5 +127,23 @@ describe("the Queue count after a proposal", () => {
     const before = loads.count
     await propose("Do the thing")
     expect(loads.count).toBe(before)
+  })
+})
+
+describe("the Queue count after a decision", () => {
+  test("both counts clear when the last card is rejected", async () => {
+    stubGate(proposedOne)
+    await mount()
+    expect(queueLinkLabels()).toEqual(["Queue, 1 pending", "Queue, 1 pending"])
+    for (const label of ["Reject", "Reject without a reason"]) {
+      const button = [...document.querySelectorAll("button")]
+        .filter((candidate) => candidate.textContent?.startsWith(label))
+        .at(-1)
+      if (!button) throw new Error(`no ${label} button`)
+      await flush(() => button.click())
+      await flush(() => {})
+    }
+    expect(container.textContent).toContain("Queue clear.")
+    expect(queueLinkLabels()).toEqual([null, null])
   })
 })

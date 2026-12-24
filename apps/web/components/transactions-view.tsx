@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@eido/ui/components/select"
 import { ListSkeleton } from "@/components/skeletons"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   Table,
   TableBody,
@@ -418,6 +419,14 @@ export function TransactionsView({
     status: "loading",
   })
   const [refreshKey, setRefreshKey] = React.useState(0)
+  const retry = React.useCallback(() => setRefreshKey((k) => k + 1), [])
+  // Rows kept on this device stand in for a failed read, so they are read again too.
+  useRetryOnReturn(
+    state.status === "error" ||
+      state.status === "offline" ||
+      (state.status === "ready" && state.storedAt !== undefined),
+    retry
+  )
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -444,7 +453,7 @@ export function TransactionsView({
       }
     })()
     return () => controller.abort()
-  }, [])
+  }, [refreshKey])
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -599,7 +608,7 @@ export function TransactionsView({
         state={state}
         filtered={entity !== "all" || account !== "all"}
         now={now}
-        onRetry={() => setRefreshKey((k) => k + 1)}
+        onRetry={retry}
         onLoadMore={() => void loadMore()}
         onClearFilters={clearFilters}
       />

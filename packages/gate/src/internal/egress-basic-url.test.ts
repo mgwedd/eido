@@ -8,8 +8,9 @@ import {
   vi,
 } from "vitest"
 import type { ConnectorManifest } from "@eido/schemas"
-import { egressProbe, startEgressProxy } from "./egress"
+import { egressProbe, neverConnected, startEgressProxy } from "./egress"
 import { openControlDb } from "./control-db"
+import { getConnectorState } from "./connectors"
 import { getConnectorHealth } from "./connector-health"
 import { localDay, nextLocalMidnight } from "./connector-quota"
 import { signedPin } from "./test-fixtures"
@@ -44,10 +45,10 @@ const ACCESS_KEY = {
 // 2026-03-10 15:00 in New York (UTC-4 after the DST change on 2026-03-08).
 const NOON_ISH = Date.parse("2026-03-10T19:00:00.000Z")
 
-function manifest(requestsPerDay = 3): ConnectorManifest {
+function manifest(requestsPerDay = 3, version = 1): ConnectorManifest {
   return {
     name: "simplefin",
-    version: 1,
+    version,
     description: "Synthetic bank reads",
     auth: { type: "basic-url", scopes: [] },
     egress: {
@@ -86,8 +87,9 @@ async function setup(
   options: {
     requestsPerDay?: number
     accessUrl?: string | undefined
-    respond?: () => Response
+    respond?: () => Response | Promise<Response>
     now?: () => number
+    reviewed?: ConnectorManifest
   } = {}
 ) {
   const db = openControlDb(":memory:")
@@ -105,7 +107,14 @@ async function setup(
   )
   let clock = NOON_ISH
   const now = options.now ?? (() => clock)
-  const proxy = await startEgressProxy({ db, vault, fetch: upstream, now })
+  const { reviewed } = options
+  const proxy = await startEgressProxy({
+    db,
+    vault,
+    fetch: upstream,
+    now,
+    ...(reviewed === undefined ? {} : { reviewedManifest: () => reviewed }),
+  })
   cleanups.push(async () => {
     await proxy.close()
     db.close()
@@ -276,6 +285,151 @@ describe("basic-url egress (SimpleFIN)", () => {
         `https://${HOST}/simplefin/accounts?balances-only=1`
       )()
     ).toBe("auth_failed")
+  })
+})
+
+/** What Node's fetch rejects with when the connection fails. */
+const fetchFailed = (cause: Error) => new TypeError("fetch failed", { cause })
+const failure = (code: string, syscall: string) =>
+  Object.assign(new Error(code), { code, syscall })
+
+describe("a read that never connected", () => {
+  test("gives its request back, so hours offline do not spend the day's budget", async () => {
+    let offline = true
+    const { request, upstream, health, setClock } = await setup({
+      requestsPerDay: 2,
+      respond: () =>
+        offline
+          ? Promise.reject(fetchFailed(failure("ENOTFOUND", "getaddrinfo")))
+          : new Response('{"errors":[],"accounts":[]}'),
+    })
+    for (let minute = 0; minute < 5; minute++) {
+      // Each read is a minute later, past the backoff, so it is tried.
+      setClock(NOON_ISH + minute * 60_000)
+      expect((await request()).status).toBe(502)
+    }
+    expect(upstream).toHaveBeenCalledTimes(5)
+    expect(health()).toMatchObject({
+      requestsToday: 0,
+      lastError: "unreachable",
+    })
+    offline = false
+    setClock(NOON_ISH + 5 * 60_000)
+    expect((await request()).status).toBe(200)
+    expect(health()?.requestsToday).toBe(1)
+  })
+
+  test("keeps the count when the upstream may have seen the request", async () => {
+    const { request, health } = await setup({
+      respond: () => Promise.reject(fetchFailed(failure("ECONNRESET", "read"))),
+    })
+    expect((await request()).status).toBe(502)
+    expect(health()?.requestsToday).toBe(1)
+  })
+
+  test("is one whose every address failed while connecting", () => {
+    for (const code of [
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "ECONNREFUSED",
+      "ENETUNREACH",
+      "EHOSTUNREACH",
+      "ENETDOWN",
+      "ETIMEDOUT",
+    ])
+      expect(neverConnected(fetchFailed(failure(code, "connect")))).toBe(true)
+    const both = (second: string) =>
+      fetchFailed(
+        new AggregateError([
+          failure("ENETUNREACH", "connect"),
+          failure(second, "connect"),
+        ])
+      )
+    expect(neverConnected(both("ECONNREFUSED"))).toBe(true)
+    expect(neverConnected(both("ETIMEDOUT"))).toBe(true)
+    expect(neverConnected(both("ECONNRESET"))).toBe(false)
+    for (const code of ["EHOSTUNREACH", "ETIMEDOUT"])
+      expect(neverConnected(fetchFailed(failure(code, "write")))).toBe(false)
+    // Node's fetch names no system call when it gives up on TCP or TLS; the request was not sent.
+    expect(
+      neverConnected(
+        fetchFailed(
+          Object.assign(new Error("Connect Timeout Error"), {
+            code: "UND_ERR_CONNECT_TIMEOUT",
+          })
+        )
+      )
+    ).toBe(true)
+    expect(neverConnected(new DOMException("aborted", "AbortError"))).toBe(
+      false
+    )
+  })
+})
+
+describe("a pin older than the reviewed manifest", () => {
+  const MOVED_HOST = "moved.example.invalid"
+  const MOVED = `https://${MOVED_HOST}/simplefin/accounts`
+  const moved = (version: number): ConnectorManifest => {
+    const base = manifest(3, version)
+    return {
+      ...base,
+      egress: {
+        hosts: [
+          { host: MOVED_HOST, methods: ["GET"], pathPrefixes: ["/simplefin"] },
+        ],
+      },
+      operations: base.operations.map((operation) => ({
+        ...operation,
+        routes: [
+          {
+            host: MOVED_HOST,
+            method: "GET" as const,
+            pathPattern: "/simplefin/accounts",
+          },
+        ],
+      })),
+    }
+  }
+
+  test("is turned off for review when a read it refuses is one the reviewed manifest makes", async () => {
+    const { db, request, upstream } = await setup({ reviewed: moved(2) })
+    const refused = await request(MOVED)
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toEqual({ reason: "global_host_denied" })
+    expect(getConnectorState(db, "simplefin")).toMatchObject({
+      enabled: false,
+      drift: { added: [], removed: [] },
+    })
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  test("stays on when the reviewed manifest is no newer, or refuses the read too", async () => {
+    const same = await setup({ reviewed: moved(1) })
+    expect((await same.request(MOVED)).status).toBe(403)
+    expect(getConnectorState(same.db, "simplefin")?.enabled).toBe(true)
+    const stray = await setup({ reviewed: moved(2) })
+    expect(
+      (await stray.request("https://other.example.invalid/simplefin/accounts"))
+        .status
+    ).toBe(403)
+    expect(getConnectorState(stray.db, "simplefin")?.enabled).toBe(true)
+  })
+})
+
+describe("a payment due", () => {
+  test("is its own code from a read and from the health probe", async () => {
+    const { db, vault, upstream, request, health } = await setup({
+      respond: () => new Response("Payment required", { status: 402 }),
+    })
+    expect((await request()).status).toBe(402)
+    expect(health()?.lastError).toBe("payment_required")
+    expect(
+      await egressProbe(
+        { db, vault, fetch: upstream, now: () => NOON_ISH },
+        "simplefin",
+        ACCOUNTS
+      )()
+    ).toBe("payment_required")
   })
 })
 

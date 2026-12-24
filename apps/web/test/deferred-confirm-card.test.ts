@@ -55,18 +55,28 @@ test("a 401 reports an expired session", async () => {
   expect(await requestConfirmCard(17)).toEqual({ status: "unauthenticated" })
 })
 
-test.each([404, 422, 503])(
+test.each([422, 503])(
   "a %i error fails without a queue link",
   async (status) => {
     stub(() =>
       Response.json(
-        { error: { code: "not_found", message: "Lorem ipsum" } },
+        { error: { code: "gate_unavailable", message: "Lorem ipsum" } },
         { status }
       )
     )
     expect(await requestConfirmCard(17)).toEqual({ status: "failed" })
   }
 )
+
+test("a 404 says there is nothing left to confirm", async () => {
+  stub(() =>
+    Response.json(
+      { error: { code: "not_found", message: "Lorem ipsum" } },
+      { status: 404 }
+    )
+  )
+  expect(await requestConfirmCard(17)).toEqual({ status: "confirmed" })
+})
 
 test("a success body that is not a confirm-card response fails", async () => {
   stub(() =>

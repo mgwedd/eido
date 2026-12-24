@@ -42,7 +42,6 @@ import {
   SENSITIVITY_DEFAULT_PATH,
   SENSITIVITY_OVERLAY_FILE,
   approvedSensitivityOverlay,
-  isDeterministicSensitive,
   isIntentSensitive,
   mergeSensitivity,
   readSensitivityOverlayFile,
@@ -277,43 +276,22 @@ export const ASSISTANT_AUTO_KINDS: ReadonlySet<IntentKind> =
   ])
 
 /** Why `auto` mode does not cover a proposal. */
-export type AssistantAutoHold = "owner_rule" | "replaces_text" | "sensitive"
-
-/** Every free text field of a Things proposal, tags and checklist items among them. */
-function thingsTexts(intent: Intent): string[] {
-  if (!("args" in intent)) return []
-  const args: Record<string, unknown> = { ...intent.args }
-  const { title, notes, tags, checklist } = args
-  return [title, notes, tags, checklist]
-    .flat()
-    .filter((value): value is string => typeof value === "string")
-}
+export type AssistantAutoHold = "owner_rule" | "marked_sensitive"
 
 /**
  * What keeps a proposal waiting even though the owner let its tool run without asking: their
- * signed permissions set the kind to approval; an update replaces the title, notes or tags,
- * whose old value only an undo holds, and only while the to-do is unchanged; or its text is
- * sensitive.
+ * signed permissions set the kind to approval, or the intent carries core's `sensitivity` mark,
+ * which no remote proposal does. The gate does not check the text itself: the owner let these
+ * writes run whatever they say, an update that replaces the title, notes or tags among them
+ * (ADR 0019, decision 4).
  */
 export function assistantAutoHold(
   policy: Policy,
   intent: Intent
 ): AssistantAutoHold | undefined {
   if (policy.overlay?.tiers[intent.kind] === "approval") return "owner_rule"
-  if (
-    intent.kind === "things.update_todo" &&
-    (intent.args.title !== undefined ||
-      intent.args.notes !== undefined ||
-      intent.args.tags !== undefined)
-  )
-    return "replaces_text"
-  if (
-    ("sensitivity" in intent && intent.sensitivity === "sensitive") ||
-    thingsTexts(intent).some((text) =>
-      isDeterministicSensitive(text, policy.sensitivity)
-    )
-  )
-    return "sensitive"
+  if ("sensitivity" in intent && intent.sensitivity === "sensitive")
+    return "marked_sensitive"
   return undefined
 }
 
@@ -479,16 +457,12 @@ export function intentTier(
   }
   // Sensitivity guard: auto-tier write kinds carrying free text (first: things.add_todo,
   // or any auto write with free text). It can only raise auto to approval, never lower a tier.
+  // Under the owner's `auto` mode only `assistantAutoHold` applies, which does not read the text.
   if (
     guarded.tier === "auto" &&
-    isIntentSensitive(intent, policy.sensitivity)
-  ) {
-    return { tier: "approval" }
-  }
-  if (
-    guarded.tier === "auto" &&
-    assistantAuto &&
-    assistantAutoHold(policy, intent) !== undefined
+    (assistantAuto
+      ? assistantAutoHold(policy, intent) !== undefined
+      : isIntentSensitive(intent, policy.sensitivity))
   ) {
     return { tier: "approval" }
   }

@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   proposedMessage,
+  proposeTodo,
   rejectionMessage,
   requestProposals,
+  todoAsWritten,
 } from "../lib/proposals"
 import {
   needsConnectorReply,
@@ -136,16 +138,23 @@ describe("requestProposals", () => {
   })
 
   test.each([
-    [
-      "the hourly limit (busy)",
-      () =>
+    ["the local model gave no answer", "busy", 503, "model_down"],
+    ["this hour's requests are used up", "rate_limited", 429, "limited"],
+  ])("tells when %s", async (_, code, status, result) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
         Promise.resolve(
-          Response.json(
-            { error: { code: "busy", message: "limit" } },
-            { status: 503 }
-          )
-        ),
-    ],
+          Response.json({ error: { code, message: "no" } }, { status })
+        )
+      )
+    )
+    expect(await requestProposals("Call the plumber", signal())).toEqual({
+      status: result,
+    })
+  })
+
+  test.each([
     ["a bare 500", () => Promise.resolve(new Response(null, { status: 500 }))],
     [
       "a 200 that does not match the schema",
@@ -164,11 +173,72 @@ describe("requestProposals", () => {
 })
 
 describe("proposedMessage", () => {
+  test("counts what became of the proposals, leaving out what there is none of", () => {
+    const states = (
+      ...all: ("executed" | "pending" | "failed" | "rejected")[]
+    ) =>
+      all.map((state, i) => ({
+        intentId: `i-${String(i)}`,
+        kind: "things.add_todo",
+        tier: "auto" as const,
+        state,
+        activityHref: "/activity?intent=i",
+      }))
+    expect(proposedMessage(states("executed"))).toBe("1 done")
+    expect(
+      proposedMessage(states("pending", "executed", "pending", "failed"))
+    ).toBe("1 done · 2 sent to the Queue · 1 did not go through")
+    expect(proposedMessage(states("rejected"))).toBe("1 not allowed")
+  })
+})
+
+describe("todoAsWritten", () => {
+  test("the first line is the title and the rest are the notes", () => {
+    expect(
+      todoAsWritten("  Call the plumber \n\nAsk about the boiler\n").args
+    ).toEqual({ title: "Call the plumber", notes: "Ask about the boiler" })
+  })
+
+  test("a first line too long for a title is cut there and kept whole in the notes", () => {
+    const long = "word ".repeat(150).trim()
+    const { title, notes } = todoAsWritten(long).args
+    expect(title).toHaveLength(500)
+    expect(notes).toBe(long)
+  })
+})
+
+describe("proposeTodo", () => {
   test.each([
-    [1, "Proposed 1 action."],
-    [2, "Proposed 2 actions."],
-  ])("counts %i", (count, message) => {
-    expect(proposedMessage(count)).toBe(message)
+    ["no network", () => Promise.reject(new TypeError("x")), "unreachable"],
+    [
+      "Tailscale's 502",
+      () => Promise.resolve(new Response("", { status: 502 })),
+      "unreachable",
+    ],
+    [
+      "the gate down",
+      () =>
+        Promise.resolve(
+          Response.json(
+            { error: { code: "gate_unavailable", message: "x" } },
+            { status: 503 }
+          )
+        ),
+      "unreachable",
+    ],
+    [
+      "an ended session",
+      () => Promise.resolve(new Response("", { status: 401 })),
+      "unauthenticated",
+    ],
+    [
+      "a reply that is not the gate's",
+      () => Promise.resolve(Response.json({ ok: true })),
+      "error",
+    ],
+  ])("%s says so", async (_name, fetcher, status) => {
+    vi.stubGlobal("fetch", fetcher)
+    expect(await proposeTodo("Call the plumber", signal())).toEqual({ status })
   })
 })
 

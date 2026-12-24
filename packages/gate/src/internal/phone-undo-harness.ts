@@ -41,11 +41,12 @@ export function call(
   cookie?: string,
   method = "POST"
 ): Promise<Reply> {
+  const [route = "", query = ""] = path.split("?")
   return Promise.resolve(
     handler({
       method,
-      path: `/api/gate${path}`,
-      query: new URLSearchParams(),
+      path: `/api/gate${route}`,
+      query: new URLSearchParams(query),
       headers: {
         host: HOST,
         contentType: "application/json",

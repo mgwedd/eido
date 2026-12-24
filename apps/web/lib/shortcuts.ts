@@ -67,6 +67,7 @@ export function legendGroups(
         { keys: ["a"], label: "Approve with passkey" },
         { keys: ["e"], label: "Edit and approve" },
         { keys: ["r"], label: "Reject" },
+        { keys: ["s"], label: "Skip to the next one" },
         { keys: ["Esc"], label: "Back to the list" },
       ],
     },

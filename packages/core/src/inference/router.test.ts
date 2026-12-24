@@ -7,6 +7,7 @@ import type {
   InferenceTaskKind,
 } from "@eido/schemas"
 import { afterEach, describe, expect, test, vi } from "vitest"
+import { AppleDeclinedError } from "./apple"
 import { fence, toMaterial } from "./fence"
 import { createRemoteClient } from "./remote"
 import { createRoutedClient, matchBucket } from "./router"
@@ -468,6 +469,147 @@ describe("the Apple on-device slot", () => {
     )
     expect(local.requests).toHaveLength(1)
     expect(logs[0]?.fields["provider"]).toBe("apple-on-device")
+  })
+})
+
+describe("a request the Apple model declines", () => {
+  const APPLE_ANSWERS = bucket(["ask.answer"], {
+    name: "apple",
+    provider: "apple-on-device",
+  })
+  const fenced = request("ask.answer", [
+    "Question: ",
+    fence(toMaterial("The rent is due Friday.", { source: "mail" })),
+  ])
+  const declines: ModelClient = {
+    complete: () => Promise.reject(new AppleDeclinedError("fenced_input")),
+  }
+
+  /** A local model that writes `pieces`, one every `everyMs`, unless it is aborted. */
+  function slowLocal(pieces: string[], everyMs: number) {
+    let calls = 0
+    const client: ModelClient = {
+      async complete(_req, opts) {
+        calls += 1
+        for (const piece of pieces) {
+          await new Promise((resolve) => setTimeout(resolve, everyMs))
+          opts?.signal?.throwIfAborted()
+          opts?.onText?.(piece)
+        }
+        return result(pieces.join(""))
+      },
+    }
+    return { client, calls: () => calls }
+  }
+
+  test("streams from the local model, each piece once", async () => {
+    vi.useFakeTimers()
+    const local = slowLocal(["The rent ", "is due ", "Friday."], 10)
+    const { client } = setup([APPLE_ANSWERS], undefined, {
+      apple: declines,
+      local: local.client,
+    })
+    const heard: string[] = []
+    const pending = client.complete(fenced, { onText: (t) => heard.push(t) })
+    await vi.advanceTimersByTimeAsync(20)
+    expect(heard).toEqual(["The rent ", "is due "])
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await pending).text).toBe("The rent is due Friday.")
+    expect(heard).toEqual(["The rent ", "is due ", "Friday."])
+  })
+
+  test("a local run longer than the provider's time limit is neither cut off nor run twice", async () => {
+    vi.useFakeTimers()
+    const local = slowLocal(["a", "b", "c"], 20_000)
+    const { client, logs } = setup([APPLE_ANSWERS], undefined, {
+      apple: declines,
+      local: local.client,
+      remoteTimeoutMs: 30_000,
+    })
+    const pending = client.complete(fenced)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect((await pending).text).toBe("abc")
+    expect(local.calls()).toBe(1)
+    expect(logs).toEqual([])
+  })
+
+  test("an unusable local reply is returned as it is: local does not run again and no vendor is asked", async () => {
+    const { client, local, gate } = setup(
+      [
+        bucket(["ask.plan"], {
+          provider: "apple-on-device",
+          escalateTo: [ANTHROPIC],
+        }),
+      ],
+      undefined,
+      { apple: declines }
+    )
+    const reply = await client.complete({
+      ...request("ask.plan"),
+      jsonSchema: { type: "object" },
+    })
+    expect(reply.text).toBe("local text")
+    expect(local.requests).toHaveLength(1)
+    expect(gate.sent).toEqual([])
+  })
+})
+
+describe("text streamed by a step that then fails", () => {
+  const APPLE = bucket(["ask.answer"], { provider: "apple-on-device" })
+  const writing = (pieces: string[], end: () => Promise<InferenceResult>) =>
+    ({
+      complete: (_req, opts) => {
+        for (const piece of pieces) opts?.onText?.(piece)
+        return end()
+      },
+    }) satisfies ModelClient
+
+  async function heardWith(first: string[], second: string[]) {
+    const heard: string[] = []
+    const { client } = setup([APPLE], undefined, {
+      apple: writing(first, () => Promise.reject(new Error("broke off"))),
+      local: writing(second, () => Promise.resolve(result(second.join("")))),
+    })
+    const reply = await client.complete(request("ask.answer"), {
+      onText: (t) => heard.push(t),
+    })
+    return { heard, reply: reply.text }
+  }
+
+  test("is not repeated by the fallback, which goes on where the text stopped", async () => {
+    expect(
+      await heardWith(["The rent "], ["The ", "rent is ", "due."])
+    ).toEqual({
+      heard: ["The rent ", "is ", "due."],
+      reply: "The rent is due.",
+    })
+  })
+
+  test("is left as it is when the fallback writes something else; the reply replaces it", async () => {
+    expect(await heardWith(["Perhaps "], ["The rent ", "is due."])).toEqual({
+      heard: ["Perhaps "],
+      reply: "The rent is due.",
+    })
+  })
+
+  test("is not heard once the step has timed out", async () => {
+    vi.useFakeTimers()
+    const heard: string[] = []
+    const { client } = setup([APPLE], undefined, {
+      apple: {
+        complete: (_req, opts) =>
+          new Promise(() => {
+            setTimeout(() => opts?.onText?.("late"), 40_000)
+          }),
+      },
+      local: writing(["now"], () => Promise.resolve(result("now"))),
+    })
+    const pending = client.complete(request("ask.answer"), {
+      onText: (t) => heard.push(t),
+    })
+    await vi.advanceTimersByTimeAsync(50_000)
+    await pending
+    expect(heard).toEqual(["now"])
   })
 })
 

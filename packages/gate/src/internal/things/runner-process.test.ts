@@ -4,6 +4,8 @@ import { outcomeUnknown, sentNothing } from "../session-bridge/client"
 import {
   runThingsScript,
   MAX_OUTPUT_BYTES,
+  SCRIPT_TIMEOUT_MS,
+  STOP_WAIT_MS,
   THINGS_WRITE_SCRIPTS,
 } from "./runner"
 
@@ -61,8 +63,49 @@ describe("runThingsScript process handling", () => {
     const promise = runThingsScript("list-areas", [])
     child.stderr.emit("data", Buffer.from("Application isn't running (-1719)"))
     child.emit("close", 1)
+    const error = await promise.catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: "things_unavailable",
+      reason: undefined,
+    })
+  })
+
+  test.each([
+    [
+      "not_open",
+      "1:2: execution error: Things3 got an error: Application isn’t running. (-600)",
+    ],
+    [
+      "not_open",
+      "1:2: execution error: Things3 got an error: Connection is invalid. (-609)",
+    ],
+    [
+      "timeout",
+      "1:2: execution error: Things3 got an error: AppleEvent timed out. (-1712)",
+    ],
+  ])("names %s from osascript's error number", async (reason, stderr) => {
+    const promise = runThingsScript("list-areas", [])
+    child.stderr.emit("data", Buffer.from(`${stderr}\n`))
+    child.emit("close", 1)
     await expect(promise).rejects.toMatchObject({
       code: "things_unavailable",
+      reason,
+    })
+  })
+
+  test("a number in the text of a to-do is not the error's number", async () => {
+    const promise = runThingsScript("list-areas", [])
+    child.stderr.emit(
+      "data",
+      Buffer.from(
+        "1:2: execution error: Things3 got an error: Can’t get “Lorem (-600)”. (-1728)\n"
+      )
+    )
+    child.emit("close", 1)
+    const error = await promise.catch((e: unknown) => e)
+    expect(error).toMatchObject({
+      code: "things_unavailable",
+      reason: undefined,
     })
   })
 
@@ -79,6 +122,7 @@ describe("runThingsScript process handling", () => {
     const hugeChunk = Buffer.alloc(MAX_OUTPUT_BYTES + 10, "x")
     child.stdout.emit("data", hugeChunk)
     expect(child.kill).toHaveBeenCalledWith("SIGKILL")
+    child.emit("close", null)
     const error = await promise.catch((e: unknown) => e)
     expect(error).toMatchObject({
       code: "things_unavailable",
@@ -112,13 +156,59 @@ describe("runThingsScript process handling", () => {
     vi.useFakeTimers()
     try {
       const promise = runThingsScript("list-areas", [])
-      vi.advanceTimersByTime(11_000)
+      vi.advanceTimersByTime(SCRIPT_TIMEOUT_MS)
       expect(child.kill).toHaveBeenCalledWith("SIGKILL")
+      child.emit("close", null)
       const error = await promise.catch((e: unknown) => e)
-      expect(error).toMatchObject({ code: "things_unavailable" })
+      expect(error).toMatchObject({
+        code: "things_unavailable",
+        reason: "timeout",
+      })
       // A script killed at its limit may already have changed Things (#926).
       expect(outcomeUnknown(error)).toBe(true)
       expect(sentNothing(error)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test("a read runs as long as it is allowed to, and no longer", async () => {
+    vi.useFakeTimers()
+    try {
+      const promise = runThingsScript("list-todos", ["Anytime"], {
+        timeoutMs: 45_000,
+      })
+      vi.advanceTimersByTime(44_999)
+      expect(child.kill).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(child.kill).toHaveBeenCalledWith("SIGKILL")
+      child.emit("close", null)
+      await expect(promise).rejects.toMatchObject({ reason: "timeout" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test("a stopped read fails only once its process is gone, or after a second", async () => {
+    vi.useFakeTimers()
+    try {
+      const outcome = async () => {
+        let failed = false
+        runThingsScript("list-tags").catch(() => (failed = true))
+        await vi.advanceTimersByTimeAsync(SCRIPT_TIMEOUT_MS)
+        return () => failed
+      }
+      const closed = await outcome()
+      expect(closed()).toBe(false)
+      child.emit("close", null)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(closed()).toBe(true)
+
+      const stuck = await outcome()
+      await vi.advanceTimersByTimeAsync(STOP_WAIT_MS - 1)
+      expect(stuck()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(stuck()).toBe(true)
     } finally {
       vi.useRealTimers()
     }

@@ -10,6 +10,7 @@ import type { ConnectorProbe } from "../connector-connect"
 import type { ThingsScriptRunner } from "./runner"
 import {
   ThingsError,
+  isWholeTodoRow,
   parseAreaList,
   parseProjectList,
   parseProjectRow,
@@ -30,8 +31,10 @@ export interface ThingsReads {
   listTags(): Promise<GateThingsTagList>
 }
 
+/** `onTodo` hears each to-do Things was asked for by id, when its row is whole. */
 export function createThingsReads(
-  runner: ThingsScriptRunner = runThingsScript
+  runner: ThingsScriptRunner = runThingsScript,
+  onTodo?: (todo: GateThingsTodoItem) => void
 ): ThingsReads {
   return {
     listTodos: async (listName: string): Promise<GateThingsTodoList> => {
@@ -48,7 +51,10 @@ export function createThingsReads(
       const todoRaw = (await runner("get-todo", [id])).trim()
       if (todoRaw.length > 0) {
         const item = parseTodoRow(todoRaw)
-        if (item.id === id) return item
+        if (item.id === id) {
+          if (isWholeTodoRow(todoRaw)) onTodo?.(item)
+          return item
+        }
       }
       const projectRaw = (await runner("get-project", [id])).trim()
       if (projectRaw.length > 0) {
@@ -76,7 +82,8 @@ export function createThingsReads(
  * Explicit owner reconnect (#1021): one read of the areas list, which needs Eido's Automation
  * access to Things and writes nothing. The outcome is bounded: Things content never leaves
  * the probe, and only a refused Automation permission counts as `auth_failed`, so only that
- * lets the check re-enable a connector the gate disabled for it.
+ * lets the check re-enable a connector the gate disabled for it. A Things that did not answer in
+ * time, or is not open, is named as such.
  */
 export function thingsProbe(
   reads: Pick<ThingsReads, "listAreas">
@@ -86,8 +93,10 @@ export function thingsProbe(
       await reads.listAreas()
       return "ok"
     } catch (error) {
-      return error instanceof ThingsError && error.code === "automation_denied"
-        ? "auth_failed"
+      if (!(error instanceof ThingsError)) return "unavailable"
+      if (error.code === "automation_denied") return "auth_failed"
+      return error.reason === "timeout" || error.reason === "not_open"
+        ? error.reason
         : "unavailable"
     }
   }

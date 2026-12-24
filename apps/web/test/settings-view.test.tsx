@@ -19,7 +19,6 @@ import {
   chainBroken,
   chainOk,
   permissions,
-  permissionsNoForbidden,
   revokedPasskey,
 } from "./fixtures/settings"
 import { signedRoots } from "./fixtures/file-roots"
@@ -84,11 +83,11 @@ const healthy: Routes = {
   "/api/core/entities": ok({ entities: [household] }),
 }
 
-async function render() {
+async function render(runningCommit?: string) {
   await act(async () => {
     root.render(
       <ThemeProvider>
-        <SettingsView />
+        <SettingsView runningCommit={runningCommit} />
       </ThemeProvider>
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -236,20 +235,36 @@ test("an empty passkey list says none is enrolled", async () => {
   expect(text()).toContain("No passkey is enrolled.")
 })
 
-test("permissions show each kind's effective tier and the forbidden kinds", async () => {
+test("permissions name each kind of action in words, once, with what Eido does with it", async () => {
   gate(healthy)
   await render()
-  expect(text()).toContain("reminder.create")
-  expect(text()).toContain("Automatic")
-  expect(text()).toContain("Needs approval")
-  const forbidden = container.querySelector('[aria-label="Forbidden kinds"]')
-  expect(forbidden?.textContent).toBe("file.delete")
+  const rows = [
+    ...container.querySelectorAll('[aria-labelledby="settings-assistant"] li'),
+  ].map((row) => row.textContent)
+  expect(rows).toEqual([
+    "Reminders · Create reminderRuns without asking",
+    "Email · SendNeeds approval",
+    "Files · Move file to trashNot allowed",
+  ])
+  expect(
+    container.querySelector(
+      '[aria-label="Why not allowed: Files · Move file to trash"]'
+    )
+  ).not.toBeNull()
 })
 
-test("no forbidden list when no kind is forbidden", async () => {
-  gate({ ...healthy, "/api/gate/permissions": ok(permissionsNoForbidden) })
+test("the way to run without asking comes before the read-only list", async () => {
+  gate(healthy)
   await render()
-  expect(container.querySelector('[aria-label="Forbidden kinds"]')).toBeNull()
+  const section = container.querySelector(
+    '[aria-labelledby="settings-assistant"]'
+  )
+  expect(section?.querySelector("a")?.getAttribute("href")).toBe(
+    "/settings/assistant"
+  )
+  expect(section?.textContent).toMatch(
+    /Claude accessWhat Claude can see and suggest, and what runs without asking.*Reminders · Create reminder/
+  )
 })
 
 test("security shows the chain result, including a broken chain", async () => {
@@ -333,6 +348,13 @@ test("about shows the build's version and id", async () => {
   await render()
   expect(text()).toContain("9.9.9")
   expect(text()).toContain("deadbeef0001")
+})
+
+test("about shows the commit the stack started, not an older one baked into the build", async () => {
+  gate(healthy)
+  await render("0123456789abcdef0123456789abcdef01234567")
+  expect(text()).toContain("0123456789ab")
+  expect(text()).not.toContain("deadbeef0001")
 })
 
 test("no control edits permissions; the passkey controls are Revoke and Add", async () => {
@@ -461,7 +483,9 @@ test("how-it-works tooltip opens from a tap on its focusable trigger", async () 
   )!
   expect(trigger.tagName).toBe("BUTTON")
   act(() => trigger.click())
-  expect(document.body.textContent).toContain("Only the Mac changes them")
+  expect(document.body.textContent).toContain(
+    "This list only changes on the Mac."
+  )
 })
 
 test("data lists the signed folder count and links to Review", async () => {

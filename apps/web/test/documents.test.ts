@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   formatDocumentDate,
   formatDocumentSource,
+  formatDocumentType,
   formatIngestedDate,
   formatSourceLabel,
   isLocalFile,
@@ -43,6 +44,16 @@ describe("documents lib", () => {
     ).toBe("Proton attachment")
     expect(formatDocumentSource("google-drive")).toBe("Drive")
     expect(formatDocumentSource("unknown")).toBe("unknown")
+  })
+
+  test("formatDocumentType names what eido keeps from an app, and leaves the rest as they are", () => {
+    const type = (mime: string, label: "invoice" | null = null) =>
+      formatDocumentType({ mime, type: label })
+    expect(type("application/x-eido-things-todo")).toBe("To-do")
+    expect(type("application/x-eido-calendar-event")).toBe("Event")
+    expect(type("application/x-eido-message")).toBe("Text message")
+    expect(type("application/pdf")).toBe("application/pdf")
+    expect(type("application/x-eido-things-todo", "invoice")).toBe("invoice")
   })
 
   test("formatIngestedDate formats valid dates and falls back for invalid", () => {

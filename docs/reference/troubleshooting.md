@@ -2,13 +2,25 @@
 
 Symptom, cause and fix for the problems an owner meets when running the stack on the Mac.
 
-Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with a fix per failure). In the app, Admin shows the same: the Status tab for processes and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
+Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, Admin shows the same: the Status tab for processes and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
 
 ## The stack is not running
 
 - Symptom: the app answers "Core and llama are not running.", Admin start, stop or restart answers `stack_not_running` ("the gate is not running; start the stack with pnpm stack:prod --background"), or `pnpm stack:status` lists no process.
-- Cause: the gate is not up. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
+- Cause: the gate is not up. With the login agent installed, a process that crashed is started again within about a minute, and after a failed try again 1, 2, 5 and then every 15 minutes later (`heal:` lines in `supervisor.log` say what it did), so a stack that stays down was stopped on purpose or keeps failing to start. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
 - Fix: run `pnpm stack:prod --background`. To start the stack at login on a Mac, run `pnpm stack:install` (`pnpm stack:status` prints "login agent: not installed (pnpm stack:install starts the stack at login)", or "installed but not loaded; pnpm stack:install loads it"). If a process exits at start, the failure line ends with its log path; read that log (see [Log locations](#log-locations)).
+
+## An update stopped with "Kept the version that was running"
+
+- Symptom: `pnpm stack:update` exits 1 with "Kept the version that was running (gate, core, web). Fix that, then run pnpm stack:update again."
+- Cause: a start check or the build of the new version failed. The lines above it name the check and its fix, or are the build's own output. Nothing was stopped.
+- Fix: do what the `fix:` line says (for Tailscale, `open -a Tailscale`) and run `pnpm stack:update` again. If it instead ends with "eido is down", the new version passed its checks and its build but did not come up: run `pnpm stack:doctor`, and read the log the `FAIL` line names.
+
+## The logs have a gap, with `log.lines_dropped`
+
+- Symptom: a process log holds a `log.lines_dropped` record with a count of `lines`.
+- Cause: the disk was full. Process logs drop lines then instead of stopping the service. The gate's audit log does not: with no room to write it, the gate refuses the action.
+- Fix: free disk space.
 
 ## A setting change had no effect
 
@@ -28,13 +40,13 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 - Cause: the gate's read proxy refused the request. The codes and what they mean:
   - `connector_unknown`: not pinned; connect it on `/connectors`, and the gate pins it.
   - `connector_disabled`: the gate turned it off, usually after a manifest change; review and re-pin it on `/connectors`.
-  - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff. `connector_backoff` is the wait after one failure.
+  - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff, and also when you approve or retry a write once the backoff is over. `connector_backoff` is the wait after one failure.
   - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect the connector in Admin, Connectors (check the network first for `token_refresh_failed`).
   - `control_state_unverified`: the control checkpoint does not verify, so nothing is routed; see `infra/control-checkpoint.md`.
-  - `global_host_denied`, `connector_host_denied`, `connector_route_denied`, `operation_route_denied`: the host, method or path is outside the allowlist or the pinned manifest; re-pin after a manifest change.
+  - `global_host_denied`, `connector_host_denied`, `connector_route_denied`, `operation_route_denied`: the host, method or path is outside the allowlist or the pinned manifest; re-pin after a manifest change. When SimpleFIN is refused this way and Eido's reviewed manifest is newer than the pin and covers the read, the gate turns the connector off as Needs review, and Review and re-pin on `/connectors` fixes it.
   - `write_operation_denied`: the request matches a write; the egress proxy serves reads only.
   - `daily_limit`: the connector's daily request budget is spent and resets tomorrow (`EIDO_GOOGLE_DAILY_REQUESTS`, ADR 0014 Google).
-  - `upstream_timeout`, `upstream_failure`: the provider did not answer or failed; wait and retry.
+  - `upstream_timeout`, `upstream_failure`: the provider did not answer or failed; wait and retry. When the connector's last error is `unreachable`, no connection was opened: the Mac is offline, or its network asks for a sign-in first. Eido tries again every minute.
 - Fix: the fix is the one named per code. The Admin Dev tab (under `next dev`) shows the hint for each code. The audit row keeps only a hash of the reason, so the code is found in the connector's last error and core's log.
 
 ## The llama LaunchAgent is not installed
@@ -42,6 +54,12 @@ Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with 
 - Symptom: starting llama from Admin answers "com.eido.llama-server is not installed; run pnpm --filter @eido/infra llama install", or "llama-server runs under launchd, on macOS only so far (#629)" on another platform.
 - Cause: the `com.eido.llama-server` LaunchAgent was never installed, or you are not on a Mac. Until a model is downloaded and the agent installed, inference is off and the stack starts without it.
 - Fix: run `pnpm --filter @eido/infra llama install`, then `pnpm --filter @eido/infra llama status`. Download and switch models from Admin, Model (or `llama fetch` and `llama use <id>`); the steps are in `infra/llama-server.md`. A model that has not passed the chat template check is refused.
+
+## Things does not answer
+
+- Symptom: Connectors says "Things took too long to answer." or "Things is not answering.", or core's log has `things_sync_failed`.
+- Cause: a long list (every to-do in it takes about a dozen questions, and Things answers one at a time), a message or window in Things that waits for you, or macOS asking whether `node` may control Things.
+- Fix: look at the Mac's screen, then run `pnpm stack:gate connect things`. It reads the short list of areas and changes nothing in Things. `healthy` means that access works and Things answers, so a long list is the cause. `auth_failed` means macOS refused: turn on Things under `node` in System Settings, Privacy & Security, Automation. `timeout` means that even a short question gets no answer: quit and open Things. `not_open` means that Things is not running.
 
 ## Messages: the reader is missing or has no Full Disk Access
 

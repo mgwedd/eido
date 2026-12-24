@@ -3,6 +3,8 @@ import path from "node:path"
 import { runInNewContext } from "node:vm"
 import { TRACE_HEADER, isTraceId } from "@eido/schemas"
 import { describe, expect, test } from "vitest"
+import { REFRESH_MESSAGE } from "../hooks/use-refresh-on-return"
+import { QUEUE_TAG } from "../lib/queue/app-badge"
 
 type Kind = "static" | "navigation" | "api-read" | "network-only"
 type Request = {
@@ -26,7 +28,7 @@ const source = readFileSync(
   "utf8"
 )
 const exported: unknown = runInNewContext(
-  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, newTraceId, TRACE_HEADER, APPROVAL_QUEUE_URL, SIGN_IN_URL, ACTIVITY_URL })`,
+  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, newTraceId, TRACE_HEADER, APPROVAL_QUEUE_URL, SIGN_IN_URL, ACTIVITY_URL, QUEUE_TAG })`,
   { URL, crypto }
 )
 const {
@@ -40,12 +42,17 @@ const {
   APPROVAL_QUEUE_URL,
   SIGN_IN_URL,
   ACTIVITY_URL,
+  QUEUE_TAG: SW_QUEUE_TAG,
 } = exported as {
   classifyRequest: (request: Request) => Kind
   isCacheableResponse: (response: Response) => boolean
-  notificationForPush: (
-    payload: string
-  ) => { title: string; body: string | undefined; url: string } | null
+  notificationForPush: (payload: string) => {
+    title: string
+    body: string | undefined
+    url: string
+    tag: string
+    badge?: number
+  } | null
   recordProbeReceipt: (
     store: ReceiptStore,
     payload: string,
@@ -61,6 +68,7 @@ const {
   APPROVAL_QUEUE_URL: string
   SIGN_IN_URL: string
   ACTIVITY_URL: string
+  QUEUE_TAG: string
 }
 
 describe("trace id (issue 1194)", () => {
@@ -182,12 +190,18 @@ describe("push notification routing", () => {
       title: "Eido approval queue",
       body: "2 approvals are waiting for your review.",
       url: "/queue",
+      tag: "eido-queue",
+      badge: 2,
     })
     expect(notificationForPush('{"v":1,"pending":1}')).toEqual({
       title: "Eido approval queue",
       body: "1 approval is waiting for your review.",
       url: "/queue",
+      tag: "eido-queue",
+      badge: 1,
     })
+    // The app closes the queue's alerts by the tag the worker gave them.
+    expect(QUEUE_TAG).toBe(SW_QUEUE_TAG)
   })
 
   test("rejects malformed and non-exact payloads", () => {
@@ -204,6 +218,7 @@ describe("push notification routing", () => {
       title: "Eido recovery started",
       body: undefined,
       url: "/unlock",
+      tag: "eido-recovery",
     })
   })
 
@@ -223,9 +238,12 @@ describe("push notification routing", () => {
   })
 
   test.each([
-    ["refused", "Not sent: the gate refused it. Tap to review."],
-    ["failed", "Failed: nothing was sent. Tap to review."],
-    ["unknown", "Not sure it went through. Check before trying again."],
+    [
+      "refused",
+      "A change was stopped before anything was sent. Tap to see why.",
+    ],
+    ["failed", "A change did not go through. Tap to see why."],
+    ["unknown", "Not sure a change went through. Tap to say whether it did."],
   ])(
     "shows the %s execution alert with its own copy and the activity page",
     (outcome, body) => {
@@ -233,6 +251,7 @@ describe("push notification routing", () => {
         title: "Eido",
         body,
         url: "/activity",
+        tag: "eido-execution",
       })
     }
   )
@@ -252,6 +271,21 @@ describe("push notification routing", () => {
     ).toBeNull()
   })
 
+  test("shows the stopped connector alert, without saying which, and the connectors page", () => {
+    expect(notificationForPush('{"v":1,"connector":"stopped"}')).toEqual({
+      title: "Eido",
+      body: "A connector stopped and needs you. Tap to fix it.",
+      url: "/connectors",
+      tag: "eido-connector",
+    })
+    for (const payload of [
+      '{"v":1,"connector":"gmail"}',
+      '{"v":2,"connector":"stopped"}',
+      '{"v":1,"connector":"stopped","name":"gmail"}',
+    ])
+      expect(notificationForPush(payload), payload).toBeNull()
+  })
+
   test("notification clicks target the approval queue", () => {
     expect(APPROVAL_QUEUE_URL).toBe("/queue")
     expect(SIGN_IN_URL).toBe("/unlock")
@@ -267,7 +301,11 @@ describe("push notification routing", () => {
     const opened: string[] = []
     const focused: string[] = []
     const shown: { title: string; options: unknown }[] = []
-    let windows: { url: string; focus: () => Promise<void> }[] = []
+    let windows: {
+      url: string
+      focus: () => Promise<void>
+      postMessage: (message: unknown) => void
+    }[] = []
     const worker = {
       location: { origin: ORIGIN },
       registration: {
@@ -309,7 +347,9 @@ describe("push notification routing", () => {
       {
         title: "Eido",
         options: {
-          body: "Not sure it went through. Check before trying again.",
+          body: "Not sure a change went through. Tap to say whether it did.",
+          tag: "eido-execution",
+          renotify: true,
           data: { url: "/activity" },
         },
       },
@@ -333,11 +373,12 @@ describe("push notification routing", () => {
           focused.push("activity")
           return Promise.resolve()
         },
+        postMessage: (message) => focused.push(String(message)),
       },
     ]
     click(event)
     await waited
-    expect(focused).toEqual(["activity"])
+    expect(focused).toEqual([REFRESH_MESSAGE, "activity"])
     expect(opened).toEqual([`${ORIGIN}/activity`])
   })
 
@@ -390,6 +431,8 @@ describe("push notification routing", () => {
     expect(shown[0]?.title).toBe("Eido recovery started")
     expect(shown[0]?.options).toEqual({
       body: undefined,
+      tag: "eido-recovery",
+      renotify: true,
       data: { url: "/unlock" },
     })
 
@@ -426,6 +469,7 @@ describe("push notification routing", () => {
           focused.push("queue")
           return Promise.resolve()
         },
+        postMessage: (message: unknown) => focused.push(String(message)),
       },
     ]
     const worker = {
@@ -463,7 +507,8 @@ describe("push notification routing", () => {
     }
     click(event)
     await waited
-    expect(focused).toEqual(["queue"])
+    // An open page is told to read again: a focus alone would leave what it showed before the push.
+    expect(focused).toEqual([REFRESH_MESSAGE, "queue"])
     expect(opened).toEqual([])
     windows = []
     click(event)
@@ -498,6 +543,7 @@ describe("push probe notification (#40)", () => {
       title: "Eido push check",
       body: undefined,
       url: APPROVAL_QUEUE_URL,
+      tag: "eido-probe",
     })
   })
 
@@ -660,7 +706,12 @@ function fakeIndexedDb() {
 }
 
 describe("service worker probe handling (#40)", () => {
-  function boot(accept: () => boolean) {
+  function boot(
+    accept: () => boolean,
+    badge: (count: number) => Promise<void> = () => Promise.resolve()
+  ) {
+    const badges: number[] = []
+    const opened: string[] = []
     const workerSource = readFileSync(
       path.join(__dirname, "..", "public", "sw.js"),
       "utf8"
@@ -682,7 +733,20 @@ describe("service worker probe handling (#40)", () => {
           return Promise.resolve()
         },
       },
-      clients: { matchAll: () => Promise.resolve([]), claim: () => undefined },
+      navigator: {
+        setAppBadge: (count: number) => {
+          badges.push(count)
+          return badge(count)
+        },
+      },
+      clients: {
+        matchAll: () => Promise.resolve([]),
+        claim: () => undefined,
+        openWindow: (url: string) => {
+          opened.push(url)
+          return Promise.resolve()
+        },
+      },
       addEventListener: (name: string, listener: (event: unknown) => void) => {
         listeners.set(name, listener)
       },
@@ -712,19 +776,25 @@ describe("service worker probe handling (#40)", () => {
         return Promise.resolve({ ok: accept() })
       },
     })
-    async function push(payload: string): Promise<void> {
-      const listener = listeners.get("push")
-      if (listener === undefined) throw new Error("push listener is missing")
+    async function dispatch(name: string, data: object): Promise<void> {
+      const listener = listeners.get(name)
+      if (listener === undefined) throw new Error(`no ${name} listener`)
       let waited: Promise<unknown> | undefined
       listener({
-        data: { text: () => payload },
+        ...data,
         waitUntil: (promise: Promise<unknown>) => {
           waited = promise
         },
       })
       await waited
     }
-    return { db, shown, posts, push }
+    const push = (payload: string) =>
+      dispatch("push", { data: { text: () => payload } })
+    const click = (url: string) =>
+      dispatch("notificationclick", {
+        notification: { close: () => undefined, data: { url } },
+      })
+    return { db, shown, posts, badges, opened, push, click }
   }
 
   test("shows the probe, logs its receipt and uploads it to the gate with the session cookie", async () => {
@@ -734,7 +804,12 @@ describe("service worker probe handling (#40)", () => {
     expect(w.shown).toEqual([
       {
         title: "Eido push check",
-        options: { body: undefined, data: { url: "/queue" } },
+        options: {
+          body: undefined,
+          tag: "eido-probe",
+          renotify: true,
+          data: { url: "/queue" },
+        },
       },
     ])
     expect(w.posts).toHaveLength(1)
@@ -780,5 +855,30 @@ describe("service worker probe handling (#40)", () => {
     expect(w.shown).toHaveLength(1)
     expect(w.posts).toEqual([])
     expect(w.db.rows.size).toBe(0)
+  })
+
+  test("puts the pending count on the app icon, and no other push touches it", async () => {
+    const w = boot(() => true)
+    await w.push('{"v":1,"pending":3}')
+    await w.push('{"v":1,"execution":"failed"}')
+    await w.push('{"v":1,"connector":"stopped"}')
+    await w.push(PROBE)
+    expect(w.badges).toEqual([3])
+    expect(w.shown).toHaveLength(4)
+  })
+
+  test("a browser that refuses the badge still shows the alert", async () => {
+    const w = boot(
+      () => true,
+      () => Promise.reject(new Error("not allowed"))
+    )
+    await expect(w.push('{"v":1,"pending":1}')).resolves.toBeUndefined()
+    expect(w.shown).toHaveLength(1)
+  })
+
+  test("clicking a stopped connector alert opens the connectors page", async () => {
+    const w = boot(() => true)
+    await w.click("/connectors")
+    expect(w.opened).toEqual([`${ORIGIN}/connectors`])
   })
 })
