@@ -268,7 +268,7 @@ final class ApprovalModel {
         } catch {
             work = nil
             switch error {
-            case APIError.unreachable, APIError.invalidResponse, is CancellationError:
+            case _ where APIError.isUnclear(error):
                 isSpent = true
                 step = .unconfirmed("No answer came back, so this may or may not be turned down.")
                 changed()

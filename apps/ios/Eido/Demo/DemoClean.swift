@@ -171,8 +171,9 @@ enum DemoClean {
     }
 
     private static func save(_ body: JSONValue, _ world: inout DemoWorld) -> DemoReply {
-        guard let letters = body["letters"]?.string, let days = body["days"]?.number else { return .refuse(400, "invalid") }
-        guard world.clean.gone[letters] == nil else { return .refuse(409, "conflict") }
+        guard let letters = body["letters"]?.string, let days = body["days"]?.number else { return .refuse(400, "invalid_request") }
+        guard world.clean.gone[letters] == nil else { return .refuse(409, "clean_letters_taken") }
+        guard world.clean.shares[letters] != nil || world.clean.shares.count < 100 else { return .refuse(409, "clean_full") }
         var share = world.clean.shares[letters] ?? State.Share(savedAt: world.now, expiresAt: world.now, items: [:])
         share.expiresAt = world.now.addingTimeInterval(days * 86_400)
         share.items.merge(items(body["items"])) { _, last in last }
@@ -186,13 +187,23 @@ enum DemoClean {
     }
 
     private static func list(_ state: State) -> DemoReply {
-        let shares = state.shares.sorted { $0.value.savedAt > $1.value.savedAt }.map { letters, share -> JSONValue in
+        .ok(["shares": .array(rows(state.shares))])
+    }
+
+    private static func rows(_ shares: [String: State.Share]) -> [JSONValue] {
+        shares.sorted { $0.value.savedAt > $1.value.savedAt }.map { letters, share -> JSONValue in
             [
                 "letters": .string(letters), "savedAt": demoStamp(share.savedAt), "expiresAt": demoStamp(share.expiresAt),
                 "count": .number(Double(share.items.count)), "preview": .array(preview(share.items)),
             ]
         }
-        return .ok(["shares": .array(shares)])
+    }
+
+    private struct StandIn {
+        let range: NSRange
+        let type: String
+        let letters: String?
+        let number: Int
     }
 
     private static func restore(_ body: JSONValue, _ state: State) -> DemoReply {
@@ -202,44 +213,57 @@ enum DemoClean {
         if let open = body["open"], let letters = open["letters"]?.string {
             known[letters, default: [:]].merge(items(open["items"])) { _, last in last }
         }
+        guard let regex = try? NSRegularExpression(pattern: #"\[([A-Za-z ]+?) ([A-Z]{3})?(\d{1,4})\]"#)
+        else { return .refuse(500, "internal") }
+        let tokens = regex.matches(in: text, range: NSRange(location: 0, length: whole.length)).map { match -> StandIn in
+            let letters = match.range(at: 2)
+            return StandIn(
+                range: match.range, type: whole.substring(with: match.range(at: 1)),
+                letters: letters.location == NSNotFound ? nil : whole.substring(with: letters),
+                number: Int(whole.substring(with: match.range(at: 3))) ?? 0)
+        }
+        // The answer belongs to one text: the picked one, the open one, or the one it names most.
+        // Another text's details wait for the owner's word.
+        var named: [String: Int] = [:]
+        for token in tokens {
+            if let letters = token.letters, known[letters]?[token.number] != nil { named[letters, default: 0] += 1 }
+        }
         let picked = body["picked"]?.string
+        var own = picked ?? named.max { $0.value < $1.value }?.key
+        if picked == nil, let open = body["open"]?["letters"]?.string, named[open] != nil { own = open }
+        var allowed = Set(body["also"]?.strings ?? [])
+        if let own { allowed.insert(own) }
         var pieces: [JSONValue] = []
         var back: [String: Set<Int>] = [:]
         var gone: Set<String> = []
-        var hasBare = false
         var at = 0
         func say(_ kind: String, _ raw: String, _ shown: String, _ more: [String: JSONValue] = [:]) {
             var piece: [String: JSONValue] = ["kind": .string(kind), "raw": .string(raw), "text": .string(shown)]
             piece.merge(more) { _, last in last }
             pieces.append(.object(piece))
         }
-        guard let regex = try? NSRegularExpression(pattern: #"\[([A-Za-z ]+?) ([A-Z]{3})?(\d{1,4})\]"#)
-        else { return .refuse(500, "internal") }
-        for match in regex.matches(in: text, range: NSRange(location: 0, length: whole.length)) {
-            if match.range.location > at {
-                let before = whole.substring(with: NSRange(location: at, length: match.range.location - at))
+        for token in tokens {
+            if token.range.location > at {
+                let before = whole.substring(with: NSRange(location: at, length: token.range.location - at))
                 say("text", before, before)
             }
-            at = match.range.location + match.range.length
-            let raw = whole.substring(with: match.range)
-            let type = whole.substring(with: match.range(at: 1))
-            let number = Int(whole.substring(with: match.range(at: 3))) ?? 0
-            let hasLetters = match.range(at: 2).location != NSNotFound
-            let letters = hasLetters ? whole.substring(with: match.range(at: 2)) : picked
-            guard let letters else {
-                hasBare = true
+            at = token.range.location + token.range.length
+            let raw = whole.substring(with: token.range)
+            guard let letters = token.letters ?? picked else {
                 say("left", raw, raw, ["why": "unknown"])
                 continue
             }
             if state.gone[letters] != nil, known[letters] == nil {
                 gone.insert(letters)
                 say("left", raw, raw, ["why": "gone"])
-            } else if let item = known[letters]?[number] {
-                if item.type == type {
-                    back[letters, default: []].insert(number)
+            } else if let item = known[letters]?[token.number] {
+                if !allowed.contains(letters) {
+                    say("left", raw, raw, ["why": "other"])
+                } else if item.type == token.type {
+                    back[letters, default: []].insert(token.number)
                     say("back", raw, item.value)
                 } else {
-                    say("ask", raw, item.value, ["standIn": .string("[\(item.type) \(letters)\(number)]")])
+                    say("ask", raw, item.value, ["standIn": .string("[\(item.type) \(letters)\(token.number)]")])
                 }
             } else {
                 say("left", raw, raw, ["why": "unknown"])
@@ -263,12 +287,18 @@ enum DemoClean {
                 ]
             }
         }
-        let unused = back.flatMap { letters, numbers in
-            (known[letters] ?? [:]).filter { !numbers.contains($0.key) }.map { JSONValue.string($0.value.value) }
+        var unused: [JSONValue] = []
+        if let own, let table = known[own] {
+            for (number, item) in table.sorted(by: { $0.key < $1.key }) where back[own]?.contains(number) != true {
+                unused.append(.string(item.value))
+            }
         }
+        let others = state.shares.filter { named[$0.key] != nil && !allowed.contains($0.key) }
+        let hasBare = tokens.contains { $0.letters == nil }
         return .ok([
             "pieces": .array(pieces), "found": .array(found), "gone": .array(deleted), "unused": .array(unused),
-            "pick": .bool(hasBare && back.isEmpty && gone.isEmpty && picked == nil),
+            "others": .array(rows(others)),
+            "pick": .bool(hasBare && named.isEmpty && gone.isEmpty && picked == nil),
         ])
     }
 }

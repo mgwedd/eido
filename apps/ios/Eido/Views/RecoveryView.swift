@@ -56,6 +56,7 @@ struct RecoveryView: View {
                 Section { Text(message).foregroundStyle(Palette.stopped) }
                     .accessibilityLabel("Recovery problem: \(message)")
             }
+            if model.unsettled == .recovery { SetupCheck(model: model) }
         }
         .navigationTitle("Recover")
         .onAppear { if server.isEmpty, let origin = model.recoveryOrigin ?? model.origin { server = origin.string } }
@@ -122,6 +123,8 @@ struct RecoveryView: View {
             "This device cannot make a Secure Enclave key. Eido needs an iPhone with Face ID and a passcode."
         case .cancelled: "Face ID was cancelled. Recovery is still pending."
         case .biometryFailed: "Face ID did not match. Recovery is still pending."
+        case .unconfirmed: SetupCheck.unconfirmed
+        case .notSetUp: SetupCheck.notSetUp
         case .failed: "Recovery failed. Check the status and try again."
         }
     }

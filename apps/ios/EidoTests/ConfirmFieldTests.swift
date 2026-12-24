@@ -102,6 +102,24 @@ struct ConfirmFieldTests {
         #expect(signer.signCount == 1)
     }
 
+    @Test("a flagged document is signed for when the gate does not say what it wants, and an unflagged one is not", arguments: [
+        true, false,
+    ])
+    func flaggedWithoutWord(isFlagged: Bool) async throws {
+        let server = EditServer()
+        let signer = SoftwareSigner(hasKey: true)
+        let text = payload("amount", amountRead)
+        let approval = try CheckedApproval(PreparedApproval(
+            intentId: "edit-1", kind: "confirm.field", origin: "task", payload: text, payloadHash: editHash(text),
+            nonce: "n", documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil,
+            injection: isFlagged ? InjectionFlag(reasons: ["fence-tag"]) : nil, confirm: nil))
+        let model = ConfirmFieldModel(
+            session: try editSession(server.transport, signer: signer), approval: approval,
+            field: try #require(ConfirmField(approval)))
+        #expect(await model.confirm())
+        #expect(signer.signCount == (isFlagged ? 1 : 0))
+    }
+
     @Test("a correction is sent as it was typed, and a due date as its day")
     func corrects() async throws {
         let server = EditServer()
@@ -157,6 +175,8 @@ struct ConfirmFieldTests {
         let model = try openModel("amount", amountRead, server: server)
         #expect(await model.confirm() == false)
         #expect(model.isSaved)
+        #expect(model.problem?.message
+            == "The value is saved, but this card may still be open. Try again to close it.")
         server.silence("decision", false)
         #expect(await model.confirm())
         #expect(server.writes.map(\.path) == [Self.confirmPath, Self.decisionPath, Self.decisionPath])

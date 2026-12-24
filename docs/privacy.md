@@ -10,21 +10,30 @@ Eido for iPhone is the phone side of eido, an assistant that runs on your own Ma
 
 ## What stays on your iPhone
 
-- **Settings:** your Mac's address, whether the app is set up (and, if it stopped being, why), and whether you chose the light or dark look.
+- **Settings:** your Mac's address, whether the app is set up (and, if not, why), whether you locked it, and whether you chose the light or dark look.
 - **A key**, made in the Secure Enclave. It never leaves the iPhone, and each use needs Face ID.
-- **Session cookies** from your Mac, which last up to 12 hours.
+- **Session cookies** from your Mac, which last up to 12 hours. Locking eido deletes them.
 
-Everything else, such as your messages to eido, its answers, your calendar and your approvals, is read from your Mac and held in memory only. It is gone when you lock eido, when your session ends or when the app closes. The app writes no logs. What you ask in the chat, and the answers, are kept on your Mac.
+Everything else, such as your messages to eido, its answers, your calendar and your approvals, is read from your Mac and held in memory only. It is gone when you lock eido, when the app closes, or when your session ends, which takes 12 hours at most. If the app is asleep at that moment, it goes as soon as the app wakes, also without a network. The app writes no logs, and it covers its screen in the app switcher. What you ask in the chat, and the answers, are kept on your Mac.
+
+A recovery key is shown once, held in memory until you say you stored it, and never written to the iPhone's storage.
 
 ## Voice
 
 When you tap Talk, your speech is turned into text on the iPhone. The audio is not sent anywhere, and the app does not store it. The text goes to your Mac, like a question you type.
 
-If you ask through Siri instead, Apple handles what you say to Siri under its own terms. Eido then sends the question to your Mac.
+If you ask through Siri or Shortcuts instead, Apple handles what you say under its own terms. Eido sends the question to your Mac and hands the answer back to Siri or your shortcut, so that it can be spoken. An answer can quote your mail, so the iPhone must be unlocked.
 
 ## Copying
 
-When you copy a cleaned text, it goes to the iPhone's clipboard, where the app you paste it into can read it. A text with your real details put back stays off your other devices, and is cleared after 10 minutes.
+Nothing is copied unless you copy it. There are two kinds of copies:
+
+- **Ordinary:** a cleaned text, a reply, or words you select yourself. These go to the iPhone's clipboard like any other copy, so Apple's Universal Clipboard may carry them to your other devices.
+- **Private:** a text with your real details put back, or a recovery key. The buttons for these keep the copy on this iPhone and clear it after 10 minutes.
+
+An app you paste into can read what you paste, whichever kind it is.
+
+Cleaning happens on your Mac. The app sends your text there and keeps it only in memory. Your Mac keeps the way back, the stand-ins with the details they replace, for as long as you choose, or not at all.
 
 ## Notifications
 

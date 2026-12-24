@@ -56,6 +56,8 @@ final class AskModel {
         var state: State
         /// The state of each follow-up of an answered turn, by its position in the answer.
         var proposals: [Int: Proposal] = [:]
+        /// The owner said it and did not type it.
+        var isSpoken = false
     }
 
     private(set) var entries: [Entry] = []
@@ -155,7 +157,7 @@ final class AskModel {
     /// cancelled before it was answered.
     func sendSpoken(_ question: String) async -> State? {
         guard !isPending, !question.isEmpty, question.count <= Self.maxQuestionLength else { return nil }
-        let entry = Entry(question: question, state: .pending)
+        let entry = Entry(question: question, state: .pending, isSpoken: true)
         entries.append(entry)
         run(entry.id)
         await task?.value
@@ -212,14 +214,15 @@ final class AskModel {
     }
 
     private func run(_ id: Entry.ID) {
-        guard let question = entries.first(where: { $0.id == id })?.question else { return }
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
         let threadId = threadId
         task = Task { [core] in
             let state: State
             do {
-                state = .answered(try await core.ask(question, conversationId: threadId) { [weak self] text in
-                    self?.append(text, to: id)
-                })
+                let answer = try await core.ask(
+                    entry.question, conversationId: threadId, spoken: entry.isSpoken
+                ) { [weak self] text in self?.append(text, to: id) }
+                state = .answered(answer)
             } catch is CancellationError {
                 return
             } catch APIError.unreachable {

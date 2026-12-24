@@ -9,7 +9,9 @@ import Foundation
 enum CeremonyType: String, Sendable {
     /// Enrolment, a proof of possession of the new key.
     case create = "eido.device.create"
-    /// Every later assertion: login, step-up, approval.
+    /// Opening a session. The gate picks this challenge, so its type is one no approval takes.
+    case login = "eido.device.login"
+    /// An approval or a change to eido's settings.
     case get = "eido.device.get"
 }
 

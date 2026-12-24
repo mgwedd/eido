@@ -21,6 +21,7 @@ final class DeviceSpeechRecognizer: SpeechRecognizing {
     private var session = 0
     private var latest = ""
     private var tapInstalled = false
+    private(set) var cancelsEcho = false
 
     init(locale: Locale = .current) {
         recognizer = SFSpeechRecognizer(locale: locale)
@@ -140,16 +141,16 @@ final class DeviceSpeechRecognizer: SpeechRecognizing {
     }
 
     /// Opens the microphone and feeds each buffer to the request. The echo canceller keeps the
-    /// spoken answer out of what is heard, so speaking over the answer is recognised as speech.
+    /// spoken answer out of what is heard. Hardware that has none can't: the loop then listens only
+    /// while nothing is spoken.
     private func configureAudio(feeding request: SFSpeechAudioBufferRecognitionRequest) throws {
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(
             .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try audio.setActive(true)
         let input = engine.inputNode
-        // Without voice processing the answer would be heard as the owner speaking. It can fail on
-        // hardware that has none; recognition still works, barge-in then relies on the earpiece.
         try? input.setVoiceProcessingEnabled(true)
+        cancelsEcho = input.isVoiceProcessingEnabled
         let sink = TapBox(request)
         input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
             sink.value.append(buffer)

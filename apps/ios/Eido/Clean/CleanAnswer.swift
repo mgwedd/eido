@@ -37,11 +37,12 @@ private struct CleanRestoredView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if restored.pick { CleanPick(model: model) }
+            others
             asks
             VStack(alignment: .leading, spacing: 8) {
                 PartTitle(text: "With your details")
+                // Not selectable: the system's own Copy would send the details to other devices.
                 Text(drawn)
-                    .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
                     .background(Palette.control, in: RoundedRectangle(cornerRadius: 12))
@@ -52,12 +53,31 @@ private struct CleanRestoredView: View {
                 ) { model.copyAnswer() }
                 .buttonStyle(.primary)
                 if model.isAnswerCopied {
-                    Text("It stays on this iPhone and leaves the clipboard after 10 minutes.")
+                    Text(verbatim: SystemPasteboard.privateNote)
                         .font(.subheadline)
                         .foregroundStyle(Palette.muted)
                 }
             }
-            notes
+            rows(CleanAnswerText.notes(on: restored))
+            let left = CleanAnswerText.left(in: restored)
+            if !left.isEmpty {
+                DisclosureGroup(left.count == 1 ? "1 left as it came" : "\(left.count) left as they came") { rows(left) }
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.muted)
+                    .frame(minHeight: 44)
+            }
+        }
+    }
+
+    /// Other saved texts the answer names, each let in only by a press.
+    private var others: some View {
+        ForEach(restored.others) { share in
+            Button {
+                model.putBack(share.letters)
+            } label: {
+                Text(verbatim: CleanAnswerText.putBack(share)).multilineTextAlignment(.leading)
+            }
+            .buttonStyle(.outline)
         }
     }
 
@@ -101,8 +121,7 @@ private struct CleanRestoredView: View {
     }
 
     @ViewBuilder
-    private var notes: some View {
-        let lines = CleanAnswerText.notes(on: restored)
+    private func rows(_ lines: [CleanAnswerText.Note]) -> some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(lines.indices, id: \.self) { index in
@@ -153,6 +172,24 @@ enum CleanAnswerText {
         let text: String
     }
 
+    /// "Put back Kai Mercer, $60 too, shared Dec 21"
+    static func putBack(
+        _ share: CleanShare, now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current
+    ) -> String {
+        let day = LibraryDate.day(share.savedAt, now: now, locale: locale, timeZone: timeZone)
+        return "Put back \(CleanText.name(share.preview, count: share.count)) too" + (day.map { ", shared \($0)" } ?? "")
+    }
+
+    /// Each stretch that stayed as it came, once, with why. A deleted text has a note of its own.
+    static func left(in restored: CleanRestored) -> [Note] {
+        var said: Set<String> = []
+        return restored.pieces.compactMap { piece in
+            guard piece.kind == .left, piece.why != "gone", said.insert(piece.raw).inserted else { return nil }
+            let state: FlowState = piece.why == "figure" || piece.why == "other" ? .waiting : .stopped
+            return Note(state: state, text: "“\(piece.raw)” \(CleanText.why(piece.why))")
+        }
+    }
+
     static func notes(
         on restored: CleanRestored, now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current
     ) -> [Note] {
@@ -165,12 +202,6 @@ enum CleanAnswerText {
         }
         notes += restored.gone.map {
             Note(state: .stopped, text: "The text you shared \(day($0.savedAt)) was deleted \(day($0.deletedAt)), so its details can't come back.")
-        }
-        var said: Set<String> = []
-        for piece in restored.pieces where piece.kind == .left && piece.why != "gone" {
-            guard said.insert(piece.raw).inserted else { continue }
-            let state: FlowState = piece.why == "figure" ? .waiting : .stopped
-            notes.append(Note(state: state, text: "“\(piece.raw)” \(CleanText.why(piece.why))"))
         }
         if !restored.unused.isEmpty {
             notes.append(Note(state: .done, text: "Not mentioned: \(restored.unused.joined(separator: ", "))."))

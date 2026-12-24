@@ -205,8 +205,8 @@ final class ConnectionsModel {
             do {
                 answer = try await model.session.core.api.exchange(
                     .post, "/api/core/connectors/simplefin/sync", body: Data("{}".utf8), timeout: 90)
-            } catch APIError.unreachable {
-                throw Said(text: "No answer came back, so it is not known whether the bank was read.")
+            } catch let error where APIError.isUnclear(error) {
+                throw Said(text: BankSync.unknown)
             }
             let result = try? JSONDecoder().decode(BankSync.self, from: answer.body)
             model.notice = BankSync.notice(status: answer.status, result)
@@ -230,7 +230,7 @@ final class ConnectionsModel {
             } catch {
                 throw Said(text: YouText.notSaved(error))
             }
-            guard saved.entityId == business.id else { throw Said(text: "Not saved. Try again.") }
+            guard saved.entityId == business.id else { throw Said(text: YouText.notSaved(APIError.invalidResponse)) }
             model.notice = Notice(text: "Saved. It applies from the next sync.", isProblem: false)
         }
     }
@@ -299,7 +299,10 @@ struct BankSync: Decodable, Equatable, Sendable {
     let reason: String?
     let nextSyncAt: String?
 
-    /// 200 must say synced, and 409 refused with a reason; anything else failed.
+    static let unknown = "No answer came back, so it is not known whether the bank was read."
+
+    /// 200 must say synced, and 409 refused with a reason. Any other 4xx failed; what is left may have
+    /// read the bank all the same.
     static func notice(status: Int, _ result: BankSync?) -> ConnectionsModel.Notice {
         let next = result?.nextSyncAt.flatMap(ISODate.parse)?.formatted(date: .omitted, time: .shortened)
         switch (status, result?.status, result?.reason) {
@@ -313,8 +316,10 @@ struct BankSync: Decodable, Equatable, Sendable {
             return .init(text: "The bank connection is paused or failing. Nothing was synced.", isProblem: true)
         case (409, "refused", "sync_failed"):
             return .init(text: "The sync failed. Nothing was synced.", isProblem: true)
-        default:
+        case (400..<500, _, _):
             return .init(text: "eido could not sync the bank.", isProblem: true)
+        default:
+            return .init(text: unknown, isProblem: true)
         }
     }
 

@@ -42,8 +42,9 @@ struct EnrolmentView: View {
                     Section {
                         Text(message).foregroundStyle(Palette.stopped)
                     }
-                    .accessibilityLabel("Enrolment failed: \(message)")
+                    .accessibilityLabel("Enrolment problem: \(message)")
                 }
+                if model.unsettled != nil { SetupCheck(model: model) }
                 Section {
                     Button(action: enrol) {
                         HStack {
@@ -94,7 +95,32 @@ struct EnrolmentView: View {
             "This device cannot make a Secure Enclave key. Eido needs an iPhone with Face ID and a passcode."
         case .cancelled: "Face ID was cancelled. This device is not enrolled."
         case .biometryFailed: "Face ID did not match. This device is not enrolled."
+        case .unconfirmed: SetupCheck.unconfirmed
+        case .notSetUp: SetupCheck.notSetUp
         case .failed: "Enrolment failed. Make a new code on the Mac and try again."
+        }
+    }
+}
+
+/// The way out when the answer to a new key was lost: a login with it says whether the Mac took it.
+struct SetupCheck: View {
+    let model: AppModel
+
+    static let unconfirmed =
+        "No answer came back, so it is not known whether this iPhone was set up. Check again when your Mac can be reached. You need no new code for that."
+    static let notSetUp = "The answer was lost, and your Mac does not know this iPhone. It was not set up, so start again."
+
+    var body: some View {
+        Section {
+            Button {
+                Task { await model.checkSetup() }
+            } label: {
+                HStack {
+                    Text("Check again with Face ID")
+                    if model.isBusy { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(model.isBusy)
         }
     }
 }

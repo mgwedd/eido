@@ -18,15 +18,30 @@ private final class CleanFakeMac: @unchecked Sendable {
     private let lock = NSLock()
     private var sent: [(path: String, body: [String: Any])] = []
     private var statuses: [String: [Int]] = [:]
+    private var codes: [String: String] = [:]
+    private var gates: [String: AsyncGate] = [:]
     private var letterRuns = ["WXV", "KRT", "ZHC"]
     var namesBody = #"{"names":[{"type":"Person","value":"Ada"}],"complete":true}"#
     var detailsBody: String?
-    var restoreBody = #"{"pieces":[],"found":[],"gone":[],"unused":[],"pick":false}"#
+    var restoreBody = #"{"pieces":[],"found":[],"gone":[],"unused":[],"others":[],"pick":false}"#
 
-    lazy var transport = FakeTransport { [self] request in answer(request) }
+    lazy var transport = FakeTransport { [self] request in
+        let reply = answer(request)
+        lock.withLock { gates.removeValue(forKey: request.url?.path ?? "") }?.wait()
+        return reply
+    }
 
-    /// Answers `path` with these statuses first, then with 200. 0 stands for no answer at all.
-    func fail(_ path: String, with codes: [Int]) { lock.withLock { statuses[path] = codes } }
+    /// Answers `path` with these statuses first, then with 200. `code` is what the gate calls it.
+    func fail(_ path: String, with failures: [Int], code: String = "internal") {
+        lock.withLock {
+            statuses[path] = failures
+            codes[path] = code
+        }
+    }
+
+    /// Holds back the next answer at `path`.
+    func hold(_ path: String, until gate: AsyncGate) { lock.withLock { gates[path] = gate } }
+    func isHolding(_ path: String) -> Bool { lock.withLock { gates[path] == nil } }
 
     func bodies(_ path: String) -> [[String: Any]] { lock.withLock { sent.filter { $0.path == path }.map(\.body) } }
 
@@ -43,7 +58,9 @@ private final class CleanFakeMac: @unchecked Sendable {
             sent.append((path, body))
             if let status = statuses[path]?.first {
                 statuses[path]?.removeFirst()
-                if status != 200 { return (status, Data()) }
+                if status != 200 {
+                    return (status, Data(#"{"error":{"code":"\#(codes[path] ?? "")","message":"No."}}"#.utf8))
+                }
             }
             switch path {
             case "/api/gate/clean/find":
@@ -62,7 +79,7 @@ private final class CleanFakeMac: @unchecked Sendable {
 }
 
 @MainActor
-private final class CleanFakePasteboard: CleanPasteboard {
+private final class CleanFakePasteboard: Pasteboard {
     private(set) var puts: [(text: String, isPrivate: Bool)] = []
     func put(_ text: String, isPrivate: Bool) { puts.append((text, isPrivate)) }
 }
@@ -194,12 +211,47 @@ struct CleanModelTests {
         model.setStop(0)
         let ada = try #require(model.found?.details.first { $0.value == "Ada" })
         model.toggle(ada)
-        mac.fail("/api/gate/clean/save", with: [409])
+        mac.fail("/api/gate/clean/save", with: [409], code: "clean_letters_taken")
         await model.copy()
         #expect(mac.bodies("/api/gate/clean/save").compactMap { $0["letters"] as? String } == ["WXV", "KRT"])
         #expect(
             pasteboard.puts.map(\.text)
                 == ["[Person KRT1] owes $5 on acct 4471 by Friday, call 555-0142. Ill now. Code is [password removed]"])
+    }
+
+    @Test("when the Mac holds no more saved texts, that is told and nothing is copied")
+    func savedTextsFull() async throws {
+        let model = try await checked()
+        mac.fail("/api/gate/clean/save", with: [409], code: "clean_full")
+        await model.copy()
+        #expect(pasteboard.puts.isEmpty)
+        #expect(mac.bodies("/api/gate/clean/save").count == 1)
+        #expect(model.copied
+            == .failed("Your Mac keeps no more saved texts, so nothing was copied. Delete one below first."))
+    }
+
+    @Test("what changed while the way back was being saved is not copied, and copying again takes it as it is now", arguments: [
+        "the dial", "a tap", "the days",
+    ])
+    func movedWhileSaving(_ change: String) async throws {
+        let model = try await checked()
+        model.setStop(5)
+        let gate = AsyncGate()
+        mac.hold("/api/gate/clean/save", until: gate)
+        let copying = Task { await model.copy() }
+        #expect(await waitUntil { mac.isHolding("/api/gate/clean/save") })
+        switch change {
+        case "the dial": model.setStop(6)
+        case "a tap": model.toggle(try #require(model.found?.details.first { $0.value == "Friday" }))
+        default: model.days = 30
+        }
+        gate.open()
+        await copying.value
+        #expect(pasteboard.puts.isEmpty)
+        #expect(model.copied == .failed("The text or a setting changed meanwhile, so nothing was copied."))
+        await model.copy()
+        #expect(pasteboard.puts.map { $0.text.contains("Friday") } == [change == "the days"])
+        #expect(model.copied == .yes(days: change == "the days" ? 30 : 7))
     }
 
     @Test("names that could not all be read are said to be missing, and the text can still be copied")
@@ -267,8 +319,38 @@ struct CleanModelTests {
     func missingWord() async throws {
         let model = try await checked()
         #expect(!model.hide("Harbor"))
+        #expect(model.wordProblem == "That isn't in your text.")
         #expect(!model.hide("  "))
         #expect(model.words.isEmpty)
+    }
+
+    @Test("a word the Mac did not hide is told to the owner and not kept as hidden")
+    func wordNotHidden() async throws {
+        let model = try await checked()
+        // "all" stands only inside "call".
+        #expect(model.hide("all"))
+        #expect(await waitUntil { model.canCopy })
+        #expect(mac.bodies("/api/gate/clean/find").last?["words"] as? [String] == ["all"])
+        #expect(model.wordProblem == "Not hidden: “all”. Your Mac did not find it as a word of its own.")
+        #expect(model.words.isEmpty)
+    }
+
+    @Test("a word that is hidden already, as part of something else, is no problem")
+    func wordHiddenAlready() async throws {
+        let model = try await checked()
+        #expect(model.hide("x9k"))
+        #expect(await waitUntil { model.canCopy })
+        #expect(model.wordProblem == nil)
+    }
+
+    @Test("past the last word there is room for, the owner is told that it is not hidden")
+    func tooManyWords() async throws {
+        let text = (1...101).map { "word\($0)x" }.joined(separator: " ")
+        let model = try await checked(text)
+        for number in 1...100 { #expect(model.hide("word\(number)x")) }
+        #expect(!model.hide("word101x"))
+        #expect(model.wordProblem == "“word101x” was not hidden. You can add 100 words at most.")
+        #expect(model.words.count == 100)
     }
 
     @Test("another text starts with nothing of the last one")
@@ -291,7 +373,7 @@ struct CleanModelTests {
     {"pieces":[{"kind":"text","raw":"Hi ","text":"Hi "},{"kind":"back","raw":"[Person WXV1]","text":"Ada"},
     {"kind":"ask","raw":"[Date WXV2]","text":"$5","standIn":"[Amount WXV2]"},
     {"kind":"left","raw":"[Person WXV9]","text":"[Person WXV9]","why":"unknown"}],
-    "found":[{"letters":"WXV","back":1,"preview":["Ada"]}],"gone":[],"unused":["4471"],"pick":false}
+    "found":[{"letters":"WXV","back":1,"preview":["Ada"]}],"gone":[],"unused":["4471"],"others":[],"pick":false}
     """#
 
     @Test("the open text goes along, so its answer comes back unsaved, and without the password")
@@ -345,6 +427,39 @@ struct CleanModelTests {
         #expect(mac.bodies("/api/gate/clean/restore").last?["picked"] as? String == "KRT")
     }
 
+    @Test("another saved text's details come back only once the owner lets them in, for this answer alone")
+    func putsBackAnother() async throws {
+        mac.restoreBody = #"""
+        {"pieces":[{"kind":"left","raw":"[Person KRT1]","text":"[Person KRT1]","why":"other"}],"found":[],"gone":[],
+        "unused":[],"pick":false,"others":[{"letters":"KRT","savedAt":"2026-12-21T15:00:00.000Z",
+        "expiresAt":"2026-12-28T15:00:00.000Z","count":3,"preview":["Kai Mercer"]}]}
+        """#
+        let model = try model()
+        model.answer = "Hi [Person KRT1]"
+        #expect(await waitUntil { model.restored != nil })
+        #expect(mac.bodies("/api/gate/clean/restore").last?["also"] == nil)
+        let restored = try #require(model.restored)
+        #expect(restored.others.map(\.letters) == ["KRT"])
+        model.putBack("KRT")
+        #expect(await waitUntil { model.restored != nil })
+        #expect(mac.bodies("/api/gate/clean/restore").last?["also"] as? [String] == ["KRT"])
+        model.answer = "Bye [Person KRT1]"
+        #expect(await waitUntil { model.restored != nil })
+        #expect(mac.bodies("/api/gate/clean/restore").last?["also"] == nil)
+    }
+
+    @Test("a button names the other text by what is in it, and one the Mac can't read now has a name too")
+    func otherTextNames() throws {
+        let now = try #require(ISODate.parse("2026-12-24T12:00:00Z"))
+        let other = CleanShare(
+            letters: "KRT", savedAt: "2026-12-21T15:00:00.000Z", expiresAt: "2026-12-28T15:00:00.000Z", count: 3,
+            preview: ["Kai Mercer"])
+        #expect(CleanAnswerText.putBack(other, now: now, locale: Locale(identifier: "en_US"), timeZone: .gmt)
+            == "Put back Kai Mercer and more too, shared Dec 21")
+        // While the Mac's keychain is locked it sends no count and no preview.
+        #expect(CleanText.name([], count: 0) == "A saved text")
+    }
+
     @Test("an answer the Mac could not restore stays on the screen")
     func restoreFails() async throws {
         mac.fail("/api/gate/clean/restore", with: [500])
@@ -363,25 +478,29 @@ struct CleanModelTests {
         #expect(model.found?.letters == "KRT")
     }
 
-    @Test("what an answer's notes say: what came back, what is gone, and each left stand-in once")
+    @Test("what an answer's notes say: what came back and what is gone; what was left stands apart, each once")
     func notes() throws {
         let restored = try JSONDecoder().decode(CleanRestored.self, from: Data(#"""
         {"pieces":[{"kind":"left","raw":"[Person ZHC9]","text":"[Person ZHC9]","why":"unknown"},
         {"kind":"left","raw":"[Person ZHC9]","text":"[Person ZHC9]","why":"unknown"},
         {"kind":"left","raw":"[Date MPD2]","text":"[Date MPD2]","why":"gone"},
+        {"kind":"left","raw":"[Person WXV1]","text":"[Person WXV1]","why":"other"},
         {"kind":"left","raw":"$71","text":"$71","why":"figure"}],
         "found":[{"letters":"KRT","back":2,"savedAt":"2026-12-21T15:00:00.000Z","preview":["Kai Mercer","$60"]}],
         "gone":[{"letters":"MPD","savedAt":"2026-12-01T15:00:00.000Z","deletedAt":"2026-12-08T15:00:00.000Z"}],
-        "unused":["Sunday"],"pick":false}
+        "unused":["Sunday"],"others":[],"pick":false}
         """#.utf8))
         let now = try #require(ISODate.parse("2026-12-24T12:00:00Z"))
         let notes = CleanAnswerText.notes(on: restored, now: now, locale: Locale(identifier: "en_US"), timeZone: .gmt)
         #expect(notes == [
             .init(state: .done, text: "Kai Mercer, $60, shared Dec 21. 2 put back."),
             .init(state: .stopped, text: "The text you shared Dec 1 was deleted Dec 8, so its details can't come back."),
-            .init(state: .stopped, text: "“[Person ZHC9]” is not one of yours. The other AI may have made it up."),
-            .init(state: .waiting, text: "“$71” was not in what you shared, so check it."),
             .init(state: .done, text: "Not mentioned: Sunday."),
+        ])
+        #expect(CleanAnswerText.left(in: restored) == [
+            .init(state: .stopped, text: "“[Person ZHC9]” is not one of yours. The other AI may have made it up."),
+            .init(state: .waiting, text: "“[Person WXV1]” belongs to another text you saved."),
+            .init(state: .waiting, text: "“$71” was not in what you shared, so check it."),
         ])
     }
 

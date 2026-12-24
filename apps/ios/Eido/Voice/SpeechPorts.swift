@@ -40,6 +40,9 @@ protocol SpeechRecognizing: AnyObject {
     /// Asks for microphone and speech-recognition permission when it is not decided yet.
     /// Returns nil when listening can start, else the reason it cannot.
     func authorize() async -> VoiceNotice?
+    /// True when the app's own voice is kept out of what is heard, so listening can go on while it
+    /// speaks. Known once a session has started.
+    var cancelsEcho: Bool { get }
     /// Starts one recognition session. Events arrive until `stop()`; none after it.
     func start(_ handler: @escaping @MainActor (RecognitionEvent) -> Void)
     /// Ends the audio. The session answers with `.final` for what it heard.

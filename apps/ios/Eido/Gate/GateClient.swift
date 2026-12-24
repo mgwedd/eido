@@ -78,9 +78,11 @@ struct GateClient: Sendable {
         try await api.post("/api/gate/auth/login", body: LoginBody(assertion: assertion))
     }
 
-    /// Ends this device's session on the gate.
-    func logOut() async throws {
-        let _: LoggedOut = try await api.post("/api/gate/auth/logout", body: NoFields(), timeout: 5)
+    /// Ends the session that `cookies` opened. They have left this iPhone by then, so the request
+    /// carries them itself.
+    func logOut(carrying cookies: [String: String]) async throws {
+        let _: LoggedOut = try await api.post(
+            "/api/gate/auth/logout", body: NoFields(), carrying: cookies, timeout: 5)
     }
 
     /// Starts the recovery delay. The gate answers one generic 403 for any refusal.

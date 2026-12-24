@@ -4,8 +4,9 @@ import Observation
 enum Phase: Equatable {
     case launching
     case enrolment
-    /// Shown once, after the gate's first enrolment. Held in memory only.
-    case recoveryKey(String)
+    /// Shown once, after the gate's first enrolment or a recovery. Held in memory only. Nil: the gate
+    /// made one, and it was lost on the way here.
+    case recoveryKey(String?)
     case locked
     case ready(until: Date)
 }
@@ -18,6 +19,10 @@ enum EnrolmentFailure: Equatable {
     case secureEnclaveUnavailable
     case cancelled
     case biometryFailed
+    /// No clear answer came back after the key was sent, so the gate may have taken it.
+    case unconfirmed
+    /// The answer was lost, and a login with the key showed that the gate does not know it.
+    case notSetUp
     case failed
 }
 
@@ -58,6 +63,9 @@ enum RecoveryNotice: Equatable {
     case secureEnclaveUnavailable
     case cancelled
     case biometryFailed
+    /// As in `EnrolmentFailure`.
+    case unconfirmed
+    case notSetUp
     case failed
 }
 
@@ -74,8 +82,10 @@ struct AppDependencies: Sendable {
     let signer: any DeviceSigner
     let store: any SettingsStore
     let now: @Sendable () -> Date
-    /// Drops the gate's cookies for an origin, so an old session cannot outlive its enrolment.
-    let forgetSession: @Sendable (ServerOrigin) -> Void
+    /// Drops the gate's cookies for an origin, so an old session cannot outlive its enrolment. Returns
+    /// them as the header that sends them, for telling the gate to end that session; empty when there
+    /// were none.
+    let forgetSession: @Sendable (ServerOrigin) -> [String: String]
     /// Make the speech parts of a voice loop. Tests pass fakes; the app passes the device's.
     let makeRecognizer: @MainActor @Sendable () -> any SpeechRecognizing
     let makeSynthesizer: @MainActor @Sendable () -> any SpeechSynthesizing
@@ -87,9 +97,11 @@ struct AppDependencies: Sendable {
             store: UserDefaultsSettings(),
             now: { Date() },
             forgetSession: { origin in
-                guard let url = origin.url("/api/gate") else { return }
                 let storage = HTTPCookieStorage.shared
-                for cookie in storage.cookies(for: url) ?? [] { storage.deleteCookie(cookie) }
+                guard let url = origin.url("/api/gate"), let cookies = storage.cookies(for: url), !cookies.isEmpty
+                else { return [:] }
+                for cookie in cookies { storage.deleteCookie(cookie) }
+                return HTTPCookie.requestHeaderFields(with: cookies)
             },
             makeRecognizer: { DeviceSpeechRecognizer() },
             makeSynthesizer: { DeviceSpeechSynthesizer() }
@@ -111,6 +123,8 @@ final class AppModel {
     private(set) var recoveryWindow: RecoveryWindow?
     private(set) var recoveryOrigin: ServerOrigin?
     private(set) var recoveryNotice: RecoveryNotice?
+    /// The gate may have taken this iPhone's key, and `checkSetup` finds out.
+    private(set) var unsettled: UnsettledSetup?
     private(set) var isBusy = false
     /// Present only while a session is open: everything read from the Mac leaves memory with it.
     private(set) var session: Session?
@@ -129,6 +143,13 @@ final class AppModel {
     var signingOut: (() async -> Void)?
 
     private let dependencies: AppDependencies
+    /// Goes up when the owner locks the app, signs in or takes this iPhone off, so an answer the gate
+    /// gave before that opens and closes nothing.
+    private var turn = 0
+    /// How many logins in a row the gate refused.
+    private var refusals = 0
+    /// Waits for the open session to end.
+    private var ending: Task<Void, Never>?
 
     init(dependencies: AppDependencies) {
         self.dependencies = dependencies
@@ -143,6 +164,10 @@ final class AppModel {
     func start() async {
         let store = dependencies.store
         guard store.isEnrolled, let origin = store.origin else {
+            if let setup = store.unsettled, store.origin != nil, dependencies.signer.hasKey() {
+                unsettled = setup
+                enrolmentFailure = .unconfirmed
+            }
             show(.enrolment)
             return
         }
@@ -151,6 +176,11 @@ final class AppModel {
             return
         }
         self.origin = origin
+        if store.isLockedByOwner {
+            // The app may have been closed before the lock was through.
+            lock(nil)
+            await endSession(at: origin)
+        }
         await refreshSession(whenUnreachable: .offline)
     }
 
@@ -159,73 +189,146 @@ final class AppModel {
     func refreshSession(whenUnreachable notice: LockNotice? = nil) async {
         // The demo has no session on a gate.
         guard !isDemo else { return }
+        lockIfEnded()
         switch phase {
         case .launching, .locked, .ready: break
         case .enrolment, .recoveryKey: return
         }
         guard let gate = gateClient() else { return }
         let launching = phase == .launching
+        let asked = turn
         do {
             let status = try await gate.status()
+            guard asked == turn else { return }
+            let isHeld = dependencies.store.isLockedByOwner
             if status.revoked && !status.enrolled {
                 await lose(.revoked)
-            } else if let ends = status.sessionExpiresAt.flatMap(ISODate.parse),
+            } else if !isHeld, let ends = status.sessionExpiresAt.flatMap(ISODate.parse),
                       ends > dependencies.now() {
                 open(until: ends)
+            } else if isHeld {
+                lock(lockNotice)
             } else {
                 // A cold start with no session is the ordinary unlock, not a lost session.
                 lock(launching ? nil : .sessionEnded)
             }
         } catch {
             // Offline on launch: nothing is known, so ask for the unlock. Later, keep the screen.
-            if launching { lock(notice ?? .offline) }
+            if launching, phase == .launching { lock(notice ?? .offline) }
         }
     }
 
-    /// Face ID, then a signed login. A valid session skips the prompt.
+    /// Locks an open session whose time is over, without asking the gate: off the network nothing
+    /// else would close it.
+    func lockIfEnded() {
+        guard let left = timeLeft, left <= 0 else { return }
+        lock(.sessionEnded)
+    }
+
+    /// Seconds until the open session ends. Nil when none is open.
+    private var timeLeft: TimeInterval? {
+        guard case .ready(let ends) = phase else { return nil }
+        return ends.timeIntervalSince(dependencies.now())
+    }
+
+    /// Locks at the end of the session while the app stays in front.
+    private func lockAtEnd() {
+        ending?.cancel()
+        ending = Task { [weak self] in
+            while !Task.isCancelled, let left = self?.timeLeft, left > 0 {
+                try? await Task.sleep(for: .seconds(left))
+            }
+            guard !Task.isCancelled else { return }
+            self?.lockIfEnded()
+        }
+    }
+
+    /// Face ID, then a signed login. A valid session skips the prompt, unless the owner locked the app.
     func unlock() async {
         guard !isBusy, let origin, let gate = gateClient() else { return }
         isBusy = true
         defer { isBusy = false }
+        let asked = turn
         do {
             let status = try await gate.status()
-            if let ends = status.sessionExpiresAt.flatMap(ISODate.parse), ends > dependencies.now() {
+            guard asked == turn else { return }
+            if !dependencies.store.isLockedByOwner, let ends = status.sessionExpiresAt.flatMap(ISODate.parse),
+               ends > dependencies.now() {
                 open(until: ends)
                 return
             }
-            let signer = dependencies.signer
-            guard let spki = WireFormat.spki(x963PublicKey: try signer.publicKey()) else {
-                await lose(.keyLost)
+            let ends = try await signIn(to: gate, at: origin, reason: "Unlock Eido")
+            guard asked == turn else {
+                // The owner locked the app again meanwhile, so this session goes too.
+                await endSession(at: origin)
                 return
             }
-            let challenge = try await gate.loginOptions()
-            let ceremony = WireFormat.ceremony(
-                type: .get, challenge: challenge.challenge, rpId: challenge.rpId, origin: origin)
-            let signature = try await signer.sign(ceremony.signedMessage, reason: "Unlock Eido")
-            let session = try await gate.login(
-                assertion: DeviceAssertion(
-                    credentialId: WireFormat.credentialId(spki: spki),
-                    authenticatorData: Base64URL.encode(ceremony.authenticatorData),
-                    clientDataJSON: Base64URL.encode(ceremony.clientDataJSON),
-                    signature: Base64URL.encode(signature)))
-            guard let ends = ISODate.parse(session.expiresAt) else { throw APIError.invalidResponse }
+            signedIn()
             open(until: ends)
         } catch {
-            await handleUnlockFailure(error)
+            guard asked == turn else { return }
+            await handleUnlockFailure(error, from: gate)
         }
     }
 
-    private func handleUnlockFailure(_ error: any Error) async {
+    /// The gate refused a login itself, not one of the steps before it.
+    private struct LoginRefused: Error {}
+
+    /// Signs the gate's login challenge with the device key, after Face ID, and returns when the
+    /// session ends.
+    private func signIn(to gate: GateClient, at origin: ServerOrigin, reason: String) async throws -> Date {
+        let signer = dependencies.signer
+        guard let spki = WireFormat.spki(x963PublicKey: try signer.publicKey()) else {
+            throw DeviceKeyError.keyMissing
+        }
+        let challenge = try await gate.loginOptions()
+        let ceremony = WireFormat.ceremony(
+            type: .login, challenge: challenge.challenge, rpId: challenge.rpId, origin: origin)
+        let signature = try await signer.sign(ceremony.signedMessage, reason: reason)
+        let assertion = DeviceAssertion(
+            credentialId: WireFormat.credentialId(spki: spki),
+            authenticatorData: Base64URL.encode(ceremony.authenticatorData),
+            clientDataJSON: Base64URL.encode(ceremony.clientDataJSON),
+            signature: Base64URL.encode(signature))
+        let session: GateSession
+        do {
+            session = try await gate.login(assertion: assertion)
+        } catch APIError.http(status: 403, _) {
+            throw LoginRefused()
+        }
+        guard let ends = ISODate.parse(session.expiresAt) else { throw APIError.invalidResponse }
+        return ends
+    }
+
+    /// Face ID just opened a session, so an earlier lock no longer holds.
+    private func signedIn() {
+        turn += 1
+        refusals = 0
+        dependencies.store.isLockedByOwner = false
+    }
+
+    private func handleUnlockFailure(_ error: any Error, from gate: GateClient) async {
         switch error {
         case DeviceKeyError.keyMissing: await lose(.keyLost)
         case DeviceKeyError.cancelled: lockNotice = .cancelled
         case DeviceKeyError.biometryFailed: lockNotice = .biometryFailed
         case APIError.unreachable: lockNotice = .offline
-        // The gate gives one generic refusal for an unknown, revoked or wrong-origin key. The
-        // origin matched at enrolment, so the key is the cause.
-        case APIError.http(status: 403, _): await lose(.revoked)
+        case is LoginRefused:
+            let asked = turn
+            let isUnknown = await isKeyUnknown(to: gate)
+            guard asked == turn else { return }
+            if isUnknown { await lose(.revoked) } else { lockNotice = .failed }
         default: lockNotice = .failed
         }
+    }
+
+    /// The gate refuses a key it does not know and a challenge that ran out in the same words. It is
+    /// the key when no device is set up any more, or when a second login in a row is refused too.
+    private func isKeyUnknown(to gate: GateClient) async -> Bool {
+        refusals += 1
+        if refusals > 1 { return true }
+        guard let status = try? await gate.status() else { return false }
+        return !status.enrolled
     }
 
     // MARK: Enrolment
@@ -246,34 +349,121 @@ final class AppModel {
         }
         isBusy = true
         defer { isBusy = false }
-        let signer = dependencies.signer
-        var madeKey = false
         do {
             let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
             let challenge = try await gate.enrolOptions(code: code)
-            let point = try await signer.createKey()
-            madeKey = true
-            guard let spki = WireFormat.spki(x963PublicKey: point) else {
+            let registration = try await newKey(for: challenge, at: origin, reason: "Enrol this iPhone with Eido")
+            let answer = try await send(.enrolment, to: origin) {
+                try await gate.enrol(code: code, registration: registration)
+            }
+            guard let result = answer, let ends = ISODate.parse(result.expiresAt) else {
+                await settle(.enrolment, at: origin)
+                return
+            }
+            enrolled()
+            if let key = result.recoveryKey { showRecoveryKey(key, until: ends) } else { open(until: ends) }
+        } catch {
+            enrolmentFailure = Self.enrolmentFailure(for: error)
+        }
+    }
+
+    /// Makes a Secure Enclave key in place of any earlier one, and signs the proof of possession
+    /// (Face ID). A failure leaves no key.
+    private func newKey(
+        for challenge: GateChallenge, at origin: ServerOrigin, reason: String
+    ) async throws -> DeviceRegistration {
+        let signer = dependencies.signer
+        forgetSetup()
+        do {
+            guard let spki = WireFormat.spki(x963PublicKey: try await signer.createKey()) else {
                 throw DeviceKeyError.keyMissing
             }
             let ceremony = WireFormat.ceremony(
                 type: .create, challenge: challenge.challenge, rpId: challenge.rpId, origin: origin)
-            let signature = try await signer.sign(
-                ceremony.signedMessage, reason: "Enrol this iPhone with Eido")
-            let result = try await gate.enrol(
-                code: code,
-                registration: DeviceRegistration(
-                    credentialId: WireFormat.credentialId(spki: spki),
-                    clientDataJSON: Base64URL.encode(ceremony.clientDataJSON),
-                    authenticatorData: Base64URL.encode(ceremony.authenticatorData),
-                    publicKey: Base64URL.encode(spki),
-                    signature: Base64URL.encode(signature)))
-            guard let ends = ISODate.parse(result.expiresAt) else { throw APIError.invalidResponse }
-            enrolled(at: origin, until: ends, recoveryKey: result.recoveryKey)
+            let signature = try await signer.sign(ceremony.signedMessage, reason: reason)
+            return DeviceRegistration(
+                credentialId: WireFormat.credentialId(spki: spki),
+                clientDataJSON: Base64URL.encode(ceremony.clientDataJSON),
+                authenticatorData: Base64URL.encode(ceremony.authenticatorData),
+                publicKey: Base64URL.encode(spki),
+                signature: Base64URL.encode(signature))
         } catch {
-            if madeKey { signer.deleteKey() }
-            enrolmentFailure = Self.enrolmentFailure(for: error)
+            signer.deleteKey()
+            throw error
         }
+    }
+
+    /// Sends the new key. From here the gate may know it, so only a refusal deletes it. Nil when no
+    /// clear answer came back.
+    private func send<Answer: Sendable>(
+        _ setup: UnsettledSetup, to origin: ServerOrigin, _ request: @MainActor () async throws -> Answer
+    ) async throws -> Answer? {
+        let store = dependencies.store
+        if let previous = store.origin, previous != origin { _ = dependencies.forgetSession(previous) }
+        store.origin = origin
+        self.origin = origin
+        // Stored first: the app can be closed before the answer comes.
+        store.unsettled = setup
+        do {
+            return try await request()
+        } catch let error where APIError.isUnclear(error) {
+            return nil
+        } catch {
+            dropKey()
+            throw error
+        }
+    }
+
+    /// Finds out whether the gate took the key it was sent, by signing in with it.
+    private func settle(_ setup: UnsettledSetup, at origin: ServerOrigin) async {
+        let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
+        do {
+            let ends = try await signIn(to: gate, at: origin, reason: "Check whether this iPhone is set up")
+            let lostKey = try await cameWithRecoveryKey(setup, gate: gate)
+            recoveryWindow = nil
+            recoveryOrigin = nil
+            enrolled()
+            if lostKey { showRecoveryKey(nil, until: ends) } else { open(until: ends) }
+        } catch {
+            switch error {
+            case is LoginRefused, DeviceKeyError.keyMissing:
+                dropKey()
+                enrolmentFailure = .notSetUp
+                if setup == .recovery { recoveryNotice = .notSetUp }
+            default:
+                unsettled = setup
+                enrolmentFailure = .unconfirmed
+                if setup == .recovery { recoveryNotice = .unconfirmed }
+            }
+        }
+    }
+
+    /// The gate makes a recovery key with every recovery, and with an enrolment only for its first
+    /// device, which is then the one key it lists.
+    private func cameWithRecoveryKey(_ setup: UnsettledSetup, gate: GateClient) async throws -> Bool {
+        guard setup == .enrolment else { return true }
+        let list: DeviceKeyList = try await gate.api.get("/api/gate/passkeys")
+        return list.passkeys.count == 1
+    }
+
+    /// Asks again whether the gate took this iPhone's key. Needs no new code.
+    func checkSetup() async {
+        guard !isBusy, let setup = unsettled, let origin else { return }
+        enrolmentFailure = nil
+        recoveryNotice = nil
+        isBusy = true
+        defer { isBusy = false }
+        await settle(setup, at: origin)
+    }
+
+    private func dropKey() {
+        dependencies.signer.deleteKey()
+        forgetSetup()
+    }
+
+    private func forgetSetup() {
+        dependencies.store.unsettled = nil
+        unsettled = nil
     }
 
     private static func enrolmentFailure(for error: any Error) -> EnrolmentFailure {
@@ -287,28 +477,25 @@ final class AppModel {
         }
     }
 
-    /// The device key is now the gate's credential: remember the origin, and show a new recovery
-    /// key once before the session opens.
-    private func enrolled(at origin: ServerOrigin, until ends: Date, recoveryKey: String?) {
-        if let previous = dependencies.store.origin, previous != origin {
-            dependencies.forgetSession(previous)
-        }
-        dependencies.store.origin = origin
+    /// The device key is now the gate's credential, and its session is open.
+    private func enrolled() {
+        forgetSetup()
+        signedIn()
         dependencies.store.isEnrolled = true
         dependencies.store.loss = nil
-        self.origin = origin
         loss = nil
-        if let recoveryKey {
-            pendingSession = ends
-            show(.recoveryKey(recoveryKey))
-        } else {
-            open(until: ends)
-        }
+        enrolmentFailure = nil
+        recoveryNotice = nil
+    }
+
+    private func showRecoveryKey(_ key: String?, until ends: Date) {
+        pendingSession = ends
+        show(.recoveryKey(key))
     }
 
     private var pendingSession: Date?
 
-    /// The owner has saved the recovery key; it is dropped from memory.
+    /// The owner has saved the recovery key, or read that it was lost; it is dropped from memory.
     func recoveryKeySaved() {
         open(until: pendingSession ?? dependencies.now().addingTimeInterval(12 * 3600))
         pendingSession = nil
@@ -351,7 +538,8 @@ final class AppModel {
     /// Reads the pending window again: on return to the foreground and on request. A window that
     /// is gone was cancelled elsewhere, completed elsewhere, or lapsed.
     func refreshRecovery(keepingNotice: Bool = false) async {
-        guard !isBusy, let origin = recoveryOrigin, recoveryWindow != nil else { return }
+        // While it is not known whether this iPhone finished it, a window that is gone was not cancelled.
+        guard !isBusy, let origin = recoveryOrigin, recoveryWindow != nil, unsettled != .recovery else { return }
         isBusy = true
         defer { isBusy = false }
         let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
@@ -382,40 +570,27 @@ final class AppModel {
             return
         }
         isBusy = true
-        let signer = dependencies.signer
-        var madeKey = false
         do {
             let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
             let challenge = try await gate.recoverOptions(recoveryKey: key)
-            let point = try await signer.createKey()
-            madeKey = true
-            guard let spki = WireFormat.spki(x963PublicKey: point) else {
-                throw DeviceKeyError.keyMissing
+            let registration = try await newKey(for: challenge, at: origin, reason: "Recover Eido on this iPhone")
+            let completed = try await send(.recovery, to: origin) {
+                try await gate.recoverComplete(recoveryKey: key, registration: registration)
             }
-            let ceremony = WireFormat.ceremony(
-                type: .create, challenge: challenge.challenge, rpId: challenge.rpId, origin: origin)
-            let signature = try await signer.sign(
-                ceremony.signedMessage, reason: "Recover Eido on this iPhone")
-            let completed = try await gate.recoverComplete(
-                recoveryKey: key,
-                registration: DeviceRegistration(
-                    credentialId: WireFormat.credentialId(spki: spki),
-                    clientDataJSON: Base64URL.encode(ceremony.clientDataJSON),
-                    authenticatorData: Base64URL.encode(ceremony.authenticatorData),
-                    publicKey: Base64URL.encode(spki),
-                    signature: Base64URL.encode(signature)))
-            guard let ends = ISODate.parse(completed.expiresAt) else { throw APIError.invalidResponse }
-            isBusy = false
-            recoveryWindow = nil
-            recoveryOrigin = nil
-            enrolled(at: origin, until: ends, recoveryKey: completed.recoveryKey)
+            if let completed, let ends = ISODate.parse(completed.expiresAt) {
+                recoveryWindow = nil
+                recoveryOrigin = nil
+                enrolled()
+                showRecoveryKey(completed.recoveryKey, until: ends)
+            } else {
+                await settle(.recovery, at: origin)
+            }
         } catch {
-            if madeKey { signer.deleteKey() }
-            isBusy = false
             recoveryNotice = Self.recoveryNotice(for: error)
-            // A refusal may mean the window was cancelled or lapsed: show what the gate holds now.
-            if recoveryNotice == .refused { await refreshRecovery(keepingNotice: true) }
         }
+        isBusy = false
+        // A refusal may mean the window was cancelled or lapsed: show what the gate holds now.
+        if recoveryNotice == .refused || recoveryNotice == .notSetUp { await refreshRecovery(keepingNotice: true) }
     }
 
     /// The key as typed, trimmed. The gate ignores case, spaces and dashes and takes up to 64.
@@ -470,10 +645,19 @@ final class AppModel {
             show(.enrolment)
             return
         }
-        // The screen locks even when the Mac can't be reached; the gate ends the session by itself.
+        turn += 1
+        dependencies.store.isLockedByOwner = true
         lock(nil)
-        try? await session.gate.logOut()
-        dependencies.forgetSession(session.origin)
+        await endSession(at: session.origin)
+    }
+
+    /// Forgets the session's cookies at once, then tells the gate to end it. When the Mac can't be
+    /// reached the session ends there by itself.
+    private func endSession(at origin: ServerOrigin) async {
+        let cookies = dependencies.forgetSession(origin)
+        guard !cookies.isEmpty else { return }
+        let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
+        try? await gate.logOut(carrying: cookies)
     }
 
     /// The owner took this iPhone off eido: forget the key, the session and the address.
@@ -486,6 +670,7 @@ final class AppModel {
 
     private func open(until ends: Date) {
         lockNotice = nil
+        defer { lockAtEnd() }
         if case .ready = phase {
             phase = .ready(until: ends)
             return
@@ -501,6 +686,8 @@ final class AppModel {
 
     /// The session leaves memory whole; the microphone closes first.
     private func dropSession() {
+        ending?.cancel()
+        ending = nil
         voice?.stop()
         session = nil
     }
@@ -525,8 +712,12 @@ final class AppModel {
     private func forget(because reason: EnrolmentLoss?) async {
         await signingOut?()
         dependencies.signer.deleteKey()
-        if let origin { dependencies.forgetSession(origin) }
+        if let origin { _ = dependencies.forgetSession(origin) }
+        turn += 1
+        refusals = 0
+        forgetSetup()
         dependencies.store.isEnrolled = false
+        dependencies.store.isLockedByOwner = false
         dependencies.store.loss = reason
         loss = reason
         enrolmentFailure = nil

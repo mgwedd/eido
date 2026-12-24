@@ -94,13 +94,11 @@ enum ApprovalProblem: Error, Equatable, Sendable {
     init(_ error: any Error, sent: Bool = false) {
         switch error {
         case let problem as ApprovalProblem: self = problem
-        case DeviceKeyError.cancelled, is OwnerSigner.Busy, is CancellationError: self = sent ? .unconfirmed : .cancelled
+        case _ where sent && APIError.isUnclear(error): self = .unconfirmed
+        case DeviceKeyError.cancelled, is OwnerSigner.Busy, is CancellationError: self = .cancelled
         case DeviceKeyError.biometryFailed: self = .faceNotMatched
         case DeviceKeyError.keyMissing: self = .keyMissing
-        case APIError.unreachable: self = sent ? .unconfirmed : .offline
-        case APIError.invalidResponse: self = sent ? .unconfirmed : .refused
-        // The Mac failed while it was taking the decision, so what became of it is not known.
-        case APIError.http(let status, _) where sent && status >= 500: self = .unconfirmed
+        case APIError.unreachable: self = .offline
         case APIError.http(_, let code):
             switch code {
             case "already_decided": self = .alreadyDecided

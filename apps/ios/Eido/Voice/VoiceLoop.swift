@@ -8,16 +8,18 @@ enum VoiceState: Equatable {
     case listening(heard: String)
     /// The question went to Ask and the answer has not come back.
     case thinking
-    /// The answer is being read. The microphone stays open so the owner can speak over it.
+    /// The answer is being read. The microphone stays open so the owner can speak over it, where the
+    /// app's own voice can be kept out of it.
     case speaking
 }
 
 /// Tap to talk, then a loop: listen, ask, speak the whole answer, listen again, until the owner
 /// stops it. Speaking over the answer stops it and starts the next turn.
 ///
-/// Whatever is heard is only ever a question for Ask. Nothing here approves, signs or confirms a
-/// write, so a spoken "yes" or "approve" is just another question; an approval stays behind the
-/// passkey or Face ID step. The transcript lives in this object and is dropped when the turn ends.
+/// Whatever is heard is only ever a question for Ask, sent as a spoken one, so core lets no change
+/// that comes of it run by itself. Nothing here approves, signs or confirms: a spoken "yes" or
+/// "approve" is just another question, and every change waits for a press. The transcript lives in
+/// this object and is dropped when the turn ends.
 @MainActor
 @Observable
 final class VoiceLoop {
@@ -53,6 +55,8 @@ final class VoiceLoop {
     }
 
     var isActive: Bool { state != .idle }
+    /// Whether words spoken over the answer are heard.
+    var hearsOverSpeech: Bool { recognizer.cancelsEcho }
 
     /// The talk button: starts the loop when idle, stops it otherwise.
     func toggle() async {
@@ -208,6 +212,7 @@ final class VoiceLoop {
             self.recognizer.stop()
             self.listen()
         }
-        startRecognizer()
+        // Without an echo canceller the loop would take its own voice for the next question.
+        if hearsOverSpeech { startRecognizer() }
     }
 }

@@ -95,11 +95,11 @@ private struct NewRecoveryKey: View {
                 Text(verbatim: key)
                     .font(.title3.monospaced())
                     .foregroundStyle(Palette.ink)
-                    .textSelection(.enabled)
                     .privacySensitive()
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Palette.well, in: RoundedRectangle(cornerRadius: 12))
+                PrivateCopyButton(title: "Copy the key", text: key)
                 Button("I have stored it", action: stored).buttonStyle(.primaryWide)
             }
             .padding(20)

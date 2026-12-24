@@ -29,6 +29,21 @@ struct CleanSource: Equatable, Sendable {
         }
     }
 
+    /// Where a word stands, in capitals or not, also inside longer words.
+    func places(of word: String) -> [CleanSpan] {
+        let whole = text as NSString
+        var places: [CleanSpan] = []
+        var from = 0
+        while from < whole.length {
+            let found = whole.range(
+                of: word, options: .caseInsensitive, range: NSRange(location: from, length: whole.length - from))
+            guard found.location != NSNotFound, found.length > 0 else { break }
+            places.append(CleanSpan(from: found.location, to: found.location + found.length))
+            from = found.location + found.length
+        }
+        return places
+    }
+
     private func splitsPair(at offset: Int) -> Bool {
         guard offset > 0, offset < units.count else { return false }
         return UTF16.isLeadSurrogate(units[offset - 1]) && UTF16.isTrailSurrogate(units[offset])
@@ -261,14 +276,18 @@ enum CleanText {
         case "link": "left as it is. A real detail in a link would go to that site."
         case "gone": "can't come back. Its text was deleted."
         case "figure": "was not in what you shared, so check it."
+        case "other": "belongs to another text you saved."
         default: "is not one of yours. The other AI may have made it up."
         }
     }
 
-    /// "Ada Moreau, slip 22 and more", to name a saved text by what is in it.
+    /// "Ada Moreau, slip 22 and more", to name a saved text by what is in it. The Mac can't say what
+    /// that is while its keychain is locked.
     static func name(_ preview: [String], count: Int) -> String {
         let shown = preview.filter { !$0.isEmpty }
-        guard !shown.isEmpty else { return count == 1 ? "1 detail" : "\(count) details" }
+        guard !shown.isEmpty else {
+            return count == 0 ? "A saved text" : count == 1 ? "1 detail" : "\(count) details"
+        }
         return shown.joined(separator: ", ") + (count > shown.count ? " and more" : "")
     }
 }
