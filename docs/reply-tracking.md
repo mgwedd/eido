@@ -6,7 +6,7 @@ Core indexes sent mail (Gmail `SENT`, Proton `Sent`) as well as the inbox. Until
 
 A row is made only from mail that is 30 days old or newer, and only when the last message of the thread is from someone else, names the owner in To or Cc, and is not bulk, automatic or no-reply mail. A sender the owner has written to then counts as a person. Any other sender must not look like a role or service mailbox, and the message must ask something. Waiting-on rows use the same 30 days.
 
-An open row that no longer meets these rules is dismissed. A row the owner reopened, completed or dismissed is left as it is.
+An open row that no longer meets these rules is dismissed. A row the owner reopened, completed or dismissed is left as it is, unless the owner marks its sender as not important (see "The Mail page").
 
 ## What counts as a text owed
 
@@ -43,9 +43,33 @@ A text conversation is prepared the same way and holds the same fields, with the
 - `copyOnly` says why a draft can only be copied: `group`, or `service` when the conversation is not on iMessage or SMS.
 - Mail waits until the sent mail has been read once; texts do not.
 
-`GET /replies/prepared` returns them; `?ids=1,2` limits it to those obligations. Each row is `ready`, `preparing` or `failed`. `POST /replies/draft` with `obligationId` and `body` proposes that text as one draft, with no model call. A blank body, or one that still holds a `[[gap]]`, is refused with an error on `body`. While the thread has a live draft, another text is refused with `draft_exists`; reject or discard that draft first. Without `body`, the local model writes the draft as before, or the live one is returned. Nothing is proposed before the owner picks.
+`GET /replies/prepared` returns them; `?ids=1,2` limits it to those obligations. Each row is `ready`, `preparing` or `failed`. `POST /replies/draft` with `obligationId` and `body` proposes that text as one draft, with no model call. A blank body, or one that still holds a `[[gap]]`, is refused with an error on `body`. While the thread has a live draft, another text is refused with `draft_exists`; reject or discard that draft first. The error names that draft's intent, kind, tier and state in `live`. Without `body`, the local model writes the draft as before, or the live one is returned. Nothing is proposed before the owner picks.
+
+With `send: true` as well, a mail reply becomes one `email.reply` with exactly the text of `body` instead of a draft in the mailbox. It always waits for the owner's passkey. Code sets the recipient (Reply-To before From) and never replies to all; the gate works the recipient out again from the message and refuses a mismatch.
 
 For a text conversation `body` is required, and becomes one `messages.send` that waits for the owner's passkey. The conversation, recipient and service come from the synced messages. A group, or a conversation on another service, is refused with the reason (ADR 0017, decision 9). Once a text was sent and its reply is closed, a later question in the same conversation can be answered with a new one.
+
+## The Mail page
+
+`GET /mail` lists the indexed mail and texts in groups. The rules are in `packages/core/src/mail/list.ts`, use no model, and work on threads: each thread is in the first group that fits, and in no other.
+
+1. `needsReply`: the open owed replies above.
+2. `people`: the last message is from a person, by the same sender rules, and the owner has not answered it.
+3. `deadlines`: an open obligation that is not a reply, due from 14 days ago to 60 days ahead.
+4. `others`: the rest, by sender.
+5. `notImportant`: the rest from senders the owner marked, by sender.
+
+- With no filter the list covers the last 30 days; `q`, `person`, `from` and `to` search everything indexed. The filters combine. `needsReply` and `deadlines` are not limited to 30 days.
+- People and sender groups are made from the newest 500 matching messages. `truncated` says that there were more.
+- `q` finds words in the subject, the body, the sender's name or address and the names of attachments.
+- `unread` is null when core does not know the state, which is not the same as read. `accounts[].unreadKnown` says for which mailboxes the filter can work.
+- Mail known to have left the inbox is not in `people`, `others` or `notImportant` unless a search or a day asks for it.
+
+`GET /mail/count` returns the number of threads that need a reply. `GET /mail/thread?doc=` returns the newest 100 messages of a thread or conversation, oldest first.
+
+`PUT /mail/senders` marks a sender as not important or clears the mark. Marking dismisses the sender's open owed replies, also one the owner reopened, and both reply passes skip a marked sender, so none comes back. Clearing the mark restores none of them; new mail counts again. A marked sender's deadlines stay listed.
+
+`POST /mail/archive` proposes one `email.archive` for a sender's newest inbox messages, at most 50 and from one account, and waits for the owner's passkey. Core names the messages, only from mail it knows to be in the Gmail inbox. Proton Mail has no archive.
 
 ## Settings
 
