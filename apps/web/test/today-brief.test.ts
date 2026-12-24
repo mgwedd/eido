@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import {
   briefLineHref,
-  deferredExtractionId,
+  confirmExtractionId,
   filterRenderableBriefLines,
   formatBriefDate,
   formatBriefHeaderMeta,
@@ -109,10 +109,10 @@ describe("deferred lines in filterRenderableBriefLines", () => {
   })
 })
 
-describe("deferredExtractionId", () => {
+describe("confirmExtractionId", () => {
   test("returns the number for an extraction line", () => {
     expect(
-      deferredExtractionId({
+      confirmExtractionId({
         kind: "deferred",
         text: "Lorem ipsum",
         ledger: { type: "extraction", id: "17" },
@@ -122,7 +122,7 @@ describe("deferredExtractionId", () => {
 
   test("returns null for an obligation line", () => {
     expect(
-      deferredExtractionId({
+      confirmExtractionId({
         kind: "deferred",
         text: "Lorem ipsum",
         ledger: { type: "obligation", id: "17" },
