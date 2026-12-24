@@ -405,16 +405,50 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      payload_hash TEXT NOT NULL,
      approval_id TEXT NOT NULL REFERENCES control_approvals(id)
    ) STRICT;`,
+  // What the owner closed since they last signed a setting (ADR 0023), one row per target. It needs
+  // no signature because it can only take away; the control checkpoint covers it, so a row the gate
+  // did not write, change or remove itself denies every authority read. base_approval_id is the
+  // signature it narrows, NULL where nothing was signed yet.
+  `CREATE TABLE control_narrowed (
+     target           TEXT PRIMARY KEY,
+     payload_json     TEXT NOT NULL,
+     payload_hash     TEXT NOT NULL,
+     base_approval_id TEXT REFERENCES control_approvals(id),
+     audit_seq        INTEGER NOT NULL UNIQUE REFERENCES audit_log(seq)
+   ) STRICT;
+   CREATE TABLE access_suggestions_declined (
+     id          TEXT PRIMARY KEY,
+     declined_at TEXT NOT NULL
+   ) STRICT;`,
 ]
+
+/** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */
+export class ControlDbTooNew extends Error {
+  constructor(found: number) {
+    super(
+      `the control database is from a newer eido (version ${String(found)}, this one knows ${String(MIGRATIONS.length)}): update eido, or restore the backup from before the update`
+    )
+    this.name = "ControlDbTooNew"
+  }
+}
 
 function userVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get()
   return Number(row?.["user_version"] ?? 0)
 }
 
-/** Opens (creating if needed) the gate's control database and applies pending migrations. */
+/**
+ * Opens (creating if needed) the gate's control database and applies pending migrations. Refuses
+ * one from a newer eido before writing to it: an older gate would not read the settings that
+ * replaced the ones it knows, so it could serve access the owner has since closed.
+ */
 export function openControlDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
+  const found = userVersion(db)
+  if (found > MIGRATIONS.length) {
+    db.close()
+    throw new ControlDbTooNew(found)
+  }
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA journal_mode = WAL")
   for (let v = userVersion(db); v < MIGRATIONS.length; v++) {

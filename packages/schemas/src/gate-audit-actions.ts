@@ -112,6 +112,7 @@ const LABELS = {
   "files.roots.changed": "You changed the folders eido may use",
   "drive.folders.changed": "You changed the Proton Drive folders",
   "access.rules.changed": "You changed who gets what",
+  "access.narrowed": "You took some access away",
   "pass.settings.changed": "You changed the Proton Pass settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "inference.routes.changed": "You changed which AI models are used",

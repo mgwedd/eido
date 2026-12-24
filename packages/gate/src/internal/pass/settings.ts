@@ -1,5 +1,6 @@
 import { validateGatePassSettings } from "@eido/schemas"
 import type { GatePassSettings } from "@eido/schemas"
+import { canonicalize } from "../canonical"
 import { ownerTable } from "../owner-table"
 
 /** What each vendor key read from Pass needs signed (ADR 0021). Off until the owner signs one. */
@@ -28,5 +29,15 @@ export const passSettings = ownerTable<GatePassSettings>({
   action: "pass.settings.changed",
   validate: validateGatePassSettings,
   problem,
+  // The same keys or fewer, each exactly as signed; the token may go, never change.
+  narrower: (before, after) => {
+    const kept = new Set(before.keys.map((key) => canonicalize(key)))
+    return (
+      after.token !== "set" &&
+      (after.token === "remove" ||
+        after.tokenExpiresOn === before.tokenExpiresOn) &&
+      after.keys.every((key) => kept.has(canonicalize(key)))
+    )
+  },
   empty: { token: "keep", keys: [] },
 })

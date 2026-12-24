@@ -13,7 +13,7 @@ import {
 } from "../test-fixtures"
 import {
   approvedFileRoot,
-  checkedFileRoots,
+  fileRoots,
   FileRootUnidentified,
   prepareFileRoots,
   setFileRoots,
@@ -240,6 +240,6 @@ describe("signed file roots", () => {
       { roots: [{ id: "docs", root: { ...DOCS, ino: "-1" } }] },
     ],
   ])("rejects %s", (_, value) => {
-    expect(() => checkedFileRoots(value)).toThrow("invalid file roots")
+    expect(() => fileRoots.checked(value)).toThrow("invalid file roots")
   })
 })

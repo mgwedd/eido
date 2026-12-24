@@ -74,12 +74,15 @@ export async function preparePassRoute(
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
   try {
-    const { value, ...ceremony } = passSettings.prepare(state.db, parsed.value)
+    const prepared = passSettings.prepare(state.db, parsed.value)
     const body: GatePassPrepared = {
-      ...ceremony,
+      id: prepared.id,
       purpose: "policy.set",
       target: PASS_TARGET,
-      settings: value,
+      payloadHash: prepared.payloadHash,
+      nonce: prepared.nonce,
+      challenge: prepared.challenge,
+      settings: prepared.value,
     }
     return { status: 200, body }
   } catch (error) {
@@ -130,15 +133,23 @@ export async function completePassRoute(
   }
   try {
     if (token !== undefined) await state.vault.set(PASS_TOKEN_KEY, token)
-    if (settings.token === "remove") await state.vault.delete(PASS_TOKEN_KEY)
-    // The next read signs in with the new token, and a removed one leaves no session behind.
-    if (settings.token !== "keep") await state.pass?.forget()
+    await settleToken(state, settings)
   } catch {
     // The page reads `tokenSet` again, so the owner sees what the vault holds now.
     return apiError(503, "unavailable", "the vault did not take the change")
   }
   const body: GatePassSaved = { saved: true }
   return { status: 200, body }
+}
+
+/** Does to the stored token what the settings now in force say. */
+export async function settleToken(
+  state: Pick<PassRouteState, "vault" | "pass">,
+  settings: GatePassSettings
+): Promise<void> {
+  if (settings.token === "remove") await state.vault?.delete(PASS_TOKEN_KEY)
+  // The next read signs in with the new token, and a removed one leaves no session behind.
+  if (settings.token !== "keep") await state.pass?.forget()
 }
 
 const failed = (error: unknown) => {
