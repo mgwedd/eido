@@ -75,6 +75,16 @@ An intent that was not stopped this way, or was discarded, answers 409 `already_
 
 A pending intent whose to-do or reminder is already as it asks is withdrawn: `pending` to `rejected`, actor `system`, with the reason `todo_completed`, `todo_canceled` or `reminder_completed` (`packages/gate/src/internal/settled.ts`). It uses the same conditional update as every decision (`decidePending`), so an approval and a withdrawal cannot both win, and it never reaches the executor. The evidence is only what Things answered when the gate asked it for that one to-do by id, as one whole row, or what the Eido Helper listed for reminders. A Things list is never evidence: its rows hold the text of other to-dos, which could be made to look like one. Core and the assistant can start a read but cannot say what it found, and no route takes a withdrawal. An intent whose current nonce is less than ten minutes old is skipped, because preparing a card issues that nonce. The assistant's proposal status says `rejected` with no reason.
 
+## A conversation that moved on
+
+A proposed reply (`email.reply`, `messages.send`) answers the conversation as it stood. When anyone, the owner included, wrote there after the intent was created, it lapses with the reason `lapsed_moved_on` (`packages/gate/src/internal/conversation.ts`). Drafts, Trash and spam do not count. Only the gate decides this, from its own reads through the connector the reply would go out through:
+
+- **Gmail:** the message's thread, in the `minimal` format, which holds no body.
+- **Proton Bridge:** the References and In-Reply-To headers of newer messages in the search folders (`EIDO_BRIDGE_SEARCH_FOLDERS`) and Sent.
+- **Messages:** the newest 50 messages of that conversation, while it is on the signed allowlist.
+
+A waiting reply is withdrawn, `pending` to `rejected` by `system`. `lapse-sweep.ts` looks when the gate starts and every five minutes. There is no ten-minute hold, since a reply that no longer fits must not be signed. An approved reply is looked at once more right before its write is claimed, and fails if the conversation moved on. A conversation that cannot be read settles nothing: what waits stays, and an approved reply is refused as `connector_unavailable` with its approval kept.
+
 ## Proactive intents
 
 The gate picks an intent's tier from the access rules and the guards in `policy.ts` (ADR 0023), then applies its origin. An intent proposed with `origin: "proactive"` (one the assistant raised on its own, for example from triage) whose tier resolves to `auto` is raised to `approval`: it is stored `pending` and reaches the owner as a card, and the executor refuses it until the owner approved it, with a tap or the passkey as its kind needs. The owner asked for a `reactive` or `task` intent, so those keep their `auto` tier. `forbidden` stays `forbidden`, and a tier is never lowered. The raise is `escalateProactive` in `packages/gate/src/internal/policy.ts`, applied in `propose` and `editIntent`. It only tightens; the access rules do not change.
