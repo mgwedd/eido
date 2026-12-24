@@ -66,15 +66,36 @@ const robot = {
 }
 
 describe("a made-up inbox of 6,000", () => {
-  test("is sorted in under two seconds, each message in one group, and nothing that must stay is cleared", async () => {
+  test("takes no longer for each message than a small one", async () => {
+    /** The quickest of five looks, so that a busy machine does not count. */
+    const timeOf = async (size: number): Promise<number> => {
+      const { db: own, property } = await ledgerFixture()
+      const { catchUp, read } = harness(
+        own,
+        property.id,
+        madeUpInbox(size).letters
+      )
+      await read()
+      own.exec("CREATE TABLE touched (at TEXT)")
+      const times: number[] = []
+      for (let look = 0; look < 5; look++) {
+        // Any write makes the next look sort everything again.
+        own.exec("INSERT INTO touched VALUES ('')")
+        const started = performance.now()
+        await catchUp.view()
+        times.push(performance.now() - started)
+      }
+      own.close()
+      return Math.min(...times)
+    }
+    // Four times the mail. Work that grows with its square would take sixteen times as long.
+    expect((await timeOf(6000)) / (await timeOf(1500))).toBeLessThan(9)
+  }, 60_000)
+
+  test("has each message in one group, and nothing that must stay is cleared", async () => {
     const { letters, inbox } = madeUpInbox(6000)
-    const { catchUp, gate, read } = start(letters)
-    await read()
-    // Any write makes the next look sort everything again.
-    db.exec("CREATE TABLE touched (at TEXT); INSERT INTO touched VALUES ('')")
-    const started = performance.now()
-    const view = await catchUp.view()
-    expect(performance.now() - started).toBeLessThan(2000)
+    const { gate, catchUp, read } = start(letters)
+    const view = await read()
 
     expect(validateCoreApiCatchUp({ ...view, replies: 0 }).ok).toBe(true)
     expect(view.state).toBe("ready")
