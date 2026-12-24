@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs"
 
 import type { ServeConfig } from "../tailscale/serve-routes.ts"
+import type { Turn } from "../update/journal.ts"
 import type { Deps, LaunchOptions } from "./cli.ts"
 import type { ProcessSpec } from "./config.ts"
 import type { ReaderReply } from "./messages-reader-client.ts"
@@ -70,6 +71,10 @@ export function world(
     /** The login agent's job exits with this code soon after launchd loads it. */
     agentExits?: number
     tailscaleDown?: boolean
+    /** An update that is not over, and what it lets a start do. */
+    updateTurn?: Turn
+    /** This code is an installed version, built by an update. */
+    prebuilt?: boolean
     /** The login agent is loaded in launchd at the start. */
     agentLoaded?: boolean
     /** launchctl answers bootstrap or bootout with this failure. */
@@ -315,6 +320,9 @@ export function world(
       },
       swap: () => webBuild.push("swap"),
     },
+    prebuilt: options.prebuilt ?? false,
+    updateTurn: () => options.updateTurn ?? "go",
+    updating: () => options.updateTurn !== undefined,
     bootedAt: () => 0,
     freeBytes: () => 100 * 1024 ** 3,
     remoteMain: () => Promise.resolve(undefined),

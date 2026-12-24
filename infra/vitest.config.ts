@@ -17,6 +17,7 @@ export default defineConfig({
         "llama/**/*.ts",
         "host/**/*.ts",
         "prereq/**/*.ts",
+        "update/**/*.ts",
         "ts-hooks.ts",
       ],
       exclude: [
@@ -36,6 +37,8 @@ export default defineConfig({
         "stack/effects.ts", // real processes, signals, files, clock and fetch for the CLI and the supervisor; no logic
         "llama/bin.ts", // entry point: hands process.argv and real files, processes, launchctl, signals and fetch to main()
         "host/bin.ts", // entry point: hands process.argv and the real fdesetup and tailscale to main()
+        "update/runner-main.ts", // entry point: hands process.argv, signals and the real Mac to the runner
+        "update/**/test-support.ts", // the fake Mac and the fake repository for the update tests
         "prereq/bin.ts", // entry point: hands process.argv and the real node, pnpm and corepack to main()
         ...(process.platform === "win32"
           ? [

@@ -655,6 +655,10 @@ describe("supervisor in split mode", () => {
       uid: 501,
       pid: 4242,
       writeSettings: () => undefined,
+      updates: {
+        handle: () => Promise.resolve(undefined),
+        settled: () => Promise.resolve(),
+      },
       log: () => undefined,
     }
     return createSupervisor(deps)

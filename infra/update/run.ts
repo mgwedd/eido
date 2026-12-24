@@ -1,0 +1,470 @@
+// The update itself (ADR 0024), as steps over a Mac that is passed in (effects.ts has the real
+// one). Three rules hold wherever it is cut off:
+// - The journal says what is about to happen before it happens, so the next run knows the worst.
+// - `current` and the databases belong together before anything is started. Until the new version
+//   passed its trial that is the version before with the databases as they were copied.
+// - Nothing is put back once the version that owns the databases may have written to them.
+import { waitAwake } from "./awake.ts"
+import { parseHistory, type History } from "./history.ts"
+import {
+  DATABASES,
+  parseJournal,
+  retryAfter,
+  type DatabaseName,
+  type DatabaseState,
+  type DatabaseStates,
+  type Journal,
+  type Phase,
+  type UpdateLast,
+  type WayBack,
+  type Why,
+} from "./journal.ts"
+
+export type Mac = {
+  now: () => number
+  sleep: (ms: number) => Promise<void>
+  /** When this Mac last started (epoch ms). */
+  bootedAt: () => number
+  /** Aborted when the person asked to stop; only getting and building listen. */
+  signal: AbortSignal
+  out: (line: string) => void
+  /** Held until the process ends or the returned function runs; undefined while another holds it. */
+  lock: () => (() => void) | undefined
+  /** Keeps the Mac from idle sleep while this process lives. */
+  keepAwake: () => void
+  journal: {
+    read: () => string | undefined
+    write: (journal: Journal) => void
+    remove: () => void
+  }
+  history: {
+    read: () => string | undefined
+    write: (history: History) => void
+  }
+  /** The version `current` names. */
+  current: () => string | undefined
+  /** Points `current` at a version in one step, or removes it. */
+  setCurrent: (commit: string | undefined) => void
+  /** Too little room for a version and a copy of the databases. */
+  diskFull: () => boolean
+  /** Asks GitHub again about an offered commit; why it may not be installed any more. */
+  withdrawn: (journal: Journal) => Promise<History["lookProblem"]>
+  /** Brings what the journal names out of its checkout; false when it cannot. */
+  fetch: (journal: Journal) => Promise<boolean>
+  /** Whether a version can be tried and gone back from, that is, knows this kind of update. */
+  updatable: (commit: string) => Promise<boolean>
+  /** Whether the version's directory is complete. */
+  built: (commit: string) => Promise<boolean>
+  /** Makes the version's directory: exactly its commit, its dependencies and its build. */
+  add: (commit: string) => Promise<void>
+  build: (commit: string) => Promise<void>
+  removeVersion: (commit: string) => Promise<void>
+  /** The new version's own checks before a start; what is wrong, or undefined. */
+  checkStart: (commit: string) => Promise<string | undefined>
+  /**
+   * Unloads the login agent, and makes sure that what launchd would start at the next login is code
+   * that knows to finish an update first: a version from before this one does not.
+   */
+  unloadAgent: () => Promise<void>
+  /** Stops web, core and the gate, whoever started them. */
+  stopStack: () => Promise<void>
+  /** Who still listens on eido's ports. */
+  portsInUse: () => Promise<string[]>
+  databaseState: (name: DatabaseName) => DatabaseState
+  saveDatabase: (name: DatabaseName, id: string) => void
+  restoreDatabase: (name: DatabaseName, id: string, was: DatabaseState) => void
+  /** Runs the new version's trial to its end; what went wrong, or undefined. */
+  trial: (commit: string) => Promise<Why | undefined>
+  /** Points the login agent at `current` and loads it, or starts eido without one. */
+  startStack: (commit: string) => Promise<void>
+  /** Loads the login agent only, so that its supervisor tries again later (`turnOf`). */
+  loadAgent: () => Promise<void>
+  /**
+   * Whether gate, core and web of exactly this version answer. `verified` asks for the gate's
+   * checkpoint too, which a version has to hold to stay; one that ran before is taken as it was.
+   */
+  answers: (commit: string, verified: boolean) => Promise<boolean>
+  /** Points the model's and the backup's agents at `current`. Never fails an update. */
+  repointAgents: (journal: Journal) => Promise<void>
+  /** Removes versions and copies the history no longer keeps. */
+  clean: (history: History) => Promise<void>
+}
+
+/** A failure with a plain reason; anything else that is thrown counts as unknown. */
+export class UpdateFailure extends Error {
+  readonly why: Why
+  constructor(why: Why, message: string) {
+    super(message)
+    this.name = "UpdateFailure"
+    this.why = why
+  }
+}
+
+export const whyOf = (error: unknown): Why => {
+  if (error instanceof UpdateFailure) return error.why
+  return error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOSPC" || error.code === "EDQUOT")
+    ? "disk_full"
+    : /database or disk is full|No space left/i.test(String(error))
+      ? "disk_full"
+      : "unknown"
+}
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+const PORTS_MS = 20_000
+/** Checks, serve routes and three starts; launchd starts it again meanwhile when one fails. */
+export const ANSWER_LIMIT_MS = 4 * 60_000
+const POLL_MS = 500
+
+export type Outcome = UpdateLast["result"] | "waiting"
+
+/** The part after `trying` that decides over the databases, on its own so it can be read alone. */
+export function wayBackFromLive(
+  copied: DatabaseStates,
+  tried: DatabaseStates,
+  now: DatabaseStates
+): "keep" | "restore" | "stay" {
+  const same = DATABASES.every((name) => copied[name].schema === now[name].schema)
+  // The version before can read them as they are, with all that was written since.
+  if (same && DATABASES.every((name) => copied[name].there === now[name].there))
+    return "keep"
+  // Every approval, send and signed change is a row of the gate's audit log.
+  return now.gate.head === tried.gate.head ? "restore" : "stay"
+}
+
+export function createRun(mac: Mac) {
+  const history = (): History => parseHistory(mac.history.read())
+  const states = (): DatabaseStates => ({
+    gate: mac.databaseState("gate"),
+    core: mac.databaseState("core"),
+  })
+  /** Writes the journal first; what it says is about to happen may then happen. */
+  const enter = (journal: Journal, phase: Phase): Journal => {
+    const next = { ...journal, phase }
+    mac.journal.write(next)
+    mac.out(`update: ${phase}`)
+    return next
+  }
+
+  /** The history first, then the journal: a cut between the two leaves an ended update, not a new one. */
+  async function end(
+    journal: Journal,
+    result: UpdateLast["result"],
+    why?: Why
+  ): Promise<Outcome> {
+    const at = mac.now()
+    const { found: _found, ...before } = history()
+    const last: UpdateLast = {
+      from: journal.from ?? journal.commit,
+      commit: journal.commit,
+      result,
+      ...(why === undefined ? {} : { why }),
+      at: new Date(at).toISOString(),
+      news: journal.news,
+      seen: false,
+    }
+    const next: History = {
+      ...before,
+      last,
+      ended: journal.id,
+      ...(result === "installed"
+        ? { installed: { commit: journal.commit, at } }
+        : {}),
+      // What the way back would need: the version before, and the databases it left.
+      kept:
+        (result === "installed" || result === "stuck") &&
+        journal.from !== undefined &&
+        journal.from !== journal.commit
+          ? [{ commit: journal.from, backup: journal.id, at }]
+          : before.kept,
+    }
+    mac.history.write(next)
+    return await tidy(journal, next, result)
+  }
+
+  /** What is left once the end is written; safe to do again. */
+  async function tidy(
+    journal: Journal,
+    ended: History,
+    result: UpdateLast["result"]
+  ): Promise<Outcome> {
+    try {
+      if (result === "installed") await mac.repointAgents(journal)
+      await mac.clean(ended)
+    } catch (error) {
+      mac.out(`update: could not tidy up: ${messageOf(error)}`)
+    }
+    mac.journal.remove()
+    return result
+  }
+
+  async function stopEverything(strict: boolean): Promise<void> {
+    await mac.unloadAgent()
+    await mac.stopStack()
+    let busy: string[] = []
+    const free = await waitAwake(mac, PORTS_MS, POLL_MS, async () => {
+      busy = await mac.portsInUse()
+      return busy.length === 0
+    })
+    if (free) return
+    const message = `still in use: ${busy.join("; ")}`
+    if (strict) throw new UpdateFailure("did_not_start", message)
+    mac.out(`update: ${message}`)
+  }
+
+  const waitForAnswers = (
+    commit: string,
+    verified: boolean
+  ): Promise<boolean> =>
+    waitAwake(mac, ANSWER_LIMIT_MS, POLL_MS, () =>
+      mac.answers(commit, verified)
+    )
+
+  /** Getting and building: the version that runs is not touched, so any failure ends here. */
+  async function giveUp(journal: Journal, why?: Why): Promise<Outcome> {
+    if (journal.commit !== journal.from && journal.commit !== mac.current())
+      await mac.removeVersion(journal.commit)
+    return await end(journal, "nothing_changed", why)
+  }
+
+  async function install(started: Journal): Promise<Outcome> {
+    let journal = enter(started, "getting")
+    try {
+      if (mac.diskFull())
+        throw new UpdateFailure("disk_full", "too little free space")
+      const problem = await mac.withdrawn(journal)
+      if (problem !== undefined) {
+        mac.history.write({ ...history(), lookProblem: problem })
+        throw new UpdateFailure(
+          "download_failed",
+          `this version is not offered any more: ${problem}`
+        )
+      }
+      if (!(await mac.fetch(journal)))
+        throw new UpdateFailure("download_failed", "could not fetch the version")
+      if (!(await mac.updatable(journal.commit)))
+        throw new UpdateFailure(
+          "build_failed",
+          "this version is from before updates could be tried and undone"
+        )
+      if (!(await mac.built(journal.commit))) await mac.add(journal.commit)
+      journal = enter(journal, "building")
+      if (!(await mac.built(journal.commit))) await mac.build(journal.commit)
+      await prepareWayBack(journal)
+      const wrong = await mac.checkStart(journal.commit)
+      if (wrong !== undefined) throw new UpdateFailure("did_not_start", wrong)
+    } catch (error) {
+      mac.out(`update: ${messageOf(error)}`)
+      return await giveUp(
+        journal,
+        mac.signal.aborted ? undefined : whyOf(error)
+      )
+    }
+    if (mac.signal.aborted) return await giveUp(journal)
+    return await replace(journal)
+  }
+
+  /**
+   * On the first update the version that runs has no directory of its own yet. It is made while it
+   * still runs, so going back takes no longer than going forward; if that fails it is tried again
+   * when it is needed.
+   */
+  async function prepareWayBack({ from }: Journal): Promise<void> {
+    if (from === undefined || (await mac.built(from))) return
+    try {
+      await mac.add(from)
+      await mac.build(from)
+    } catch (error) {
+      if (mac.signal.aborted) throw error
+      mac.out(`update: the version before is not ready: ${messageOf(error)}`)
+    }
+  }
+
+  async function replace(built: Journal): Promise<Outcome> {
+    let journal = enter(built, "stopping")
+    try {
+      await stopEverything(true)
+      journal = enter(journal, "copying")
+      const copied = states()
+      for (const name of DATABASES) mac.saveDatabase(name, journal.id)
+      journal = enter({ ...journal, copied }, "trying")
+      const failed = await mac.trial(journal.commit)
+      await mac.stopStack()
+      if (failed !== undefined)
+        throw new UpdateFailure(failed, "the new version did not pass its trial")
+      const tried = states()
+      await stopEverything(true)
+      journal = enter({ ...journal, tried, committed: true }, "starting")
+    } catch (error) {
+      mac.out(`update: ${messageOf(error)}`)
+      return await goBack(journal, {
+        why: whyOf(error),
+        restore: journal.phase === "trying",
+      })
+    }
+    return await goLive(journal)
+  }
+
+  async function goLive(journal: Journal): Promise<Outcome> {
+    let why: Why = "did_not_answer"
+    try {
+      mac.setCurrent(journal.commit)
+      await mac.startStack(journal.commit)
+      if (await waitForAnswers(journal.commit, true))
+        return await end(journal, "installed")
+    } catch (error) {
+      why = whyOf(error)
+      mac.out(`update: ${messageOf(error)}`)
+    }
+    return await leaveLive(journal, why)
+  }
+
+  /** The new version went live and does not work. Its own databases decide what is possible. */
+  async function leaveLive(journal: Journal, why: Why): Promise<Outcome> {
+    const { copied, tried } = journal
+    let way: ReturnType<typeof wayBackFromLive> = "stay"
+    try {
+      await stopEverything(false)
+      if (copied !== undefined && tried !== undefined)
+        way = wayBackFromLive(copied, tried, states())
+    } catch (error) {
+      mac.out(`update: ${messageOf(error)}`)
+    }
+    if (way !== "stay")
+      return await goBack(journal, { why, restore: way === "restore" })
+    // Something was approved, sent or signed since, and only the new version can read it.
+    try {
+      await mac.startStack(journal.commit)
+    } catch (error) {
+      mac.out(`update: ${messageOf(error)}`)
+    }
+    return await end(journal, "stuck", why)
+  }
+
+  async function goBack(from: Journal, back: WayBack): Promise<Outcome> {
+    let journal = enter({ ...from, back }, "going-back")
+    let way = back
+    const note = (change: Partial<WayBack>) => {
+      way = { ...way, ...change }
+      journal = { ...journal, back: way }
+      mac.journal.write(journal)
+    }
+    await stopEverything(false)
+    try {
+      await makeReady(journal)
+      if (way.restore && way.restored !== true) {
+        const { copied, id } = journal
+        if (copied === undefined) throw new Error("there is no copy to restore")
+        for (const name of DATABASES) {
+          mac.restoreDatabase(name, id, copied[name])
+          const now = mac.databaseState(name)
+          if (now.schema !== copied[name].schema || now.head !== copied[name].head)
+            throw new UpdateFailure(
+              "database_failed",
+              `the ${name} database is not as it was copied`
+            )
+        }
+      }
+      note({ restored: true })
+      mac.setCurrent(journal.from)
+      note({ ready: true })
+    } catch (error) {
+      mac.out(`update: could not go back yet: ${messageOf(error)}`)
+      const tries = (way.tries ?? 0) + 1
+      note({ tries, retryAt: mac.now() + retryAfter(tries) })
+      // Nothing may start now; the login agent is loaded so that it tries again by itself.
+      mac.history.write({
+        ...history(),
+        last: stuckFor(journal, way.why),
+      })
+      await quietly(() => mac.loadAgent())
+      return "waiting"
+    }
+    if (journal.from === undefined) {
+      // Nothing ran before and nothing runs now; the databases are as they were.
+      return await end(journal, "nothing_changed", way.why)
+    }
+    try {
+      await mac.startStack(journal.from)
+      if (await waitForAnswers(journal.from, false))
+        return await end(journal, "went_back", way.why)
+    } catch (error) {
+      mac.out(`update: ${messageOf(error)}`)
+    }
+    return await end(journal, "stuck", way.why)
+  }
+
+  const stuckFor = (journal: Journal, why: Why): UpdateLast => ({
+    from: journal.from ?? journal.commit,
+    commit: journal.commit,
+    result: "stuck",
+    why,
+    at: new Date(mac.now()).toISOString(),
+    news: journal.news,
+    seen: false,
+  })
+
+  async function quietly(step: () => Promise<void>): Promise<void> {
+    try {
+      await step()
+    } catch (error) {
+      mac.out(`update: ${messageOf(error)}`)
+    }
+  }
+
+  /** The version before has to be whole before the databases are given back to it. */
+  async function makeReady({ from }: Journal): Promise<void> {
+    if (from === undefined || (await mac.built(from))) return
+    await mac.add(from)
+    await mac.build(from)
+  }
+
+  /** Goes on with an update whose runner is gone. */
+  async function recover(journal: Journal): Promise<Outcome> {
+    mac.out(`update: it was cut off while ${journal.phase}`)
+    const why: Why =
+      mac.bootedAt() > journal.startedAt ? "mac_restarted" : "unknown"
+    switch (journal.phase) {
+      case "getting":
+      case "building":
+        return await giveUp(journal, why)
+      case "stopping":
+      case "copying":
+        return await goBack(journal, { why, restore: false })
+      case "trying":
+        return await goBack(journal, { why, restore: true })
+      case "starting":
+        if (await mac.answers(journal.commit, true))
+          return await end(journal, "installed")
+        await quietly(() => stopEverything(false))
+        return await goLive(journal)
+      case "going-back":
+        return await goBack(journal, journal.back ?? { why, restore: false })
+    }
+  }
+
+  /**
+   * Runs the update the journal names, or finishes one that was cut off. `fresh` is given once, by
+   * whoever wrote the journal. Undefined when there is nothing to do or another runner is at it.
+   */
+  return async (fresh: boolean): Promise<Outcome | undefined> => {
+    const release = mac.lock()
+    if (release === undefined) return undefined
+    try {
+      const text = mac.journal.read()
+      if (text === undefined) return undefined
+      const journal = parseJournal(text)
+      const known = history()
+      if (known.ended === journal.id && known.last !== undefined)
+        return await tidy(journal, known, known.last.result)
+      mac.keepAwake()
+      return fresh && journal.phase === "getting"
+        ? await install(journal)
+        : await recover(journal)
+    } finally {
+      release()
+    }
+  }
+}

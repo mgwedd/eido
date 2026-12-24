@@ -10,6 +10,7 @@
 //   POST /models/fetch                    download a profile's model as a task GET /jobs reports
 //   GET  /settings, POST /settings        stack.env, with the file's SHA-256 a write must name
 //   GET  /login-item, POST /login-item    start at login: the login agent's plist, macOS only (#664)
+//   GET  /update, POST /update/look|start|seen   the update card (update/routes.ts, ADR 0024)
 // Every other route is 404. Starts, stops and fetches run after the reply (202); GET /jobs shows
 // their progress. It parents nothing: core runs from its pid file as `pnpm stack:*` starts it, and
 // llama-server is launchd's job.
@@ -43,6 +44,7 @@ import {
   printArgs,
 } from "../llama/launchd.ts"
 import { modelPathOf } from "../llama/lock.ts"
+import type { UpdateRoutes } from "../update/routes.ts"
 import { agentBootoutArgs, agentLayout } from "./agent.ts"
 import {
   configFor,
@@ -90,6 +92,7 @@ export type SupervisorDeps = {
   pid: number
   /** Replaces the file atomically at mode 0600. */
   writeSettings: (path: string, text: string) => void
+  updates: Pick<UpdateRoutes, "handle" | "settled">
   log: (line: string) => void
 }
 
@@ -435,6 +438,8 @@ export function createSupervisor(deps: SupervisorDeps) {
     if (!parsed.ok) return parsed.reply
     if (operation !== undefined)
       return refuse(409, "busy", "another start, stop or restart is running")
+    if (deps.stack.updating())
+      return refuse(409, "busy", "an update is running")
     const names = CONTROLLED.filter((name) => parsed.value.names.includes(name))
     if (names.includes("core") && pidConfig(stack()).plane === "split")
       return refuse(
@@ -646,7 +651,10 @@ export function createSupervisor(deps: SupervisorDeps) {
       case "POST /login-item":
         return loginItem(body)
       default:
-        return refuse(404, "not_found", `no route ${method} ${path}`)
+        return (
+          (await deps.updates.handle(method, path, body)) ??
+          refuse(404, "not_found", `no route ${method} ${path}`)
+        )
     }
   }
 
@@ -659,10 +667,11 @@ export function createSupervisor(deps: SupervisorDeps) {
         return refuse(500, "failed", messageOf(error))
       }
     },
-    /** Resolves once the running start, stop or restart and model download are done. */
+    /** Resolves once the running start, stop or restart, model download and look are done. */
     async settled(): Promise<void> {
       await operation
       await fetching
+      await deps.updates.settled()
     },
   }
 }

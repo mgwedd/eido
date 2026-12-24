@@ -2,11 +2,14 @@
 // `--start-stack` (how the login agent com.eido.stack runs it, #629) it first runs `stack boot`,
 // which starts the prod stack unless a stack process already runs, and exits 1 when that fails,
 // so launchd tries again after its throttle. It then runs `stack heal` every minute, which starts
-// again whatever crashed (a stack stopped with `stack:stop` stays stopped).
+// again whatever crashed (a stack stopped with `stack:stop` stays stopped). An update that was cut
+// off is finished before anything is started (infra/update, ADR 0024).
 import { unlinkSync } from "node:fs"
 import { join } from "node:path"
 
 import { llamaEffects } from "../llama/effects.ts"
+import { waitForTurn } from "../update/turn.ts"
+import { supervisorUpdates } from "../update/wiring.ts"
 import { main as stackMain } from "./cli.ts"
 import { logDirOf } from "./config.ts"
 import { stackEffects } from "./effects.ts"
@@ -15,7 +18,7 @@ import { settingNames, supervisorLog } from "./log-lines.ts"
 import { createSupervisor, supervisorSocketPath } from "./supervisor.ts"
 import { serveSupervisor, writeAtomic } from "./supervisor-server.ts"
 
-/** How often the login agent's supervisor checks for a crashed process. */
+/** How often the login agent's supervisor checks for a crashed process, and for an update. */
 const HEAL_INTERVAL_MS = 60_000
 
 const uid = process.getuid?.()
@@ -41,17 +44,25 @@ records.event("started", {
   settings: settingNames(stack.env),
 })
 const startStack = process.argv.includes("--start-stack")
+const log = records.line
+const updates = supervisorUpdates({ stack, uid, log })
 if (startStack) {
+  await waitForTurn({
+    turn: stack.updateTurn,
+    recover: updates.recover,
+    sleep: stack.clock.sleep,
+    log,
+  })
   const code = await stackMain(["boot"], stack)
   if (code !== 0) process.exit(1)
 }
-const log = records.line
 const supervisor = createSupervisor({
   stack: { ...stack, out: log, err: log },
   llama: { ...llamaEffects(), out: log, err: log },
   uid,
   pid: process.pid,
   writeSettings: writeAtomic,
+  updates: updates.routes,
   log,
 })
 const path = supervisorSocketPath(stack)
@@ -74,8 +85,17 @@ const healTimer = startStack
     }, HEAL_INTERVAL_MS)
   : undefined
 
+const updateTimer = setInterval(() => {
+  try {
+    updates.routes.tick()
+  } catch (error) {
+    log(`update: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}, HEAL_INTERVAL_MS)
+
 const stop = () => {
   records.event("stopped")
+  clearInterval(updateTimer)
   if (healTimer !== undefined) clearInterval(healTimer)
   server.close()
   try {

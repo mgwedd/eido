@@ -107,6 +107,9 @@ importers:
 
   infra:
     dependencies:
+      '@eido/gate':
+        specifier: workspace:*
+        version: link:../packages/gate
       '@eido/schemas':
         specifier: workspace:*
         version: link:../packages/schemas

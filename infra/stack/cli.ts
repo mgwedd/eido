@@ -20,13 +20,16 @@
 //   boot       what the agent runs first: `prod --background`, unless a stack process already runs
 //   heal       what the agent runs every minute after that: it starts again whatever crashed (a pid
 //              file whose process is gone; stop removes them), waiting longer after each try
-// `pnpm stack:update`: after a git pull, `pnpm install --frozen-lockfile` (which regenerates the
-//   schema validators), then `restart`: check and build while the old version runs, and only then
-//   stop it and start the new one. A failed check or build leaves the old version running. With the
-//   login agent installed it loads the agent again, so the supervisor runs the new code too and its
-//   boot starts prod; without it, prod starts in the background. Split mode's daemons are left alone, so
-//   there it restarts web and, unless the plane was applied from this commit, says how to update
-//   it and exits 1.
+// `pnpm stack:update` (infra/update, ADR 0024): after a git pull, puts this checkout's commit in
+//   `<stackDir>/app/versions`, tries it, and only then changes over; going back is automatic. From
+//   then on every command here runs the installed version's code (update/hand-over.ts).
+//   restart    stops the installed version and starts it again on the build it has. In split mode and
+//              on Windows it is what `stack:update` runs, in place: check and build while the old
+//              version runs, and only then stop it and start the new one. With the login agent
+//              installed it loads the agent again, so the supervisor runs the new code too and its
+//              boot starts prod; without it, prod starts in the background. Split mode's daemons
+//              are left alone, so there it restarts web and, unless the plane was applied from this
+//              commit, says how to update it and exits 1.
 // `pnpm stack:bootstrap` (#648): the whole first run as one command, safe to rerun. It installs the
 //   dependencies, installs the pinned llama-server build (no model: that is the Admin page's job),
 //   runs setup, starts the prod stack, registers the login agent (macOS) and ends by printing the
@@ -113,6 +116,9 @@ import {
   type StackSettings,
 } from "./settings.ts"
 import { runSetup, type SetupDeps } from "./setup.ts"
+import { awakeClock } from "../update/awake.ts"
+import type { Turn } from "../update/journal.ts"
+import { stableRoot, versionOf } from "../update/layout.ts"
 import {
   answers,
   POLL_MS,
@@ -168,6 +174,12 @@ export type Deps = {
   build: () => Promise<number>
   /** Copies the built web app to where prod serves it (web-build.ts). */
   webBuild: WebBuild
+  /** This code is an installed version that an update built already, so a start builds nothing. */
+  prebuilt: boolean
+  /** Whether an update lets eido start now (update/journal.ts). */
+  updateTurn: () => Turn
+  /** An update runs or was cut off. */
+  updating: () => boolean
   launch: (spec: ProcessSpec, options: LaunchOptions) => Launched
   fetch: Fetch
   clock: Clock
@@ -194,7 +206,7 @@ export type Deps = {
 }
 
 const USAGE =
-  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | keychain | bootstrap | install | uninstall | boot | heal | restart | gate assistant-link|connect|enrol-code|passkeys [args]"
+  "usage: stack dev|prod|stop|status|doctor [--no-serve] [--background] | setup | keychain | bootstrap | install | uninstall | boot | heal | restart | update [--older] | gate assistant-link|connect|enrol-code|passkeys [args]"
 
 export const GATE_SCRIPTS = [
   "assistant-link",
@@ -342,6 +354,28 @@ const isSplit = (deps: Deps): boolean => planeOf(deps.env) === "split"
 const BOOTSTRAP_REFUSAL =
   "stack:bootstrap installs and starts a gate and core under your own account, and EIDO_STACK_PLANE=split runs them as LaunchDaemons under _eidogate and _eidodata. Follow infra/plane-split.md, then run pnpm stack:setup and pnpm stack:gate enrol-code."
 
+/** The ports a start needs free. */
+export const portsOf = (
+  config: StackConfig
+): { name: string; port: number; variable: string }[] => [
+  ...config.processes.map((spec) => ({
+    name: spec.name,
+    port: spec.port,
+    variable: PORT_VARIABLES[spec.name],
+  })),
+  // The gate binds its read egress proxy when a read connector is configured (#936). Split:
+  // the plane's gate holds it, and this stack starts web only.
+  ...(config.egressPort === undefined || config.plane === "split"
+    ? []
+    : [
+        {
+          name: "gate egress proxy",
+          port: config.egressPort,
+          variable: "EIDO_GATE_EGRESS_PORT",
+        },
+      ]),
+]
+
 function serveDeps(deps: Deps) {
   const bin = tailscaleBin(deps.platform)
   return {
@@ -440,7 +474,7 @@ async function doctor(deps: Deps, flags: Flags): Promise<number> {
  * includes the ports check: start leaves it to its own, stricter one, and a restart asks it here,
  * where a port the running stack holds is fine and anyone else's is not.
  */
-async function preflight(
+export async function preflight(
   deps: Deps,
   flags: Flags,
   mode: Mode,
@@ -575,8 +609,10 @@ function remember(
   else if (deps.files.exists(path)) deps.files.remove(path)
 }
 
-/** The commit this checkout is at; undefined without git. */
-async function headCommit(deps: Deps): Promise<string | undefined> {
+/** The commit of this version or checkout; undefined without git. */
+export async function headCommit(deps: Deps): Promise<string | undefined> {
+  const version = versionOf(deps.repoRoot)
+  if (version !== undefined) return version
   const run = await deps.exec("git", ["-C", deps.repoRoot, "rev-parse", "HEAD"])
   const commit = run.stdout.trim()
   return run.code === 0 && commit !== "" ? commit : undefined
@@ -633,9 +669,9 @@ export async function launchInOrder(
     ready: (spec, launched) =>
       waitReady(spec, launched, {
         probe,
-        clock: deps.clock,
-        // Core reaches the gate only through its data-plane socket.
-        ...(spec.name === "gate"
+        clock: awakeClock(deps.clock),
+        // Core reaches the gate only through its data-plane socket; a trial opens none.
+        ...(spec.name === "gate" && spec.env["EIDO_TRIAL"] === undefined
           ? { alsoReady: () => deps.files.exists(config.gateSocket) }
           : {}),
       }).then((result) => {
@@ -674,6 +710,7 @@ export async function isRunning(
 
 /** `turbo run build`, and the copy of the web app prod serves; true when both worked. */
 async function buildProd(deps: Deps, outcome: string): Promise<boolean> {
+  if (deps.prebuilt) return true
   deps.out("$ pnpm turbo run build")
   const code = await deps.build()
   if (code !== 0) {
@@ -696,7 +733,7 @@ async function launchAll(
   background: boolean
 ): Promise<{ started: Started[]; failure: string | undefined }> {
   for (const dir of config.privateDirs) deps.files.ensurePrivateDir(dir)
-  if (mode === "prod") deps.webBuild.swap()
+  if (mode === "prod" && !deps.prebuilt) deps.webBuild.swap()
   remember(deps, config, "running-commit", await headCommit(deps))
   return await launchInOrder(
     deps,
@@ -720,28 +757,7 @@ async function start(deps: Deps, mode: Mode, flags: Flags): Promise<number> {
   }
   const config = configFor(deps, mode, await resolveHost(deps, flags.serve))
 
-  const busy = await busyPorts(
-    deps.exec,
-    [
-      ...config.processes.map((spec) => ({
-        name: spec.name,
-        port: spec.port,
-        variable: PORT_VARIABLES[spec.name],
-      })),
-      // The gate binds its read egress proxy when a read connector is configured (#936). Split:
-      // the plane's gate holds it, and this stack starts web only.
-      ...(config.egressPort === undefined || config.plane === "split"
-        ? []
-        : [
-            {
-              name: "gate egress proxy",
-              port: config.egressPort,
-              variable: "EIDO_GATE_EGRESS_PORT",
-            },
-          ]),
-    ],
-    deps.platform
-  )
+  const busy = await busyPorts(deps.exec, portsOf(config), deps.platform)
   if (busy.length > 0) {
     for (const message of busy) deps.err(`FAIL: ${message}`)
     deps.err("Nothing was started.")
@@ -879,7 +895,8 @@ export function writeAgentPlist(deps: Deps): void {
     buildAgentPlist({
       home: deps.home,
       node: deps.nodePath,
-      repoRoot: deps.repoRoot,
+      // Never one version's own directory: the next update removes it.
+      repoRoot: stableRoot(deps.repoRoot),
       env: agentEnv(deps.env),
     })
   )
@@ -888,23 +905,28 @@ export function writeAgentPlist(deps: Deps): void {
 /** How long install waits for launchd to finish tearing down the old job after bootout. */
 export const AGENT_UNLOAD_WAIT_MS = 10_000
 const AGENT_UNLOAD_POLL_MS = 250
+
+/**
+ * Boots the agent out if it is loaded, and waits until it is gone: bootstrap refuses a label that
+ * is loaded, and bootout returns before launchd has finished.
+ */
+export async function unloadAgent(deps: Deps, uid: number): Promise<void> {
+  const loaded = async () =>
+    (await deps.exec("launchctl", agentPrintArgs(uid))).code === 0
+  if (!(await loaded())) return
+  await deps.exec("launchctl", agentBootoutArgs(uid))
+  const deadline = deps.clock.now() + AGENT_UNLOAD_WAIT_MS
+  while ((await loaded()) && deps.clock.now() < deadline)
+    await deps.clock.sleep(AGENT_UNLOAD_POLL_MS)
+}
 /** Bootstrap tries, a second apart: launchd can refuse one (error 5) just after an unload. */
 const BOOTSTRAP_TRIES = 3
 
-async function installAgent(deps: Deps): Promise<number> {
+export async function installAgent(deps: Deps): Promise<number> {
   const uid = agentUid(deps, "install")
   if (uid === undefined) return 1
   const paths = agentLayout(deps.home)
-  const loaded = async () =>
-    (await deps.exec("launchctl", agentPrintArgs(uid))).code === 0
-  // bootstrap refuses a label that is already loaded, so a re-install boots the old job out
-  // first. bootout returns before launchd has finished, so wait until the job is gone.
-  if (await loaded()) {
-    await deps.exec("launchctl", agentBootoutArgs(uid))
-    const deadline = deps.clock.now() + AGENT_UNLOAD_WAIT_MS
-    while ((await loaded()) && deps.clock.now() < deadline)
-      await deps.clock.sleep(AGENT_UNLOAD_POLL_MS)
-  }
+  await unloadAgent(deps, uid)
   writeAgentPlist(deps)
   let run = await deps.exec(
     "launchctl",
@@ -1220,6 +1242,8 @@ async function replaceAll(deps: Deps): Promise<boolean> {
  */
 async function heal(deps: Deps): Promise<number> {
   if (isSplit(deps)) return 0
+  // The update stops and starts the same processes, and says itself how it ended.
+  if (deps.updating()) return 0
   const config = configFor(deps, "prod", "localhost")
   const first = await lookForCrash(deps, config)
   const since = deps.clock.now() - (first.state?.at ?? 0)
@@ -1423,8 +1447,8 @@ async function passkeyEnrolled(
 }
 
 /** `pnpm install` through the pnpm that ran this command when there is one, else `pnpm` on the path. */
-function pnpmCommand(
-  deps: Deps,
+export function pnpmCommand(
+  deps: Pick<Deps, "env" | "nodePath">,
   args: readonly string[]
 ): { command: string; args: string[] } {
   const script = deps.env["npm_execpath"]
@@ -1480,6 +1504,43 @@ async function bootstrap(
   return await firstCode(setUp, true)
 }
 
+/** The commands that start something, which an update that is not over decides about. */
+const STARTS: ReadonlySet<Parsed["command"]> = new Set([
+  "dev",
+  "prod",
+  "boot",
+  "restart",
+  "install",
+  "bootstrap",
+])
+
+/** Why `command` may not run while an update is on its way, or undefined when it may. */
+function updateRefusal(
+  deps: Deps,
+  command: Parsed["command"]
+): string | undefined {
+  if (!STARTS.has(command) && command !== "stop") return undefined
+  const turn = deps.updateTurn()
+  if (turn === "wait")
+    return "eido is being updated and starts by itself when that is done. pnpm stack:status shows when it runs."
+  return turn === "recover" && command !== "stop"
+    ? "an update was cut off. Run pnpm stack:update to finish it."
+    : undefined
+}
+
+/** `deps` with stack.env under the environment, as every command sees it. */
+export const withStackSettings = (deps: Deps): Deps => ({
+  ...deps,
+  env: applyStackSettings(
+    deps.env,
+    readStackSettings(
+      deps.files,
+      stackSettingsPath(deps.env, deps.home, deps.platform),
+      deps.platform
+    )
+  ),
+})
+
 export async function main(
   argv: readonly string[],
   deps: Deps
@@ -1490,6 +1551,11 @@ export async function main(
     return 2
   }
   try {
+    const refusal = updateRefusal(deps, parsed.command)
+    if (refusal !== undefined) {
+      deps.err(`FAIL: ${refusal}`)
+      return 1
+    }
     const settingsPath = stackSettingsPath(deps.env, deps.home, deps.platform)
     const fileSettings = readStackSettings(
       deps.files,

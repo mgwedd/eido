@@ -20,8 +20,11 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import { sha256File } from "../llama/verify.ts"
 
+import { appLayout } from "../update/layout.ts"
+import { readUpdateState } from "../update/state.ts"
+import { isPrebuilt } from "../update/version.ts"
 import type { Deps } from "./cli.ts"
-import { platformOf } from "./config.ts"
+import { logDirOf, planeOf, platformOf, stackDirOf } from "./config.ts"
 import { queryReaderDoctor } from "./messages-reader-client.ts"
 import type { RunResult } from "./ports.ts"
 import { processControl } from "./process-control.ts"
@@ -159,6 +162,17 @@ export function stackEffects(): Deps {
   const platform = platformOf(process.platform)
   const control = processControl(platform, exec)
   const env = process.env
+  const uid = process.getuid?.()
+  const layout = appLayout(
+    stackDirOf(platform, env, homedir()),
+    logDirOf(platform, env, homedir())
+  )
+  // Versions of their own are for macOS and Linux with one account; elsewhere nothing waits.
+  const update = () =>
+    platform === "win32" || uid === undefined || planeOf(env) === "split"
+      ? undefined
+      : readUpdateState(layout, uid, Date.now())
+  const prebuilt = isPrebuilt(repoRoot, layout.webEnv)
   return {
     platform,
     control,
@@ -166,7 +180,10 @@ export function stackEffects(): Deps {
     home: homedir(),
     repoRoot,
     nodePath: stableNodePath(),
-    uid: process.getuid?.(),
+    uid,
+    prebuilt,
+    updateTurn: () => update()?.turn ?? "go",
+    updating: () => update()?.journal !== undefined,
     exec,
     build: () =>
       new Promise((resolve) => {

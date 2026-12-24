@@ -57,6 +57,15 @@ function setup(
       w.files.set(path, text)
       h.files[path] = text
     },
+    updates: {
+      handle: (method, path) =>
+        Promise.resolve(
+          method === "GET" && path === "/update"
+            ? { status: 200, body: "the update view" }
+            : undefined
+        ),
+      settled: () => Promise.resolve(),
+    },
     log: (line) => log.push(line),
   }
   return { w, h, written, log, supervisor: createSupervisor(deps) }
