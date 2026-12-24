@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { GateConnectorHealth, GateMessagesSyncPage } from "@eido/schemas"
-import { beforeEach, describe, expect, test } from "vitest"
+import { beforeEach, describe, expect, test, vi } from "vitest"
 import { openIndex } from "../../index/schema"
+import { peopleReader } from "../../texts/people"
+import { chatWith } from "./messages.test-support"
 import { createMessagesSyncRuntime } from "./runtime"
 import type { MessagesClient } from "./sync"
 
@@ -35,6 +37,8 @@ const healthy = {
     ]),
 }
 
+const nobody: MessagesClient["people"] = () => Promise.resolve({ people: [] })
+
 let db: DatabaseSync
 beforeEach(() => {
   db = openIndex(":memory:")
@@ -66,6 +70,7 @@ describe("createMessagesSyncRuntime", () => {
   test("syncs, sweeps on the first run, logs counts and signals the commit", async () => {
     const presents: string[][] = []
     const client: MessagesClient = {
+      people: nobody,
       sync: () => Promise.resolve(page("g-1", "Pick up the parcel")),
       present: (req) => {
         presents.push([...req.guids])
@@ -85,6 +90,7 @@ describe("createMessagesSyncRuntime", () => {
     let clock = 0
     let sweeps = 0
     const client: MessagesClient = {
+      people: nobody,
       sync: () => Promise.resolve(page("g-1", "Unchanged")),
       present: (req) => {
         sweeps++
@@ -103,6 +109,7 @@ describe("createMessagesSyncRuntime", () => {
 
   test("a run that changes nothing logs nothing and signals nothing", async () => {
     const client: MessagesClient = {
+      people: nobody,
       sync: () => Promise.resolve(page("g-1", "Same text")),
       present: (req) => Promise.resolve({ present: [...req.guids] }),
     }
@@ -116,6 +123,7 @@ describe("createMessagesSyncRuntime", () => {
   test("a connector the gate holds open is not read", async () => {
     let reads = 0
     const client: MessagesClient = {
+      people: nobody,
       sync: () => {
         reads++
         return Promise.resolve(page("g-1", "Never read"))
@@ -141,6 +149,7 @@ describe("createMessagesSyncRuntime", () => {
 
   test("a failure logs a fixed reason, never the error text", async () => {
     const client: MessagesClient = {
+      people: nobody,
       sync: () => Promise.reject(new Error("text of a private message")),
       present: () => Promise.resolve({ present: [] }),
     }
@@ -156,6 +165,7 @@ describe("createMessagesSyncRuntime", () => {
     let syncs = 0
     let release: (() => void) | undefined
     const client: MessagesClient = {
+      people: nobody,
       sync: async () => {
         syncs++
         if (syncs === 1)
@@ -169,11 +179,69 @@ describe("createMessagesSyncRuntime", () => {
     const h = harness(client)
     const first = h.run()
     const second = h.run()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await vi.waitFor(() => expect(release).toBeDefined())
     release?.()
     await Promise.all([first, second])
     expect(syncs).toBe(1)
     await h.run()
     expect(syncs).toBe(2)
+  })
+
+  describe("names", () => {
+    const ROBIN = "robin@example.invalid"
+    const named = (name: string) => ({
+      people: [chatWith(CHAT, { [ROBIN]: name })],
+    })
+    const nameNow = (): string | null | undefined =>
+      peopleReader(db)(CHAT)?.people[0]?.name
+
+    test("are read when a conversation shows up, and again once the interval has passed", async () => {
+      let clock = 0
+      let asked = 0
+      const client: MessagesClient = {
+        sync: () => Promise.resolve(page("g-1", "Same text")),
+        present: (req) => Promise.resolve({ present: [...req.guids] }),
+        people: () => {
+          asked++
+          return Promise.resolve(named(asked === 1 ? "Robin" : "Robin Vale"))
+        },
+      }
+      const h = harness(client, { now: () => clock })
+      await h.run()
+      expect(nameNow()).toBe("Robin")
+      clock = 14 * 60_000
+      await h.run()
+      expect(asked).toBe(1)
+      clock = 15 * 60_000
+      await h.run()
+      expect(nameNow()).toBe("Robin Vale")
+      expect(h.logs.at(-1)).toEqual({
+        event: "messages_synced",
+        fields: { ingested: "0", removed: "0", named: "1" },
+      })
+      expect(h.committed()).toBe(2)
+    })
+
+    test("an older gate without them leaves the sync alone, and is not asked every minute", async () => {
+      let clock = 0
+      let asked = 0
+      const client: MessagesClient = {
+        sync: () => Promise.resolve(page("g-1", "Stored anyway")),
+        present: (req) => Promise.resolve({ present: [...req.guids] }),
+        people: () => {
+          asked++
+          return Promise.reject(new Error("not_found"))
+        },
+      }
+      const h = harness(client, { now: () => clock })
+      await h.run()
+      clock = 60_000
+      await h.run()
+      expect(asked).toBe(1)
+      expect(h.logs).toEqual([
+        { event: "messages_people_failed", fields: { reason: "read_failed" } },
+        { event: "messages_synced", fields: { ingested: "1", removed: "0" } },
+      ])
+    })
   })
 })

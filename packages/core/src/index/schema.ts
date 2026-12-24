@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 27
+export const SCHEMA_VERSION = 28
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -520,6 +520,39 @@ CREATE TABLE mail_sender_marks (
 CREATE INDEX document_text_by_date ON document_text(occurred_at, sha256);
 CREATE INDEX name_keys_sha256 ON name_keys(sha256);
 CREATE INDEX mail_addresses_address ON mail_addresses(lower(trim(address)), role);
+`,
+  // v28: what core knows of each open conversation. A row, with the names and the mark under it, is
+  // there only while the owner's signed choice opens the conversation. `history` says whether it was
+  // read from its start: conversations indexed before this version are read once more, which stores
+  // nothing twice. `message_people.name` is a label from the owner's contacts and decides nothing.
+  // `message_removed` lists the messages the owner deleted or unsent, so that a conversation that is
+  // closed and opened again gets every other text back. `message_clears` holds what the owner sorted
+  // in eido, through which message, and the owed replies that closed with it.
+  `
+CREATE TABLE message_chats (
+  chat TEXT PRIMARY KEY CHECK (length(chat) > 0),
+  history TEXT NOT NULL CHECK (history IN ('waiting', 'reading', 'done')),
+  is_group INTEGER CHECK (is_group IN (0, 1)),   -- NULL until the gate has said who is in it
+  title TEXT,
+  service TEXT
+);
+INSERT INTO message_chats (chat, history)
+  SELECT chat, 'waiting' FROM message_facts UNION SELECT chat, 'waiting' FROM message_answers;
+CREATE TABLE message_people (
+  chat TEXT NOT NULL REFERENCES message_chats(chat) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  handle TEXT NOT NULL,
+  name TEXT,
+  PRIMARY KEY (chat, position)
+);
+CREATE TABLE message_removed (guid TEXT PRIMARY KEY);
+CREATE TABLE message_clears (
+  chat TEXT PRIMARY KEY REFERENCES message_chats(chat) ON DELETE CASCADE,
+  through_guid TEXT NOT NULL,
+  through_at TEXT NOT NULL,
+  cleared_at TEXT NOT NULL,
+  dismissed_json TEXT NOT NULL CHECK (json_valid(dismissed_json))
+);
 `,
 ]
 
