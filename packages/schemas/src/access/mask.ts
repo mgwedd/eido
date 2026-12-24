@@ -82,22 +82,26 @@ export function sentences(text: string): { at: number; text: string }[] {
   return found
 }
 
+/** The owner's words for sensitive subjects as one pattern, or undefined when there are none. */
+function termPattern(terms: MaskOptions["terms"]): RegExp | undefined {
+  const words = Object.values(terms)
+    .flat()
+    .map((term) => escape(term.trim()))
+    .filter((term) => term !== "")
+  return words.length === 0
+    ? undefined
+    : new RegExp(
+        `(?<![\\p{L}\\p{N}])(?:${words.join("|")})(?![\\p{L}\\p{N}])`,
+        "iu"
+      )
+}
+
 /** Whether the text is about one of the owner's sensitive subjects. */
 export function sensitiveText(
   text: string,
   terms: MaskOptions["terms"]
 ): boolean {
-  const folded = foldText(text)
-  return Object.values(terms).some((list) =>
-    list.some(
-      (term) =>
-        term.trim() !== "" &&
-        new RegExp(
-          `(?<![\\p{L}\\p{N}])${escape(term.trim())}(?![\\p{L}\\p{N}])`,
-          "iu"
-        ).test(folded)
-    )
-  )
+  return termPattern(terms)?.test(foldText(text)) ?? false
 }
 
 const SECRET_WORD =
@@ -105,32 +109,65 @@ const SECRET_WORD =
 /** A value a secret word points at: digits, spaced or not, or a word with a digit in it. */
 const SECRET_VALUE =
   /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,60}|\b\d(?:[ -]?\d){3,11}\b/gu
-const SAID_IS =
-  /\b(?:pass ?(?:word|code|phrase)|passwd|pwd|pw|pin|secret|token|recovery (?:key|phrase)|seed phrase)\b(?:\s{1,20}(?:for|to)\s{1,20}[^\n:=]{1,40}?)?\s{0,20}(?:is|are|was|:|=|-|\u2013|\u2014){1,20}\s{0,20}(?:(?:still|now|just|currently)\s{1,20})?(?=\S)/giu
+const ALONE = "(?<![\\p{L}\\p{N}])"
+const ENDS = "(?![\\p{L}\\p{N}])"
+/** "password", also at the end of a longer name such as "DB_PASSWORD" or "userPassword". */
+const PASS_NAME = `(?:pass ?(?:word|code|phrase)s?|passwd|${ALONE}(?:pwd|pw))`
+const PHRASE_NAME = `${ALONE}(?:recovery|seed) (?:key|phrase|words?)`
+const KEY_NAME = `${ALONE}(?:pin|secret|token|(?:api|access|wi-?fi|network|security)[ _-]?key)`
+/** What stands between a password's name and the password. */
+const SIGN = `(?:\\s{0,20}(?:is|are|was|[:=|\\u2013\\u2014-])|['\\u2019]s(?=\\s)|\\s{1,20}(?:(?:will|should) be|(?:(?:is|was|has been|got) )?(?:set|reset|changed|updated) to)(?=\\s))`
+const SAID_IS = new RegExp(
+  `(?:${PASS_NAME}|${PHRASE_NAME}|${KEY_NAME})${ENDS}(?:\\s{1,20}(?:for|to|you|i|we|that)\\s{1,20}[^\\n:=]{1,40}?)?${SIGN}{1,20}\\s{0,20}(?:(?:still|now|just|currently)\\s{1,20})?(?=\\S)`,
+  "giu"
+)
 /** "pass: x" and "pw = x": too short a word to trust without the sign after it. */
-const SAID_SHORT = /\b(?:pass|pw)\s{0,20}[:=]\s{0,20}(?=\S)/giu
+const NO_PASSWORD_PASS =
+  "(?<!\\b(?:boarding|mountain|season|guest|train|hall|bus|day|ski)[ \\t])"
+const SAID_SHORT = new RegExp(
+  `${ALONE}${NO_PASSWORD_PASS}(?:pass|pw)\\s{0,20}[:=]\\s{0,20}(?=\\S)`,
+  "giu"
+)
 /** "username dana password x": said with no sign at all, next to who it is for. */
 const SAID_BESIDE =
   /\b(?:user(?:name)?|login|email)[ \t]{1,20}(?!(?:the|your|you|my|me|our|us|a|an|and|or|for|with|this|that|his|her|their|them)\b)\S{1,80}[ \t]{1,20}(?:and[ \t]{1,20})?pass(?:word|code)?[ \t]{1,20}(?=\S)/giu
-/** What stands after these is the secret whole, spaces and all. */
-const SECRET_REST: readonly RegExp[] = [
-  /\b(?:pass ?(?:word|phrase)|passwd|pwd|pw|(?:recovery|seed) (?:key|phrase|words?))\b[^\n:=]{0,40}[:=][ \t]{0,20}([^\n]{3,300})/giu,
-  /\bpass[ \t]{0,20}[:=][ \t]{0,20}([^\n]{3,300})/giu,
-  /\b(?:pass ?(?:word|code|phrase)|pwd|pin)\b[^\n"\u201C]{0,40}["\u201C]([^"\u201D\n]{3,80})/giu,
-  // A code of letters alone, which only its capitals tell from a word.
-  /\b[Cc](?:ode|ODE)s?\b[ \t]{0,20}(?:is|are|:|=|-){1,20}\s{0,20}([A-Z0-9][A-Z0-9-]{3,30})\b/gu,
-]
+/** "I changed the password to x", but not "reset your password to continue". */
+const SAID_SET =
+  /\b(?:chang|set|reset|updat)\p{L}{0,4} (?:[\p{L}-]{1,20} ){0,4}pass(?:word|code|phrase) to\s{1,5}(?!(?:continue|log|sign|get|gain|regain|access|use|start|proceed|keep|make|avoid|protect|be|something|one|a|an|the|your|my|our)\b)(?=\S)/giu
+/** "wifi Harbor, password x." in a list of what to know. */
+const SAID_LISTED =
+  /[,;(][ \t]{0,5}(?:and[ \t]{1,5})?pass(?:word|code)[ \t]{1,5}(?:\([^()\n]{1,20}\)[ \t]{1,5})?(?=\S{3,80}?[ \t]{0,5}(?:[.,;)\n]|$))/giu
 /** "temp password VelvetHarbor2": a word that looks made up, with no sign before it. */
 const SAID_BARE =
-  /\b(?:[Pp]ass(?:word|code|phrase)|PASSWORD|[Pp]asswd|[Pp]wd|[Pp][Ww]|PIN|pin)[ \t]{1,20}(?=\S)/gu
+  /(?:[Pp]ass(?:word|code|phrase)|PASSWORD|[Pp]asswd|\b[Pp]wd|\b[Pp][Ww]|\bPIN|\bpin)[ \t]{1,20}(?:\([^()\n]{1,20}\)[ \t]{1,5})?(?=\S)/gu
+/** What stands after these is the secret whole, spaces and all. */
+const SECRET_REST: readonly RegExp[] = [
+  new RegExp(
+    `(?:${PASS_NAME}|${PHRASE_NAME})${ENDS}(?![ \\t]{1,5}(?:reset|policy|manager|rules|help|changes?|requirements)\\b)[^\\n:=]{0,40}[:=][ \\t]{0,20}([^\\n]{3,300})`,
+    "giu"
+  ),
+  new RegExp(
+    `${ALONE}${NO_PASSWORD_PASS}pass[ \\t]{0,20}[:=][ \\t]{0,20}([^\\n]{3,300})`,
+    "giu"
+  ),
+  /(?:pass ?(?:word|code|phrase)|\bpwd|\bpin)\b[^\n"\u201C]{0,40}["\u201C]([^"\u201D\n]{3,80})/giu,
+  // A code of letters alone, which only its capitals tell from a word.
+  /\b[Cc](?:ode|ODE)s?\b[ \t]{0,20}(?:is|are|:|=|-){1,20}\s{0,20}([A-Z0-9][A-Z0-9-]{3,30})\b/gu,
+  // A line that says only what it is, with the password alone on the next one.
+  /(?:^|\n)[ \t]{0,8}(?:[\p{L}\p{N}-]{1,20} ){0,3}pass ?(?:word|code|phrase)s?[ \t]{0,8}\n[ \t]{0,8}(\S{3,80})[ \t]{0,8}(?=\n|$)/giu,
+  // The words of a recovery phrase, one to a line.
+  /\b(?:recovery|seed) (?:phrase|words?)\b[^\n]{0,60}\n((?:[ \t]{0,8}(?:\d{1,2}[.):]?[ \t]{1,5})?[\p{L}\p{N}]{2,20}[ \t]{0,8}(?:\n|$)){2,30})/giu,
+]
 /** Looks made up: a digit, a sign, or a capital inside the word. */
 const MADE_UP = /\d|\p{Ll}\p{Lu}|[!@#$%^&*_+=]\S/u
-/** A password as people say it: "is Maple7 Lantern", without the words that go on after it. */
-const MADE_UP_RUN = /^\S+(?:[ \t](?=\p{Lu}|\S{0,40}\d)\S+){0,4}/u
+/** A made-up word and the words that belong to it, up to one that a sentence goes on with. */
+const MADE_UP_RUN =
+  /^\S+(?:(?<![.,;:!?)])[ \t](?!(?:and|or|but|for|so|if|ok|okay|please|thanks|then|when|because|on|in|at|to|until|which|that|now|you|we|i|it|is|was|the|a|by|from|with|today|tonight|tomorrow|here|there|still|again)\b|[-\u2013\u2014(|])\S+){0,6}/iu
 /** A password of plain words can be of any length, so it runs to the end of what is said. */
-const CLAUSE = /^(?:(?![.,;:!?)]+(?:\s|$))[^\n]){1,200}/u
-const PASS_WORD = /\b(?:pass ?(?:word|code)|passwd|pwd|pw)\b/iu
-const PHRASE_WORD = /\b(?:pass ?phrase|recovery phrase|seed phrase)\b/iu
+const CLAUSE =
+  /^(?:(?![.,;:!?)]+(?:\s|$))[^\n|]){1,200}(?:, \p{Ll}{2,20}(?=[.,\n]|$)){0,24}/u
+const PASS_WORD = new RegExp(PASS_NAME, "iu")
+const PHRASE_WORD = new RegExp(`pass ?phrase|${PHRASE_NAME}`, "iu")
 const QUOTES: Readonly<Record<string, string>> = {
   '"': '"',
   "'": "'",
@@ -140,10 +177,12 @@ const QUOTES: Readonly<Record<string, string>> = {
   "`": "`",
   "\u00AB": "\u00BB",
 }
-/** What is said about a password, not a password: "the password is wrong". At a sentence's
- * end, or with a word after it that no password goes on with. */
+/**
+ * What is said about a password, not a password: "the password is wrong". At a sentence's end, or
+ * with a word after it that no password goes on with.
+ */
 const ABOUT_SECRET =
-  /^(?:the same|not (?:right|correct|working|valid|safe)|wrong|right|correct|incorrect|invalid|expired|required|needed|missing|different|safe|secure|weak|strong|reset|changed|gone|stored|saved|hidden|sent|kept|encrypted)(?:(?=\s{0,20}(?:[.,;:!?)]|\n|$))|\s(?:to|by|for|in|on|at|with|every|when|before|after|until|from|again)\b)/iu
+  /^(?:(?:the same|not (?:right|correct|working|valid|safe)|wrong|right|correct|incorrect|invalid|expired|required|needed|missing|different|safe|secure|weak|strong|reset|changed|gone|stored|saved|hidden|sent|kept|encrypted)(?:(?=\s{0,20}(?:[.,;:!?)]|\n|$))|\s(?:to|by|for|in|on|at|with|every|when|before|after|until|from|again)\b)|(?:working|something|somewhere|what|whatever|never|about)\b)/iu
 
 const PASSWORD_WORD =
   /\b(?:pass ?(?:word|code|phrase)s?|passwd|pwd|pin|(?:recovery|seed) (?:key|phrase|words?)|log[- ]?in|combination)\b/iu
@@ -164,34 +203,53 @@ function secretsSaid(text: string): Said[] {
       return { from, to: from + value.length, said: match[0], value }
     })
   )
-  const said = [SAID_IS, SAID_SHORT, SAID_BESIDE, SAID_BARE].flatMap(
-    (pattern) =>
-      [...text.matchAll(pattern)].flatMap((match) => {
-        const from = match.index + match[0].length
-        const rest = text.slice(from, from + 300)
-        const word = /^\S+/u.exec(rest)?.[0] ?? ""
-        if (
-          ABOUT_SECRET.test(rest) ||
-          (pattern === SAID_BESIDE && NOT_A_PASSWORD.test(word)) ||
-          (pattern === SAID_BARE && !MADE_UP.test(word))
-        )
-          return []
-        const close = QUOTES[rest.charAt(0)]
-        const quoted = close === undefined ? -1 : rest.indexOf(close, 1)
-        const line = rest.split("\n", 1)[0] ?? ""
-        const length =
-          quoted > 1
-            ? quoted + 1
-            : PHRASE_WORD.test(match[0])
-              ? line.trimEnd().length
-              : PASS_WORD.test(match[0]) && !MADE_UP.test(word)
-                ? (CLAUSE.exec(rest)?.[0].trimEnd().length ?? 0)
-                : (MADE_UP_RUN.exec(rest)?.[0].length ?? 0)
-        if (length < 3) return []
-        return [{ from, to: from + length, said: match[0], value: word }]
-      })
+  const said = [
+    SAID_IS,
+    SAID_SHORT,
+    SAID_SET,
+    SAID_BESIDE,
+    SAID_LISTED,
+    SAID_BARE,
+  ].flatMap((pattern) =>
+    [...text.matchAll(pattern)].flatMap((match) => {
+      const from = match.index + match[0].length
+      const rest = text.slice(from, from + 300)
+      const word = /^\S+/u.exec(rest)?.[0] ?? ""
+      if (
+        ABOUT_SECRET.test(rest) ||
+        ((pattern === SAID_BESIDE || pattern === SAID_LISTED) &&
+          NOT_A_PASSWORD.test(word)) ||
+        (pattern === SAID_BARE && !MADE_UP.test(word))
+      )
+        return []
+      const close = QUOTES[rest.charAt(0)]
+      const quoted = close === undefined ? -1 : rest.indexOf(close, 1)
+      const line = rest.split("\n", 1)[0] ?? ""
+      const length =
+        quoted > 1
+          ? quoted + 1
+          : PHRASE_WORD.test(match[0])
+            ? line.trimEnd().length
+            : PASS_WORD.test(match[0]) && !MADE_UP.test(word)
+              ? (CLAUSE.exec(rest)?.[0].trimEnd().length ?? 0)
+              : (MADE_UP_RUN.exec(rest)?.[0].length ?? 0)
+      if (length < 3) return []
+      return [{ from, to: from + length, said: match[0], value: word }]
+    })
   )
   return [...said, ...rest]
+}
+
+/** The name and password in "https://dana:x@site.example". */
+function signInsInLinks(text: string): Span[] {
+  return [
+    ...text.matchAll(
+      /(?<=:\/\/)[^\s/:@]{0,64}:[^\s/@]{1,200}(?:@[^\s/@]{1,200})?(?=@)/gu
+    ),
+  ].map((match) => ({
+    from: match.index,
+    to: match.index + match[0].length,
+  }))
 }
 
 /** Links with a long random part, which sign someone in or reset something. */
@@ -393,6 +451,7 @@ function findMarks(text: string, options: MaskOptions): PrivatePlace[] {
   const secrets: Span[] = [
     ...secretsSaid(text),
     ...signInLinks(text),
+    ...signInsInLinks(text),
     ...SECRETS.flatMap((pattern) =>
       [...text.matchAll(pattern)].map((match) => ({
         from: match.index,
@@ -441,9 +500,10 @@ function findMarks(text: string, options: MaskOptions): PrivatePlace[] {
     mark("secret", from, to)
 
   const hidden = new Set<AccessHide>(options.hide)
-  if (hidden.has("sensitive"))
+  const about = hidden.has("sensitive") ? termPattern(options.terms) : undefined
+  if (about !== undefined)
     for (const part of parts)
-      if (sensitiveText(part.text, options.terms))
+      if (about.test(part.text))
         mark("sensitive", part.at, part.at + part.text.trimEnd().length)
   if (hidden.has("contact")) markAll("contact", CONTACT)
   if (hidden.has("numbers")) markAll("numbers", NUMBERS)

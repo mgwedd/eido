@@ -98,6 +98,9 @@ describe("cleanDetails", () => {
     ["Username dana password hunter ok", "hunter"],
     ["The passphrase is correct horse battery staple\nok", "staple"],
     ["The password is correct horse", "correct"],
+    ["My surgery portal, DB_PASSWORD=lanternmoss, is slow.", "lanternmoss"],
+    ["My surgery portal password will be lanternmoss.", "lanternmoss"],
+    ["Open https://dana:lanternmoss@yard.example/x now", "lanternmoss"],
   ])("hides a password whole and wherever it is repeated: %s", (text, part) => {
     const found = find(text)
     expect(cleanText(text, found, "WXV", (one) => one.at === 0)).not.toContain(
@@ -183,6 +186,18 @@ describe("cleanDetails", () => {
         /Dana|Robin/
       )
     }
+  })
+
+  it("reads many names that are one name to it quickly", () => {
+    const names = Array.from({ length: 400 }, (_, i) => ({
+      type: "Person" as const,
+      value: Array.from({ length: 12 }, (_word, k) =>
+        "a\u00E1\u00E0\u00E2".charAt((i >> (2 * (k % 5))) & 3)
+      ).join(" "),
+    }))
+    const started = performance.now()
+    find("a ".repeat(20_000), { names })
+    expect(performance.now() - started).toBeLessThan(3_000)
   })
 
   it("points into the text as it was written, look-alikes and hidden characters included", () => {

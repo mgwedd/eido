@@ -233,8 +233,10 @@ function wordFinder(raw: string): (value: string) => [number, number][] {
     const places = wanted.map((key) => at.get(key) ?? [])
     const rarest = places.reduce((a, b) => (b.length < a.length ? b : a))
     const offset = places.indexOf(rarest)
+    let last = -1
     return rarest.flatMap((place) => {
       const index = place - offset
+      if (index < last) return []
       const fits = wanted.every(
         (key, i) =>
           words[index + i]?.key === key &&
@@ -242,9 +244,9 @@ function wordFinder(raw: string): (value: string) => [number, number][] {
       )
       const start = words[index]
       const end = words[index + wanted.length - 1]
-      return fits && start !== undefined && end !== undefined
-        ? [[start.from, end.to]]
-        : []
+      if (!fits || start === undefined || end === undefined) return []
+      last = index + wanted.length
+      return [[start.from, end.to]]
     })
   }
 }
@@ -373,7 +375,15 @@ export function cleanDetails(
   for (const word of options.words ?? [])
     for (const [from, to] of ownPlaces(raw, word, find))
       pieces.push({ kind: "own", type: "Detail", from, to, rank: 1 })
-  for (const name of options.names ?? [])
+  const names = new Map(
+    (options.names ?? []).map((name) => [
+      `${name.type}|${wordsOf(name.value)
+        .map(({ key }) => key)
+        .join(" ")}`,
+      name,
+    ])
+  )
+  for (const name of names.values())
     for (const [from, to] of find(name.value))
       pieces.push({
         kind: NAME_KIND[name.type],
@@ -401,22 +411,24 @@ export function cleanDetails(
   )
 
   // "Dana" is "Dana Whitlock" when only one full name in the text fits.
-  const full = new Map(
-    all
-      .filter((piece) => piece.type === "Person")
-      .map((piece) => raw.slice(piece.from, piece.to).replace(/\s+/gu, " "))
-      .filter((value) => value.includes(" "))
-      .map((value) => [fold(value), value])
-  )
+  const full = new Map<string, Map<string, string>>()
+  for (const piece of all) {
+    if (piece.type !== "Person") continue
+    const value = raw.slice(piece.from, piece.to).replace(/\s+/gu, " ")
+    if (!value.includes(" ")) continue
+    const key = fold(value)
+    for (const word of key.split(" ")) {
+      const held = full.get(word) ?? new Map<string, string>()
+      full.set(word, held.set(key, value))
+    }
+  }
   const valueOf = (piece: Piece): string => {
     if (piece.kind === "sensitive") return withoutSecrets(raw, piece, secrets)
     const value = raw.slice(piece.from, piece.to)
     if (piece.type !== "Person" || /\s/u.test(value)) return value
-    const fits = [...full].filter(([key]) =>
-      key.split(" ").includes(fold(value))
-    )
+    const fits = [...(full.get(fold(value))?.values() ?? [])]
     const [only] = fits
-    return only !== undefined && fits.length === 1 ? only[1] : value
+    return only !== undefined && fits.length === 1 ? only : value
   }
 
   const keyOf = (type: GateCleanType, value: string) => `${type}|${fold(value)}`

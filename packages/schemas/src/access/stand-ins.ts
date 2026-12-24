@@ -190,6 +190,8 @@ const tokensIn = (answer: string): Token[] =>
 
 /** No honest answer comes near this many characters of details. */
 const MOST_BACK = 1_000_000
+/** How often the answer is looked at again. After that nothing goes back. */
+const MOST_ROUNDS = 3
 
 /** What becomes of one stand-in. */
 type Outcome =
@@ -230,7 +232,7 @@ function keepOutOfAddresses(
     const refused = new Set([...refusedWith(true), ...refusedWith(false)])
     if (refused.size === 0) return
     outcomes.forEach((outcome, index) => {
-      if ("item" in outcome && (refused.has(index) || round === 10))
+      if ("item" in outcome && (refused.has(index) || round === MOST_ROUNDS))
         outcomes[index] = { kind: "left", why: "link" }
     })
   }
