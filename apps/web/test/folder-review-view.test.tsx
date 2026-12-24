@@ -217,7 +217,7 @@ describe("signing", () => {
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
-    expect(status()).toBe("Waiting for your passkey…")
+    expect(status()).toContain("Waiting for your passkey…")
     expect(button(/Waiting for/).disabled).toBe(true)
     await act(async () => {
       approve()
@@ -386,9 +386,7 @@ describe("an edited list", () => {
     expect(typeof sent === "string" ? JSON.parse(sent) : sent).toEqual(
       firstFolderRequest
     )
-    expect(status()).toBe(
-      "1 folder · check each one as the host sees it, then sign."
-    )
+    expect(status()).toBe("1 folder will be allowed, and no others.")
     await click(button(/Sign with/))
     await act(async () => {
       approve()

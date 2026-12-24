@@ -269,7 +269,7 @@ const SHOWS: Readonly<
   chats: { shows: "Main chat" },
   access: { shows: "Main dial" },
   connections: { shows: "of 10 connected" },
-  folders: { shows: "/Users/owner.example/Notes", full: "2 folders" },
+  folders: { shows: "/Users/owner.example/Notes", full: "Add folder" },
   "folders-review": { shows: "/Users/owner.example/Notes" },
   messages: { shows: "friend@example.invalid" },
   "messages-review": { shows: "+1 555 0101" },

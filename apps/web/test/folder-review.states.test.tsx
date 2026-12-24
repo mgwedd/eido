@@ -56,7 +56,7 @@ describeStates("Allowed folders review", [
       strength: "passkey",
     }),
     role: "status",
-    message: "2 folders · check each one as the host sees it, then sign.",
+    message: "2 folders will be allowed, and no others.",
   },
   {
     state: "review of a list that only got shorter",
@@ -66,7 +66,7 @@ describeStates("Allowed folders review", [
       strength: "tap",
     }),
     role: "status",
-    message: "2 folders left. Nothing is added, so no passkey is needed.",
+    message: "2 folders will be allowed, and no others.",
   },
   {
     state: "resolved through a link",
@@ -87,7 +87,8 @@ describeStates("Allowed folders review", [
       strength: "passkey",
     }),
     role: "status",
-    message: "Waiting for your passkey…",
+    message:
+      "2 folders will be allowed, and no others. Waiting for your passkey…",
   },
   {
     state: "cancelled",

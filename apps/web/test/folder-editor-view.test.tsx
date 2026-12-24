@@ -111,7 +111,7 @@ describe("starting", () => {
   test("fills the editor with the signed list", async () => {
     gate(json(signedRoots))
     await render()
-    expect(status()).toBe("2 folders")
+    expect(status()).toBe("")
     expect(rows()).toEqual([
       ["notes", "/Users/owner.example/Notes", ".eido-trash"],
       ["studio", "/Users/owner.example/Studio", ".eido-trash"],
@@ -154,7 +154,7 @@ test("a list that could not be read is read again on Try again", async () => {
   up = true
   await click(button(/^Try again$/))
   await act(settle)
-  expect(status()).toBe("2 folders")
+  expect(rows()).toHaveLength(2)
 })
 
 describe("editing", () => {
@@ -162,7 +162,6 @@ describe("editing", () => {
     gate(json(signedRoots))
     await render()
     await click(button(/^Add folder$/))
-    expect(status()).toBe("3 folders")
     expect(rows()[2]).toEqual(["", "", ".eido-trash"])
   })
 
