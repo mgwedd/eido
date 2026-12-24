@@ -1,7 +1,23 @@
-import { describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 
-import { selectDoneAutomatically } from "../lib/today-done"
+import {
+  loadDoneAutomatically,
+  selectDoneAutomatically,
+} from "../lib/today-done"
 import { entry } from "./fixtures/activity"
+
+afterEach(() => vi.unstubAllGlobals())
+
+test("asks the gate for the automatic changes, not for the newest rows of the log", async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(Response.json({ entries: [] }))
+  )
+  vi.stubGlobal("fetch", fetchMock)
+  await loadDoneAutomatically(new AbortController().signal)
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    "/api/gate/audit?limit=50&view=automatic",
+  ])
+})
 
 describe("selectDoneAutomatically", () => {
   test("keeps automatic rows that can be undone or were", () => {

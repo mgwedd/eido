@@ -39,6 +39,13 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - "Approve several" starts with nothing ticked. "Select all" ticks every proposal that may be approved together, up to 10, except those whose to-do is already finished in Things when you press it. Each one that has to be approved on its own says why. The review of every field before the passkey stays.
 - Sign-in to the web app is separate from approval and is set up as `docs/adr/0011-web-sign-in-secrets.md` and `docs/auth0-setup.md` describe.
 
+## Activity and "Done automatically"
+
+- Activity lists what eido did, what it asked you, what was refused or failed, and every sign-in or settings change, newest first, in plain words. Open a row for its exact time, code, id and hash.
+- Background reads that worked are left out: they are nearly the whole audit log. Turn on **Show reads** to see every row. Reads that were refused or failed always show. The log itself holds everything either way.
+- "Done automatically" on Today shows the last three changes eido made on its own that can be undone or were, with the day and time, however long ago they happened.
+- Rows written before this version do not say in their code when a file read, a Proton Drive read or a request to a connected service failed, so those older failures show only with **Show reads** on.
+
 ## Local and remote models
 
 - Every request runs on the local model (llama-server under a LaunchAgent on the Mac) unless all of these hold: the task kind is on the remote-eligible list in code, you signed an assignment for it, and the request goes through the gate (`docs/adr/0012-remote-inference-buckets.md`, `docs/adr/0014-google-stays-on-rest.md` for the Google boundary).
