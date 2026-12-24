@@ -19,7 +19,7 @@ Two processes, two SQLite files, one narrow API between them.
 - **Transport.** HTTP over a local socket the gate listens on: a Unix domain socket on macOS and Linux, a named pipe on Windows. The gate listens on no TCP port.
 - **Two listeners in the gate**, so the write surface is separated physically:
   - Data-plane listener, at `EIDO_GATE_SOCKET` (mode 0660). Routes only:
-    - `POST /intents` proposes an intent. The gate validates, canonicalizes, hashes and tiers it itself.
+    - `POST /intents` proposes an intent. The gate validates, canonicalizes, hashes and tiers it itself. Core may pick the intent's id (`id`, a random UUID), so it can ask what became of a proposal whose answer was lost; an id already in use is refused. `waits: true` makes the intent wait for the owner whatever their rules say, and core sets it on everything that arrives on its own `POST /intents`.
     - `GET /intents?state=pending` lists pending intents.
     - `GET /intents/:id` returns `{ id, kind, tier, state, edited_from }`.
     - `GET /intents/:id/history` returns the state transitions.

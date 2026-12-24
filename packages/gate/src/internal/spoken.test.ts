@@ -4,7 +4,8 @@ import type { ProposeInput } from "./intents"
 import { sample, setup } from "./test-fixtures"
 import type { Setup } from "./test-fixtures"
 
-// Nothing the owner said aloud runs by itself: whatever their permissions give the kind, it waits.
+// Nothing the owner said aloud runs by itself, and nothing proposed with `waits`: whatever their
+// permissions give the kind, it waits.
 
 let current: Setup | undefined
 afterEach(() => {
@@ -19,9 +20,11 @@ function proposed(s: Setup, input: Omit<ProposeInput, "origin">) {
   return result
 }
 
-describe("a proposal from spoken words", () => {
-  it.each(["calendar.delete", "email.archive", "things.add_todo"] as const)(
-    "waits for the owner although %s runs by itself when typed",
+const KINDS = ["calendar.delete", "email.archive", "things.add_todo"] as const
+
+describe.each(["spoken", "waits"] as const)("a %s proposal", (mark) => {
+  it.each(KINDS)(
+    "waits for the owner although %s runs by itself without the mark",
     (kind) => {
       const s = fresh()
       const intent = sample(kind)
@@ -29,15 +32,15 @@ describe("a proposal from spoken words", () => {
         tier: "auto",
         state: "approved",
       })
-      const spoken = proposed(s, { intent, spoken: true })
-      expect(spoken).toMatchObject({ tier: "approval", state: "pending" })
+      const marked = proposed(s, { intent, [mark]: true })
+      expect(marked).toMatchObject({ tier: "approval", state: "pending" })
       expect(
-        intentHistory(s.db, spoken.intentId).map((entry) => [
+        intentHistory(s.db, marked.intentId).map((entry) => [
           entry.to,
           entry.reason,
         ])
       ).toEqual([
-        ["proposed", "spoken"],
+        ["proposed", mark],
         ["pending", undefined],
       ])
     }
@@ -47,7 +50,7 @@ describe("a proposal from spoken words", () => {
     const s = fresh()
     let id = proposed(s, {
       intent: sample("calendar.create", { guests: [] }),
-      spoken: true,
+      [mark]: true,
     }).intentId
     for (const title of ["Lunch", "Late lunch"]) {
       const edited = editIntent(
@@ -69,7 +72,7 @@ describe("a proposal from spoken words", () => {
       propose(s.db, s.policy, {
         intent: sample("file.delete", { root: "secrets" }),
         origin: "reactive",
-        spoken: true,
+        [mark]: true,
       })
     ).toMatchObject({ ok: false, code: "forbidden" })
   })

@@ -59,6 +59,8 @@ export type IntentOrigin = "reactive" | "proactive" | "task"
 export type Actor = "data-plane" | "policy" | "approver" | "executor" | "system"
 
 export type ProposeInput = {
+  /** The id core picked for the intent, so it can ask after one whose answer it never got. */
+  id?: string
   intent: unknown
   origin: IntentOrigin
   taskId?: string
@@ -70,6 +72,8 @@ export type ProposeInput = {
   injection?: GateIntentInjection
   /** The owner said the request aloud. No spoken word approves a change, so it waits for them. */
   spoken?: true
+  /** It waits for the owner whatever the rules say. */
+  waits?: true
   /** When 'sensitive', core's classifier flagged the text as sensitive. Inside the hashed payload. */
   sensitivity?: "sensitive"
   /**
@@ -478,6 +482,8 @@ function bindConnector(
 }
 
 type NewIntent = {
+  /** Omitted, the gate makes one. */
+  id?: string
   checked: Extract<Checked, { ok: true }>
   tier: Tier
   origin: IntentOrigin
@@ -490,7 +496,7 @@ type NewIntent = {
 }
 
 function insert(db: DatabaseSync, intent: NewIntent): string {
-  const id = randomUUID()
+  const id = intent.id ?? randomUUID()
   db.prepare(
     `INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, reason, created_at)
      VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
@@ -559,11 +565,13 @@ export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
   )
 }
 
-// The reason on the first history entry of an intent proposed from something the owner said aloud.
+// The reason on the first history entry of an intent that waits for the owner whatever the rules
+// say: it was said aloud, or whoever proposed it asked for that.
 const SPOKEN = "spoken"
+const WAITS = "waits"
 
-/** Whether this intent, or the one the owner edited it from, was proposed from spoken words. */
-function isSpokenIntent(db: DatabaseSync, intentId: string): boolean {
+/** Whether this intent, or the one the owner edited it from, was proposed as one that always waits. */
+function alwaysWaits(db: DatabaseSync, intentId: string): boolean {
   return (
     db
       .prepare(
@@ -571,9 +579,9 @@ function isSpokenIntent(db: DatabaseSync, intentId: string): boolean {
            SELECT ? UNION SELECT i.edited_from FROM intents i JOIN line ON i.id = line.id
            WHERE i.edited_from IS NOT NULL)
          SELECT 1 FROM intent_events e JOIN line ON e.intent_id = line.id
-         WHERE e.from_state IS NULL AND e.reason = ?`
+         WHERE e.from_state IS NULL AND e.reason IN (?, ?)`
       )
-      .get(intentId, SPOKEN) !== undefined
+      .get(intentId, SPOKEN, WAITS) !== undefined
   )
 }
 
@@ -785,11 +793,10 @@ export function propose(
     !("sensitivity" in rawIntent)
       ? { ...rawIntent, sensitivity: "sensitive" }
       : rawIntent
-  const validated = domainsAsCounted(
-    db,
-    input,
-    check(withoutEmptyLists(intentToValidate))
-  )
+  const validated: Checked =
+    input.id !== undefined && stored(db, input.id) !== undefined
+      ? { ok: false, errors: ["$.id: already names an intent"] }
+      : domainsAsCounted(db, input, check(withoutEmptyLists(intentToValidate)))
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
     append(db, {
@@ -806,6 +813,8 @@ export function propose(
     return { ok: false, code: "invalid_payload", errors: checked.errors }
   }
   const mode = remoteMode(input, checked.intent.kind)
+  const held =
+    input.spoken === true ? SPOKEN : input.waits === true ? WAITS : null
   const { id, decision, waiting, autoHeld, emailRule } = atomically(db, () => {
     const tiered = intentTier(db, policy, checked.intent, {
       assistantAuto: mode === "auto",
@@ -819,7 +828,7 @@ export function propose(
     const escalated = escalateRemote(
       escalateInjected(
         escalateProactive(base, input.origin),
-        input.injection !== undefined || input.spoken === true
+        input.injection !== undefined || held !== null
       ),
       mode === "each"
     )
@@ -873,6 +882,7 @@ export function propose(
       }
     }
     const id = insert(db, {
+      ...(input.id === undefined ? {} : { id: input.id }),
       checked,
       tier: decision.tier,
       origin: input.origin,
@@ -905,12 +915,12 @@ export function propose(
       from: null,
       to: "proposed",
       actor: "data-plane",
-      reason: input.spoken === true ? SPOKEN : null,
+      reason: held,
       action: "intent.proposed",
       detailHash: payloadHash({
         from: null,
         to: "proposed",
-        reason: input.spoken === true ? SPOKEN : null,
+        reason: held,
         payload_hash: checked.hash,
         origin: input.origin,
         context_pack_id: contextPackId,
@@ -1127,7 +1137,7 @@ export function editIntent(
         intentTier(db, policy, checked.intent),
         original.origin
       ),
-      original.injectionJson !== null || isSpokenIntent(db, originalId)
+      original.injectionJson !== null || alwaysWaits(db, originalId)
     ),
     isRemoteIntent(db, originalId)
   )
