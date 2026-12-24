@@ -4,8 +4,8 @@
 
 A private, local-first executive assistant for your Mac. It reads your mail, calendar and files, proposes actions, and changes nothing outside without your yes or a rule of yours.
 
-- **Local inference.** The model runs on your machine. Nothing goes to a hosted model unless you sign for it.
-- **You say who gets what.** One set of rules covers mail, texts, money, documents, calendar and to-dos, for a remote assistant and for Eido itself. Opening access takes your passkey, and closing it never does ([ADR 0023](docs/adr/0023-access-rules.md)).
+- **Local inference.** Eido's own model runs on your machine. It asks no hosted model unless you sign for it.
+- **You say who gets what.** One set of rules covers mail, texts, money, documents, calendar and to-dos, for a remote assistant and for Eido itself. A remote assistant gets nothing until you connect one, and then only your to-dos and calendar, with private details hidden, until you set rules. Opening access takes your passkey, and closing it never does ([ADR 0023](docs/adr/0023-access-rules.md)).
 - **One door for writes.** Only the gate (`packages/gate`) holds credentials and executes external writes.
 - **Reachable from your devices.** The web app runs on the Mac behind Tailscale, with no public surface.
 

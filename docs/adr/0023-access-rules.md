@@ -151,7 +151,7 @@ Before a change that waited runs, the gate decides again with the rules in force
 
 ### 10. What is hidden
 
-`findPrivate` in `packages/schemas/src/access/mask.ts` is the only finder of private details. `maskText` is built on it, and so is the masking of Proton mail for Lumo (ADR 0012). A hidden stretch reads `[hidden]`, whatever kind it was. When the rules hide sensitive subjects, an item that is one is given only as something that is there.
+`findPrivate` in `packages/schemas/src/access/mask.ts` is the only code that finds what to hide in a text. `maskText` is built on it, and so is the masking of Proton mail for Lumo (ADR 0012). Three older checks stay as a second line. They hide nothing: they hold back an email, or withhold a whole answer (`assistant/email-rules.ts`, `sensitivity.ts`, `address.ts`). A hidden stretch reads `[hidden]`, whatever kind it was. When the rules hide sensitive subjects, an item that is one is given only as something that is there.
 
 **Finding is a best effort, and the screens say so.** It works by patterns, by the names eido knows on an item, and by the owner's word lists. Its secret words, street names and month names are English. It can miss a password in a phrase it does not know, a nickname, or a fact that identifies someone without naming them. It errs towards hiding, so it also hides harmless things. An answer to a question is written from text with the hidden parts already taken out. A summary of one item is not: only passwords and codes are taken out before the model reads it, and the rest is hidden in the summary afterwards. So a summary can still say in other words what the rules hide.
 
