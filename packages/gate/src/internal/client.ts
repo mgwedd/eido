@@ -27,6 +27,7 @@ import {
   validateGateEnrolmentCode,
   validateGateIntentHistory,
   validateGateIntentStatus,
+  validateGateMailFlagList,
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
@@ -64,6 +65,7 @@ import type {
   GateIntentHistory,
   GateIntentProposal,
   GateIntentStatus,
+  GateMailFlagList,
   GateMailFolderState,
   GateMessagesPresent,
   GateMessagesPresentRequest,
@@ -342,6 +344,8 @@ export type ProtonMailClient = {
     messages: { uid: number; raw: Uint8Array }[]
     skipped: number[]
   }>
+  /** Message-IDs and read state since a `YYYY-MM-DD` day, newest first; the gate caps the list. */
+  listFlags: (folder: string, since: string) => Promise<GateMailFlagList>
 }
 
 // Above the gate's own waits on Bridge, so the client never gives up on a read the gate is still
@@ -397,6 +401,17 @@ export function createProtonMailClient(
         skipped: page.skipped,
       }
     },
+    listFlags: async (folder, since) =>
+      expect(
+        await call(
+          resolved,
+          "GET",
+          `${folderPath(folder)}/flags?${new URLSearchParams({ since }).toString()}`
+        ),
+        [200],
+        validateGateMailFlagList,
+        "GateMailFlagList"
+      ),
   }
 }
 

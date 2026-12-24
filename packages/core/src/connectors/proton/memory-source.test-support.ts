@@ -30,6 +30,9 @@ export function plainMessage(
   ])
 }
 
+/** One entry of a flags listing. Without `received` the message is always recent. */
+type Flag = { messageId: string; seen: boolean; received?: string }
+
 type Folder = {
   uidValidity: string
   uidNext: number
@@ -44,6 +47,10 @@ export class MemorySource implements ProtonMailSource {
   /** Throws on the n-th (1-based) fetchRaw call, once. */
   failFetchOn: { call: number; error: Error } | undefined
   failAll: Error | undefined
+  /** What listFlags answers from, newest first, and the most it returns at once. */
+  flags: Flag[] = []
+  flagLimit = 2000
+  failFlags: Error | undefined
   private fetches = 0
 
   addFolder(
@@ -132,6 +139,28 @@ export class MemorySource implements ProtonMailSource {
         skipped: f.skipped
           .filter((uid) => uids.includes(uid))
           .sort((a, b) => a - b),
+      }
+    })
+  }
+
+  listFlags(
+    folder: string,
+    since: string
+  ): Promise<{
+    messages: { messageId: string; seen: boolean }[]
+    truncated: boolean
+  }> {
+    return this.run(() => {
+      this.enter(`listFlags ${folder} ${since}`)
+      if (this.failFlags !== undefined) throw this.failFlags
+      const found = this.flags.filter(
+        ({ received }) => received === undefined || received >= since
+      )
+      return {
+        messages: found
+          .slice(0, this.flagLimit)
+          .map(({ messageId, seen }) => ({ messageId, seen })),
+        truncated: found.length > this.flagLimit,
       }
     })
   }

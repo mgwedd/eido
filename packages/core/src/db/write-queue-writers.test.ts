@@ -164,6 +164,7 @@ describe("writers on the connection write queue", () => {
         fetchStarted = true
         return Promise.resolve({ messages: [], skipped: [] })
       },
+      listFlags: () => Promise.resolve({ messages: [], truncated: false }),
     }
     await writeDuringPendingAudit(
       db,

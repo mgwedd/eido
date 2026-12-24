@@ -4,6 +4,7 @@ import type { GateRequest, Reply } from "../http"
 import { dataPlaneHandler } from "../routes"
 import { auditRows, MAIL_OPS, manifest, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
+import { disableConnectorAfterAuthFailure } from "../connector-health"
 import { BridgeError } from "./errors"
 import type { MailReads } from "./mail-routes"
 import { PROTON_CONNECTOR } from "./config"
@@ -51,6 +52,23 @@ function stub(overrides: Partial<MailReads> = {}): {
             ? {
                 messages: [{ uid: 7, raw: Buffer.from("lorem") }],
                 skipped: [9],
+              }
+            : undefined
+        )
+      )
+    },
+    listFlags: (...args) => {
+      calls.push({ read: "flags", args })
+      return (
+        overrides.listFlags?.(...args) ??
+        Promise.resolve(
+          args[0] === "INBOX"
+            ? {
+                messages: [
+                  { messageId: "<b@example.invalid>", seen: false },
+                  { messageId: "<a@example.invalid>", seen: true },
+                ],
+                truncated: false,
               }
             : undefined
         )
@@ -246,6 +264,88 @@ describe("GET /mail/proton/folders/:folder/messages", () => {
     expect(lastAudit()).toMatchObject({
       action: "mail.read.messages.not_found",
     })
+  })
+})
+
+describe("GET /mail/proton/folders/:folder/flags", () => {
+  const flags = (query: string, folder = "INBOX") =>
+    get(`/mail/proton/folders/${folder}/flags`, query)
+
+  it("returns ids and read states since the day, and audits the count only", async () => {
+    const { mail, calls } = stub()
+    const reply = await call(flags("since=2026-10-01"), mail)
+    expect(reply).toEqual({
+      status: 200,
+      body: {
+        messages: [
+          { messageId: "<b@example.invalid>", seen: false },
+          { messageId: "<a@example.invalid>", seen: true },
+        ],
+        truncated: false,
+      },
+    })
+    expect(calls).toEqual([
+      { read: "flags", args: ["INBOX", new Date("2026-10-01T00:00:00.000Z")] },
+    ])
+    expect(lastAudit()).toEqual({
+      action: "mail.read.flags",
+      target: "proton-mail",
+      detail_hash: sha256('{"messages":2}'),
+    })
+  })
+
+  it.each([
+    ["no since", ""],
+    ["a day that does not exist", "since=2026-02-30"],
+    ["a month that does not exist", "since=2026-13-01"],
+    ["a time", "since=2026-10-01T00:00:00Z"],
+    ["words", "since=yesterday"],
+  ])("refuses %s with 400 and does not call Bridge", async (_name, query) => {
+    const { mail, calls } = stub()
+    const reply = await call(flags(query), mail)
+    expect(reply.status).toBe(400)
+    expect(reply.body).toMatchObject({ code: "invalid_request" })
+    expect(calls).toEqual([])
+    expect(lastAudit()).toMatchObject({ action: "mail.read.flags.refused" })
+  })
+
+  it("returns 404 for an unknown folder", async () => {
+    const { mail } = stub()
+    const reply = await call(flags("since=2026-10-01", "Nope"), mail)
+    expect(reply.status).toBe(404)
+    expect(lastAudit()).toMatchObject({ action: "mail.read.flags.not_found" })
+  })
+
+  it("is refused while the connector is disabled, without calling Bridge", async () => {
+    const { mail, calls } = stub()
+    s = setup([manifest(PROTON_CONNECTOR, MAIL_OPS)])
+    disableConnectorAfterAuthFailure(s.db, PROTON_CONNECTOR)
+    const state = { db: s.db, policy: s.policy }
+    const reply = await dataPlaneHandler(
+      () => state,
+      mail
+    )(flags("since=2026-10-01"))
+    expect(reply).toMatchObject({
+      status: 503,
+      body: { code: "unavailable", message: "connector is disabled" },
+    })
+    expect(calls).toEqual([])
+    expect(lastAudit()).toMatchObject({
+      action: "mail.read.flags.refused.connector_disabled",
+    })
+  })
+
+  it("answers a busy refusal as 503 with Retry-After", async () => {
+    const { mail } = stub({
+      listFlags: () => Promise.reject(new BridgeError("busy", "synthetic")),
+    })
+    const reply = await call(flags("since=2026-10-01"), mail)
+    expect(reply).toMatchObject({
+      status: 503,
+      body: { code: "busy" },
+      headers: { "retry-after": "5" },
+    })
+    expect(lastAudit()).toMatchObject({ action: "mail.read.flags.failed.busy" })
   })
 })
 
