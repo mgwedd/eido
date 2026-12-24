@@ -86,18 +86,14 @@ function formatUtc(isoOrDate: string | Date): string {
   )
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return (
-    String(d.getUTCFullYear()) + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate())
-  )
-}
-
-function addDays(iso: string, days: number): string {
-  const d = new Date(iso)
+/**
+ * The date an all-day bound is written with, `days` later, as an iCalendar DATE. The owner approved
+ * that date: its offset only says where midnight is, so it never moves the event to another day.
+ */
+function formatDate(iso: string, days = 0): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString()
+  return d.toISOString().slice(0, 10).replaceAll("-", "")
 }
 
 /** Folds lines to max 75 octets per RFC 5545 section 3.1. */
@@ -171,11 +167,7 @@ export function buildIcs(params: IcsParams): string {
   if (params.allDay) {
     const startDate = formatDate(params.start)
     // Non-inclusive DTEND for all-day: if same day or before, end date + 1 day
-    const endDate = formatDate(
-      params.start === params.end
-        ? addDays(params.end, 1)
-        : addDays(params.end, 1)
-    )
+    const endDate = formatDate(params.end, 1)
     lines.push(`DTSTART;VALUE=DATE:${startDate}`)
     lines.push(`DTEND;VALUE=DATE:${endDate}`)
   } else {

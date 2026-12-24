@@ -22,6 +22,7 @@ import { BRIDGE_PASSWORD_KEY, createProtonBridge } from "./bridge"
 import { PROTON_CALENDAR_CONNECTOR } from "./config"
 import { startFakeBridge, type FakeBridge } from "./fake-bridge"
 import {
+  buildIcs,
   createMemoryCalendarTracker,
   deriveEventUid,
   type CalendarTracker,
@@ -78,6 +79,29 @@ function calendarManifest(name = PROTON_CALENDAR_CONNECTOR): ConnectorManifest {
     },
   }
 }
+
+describe("an all-day invitation", () => {
+  it.each([
+    ["2027-01-07T00:00:00+02:00", "2027-01-07T00:00:00+02:00", "0107", "0108"],
+    ["2027-01-07T20:00:00-10:00", "2027-01-31T20:00:00-10:00", "0107", "0201"],
+    ["2027-01-07T00:00:00Z", "2027-01-08T00:00:00Z", "0107", "0109"],
+  ])("from %s to %s is on the dates as written", (start, end, first, after) => {
+    const ics = buildIcs({
+      method: "REQUEST",
+      uid: "eido-cal-1",
+      sequence: 0,
+      title: "Workshop",
+      entity: "Personal",
+      start,
+      end,
+      allDay: true,
+      organizer: { address: USER },
+      attendees: [{ address: OWNER }],
+    })
+    expect(ics).toContain(`DTSTART;VALUE=DATE:2027${first}\r\n`)
+    expect(ics).toContain(`DTEND;VALUE=DATE:2027${after}\r\n`)
+  })
+})
 
 describe("Proton Calendar Gate Execution & Policy", () => {
   let s: Setup | undefined
