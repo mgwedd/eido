@@ -1,6 +1,6 @@
 import Foundation
 
-/// One-time code and password detection (ADR 0017, decision 4). A body that matches is never
+/// One-time code detection (ADR 0017, decision 4). A body that matches is never
 /// returned; the message comes back as `{ kind: "redacted", reason: "verification-code" }`. The
 /// test errs on the side of dropping: a body with a keyword and any standalone 4 to 8 digit number
 /// is dropped, even when the number is a year.
@@ -22,17 +22,16 @@ import Foundation
 /// 4. it has a sign-in phrase and, anywhere, 5 to 8 digits, together or split, or 4 digits after
 ///    "use" or "enter" or before "to log in";
 /// 5. it says "do not share" within 80 UTF-16 units of a number as in 2;
-/// 6. within 80 UTF-16 units of a keyword, it has 4 to 16 characters that mix Latin letters and
+/// 6. within 80 UTF-16 units of a keyword that is not just a word for "password", it has 4 to 16 characters that mix Latin letters and
 ///    digits, or two to four groups of them. A number with a unit ("10am", "30min"), a time like
 ///    "19h30" and a number hyphened to a word ("24-hour") do not count;
-/// 7. it tells a password: "password", then "is", ":" or "=", then anything but a common word such
-///    as "wrong" or "the";
-/// 8. it has a link with a long random part (a UUID, 16 letters and digits together, 20 characters
+/// 7. it has a link with a long random part (a UUID, 16 letters and digits together, 20 characters
 ///    of a token alphabet with 8 letters and digits together, 20 letters, 8 characters of mixed
 ///    case, or a `token=` style value of 16) and either the link has a sign-in word or the body has
 ///    a sign-in phrase or a password keyword.
 ///
 /// A code sent alone in a text of its own ("482913") is not caught: it reads like any other number.
+/// A lasting password that someone tells the owner is not one of these, and is returned.
 public enum OneTimeCode {
   // MARK: The patterns, matched against the folded body
 
@@ -149,42 +148,6 @@ public enum OneTimeCode {
     #"(?<![A-Za-z0-9\-])\#(capitals) is your [^.!?\r\n]{0,40}\bcode\b"#,
   ]
 
-  private static let anyPasswordName = passwordNames.joined(separator: "|")
-  private static let passwordNames = [
-    "pass(?:words?|codes?|phrase|wort|ord)",
-    "kennwort",
-    "contrasena",
-    "mot de passe",
-    #"\bsenha"#,
-    "wachtwoord",
-    "losenord",
-    "has[lł]o",
-    #"\bparola"#,
-    #"\bsifre\p{L}{0,3}"#,
-    #"\bmat khau\b"#,
-    "пароль",
-    "パスワード|密码|密碼|비밀번호",
-  ]
-  /// What people say about a password without telling it.
-  private static let noPassword = noPasswordWords.joined(separator: "|")
-  private static let noPasswordWords = [
-    "wrong|incorrect|invalid|expire[ds]?|expiring|required|needed|missing|gone|empty|unknown",
-    "correct|right|fine|ok|okay|good|bad|weak|strong|long|short|hard|easy|safe|secure|secret|hidden",
-    "same|different|new|old|changed|changing|reset|saved|stored|written|set|sent|attached|shared",
-    "working|broken|stuck|case[- ]sensitive|the|an?|my|your|our|his|her|their|its|this|that|what",
-    #"it(?:[\u0027\u2019]?s)?|not|no|never|now|still|just|also|always|only|already|currently|actually"#,
-    "is|are|was|probably|really|too|very|so|in|on|at|under|by|with|from|for|to|up|out|about",
-    "here|there|below|above",
-    // German, French, Spanish, Portuguese, Italian
-    "falsch|abgelaufen|nicht|noch|zu|sehr|das|der|die|gleich|richtig|weg|im|auf",
-    "faux|mauvais|expiree?|trop|pas|le|la|les|dans|sur|incorrecte",
-    "incorrect[ao]|caducad[ao]|expirad[ao]|mism[ao]|el|muy|en|errad[ao]|mesm[ao]",
-    "nao|muito|o|na|no|sbagliat[ao]|scadut[ao]",
-  ]
-  /// A password told in a text: "the Netflix password is sunflower", "Password: sunflower".
-  private static let toldPassword =
-    #"(?:\#(anyPasswordName))(?: (?:for|to|of|on) [^.,:;!?\r\n]{1,40}?)?(?:[\u0027\u2019]s\b|\#(saysIt))[\p{Zs}\r\n]{0,3}(?:(?:now|still|just|currently|actually|always|also|probably)[ :]{1,2})?(?!(?:\#(noPassword))[.,;:!?)\u0022\u0027\u2019\u201d\u2026]{0,5}(?![^\t-\r\p{Z}])|https?:|www\.)(?=[^\t-\r\p{Z}]{0,20}[\p{L}\p{N}])"#
-
   /// Read before the text is put in lower case, since a random part can show in its capitals.
   private static let link =
     #"(?:[Hh][Tt][Tt][Pp][Ss]?://|\b[Ww][Ww][Ww]\.|\b[A-Za-z0-9\-]{1,63}(?:\.[A-Za-z0-9\-]{1,63}){1,5}/)[^\t-\r\p{Z}<>]{1,2000}"#
@@ -200,6 +163,14 @@ public enum OneTimeCode {
   private static let mixedCasePart =
     #"(?<=[^/]/|[=#?])(?!(?:(?:[A-Z][a-z]{2,40}){1,10}|(?:[A-Z][a-z]{1,40}){1,3})(?![A-Za-z0-9_\-]))(?=[a-z0-9_\-]{0,40}[A-Z][a-z0-9_\-]{0,40}[A-Z])(?=[A-Z0-9_\-]{0,40}[a-z][A-Z0-9_\-]{0,40}[a-z])[A-Za-z0-9_\-]{8}"#
 
+  /// Words for a password that lasts. Letters and digits beside one are most often a password someone
+  /// told the owner, not a code, so on its own it does not make them one.
+  private static let lastingWords = [
+    "password|kennwort|passwort|mot de passe|contrasena|wachtwoord|losenord|has[lł]o",
+    #"\bsenha\b|\bsifre|\bparola|\bmat khau\b|парол"#,
+    "パスワード|密码|密碼|口令|비밀번호|패스워드",
+  ]
+
   /// How far, in UTF-16 units, a mixed code may be from a keyword.
   private static let reach = 80
 
@@ -210,12 +181,13 @@ public enum OneTimeCode {
   private static let keepPhrase = expression(keepPhrases)
   private static let number = expression(
     [digitsTogether, digitsSplit, digitsOneByOne, digitsSpelled] + rareSplits)
-  private static let said = expression([saidDigits, toldPassword])
+  private static let said = expression([saidDigits])
   private static let capital = expression(capitalCode)
   private static let signIn = expression(signInPhrases)
   private static let longNumber = expression(
     [longDigitsTogether, digitsSplit, typedDigits] + rareSplits)
   private static let mixedCode = expression(mixed)
+  private static let lasting = expression(lastingWords)
   private static let links = expression([link])
   private static let random = expression(randomPart)
   private static let mixedCase = expression([mixedCasePart])
@@ -228,7 +200,10 @@ public enum OneTimeCode {
     if matches(sender, body) || matches(said, body) || matches(capital, cased) { return true }
     let keywords = ranges(keyword, body)
     if !keywords.isEmpty {
-      if matches(number, body) || near(ranges(mixedCode, body), keywords) { return true }
+      if matches(number, body) { return true }
+      let whole = body as NSString
+      let codeWords = keywords.filter { !matches(lasting, whole.substring(with: $0)) }
+      if near(ranges(mixedCode, body), codeWords) { return true }
     }
     if near(ranges(number, body), ranges(keepPhrase, body)) { return true }
     if matches(signIn, body), matches(longNumber, body) { return true }

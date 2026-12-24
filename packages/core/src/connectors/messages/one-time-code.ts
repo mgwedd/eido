@@ -1,10 +1,12 @@
-// One-time codes, passwords and sign-in links in a text (ADR 0017, decision 4). The reader on the
+// One-time codes and sign-in links in a text (ADR 0017, decision 4). The reader on the
 // Mac already keeps them back; this is the same rule a second time, so that a reader that is older
 // than core lets none through.
 // It errs on the side of dropping: a text with a keyword and any 4 to 8 digit number has no copy
 // here. The Swift twin is EidoMessagesReaderKit/Redaction.swift, whose comment states the rule, and
 // `fixtures/messages/one-time-codes.json` holds both to it. Change them together.
 // A code sent alone in a text of its own ("482913") is not caught: it reads like any other number.
+// A lasting password that someone tells the owner is not one of these. It stays, and is hidden from
+// every reader outside the Mac with the other private details (`maskText`).
 
 /** Bumped when the rule changes, so that the texts already stored are looked at again. */
 export const CODE_RULE = "2"
@@ -166,39 +168,6 @@ const CAPITAL_CODE = [
   String.raw`(?<![A-Za-z0-9\-])${CAPITALS} is your [^.!?\r\n]{0,40}\bcode\b`,
 ]
 
-const PASSWORD_NAMES = [
-  "pass(?:words?|codes?|phrase|wort|ord)",
-  "kennwort",
-  "contrasena",
-  "mot de passe",
-  String.raw`\bsenha`,
-  "wachtwoord",
-  "losenord",
-  "has[lł]o",
-  String.raw`\bparola`,
-  String.raw`\bsifre\p{L}{0,3}`,
-  String.raw`\bmat khau\b`,
-  "пароль",
-  "パスワード|密码|密碼|비밀번호",
-]
-/** What people say about a password without telling it. */
-const NO_PASSWORD = [
-  "wrong|incorrect|invalid|expire[ds]?|expiring|required|needed|missing|gone|empty|unknown",
-  "correct|right|fine|ok|okay|good|bad|weak|strong|long|short|hard|easy|safe|secure|secret|hidden",
-  "same|different|new|old|changed|changing|reset|saved|stored|written|set|sent|attached|shared",
-  "working|broken|stuck|case[- ]sensitive|the|an?|my|your|our|his|her|their|its|this|that|what",
-  String.raw`it(?:[\u0027\u2019]?s)?|not|no|never|now|still|just|also|always|only|already|currently|actually`,
-  "is|are|was|probably|really|too|very|so|in|on|at|under|by|with|from|for|to|up|out|about",
-  "here|there|below|above",
-  // German, French, Spanish, Portuguese, Italian
-  "falsch|abgelaufen|nicht|noch|zu|sehr|das|der|die|gleich|richtig|weg|im|auf",
-  "faux|mauvais|expiree?|trop|pas|le|la|les|dans|sur|incorrecte",
-  "incorrect[ao]|caducad[ao]|expirad[ao]|mism[ao]|el|muy|en|errad[ao]|mesm[ao]",
-  "nao|muito|o|na|no|sbagliat[ao]|scadut[ao]",
-]
-/** A password told in a text: "the Netflix password is sunflower", "Password: sunflower". */
-const TOLD_PASSWORD = String.raw`(?:${PASSWORD_NAMES.join("|")})(?: (?:for|to|of|on) [^.,:;!?\r\n]{1,40}?)?(?:[\u0027\u2019]s\b|${IS})[\p{Zs}\r\n]{0,3}(?:(?:now|still|just|currently|actually|always|also|probably)[ :]{1,2})?(?!(?:${NO_PASSWORD.join("|")})[.,;:!?)\u0022\u0027\u2019\u201d\u2026]{0,5}(?![^\t-\r\p{Z}])|https?:|www\.)(?=[^\t-\r\p{Z}]{0,20}[\p{L}\p{N}])`
-
 /** Read before the text is put in lower case, since a random part can show in its capitals. */
 const LINK = String.raw`(?:[Hh][Tt][Tt][Pp][Ss]?://|\b[Ww][Ww][Ww]\.|\b[A-Za-z0-9\-]{1,63}(?:\.[A-Za-z0-9\-]{1,63}){1,5}/)[^\t-\r\p{Z}<>]{1,2000}`
 const RANDOM_PART = [
@@ -214,6 +183,15 @@ const MIXED_CASE_PART = String.raw`(?<=[^/]/|[=#?])(?!(?:(?:[A-Z][a-z]{2,40}){1,
 
 /** How far, in UTF-16 units, a mixed code may be from a keyword. */
 const REACH = 80
+/**
+ * A word for a password that lasts. Letters and digits beside one are most often a password someone
+ * told the owner, not a code, so on its own it does not make them one.
+ */
+const LASTING = expression([
+  "password|kennwort|passwort|mot de passe|contrasena|wachtwoord|losenord|has[lł]o",
+  String.raw`\bsenha\b|\bsifre|\bparola|\bmat khau\b|парол`,
+  "パスワード|密码|密碼|口令|비밀번호|패스워드",
+])
 
 const sender = expression(SENDER_FORMS)
 const keyword = expression([...PASSWORD_WORDS, ...CODE_WORDS])
@@ -226,7 +204,7 @@ const number = expression([
   SPELLED_DIGITS,
   ...RARE_SPLITS,
 ])
-const said = expression([SAID_DIGITS, TOLD_PASSWORD])
+const said = expression([SAID_DIGITS])
 const capitalCode = expression(CAPITAL_CODE)
 const signIn = expression(SIGN_IN_PHRASES)
 const longNumber = expression([
@@ -277,7 +255,10 @@ function near(codes: readonly Range[], keywords: readonly Range[]): boolean {
   return false
 }
 
-/** Whether a text holds a one-time code, a password or a link that signs someone in. */
+const codeWords = (body: string, keywords: readonly Range[]): Range[] =>
+  keywords.filter(({ start, end }) => !matches(LASTING, body.slice(start, end)))
+
+/** Whether a text holds a one-time code or a link that signs someone in. */
 export function holdsOneTimeCode(text: string): boolean {
   const cased = folded(text)
   const body = cased.toLowerCase()
@@ -290,7 +271,8 @@ export function holdsOneTimeCode(text: string): boolean {
   const keywords = ranges(keyword, body)
   if (
     keywords.length > 0 &&
-    (matches(number, body) || near(ranges(mixedCode, body), keywords))
+    (matches(number, body) ||
+      near(ranges(mixedCode, body), codeWords(body, keywords)))
   )
     return true
   if (near(ranges(number, body), ranges(keepPhrase, body))) return true

@@ -981,7 +981,7 @@ are not returned.
 A message's content is its `text`, or the text decoded from its
 `attributedBody` typedstream when `text` holds nothing to show. An edited message
 carries its current text and `editedAt`. Content is `unsent` when the sender
-retracted it, `redacted` when it holds a one-time code, a password or a sign-in link, and
+retracted it, `redacted` when it holds a one-time code or a sign-in link, and
 `none` for an attachment-only message. When `text` holds nothing and Messages lists unsent
 parts, the message is `unsent` and `attributedBody` is not read, since it can still hold
 the old text. The rule for codes is written at the top of

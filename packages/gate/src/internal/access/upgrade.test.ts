@@ -117,7 +117,8 @@ function beforeTheUpdate(): void {
   db.exec(`DROP TABLE control_narrowed; DROP TABLE access_suggestions_declined;
     DROP TABLE approved_access_rules; DROP TABLE tap_approvals;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
-    ALTER TABLE intents DROP COLUMN party; PRAGMA user_version = 32;`)
+    ALTER TABLE intents DROP COLUMN party; DROP INDEX audit_log_sending_check;
+    PRAGMA user_version = 32;`)
   db.close()
 }
 
