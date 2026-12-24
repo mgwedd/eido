@@ -173,8 +173,7 @@ export default function AccessCard({
     case "older":
       return (
         <p role="alert" className="px-4 py-3 text-sm">
-          Eido on your Mac is older than this page. Update it to set who gets
-          what.
+          eido on your Mac is out of date. Update it to set who gets what.
         </p>
       )
     default:
@@ -182,8 +181,8 @@ export default function AccessCard({
         <div className="flex flex-col gap-3 px-4 py-3">
           <p role="alert" className="text-sm text-destructive">
             {load.status === "unreachable"
-              ? "Eido on your Mac did not answer. Check that Tailscale is connected."
-              : "The access rules could not be read."}
+              ? "Your Mac did not answer. Check that Tailscale is connected."
+              : "The rules could not be read."}
           </p>
           <Button
             variant="outline"

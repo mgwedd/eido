@@ -87,14 +87,14 @@ function tipsFor(
       ? [
           {
             label: "About topics",
-            text: "A topic is a guess. When Eido isn’t sure it keeps the item back, and a topic never lets a change skip asking you.",
+            text: "A topic is a guess. When eido isn’t sure it keeps the item back, and a topic never lets a change skip asking you.",
           },
         ]
       : who?.kind === "sender"
         ? [
             {
               label: kind,
-              text: "Eido goes by the mail you sent yourself, never by what a sender says.",
+              text: "It goes by the mail you sent yourself, never by what a sender says.",
             },
           ]
         : []
@@ -109,9 +109,11 @@ function Sentence({
   selection,
   parties,
   advice,
+  short = false,
   onFill,
   onAdd,
 }: Pick<RuleProps, "draft" | "selection" | "parties" | "onFill" | "onAdd"> & {
+  short?: boolean
   /** What eido recommends about the rule just drawn. */
   advice: string | null
 }) {
@@ -124,6 +126,7 @@ function Sentence({
           rules={draft}
           at={{ ...selection, area }}
           parties={parties}
+          short={short}
           onFill={onFill}
           onAdd={onAdd}
         />
@@ -229,7 +232,7 @@ export function RuleHead({
   return (
     <>
       <h2 className="sr-only">{ruleName(draft, selection)}</h2>
-      <Sentence {...props} advice={advice} />
+      <Sentence {...props} advice={advice} short={compact} />
       {still.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-3 text-sm">
           <p>
@@ -250,7 +253,7 @@ export function RuleHead({
       {closes && waiting !== undefined && waiting !== 0 ? (
         <p className="text-sm">
           {waiting === "some"
-            ? "Changes it covers will be dropped from the Queue."
+            ? "Changes it covers that wait for you will be dropped."
             : dropsWords(waiting)}
         </p>
       ) : null}
