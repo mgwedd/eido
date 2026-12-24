@@ -216,7 +216,7 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
         id: jobId(2),
         job: {
           kind: "look_texts",
-          items: [{ id: sha("a"), part: "summary", cap: 80 }],
+          items: [{ id: sha("a"), part: "summary", cap: 80, hide: [] }],
         },
       },
     ],
@@ -224,6 +224,13 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
   expect(await run.gate.answer(jobId(2))).toMatchObject({
     items: [{ about: "Boat", summary: "A boat survey is booked." }],
   })
+  // Texts are closed, and a mail names nobody to text.
+  await run.gate.poll({
+    jobs: [
+      { id: jobId(5), job: { kind: "text_target", item: sha("a"), topics } },
+    ],
+  })
+  expect(await run.gate.answer(jobId(5))).toEqual({})
   expect(run.model.completions()).toHaveLength(2)
   // A signed assignment names these kinds, and still nothing went to it.
   expect(run.gate.seen).not.toContain("POST /inference/remote")
