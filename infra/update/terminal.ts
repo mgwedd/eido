@@ -18,7 +18,7 @@ export type TerminalDeps = {
   sleep: (ms: number) => Promise<void>
   state: () => UpdateState
   /** The version that runs, installed or not. */
-  running: () => string | undefined
+  running: () => Promise<string | undefined>
   source: Pick<
     Source,
     "fetchFromCheckout" | "isAncestor" | "names" | "file" | "updatable"
@@ -76,6 +76,12 @@ export function endingOf(last: UpdateLast): { line: string; code: number } {
     case "installed":
       return { line: `eido now runs ${short(last.commit)}.`, code: 0 }
     case "nothing_changed":
+      // Not known which version ran before, so there was none to start again.
+      if (last.from === last.commit)
+        return {
+          line: `${short(last.commit)} was not kept${because}. The databases are as they were. Run pnpm stack:status to see whether eido runs.`,
+          code: 1,
+        }
       return {
         line: `Nothing was changed${because}. eido is as it was.`,
         code: 1,
@@ -184,7 +190,7 @@ export async function terminalUpdate(
       `Not committed, so left out: ${files.slice(0, MAX_FILES).join(", ")}${files.length > MAX_FILES ? ` and ${String(files.length - MAX_FILES)} more` : ""}`
     )
   }
-  const from = deps.running()
+  const from = await deps.running()
   if (state.current === commit) {
     deps.out(`eido already has ${short(commit)}; starting it again.`)
     return await deps.restartInstalled()
@@ -222,6 +228,10 @@ export async function terminalUpdate(
   const offset = deps.log.size()
   if (!deps.createJournal(journal))
     return fail("an update was started at the same moment")
+  if (from === undefined)
+    deps.out(
+      "It is not known which version ran before, so eido could not start it again if this one does not work. The databases are copied first."
+    )
   deps.out(
     `Updating eido${from === undefined ? "" : ` from ${short(from)}`} to ${short(commit)}. It keeps running until the new version is built.`
   )

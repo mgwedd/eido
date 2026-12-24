@@ -1,6 +1,6 @@
 // The real Mac an update runs on: git, pnpm, launchd, the databases and eido's own processes. What
-// is done and in which order is decided in run.ts; the places and the remote are passed in, so the
-// rehearsal (rehearsal.test.ts) drives this same file against a repository of its own.
+// is done and in which order is decided in run.ts. rehearsal.test.ts drives this same file against a
+// small repository of its own, with real git, files, databases and processes.
 import { spawn } from "node:child_process"
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs"
 import { request } from "node:http"
@@ -60,8 +60,6 @@ import { UpdateFailure, type Mac } from "./run.ts"
 import {
   createSource,
   ENGINE_FILE,
-  type Remote,
-  type Run,
   type Source,
 } from "./source.ts"
 import { TRIAL_LINE } from "./trial.ts"
@@ -163,10 +161,9 @@ function clearStaleLocks(dir: string, now: number): void {
 /** The mirror and its git, as the supervisor and the runner use it. */
 export function realSource(
   layout: AppLayout,
-  env: Readonly<Record<string, string | undefined>>,
-  remote: Remote | undefined,
-  run: Run = createCommand()
+  env: Readonly<Record<string, string | undefined>>
 ): Source {
+  const run = createCommand()
   return createSource({
     run: (command, args, options) =>
       run(command, args, {
@@ -175,7 +172,6 @@ export function realSource(
       }),
     layout,
     path: env["PATH"] ?? "",
-    ...(remote === undefined ? {} : { remote }),
     removeTree,
     clearStaleLocks: () => clearStaleLocks(layout.repo, Date.now()),
   })
@@ -266,9 +262,6 @@ export type MacOptions = {
   layout: AppLayout
   uid: number
   signal: AbortSignal
-  /** Left out for eido's own repository and GitHub's own answers. */
-  remote?: Remote
-  ask?: Ask
 }
 
 export function realMac(options: MacOptions): Mac {
@@ -276,7 +269,7 @@ export function realMac(options: MacOptions): Mac {
   const env = stack.env
   const echo = (text: string) => process.stdout.write(text)
   const command = createCommand(echo)
-  const source = realSource(layout, env, options.remote)
+  const source = realSource(layout, env)
   const config = () => configFor(stack, "prod", "localhost")
   const paths = databasePaths(config())
   const launchdUid = stack.platform === "darwin" ? stack.uid : undefined
@@ -398,7 +391,7 @@ export function realMac(options: MacOptions): Mac {
       journal.kind === "app" && journal.from !== undefined
         ? await stillGood(
             source,
-            options.ask ?? askGitHub,
+            askGitHub,
             journal.from,
             journal.commit,
             options.signal
@@ -533,8 +526,9 @@ export function realMac(options: MacOptions): Mac {
     },
     answers: async (commit, verified) => {
       const base = config()
+      // A version from before the stack wrote this down can only be going back.
       const started = stack.files.read(runFilePath(base, "running-commit"))
-      if (started?.trim() !== commit) return false
+      if (verified && started?.trim() !== commit) return false
       for (const { healthUrl } of base.processes) {
         let status: number | undefined
         try {

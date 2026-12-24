@@ -93,7 +93,6 @@ function world(
   } = {}
 ) {
   const home = temp()
-  const repoRoot = "/repo"
   const source = path.join(home, "built")
   writeFileSync(source, "a build")
   const stackDir = path.join(home, "Library/Application Support/eido-dev")
@@ -141,7 +140,6 @@ function world(
       },
     },
     env: options.env ?? {},
-    repoRoot,
     build: () => {
       built++
       return source
@@ -183,10 +181,10 @@ describe("installMessagesReader", () => {
         c.startsWith("launchctl kickstart -k gui/501/com.eido.messages.reader")
       )
     ).toHaveLength(2)
-    // No login agent runs this checkout, so the restart is the owner's.
+    // There is no login agent, so the restart is the owner's.
     expect(w.stack).toEqual(["gate connect messages"])
     expect(w.out).toContain(
-      "Run pnpm stack:restart so the gate picks the reader up."
+      "Run pnpm stack:update so the gate picks the reader up."
     )
   })
 

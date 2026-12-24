@@ -12,7 +12,6 @@ import type { AppLayout } from "./layout.ts"
 import type { Mac } from "./run.ts"
 import { createRun } from "./run.ts"
 
-export const RUNNER_FILE = "runner-main.ts"
 export const FRESH = "--fresh"
 export const WORKER = "--worker"
 const TRIES = 5
@@ -38,8 +37,6 @@ export function startRunner(options: {
   layout: AppLayout
   env: NodeJS.ProcessEnv
   fresh: boolean
-  /** The file run instead of runner-main.ts; the rehearsal names its own. */
-  entry?: string
 }): number {
   const { repoRoot, fresh } = options
   const log = openLog(options.layout.log)
@@ -50,7 +47,7 @@ export function startRunner(options: {
         "--disable-warning=ExperimentalWarning",
         "--import",
         join(repoRoot, "infra", "ts-hooks.ts"),
-        options.entry ?? join(repoRoot, "infra", "update", RUNNER_FILE),
+        join(repoRoot, "infra", "update", "runner-main.ts"),
         ...(fresh ? [FRESH] : []),
       ],
       {

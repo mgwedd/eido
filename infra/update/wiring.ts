@@ -1,6 +1,5 @@
 // Puts the update's parts together with this Mac: for the supervisor (routes.ts) and for
-// `pnpm stack:update` (terminal.ts). The remote and GitHub's answers are left at their real ones
-// except in the rehearsal, and no setting changes them.
+// `pnpm stack:update` (terminal.ts).
 import { spawn } from "node:child_process"
 import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
@@ -15,7 +14,6 @@ import {
   type Deps,
 } from "../stack/cli.ts"
 import { logDirOf, planeOf, stackDirOf } from "../stack/config.ts"
-import type { Ask } from "./checks.ts"
 import {
   askGitHub,
   checkoutOf,
@@ -29,18 +27,14 @@ import { createWhole, makeApp, readText, writeWhole } from "./files.ts"
 import { installedBin } from "./hand-over.ts"
 import { formatHistory, type History } from "./history.ts"
 import { formatJournal, type Journal } from "./journal.ts"
-import { appLayout, type AppLayout } from "./layout.ts"
+import { appLayout, isCommit, type AppLayout } from "./layout.ts"
 import type { StepDone } from "./notes.ts"
 import type { Credential } from "./offer.ts"
 import { createUpdateRoutes, type UpdateRoutes } from "./routes.ts"
 import { logFrom, startRunner } from "./runner.ts"
-import type { Remote } from "./source.ts"
 import { readUpdateState } from "./state.ts"
 import { terminalUpdate } from "./terminal.ts"
 import { trial } from "./trial.ts"
-
-/** What only the rehearsal passes. */
-export type Rehearsal = { remote: Remote; ask: Ask; entry: string }
 
 const layoutOf = (stack: Deps): AppLayout =>
   appLayout(
@@ -74,6 +68,28 @@ export function readCredential(
   } finally {
     db.close()
   }
+}
+
+/**
+ * The commit eido was started from, for the first update from an eido that did not write it down
+ * yet: the one git's own log says this checkout was at when the gate started.
+ */
+export async function commitAtStart(
+  stack: Pick<Deps, "exec" | "repoRoot">,
+  pidFile: string
+): Promise<string | undefined> {
+  if (!existsSync(pidFile)) return undefined
+  const at = statSync(pidFile).mtime.toISOString()
+  const run = await stack.exec("git", [
+    "-C",
+    stack.repoRoot,
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `HEAD@{${at}}`,
+  ])
+  const commit = run.stdout.trim()
+  return run.code === 0 && isCommit(commit) ? commit : undefined
 }
 
 /** What the owner did in the guided setup (`setup.json`); nothing when it cannot be read. */
@@ -120,8 +136,7 @@ const createJournal =
 const start = (
   stack: Deps,
   layout: AppLayout,
-  fresh: boolean,
-  rehearsal?: Rehearsal
+  fresh: boolean
 ): number =>
   startRunner({
     repoRoot: stack.repoRoot,
@@ -129,14 +144,12 @@ const start = (
     layout,
     env: process.env,
     fresh,
-    ...(rehearsal === undefined ? {} : { entry: rehearsal.entry }),
   })
 
 export function supervisorUpdates(options: {
   stack: Deps
   uid: number
   log: (line: string) => void
-  rehearsal?: Rehearsal
 }): {
   routes: UpdateRoutes
   /** Starts the runner that finishes an update that was cut off. */
@@ -144,19 +157,19 @@ export function supervisorUpdates(options: {
   /** Removes versions nothing needs any more; whether there were any. */
   clean: () => Promise<boolean>
 } {
-  const { stack, uid, log, rehearsal } = options
+  const { stack, uid, log } = options
   const layout = layoutOf(stack)
   const now = () => stack.clock.now()
   /** The stack with stack.env as it is now. */
   const fresh = () => withStackSettings(stack)
   const state = () => readUpdateState(layout, uid, now())
-  const source = realSource(layout, stack.env, rehearsal?.remote)
+  const source = realSource(layout, stack.env)
   const writeHistory = (history: History) => {
     makeApp(layout)
     writeWhole(layout.history, formatHistory(history))
   }
   const run = (isFresh: boolean) =>
-    void start(stack, layout, isFresh, rehearsal)
+    void start(stack, layout, isFresh)
   const checkout = checkoutOf(stack.repoRoot)
   return {
     routes: createUpdateRoutes({
@@ -184,7 +197,7 @@ export function supervisorUpdates(options: {
           return await source.fetchMain(signal)
         },
       },
-      ask: rehearsal?.ask ?? askGitHub,
+      ask: askGitHub,
       stepsDone: () =>
         readStepsDone(
           readText(
@@ -227,8 +240,7 @@ export function supervisorUpdates(options: {
 /** `stack update [--older]` and `stack trial [--check]`, with the stack's effects as they are. */
 export async function updateMain(
   argv: readonly string[],
-  stack: Deps,
-  rehearsal?: Rehearsal
+  stack: Deps
 ): Promise<number> {
   const [command, ...args] = argv
   try {
@@ -247,14 +259,16 @@ export async function updateMain(
         { ...settled, journal: () => state().journal },
         args[0] === "--check"
       )
-    const source = realSource(layout, stack.env, rehearsal?.remote)
+    const source = realSource(layout, stack.env)
     return await terminalUpdate(args, {
       repoRoot: stack.repoRoot,
       exec: stack.exec,
       now: stack.clock.now,
       sleep: stack.clock.sleep,
       state,
-      running: () => runningVersion(layout, uid, runDirOf(stack)),
+      running: async () =>
+        runningVersion(layout, uid, runDirOf(stack)) ??
+        (await commitAtStart(stack, join(runDirOf(stack), "gate.pid"))),
       source: {
         ...source,
         fetchFromCheckout: async (path, commits) => {
@@ -263,7 +277,7 @@ export async function updateMain(
         },
       },
       createJournal: createJournal(layout),
-      startRunner: (fresh) => start(stack, layout, fresh, rehearsal),
+      startRunner: (fresh) => start(stack, layout, fresh),
       alive: (pid) => {
         try {
           process.kill(pid, 0)

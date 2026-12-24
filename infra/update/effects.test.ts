@@ -1,0 +1,596 @@
+import { execFileSync } from "node:child_process"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { createServer } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { agentLayout, buildAgentPlist } from "../stack/agent.ts"
+import type { Deps } from "../stack/cli.ts"
+import { ok, world } from "../stack/test-support.ts"
+import { MAX_ANSWER_BYTES } from "./checks.ts"
+import {
+  askCheckpoint,
+  askGitHub,
+  buildEnv,
+  checkoutOf,
+  cleanVersions,
+  NEEDED_BYTES,
+  realMac,
+  runningVersion,
+} from "./effects.ts"
+import { makeApp, pointCurrent } from "./files.ts"
+import { EMPTY_HISTORY } from "./history.ts"
+import { appLayout, versionDir, type AppLayout } from "./layout.ts"
+import { ID, NEW, OLD } from "./test-support.ts"
+import type { Journal } from "./journal.ts"
+
+const uid = process.getuid?.() ?? -1
+let dir: string
+let layout: AppLayout
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "eido-effects-"))
+  layout = appLayout(join(dir, "stack"), join(dir, "logs"))
+  makeApp(layout)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+describe("asking GitHub", () => {
+  it("sends nothing but the question, and follows no other address", async () => {
+    const asked: RequestInit[] = []
+    vi.stubGlobal("fetch", (_: string, init: RequestInit) => {
+      asked.push(init)
+      return Promise.resolve(new Response("{}", { status: 403 }))
+    })
+    expect(await askGitHub("https://x.invalid")).toEqual({
+      status: 403,
+      body: "{}",
+    })
+    expect(asked[0]).toMatchObject({
+      redirect: "error",
+      headers: { accept: "application/vnd.github+json", "user-agent": "eido" },
+    })
+    expect(asked[0]).not.toHaveProperty("body")
+  })
+
+  it("has no answer without a network, and refuses one without an end", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")))
+    expect(await askGitHub("https://x.invalid")).toBeUndefined()
+    const part = new Uint8Array(1024 * 1024)
+    let sent = 0
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              sent += part.byteLength
+              controller.enqueue(part)
+            },
+          })
+        )
+      )
+    )
+    await expect(askGitHub("https://x.invalid")).rejects.toThrow("too large")
+    expect(sent).toBeLessThan(MAX_ANSWER_BYTES * 2)
+  })
+})
+
+it("builds with none of eido's settings or tokens, and nothing that reports", () => {
+  expect(
+    buildEnv({
+      PATH: "/bin",
+      HOME: "/h",
+      HTTPS_PROXY: "http://proxy.invalid",
+      EIDO_STACK_DIR: "/s",
+      GITHUB_TOKEN: "x",
+      npm_config_registry: "https://other.invalid",
+      LANG: "",
+    })
+  ).toEqual({
+    PATH: "/bin",
+    HOME: "/h",
+    HTTPS_PROXY: "http://proxy.invalid",
+    CI: "1",
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+    DO_NOT_TRACK: "1",
+    NEXT_TELEMETRY_DISABLED: "1",
+    TURBO_TELEMETRY_DISABLED: "1",
+  })
+})
+
+const posix = describe.skipIf(process.platform === "win32")
+
+posix("the versions on the disk", () => {
+  const addVersion = (commit: string) =>
+    mkdirSync(join(layout.versions, commit), { recursive: true })
+  const clean = (now: number) =>
+    cleanVersions(
+      layout,
+      uid,
+      { ...EMPTY_HISTORY, kept: [{ commit: OLD, backup: ID, at: 0 }] },
+      now,
+      () => Promise.resolve()
+    )
+
+  it("keeps what runs and the one before for a week, and removes the rest", async () => {
+    const other = "c".repeat(40)
+    for (const commit of [OLD, NEW, other]) addVersion(commit)
+    mkdirSync(join(layout.versions, "not-a-version"))
+    pointCurrent(layout, NEW)
+    for (const id of [ID, "1".repeat(32)]) mkdirSync(join(layout.backup, id))
+    expect(await clean(1)).toBe(true)
+    expect(readdirSync(layout.versions).sort()).toEqual([
+      OLD,
+      NEW,
+      "not-a-version",
+    ])
+    expect(readdirSync(layout.backup)).toEqual([ID])
+    expect(await clean(1)).toBe(false)
+    expect(await clean(8 * 24 * 60 * 60_000)).toBe(true)
+    expect(readdirSync(layout.versions).sort()).toEqual([NEW, "not-a-version"])
+    expect(readdirSync(layout.backup)).toEqual([])
+  })
+
+  it("has nothing to remove before the first update", async () => {
+    rmSync(layout.app, { recursive: true })
+    expect(await clean(1)).toBe(false)
+  })
+
+  it("knows what runs: the installed version, else what the stack wrote down", () => {
+    const run = join(dir, "run")
+    expect(runningVersion(layout, uid, run)).toBeUndefined()
+    mkdirSync(run)
+    writeFileSync(join(run, "running-commit"), "main\n")
+    expect(runningVersion(layout, uid, run)).toBeUndefined()
+    writeFileSync(join(run, "running-commit"), `${OLD}\n`)
+    expect(runningVersion(layout, uid, run)).toBe(OLD)
+    addVersion(NEW)
+    pointCurrent(layout, NEW)
+    expect(runningVersion(layout, uid, run)).toBe(NEW)
+    expect(checkoutOf(versionDir(layout, NEW))).toBeUndefined()
+    expect(checkoutOf("/dev/eido")).toBe("/dev/eido")
+  })
+})
+
+posix("the gate's checkpoint", () => {
+  it.each<[string, boolean | undefined]>([
+    ['{"enforced":true,"denied":null}', true],
+    ['{"enforced":false}', true],
+    ['{"enforced":true,"denied":"keychain_locked"}', true],
+    ['{"enforced":true,"denied":"control_state_mismatch"}', false],
+    ['{"enforced":"yes"}', undefined],
+    ["{", undefined],
+  ])("answers %s: %s", async (body, expected) => {
+    const path = join(dir, "control.sock")
+    const server = createServer((req, res) =>
+      res.end(req.url === "/audit/control" ? body : "")
+    )
+    await new Promise<void>((resolve) => server.listen(path, resolve))
+    try {
+      expect(await askCheckpoint(path)).toBe(expected)
+    } finally {
+      server.close()
+    }
+  })
+
+  it("does not answer when there is no gate", async () => {
+    expect(await askCheckpoint(join(dir, "none"))).toBeUndefined()
+  })
+})
+
+const LOCK = (build: string) => `llama_cpp_build: ${build}\n`
+
+posix("this Mac", () => {
+  let checkout: string
+  let first: string
+  let second: string
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        checkout,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        ...args,
+      ],
+      { encoding: "utf8" }
+    ).trim()
+  const put = (path: string, text: string) => {
+    mkdirSync(join(checkout, path, ".."), { recursive: true })
+    writeFileSync(join(checkout, path), text)
+  }
+  const commit = () => {
+    git("add", "--all")
+    git("commit", "--quiet", "--message", "x")
+    return git("rev-parse", "HEAD")
+  }
+  beforeEach(() => {
+    checkout = join(dir, "dev")
+    mkdirSync(checkout)
+    git("init", "--quiet", "--initial-branch=main")
+    put("infra/update/run.ts", "")
+    put(".gitignore", "node_modules\n.env*\n.next*\n")
+    put("apps/web/page", "")
+    put("infra/model.lock", LOCK("b1"))
+    first = commit()
+    put("infra/model.lock", LOCK("b2"))
+    second = commit()
+    // Every program an update runs, as scripts that write down how they were called.
+    const bin = join(dir, "bin")
+    mkdirSync(bin)
+    const script = (name: string, text: string) => {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${text}`)
+      chmodSync(join(bin, name), 0o755)
+    }
+    script(
+      "pnpm",
+      `echo "pnpm $* in $PWD, $CI $EIDO_X" >> '${dir}/calls'
+if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next; fi
+[ ! -e '${dir}/full' ] || { echo ENOSPC >&2; exit 1; }
+`
+    )
+    script(
+      "node",
+      `shift; echo "node $* $EIDO_X" >> '${dir}/calls'; cat '${dir}/says' 2>/dev/null; exit $(cat '${dir}/code' 2>/dev/null || echo 0)\n`
+    )
+  })
+
+  function mac(
+    options: Parameters<typeof world>[0] = {},
+    change: Partial<Deps> = {}
+  ) {
+    const w = world(options)
+    const execs: string[] = []
+    const stack: Deps = {
+      ...w.deps,
+      env: {
+        ...w.deps.env,
+        PATH: `${join(dir, "bin")}:${process.env["PATH"] ?? ""}`,
+        HOME: dir,
+        EIDO_X: "a setting",
+      },
+      nodePath: join(dir, "bin", "node"),
+      repoRoot: checkout,
+      exec: (command, args) => {
+        execs.push([command, ...args].join(" "))
+        return command === "sync"
+          ? Promise.resolve(ok())
+          : w.deps.exec(command, args)
+      },
+      ...change,
+    }
+    process.env["EIDO_X"] = "a setting"
+    return {
+      w,
+      execs,
+      mac: realMac({
+        stack,
+        layout,
+        uid,
+        signal: new AbortController().signal,
+      }),
+    }
+  }
+  afterEach(() => {
+    delete process.env["EIDO_X"]
+  })
+  const calls = () => {
+    const path = join(dir, "calls")
+    return existsSync(path)
+      ? readFileSync(path, "utf8").trim().split("\n")
+      : []
+  }
+  const journal = (change: Partial<Journal> = {}): Journal => ({
+    format: 1,
+    id: ID,
+    kind: "terminal",
+    from: first,
+    commit: second,
+    checkout,
+    startedAt: 0,
+    phase: "getting",
+    news: [],
+    ...change,
+  })
+
+  it("makes a version from the checkout, and knows when it is whole", async () => {
+    const { mac: m } = mac()
+    writeFileSync(join(checkout, "apps/web/.env.local"), "A=1")
+    expect(await m.withdrawn(journal())).toBeUndefined()
+    expect(await m.fetch(journal())).toBe(true)
+    expect(readFileSync(layout.webEnv, "utf8")).toBe("A=1")
+    expect(await m.updatable(second)).toBe(true)
+    expect(await m.built(second)).toBe(false)
+    await m.add(second)
+    const version = versionDir(layout, second)
+    expect(readlinkSync(join(version, "apps/web/.env.local"))).toBe(
+      layout.webEnv
+    )
+    await m.build(second)
+    expect(calls()).toEqual([
+      `pnpm install --frozen-lockfile in ${version}, 1 `,
+      `pnpm turbo run build in ${version}, 1`,
+    ])
+    expect(existsSync(join(version, "apps/web/.next-live"))).toBe(true)
+    expect(await m.built(second)).toBe(true)
+    // Somebody changed a file in it: it is not the approved commit any more.
+    writeFileSync(join(version, "infra/update/run.ts"), "evil")
+    expect(await m.built(second)).toBe(false)
+    await m.removeVersion(second)
+    expect(existsSync(version)).toBe(false)
+  })
+
+  it("takes an approved commit from GitHub's mirror only", async () => {
+    const { mac: m } = mac()
+    expect(await m.fetch(journal({ kind: "app" }))).toBe(false)
+    const { checkout: _none, ...installed } = journal({ kind: "app" })
+    expect(await m.fetch(installed)).toBe(false)
+    await m.fetch(journal())
+    expect(await m.fetch(installed)).toBe(true)
+  })
+
+  it("installs the pinned model server where one is installed, and says when the disk is full", async () => {
+    const { mac: m, w } = mac()
+    await m.fetch(journal())
+    await m.add(second)
+    const servers =
+      process.platform === "darwin"
+        ? join(w.deps.home, "Library/Application Support/eido-dev/llama.cpp")
+        : join(dir, "data", "eido-dev", "llama.cpp")
+    if (process.platform === "linux") {
+      mkdirSync(servers, { recursive: true })
+      const { mac: linux } = mac(
+        {},
+        {
+          env: {
+            PATH: `${join(dir, "bin")}:${process.env["PATH"] ?? ""}`,
+            XDG_DATA_HOME: join(dir, "data"),
+          },
+        }
+      )
+      await linux.build(second)
+      expect(calls().at(-1)).toContain("llama/bin.ts fetch --build-only")
+    }
+    writeFileSync(join(dir, "full"), "")
+    await expect(m.build(second)).rejects.toMatchObject({ why: "disk_full" })
+  })
+
+  it("runs the new version's own checks, trial and start", async () => {
+    const { mac: m } = mac({ uid: undefined })
+    const bin = join(versionDir(layout, second), "infra/stack/bin.ts")
+    await m.fetch(journal())
+    await m.add(second)
+    expect(await m.checkStart(second)).toBeUndefined()
+    expect(await m.trial(second)).toBeUndefined()
+    await m.startStack(second)
+    expect(calls()).toEqual([
+      `node ${bin} trial --check a setting`,
+      `node ${bin} trial a setting`,
+      `node ${bin} boot a setting`,
+    ])
+    writeFileSync(join(dir, "code"), "1")
+    expect(await m.checkStart(second)).toContain("checks before a start failed")
+    for (const why of [
+      "database_failed",
+      "did_not_answer",
+      "did_not_start",
+    ] as const) {
+      writeFileSync(join(dir, "says"), `a line\ntrial: ${why}\n`)
+      expect(await m.trial(second)).toBe(why)
+    }
+    writeFileSync(join(dir, "says"), "it broke")
+    expect(await m.trial(second)).toBe("did_not_start")
+    await expect(m.startStack(second)).rejects.toMatchObject({
+      why: "did_not_start",
+    })
+  })
+
+  const plistPath = agentLayout("/home/u").plistPath
+  const plistOf = (root: string) =>
+    buildAgentPlist({
+      home: "/home/u",
+      node: join(dir, "bin", "node"),
+      repoRoot: root,
+      env: { PATH: `${join(dir, "bin")}:${process.env["PATH"] ?? ""}` },
+    })
+
+  it("points the login agent at code that knows of updates while one runs, then at current", async () => {
+    const { mac: m, w } = mac({ agentLoaded: true })
+    w.files.set(plistPath, plistOf("/another/checkout"))
+    await m.unloadAgent()
+    expect(w.agentLoaded()).toBe(false)
+    // Nothing is installed yet, so at a login the checkout this runs from goes on.
+    expect(w.files.get(plistPath)).toBe(plistOf(checkout))
+    // A version from before updates is no better.
+    mkdirSync(join(layout.versions, OLD))
+    pointCurrent(layout, OLD)
+    await m.unloadAgent()
+    expect(w.files.get(plistPath)).toBe(plistOf(checkout))
+    mkdirSync(join(layout.versions, OLD, "infra/update"), { recursive: true })
+    writeFileSync(join(layout.versions, OLD, "infra/update/run.ts"), "")
+    await m.loadAgent()
+    expect(w.agentLoaded()).toBe(true)
+    expect(w.files.get(plistPath)).toBe(plistOf(layout.current))
+    await m.startStack(OLD)
+    expect(w.files.get(plistPath)).toBe(plistOf(layout.current))
+    expect(calls()).toEqual([])
+  })
+
+  it("starts eido itself when launchd refuses the agent, and has none to unload elsewhere", async () => {
+    const { mac: m, w } = mac({ launchctlFails: "bootstrap" })
+    w.files.set(plistPath, plistOf(checkout))
+    mkdirSync(join(layout.versions, OLD))
+    pointCurrent(layout, OLD)
+    await m.startStack(OLD)
+    expect(calls()[0]).toContain("boot")
+    const { mac: other, execs } = mac({}, { platform: "linux" })
+    await other.unloadAgent()
+    await other.loadAgent()
+    expect(execs).toEqual([])
+  })
+
+  it("answers only for the version that was started, and with a checkpoint that holds", async () => {
+    const control = join(dir, "control.sock")
+    let denied: string | null = null
+    const server = createServer((_, res) =>
+      res.end(JSON.stringify({ enforced: true, denied }))
+    )
+    await new Promise<void>((resolve) => server.listen(control, resolve))
+    try {
+      const up = { gate: true, status: 200 }
+      const { mac: m, w } = mac(
+        { env: { EIDO_GATE_CONTROL_SOCKET: control } },
+        {
+          fetch: () =>
+            up.gate
+              ? Promise.resolve(new Response(null, { status: up.status }))
+              : Promise.reject(new Error("refused")),
+        }
+      )
+      const commitFile =
+        "/home/u/Library/Application Support/eido-dev/run/running-commit"
+      expect(await m.answers(second, true)).toBe(false)
+      w.files.set(commitFile, `${first}\n`)
+      expect(await m.answers(second, true)).toBe(false)
+      expect(await m.answers(first, true)).toBe(true)
+      denied = "control_state_mismatch"
+      expect(await m.answers(first, true)).toBe(false)
+      expect(await m.answers(first, false)).toBe(true)
+      up.status = 503
+      expect(await m.answers(first, false)).toBe(false)
+      up.gate = false
+      expect(await m.answers(first, false)).toBe(false)
+    } finally {
+      server.close()
+    }
+  })
+
+  const agent = (label: string, entry: string, root: string) =>
+    `<string>${label}</string><string>${root}/${entry}</string><string>${root}/infra/model.lock</string><string>/h/llama.cpp/b1/llama-server</string>`
+  const LLAMA = "/home/u/Library/LaunchAgents/com.eido.llama-server.plist"
+  const BACKUP = "/home/u/Library/LaunchAgents/com.eido.backup.plist"
+
+  it("moves the other agents to current, and restarts the model only when it changed", async () => {
+    const running = new Map([
+      ["com.eido.llama-server", "running"],
+      ["com.eido.backup", "not running"],
+    ])
+    const launchctl: string[] = []
+    let refusals = 0
+    const set = () =>
+      mac(
+        {},
+        {
+          exec: (_, args) => {
+            launchctl.push(args.join(" "))
+            const state = running.get(args[1]?.split("/")[2] ?? "")
+            if (args[0] === "print")
+              return Promise.resolve(
+                state === undefined
+                  ? { code: 113, stdout: "", stderr: "" }
+                  : ok(`\tstate = ${state}\n`)
+              )
+            return Promise.resolve(
+              args[0] === "bootstrap" && refusals-- > 0
+                ? { code: 5, stdout: "", stderr: "" }
+                : ok()
+            )
+          },
+        }
+      )
+    const { mac: m, w } = set()
+    await m.fetch(journal())
+    w.files.set(LLAMA, agent("llama", "infra/llama/bin.ts", checkout))
+    w.files.set(BACKUP, agent("backup", "infra/backup/bin.ts", checkout))
+    refusals = 1
+    await m.repointAgents(journal())
+    expect(w.files.get(LLAMA)).toBe(
+      agent("llama", "infra/llama/bin.ts", layout.current).replace("b1", "b2")
+    )
+    expect(w.files.get(BACKUP)).toBe(
+      agent("backup", "infra/backup/bin.ts", layout.current)
+    )
+    expect(launchctl.filter((line) => !line.startsWith("print"))).toEqual([
+      "bootout gui/501/com.eido.backup",
+      `bootstrap gui/501 ${BACKUP}`,
+      `bootstrap gui/501 ${BACKUP}`,
+      "bootout gui/501/com.eido.llama-server",
+      `bootstrap gui/501 ${LLAMA}`,
+    ])
+
+    // Nothing of the model's changed and all is in place: nothing restarts.
+    launchctl.length = 0
+    await m.repointAgents(journal({ from: second }))
+    expect(launchctl.every((line) => line.startsWith("print"))).toBe(true)
+
+    // A backup that runs now is left to end, and launchd may take nothing back.
+    running.set("com.eido.backup", "running")
+    w.files.set(BACKUP, agent("backup", "infra/backup/bin.ts", checkout))
+    refusals = 99
+    launchctl.length = 0
+    await m.repointAgents(journal())
+    expect(launchctl).not.toContain("bootout gui/501/com.eido.backup")
+    expect(w.out.join("\n")).toContain("did not take com.eido.llama-server")
+  })
+
+  it("does nothing about agents that are not installed", async () => {
+    const { mac: m, w } = mac()
+    await m.fetch(journal())
+    const { from: _unknown, ...first } = journal()
+    await m.repointAgents(first)
+    expect(w.launchctlCalls).toEqual([])
+    const { mac: other } = mac({}, { platform: "linux" })
+    await other.repointAgents(journal())
+  })
+
+  it("is the lock, the journal and the disk of this Mac", async () => {
+    let free: number | undefined = NEEDED_BYTES
+    const { mac: m, w } = mac({}, { freeBytes: () => free })
+    const release = m.lock()
+    expect(release).toBeDefined()
+    m.journal.write(journal())
+    expect(m.journal.read()).toContain(second)
+    m.journal.remove()
+    expect(m.journal.read()).toBeUndefined()
+    m.history.write(EMPTY_HISTORY)
+    expect(m.history.read()).toContain('"format":1')
+    expect(m.diskFull()).toBe(false)
+    free--
+    expect(m.diskFull()).toBe(true)
+    free = undefined
+    expect(m.diskFull()).toBe(false)
+    mkdirSync(join(layout.versions, OLD))
+    m.setCurrent(OLD)
+    expect(m.current()).toBe(OLD)
+    await m.clean(EMPTY_HISTORY)
+    expect(m.current()).toBe(OLD)
+    await m.stopStack()
+    expect(await m.portsInUse()).toEqual([])
+    expect(m.databaseState("gate")).toEqual({ there: false, schema: "0" })
+    m.saveDatabase("core", ID)
+    m.keepAwake()
+    expect(w.launchctlCalls).toEqual([])
+    release?.()
+    rmSync(layout.app, { recursive: true })
+    symlinkSync(dir, layout.app)
+    expect(() => m.lock()).toThrow("is a link")
+  })
+})

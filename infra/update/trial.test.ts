@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest"
+
+import type { Deps } from "../stack/cli.ts"
+import { RUN, world } from "../stack/test-support.ts"
+import type { Journal } from "./journal.ts"
+import { ID, NEW, OLD } from "./test-support.ts"
+import { trial, TRIAL_LINE } from "./trial.ts"
+
+const ROOT = `/s/app/versions/${NEW}`
+const states = {
+  gate: { there: true, schema: "1" },
+  core: { there: true, schema: "1" },
+}
+const trying: Journal = {
+  format: 1,
+  id: ID,
+  kind: "app",
+  from: OLD,
+  commit: NEW,
+  startedAt: 0,
+  phase: "trying",
+  news: [],
+  copied: states,
+}
+
+/** A version whose gate and core answer `/trial` with `answers`. */
+function setUp(
+  options: Parameters<typeof world>[0] = {},
+  answers: Partial<Record<"gate" | "core", unknown>> = {}
+) {
+  const w = world(options)
+  // What the checks before a start read, as the version's own directory has it.
+  for (const [path, text] of [...w.files])
+    if (path.startsWith("/repo/"))
+      w.files.set(path.replace("/repo", ROOT), text)
+  const fetch: Deps["fetch"] = async (url) => {
+    const answered = await w.deps.fetch(url)
+    const name = url.includes(":8791/trial")
+      ? "gate"
+      : url.includes(":8789/trial")
+        ? "core"
+        : undefined
+    if (name === undefined) return answered
+    return new Response(
+      JSON.stringify(
+        name in answers ? answers[name] : { ok: true, schema: 1, commit: NEW }
+      )
+    )
+  }
+  const run = (check = false, journal: Journal | undefined = trying) =>
+    trial(
+      { ...w.deps, fetch, repoRoot: ROOT, journal: () => journal },
+      check
+    )
+  return { w, run }
+}
+
+describe("a trial", () => {
+  it("starts all three with nothing on, asks them, and stops them again", async () => {
+    const { w, run } = setUp()
+    expect(await run()).toBe(0)
+    expect(w.procs.map(({ spec }) => spec.name)).toEqual([
+      "gate",
+      "core",
+      "web",
+    ])
+    for (const { spec, alive } of w.procs) {
+      expect(spec.env["EIDO_TRIAL"]).toBe("1")
+      expect(spec.cwd).toContain(ROOT)
+      expect(alive).toBe(false)
+    }
+    // No pid file is left for a heal to take for a crash.
+    expect([...w.files.keys()].filter((p) => p.endsWith(".pid"))).toEqual([])
+    expect(w.out.join("\n")).not.toMatch(TRIAL_LINE)
+  })
+
+  it("does not wait for a socket that a trial never opens", async () => {
+    const { w, run } = setUp()
+    const launch = w.deps.launch
+    w.deps.launch = (spec, options) => {
+      const launched = launch(spec, options)
+      w.files.delete(`${RUN}/gate-data-plane.sock`)
+      return launched
+    }
+    expect(await run()).toBe(0)
+  })
+
+  it.each<[string, Parameters<typeof setUp>[1], string]>([
+    [
+      "the gate's database",
+      { gate: { ok: false, schema: 1, problem: "database" } },
+      "database_failed",
+    ],
+    [
+      "the checkpoint",
+      { gate: { ok: false, schema: 1, problem: "checkpoint" } },
+      "did_not_start",
+    ],
+    ["core, without a word", { core: { ok: false, schema: 1 } }, "did_not_start"],
+    ["an answer that is none", { core: { fine: true } }, "did_not_answer"],
+    [
+      "another version that answers",
+      { gate: { ok: true, schema: 1, commit: OLD } },
+      "did_not_start",
+    ],
+  ])("fails for %s", async (_, answers, why) => {
+    const { w, run } = setUp({}, answers)
+    expect(await run()).toBe(1)
+    expect(TRIAL_LINE.exec(w.out.join("\n"))?.[1]).toBe(why)
+    expect(w.procs.some(({ alive }) => alive)).toBe(false)
+  })
+
+  it("fails when a part exits, or never answers", async () => {
+    const exits = setUp({ failToStart: "core" })
+    expect(await exits.run()).toBe(1)
+    expect(exits.w.out.at(-1)).toBe("trial: did_not_start")
+    const silent = setUp()
+    silent.w.deps.fetch = () => Promise.reject(new Error("refused"))
+    // The world's own fetch is what setUp asks first.
+    expect(await silent.run()).toBe(1)
+    expect(silent.w.out.at(-1)).toBe("trial: did_not_answer")
+  })
+
+  it("checks what a start checks and starts nothing", async () => {
+    const good = setUp()
+    const building = { ...trying, phase: "building" } as const
+    expect(await good.run(true, building)).toBe(0)
+    expect(good.w.procs).toEqual([])
+    const bad = setUp({ settings: { text: "" } })
+    bad.w.deps.env = {}
+    expect(await bad.run(true, building)).toBe(1)
+    expect(bad.w.err.join("\n")).toContain("FAIL keychain")
+  })
+
+  it("is for the update alone", async () => {
+    for (const [check, journal] of [
+      [false, undefined],
+      [false, { ...trying, commit: OLD }],
+      [false, { ...trying, phase: "building" }],
+      [true, trying],
+    ] as const) {
+      const { w } = setUp()
+      expect(
+        await trial(
+          { ...w.deps, repoRoot: ROOT, journal: () => journal },
+          check
+        )
+      ).toBe(2)
+      expect(w.procs).toEqual([])
+    }
+    const { w } = setUp()
+    // From a checkout, which is no version.
+    expect(await trial({ ...w.deps, journal: () => trying }, false)).toBe(2)
+  })
+})

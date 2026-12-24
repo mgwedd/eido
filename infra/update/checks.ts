@@ -1,6 +1,6 @@
 // Whether GitHub ran eido's tests on a commit and they passed. The answer decides which code is
 // offered to the owner, so it is read strictly: anything unexpected counts as not passed. The
-// request carries no token and nothing about the owner (check-no-telemetry.ts names the address).
+// request carries no token and nothing about the owner or this Mac.
 import { isCommit } from "./layout.ts"
 
 /** GitHub Actions. A check another app gives the same name proves nothing. */

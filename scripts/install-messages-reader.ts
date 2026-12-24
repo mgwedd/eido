@@ -34,7 +34,6 @@ import {
   queryReaderDoctor,
   type ReaderReply,
 } from "../infra/stack/messages-reader-client.ts"
-import { escapeXml } from "../infra/llama/launchd.ts"
 
 export const FULL_DISK_ACCESS_PANE =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
@@ -80,7 +79,6 @@ export function installReaderBinary(
 export type InstallDeps = {
   agent: EventKitAgentDeps
   env: Readonly<Record<string, string | undefined>>
-  repoRoot: string
   /** Builds the reader and returns the built binary's path. */
   build: () => string
   doctor: (socketPath: string) => Promise<ReaderReply>
@@ -129,16 +127,14 @@ async function grant(
   return access
 }
 
-/** Restarts the login agent's stack when it runs this checkout, so the gate learns of the reader. */
+/** Restarts the login agent's stack, so the gate learns of the reader (update/hand-over.ts). */
 function restartStack(deps: InstallDeps): void {
-  const plist = deps.agent.files.read(agentLayout(deps.agent.home).plistPath)
-  const entry = escapeXml(`${deps.repoRoot}/infra/stack/supervisor-main.ts`)
-  if (plist?.includes(entry) !== true) {
-    deps.out("Run pnpm stack:restart so the gate picks the reader up.")
+  if (!deps.agent.files.exists(agentLayout(deps.agent.home).plistPath)) {
+    deps.out("Run pnpm stack:update so the gate picks the reader up.")
     return
   }
   if (deps.stack(["restart"]) !== 0)
-    deps.out("The restart failed. Run pnpm stack:restart before going on.")
+    deps.out("The restart failed. Run pnpm stack:update before going on.")
 }
 
 async function connect(deps: InstallDeps): Promise<boolean> {
@@ -242,7 +238,6 @@ function installDeps(repoRoot: string): InstallDeps {
       },
     },
     env: process.env,
-    repoRoot,
     build: () => {
       const build = spawnSync(
         "swift",

@@ -113,6 +113,16 @@ export const whyOf = (error: unknown): Why => {
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
+const PHASE: Record<Phase, string> = {
+  getting: "getting the new version",
+  building: "building it; eido keeps running",
+  stopping: "stopping eido",
+  copying: "copying the databases",
+  trying: "trying the new version on them",
+  starting: "it works; starting it",
+  "going-back": "going back to the version before",
+}
+
 const PORTS_MS = 20_000
 /** Checks, serve routes and three starts; launchd starts it again meanwhile when one fails. */
 export const ANSWER_LIMIT_MS = 4 * 60_000
@@ -144,7 +154,7 @@ export function createRun(mac: Mac) {
   const enter = (journal: Journal, phase: Phase): Journal => {
     const next = { ...journal, phase }
     mac.journal.write(next)
-    mac.out(`update: ${phase}`)
+    mac.out(`update: ${PHASE[phase]}`)
     return next
   }
 
