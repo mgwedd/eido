@@ -60,6 +60,23 @@ export function syncCode(
   return record.synced || readBefore ? "synced" : "not-yet"
 }
 
+/** A model takes a minute or two to load, so not reaching it for less is no news. */
+export const MODEL_START_MS = 5 * 60_000
+
+/** How the local model stands, or undefined before anything asked for it. */
+export function modelCode(model: {
+  configured: boolean
+  connected: boolean
+  /** How long every try to reach it has failed. */
+  failingForMs: number | undefined
+}): CheckCode<"model.use"> | undefined {
+  if (!model.configured) return "not-set"
+  if (model.connected) return "ok"
+  return model.failingForMs !== undefined && model.failingForMs > MODEL_START_MS
+    ? "failing"
+    : undefined
+}
+
 export type CoreHealthInput = {
   db: DatabaseSync
   syncs: () => readonly SyncRecord[]

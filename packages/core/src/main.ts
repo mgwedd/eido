@@ -27,7 +27,7 @@ import {
   LIST_EVERY_MS as PROTON_DRIVE_LIST_EVERY_MS,
   PROTON_DRIVE,
 } from "./connectors/proton-drive/sync"
-import { createCoreHealth } from "./health/facts"
+import { createCoreHealth, modelCode } from "./health/facts"
 import { createHealthReporter, HEALTH_TICK_MS } from "./health/report"
 import {
   MESSAGES_CONNECTOR,
@@ -287,8 +287,6 @@ export const ASK_REPLY_TOKENS = 512
 export const INFERENCE_PROVIDER_TIMEOUT_MS = 65_000
 /** Reply drafts (`POST /replies/draft`) core may propose per hour; past it the route answers busy. */
 export const DRAFT_PROPOSALS_PER_HOUR = 30
-/** A model takes a minute or two to load, so core failing to reach it for less is no news. */
-const MODEL_START_MS = 5 * 60_000
 /** Requests to `POST /proposals` core may answer per hour; past it the route answers busy. */
 export const PROPOSALS_PER_HOUR = 30
 /** Intents kept from one proposal request; the rest are dropped and counted. */
@@ -1367,14 +1365,13 @@ function createModelQueueProvider(
     },
     getModelId,
     getContextTokens: () => modelContextTokens,
-    health: () => {
-      if (modelBaseUrl === undefined) return "not-set"
-      if (modelContextTokens > 0) return "ok"
-      return failingSince !== undefined &&
-        Date.now() - failingSince > MODEL_START_MS
-        ? "failing"
-        : undefined
-    },
+    health: () =>
+      modelCode({
+        configured: modelBaseUrl !== undefined,
+        connected: modelContextTokens > 0,
+        failingForMs:
+          failingSince === undefined ? undefined : Date.now() - failingSince,
+      }),
   }
 }
 

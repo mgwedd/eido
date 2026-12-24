@@ -1698,6 +1698,8 @@ describe("Proton sync runtime", () => {
 
   it("does not reach the source while the gate reports the connector backing off", async () => {
     const { db, profile, source } = await setup()
+    const status = createSyncStatusBoard()
+    status.started("proton-mail", 60_000)
     const sync = createProtonSyncRuntime({
       db,
       gate: {
@@ -1714,12 +1716,15 @@ describe("Proton sync runtime", () => {
       profile,
       source,
       username: ACCOUNT,
+      syncStatus: status.recorder,
       log: () => undefined,
     })
 
     await sync()
 
     expect(source.calls).toEqual([])
+    // The gate says why itself, so the doctor hears no second problem.
+    expect(status.records()).toMatchObject([{ idle: true, failures: 0 }])
     db.close()
   })
 })
@@ -2866,6 +2871,57 @@ describe("createAppleCalendarSyncRuntime", () => {
     return db
   }
 
+  it("tells the doctor how each run went", async () => {
+    const db = dbWithEntity()
+    const status = createSyncStatusBoard()
+    status.started("apple-eventkit", 60_000)
+    let health: typeof ALL_PINNED = []
+    let selection: AppleCalendarSelection = {
+      kind: "ids",
+      ids: ["cal-synthetic-a"],
+    }
+    let owner: string | null = "entity-default"
+    let answers = true
+    const last = async () => {
+      await createAppleCalendarSyncRuntime({
+        db,
+        gate: { getConnectorHealth: () => Promise.resolve(health) },
+        client: {
+          listCalendars: () =>
+            answers
+              ? Promise.resolve(calendars)
+              : Promise.reject(new Error("the helper is away")),
+          listEvents: () => Promise.resolve({ events: [appleEvent] }),
+        },
+        entities: {
+          entityForAccount: () => Promise.resolve(null),
+          getDefaultEntityId: () => Promise.resolve(owner),
+        },
+        selection,
+        now: () => new Date("2026-12-01T12:00:00Z"),
+        syncStatus: status.recorder,
+        log: () => undefined,
+      })()
+      return status.records()[0]
+    }
+    expect(await last()).toMatchObject({ idle: true, synced: false })
+    health = ALL_PINNED
+    expect(await last()).toMatchObject({ idle: false, synced: true })
+    selection = { kind: "ids", ids: ["cal-synthetic-a", "cal-gone"] }
+    // A calendar the owner deleted is gone, which is no failure to read.
+    expect(await last()).toMatchObject({ failures: 0, synced: true })
+    selection = { kind: "ids", ids: ["cal-synthetic-a"] }
+    answers = false
+    expect(await last()).toMatchObject({ failures: 1, reason: "run_failed" })
+    answers = true
+    owner = null
+    expect(await last()).toMatchObject({
+      failures: 2,
+      reason: "entity_required",
+    })
+    db.close()
+  })
+
   it("logs ids and counts only, and signals a committed batch", async () => {
     const db = dbWithEntity()
     const logged: [string, LogFields | undefined][] = []
@@ -3706,6 +3762,7 @@ describe("createThingsSyncRuntime sync status", () => {
 
   it("records nothing while the gate reports the connector open", async () => {
     const { db, board } = setup()
+    board.started("things", 60_000)
     await createThingsSyncRuntime({
       readEveryMs: 0,
       db,
@@ -3716,6 +3773,7 @@ describe("createThingsSyncRuntime sync status", () => {
       log: () => undefined,
     }).tick()
     expect(board.list()).toEqual([])
+    expect(board.records()).toMatchObject([{ idle: true }])
     db.close()
   })
 })
@@ -4449,6 +4507,7 @@ describe("createDriveSyncRuntime", () => {
   it("records nothing while the gate reports the connector open", async () => {
     const { db, client, log } = await setup()
     const status = board()
+    status.started("drive", 60_000)
     await driveRuntime({
       db,
       gate: {
@@ -4468,6 +4527,7 @@ describe("createDriveSyncRuntime", () => {
       log,
     }).tick()
     expect(status.list()).toEqual([])
+    expect(status.records()).toMatchObject([{ idle: true }])
   })
 
   it("runs one sync at a time when a tick arrives mid-run", async () => {
