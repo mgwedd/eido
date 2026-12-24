@@ -1,7 +1,6 @@
 import {
   composeSetup,
   FEATURES,
-  newlyProved,
   validateSetupRecordRequest,
   validateSetupRepairRequest,
   validateSetupSettingsRequest,
@@ -54,42 +53,9 @@ async function composed(
   return { status, body: composeSetup(FEATURES, mac, facts) }
 }
 
-const recording = new WeakSet<SupervisorClient>()
-
-/**
- * Has the supervisor write down the steps that a fact of the gate's or core's proves and nobody
- * recorded; it does the same for its own facts. Without the record, a later version of the step
- * could not be shown again to a person who set it up long ago. Nobody waits for it.
- */
-async function recordProved(
-  supervisor: SupervisorClient,
-  mac: StackSetup,
-  facts: readonly Fact[]
-): Promise<void> {
-  if (recording.has(supervisor)) return
-  recording.add(supervisor)
-  try {
-    for (const { step, version, state } of newlyProved(
-      FEATURES,
-      facts,
-      mac.records,
-      mac.install,
-      new Date().toISOString()
-    ))
-      await supervisor.recordSetup({ step, version, state })
-  } catch (error) {
-    // The next look at the page tries again.
-    supervisorFailure(error)
-  } finally {
-    recording.delete(supervisor)
-  }
-}
-
 async function page(state: PhoneState): Promise<Reply> {
   const mac = await macSetup(state.supervisor)
   const facts = await (state.facts ?? NO_FACTS)()
-  if (state.supervisor !== undefined && mac !== undefined)
-    void recordProved(state.supervisor, mac, facts)
   return { status: 200, body: composeSetup(FEATURES, mac, facts) }
 }
 

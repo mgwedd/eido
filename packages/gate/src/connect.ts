@@ -424,7 +424,7 @@ function advice({ fix }: CheckWords): string {
     case "terminal":
       return `Run this, then run connect again: ${fix.command}`
     case "mac":
-      return `On the Mac: ${fix.label}, turn on ${fix.where}, then run connect again.`
+      return `On the Mac: ${fix.label}. Turn on ${fix.where}. Then run connect again.`
     case "link":
       return `Go to ${fix.url}, then run connect again.`
     default:

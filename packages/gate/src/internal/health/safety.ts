@@ -98,8 +98,12 @@ export async function alertFacts(input: {
   const phones = apns ? apnsTokens(db).length : 0
   const devices = pushSubscriptions(db).length + phones
   const appKey = apns ? await stored.has(APNS_KEY) : undefined
+  const senderKey = await stored.has(key)
   return [
-    fact("alerts.sender", (await stored.has(key)) === true ? "set" : "no-key"),
+    // A vault that cannot be read is no sign that the key is missing.
+    ...(senderKey === undefined
+      ? []
+      : [fact("alerts.sender", senderKey ? "set" : "no-key")]),
     devices === 0
       ? fact("alerts.devices", "none")
       : fact(

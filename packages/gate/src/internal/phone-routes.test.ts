@@ -47,6 +47,7 @@ import type {
   GateAuditAction,
   GateIntentInjection,
   Intent,
+  StackSetup,
 } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"

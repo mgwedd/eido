@@ -865,7 +865,10 @@ describe("read-client token refresh", () => {
       {
         actor: "system",
         target: "mail",
-        detail_hash: payloadHash({ errorClass: "invalid_grant" }),
+        detail_hash: payloadHash({
+          errorClass: "invalid_grant",
+          client: "read",
+        }),
       },
     ])
     expect(await vault.get({ ...READ, kind: "access_token" })).toBeUndefined()
@@ -887,7 +890,7 @@ describe("read-client token refresh", () => {
           "SELECT detail_hash FROM audit_log WHERE action = 'grant_revoked'"
         )
         .get()?.["detail_hash"]
-    ).toBe(payloadHash({ errorClass: "unauthorized" }))
+    ).toBe(payloadHash({ errorClass: "unauthorized", client: "read" }))
   })
 
   test.each([
