@@ -57,7 +57,7 @@ export async function prepareBatch(
         intentId,
         error: {
           code: "invalid_response",
-          message: "The gate answered for a different proposal.",
+          message: "Eido answered about another change.",
         },
       }
     items.push(result.value)

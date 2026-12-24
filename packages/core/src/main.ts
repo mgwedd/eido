@@ -15,7 +15,7 @@ import {
   createThingsClient,
   createMessagesClient,
   createSettingsClient,
-  GateUnavailableError,
+  createRoutineClient,
 } from "@eido/gate"
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
 import { AHEAD_TICK_INTERVAL_MS, createAhead } from "./access/ahead"
@@ -2008,7 +2008,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   const routines = !hasRoutines
     ? undefined
     : createRoutines(db, {
-        gate: config.routineGate ?? NO_ROUTINE_GATE,
+        gate:
+          config.routineGate ??
+          createRoutineClient({ socketPath: config.gateSocket }),
         timezone: async () =>
           (await profile.getProfile())?.timezone ?? "Etc/UTC",
         ownerName: async () => (await profile.getProfile())?.displayName ?? "",
@@ -2060,9 +2062,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
-          return replyTracking(db, new Date())
+          return replyTracking(db, new Date(), await look.sensitive(signal))
         case "look":
           return look.look(job, signal)
+        case "look_find":
+          return look.find(job, signal)
         case "look_texts":
           return look.texts(job, signal)
         case "ask": {
@@ -2139,7 +2143,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             tryAccess(
               request,
               await accessModel(),
-              ahead.terms(),
+              ahead.sensitiveWords(),
               accessItems.senders,
               signal
             ),
@@ -2200,15 +2204,6 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   }
 }
 
-/** Without the gate's side of them, no routine but the first one runs, and it can propose nothing. */
-const noRoutineGate = (): Promise<never> =>
-  Promise.reject(new GateUnavailableError("the gate has no routines"))
-const NO_ROUTINE_GATE: RoutineGate = {
-  list: noRoutineGate,
-  check: noRoutineGate,
-  propose: noRoutineGate,
-  alert: noRoutineGate,
-}
 
 /** What one request of Ask may read, in estimated tokens: half of what the model holds at most. */
 const askBudget = (contextTokens: number): number =>

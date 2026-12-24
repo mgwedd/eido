@@ -201,6 +201,7 @@ describe("the password notice", () => {
       "mail_sent",
     ])
       db.exec(`DROP TABLE ${table}`)
+    db.exec("DROP TRIGGER transactions_drop_access")
     db.exec(MIGRATIONS.at(-1) ?? "")
     return expect(findPasswords(db, never)).resolves.toBe(0)
   })

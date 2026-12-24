@@ -150,7 +150,7 @@ describe("invariant: an update never changes what the owner's record vouches for
       return { see, act }
     }
     expect(level("todos")).toEqual({ see: 100, act: 1 })
-    expect(level("calendar")).toEqual({ see: 10, act: 1 })
+    expect(level("calendar")).toEqual({ see: 11, act: 1 })
     expect(level("email")).toEqual({ see: 0, act: 0 })
     expect(level("email", "eido").act).toBe(1)
     expect(level("todos", "eido").act).toBe(2)

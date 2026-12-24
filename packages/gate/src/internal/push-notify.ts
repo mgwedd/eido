@@ -1,6 +1,10 @@
 import { createHmac, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { GatePushOutcome, GateRoutineAlertRequest } from "@eido/schemas"
+import type {
+  AccessArea,
+  GatePushOutcome,
+  GateRoutineAlertRequest,
+} from "@eido/schemas"
 import { apnsTokens, removeApnsToken } from "./apns-tokens"
 import type { ApnsToken } from "./apns-tokens"
 import { append } from "./audit"
@@ -56,6 +60,7 @@ type AlertType =
   | "recovery"
   | "execution"
   | "connector"
+  | "changes"
   // Apart, so that a result never takes the place of a step that did not run.
   | "routine_result"
   | "routine_not_run"
@@ -67,6 +72,7 @@ const APNS_CATEGORY: Readonly<Record<AlertType, ApnsCategory>> = {
   connector: "connector_stopped",
   routine_result: "routine_result",
   routine_not_run: "routine_not_run",
+  changes: "many_changes",
 }
 
 /**
@@ -144,6 +150,31 @@ export type RoutineAlert = GateRoutineAlertRequest["about"]
  */
 export function routinePayload(about: RoutineAlert): string {
   return JSON.stringify({ v: 1, routine: about })
+}
+
+/** So many changes nobody was asked about, in one run, are worth an alert. */
+export const MANY = 100
+
+export type ManyChanges = {
+  party: string
+  /** Where all of them were made, when that is one area. */
+  area?: AccessArea
+  /** The run, as `GET /audit` names it. */
+  run: string
+}
+
+/**
+ * The alert about many changes in one run: who made them, how many, in which area if it is one, and
+ * the run's opaque id, which the page it opens looks up. Never what was changed.
+ */
+export function manyChangesPayload({ party, area, run }: ManyChanges): string {
+  return JSON.stringify({
+    v: 1,
+    changes: MANY,
+    party,
+    ...(area === undefined ? {} : { area }),
+    run,
+  })
 }
 
 /** What one send came to. `status` is the push service's HTTP status, when it answered. */
@@ -326,7 +357,8 @@ export function createPushNotifier(options: PushOptions) {
   /**
    * Sends one event to one APNs device token. A 410, or a 400 `BadDeviceToken`, removes the
    * token (audited, `system`); any other answer or none is `failed`, as for Web Push. The payload is the id-and-category one and never anything else: `id`
-   * is the pending approval's id for `approval_waiting`, a fresh one for the other events.
+   * is the pending approval's id for `approval_waiting`, the run's for `many_changes`, a fresh one
+   * for the other events.
    */
   async function deliverApns(
     target: ApnsToken,
@@ -555,6 +587,16 @@ export function createPushNotifier(options: PushOptions) {
   }
 
   /**
+   * Alerts the owner that a party changed very much without asking. The caller says so once for
+   * each run (`manyChanges`), so nothing is held back here.
+   */
+  async function notifyManyChanges(change: ManyChanges): Promise<void> {
+    await alertUntilTaken("changes", 0, () =>
+      alert("changes", manyChangesPayload(change), { ...change }, change.run)
+    )
+  }
+
+  /**
    * Sends every verified subscription one measurement probe (#40): a fresh id and the send time,
    * nothing else. Each send is audited with the push service's status, and stored with its id so
    * the device's receipt for it can be matched when it uploads. Not coalesced.
@@ -642,6 +684,7 @@ export function createPushNotifier(options: PushOptions) {
     notifyUnaskedExecution,
     notifyConnectorStopped,
     notifyRoutine,
+    notifyManyChanges,
     probe,
     flushDue,
     close: () => {

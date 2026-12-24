@@ -207,3 +207,16 @@ export function withoutReads(
       ? Promise.reject(refusal)
       : run(script, argv, options)
 }
+
+/** A runner whose every item reads as this one, whatever its id. */
+export function withState(
+  run: ThingsScriptRunner,
+  fields: Partial<FakeItem> = {}
+): ThingsScriptRunner {
+  return (script, argv, options) => {
+    const [id = ""] = argv ?? []
+    return script === "read-item-state"
+      ? fakeThings({ [id]: fakeItem(fields) }).run(script, [id])
+      : run(script, argv, options)
+  }
+}

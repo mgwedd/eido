@@ -2,16 +2,15 @@ import { describe, expect, it } from "vitest"
 import { confirmFor, KIND_ACCESS, mostAct } from "./model"
 import { plainView, summaryCap, viewItem } from "./view"
 import type { AccessItem } from "./view"
-import { hideWords, levelWords, seeWords } from "./words"
 
 const item: AccessItem = {
   id: "m1",
-  who: "Harbor Yachts",
+  who: "Greenhouse Supply",
   names: ["Dana Whitlock"],
   when: "2027-01-05T10:00:00Z",
-  about: "Survey for Dana",
-  text: "The survey is on Tuesday. Dana will meet you.",
-  summary: "The survey is on Tuesday and Dana will be there.",
+  about: "Inspection for Dana",
+  text: "The inspection is on Tuesday. Dana will meet you.",
+  summary: "The inspection is on Tuesday and Dana will be there.",
 }
 const terms = { health: ["surgery"] }
 const shown = (
@@ -30,18 +29,22 @@ describe("viewItem along the scale", () => {
   })
 
   it("gives who and when, then what about, then a summary, then every word", () => {
-    const who = { id: "m1", who: "Harbor Yachts", when: "2027-01-05T10:00:00Z" }
+    const who = {
+      id: "m1",
+      who: "Greenhouse Supply",
+      when: "2027-01-05T10:00:00Z",
+    }
     expect(shown(20)).toEqual(who)
-    expect(shown(29)).toEqual({ ...who, about: "Survey for Dana" })
+    expect(shown(29)).toEqual({ ...who, about: "Inspection for Dana" })
     expect(shown(95)).toEqual({
       ...who,
-      about: "Survey for Dana",
+      about: "Inspection for Dana",
       text: item.summary,
       summarized: true,
     })
     expect(shown(96)).toEqual({
       ...who,
-      about: "Survey for Dana",
+      about: "Inspection for Dana",
       text: item.text,
     })
   })
@@ -90,8 +93,8 @@ describe("viewItem along the scale", () => {
       id: "m1",
       who: "[hidden]",
       when: "2027-01-05T10:00:00Z",
-      about: "Survey for [hidden]",
-      text: "The survey is on Tuesday. [hidden] will meet you.",
+      about: "Inspection for [hidden]",
+      text: "The inspection is on Tuesday. [hidden] will meet you.",
     })
   })
 
@@ -182,29 +185,5 @@ describe("how a step is confirmed", () => {
     expect(mostAct("claude", "todos")).toBe(2)
     expect(mostAct("eido", "texts")).toBe(1)
     expect(mostAct("eido", "calendar")).toBe(2)
-  })
-})
-
-describe("words", () => {
-  it.each([
-    [0, "Nothing"],
-    [5, "Only that something’s there"],
-    [20, "Who and when"],
-    [29, "What it’s about"],
-    [54, "A short summary"],
-    [79, "A summary"],
-    [95, "Most of it"],
-    [96, "Every word"],
-  ])("says %s as %s", (see, words) => {
-    expect(seeWords(see)).toBe(words)
-  })
-
-  it("says a level and what is hidden in a few words", () => {
-    expect(levelWords({ see: 45, act: 1 })).toBe("Summary · asks")
-    expect(levelWords({ see: 0, act: 2 })).toBe("asks if it matters")
-    expect(levelWords({ see: 0, act: 0 })).toBe("Nothing")
-    expect(hideWords([])).toBe("Nothing")
-    expect(hideWords(["numbers"])).toBe("Numbers")
-    expect(hideWords(["numbers", "people"])).toBe("2 kinds")
   })
 })

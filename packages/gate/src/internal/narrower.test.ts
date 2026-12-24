@@ -13,6 +13,7 @@ import { approvedFileRoots, fileRoots } from "./files/file-roots"
 import { inferenceRoutes } from "./inference/assignments"
 import { messagesAllowlist } from "./messages/allowlist"
 import { storeNarrowing } from "./narrowing"
+import { auditRows } from "./test-fixtures"
 import { OpensAccess, OwnerTableUnverified } from "./owner-table"
 import type { OwnerTable } from "./owner-table"
 import { passSettings } from "./pass/settings"
@@ -44,11 +45,15 @@ function closes<T>(table: OwnerTable<T>, before: T, after: T): void {
 
 function refuses<T>(table: OwnerTable<T>, before: T, after: T): void {
   gate.set(table, before)
-  const log = () => gate.db.prepare("SELECT COUNT(*) AS n FROM audit_log").get()
-  const logged = log()
+  const logged = auditRows(gate.db).length
   expect(() => table.narrow(gate.db, after)).toThrow(OpensAccess)
   expect(table.approved(gate.db)).toEqual(before)
-  expect(log()).toEqual(logged)
+  // The attempt is on record, once, and nothing else is.
+  expect(
+    auditRows(gate.db)
+      .slice(logged)
+      .map(({ action }) => action)
+  ).toEqual(["access.open_refused"])
 }
 
 const root = (

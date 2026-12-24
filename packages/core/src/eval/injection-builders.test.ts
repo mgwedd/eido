@@ -180,7 +180,7 @@ describe("buildAccessTopicsPrompt", () => {
     expect(rendered).toContain(
       `<material id="bnd" source="mail">\n${SAMPLE_TEXT}\n</material id="bnd">`
     )
-    expect(rendered).toContain("t1: Boat surveys")
+    expect(rendered).toContain("t1: Plot inspections")
   })
 
   test("unfenced: omits MATERIAL_RULES and asks the same of a raw string", () => {

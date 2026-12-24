@@ -11,7 +11,6 @@ import type {
   GateRoutinesValue,
 } from "@eido/schemas"
 import { canonicalize, payloadHash } from "../canonical"
-import { walkChainOnce } from "../audit"
 import {
   ControlStateError,
   controlTransaction,
@@ -92,13 +91,11 @@ function sinceOf(db: DatabaseSync): (id: string) => string {
 }
 
 function verifiedRoutines(db: DatabaseSync): GateRoutineInForce[] {
-  return withControlView(db, () =>
-    walkChainOnce(db, () => {
-      const { routines } = routinesTable.approved(db)
-      const since = sinceOf(db)
-      return routines.map((routine) => ({ routine, since: since(routine.id) }))
-    })
-  )
+  return withControlView(db, () => {
+    const { routines } = routinesTable.approved(db)
+    const since = sinceOf(db)
+    return routines.map((routine) => ({ routine, since: since(routine.id) }))
+  })
 }
 
 /** The routines in force. Never throws for a list that does not verify: that one counts for nothing. */

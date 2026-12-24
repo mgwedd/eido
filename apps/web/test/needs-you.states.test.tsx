@@ -17,13 +17,18 @@ describeStates("My day: needs you", [
   },
   {
     state: "empty",
-    render: card({ status: "ready", intents: [], notRun: [] }),
+    render: card({ status: "ready", intents: [], waiting: 0, notRun: [] }),
     role: "status",
     message: "Nothing waiting for you.",
   },
   {
     state: "populated",
-    render: card({ status: "ready", intents: [...pendingIntents], notRun: [] }),
+    render: card({
+      status: "ready",
+      intents: [...pendingIntents],
+      waiting: pendingIntents.length,
+      notRun: [],
+    }),
     role: "status",
     message: "2 items need you",
   },
@@ -32,6 +37,7 @@ describeStates("My day: needs you", [
     render: card({
       status: "ready",
       intents: [...pendingIntents],
+      waiting: pendingIntents.length,
       notRun: [failedRow, unknownRow],
     }),
     role: "status",
@@ -39,7 +45,7 @@ describeStates("My day: needs you", [
   },
   {
     state: "whether changes went through is not known",
-    render: card({ status: "ready", intents: [], notRun: null }),
+    render: card({ status: "ready", intents: [], waiting: 0, notRun: null }),
     role: "alert",
     message: "Couldn't check whether your changes went through.",
   },

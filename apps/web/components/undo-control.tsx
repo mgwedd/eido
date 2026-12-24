@@ -3,7 +3,9 @@
 import { Undo2 } from "lucide-react"
 import * as React from "react"
 
+import type { GateNotPutBack } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
+import { NotPutBack } from "@/components/not-put-back"
 import {
   nextUndoState,
   requestUndo,
@@ -37,6 +39,7 @@ function UndoControl({
     (current: UndoState, event: UndoEvent) => nextUndoState(current, event),
     "idle"
   )
+  const [left, setLeft] = React.useState<readonly GateNotPutBack[]>()
   // A second click can land before React re-renders the disabled button.
   const inFlight = React.useRef(false)
 
@@ -46,8 +49,9 @@ function UndoControl({
     dispatch("start")
     void requestUndo(executionId).then((outcome) => {
       inFlight.current = false
-      if (outcome === "unauthenticated") return onSignedOut()
-      dispatch(outcome)
+      if (outcome.status === "unauthenticated") return onSignedOut()
+      setLeft(outcome.notPutBack)
+      dispatch(outcome.status)
       onSettled()
     })
   }, [executionId, onSettled, onSignedOut])
@@ -55,16 +59,20 @@ function UndoControl({
   if (projection === "none") return null
   if (projection === "done" || state === "undone")
     return (
-      <span role="status" className="text-sm text-muted-foreground">
-        Undone
+      <span className="flex min-w-0 flex-col gap-1 text-sm text-muted-foreground">
+        <span role="status">Undone</span>
+        {left === undefined ? null : <NotPutBack parts={left} />}
       </span>
     )
   if (state === "failed")
     return (
-      <span className="flex flex-wrap items-center gap-x-2">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
         <span role="alert" className="text-sm text-destructive">
-          Could not undo.
+          {left === undefined
+            ? "Could not undo."
+            : "Changed again since, so not undone."}
         </span>
+        {left === undefined ? null : <NotPutBack parts={left} />}
         <Button variant="outline" onClick={run} className="min-h-11">
           Retry
         </Button>

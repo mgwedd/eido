@@ -51,7 +51,7 @@ describeStates("queue edit before approving", [
     ),
     role: "alert",
     message:
-      "This change moves the request to a different approval tier, so it was not saved. Turn it down and ask again instead.",
+      "This edit needs another kind of approval, so it was not saved. Turn it down and ask again.",
   },
   {
     state: "refused, invalid request",
@@ -67,7 +67,7 @@ describeStates("queue edit before approving", [
     state: "refused, forbidden",
     render: form(false, editRefusal({ code: "forbidden", message: "policy" })),
     role: "alert",
-    message: "You cannot edit this request.",
+    message: "You can’t edit this one.",
   },
   {
     state: "gate unreachable",
@@ -76,6 +76,6 @@ describeStates("queue edit before approving", [
       editRefusal({ code: "network", message: "could not be reached" })
     ),
     role: "alert",
-    message: "The gate is not reachable. Your changes are kept.",
+    message: "No connection to your Mac. Your edit is kept.",
   },
 ])

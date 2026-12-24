@@ -320,7 +320,7 @@ describe("A batch that needs no passkey", () => {
       ).toEqual(["/api/gate/intents/tap"])
       expect(signBatch).not.toHaveBeenCalled()
       expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-        "A proposal takes your passkey. Approve it on its own. (Buy rope) Nothing was approved."
+        "Buy rope has to be approved on its own, so nothing was approved yet."
       )
     },
     WAITING_TEST_TIMEOUT_MS
