@@ -1323,7 +1323,9 @@ test("in the calendar and to-dos a tooltip says how sensitive subjects are known
   expect(
     document.getElementById(tip.getAttribute("aria-describedby") ?? "")
       ?.textContent
-  ).toBe("In the calendar and to-dos, sensitive subjects go by your word list.")
+  ).toBe(
+    "In the calendar and to-dos, sensitive subjects go by a fixed list of words."
+  )
   await click(node("area:email"))
   expect(has("About sensitive subjects here")).toBe(false)
 })
