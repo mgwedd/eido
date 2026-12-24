@@ -505,6 +505,17 @@ const VALID: Record<string, unknown> = {
   "email.label": { messageIds: ["m1"], add: ["work"], remove: ["old"] },
   "email.archive": { messageIds: ["m1"] },
   "email.markRead": { messageIds: ["m1"], read: false },
+  "email.sort": {
+    listSha256: "ab".repeat(32),
+    count: 2,
+    groups: [
+      {
+        name: "Receipts",
+        count: 2,
+        change: { to: "archive", label: "Receipts", read: true },
+      },
+    ],
+  },
   "email.send": {
     to: ["a@example.com"],
     subject: "Hi",
@@ -526,17 +537,6 @@ const VALID: Record<string, unknown> = {
     note: "FYI",
   },
   "email.trash": { messageIds: ["m1"] },
-  "email.sort": {
-    listSha256: "ab".repeat(32),
-    count: 3,
-    groups: [
-      {
-        name: "Receipts",
-        count: 3,
-        change: { to: "archive", label: "Receipts", read: true },
-      },
-    ],
-  },
   "email.untrash": {
     sourceIntentId: "trash-1",
     messageIds: ["m1"],
@@ -612,11 +612,9 @@ const EXPECTED_KINDS = Object.keys(VALID)
 const isOffered = (kind: string): boolean =>
   MODEL_INTENT_KINDS.some((offered) => offered === kind)
 
-/** A sort always names its mailbox: the list it signs is one mailbox's. */
-const CONNECTOR_REQUIRED = new Set(["email.sort"])
-
 function intent(kind: string, args: unknown = VALID[kind]) {
-  return CONNECTOR_REQUIRED.has(kind)
+  // The one kind that never goes without a connector.
+  return kind === "email.sort"
     ? { kind, connector: "gmail", args }
     : { kind, args }
 }
