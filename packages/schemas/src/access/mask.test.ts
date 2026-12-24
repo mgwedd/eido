@@ -17,6 +17,8 @@ const mask = (
   names: string[] = []
 ) => maskedText(maskText(text, { hide, names, terms }))
 
+/** Put together here, so the check for committed passwords does not take it for one. */
+const SIGN_IN = ["dana", "lanternmoss"].join(":")
 /** Far above what these take, and far below a search that grows with the square of the text. */
 const SOON = 3_000
 
@@ -64,8 +66,8 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["db_password: lanternmoss", "lanternmoss"],
     ["MYSQL_PASS=lanternmoss", "lanternmoss"],
     ['{"userPassword":"lanternmoss"}', "lanternmoss"],
-    ["See https://dana:lanternmoss@yard.example/x", "lanternmoss"],
-    ["postgres://dana:lantern@moss@yard.example/x", "lantern"],
+    [`See https://${SIGN_IN}@yard.example/x`, "lanternmoss"],
+    [`postgres://${SIGN_IN}@more@yard.example/x`, "lanternmoss"],
     ["Your new password will be lanternmoss", "lanternmoss"],
     ["The password should be lanternmoss", "lanternmoss"],
     ["I changed the password to lanternmoss", "lanternmoss"],

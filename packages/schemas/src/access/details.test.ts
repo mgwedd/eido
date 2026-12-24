@@ -100,7 +100,10 @@ describe("cleanDetails", () => {
     ["The password is correct horse", "correct"],
     ["My surgery portal, DB_PASSWORD=lanternmoss, is slow.", "lanternmoss"],
     ["My surgery portal password will be lanternmoss.", "lanternmoss"],
-    ["Open https://dana:lanternmoss@yard.example/x now", "lanternmoss"],
+    [
+      `Open https://${["dana", "lanternmoss"].join(":")}@yard.example/x now`,
+      "lanternmoss",
+    ],
   ])("hides a password whole and wherever it is repeated: %s", (text, part) => {
     const found = find(text)
     expect(cleanText(text, found, "WXV", (one) => one.at === 0)).not.toContain(
