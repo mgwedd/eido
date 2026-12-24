@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanRestored",
+  "description": "The answer to POST /clean/restore. `found` names each text the answer belongs to, `gone` the deleted ones, `unused` the details the answer does not mention. `pick` says that stand-ins are there but none kept its letters.",
+  "type": "object",
+  "properties": {
+    "pieces": {
+      "type": "array",
+      "items": {
+        "$ref": "gate-clean-piece.schema.json"
+      }
+    },
+    "found": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "letters": {
+            "type": "string",
+            "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+          },
+          "back": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "savedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "preview": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        },
+        "required": ["letters", "back", "preview"],
+        "additionalProperties": false
+      }
+    },
+    "gone": {
+      "type": "array",
+      "items": {
+        "$ref": "gate-clean-gone.schema.json"
+      }
+    },
+    "unused": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "pick": {
+      "type": "boolean"
+    }
+  },
+  "required": ["pieces", "found", "gone", "unused", "pick"],
+  "additionalProperties": false
+}

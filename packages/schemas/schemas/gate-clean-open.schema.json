@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanOpen",
+  "description": "The text that is open on the owner's screen: its letters, its details, and the clean text that was shared, so a figure that was not in it can be pointed out.",
+  "type": "object",
+  "properties": {
+    "letters": {
+      "type": "string",
+      "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "$ref": "gate-clean-item.schema.json"
+      }
+    },
+    "shared": {
+      "type": "string",
+      "maxLength": 40000
+    }
+  },
+  "required": ["letters", "items", "shared"],
+  "additionalProperties": false
+}

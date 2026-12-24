@@ -1,0 +1,356 @@
+import type {
+  AccessHide,
+  GateCleanDetail,
+  GateCleanItem,
+  GateCleanName,
+  GateCleanType,
+} from "../generated/types"
+import { findDetails } from "./mask"
+import type { MaskOptions } from "./mask"
+
+// The text cleaner's details: every private detail of a text once, with a kind, the word its
+// stand-in uses, its places in the text, and its place on the dial. What counts as a detail is
+// `findDetails`, the same finder the access rules mask with; this file settles overlaps, joins
+// "Dana" to "Dana Whitlock" and numbers them. It hides nothing: the dial only filters.
+
+/** The kinds in the order the dial reaches them, most harmful first. */
+export const CLEAN_KINDS: readonly AccessHide[] = [
+  "numbers",
+  "sensitive",
+  "contact",
+  "amounts",
+  "people",
+  "when",
+]
+/** The dial's far end. Each kind takes a hundred, and its details go one by one inside it. */
+export const CLEAN_DIAL_MAX = CLEAN_KINDS.length * 100
+
+export type CleanDetailOptions = {
+  /** The owner's words for sensitive subjects, by subject. */
+  terms: MaskOptions["terms"]
+  /** People, companies and places that the Mac's index and local model saw in this text. */
+  names?: readonly GateCleanName[]
+  /** Words the owner added. They are always hidden. */
+  words?: readonly string[]
+  /** Details already numbered for this text, so its stand-ins keep their numbers. */
+  numbered?: readonly GateCleanItem[]
+}
+
+type Kind = GateCleanDetail["kind"]
+type Piece = {
+  kind: Kind
+  type: GateCleanType
+  from: number
+  to: number
+  rank: number
+}
+
+/** Capitalised words that start a sentence or are nobody's name. */
+const NOT_PRIVATE = new Set(
+  "the a an i i'm i'll i've i'd if is are was were can could should would will do does did has have had my our your his her their its this that these those there here it we you they he she what when where which who why how also and but or so then than please thanks thank hi hello hey dear best regards sincerely cheers yes no not in on at to for from with by after before once as of let just any all some one two both each every again still since while because maybe sorry sure yours love great good re fwd subject attached see call send ask tell pay look check note meet email text bring give take today tomorrow yesterday tonight next last english american internet christmas ok okay lunch dinner breakfast".split(
+    " "
+  )
+)
+const FIRM =
+  /\b(?:inc|llc|ltd|gmbh|corp|co|company|group|bank|marina|clinic|hospital|university|college|studio|partners|services|insurance|agency|associates|club|store|shop|labs|supply|freight|yachts|restaurant|hotel|school)\.?$/iu
+const RELATIVE =
+  /^(?:mom|mum|mother|dad|father|wife|husband|partner|sister|brother|son|daughter|girlfriend|boyfriend|grandma|grandpa)$/iu
+const ACCOUNT_WORD =
+  /^(?:account|acct|card|policy|routing|iban|member|membership)\b/iu
+const IBAN = /^[A-Z]{2}\d{2}[ ]?[A-Z0-9]{4}/u
+const PLACE_BEFORE = /\b(?:in|at|near|outside|behind)\s$/iu
+const STARTS_CAPITAL = /^\p{Lu}/u
+const DATE_WORD =
+  /^(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|today|tonight|tomorrow|yesterday|this|next|last)/iu
+const STREET =
+  /\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle|square|sq)\b|^p\.? ?o\.? box/iu
+const HAS_WORD = /[\p{L}\p{N}]/u
+const EDGE_START = /^[^\p{L}\p{N}\p{Sc}+(]+/u
+const EDGE_END = /[^\p{L}\p{N}%)]+$/u
+
+const fold = (value: string) =>
+  value.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim()
+const plainWord = (word: string) =>
+  word
+    .toLowerCase()
+    .replaceAll("\u2019", "'")
+    .replace(/[^\p{L}\p{N}']/gu, "")
+
+/** Cuts what is not part of the value off both ends. */
+function trimmed(raw: string, from: number, to: number): [number, number] {
+  const start = EDGE_START.exec(raw.slice(from, to))?.[0].length ?? 0
+  const end = EDGE_END.exec(raw.slice(from + start, to))?.[0].length ?? 0
+  return [from + start, to - end]
+}
+
+/** A run of capitalised words without the ones that are nobody's name, one run per line. */
+function nameRuns(raw: string, from: number, to: number): [number, number][] {
+  const runs: [number, number][] = []
+  for (const line of raw.slice(from, to).matchAll(/[^\n]+/gu)) {
+    const words = [...line[0].matchAll(/[^\s,]+/gu)]
+    const isName = (index: number) => {
+      const word = words[index]?.[0]
+      return word !== undefined && !NOT_PRIVATE.has(plainWord(word))
+    }
+    let first = 0
+    let last = words.length - 1
+    while (first <= last && !isName(first)) first++
+    while (last >= first && !isName(last)) last--
+    const start = words[first]
+    const end = words[last]
+    if (start === undefined || end === undefined || first > last) continue
+    const at = from + line.index
+    const [a, b] = trimmed(
+      raw,
+      at + start.index,
+      at + end.index + end[0].length
+    )
+    const own = /['\u2019]s$/u.exec(raw.slice(a, b))?.[0].length ?? 0
+    if (b - own > a) runs.push([a, b - own])
+  }
+  return runs
+}
+
+/** The word a stand-in uses for a detail the patterns found, and how surely it is that. */
+function typed(
+  raw: string,
+  kind: AccessHide,
+  from: number,
+  to: number
+): Piece[] {
+  const [a, b] = trimmed(raw, from, to)
+  if (b <= a) return []
+  const value = raw.slice(a, b)
+  const piece = (type: GateCleanType, rank: number, start = a): Piece[] => [
+    { kind, type, from: start, to: b, rank },
+  ]
+  switch (kind) {
+    case "contact":
+      if (/@|\bat\b.*\bdot\b|[[({]\s*at\s*[\])}]/iu.test(value))
+        return piece("Email", 2)
+      if (/^(?:https?:|www\.)/iu.test(value)) return piece("Link", 2)
+      if (STREET.test(value)) return piece("Address", 3)
+      if (/^[a-z0-9-]+\./iu.test(value)) return piece("Link", 2)
+      return piece("Phone", 6)
+    case "numbers": {
+      // "account 4471 2290": the word stays, the number goes.
+      const label = /^\p{L}[^\d]*?(?=[^\s]*\d)/u.exec(value)?.[0] ?? ""
+      const labelled = /\s$/u.test(label) || /[:#]\s*$/u.test(label)
+      if (labelled) {
+        const [start] = trimmed(raw, a + label.length, b)
+        return piece(ACCOUNT_WORD.test(value) ? "Account" : "Number", 4, start)
+      }
+      // A long number is a card or an account, though a piece of it reads as a phone number.
+      const digits = value.replace(/\D/gu, "").length
+      if (IBAN.test(value) || digits >= 12)
+        return piece("Account", value.startsWith("+") ? 7 : 2)
+      return piece("Number", 7)
+    }
+    case "amounts":
+      return piece("Amount", 4)
+    case "when":
+      return STARTS_CAPITAL.test(value) && !DATE_WORD.test(value)
+        ? nameRuns(raw, a, b).map(([start, end]) => ({
+            kind,
+            type: "Place" as const,
+            from: start,
+            to: end,
+            rank: PLACE_BEFORE.test(raw.slice(0, start)) ? 8 : 10,
+          }))
+        : piece("Date", 5)
+    case "people":
+      return nameRuns(raw, a, b).map(([start, end]) => ({
+        kind,
+        type: FIRM.test(raw.slice(start, end)) ? "Company" : "Person",
+        from: start,
+        to: end,
+        rank: 9,
+      }))
+    case "sensitive":
+      return piece("Private sentence", 0)
+  }
+}
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** Every place a value stands as whole words, in any case. */
+function places(raw: string, value: string): [number, number][] {
+  const words = value.trim().split(/\s+/u).filter(Boolean)
+  if (words.length === 0) return []
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}])${words.map(escape).join("\\s+")}(?![\\p{L}\\p{N}])`,
+    "giu"
+  )
+  return [...raw.matchAll(pattern)].map((match) => [
+    match.index,
+    match.index + match[0].length,
+  ])
+}
+
+const NAME_KIND: Readonly<Record<GateCleanName["type"], AccessHide>> = {
+  Person: "people",
+  Company: "people",
+  Place: "when",
+}
+
+/**
+ * One owner for every character: the surest piece first, then the longest. What is left of a
+ * weaker piece stays a detail of its own, so settling an overlap never shows more.
+ */
+function settle(raw: string, pieces: readonly Piece[]): Piece[] {
+  const owner = new Array<Piece | undefined>(raw.length)
+  const order = [...pieces].sort(
+    (x, y) => x.rank - y.rank || y.to - y.from - (x.to - x.from)
+  )
+  for (const piece of order)
+    for (let i = piece.from; i < piece.to; i++) owner[i] ??= piece
+  const settled: Piece[] = []
+  for (let i = 0; i < raw.length;) {
+    const piece = owner[i]
+    let end = i + 1
+    while (end < raw.length && owner[end] === piece) end++
+    if (piece !== undefined) {
+      const whole = piece.from === i && piece.to === end
+      const [a, b] = whole ? [i, end] : trimmed(raw, i, end)
+      if (b > a && HAS_WORD.test(raw.slice(a, b)))
+        settled.push({ ...piece, from: a, to: b })
+    }
+    i = end
+  }
+  return settled
+}
+
+/** Whole sentences about a sensitive subject, stretched over any detail that crosses their edge. */
+function sentencesOf(marks: readonly Piece[], details: readonly Piece[]) {
+  return marks.map((mark) => {
+    const { ...one } = mark
+    for (const detail of details)
+      if (detail.from < one.to && detail.to > one.from) {
+        one.from = Math.min(one.from, detail.from)
+        one.to = Math.max(one.to, detail.to)
+      }
+    return one
+  })
+}
+
+/** A sentence as it may be kept: the passwords in it are cut out. */
+function withoutSecrets(raw: string, piece: Piece, secrets: readonly Piece[]) {
+  let value = ""
+  let at = piece.from
+  for (const secret of secrets) {
+    if (secret.from < at || secret.to > piece.to) continue
+    value += `${raw.slice(at, secret.from)}(password removed)`
+    at = secret.to
+  }
+  return value + raw.slice(at, piece.to)
+}
+
+/** Every private detail of a text, once, in the order they first appear. */
+export function cleanDetails(
+  raw: string,
+  options: CleanDetailOptions
+): GateCleanDetail[] {
+  const pieces: Piece[] = []
+  const private_: Piece[] = []
+  for (const mark of findDetails(raw, {
+    hide: CLEAN_KINDS,
+    terms: options.terms,
+  })) {
+    if (mark.kind === "secret")
+      pieces.push({ ...mark, kind: "secret", type: "Detail", rank: 0 })
+    else
+      (mark.kind === "sensitive" ? private_ : pieces).push(
+        ...typed(raw, mark.kind, mark.from, mark.to)
+      )
+  }
+  for (const word of options.words ?? [])
+    for (const [from, to] of places(raw, word))
+      pieces.push({ kind: "own", type: "Detail", from, to, rank: 1 })
+  for (const name of options.names ?? [])
+    for (const [from, to] of places(raw, name.value))
+      pieces.push({
+        kind: NAME_KIND[name.type],
+        type: name.type,
+        from,
+        to,
+        rank: 8,
+      })
+  const settled = settle(raw, pieces)
+  const secrets = settled.filter((piece) => piece.kind === "secret")
+  const all = [...settled, ...sentencesOf(private_, settled)].sort(
+    (x, y) => x.from - y.from || y.to - x.to
+  )
+
+  // "Dana" is "Dana Whitlock" when only one full name in the text fits.
+  const full = new Map(
+    all
+      .filter((piece) => piece.type === "Person")
+      .map((piece) => raw.slice(piece.from, piece.to).replace(/\s+/gu, " "))
+      .filter((value) => value.includes(" "))
+      .map((value) => [fold(value), value])
+  )
+  const valueOf = (piece: Piece): string => {
+    if (piece.kind === "sensitive") return withoutSecrets(raw, piece, secrets)
+    const value = raw.slice(piece.from, piece.to)
+    if (piece.type !== "Person" || /\s/u.test(value)) return value
+    const fits = [...full].filter(([key]) =>
+      key.split(" ").includes(fold(value))
+    )
+    const [only] = fits
+    return only !== undefined && fits.length === 1 ? only[1] : value
+  }
+
+  const keyOf = (type: GateCleanType, value: string) => `${type}|${fold(value)}`
+  const numbers = new Map(
+    (options.numbered ?? []).map((item) => [
+      keyOf(item.type, item.value),
+      item.n,
+    ])
+  )
+  let next = Math.max(0, ...numbers.values())
+  const found = new Map<string, GateCleanDetail>()
+  for (const piece of all) {
+    if (
+      piece.kind === "people" &&
+      RELATIVE.test(raw.slice(piece.from, piece.to))
+    )
+      continue
+    const span = { from: piece.from, to: piece.to }
+    if (piece.kind === "secret") {
+      found.set(`secret|${String(piece.from)}`, {
+        n: 0,
+        kind: "secret",
+        type: "Detail",
+        value: "",
+        spans: [span],
+        at: 0,
+      })
+      continue
+    }
+    const value = valueOf(piece)
+    const key = keyOf(piece.type, value)
+    const held = found.get(key)
+    if (held !== undefined) {
+      held.spans.push(span)
+      continue
+    }
+    const n = numbers.get(key) ?? ++next
+    found.set(key, {
+      n,
+      kind: piece.kind,
+      type: piece.type,
+      value,
+      spans: [span],
+      at: 0,
+    })
+  }
+
+  const details = [...found.values()]
+  CLEAN_KINDS.forEach((kind, index) => {
+    const own = details.filter((detail) => detail.kind === kind)
+    own.forEach((detail, i) => {
+      detail.at = index * 100 + Math.ceil(((i + 1) * 100) / own.length)
+    })
+  })
+  return details
+}

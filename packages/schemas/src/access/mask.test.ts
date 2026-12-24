@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest"
+const ACCESS_HIDES = [
+  "numbers",
+  "sensitive",
+  "contact",
+  "amounts",
+  "people",
+  "when",
+] as const
+import { holdsPassword, maskText, maskedText, sentences } from "./mask"
+import type { MaskOptions } from "./mask"
+
+const terms = { health: ["surgery", "prescription"], legal: ["lawsuit"] }
+const mask = (
+  text: string,
+  hide: MaskOptions["hide"] = [],
+  names: string[] = []
+) => maskedText(maskText(text, { hide, names, terms }))
+
+describe("invariant: passwords and codes are hidden whatever the owner set", () => {
+  it.each([
+    ["Your code is 482913. Bye", "482913"],
+    ["Your verification number is 448 201. Lunch?", "448 201"],
+    ["482913 is your sign-in code", "482913"],
+    ["Here is the one-time password:\n77-31-09", "77-31-09"],
+    ["The wifi password is hunterhunter ok", "hunterhunter"],
+    ["The password is still hunterhunter ok", "hunterhunter"],
+    ["Password for the router: Blue!Horse", "Blue!Horse"],
+    ["pin = 4471", "4471"],
+    ["Your password for the results page is Maple7Lantern.", "Maple7Lantern"],
+    ["Use token ghp_abcdefghijklmnop1234", "ghp_abcdefghijklmnop1234"],
+    ["ssn 078-05-1120 on file", "078-05-1120"],
+    [
+      "Reset it here: https://site.example/r/Zk39dkS02lsPqz81mm now",
+      "Zk39dkS02lsPqz81mm",
+    ],
+    ["-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", "abc"],
+    ["Y\u200Bour co\u200Bde is 4\u200B82913", "82913"],
+    ["Your code is ４８２９１３", "482913"],
+  ])("%s", (text, secret) => {
+    const shown = mask(text)
+    expect(shown).not.toContain(secret)
+    expect(shown).toContain("[hidden]")
+  })
+
+  it.each(["The password is wrong.", "Your code came with the bill, $4,200?"])(
+    "does not take part of this for a password: %s",
+    (text) => {
+      expect(mask(text)).toBe(text)
+    }
+  )
+
+  it("leaves an ordinary text alone", () => {
+    const text =
+      "Dinner on Sunday at 7? The boat needs 3 coats of paint, about $60."
+    expect(mask(text)).toBe(text)
+  })
+})
+
+describe("maskText hides what the owner chose, and only that", () => {
+  it.each([
+    ["numbers", "paid to account 4471 2290.", "paid to [hidden]."],
+    ["numbers", "tracking 1Z999AA10123456784 is out", "[hidden] is out"],
+    [
+      "contact",
+      "Write to dana@yard.example or call 555-0142",
+      "Write to [hidden] or call [hidden]",
+    ],
+    [
+      "contact",
+      "Call (518) 555-0142 or +44 20 7946 0958",
+      "Call [hidden] or [hidden]",
+    ],
+    ["contact", "Meet at 18 Pier Road, apt 4", "Meet at [hidden]"],
+    ["contact", "dana [at] yard [dot] example works", "[hidden] works"],
+    ["amounts", "It needs a $1,850 deposit", "It needs a [hidden] deposit"],
+    ["amounts", "about 1,850 dollars or 12%", "about [hidden] or [hidden]"],
+    [
+      "when",
+      "Tuesday at 10 AM, then March 3, 2027",
+      "[hidden] at [hidden], then [hidden]",
+    ],
+    ["when", "See you tomorrow in Lisbon", "See you [hidden] in [hidden]"],
+    ["people", "Hi Sam, Dana Whitlock will come", "[hidden] will come"],
+    [
+      "people",
+      "Dr. Lena Ortiz called my sister",
+      "[hidden] called my [hidden]",
+    ],
+  ] as const)("%s: %s", (kind, text, shown) => {
+    expect(mask(text, [kind])).toBe(shown)
+  })
+
+  it("hides a name eido knows in any case and with an 's", () => {
+    expect(
+      mask("ask robin about Robin's keys", ["people"], ["Robin Vale"])
+    ).toBe("ask [hidden] about [hidden] keys")
+  })
+
+  it("drops the whole sentence of a sensitive subject, not only the word", () => {
+    expect(
+      mask("Mom had knee surgery on Monday. Bring the cooler.", ["sensitive"])
+    ).toBe("[hidden] Bring the cooler.")
+  })
+
+  it("does not end a sentence at a title, so the rest of it is hidden too", () => {
+    expect(
+      mask("Dr. Ortiz sent the prescription. Thanks!", ["sensitive"])
+    ).toBe("[hidden] Thanks!")
+  })
+
+  it("does not find a term inside another word", () => {
+    const text = "The lawsuits page is a tab."
+    expect(mask(text, ["sensitive"])).toBe(text)
+  })
+
+  it("keeps every character that is not hidden, in order", () => {
+    const text = "Pay $20 to Dana by Friday."
+    const shown = maskText(text, { hide: ACCESS_HIDES, names: ["Dana"], terms })
+    expect(
+      shown.flatMap((segment) => ("text" in segment ? [segment.text] : []))
+    ).toEqual(["Pay ", " to ", " by ", "."])
+  })
+
+  it("answers a long hostile text quickly", () => {
+    const text = `${"A1-".repeat(4_000)} ${"at ".repeat(4_000)} ${"password ".repeat(1_000)}`
+    const started = performance.now()
+    mask(text, ACCESS_HIDES)
+    expect(performance.now() - started).toBeLessThan(3_000)
+  })
+})
+
+describe("holdsPassword", () => {
+  it.each([
+    ["The wifi password is hunterhunter", true],
+    ["Your password for the results page is Maple7Lantern.", true],
+    ["Passcode: 8841", true],
+    ["Your sign-in code is 482913", false],
+    ["I forgot my password again", false],
+    ["Dinner on Sunday?", false],
+  ])("%s: %s", (text, found) => {
+    expect(holdsPassword(text)).toBe(found)
+  })
+})
+
+describe("sentences", () => {
+  it("splits at ends and line breaks and loses nothing", () => {
+    const text = "One. Two? Three\nFour"
+    expect(sentences(text).map((part) => part.text)).toEqual([
+      "One. ",
+      "Two? ",
+      "Three\n",
+      "Four",
+    ])
+  })
+})

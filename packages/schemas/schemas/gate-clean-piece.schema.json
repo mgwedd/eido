@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanPiece",
+  "description": "A stretch of the restored answer. `text` is as it came. `back` is a real detail put back. `ask` is a near miss: `text` is the detail it may mean and `standIn` what to put in the answer when the owner says yes. `left` stays as it came, with `why`.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": ["text", "back", "ask", "left"]
+    },
+    "raw": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "standIn": {
+      "type": "string"
+    },
+    "why": {
+      "type": "string",
+      "enum": ["unknown", "link", "gone", "figure"]
+    }
+  },
+  "required": ["kind", "raw", "text"],
+  "additionalProperties": false
+}

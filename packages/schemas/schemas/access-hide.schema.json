@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AccessHide",
+  "description": "A kind of detail the owner can hide from a reader, most harmful first.",
+  "type": "string",
+  "enum": ["numbers", "sensitive", "contact", "amounts", "people", "when"]
+}
