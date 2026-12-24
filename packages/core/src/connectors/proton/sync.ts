@@ -22,6 +22,8 @@ import {
   markSentComplete,
   recordSentSenders,
 } from "../mail/sent"
+import { refreshInboxState } from "../mail/inbox-state"
+import { readProtonInboxState } from "./inbox-state"
 import { callSource } from "./source"
 import type { ProtonMailSource } from "./source"
 import { healthAwareSyncRunner } from "../health-aware-sync"
@@ -347,6 +349,9 @@ export async function syncFolder(
  * Syncs every configured folder in order. The first typed failure (`auth_failed`,
  * `handshake_failed`, `busy`, gate unavailable) stops the run: the same bad credentials are not retried per
  * folder or in a loop. Health (#24) decides when to try again.
+ *
+ * Afterwards it reads which mail is unread and still in the inbox (#1424); that read failing does
+ * not fail the sync.
  */
 export async function syncProton(
   db: DatabaseSync,
@@ -365,6 +370,9 @@ export async function syncProton(
     if (folder === PROTON_SENT_FOLDER)
       await writeQueueFor(db).run(() => markSentComplete(db, CONNECTOR))
   }
+  await refreshInboxState(db, CONNECTOR, account.accountRef, (now) =>
+    readProtonInboxState(source, now)
+  )
   return results
 }
 

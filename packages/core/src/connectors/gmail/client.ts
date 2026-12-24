@@ -139,6 +139,18 @@ export function createGmailClient(transport: GmailTransport) {
       }
     },
 
+    /** When Gmail received a message, read without its content. */
+    async getReceivedAt(id: string): Promise<Date> {
+      const body = await get(READ_PATHS.message, id, { format: "minimal" })
+      const received = new Date(Number(required(body, "internalDate")))
+      if (Number.isNaN(received.getTime()))
+        throw new GmailError(
+          "invalid_response",
+          "Gmail sent an internalDate that is not a time"
+        )
+      return received
+    },
+
     /**
      * Changes since `startHistoryId` for one label. Gmail answers 404 when that id is too old to
      * replay; that is reported as `history_expired` so the caller can resync.

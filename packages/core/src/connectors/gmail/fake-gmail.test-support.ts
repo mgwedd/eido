@@ -130,6 +130,13 @@ export function createFakeGmail() {
     })
   }
 
+  /** Removes a message for good, as deleting it does. */
+  function remove(id: string) {
+    const at = messages.findIndex((m) => m.id === id)
+    if (at === -1) throw new Error(`no message ${id}`)
+    messages.splice(at, 1)
+  }
+
   function page<T>(items: T[], url: URL): { slice: T[]; next?: string } {
     const size = Number(url.searchParams.get("maxResults") ?? "100")
     const start = Number(url.searchParams.get("pageToken") ?? "0")
@@ -147,9 +154,12 @@ export function createFakeGmail() {
         historyId: String(historyId),
       })
     if (path === "/messages") {
-      const label = url.searchParams.get("labelIds")
+      const labels = url.searchParams.getAll("labelIds")
+      const after = /^after:(\d+)$/.exec(url.searchParams.get("q") ?? "")?.[1]
       const listed = messages.filter(
-        (m) => label === null || m.labelIds.includes(label)
+        (m) =>
+          labels.every((label) => m.labelIds.includes(label)) &&
+          (after === undefined || Number(m.internalDate) > Number(after) * 1000)
       )
       const { slice, next } = page(listed, url)
       return json(200, {
@@ -232,6 +242,7 @@ export function createFakeGmail() {
     add,
     addLabel,
     removeLabel,
+    remove,
     /** Makes every history id up to now too old to replay. */
     expireHistory: () => {
       oldestHistoryId = historyId

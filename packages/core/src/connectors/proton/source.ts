@@ -16,6 +16,17 @@ export type ProtonMailSource = {
     messages: { uid: number; raw: Uint8Array }[]
     skipped: number[]
   }>
+  /**
+   * The Message-ID header and read state of the messages received since a `YYYY-MM-DD` day.
+   * `truncated` when the folder holds more than were returned.
+   */
+  listFlags(
+    folder: string,
+    since: string
+  ): Promise<{
+    messages: { messageId: string; seen: boolean }[]
+    truncated: boolean
+  }>
 }
 
 /** Runs one source call and surfaces its failures as typed connector errors. */
