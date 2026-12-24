@@ -62,6 +62,59 @@ test("an exception follows the person to another conversation with them", () => 
   expect([...scope.keys()]).toEqual(["any;-;+15555550102"])
 })
 
+const excepting = (excepted: string, handle: string) =>
+  messagesScope(
+    { conversations: [], everyoneWrittenTo: true, except: [excepted] },
+    [chat(`any;-;${handle}`, { participants: [handle] })]
+  ).size
+
+test.each([
+  ["iMessage;-;+15555550101", "5555550101"],
+  ["iMessage;-;+15555550101", "15555550101"],
+  ["SMS;-;5555550101", "+15555550101"],
+  ["SMS;-;15555550101", "+15555550101"],
+  ["SMS;-;5555550101", "15555550101"],
+  ["SMS;-;(555)555-0101", "+15555550101"],
+  // The zero that some countries put before a number dialed at home.
+  ["SMS;-;+441632960123", "01632960123"],
+  ["SMS;-;01632960123", "+441632960123"],
+  ["SMS;-;00441632960123", "+441632960123"],
+  ["SMS;-;012345678", "+39012345678"],
+])("the exception %s closes the same number as %s", (excepted, handle) => {
+  expect(excepting(excepted, handle)).toBe(0)
+})
+
+test.each([
+  ["another number", "iMessage;-;+15555550101", "+15555550102"],
+  [
+    "the same end after another area code",
+    "SMS;-;+12025550101",
+    "+13025550101",
+  ],
+  ["another country", "SMS;-;+15555550101", "+445555550101"],
+  ["a short code that a number ends with", "SMS;-;50101", "+15555550101"],
+  [
+    "another address of the same person",
+    "SMS;-;+15555550101",
+    "sam@example.org",
+  ],
+  [
+    "an address that starts with the number",
+    "SMS;-;5555550101",
+    "5555550101@example.org",
+  ],
+])("an exception leaves %s open", (_what, excepted, handle) => {
+  expect(excepting(excepted, handle)).toBe(1)
+})
+
+test("an exception closes the number under which Messages lists the conversation", () => {
+  const scope = messagesScope(
+    { conversations: [], everyoneWrittenTo: true, except: ["excepted"] },
+    [chat("excepted"), chat("other", { participants: ["5555550101"] })]
+  )
+  expect(scope.size).toBe(0)
+})
+
 test("the rule stops at 1000 and keeps the newest", () => {
   const many = Array.from({ length: 1001 }, (_, index) => chat(`c${index}`))
   const scope = messagesScope(
