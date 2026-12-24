@@ -138,6 +138,12 @@ describe("formatBriefTime and formatBriefDate", () => {
     expect(time).toMatch(/\d{1,2}:\d{2}\s?(AM|PM)/i)
   })
 
+  test("formatBriefTime reads the time in the owner's zone when it is given", () => {
+    const made = "2026-12-24T14:02:00.000Z"
+    expect(formatBriefTime(made, "America/Denver")).toBe("7:02 AM")
+    expect(formatBriefTime(made, "Asia/Tokyo")).toBe("11:02 PM")
+  })
+
   test("formatBriefDate formats calendar date to Mon D", () => {
     expect(formatBriefDate("2026-10-17")).toBe("Oct 17")
     expect(formatBriefDate("2026-01-05")).toBe("Jan 5")

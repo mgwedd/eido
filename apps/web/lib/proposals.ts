@@ -25,6 +25,10 @@ export type ProposeResult =
   | { status: "answered"; response: CoreApiProposalResponse }
   | { status: "unauthenticated" }
   | { status: "unreachable" }
+  /** Core could not get an answer from the local model. */
+  | { status: "model_down" }
+  /** Core takes no more requests this hour. */
+  | { status: "limited" }
   | { status: "error" }
 
 /** The proxy answers 502 or 504 when it cannot reach core. */
@@ -32,8 +36,9 @@ const UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 504])
 
 /**
  * Sends the owner's request to core's POST /proposals. A throwing fetch, a 502 or 504 from the
- * proxy and core's gate_unavailable all mean nothing reached the gate (unreachable); every other
- * failure, including a reply that does not match the schema, is a plain error. `picks` are the
+ * proxy and core's gate_unavailable all mean nothing reached the gate (unreachable); core's busy
+ * means the local model gave no answer, and rate_limited that this hour's requests are used up. Every
+ * other failure, including a reply that does not match the schema, is a plain error. `picks` are the
  * choices the owner made after core answered `needs_connector` or `needs_choice`.
  */
 export async function requestProposals(
@@ -71,9 +76,17 @@ export async function requestProposals(
   if (UNREACHABLE_STATUSES.has(response.status))
     return { status: "unreachable" }
   const error = validateCoreApiError(body)
-  if (error.ok && error.value.error.code === "gate_unavailable")
-    return { status: "unreachable" }
-  return { status: "error" }
+  if (!error.ok) return { status: "error" }
+  switch (error.value.error.code) {
+    case "gate_unavailable":
+      return { status: "unreachable" }
+    case "busy":
+      return { status: "model_down" }
+    case "rate_limited":
+      return { status: "limited" }
+    default:
+      return { status: "error" }
+  }
 }
 
 /** "Proposed 1 action." / "Proposed 2 actions." */

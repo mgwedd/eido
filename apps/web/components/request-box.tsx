@@ -25,8 +25,10 @@ import {
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
 import { useRefreshQueueCount } from "@/components/queue-count"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { MODEL_DOWN_TEXT } from "@/lib/ask"
 import { rejectionSeed, setAskSeed } from "@/lib/ask-seed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { useTextDraft } from "@/lib/text-draft"
 import {
   proposedMessage,
   rejectionMessage,
@@ -35,6 +37,7 @@ import {
   type ProposalPicks,
   type ProposeResult,
 } from "@/lib/proposals"
+import { describeKind } from "@/lib/today"
 
 const REQUEST_INPUT_ID = "request-box-input"
 
@@ -87,8 +90,8 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
                 >
                   {intent.tier}
                 </Badge>
-                <span className="font-mono break-all text-foreground">
-                  {intent.kind}
+                <span className="text-foreground">
+                  {describeKind(intent.kind)}
                 </span>
               </span>
               <span>{intentState(intent)}</span>
@@ -185,6 +188,19 @@ export function Outcome({
     return (
       <OutcomeLine role="alert" icon={<TriangleAlert />}>
         Can&apos;t reach Eido on the Mac. Nothing was proposed.
+      </OutcomeLine>
+    )
+  if (outcome.status === "model_down")
+    return (
+      <OutcomeLine role="alert" icon={<TriangleAlert />}>
+        {MODEL_DOWN_TEXT} Nothing was proposed.
+      </OutcomeLine>
+    )
+  if (outcome.status === "limited")
+    return (
+      <OutcomeLine role="alert" icon={<TriangleAlert />}>
+        Eido has taken all the requests it can this hour. Nothing was proposed.
+        Try again later.
       </OutcomeLine>
     )
   if (outcome.status === "error")
@@ -387,7 +403,7 @@ export function useProposalRequest(
 export function RequestBox({ onProposed }: { onProposed: () => void }) {
   const refreshQueueCount = useRefreshQueueCount()
   const router = useRouter()
-  const [text, setText] = React.useState("")
+  const { text, setText, sent, keep } = useTextDraft("request")
   const { state, submit } = useProposalRequest((request, response) => {
     if (response.status !== "proposed") return
     setText("")
@@ -400,13 +416,25 @@ export function RequestBox({ onProposed }: { onProposed: () => void }) {
     router.push("/ask")
   })
 
+  // A reply that left the request in the box keeps it: a failure, a question or a refusal.
+  const keepText = React.useEffectEvent(keep)
+  React.useEffect(() => {
+    if (state.status === "done") keepText()
+  }, [state])
+
   return (
     <RequestScreen
       state={state}
       text={text}
       onText={setText}
-      onSubmit={() => submit(text)}
-      onChoose={(pick) => submit(text, pick)}
+      onSubmit={() => {
+        sent()
+        submit(text)
+      }}
+      onChoose={(pick) => {
+        sent()
+        submit(text, pick)
+      }}
     />
   )
 }

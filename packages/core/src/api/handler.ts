@@ -84,6 +84,7 @@ import {
 } from "./mail-route"
 import type { MailDeps } from "./mail-route"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
+import { THINGS_TODOS_PATH, thingsTodosRoute } from "./things-todos-route"
 import { dueSoonRoute } from "./due-soon"
 import {
   TODAY_EVENTS_PATH,
@@ -224,8 +225,8 @@ export interface ApiDeps {
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
   now?: () => Date
   /**
-   * The caller's role check for state-changing requests (ADR 0010). Absent (single-owner mode,
-   * no Auth0): core has no caller check, as before.
+   * The caller's role check for state-changing requests and owner-only reads (ADR 0010). Absent
+   * (single-owner mode, no Auth0): core has no caller check, as before.
    */
   roleGuard?: RoleGuard
   /**
@@ -261,6 +262,7 @@ const STATUS: Record<ErrorCode, number> = {
   method_not_allowed: 405,
   misdirected_request: 421,
   busy: 503,
+  rate_limited: 429,
   gate_unavailable: 503,
   gate_refused: 422,
   connector_paused: 409,
@@ -770,7 +772,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         return failure("busy", "proposing is temporarily unavailable")
       }
       if (outcome.limited)
-        return failure("busy", "too many proposals this hour")
+        return failure("rate_limited", "too many proposals this hour")
       if (outcome.unknownConnector)
         return failure("invalid", "invalid input", {
           fields: [
@@ -1162,6 +1164,13 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     if (mailSignalsMatch !== null && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
       const result = mailSignalsRoute(deps.documents.db, mailSignalsMatch)
+      if (result.ok) return json(result.body)
+      return failure(result.code, result.message)
+    }
+
+    if (path === THINGS_TODOS_PATH && deps.documents !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      const result = thingsTodosRoute(deps.documents.db, url.searchParams)
       if (result.ok) return json(result.body)
       return failure(result.code, result.message)
     }

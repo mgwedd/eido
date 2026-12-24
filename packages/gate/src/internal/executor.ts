@@ -6,10 +6,11 @@ import {
   validateThingsRestore,
 } from "@eido/schemas"
 import type {
-  Intent,
+  GateAuditAction,
   GateFileHelperRequest,
   GateFileHelperResponse,
   GateFileRoot,
+  Intent,
   ThingsRestore,
 } from "@eido/schemas"
 import { createHash, randomUUID } from "node:crypto"
@@ -279,7 +280,7 @@ function checkedIntent(value: unknown, expectedHash: string): Intent {
 function auditEvent(
   db: DatabaseSync,
   id: string,
-  action: string,
+  action: GateAuditAction,
   detail: unknown,
   state?: { from: string; to: string; reason: string | null }
 ): number {

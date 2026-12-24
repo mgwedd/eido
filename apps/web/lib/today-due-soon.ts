@@ -18,6 +18,8 @@ export interface FilterEntity {
 
 const DUE_SOON_URL = "/api/core/today/due-soon"
 export const ENTITIES_URL = "/api/core/entities"
+/** The most core sends at once, so what is due today is on the page however much is overdue. */
+const DUE_SOON_PAGE = 200
 export const DUE_SOON_DESKTOP_LIMIT = 5
 export const DUE_SOON_PHONE_LIMIT = 3
 export const LOCAL_STORAGE_ENTITY_KEY = "eido-today-entity"
@@ -42,9 +44,20 @@ const MONTH_NAMES = [
   "Dec",
 ] as const
 
+/** Whole days from the calendar date of `now` on this device to `dueAt`; negative when it has passed. */
+function daysUntil(dueAt: string, now: Date): number {
+  const [year, month, day] = dueAt.split("-").map(Number)
+  return Math.round(
+    (Date.UTC(year ?? 0, (month ?? 1) - 1, day) -
+      Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) /
+      86_400_000
+  )
+}
+
 /**
  * Calculates due date display text in long (desktop) and short (phone) forms.
  * - Overdue shows "N days overdue" in red (short: "N d overdue").
+ * - Due today or tomorrow shows "Today" or "Tomorrow" in both forms.
  * - Due within 30 days shows "Mon D · in N days" (short: "Mon D").
  * - Otherwise date alone ("Mon D"), with the year only when not the current year.
  */
@@ -59,12 +72,7 @@ export function formatDueText(
   const dueDay = Number(dayStr)
 
   const nowYear = now.getFullYear()
-  const nowMonth = now.getMonth()
-  const nowDay = now.getDate()
-
-  const dueDateUtc = Date.UTC(dueYear, dueMonth, dueDay)
-  const nowDateUtc = Date.UTC(nowYear, nowMonth, nowDay)
-  const diffDays = Math.round((dueDateUtc - nowDateUtc) / 86_400_000)
+  const diffDays = daysUntil(dueAt, now)
 
   const mon = MONTH_NAMES[dueMonth] ?? ""
   const monD = `${mon} ${dueDay}`
@@ -81,6 +89,9 @@ export function formatDueText(
     }
   }
 
+  if (diffDays <= 1)
+    return { text: diffDays === 0 ? "Today" : "Tomorrow", isOverdue: false }
+
   if (diffDays <= 30) {
     if (form === "short") {
       return {
@@ -88,9 +99,8 @@ export function formatDueText(
         isOverdue: false,
       }
     }
-    const daysLabel = diffDays === 1 ? "day" : "days"
     return {
-      text: `${monDYear} · in ${diffDays} ${daysLabel}`,
+      text: `${monDYear} · in ${diffDays} days`,
       isOverdue: false,
     }
   }
@@ -159,12 +169,53 @@ export function sortDueSoon(entries: readonly DueSoonEntry[]): DueSoonEntry[] {
   })
 }
 
-/** Limit obligations for desktop (5) or phone (3). */
+/**
+ * The rows the card shows: the first `limit` (desktop 5, phone 3), and always what is due on
+ * `today` or the day after, which older overdue rows would otherwise push out.
+ */
 export function limitDueSoon(
   entries: readonly DueSoonEntry[],
-  limit: number
+  limit: number,
+  today: Date
 ): DueSoonEntry[] {
-  return entries.slice(0, limit)
+  return entries.filter((entry, index) => {
+    if (index < limit) return true
+    const days = daysUntil(entry.dueAt, today)
+    return days === 0 || days === 1
+  })
+}
+
+/** "6 more", or "150+ more" when core has rows beyond the page it sent. */
+export function moreDueText(hidden: number, truncated: boolean): string {
+  return `${hidden}${truncated ? "+" : ""} more`
+}
+
+/** The Ledger's open obligations, for the entity the card is filtered to. */
+export function openLedgerUrl(entityId: string): string {
+  const params = new URLSearchParams()
+  if (entityId && entityId !== "all") params.set("entity", entityId)
+  params.set("status", "open")
+  return `/ledger?${params.toString()}`
+}
+
+/** What core answers when no profile says where the owner lives. */
+const NO_TIMEZONE = "Etc/UTC"
+
+/** The owner's own calendar date, as core counts it, and the time zone it is read in. */
+export interface OwnerDay {
+  date: Date
+  timeZone: string
+}
+
+/** The day it is for the owner, or undefined when their profile has no time zone: then this device's counts. */
+export function ownerDay(
+  page: Pick<CoreApiTodayDueSoon, "timezone" | "fromDate">
+): OwnerDay | undefined {
+  if (page.timezone === NO_TIMEZONE) return undefined
+  const [year, month, day] = page.fromDate.split("-").map(Number)
+  if (year === undefined || month === undefined || day === undefined)
+    return undefined
+  return { date: new Date(year, month - 1, day), timeZone: page.timezone }
 }
 
 /** Builds the URL to view the source document at the given span. */
@@ -180,6 +231,10 @@ export type DueSoonState =
       status: "ready"
       entries: DueSoonEntry[]
       entities: FilterEntity[]
+      /** Absent when the profile has no time zone. */
+      today?: OwnerDay
+      /** Core has more rows than it sent. */
+      truncated?: boolean
     }
 
 export async function loadDueSoon(
@@ -192,6 +247,7 @@ export async function loadDueSoon(
 > {
   try {
     const url = new URL(DUE_SOON_URL, window.location.origin)
+    url.searchParams.set("limit", String(DUE_SOON_PAGE))
     if (entityId && entityId !== "all") {
       url.searchParams.set("entity", entityId)
     }

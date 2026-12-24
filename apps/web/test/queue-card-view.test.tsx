@@ -276,11 +276,11 @@ describe("Queue card", () => {
     expect(view.textContent).toContain("Queue clear")
   })
 
-  test("reject with Skip sends no reason", async () => {
+  test("rejecting without a reason sends no reason", async () => {
     const calls = routed()
     const view = await render()
     await click("Reject")
-    await click("Skip")
+    await click("Reject without a reason")
     const decision = calls.find((c) => c.url.endsWith("/decision"))
     expect(JSON.parse(decision?.body ?? "{}")).toEqual({
       intentId: "intent-a",
@@ -293,7 +293,7 @@ describe("Queue card", () => {
     routed()
     await render()
     await click("Reject")
-    await click("Skip")
+    await click("Reject without a reason")
     expect(document.activeElement?.textContent).toContain("Queue clear")
   })
 
@@ -326,7 +326,7 @@ describe("Queue card", () => {
     routed({ decision: 409 })
     const view = await render()
     await click("Reject")
-    await click("Skip")
+    await click("Reject without a reason")
     expect(view.textContent).toContain("Already decided")
   })
 
@@ -346,7 +346,7 @@ describe("Queue card", () => {
 
   test.each([
     ["refused", "Approved, but the gate refused it. Nothing was sent."],
-    ["failed", "Approved, but it failed. Nothing was sent."],
+    ["failed", "Approved, but it did not go through."],
     ["unknown", "Approved, but Eido can't tell whether it went through."],
   ] as const)(
     "approving an intent whose write is %s says so in an alert, not Approved, and links to Activity",

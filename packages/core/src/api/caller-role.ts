@@ -7,7 +7,8 @@ import type { CoreApiError } from "@eido/schemas"
 // serve`, past Next. So the web app (which holds the Auth0 session) signs a short-lived role
 // assertion and the browser carries it to core as a cookie. Core holds only the public key: it
 // can check an assertion, never make one. Configured (EIDO_CORE_ROLE_PUBLIC_KEY), every
-// state-changing request needs an assertion that lists the permission the route requires.
+// state-changing request, and each read ROUTE_PERMISSIONS names, needs an assertion that lists
+// the permission the route requires.
 // Unconfigured (single-owner mode, no Auth0), core behaves as before. See ADR 0010.
 //
 // The native app has no Auth0 session and signs nothing of its own. It signs in to the gate with
@@ -101,7 +102,7 @@ export function readCookie(header: string | null, name: string): string | null {
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
 
-/** Each state-changing route and the permissions that allow it (any one of them). */
+/** Each guarded route and the permissions that allow it (any one of them). */
 const ROUTE_PERMISSIONS: readonly {
   methods: readonly string[]
   path: RegExp
@@ -201,22 +202,29 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/uploads(\/[0-9a-f]{64}\/remove)?$/,
     anyOf: ["document:upload"],
   },
+  // An owner-only read: the names of the to-dos waiting approvals are about. Only the person who
+  // decides approvals has a use for them, so the assistant role is refused.
+  {
+    methods: ["GET"],
+    path: /^\/things\/todos$/,
+    anyOf: ["approval:decide"],
+  },
 ]
 
 /**
  * The permissions that allow `method` on `path` (below the base path), or null when the request
- * changes nothing. A state-changing request no row names gets an empty list: nobody holds it,
- * so a route added without a row here is refused rather than open.
+ * changes nothing and no row guards it. A state-changing request no row names gets an empty list:
+ * nobody holds it, so a route added without a row here is refused rather than open.
  */
 export function permissionsFor(
   method: string,
   path: string
 ): readonly string[] | null {
   const verb = method.toUpperCase()
-  if (SAFE_METHODS.has(verb)) return null
   const row = ROUTE_PERMISSIONS.find(
     (r) => r.methods.includes(verb) && r.path.test(path)
   )
+  if (row === undefined && SAFE_METHODS.has(verb)) return null
   return row?.anyOf ?? []
 }
 

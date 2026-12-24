@@ -4,6 +4,7 @@ import type {
   GateMailFolderList,
   GateMailFolderState,
   GateMailMessagePage,
+  GateReadOutcome,
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
@@ -46,12 +47,15 @@ type Read = "folders" | "state" | "messages" | "flags"
 function audit(
   db: DatabaseSync,
   read: Read,
-  outcome: string | undefined,
+  outcome: GateReadOutcome | undefined,
   counts: Readonly<Record<string, number>>
 ): void {
   append(db, {
     actor: "data-plane",
-    action: `mail.read.${read}${outcome === undefined ? "" : `.${outcome}`}`,
+    action:
+      outcome === undefined
+        ? `mail.read.${read}`
+        : `mail.read.${read}.${outcome}`,
     target: PROTON_CONNECTOR,
     detailHash: payloadHash(counts),
   })

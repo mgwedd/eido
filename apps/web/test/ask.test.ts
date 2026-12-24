@@ -99,7 +99,7 @@ describe("Ask HTTP client", () => {
       await loadAnswer("Find the invoice", signal(), (delta) =>
         heard.push(delta)
       )
-    ).toEqual({ status: "error" })
+    ).toEqual({ status: "error", reason: "network" })
     expect(heard).toEqual(["The inv"])
   })
   test("a JSON answer to a streaming request is read as before", async () => {
@@ -120,19 +120,42 @@ describe("Ask HTTP client", () => {
     async (question) => {
       const fetcher = vi.fn<typeof fetch>()
       vi.stubGlobal("fetch", fetcher)
-      expect(await loadAnswer(question, signal())).toEqual({ status: "error" })
+      expect(await loadAnswer(question, signal())).toEqual({
+        status: "error",
+        reason: "other",
+      })
       expect(fetcher).not.toHaveBeenCalled()
     }
   )
-  test.each([
-    () => Promise.resolve(new Response(null, { status: 503 })),
-    () => Promise.resolve(Response.json({ answer: "invented" })),
-    () => Promise.resolve(new Response("not json")),
-    () => Promise.reject(new TypeError("network")),
-  ])("fails closed on unavailable or invalid responses", async (fetcher) => {
+  test.each<[string, () => Promise<Response>]>([
+    [
+      "busy",
+      () =>
+        Promise.resolve(
+          Response.json(
+            {
+              error: {
+                code: "busy",
+                message: "ask is temporarily unavailable",
+              },
+            },
+            { status: 503 }
+          )
+        ),
+    ],
+    [
+      "unauthenticated",
+      () => Promise.resolve(new Response("", { status: 401 })),
+    ],
+    ["other", () => Promise.resolve(new Response(null, { status: 502 }))],
+    ["other", () => Promise.resolve(Response.json({ answer: "invented" }))],
+    ["other", () => Promise.resolve(new Response("not json"))],
+    ["network", () => Promise.reject(new TypeError("Load failed"))],
+  ])("a failure says why: %s", async (reason, fetcher) => {
     vi.stubGlobal("fetch", fetcher)
     expect(await loadAnswer("Find invoices", signal())).toEqual({
       status: "error",
+      reason,
     })
   })
 })
@@ -296,8 +319,9 @@ describe("Ask transcript state", () => {
       state: { status: "running", question: "two", text: "So" },
     })
     expect(
-      screenState([first], { status: "error", question: "two" }).state
-    ).toEqual({ status: "error", question: "two" })
+      screenState([first], { status: "error", question: "two", reason: "busy" })
+        .state
+    ).toEqual({ status: "error", question: "two", reason: "busy" })
   })
 
   test("only a chat route is a chat reply; search, a missing route and the rest are not", () => {

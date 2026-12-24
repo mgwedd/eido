@@ -258,6 +258,36 @@ test("DueSoonCard renders desktop table with 5 columns and phone list", () => {
   expect(container.textContent).toContain("Open")
 })
 
+test("DueSoonCard rows open their Ledger item, and the header opens the Ledger", () => {
+  act(() => {
+    root.render(
+      <DueSoonCard
+        state={{
+          status: "ready",
+          entries: [sampleDueEntries[0]!],
+          entities: sampleEntities,
+        }}
+        now={NOW}
+        activeEntity="all"
+        onSelectEntity={() => undefined}
+        onRetry={() => undefined}
+      />
+    )
+  })
+  const href = `/ledger?obligation=${sampleDueEntries[0]!.id}`
+  for (const row of [
+    container.querySelector("tbody tr"),
+    container.querySelector("li"),
+  ]) {
+    const link = row?.querySelector(`a[href="${href}"]`)
+    expect(link?.textContent).toContain("Pay electric bill")
+    expect(link?.className).toContain("min-h-11")
+  }
+  expect(container.querySelector('a[href="/ledger"]')?.textContent).toBe(
+    "Open Ledger"
+  )
+})
+
 test("DueSoonCard renders empty state with no table headers when empty", () => {
   act(() => {
     root.render(
@@ -367,4 +397,39 @@ test("TodayView integrates Needs you, Morning brief and Due soon sections", asyn
     "Electric bill of $84.20 due tomorrow."
   )
   expect(container.textContent).toContain("Pay electric bill")
+})
+
+test("DueSoonCard says how many rows it leaves out and links to them", () => {
+  const card = (count: number, activeEntity: string) => {
+    act(() => {
+      root.render(
+        <DueSoonCard
+          state={{
+            status: "ready",
+            entities: sampleEntities,
+            entries: Array.from({ length: count }, (_, i) => ({
+              ...sampleDueEntries[0]!,
+              id: i + 1,
+              dueAt: `2026-11-${String(i + 10)}`,
+            })),
+          }}
+          now={NOW}
+          activeEntity={activeEntity}
+          onSelectEntity={() => undefined}
+          onRetry={() => undefined}
+        />
+      )
+    })
+    return [...container.querySelectorAll("a")]
+      .filter((a) => a.textContent.endsWith("more"))
+      .map((a) => `${a.textContent} ${a.getAttribute("href") ?? ""}`)
+  }
+  // The table shows 5 rows and the phone list 3.
+  expect(card(9, "all")).toEqual([
+    "4 more /ledger?status=open",
+    "6 more /ledger?status=open",
+  ])
+  expect(card(4, "e-pers")).toEqual([
+    "1 more /ledger?entity=e-pers&status=open",
+  ])
 })

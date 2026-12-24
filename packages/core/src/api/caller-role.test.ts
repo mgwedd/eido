@@ -197,6 +197,7 @@ describe("permissionsFor", () => {
     ["PATCH", "/collections/c1/members", []],
     ["POST", "/conversations", ["ask:query"]],
     ["PATCH", "/conversations", []],
+    ["GET", "/things/todos", ["approval:decide"]],
   ])("%s %s needs %j", (method, path, needed) => {
     expect(permissionsFor(method, path)).toEqual(needed)
   })
@@ -220,6 +221,13 @@ describe("createRoleGuard", () => {
 
   it("lets a read through with no assertion", async () => {
     expect(await call("GET", "/profile")).toBeNull()
+  })
+
+  it("keeps the to-do names behind waiting approvals to the owner", async () => {
+    const decider = token({ role: "owner", permissions: ["approval:decide"] })
+    expect(await call("GET", "/things/todos", decider)).toBeNull()
+    expect((await call("GET", "/things/todos", ASSISTANT))?.status).toBe(403)
+    expect((await call("GET", "/things/todos"))?.status).toBe(401)
   })
 
   it("answers 401 to a change with no cookie", async () => {
@@ -307,6 +315,7 @@ describe("createRoleGuard with the gate's web session", () => {
     expect(await call("POST", "/voice/turn", cookies)).toBeNull()
     expect(await call("POST", "/replies/draft", cookies)).toBeNull()
     expect(await call("PUT", "/collections/c1/members", cookies)).toBeNull()
+    expect(await call("GET", "/things/todos", cookies)).toBeNull()
   })
 
   it("still refuses an unlisted state-changing route to the owner's session", async () => {

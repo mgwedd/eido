@@ -10,7 +10,7 @@ export function QueueWorkspace({ initialId }: { initialId?: string }) {
   return (
     <>
       <RequestBox onProposed={() => setLoads((count) => count + 1)} />
-      <QueueView key={loads} initialId={initialId} />
+      <QueueView key={loads} initialId={loads === 0 ? initialId : undefined} />
     </>
   )
 }

@@ -851,7 +851,7 @@ describe("runGate", () => {
     for (const target of ["a", "b", "c"]) {
       append(seeded, {
         actor: "system",
-        action: "test.event",
+        action: "things.read.lists",
         target,
         detailHash: "0".repeat(64),
       })

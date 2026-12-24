@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditAction } from "@eido/schemas"
 import { removeApnsTokensOfDevice } from "./apns-tokens"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
@@ -48,7 +49,7 @@ function revokePayload(fingerprint: string) {
 
 function audit(
   db: DatabaseSync,
-  action: string,
+  action: GateAuditAction,
   subject: string,
   outcome: string
 ): number {

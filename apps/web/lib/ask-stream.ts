@@ -1,9 +1,16 @@
-import { validateCoreApiAskResponse } from "@eido/schemas"
+import { validateCoreApiAskResponse, validateCoreApiError } from "@eido/schemas"
 import type { CoreApiAskResponse } from "@eido/schemas"
+
+/**
+ * Why a question got no answer: the connection dropped (core may still be working on it), the
+ * session ended, core could not run the model, or anything else.
+ */
+export type AskFailure = "network" | "unauthenticated" | "busy" | "other"
 
 /** How a streamed Ask ended. */
 export type AskStreamEnd =
-  { status: "ready"; value: CoreApiAskResponse } | { status: "error" }
+  | { status: "ready"; value: CoreApiAskResponse }
+  | { status: "error"; reason: AskFailure }
 
 type ServerEvent = { event: string; data: string }
 
@@ -33,11 +40,20 @@ function deltaText(data: string): string | undefined {
   return typeof payload.text === "string" ? payload.text : undefined
 }
 
+/** What a core error body says: its busy answer, or any other. */
+export function failureOf(body: unknown): AskFailure {
+  const checked = validateCoreApiError(body)
+  return checked.ok && checked.value.error.code === "busy" ? "busy" : "other"
+}
+
+const other: AskStreamEnd = { status: "error", reason: "other" }
+const dropped: AskStreamEnd = { status: "error", reason: "network" }
+
 /**
  * Reads core's `POST /ask` event stream. `onText` hears each `delta`; the text is provisional,
  * and the `final` event's checked answer is what the page keeps. A stream that ends without a
  * valid `final` (an `error` event, a dropped connection, a payload that fails the schema) is an
- * error: the text shown so far is not an answer.
+ * error, with its reason: the text shown so far is not an answer.
  */
 export async function readAskStream(
   body: ReadableStream<Uint8Array>,
@@ -60,19 +76,21 @@ export async function readAskStream(
         if (parsed === undefined) continue
         if (parsed.event === "delta") {
           const text = deltaText(parsed.data)
-          if (text === undefined) return { status: "error" }
+          if (text === undefined) return other
           onText(text)
         } else if (parsed.event === "final") {
           const checked = validateCoreApiAskResponse(parseJson(parsed.data))
-          return checked.ok
-            ? { status: "ready", value: checked.value }
-            : { status: "error" }
-        } else if (parsed.event === "error") return { status: "error" }
+          return checked.ok ? { status: "ready", value: checked.value } : other
+        } else if (parsed.event === "error")
+          return {
+            status: "error",
+            reason: failureOf(parseJson(parsed.data)),
+          }
       }
-      if (done) return { status: "error" }
+      if (done) return dropped
     }
   } catch {
-    return { status: "error" }
+    return dropped
   } finally {
     await reader.cancel().catch(() => {})
   }

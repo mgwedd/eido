@@ -804,7 +804,10 @@ export async function startEgressProxy(
         }
         append(db, {
           actor: "system",
-          action: "egress_allowed",
+          action:
+            upstream.status < 400
+              ? "egress_allowed"
+              : `egress_allowed.failed.${String(upstream.status)}`,
           target: connector,
           detailHash: payloadHash({ ...summary, status: upstream.status }),
         })

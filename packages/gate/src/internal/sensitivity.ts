@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
-import type { Intent } from "@eido/schemas"
+import type { GateAuditActor, Intent } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { ControlStateError, withControlView } from "./control-checkpoint"
@@ -365,7 +365,7 @@ export function prepareSensitivityChange(
 export function setSensitivityOverrides(
   db: DatabaseSync,
   value: unknown,
-  actor: string,
+  actor: GateAuditActor,
   authorization?: ControlAuthorization
 ): SensitivityOverlay {
   const result = parseSensitivityOverlay(value, SENSITIVITY_OVERLAY_FILE)

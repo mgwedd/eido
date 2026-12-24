@@ -92,6 +92,85 @@ describe("buildCard", () => {
   })
 })
 
+describe("Things cards", () => {
+  const NOW = new Date(2026, 9, 18, 12)
+  const card = (kind: string, args: Record<string, unknown>) =>
+    buildCard(kind, JSON.stringify({ kind, args }), NOW)
+
+  test("a to-do being added or renamed is headed by its title", () => {
+    expect(card("things.add_todo", { title: "Buy stamps" })?.title).toBe(
+      "Buy stamps"
+    )
+    expect(
+      card("things.update_todo", { id: "t1", title: "Buy blue stamps" })?.title
+    ).toBe("Buy blue stamps")
+    expect(card("things.complete_todo", { id: "t1" })?.title).toBe(
+      "Complete a to-do"
+    )
+  })
+
+  test("a to-do's id is marked, so a card can say what Things calls it", () => {
+    const view = card("things.complete_todo", { id: "t1" })
+    expect(view?.todoId).toBe("t1")
+    expect(view?.fields).toEqual([
+      { label: "To-do ID", value: "t1", todo: true },
+    ])
+    expect(card("apple.reminder_complete", { id: "r1" })).toMatchObject({
+      fields: [{ label: "Reminder ID", value: "r1" }],
+    })
+    expect(card("apple.reminder_complete", { id: "r1" })?.todoId).toBe(
+      undefined
+    )
+  })
+
+  test("days read as days, and one that is over says so", () => {
+    expect(
+      card("things.schedule_todo", { id: "t1", when: "2026-10-17" })?.fields[1]
+    ).toEqual({
+      label: "When",
+      value: "Sat, Oct 17, 2026",
+      remark: "This date has passed",
+    })
+    for (const [when, value] of [
+      ["2026-10-18", "Sun, Oct 18, 2026"],
+      ["tomorrow", "Tomorrow"],
+      ["next spring", "next spring"],
+    ])
+      expect(
+        card("things.schedule_todo", { id: "t1", when })?.fields[1]
+      ).toEqual({ label: "When", value })
+  })
+
+  test("a deadline that is over is not called a schedule date", () => {
+    expect(
+      card("things.add_todo", { title: "Buy stamps", deadline: "2026-10-01" })
+        ?.fields[1]
+    ).toEqual({ label: "Deadline", value: "Thu, Oct 1, 2026" })
+  })
+})
+
+test("restoring mail shows the labels each message gets back", () => {
+  const view = buildCard(
+    "email.untrash",
+    JSON.stringify({
+      kind: "email.untrash",
+      args: {
+        messageIds: ["m1", "m2"],
+        priorLabels: [
+          { messageId: "m1", labels: ["INBOX", "Work"] },
+          { messageId: "m2", labels: ["INBOX"] },
+        ],
+        sourceIntentId: "i-0",
+      },
+    })
+  )
+  expect(view?.title).toBe("Restore from trash 2 message(s)")
+  expect(view?.fields[1]).toEqual({
+    label: "Labels to restore",
+    value: "INBOX, Work; INBOX",
+  })
+})
+
 describe("readable values", () => {
   const fields = (kind: string, args: Record<string, unknown>) =>
     Object.fromEntries(

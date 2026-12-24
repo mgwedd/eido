@@ -26,6 +26,8 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - You approve an intent on your phone or in the app. The approval is signed with your passkey and bound to the exact intent by its hash.
 - The gate then loads the stored, schema-validated intent, checks its hash and the approval reference, resolves the pinned connector operation and executes it through a gate-owned transport (`docs/gate-executor.md`). There is no browser or HTTP write proxy, and the web and core processes cannot write on their own.
 - An intent with no valid approval, a changed body, or an operation outside the pinned manifest is refused and the refusal is audited.
+- An approved write that did not run is listed on Activity under Did not run, with what it was about, why and the next step. A refused one can be retried. For one whose outcome Eido never learned, you say whether it happened; that settles it, and Eido never sends it again.
+- Today has one row in Needs you for all of them, "2 changes did not go through", also for writes that ran without asking. One whose outcome only you can say counts until you say it; a refused or failed one counts for 7 days after its last try, since a failed write has nothing left to press. Activity keeps listing the approved ones after that.
 
 ## Approvals and passkeys
 
@@ -33,7 +35,19 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - Control changes are signed too: pinning a connector manifest (`manifest.pin`) and changing a permission override (`policy.set`) each need a fresh assertion (`docs/gate-signed-control-changes.md`). Control state is anchored to a checkpoint; if it does not verify, the gate routes nothing (`docs/adr/0005-control-state-anchor.md`, `infra/control-checkpoint.md`).
 - Enrolling a new device uses a single-use enrolment code, valid for ten minutes. Revoking a device in Settings, Devices and passkeys stops its approvals from then on.
 - The approval queue lists pending approvals. When enough wait at once, the gate sends a nudge push (`EIDO_APPROVAL_NUDGE_THRESHOLD` and `EIDO_APPROVAL_NUDGE_WINDOW_MS`).
+- Today and the queue name each waiting to-do, reminder and event by its title. A proposal to complete, cancel or schedule a to-do holds only the to-do's id, so its card also shows what Things calls it, read from core's last sync. That name is there to recognize the to-do by; it is marked as not part of what you sign, and an id core does not know shows nothing extra. When the to-do is already completed or cancelled in Things, or gone from it, the card says so and Reject becomes the main button, and a schedule date that has passed is pointed out. None of this changes what an approval does.
+- After a decision the queue shows the next waiting card, and after the last one the first of those still waiting. Skip does the same without deciding: the card stays in the queue.
+- Coming back to the app reads Today, the queue, its count, Activity, the writes that did not run and Connectors again, behind what is on screen: rows stay until the new ones arrive, and stay if they cannot be read. A look away of less than 30 seconds reads nothing. Tapping a notification, or the Mac coming back in reach, always reads. Nothing changes under you while you sign, edit, choose a reason to reject or approve several, and a request that was decided elsewhere in the meantime is said to be gone before another takes its place.
+- When the web app opens but core or the gate behind it does not answer, one line above the page says which part, and what could not be read is read again as soon as it answers. The app notices from its own requests: it asks that part once more to be sure, then every 15 seconds while the page is visible. It asks neither while both answer.
+- "Approve several" starts with nothing ticked. "Select all" ticks every proposal that may be approved together, up to 10, except those whose to-do is already finished in Things when you press it. Each one that has to be approved on its own says why. The review of every field before the passkey stays.
 - Sign-in to the web app is separate from approval and is set up as `docs/adr/0011-web-sign-in-secrets.md` and `docs/auth0-setup.md` describe.
+
+## Activity and "Done automatically"
+
+- Activity lists what eido did, what it asked you, what was refused or failed, and every sign-in or settings change, newest first, in plain words. Open a row for its exact time, code, id and hash.
+- Background reads that worked are left out: they are nearly the whole audit log. Turn on **Show reads** to see every row. Reads that were refused or failed always show. The log itself holds everything either way.
+- "Done automatically" on Today shows the last three changes eido made on its own that can be undone or were, with the day and time, however long ago they happened.
+- Rows written before this version do not say in their code when a file read, a Proton Drive read or a request to a connected service failed, so those older failures show only with **Show reads** on.
 
 ## Local and remote models
 
@@ -80,9 +94,17 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - After core starts, or the Mac was asleep for more than about 3 minutes, a brief that is due waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted, so it is not made from yesterday's data. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
 - `GET /brief/latest`, which Today shows, leaves out a line once its obligation is done or dismissed or its extraction is confirmed, and "3 more" counts only what is still open. When everything is settled the brief says so. The stored brief keeps every line, and `GET /brief/:date` serves it as it was made.
 
+## Due soon and the Ledger
+
+- Due soon on Today shows the 5 rows due first (3 on a phone) and always everything due today and tomorrow. "14 more" opens the rest in the Ledger. The date on Today, "Today", "Tomorrow" and "2 days overdue" are counted in your profile's time zone, as the brief is, wherever the phone is. With no time zone in your profile, the phone's date counts.
+- The Ledger leaves out the version of a Things to-do that an edit replaced. A to-do you or Things dismissed is still listed.
+
 ## Ask panel
 
 - The Ask panel answers from your local index with the local model. It cites the items it used.
+- Core goes on with a question when the phone locks or loses signal, and stores the answer in the thread. Ask then looks in the thread before anything runs again: at once, when the Mac is reachable again, and every 15 seconds for the first 5 minutes while the page is open. It shows the answer, or says whether Eido is still working on the question or never got it. "Ask again" is the only thing that runs it twice.
+- "The local model is not responding" is shown only when core says the model failed or is busy, in Ask and in the Queue's request box. When the 30 requests of the hour are used up, the box says that instead. An ended session goes to unlock.
+- Text typed in Ask or in the Queue's request box stays in the browser tab until it is sent, through a switch of pages and a reload. Signing out, locking and an ended session clear it with the rest of the kept data.
 - It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
 - A proposed settings change shows as a card with its from and to values and the ceremony that makes it. A tool-limit card is signed in place with your passkey; a connector re-pin card opens Connectors. Nothing changes until you sign.

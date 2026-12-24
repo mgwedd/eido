@@ -12,6 +12,7 @@ import {
 
 import { Badge } from "@eido/ui/components/badge"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { loadQueue } from "@/lib/queue/api"
 import { syncQueueAlerts } from "@/lib/queue/app-badge"
 import { badgeText, type QueueCount } from "@/lib/queue/badge"
@@ -22,9 +23,9 @@ const QueueCountContext = createContext<QueueCount>({ status: "unreachable" })
 const RefreshQueueCountContext = createContext<() => void>(() => {})
 
 /**
- * Counts the pending intents on mount, on every navigation, when the window
- * regains focus and when `useRefreshQueueCount()`'s function is called. Each count also goes to
- * the app's icon and closes the queue's alerts once nothing waits.
+ * Counts the pending intents on mount, on every navigation, when the owner comes back to the
+ * page and when `useRefreshQueueCount()`'s function is called. Each count also goes to the app's
+ * icon and closes the queue's alerts once nothing waits.
  */
 function QueueCountProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
@@ -48,12 +49,9 @@ function QueueCountProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     refresh()
-    window.addEventListener("focus", refresh)
-    return () => {
-      window.removeEventListener("focus", refresh)
-      controller.current.abort()
-    }
+    return () => controller.current.abort()
   }, [pathname, refresh])
+  useRefreshOnReturn(refresh)
 
   return (
     <RefreshQueueCountContext.Provider value={refresh}>
