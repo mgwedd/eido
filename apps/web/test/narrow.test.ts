@@ -81,9 +81,10 @@ describe("changeStrength", () => {
       "passkey"
     )
     expect(strength({ ...before, token: "set" })).toBe("passkey")
-    // The same ids in another manager are other items.
     expect(strength({ ...before, manager: "proton_pass" })).toBe("tap")
-    expect(strength({ ...before, manager: "onepassword" })).toBe("passkey")
+    expect(strength({ manager: "bitwarden", token: "keep", keys: [] })).toBe(
+      "passkey"
+    )
     expect(
       strength({ ...before, keys: [{ ...key("lumo"), field: "other" }] })
     ).toBe("passkey")

@@ -605,10 +605,11 @@ function usePasswordManager() {
     show(outcomeMessage(outcome))
     setBusy(false)
     if (outcome.status === "opens") setOpened(true)
-    if (outcome.status === "saved" || outcome.status === "closed")
+    // A refusal can come after the change was stored, when the vault did not answer.
+    if (outcome.status !== "cancelled") {
+      setAttempt((n) => n + 1)
       connectionsChanged()
-    // A refusal can come after the signature was taken, when the vault did not answer.
-    if (outcome.status !== "cancelled") setAttempt((n) => n + 1)
+    }
   }
 
   /** Runs a read that may ask for the passkey, and shows why when it did not work. */

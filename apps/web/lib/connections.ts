@@ -21,10 +21,10 @@ import {
 } from "@/lib/connectors"
 import type { ViewLoad } from "@/lib/owner-settings"
 import {
+  MANAGERS,
   commandProblem,
   expiryNote,
   managerOf,
-  MANAGERS,
 } from "@/lib/password-manager"
 import { formatTime } from "@/lib/simplefin-sync"
 
@@ -68,7 +68,7 @@ export type ConnectionsData = {
   drive: ViewLoad<GateProtonDriveView>
 }
 
-export const PASS_CONNECTION = "proton-pass"
+export const PASS_CONNECTION = "password-manager"
 export const PROTON_DRIVE_CONNECTION = "proton-drive"
 
 /** The gate's connectors that share one node. Proton Calendar signs in with Proton Mail's password. */
@@ -174,16 +174,10 @@ function urgency({ mark, needsYou }: Standing): number {
 const count = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`
 
-/** The manager eido reads, once it has its token; until then the owner has still to choose one. */
-export const passName = (load: ConnectionsData["pass"]): string =>
-  load.status === "ready" && load.view.tokenSet
-    ? MANAGERS[managerOf(load.view.settings)].name
-    : "Password manager"
-
 function passStanding(load: ConnectionsData["pass"], now: Date): Standing {
   if (load.status !== "ready")
     return stopped(
-      "Your password manager could not be read from the gate.",
+      "The password manager could not be read from the gate.",
       false
     )
   const { tokenSet, verified, commands, settings } = load.view
@@ -204,6 +198,12 @@ function passStanding(load: ConnectionsData["pass"], now: Date): Standing {
       : waits(expiry.text)
   return works(count(settings.keys.length, "key", "keys"))
 }
+
+/** The manager eido reads by its own name, once one is connected. */
+const passName = (load: ConnectionsData["pass"]): string =>
+  load.status === "ready" && load.view.tokenSet
+    ? MANAGERS[managerOf(load.view.settings)].name
+    : "Password manager"
 
 function driveStanding(load: ConnectionsData["drive"]): Standing {
   if (load.status !== "ready")

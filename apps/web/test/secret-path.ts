@@ -8,7 +8,7 @@ import { auditSource } from "./handler-audit"
  * imports one.
  */
 const SECRET_PARTS =
-  "components\\/(?:things\\/|(?:admin|connections?|connector|inference|proton)-)|lib\\/admin\\/"
+  "components\\/(?:things\\/|(?:admin|connections?|connector|inference|password|proton|secret)-)|lib\\/admin\\/"
 export const SECRET_FILE = new RegExp(
   `^(?:app\\/page\\.tsx$|app\\/(?:\\(shell\\)\\/)?admin\\/|${SECRET_PARTS})`
 )

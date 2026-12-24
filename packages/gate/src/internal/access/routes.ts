@@ -20,7 +20,7 @@ import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
 import { OpensAccess, OwnerTableInvalid } from "../owner-table"
 import { expireAllClosed } from "../intents"
-import { settleToken } from "../pass/routes"
+import { settleTokens } from "../pass/routes"
 import type { PassRouteState } from "../pass/routes"
 import { passSettings } from "../pass/settings"
 import { invalid, jsonBody } from "../phone/shared"
@@ -228,7 +228,7 @@ export async function narrowRoute(
   // The setting is closed from here on. What it no longer needs leaves the vault as well.
   try {
     if (change.target === "proton-drive") await settleLinks(state, change.value)
-    if (change.target === "proton-pass") await settleToken(state, change.value)
+    if (change.target === "proton-pass") await settleTokens(state, change.value)
   } catch {
     return apiError(503, "unavailable", "the vault did not take the change")
   }

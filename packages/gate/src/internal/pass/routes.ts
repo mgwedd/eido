@@ -184,7 +184,7 @@ export async function completePassRoute(
     return apiError(409, "already_decided", "the change was refused")
   }
   try {
-    await settleToken(state, settings, token)
+    await settleTokens(state, settings, token)
   } catch {
     // The page reads `tokenSet` again, so the owner sees what the vault holds now.
     return apiError(503, "unavailable", "the vault did not take the change")
@@ -194,11 +194,11 @@ export async function completePassRoute(
 }
 
 /**
- * Does to the stored tokens what the settings now in force say: only the chosen manager keeps one,
- * `token` when a new one came with the settings. Every step is tried, so one that fails leaves no
- * other manager's token or session behind; then it throws.
+ * Does to the stored tokens what the settings now in force say: a new one is stored, a removed one
+ * and any that another manager left are deleted, each with its session. Every step is tried, so one
+ * that fails leaves no other behind; then it throws.
  */
-export async function settleToken(
+export async function settleTokens(
   { vault, pass, seen }: Pick<PassRouteState, "vault" | "pass" | "seen">,
   settings: GatePassSettings,
   token?: string
@@ -210,14 +210,15 @@ export async function settleToken(
     Promise.resolve()
       .then(step)
       .catch(() => (failures += 1))
-  for (const manager of PASS_MANAGER_NAMES) {
-    const key = passTokenKey(manager)
-    const kept = manager === managerOf(settings) && settings.token !== "remove"
+  const manager = managerOf(settings)
+  for (const other of PASS_MANAGER_NAMES) {
+    const key = passTokenKey(other)
+    const kept = other === manager && settings.token !== "remove"
     if (!kept) await attempt(() => vault?.delete(key))
     else if (token !== undefined) await attempt(() => vault?.set(key, token))
     // The next read signs in with the new token, and a removed one leaves no session behind.
     if (!kept || token !== undefined)
-      await attempt(() => pass?.[manager].forget())
+      await attempt(() => pass?.[other].forget())
   }
   if (failures > 0) throw new Error("the vault did not take the change")
 }

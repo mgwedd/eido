@@ -3,6 +3,7 @@
 import type { GatePassView, GateProtonDriveView } from "@eido/schemas"
 import type { ConnectionsData } from "@/lib/connections"
 import type { Connector } from "@/lib/connectors"
+import { passCommands } from "../pass-commands"
 
 /** A day well before the synthetic access token ends. */
 export const TODAY = new Date("2026-10-18T12:00:00.000Z")
@@ -27,11 +28,7 @@ export const signedOut = (name: string): Connector =>
   connector(name, { enabled: false, lastError: "auth_failed" })
 
 export const passUnset: GatePassView = {
-  commands: {
-    proton_pass: "ready",
-    onepassword: "not_set_up",
-    bitwarden: "not_set_up",
-  },
+  commands: passCommands("not_set_up", { proton_pass: "ready" }),
   tokenSet: false,
   verified: true,
   settings: { token: "keep", keys: [] },

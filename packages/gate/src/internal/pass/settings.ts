@@ -51,7 +51,7 @@ export const passSettings = ownerTable<GatePassSettings>({
   action: "pass.settings.changed",
   validate: validateGatePassSettings,
   problem,
-  // The same manager and the same keys or fewer, each exactly as signed; the token may go, never
+  // The same manager, and the same keys or fewer, each exactly as signed; the token may go, never
   // change.
   narrower: (before, after) => {
     const kept = new Set(before.keys.map((key) => canonicalize(key)))

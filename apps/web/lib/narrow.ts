@@ -85,7 +85,7 @@ const NARROWER: {
   "settings-tools": tighterTools,
   "proton-drive": (before, after) => subset(before.folders, after.folders),
   "proton-pass": (before, after) =>
-    managerOf(before) === managerOf(after) &&
+    managerOf(after) === managerOf(before) &&
     subset(before.keys, after.keys) &&
     (after.token === "remove" ||
       (after.token === "keep" &&
