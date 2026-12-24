@@ -9,6 +9,7 @@ import {
   createInferenceClient,
   createIntentClient,
   createFileClient,
+  createHealthClient,
   createProtonDriveClient,
   createProtonMailClient,
   createAppleClient,
@@ -21,10 +22,21 @@ import { assistantAsk } from "./assistant/ask"
 import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
-import { createProtonDriveSync } from "./connectors/proton-drive/sync"
-import { createMessagesSyncRuntime } from "./connectors/messages"
+import {
+  createProtonDriveSync,
+  LIST_EVERY_MS as PROTON_DRIVE_LIST_EVERY_MS,
+  PROTON_DRIVE,
+} from "./connectors/proton-drive/sync"
+import { createCoreHealth } from "./health/facts"
+import { createHealthReporter, HEALTH_TICK_MS } from "./health/report"
+import {
+  MESSAGES_CONNECTOR,
+  createMessagesSyncRuntime,
+} from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
 import {
+  FILES_CONNECTOR,
+  FILES_SYNC_EVERY_MS,
   FILES_TICK_INTERVAL_MS,
   createScheduledFiles,
 } from "./connectors/files/scheduled"
@@ -53,6 +65,7 @@ import type { FileRootsReader, InferenceRoutesReader } from "./mcp"
 import { coverageLabel } from "./ask/answer"
 import type {
   AskFigure,
+  CheckCode,
   CoreApiConnectorSyncStatus,
   Logger,
 } from "@eido/schemas"
@@ -169,6 +182,7 @@ import {
   DRIVE_CONNECTOR,
   driveCheckDue,
   syncDrive,
+  waitingFiles,
 } from "./connectors/drive/sync"
 import type { KnownAccount } from "./connectors/accounts"
 import { GMAIL_CONNECTOR } from "./connectors/gmail/routes"
@@ -273,6 +287,8 @@ export const ASK_REPLY_TOKENS = 512
 export const INFERENCE_PROVIDER_TIMEOUT_MS = 65_000
 /** Reply drafts (`POST /replies/draft`) core may propose per hour; past it the route answers busy. */
 export const DRAFT_PROPOSALS_PER_HOUR = 30
+/** A model takes a minute or two to load, so core failing to reach it for less is no news. */
+const MODEL_START_MS = 5 * 60_000
 /** Requests to `POST /proposals` core may answer per hour; past it the route answers busy. */
 export const PROPOSALS_PER_HOUR = 30
 /** Intents kept from one proposal request; the rest are dropped and counted. */
@@ -1217,6 +1233,9 @@ export function createDriveSyncRuntime(
 /** How long core waits to try again when the first entity could not be created. */
 export const FIRST_ENTITY_RETRY_INTERVAL_MS = 60_000
 
+/** SimpleFIN reads four times a day, or once at a time the owner set. */
+const SIMPLEFIN_LONGEST_WAIT_MS = 24 * 60 * 60_000
+
 /** How often core asks which Proton Drive folders are signed; each is listed far less often. */
 const PROTON_DRIVE_TICK_INTERVAL_MS = 5 * 60_000
 
@@ -1270,6 +1289,8 @@ function createModelQueueProvider(
   onDeviceSocket?: string
 ): {
   getQueue: () => Promise<InferenceQueue>
+  /** Whether the local model can be used; undefined before anything asked for it. */
+  health: () => CheckCode<"model.use"> | undefined
   /** The same queue, but every job runs on the local model whatever the routes say. */
   getLocalQueue: () => Promise<InferenceQueue>
   getModelId: () => Promise<string>
@@ -1279,6 +1300,7 @@ function createModelQueueProvider(
     Promise<{ queue: InferenceQueue; local: ModelClient }> | undefined
   let modelIdPromise: Promise<string> | undefined
   let modelContextTokens = 0
+  let failingSince: number | undefined
   const connect = async (): Promise<{
     queue: InferenceQueue
     local: ModelClient
@@ -1315,8 +1337,10 @@ function createModelQueueProvider(
             }),
             { log }
           )
+          failingSince = undefined
           return { queue, local: client }
         } catch (error) {
+          failingSince ??= Date.now()
           queuePromise = undefined
           throw error
         }
@@ -1343,6 +1367,14 @@ function createModelQueueProvider(
     },
     getModelId,
     getContextTokens: () => modelContextTokens,
+    health: () => {
+      if (modelBaseUrl === undefined) return "not-set"
+      if (modelContextTokens > 0) return "ok"
+      return failingSince !== undefined &&
+        Date.now() - failingSince > MODEL_START_MS
+        ? "failing"
+        : undefined
+    },
   }
 }
 
@@ -1786,6 +1818,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
       log,
     })
+    syncStatus.started(GMAIL_CONNECTOR, GMAIL_SYNC_INTERVAL_MS)
     gmailTimer = startSyncTimer(sync, GMAIL_SYNC_INTERVAL_MS, () =>
       macRetryAt(syncGate, GMAIL_CONNECTOR)
     )
@@ -1810,6 +1843,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       syncStatus: syncStatus.recorder,
       log,
     })
+    syncStatus.started(PROTON_HEALTH_NAME, PROTON_SYNC_INTERVAL_MS)
     protonTimer = startSyncTimer(sync, PROTON_SYNC_INTERVAL_MS, () =>
       macRetryAt(syncGate, PROTON_HEALTH_NAME)
     )
@@ -1835,8 +1869,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         })
       },
       onBatchCommitted,
+      syncStatus: syncStatus.recorder,
       log,
     })
+    syncStatus.started(
+      APPLE_CALENDAR_CONNECTOR,
+      APPLE_CALENDAR_SYNC_INTERVAL_MS
+    )
     appleCalendarTimer = startSyncTimer(sync, APPLE_CALENDAR_SYNC_INTERVAL_MS)
   }
   let drive: DriveSyncRuntime | undefined
@@ -1860,6 +1899,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       syncStatus: syncStatus.recorder,
       log,
     })
+    syncStatus.started(DRIVE_CONNECTOR, config.drive.checkEveryMs)
     driveTimer = startSyncTimer(drive.tick, DRIVE_TICK_INTERVAL_MS)
   }
   const thingsClient = createThingsClient({ socketPath: config.gateSocket })
@@ -1873,7 +1913,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     syncStatus: syncStatus.recorder,
     log,
   })
+  syncStatus.started(THINGS_CONNECTOR, config.thingsSyncMs)
   const thingsTimer = startSyncTimer(things.tick, THINGS_TICK_INTERVAL_MS)
+  if (process.platform === "darwin")
+    syncStatus.started(MESSAGES_CONNECTOR, MESSAGES_SYNC_INTERVAL_MS)
   const messagesTimer =
     process.platform === "darwin"
       ? startSyncTimer(
@@ -1883,6 +1926,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             client: createMessagesClient({ socketPath: config.gateSocket }),
             entities: profile,
             onBatchCommitted,
+            syncStatus: syncStatus.recorder,
             log,
           }),
           MESSAGES_SYNC_INTERVAL_MS
@@ -1901,17 +1945,27 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           ...(config.simplefin.syncTime === undefined
             ? {}
             : { syncTime: config.simplefin.syncTime }),
+          syncStatus: syncStatus.recorder,
           log,
         })
+  if (simplefin !== undefined)
+    syncStatus.started(SIMPLEFIN_CONNECTOR, SIMPLEFIN_LONGEST_WAIT_MS)
   const simplefinTimer =
     simplefin === undefined
       ? undefined
       : startSyncTimer(simplefin.sync, SIMPLEFIN_TICK_INTERVAL_MS, () =>
           macRetryAt(syncGate, SIMPLEFIN_CONNECTOR)
         )
+  if (config.filesSync === true)
+    syncStatus.started(FILES_CONNECTOR, FILES_SYNC_EVERY_MS)
   const fileTimer = config.filesSync
     ? startSyncTimer(
-        createScheduledFiles({ files, onIngested, log }),
+        createScheduledFiles({
+          files,
+          onIngested,
+          syncStatus: syncStatus.recorder,
+          log,
+        }),
         FILES_TICK_INTERVAL_MS
       )
     : undefined
@@ -1922,11 +1976,35 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     parser,
     entityId: async () => (await profile.getDefaultEntityId()) ?? undefined,
     onIngested,
+    syncStatus: syncStatus.recorder,
     log,
   })
+  syncStatus.started(PROTON_DRIVE, PROTON_DRIVE_LIST_EVERY_MS)
   const protonDriveTimer = startSyncTimer(
     protonDrive.tick,
     PROTON_DRIVE_TICK_INTERVAL_MS
+  )
+  const healthTimer = startSyncTimer(
+    createHealthReporter({
+      client: createHealthClient({ socketPath: config.gateSocket }),
+      facts: createCoreHealth({
+        db,
+        syncs: syncStatus.records,
+        indexFailing: syncStatus.indexFailing,
+        waitingFiles: () => (drive === undefined ? 0 : waitingFiles(db)),
+        model: model.health,
+        defaultEntity: profile.getDefaultEntityId,
+        reads: {
+          calendars: config.appleCalendars !== undefined,
+          folders: config.filesSync === true,
+        },
+        pickedFolders: async () => (await files.roots()).roots.length,
+        connections: gate.getConnectorHealth,
+        ...(simplefin === undefined ? {} : { accounts: simplefin.accounts }),
+      }),
+      log,
+    }),
+    HEALTH_TICK_MS
   )
   const stopGmailSync = (): void => gmailTimer?.stop()
   const stopProtonSync = (): void => protonTimer?.stop()
@@ -2052,6 +2130,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       fileTimer?.stop()
       // Not waited for: a folder's first listing can take minutes.
       protonDriveTimer.stop()
+      healthTimer.stop()
       protonDrive.stop()
       await fileTimer?.inFlight()
       firstEntityTimer.stop()
@@ -2070,6 +2149,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await assistantWork.stop()
       await brief.whenIdle()
       await firstEntityTimer.inFlight()
+      await healthTimer.inFlight()
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()
       await appleCalendarTimer?.inFlight()

@@ -229,6 +229,29 @@ function wordsFor(
   return Object.hasOwn(check.codes, code) ? check.codes[code] : UNKNOWN
 }
 
+/** The words for one fact, its detail filled in; undefined for a check or answer not known here. */
+export function wordsOf(
+  features: readonly SetupFeature[],
+  { check: id, code, detail }: Fact
+): CheckWords | undefined {
+  const check = features
+    .flatMap(({ checks }) => checks)
+    .find((known) => known.id === id)
+  const words =
+    check !== undefined && Object.hasOwn(check.codes, code)
+      ? check.codes[code]
+      : undefined
+  return words === undefined
+    ? undefined
+    : {
+        ...words,
+        says: fill(words.says, detail),
+        ...(words.means === undefined
+          ? {}
+          : { means: fill(words.means, detail) }),
+      }
+}
+
 /** The problems, the ones that block the person first; then what eido needs, then the list's order. */
 export function problems(
   features: readonly SetupFeature[],
@@ -246,7 +269,9 @@ export function problems(
     )
   )
   const explained = (check: SetupCheck, level: number): boolean =>
-    (check.after ?? []).some((cause) => (levels.get(cause) ?? Infinity) <= level)
+    (check.after ?? []).some(
+      (cause) => (levels.get(cause) ?? Infinity) <= level
+    )
   const found: { rank: readonly number[]; problem: Problem }[] = []
   for (const [order, feature] of features.entries())
     for (const check of feature.checks) {

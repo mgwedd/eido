@@ -48,6 +48,18 @@ const IMAP_HANDSHAKE = new Set([
   "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
 ])
 
+const CERTIFICATE = new Set([
+  "ERR_BRIDGE_CERT_MISMATCH",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+])
+
+/** Whether Bridge answered with a certificate other than the pinned one, as after a reinstall. */
+export function certificateChanged(error: unknown): boolean {
+  const code = field(error, "code")
+  return typeof code === "string" && CERTIFICATE.has(code)
+}
+
 /** Maps an imapflow (or socket) error to a BridgeError; a BridgeError passes through. */
 export function imapError(error: unknown): BridgeError {
   if (error instanceof BridgeError) return error

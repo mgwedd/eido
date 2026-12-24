@@ -11,12 +11,24 @@ export const search = defineFeature({
   checks: [
     {
       id: "search.index",
+      after: ["mac.processes"],
       codes: {
         ok: { level: "ok", says: "Everything eido read can be found." },
         behind: {
           level: "note",
           says: "eido is still going through what it read: {detail} to go.",
           means: "Answers may miss some of it until it is done.",
+        },
+        // The gate says this one, when core has not been heard from for a quarter of an hour.
+        "not-reporting": {
+          level: "warn",
+          says: "The part of eido that reads your mail and files has gone quiet.",
+          means: "eido cannot tell whether anything new comes in.",
+          fix: {
+            kind: "repair",
+            label: "Restart the reader",
+            repair: "start-core",
+          },
         },
         failing: {
           level: "warn",

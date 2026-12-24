@@ -70,6 +70,7 @@ export const CHECK_SOURCE = {
   "messages.sync": "core",
   "model.file": "mac",
   "model.server": "mac",
+  "model.use": "core",
   "passkeys.count": "gate",
   "passkeys.recovery": "gate",
   "phone-access.address": "mac",

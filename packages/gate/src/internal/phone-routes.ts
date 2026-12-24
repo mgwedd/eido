@@ -10,9 +10,9 @@ import { adminRoute } from "./admin-routes"
 import { apiError, NOT_FOUND } from "./http"
 import type { GateRequest, Handler, Reply } from "./http"
 import type { ExecutionResult } from "./executor"
-import { verifyChain } from "./audit"
 import { controlStatusRoute } from "./control-status-route"
 import { prepareEnrolmentCodeIssue } from "./enrolment"
+import { checkedChain } from "./health/seen"
 import { allowAttempt } from "./rate-limit"
 import type { RateState } from "./rate-limit"
 import { prepareSimpleFin, removeConnectorSecrets } from "./connector-secrets"
@@ -390,7 +390,7 @@ function route(
     case "/audit":
       return auditPage(state, request)
     case "/audit/chain":
-      return { status: 200, body: verifyChain(state.db) }
+      return { status: 200, body: checkedChain(state.db, state.seen) }
     case "/audit/control":
       return controlStatusRoute(state.db)
     case "/connector-settings":

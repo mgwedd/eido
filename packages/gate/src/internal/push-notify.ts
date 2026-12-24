@@ -35,6 +35,8 @@ export type PushOptions = {
   apns?: ApnsSender
   /** Told what each alert came to, when there was a device to send it to. */
   onAlert?: (result: AlertResult) => void
+  /** Told whether Apple took the key an alert to the native app was signed with. */
+  onApnsKey?: (accepted: boolean) => void
 }
 
 /** A probe measures delivery within 60 seconds (#40), so the push service drops a later one. */
@@ -330,6 +332,7 @@ export function createPushNotifier(options: PushOptions) {
     else {
       const { status } = sent.response
       reason = sent.response.reason
+      options.onApnsKey?.(status !== 403)
       if (status === 410 || (status === 400 && reason === "BadDeviceToken")) {
         removeApnsToken(
           options.db,

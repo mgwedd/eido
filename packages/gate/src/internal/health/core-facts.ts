@@ -1,5 +1,4 @@
-import type { DatabaseSync } from "node:sqlite"
-import { validateSetupFacts } from "@eido/schemas"
+import { FEATURES, sourceOf, validateSetupFacts, wordsOf } from "@eido/schemas"
 import type { Fact } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
@@ -32,4 +31,32 @@ export function createCoreFacts(
     read: () =>
       clock() - heardAt > CORE_FACTS_TTL_MS ? "silent" : (last ?? "waiting"),
   }
+}
+
+const COUNT = /^[0-9]{1,9}$/
+
+/** `POST /health/facts` on the data-plane socket. */
+export async function coreFactsRoute(
+  request: GateRequest,
+  core: Pick<CoreFacts, "take"> | undefined
+): Promise<Reply | undefined> {
+  if (request.method !== "POST" || request.path !== "/health/facts")
+    return undefined
+  if (core === undefined)
+    return apiError(503, "unavailable", "the gate keeps no facts")
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  const checked = validateSetupFacts(body.value)
+  if (!checked.ok) return invalid("a list of facts", checked.errors)
+  const { facts } = checked.value
+  for (const { check, code, detail } of facts) {
+    if (sourceOf(check) !== "core")
+      return apiError(403, "forbidden", "that check is not core's to answer")
+    if (wordsOf(FEATURES, { check, code }) === undefined)
+      return apiError(400, "invalid_request", "a check has no such answer")
+    if (detail !== undefined && !COUNT.test(detail))
+      return apiError(400, "invalid_request", "a detail from core is a count")
+  }
+  core.take(facts)
+  return { status: 200, body: {} }
 }

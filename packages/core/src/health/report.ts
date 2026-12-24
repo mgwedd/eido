@@ -1,6 +1,5 @@
 import type { HealthClient } from "@eido/gate"
 import type { Fact, Logger } from "@eido/schemas"
-import { startSyncTimer } from "../connectors/sync-timer"
 
 // Core's side of the doctor (ADR 0024): what core knows about its own syncs, as codes, sent to the
 // gate when it changes and every few minutes so the gate can tell a quiet core from a stopped one.
@@ -16,7 +15,7 @@ export const HEALTH_REPORT_MS = 5 * 60_000
  */
 export function createHealthReporter(input: {
   client: HealthClient
-  facts: () => readonly Fact[]
+  facts: () => Promise<readonly Fact[]>
   log: Logger
   now?: () => number
 }): () => Promise<void> {
@@ -26,7 +25,7 @@ export function createHealthReporter(input: {
   return async () => {
     const at = now()
     try {
-      const facts = input.facts()
+      const facts = await input.facts()
       const text = JSON.stringify(facts)
       if (taken?.text === text && at - taken.at < HEALTH_REPORT_MS) return
       await input.client.report(facts)
@@ -41,7 +40,3 @@ export function createHealthReporter(input: {
     }
   }
 }
-
-export const startHealthReports = (
-  report: () => Promise<void>
-): ReturnType<typeof startSyncTimer> => startSyncTimer(report, HEALTH_TICK_MS)

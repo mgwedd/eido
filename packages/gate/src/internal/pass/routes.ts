@@ -131,6 +131,8 @@ export async function completePassRoute(
       return apiError(400, "invalid_request", error.message)
     return apiError(409, "already_decided", "the change was refused")
   }
+  // What Pass answered was about the settings and the token of before.
+  state.seen?.pass.clear()
   try {
     if (token !== undefined) await state.vault.set(PASS_TOKEN_KEY, token)
     if (settings.token === "remove") await state.vault.delete(PASS_TOKEN_KEY)

@@ -29,6 +29,8 @@ export type AssistantAgentOptions = {
   /** The agent token from the gate's vault, or undefined before `assistant-link` has run. */
   token: () => Promise<string | undefined>
   handle: (message: unknown) => Promise<JsonRpcResponse | undefined>
+  /** When the assistant last asked, from before this start. */
+  lastCallAt?: number | undefined
   /** Changes when the tools on offer change (mcp.ts `fingerprint`). */
   toolsFingerprint?: () => string
   log: Log
@@ -48,7 +50,7 @@ export type AssistantLinkState =
 
 export type AssistantStatus = {
   state: AssistantLinkState
-  /** When the assistant last asked for anything; absent when it has not since the gate started. */
+  /** When the assistant last asked for anything; absent when it never has. */
   lastCallAt?: number
 }
 
@@ -122,7 +124,7 @@ export function startAssistantAgent(
   const abort = new AbortController()
   const now = options.now ?? Date.now
   let lastState: AssistantLinkState = "starting"
-  let lastCallAt: number | undefined
+  let lastCallAt = options.lastCallAt
   const note = (
     state: AssistantLinkState,
     fields: Record<string, string> = {}

@@ -99,5 +99,25 @@ export const model = defineFeature({
         },
       },
     },
+    {
+      // What core says of the model it asks; the two checks above look at it from outside.
+      id: "model.use",
+      after: ["model.file", "model.server"],
+      codes: {
+        ok: { level: "ok", says: "eido can use the model." },
+        "not-set": {
+          level: "warn",
+          says: "eido was never told to use a model.",
+          means: "It cannot answer questions.",
+          fix: choose,
+        },
+        failing: {
+          level: "warn",
+          says: "The model runs, but eido cannot work with it.",
+          means: "eido answers nothing and writes no brief.",
+          fix: choose,
+        },
+      },
+    },
   ],
 })

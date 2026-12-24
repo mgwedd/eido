@@ -74,6 +74,12 @@ export const protonPass = defineFeature({
       codes: {
         set: { level: "ok", says: "eido has an access token." },
         none: { level: "off", says: "No access token is set." },
+        missing: {
+          level: "warn",
+          says: "eido no longer has its access token for Proton Pass.",
+          means: lost,
+          fix: { ...open, label: "Enter a new token" },
+        },
         "ends-soon": {
           level: "warn",
           says: "The Proton Pass access token ends on {detail}.",

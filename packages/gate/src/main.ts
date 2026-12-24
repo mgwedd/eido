@@ -55,7 +55,6 @@ import {
   THINGS_WRITERS,
   createThingsTransport,
 } from "./internal/things/things-writers"
-import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
@@ -99,11 +98,15 @@ import type { ApnsEnvironment, AssistantSetting } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
-import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
+import { ASSISTANT_TOKEN_KEY, lastToolCall } from "./internal/assistant/link"
 import { grantedTools } from "./internal/assistant/access"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { createAssistantWork } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
+import { createCoreFacts } from "./internal/health/core-facts"
+import { healthFacts } from "./internal/health/facts"
+import { checkedChain, createSeen } from "./internal/health/seen"
+import { createStored } from "./internal/health/stored"
 import type { Clock } from "./internal/sessions"
 import {
   policyPending,
@@ -138,7 +141,7 @@ import type { DriveReader } from "./internal/proton-drive/reader"
 import type { FileHelperCopy } from "./internal/files/file-helper-copy"
 import { devFlagFromEnv, FileVault } from "./internal/vault/file-vault"
 import { reportingLocks } from "./internal/vault/vault"
-import type { Vault } from "./internal/vault/vault"
+import type { Vault, VaultKey } from "./internal/vault/vault"
 import { KeychainVault } from "./internal/vault/keychain-vault"
 import {
   attachControlCheckpoint,
@@ -179,6 +182,13 @@ export const GATE_LOG_FILE = "gate.log"
 // control socket is the gate user's alone.
 const DATA_PLANE_SOCKET_MODE = 0o660
 const CONTROL_SOCKET_MODE = 0o600
+
+/** The key Web Push alerts are signed with. */
+const VAPID_KEY = {
+  connector: "eido-web-push",
+  kind: "api_key",
+  client: "write",
+} as const satisfies VaultKey
 
 export const CALENDAR_OWNER_ADDRESS_ENV = "EIDO_PROTON_CALENDAR_OWNER_ADDRESS"
 export const OWNER_ADDRESS_ENV = "EIDO_OWNER_ADDRESS"
@@ -800,7 +810,8 @@ export async function runGate(
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
   // A broken chain does not stop the gate: the owner needs it up to see and repair it.
-  const chain = verifyChain(db)
+  const seen = createSeen()
+  const chain = checkedChain(db, seen)
   if (!chain.ok) {
     log("audit_chain_broken", {
       brokenAtSeq: chain.brokenAtSeq,
@@ -846,6 +857,8 @@ export async function runGate(
   let passCopy: FileHelperCopy | undefined
   let drive: DriveReader | undefined
   try {
+    const reviewed = (connector: string) =>
+      readReviewedManifest(config.dataDir, connector)
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
     const tracker = config.calendarTracker ?? globalCalendarTracker
@@ -877,16 +890,11 @@ export async function runGate(
       config.push === undefined
         ? undefined
         : { ...config.push, keys: openVault(config.push.vault) }
-    const vapidKey = {
-      connector: "eido-web-push",
-      kind: "api_key",
-      client: "write",
-    } as const
     const readKey = async (vault: Vault): Promise<string> => {
-      let key = await vault.get(vapidKey)
+      let key = await vault.get(VAPID_KEY)
       if (key === undefined) {
         key = generateVapidPrivateKey()
-        await vault.set(vapidKey, key)
+        await vault.set(VAPID_KEY, key)
       }
       vapidPublicKey(key)
       return key
@@ -919,6 +927,12 @@ export async function runGate(
         now: () => now().getTime(),
         windowMs: push.windowMs,
         ...(apns === undefined ? {} : { apns }),
+        onAlert: (result) => {
+          seen.alert = result
+        },
+        onApnsKey: (accepted) => {
+          seen.apnsKey = accepted
+        },
       })
     }
     let profileAudit: ProfileAudit | undefined
@@ -970,7 +984,9 @@ export async function runGate(
         ? undefined
         : fileHelper(helperCopy, sessionBridge)
     const fileReads =
-      nativeFiles === undefined ? undefined : createFileReads(db, nativeFiles)
+      nativeFiles === undefined
+        ? undefined
+        : createFileReads(db, nativeFiles, seen)
     // FileVault refuses to open without the explicit development flag.
     const mail =
       config.bridge === undefined
@@ -978,6 +994,9 @@ export async function runGate(
         : createProtonBridge({
             config: config.bridge.config,
             vault: openVault(config.bridge.vault),
+            onCertificate: (trusted) => {
+              seen.bridgeCertificateChanged = !trusted
+            },
           })
     const gmailOptions =
       config.gmail === undefined
@@ -985,6 +1004,7 @@ export async function runGate(
         : {
             db,
             vault: openVault(config.gmail.vault),
+            seen,
             clientId: config.gmail.clientId,
           }
     const gmail =
@@ -995,6 +1015,7 @@ export async function runGate(
         : {
             db,
             vault: openVault(config.egress.vault),
+            seen,
             clientIds: config.egress.clientIds,
           }
     const readProbes: Record<string, ConnectorProbe> =
@@ -1080,8 +1101,12 @@ export async function runGate(
       config.supervisorSocketPath === undefined
         ? undefined
         : createSupervisorClient({ socketPath: config.supervisorSocketPath })
-    const secretVault =
+    const openedVault =
       config.vault === undefined ? undefined : openVault(config.vault)
+    const stored = createStored(openedVault, () => now().getTime())
+    // Every sign-in, key and link the app takes goes in through it, so `stored` sees each change.
+    const secretVault =
+      openedVault === undefined ? undefined : stored.watch(openedVault)
     const bridgePin = config.bridge?.config
     const bridge =
       bridgePin?.certificateSha256 === undefined ||
@@ -1106,8 +1131,7 @@ export async function runGate(
             webOrigin: config.webAuthn.origin,
             clientIds: config.google.clientIds,
             probes,
-            reviewedManifest: (connector: string) =>
-              readReviewedManifest(config.dataDir, connector),
+            reviewedManifest: reviewed,
           }
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
@@ -1138,16 +1162,51 @@ export async function runGate(
             db: gate.db,
             ...(secretVault === undefined ? {} : { vault: secretVault }),
             ...(pass === undefined ? {} : { pass }),
+            seen,
           },
           vendor
         ),
+      onVendor: (vendor, answer) => seen.vendors.set(vendor, answer),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       sensitivity: () => gate.policy.sensitivity,
       headroom: config.headroom ?? headroomAddress({}),
       log,
     })
+    const coreFacts = createCoreFacts()
+    const facts = () =>
+      healthFacts({
+        db: gate.db,
+        seen,
+        stored,
+        vault: secretVault,
+        core: coreFacts,
+        reviewed,
+        configured: {
+          gmail: {
+            read: config.egress?.clientIds[GMAIL_CONNECTOR] !== undefined,
+            write: config.gmail !== undefined,
+          },
+          drive: config.egress?.clientIds[DRIVE_CONNECTOR] !== undefined,
+          simplefin: basicUrlConnectors.includes(SIMPLEFIN_CONNECTOR),
+          fileHelper: nativeFiles !== undefined,
+          pass:
+            config.passCli === undefined
+              ? "missing"
+              : pass === undefined
+                ? "changed"
+                : "ready",
+          alertKey: push === undefined ? undefined : VAPID_KEY,
+          apns: push?.apns !== undefined,
+          assistant: config.assistant?.surfaces,
+        },
+        log,
+        now,
+      })
     const state = () => ({
       inference,
+      seen,
+      coreFacts,
+      facts,
       probes,
       ...(messages === undefined ? {} : { messages }),
       ...(google === undefined ? {} : { google }),
@@ -1167,8 +1226,7 @@ export async function runGate(
       },
       profileAudit,
       backupStampPath: config.backupStampPath ?? defaultBackupStampPath(),
-      reviewedManifest: (connector: string) =>
-        readReviewedManifest(config.dataDir, connector),
+      reviewedManifest: reviewed,
       ...(supervisor === undefined ? {} : { supervisor }),
       notifyPending: notifier?.notifyPending,
       ...(push === undefined
@@ -1287,8 +1345,7 @@ export async function runGate(
       egressProxy = await startEgressProxy({
         ...egressOptions,
         port: config.egress.port,
-        reviewedManifest: (connector) =>
-          readReviewedManifest(config.dataDir, connector),
+        reviewedManifest: reviewed,
         now: () => now().getTime(),
       })
     }
@@ -1342,11 +1399,13 @@ export async function runGate(
       })
       assistantAgent = startAssistantAgent({
         setting: config.assistant,
+        lastCallAt: lastToolCall(db),
         token: () => vault.get(ASSISTANT_TOKEN_KEY),
         handle: server.handle,
         toolsFingerprint: server.fingerprint,
         log,
       })
+      seen.assistant = assistantAgent.status
     }
     log("started", {
       socket: config.socketPath,

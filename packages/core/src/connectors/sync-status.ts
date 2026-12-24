@@ -11,6 +11,12 @@ export function syncFailureReason(error: unknown): SyncFailureReason {
   return error instanceof EntityRequiredError ? "entity_required" : "run_failed"
 }
 
+const REFUSED_WRITES = 3
+
+/** Whether SQLite itself refused, as with a full disk or a damaged file. */
+const fromIndex = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === "ERR_SQLITE_ERROR"
+
 /** What a sync runtime tells the board about each run it makes. */
 export type SyncStatusRecorder = {
   /** A run that read the connector to the end. */
@@ -28,6 +34,8 @@ export type SyncRecord = {
   failures: number
   /** The last run's reason, while it failed. */
   reason?: SyncFailureReason
+  /** At least one run ended well since core started. */
+  synced: boolean
   /** The last tick found nothing to read. */
   idle: boolean
   /** When the last good run ended, or when the sync was started if there was none yet. */
@@ -47,7 +55,10 @@ export function createSyncStatusBoard(now: () => Date = () => new Date()): {
   /** Names a sync that core has started, and how often it reads. */
   started: (name: string, everyMs: number) => void
   records: () => SyncRecord[]
+  /** Several runs in a row ended in the index refusing a write, whichever sync it was. */
+  indexFailing: () => boolean
 } {
+  let refusedWrites = 0
   const rows = new Map<string, Row>()
   const records = new Map<string, SyncRecord>()
   const note = (name: string, change: (last: SyncRecord) => SyncRecord) => {
@@ -60,12 +71,15 @@ export function createSyncStatusBoard(now: () => Date = () => new Date()): {
         name,
         everyMs,
         failures: 0,
+        synced: false,
         idle: false,
         since: now().getTime(),
       }),
+    indexFailing: () => refusedWrites >= REFUSED_WRITES,
     records: () => [...records.values()],
     recorder: {
       synced: (name) => {
+        refusedWrites = 0
         rows.set(name, {
           name,
           outcome: "synced",
@@ -75,12 +89,14 @@ export function createSyncStatusBoard(now: () => Date = () => new Date()): {
           name,
           everyMs,
           failures: 0,
+          synced: true,
           idle: false,
           since: now().getTime(),
         }))
       },
       failed: (name, error) => {
         const reason = syncFailureReason(error)
+        if (fromIndex(error)) refusedWrites += 1
         rows.set(name, {
           name,
           outcome: "failed",

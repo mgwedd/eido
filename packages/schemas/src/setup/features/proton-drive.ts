@@ -46,7 +46,7 @@ export const protonDrive = defineFeature({
       codes: {
         some: {
           level: "ok",
-          says: "eido may read {detail} Proton Drive folders.",
+          says: "Proton Drive folders eido may read: {detail}.",
         },
         none: { level: "off", says: "No Proton Drive folder is added." },
         "no-link": {

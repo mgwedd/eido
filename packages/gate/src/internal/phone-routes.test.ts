@@ -4570,6 +4570,12 @@ describe("tierRefusal", () => {
 
 describe("phoneHandler: admin routes (#659)", () => {
   const JOBS = { processes: [], tasks: [] }
+  const SETUP: StackSetup = {
+    install: { platform: "darwin", plane: "single" },
+    facts: [],
+    records: [],
+    repaired: [],
+  }
   const seen: string[] = []
 
   beforeEach(() => {
@@ -4593,6 +4599,10 @@ describe("phoneHandler: admin routes (#659)", () => {
       writeSettings: answer("writeSettings", { sha256: null, settings: {} }),
       loginItem: answer("loginItem", { enabled: false }),
       setLoginItem: answer("setLoginItem", { enabled: true }),
+      setup: answer("setup", SETUP),
+      recordSetup: answer("recordSetup", SETUP),
+      changeSettings: answer("changeSettings", SETUP),
+      repair: answer("repair", SETUP),
     }
   })
 

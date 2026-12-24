@@ -1,6 +1,7 @@
 import {
   composeSetup,
   FEATURES,
+  newlyProved,
   validateSetupRecordRequest,
   validateSetupRepairRequest,
   validateSetupSettingsRequest,
@@ -46,11 +47,50 @@ async function macSetup(
 
 async function composed(
   state: PhoneState,
-  mac: StackSetup | undefined,
-  status = 200
+  mac: StackSetup,
+  status: number
 ): Promise<Reply> {
   const facts = await (state.facts ?? NO_FACTS)()
   return { status, body: composeSetup(FEATURES, mac, facts) }
+}
+
+const recording = new WeakSet<SupervisorClient>()
+
+/**
+ * Has the supervisor write down the steps that a fact of the gate's or core's proves and nobody
+ * recorded; it does the same for its own facts. Without the record, a later version of the step
+ * could not be shown again to a person who set it up long ago. Nobody waits for it.
+ */
+async function recordProved(
+  supervisor: SupervisorClient,
+  mac: StackSetup,
+  facts: readonly Fact[]
+): Promise<void> {
+  if (recording.has(supervisor)) return
+  recording.add(supervisor)
+  try {
+    for (const { step, version, state } of newlyProved(
+      FEATURES,
+      facts,
+      mac.records,
+      mac.install,
+      new Date().toISOString()
+    ))
+      await supervisor.recordSetup({ step, version, state })
+  } catch (error) {
+    // The next look at the page tries again.
+    supervisorFailure(error)
+  } finally {
+    recording.delete(supervisor)
+  }
+}
+
+async function page(state: PhoneState): Promise<Reply> {
+  const mac = await macSetup(state.supervisor)
+  const facts = await (state.facts ?? NO_FACTS)()
+  if (state.supervisor !== undefined && mac !== undefined)
+    void recordProved(state.supervisor, mac, facts)
+  return { status: 200, body: composeSetup(FEATURES, mac, facts) }
 }
 
 /**
@@ -73,7 +113,8 @@ export function settingsRefusal(
     return "a setting is listed twice"
   for (const { key, value } of set) {
     const named = fields.filter((field) => field.key === key)
-    if (named.length === 0) return `${key} is not a setting eido can change here`
+    if (named.length === 0)
+      return `${key} is not a setting eido can change here`
     if (
       !named.some((field) => field.value === undefined || field.value === value)
     )
@@ -103,7 +144,7 @@ export async function setupRoute(
   request: GateRequest
 ): Promise<Reply> {
   const { supervisor } = state
-  if (path === "/setup") return composed(state, await macSetup(supervisor))
+  if (path === "/setup") return page(state)
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
   if (supervisor === undefined)
@@ -119,7 +160,8 @@ export async function setupRoute(
         if (!checked.ok) return invalid("a setup record", checked.errors)
         return await composed(
           state,
-          await supervisor.recordSetup(checked.value)
+          await supervisor.recordSetup(checked.value),
+          200
         )
       }
       case "/setup/settings": {

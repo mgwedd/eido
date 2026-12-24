@@ -52,7 +52,7 @@ async function readKey(
         status: error instanceof PassError ? error.code : "not_readable",
       }
     }
-  if (seen !== undefined) seen.pass = found.status
+  seen?.pass.set(reference.vendor, found.status)
   append(db, {
     actor: "gate",
     action: "pass.read",

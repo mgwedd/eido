@@ -3,7 +3,11 @@ import type { GateConnectorHealth } from "@eido/schemas"
 import { createHealthAwareSync, dailyBudgetSpent } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 import type { SyncStatusRecorder } from "../sync-status"
-import { countUnassignedAccounts, pendingBackfillAccounts } from "./accounts"
+import {
+  countUnassignedAccounts,
+  listSimpleFinAccounts,
+  pendingBackfillAccounts,
+} from "./accounts"
 import { scrubUrls, SimpleFinError } from "./client"
 import type { SimpleFinClient } from "./client"
 import { SIMPLEFIN_CONNECTOR } from "./config"
@@ -54,6 +58,11 @@ export interface SimpleFinRuntime {
    * assignment shows at once) and the last run's SimpleFIN errors, or the reason it failed locally.
    */
   messages: () => readonly string[]
+  /**
+   * How many accounts are stored, how many of them wait for the owner to say whose they are, and
+   * whether SimpleFIN named a problem with a bank at the last read.
+   */
+  accounts: () => { stored: number; waiting: number; bankProblem: boolean }
   /** When the next scheduled sync starts (now, when one is due), as an ISO time. */
   nextSyncAt: () => string
   /** Resolves once no sync or backfill is running. */
@@ -212,6 +221,11 @@ export function createSimpleFinRuntime(
       localFailure === undefined
         ? healthMessages(countUnassignedAccounts(options.db), errors)
         : [localFailure],
+    accounts: () => ({
+      stored: listSimpleFinAccounts(options.db).length,
+      waiting: countUnassignedAccounts(options.db),
+      bankProblem: errors.length > 0,
+    }),
     nextSyncAt,
     idle: async () => {
       await running
