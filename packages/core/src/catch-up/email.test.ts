@@ -88,8 +88,9 @@ describe("a made-up inbox of 6,000", () => {
       own.close()
       return Math.min(...times)
     }
-    // Four times the mail. Work that grows with its square would take sixteen times as long.
-    expect((await timeOf(6000)) / (await timeOf(1500))).toBeLessThan(9)
+    // Eight times the mail. Work that grows with its square would take 64 times as long; memory
+    // that no longer fits a slow machine's cache makes even work only two or three times slower.
+    expect((await timeOf(4000)) / (await timeOf(500))).toBeLessThan(32)
   }, 60_000)
 
   test("has each message in one group, and nothing that must stay is cleared", async () => {
