@@ -68,6 +68,18 @@ describe("a card the chat opens by itself", () => {
     ])
   })
 
+  test("leaves the card of its own kind that the owner is in open beside it", () => {
+    const log = after(
+      opens("1", "waiting"),
+      opens("2", "waiting", { unasked: true })
+    )
+    expect(cards(log)).toEqual([
+      ["1", false],
+      ["2", false],
+    ])
+    expect(activeCard(log)?.id).toBe("1")
+  })
+
   test("one the owner opens takes the keyboard and the full size", () => {
     const log = after(
       opens("1", "bills", { full: true }),
@@ -78,5 +90,33 @@ describe("a card the chat opens by itself", () => {
       "2",
       { id: "2", focus: "2" },
     ])
+  })
+})
+
+describe("the answer to a question that was stopped", () => {
+  const turn = (id: string, status: "running" | "error"): ChatAction => ({
+    type: "turn",
+    id,
+    turn:
+      status === "running"
+        ? { status, question: id }
+        : { status, question: id, reason: "other" },
+  })
+  const order = (log: ChatLog) => log.entries.map((entry) => entry.id)
+
+  test("goes before the question asked since, which stays the latest", () => {
+    const log = after(
+      turn("first", "running"),
+      { type: "drop-turn", id: "first" },
+      turn("second", "running"),
+      turn("first", "error")
+    )
+    expect(order(log)).toEqual(["first", "second"])
+  })
+
+  test("goes last once nothing is being asked", () => {
+    expect(
+      order(after(turn("second", "error"), turn("first", "error")))
+    ).toEqual(["second", "first"])
   })
 })

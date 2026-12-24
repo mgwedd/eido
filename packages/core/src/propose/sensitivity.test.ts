@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { sensitiveText } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
 import type {
   CompleteOptions,
@@ -5,7 +7,11 @@ import type {
   ModelClient,
 } from "../inference/types"
 import "../parsers/no-network"
-import { classifyIntentSensitivity, classifySensitivity } from "./sensitivity"
+import {
+  SENSITIVE_TERMS,
+  classifyIntentSensitivity,
+  classifySensitivity,
+} from "./sensitivity"
 
 function fakeModel(
   handler: (
@@ -55,6 +61,62 @@ describe("core sensitivity classifier", () => {
     it("leaves ordinary synthetic text unflagged", async () => {
       const res = await classifySensitivity("buy printer paper")
       expect(res).toBeUndefined()
+    })
+  })
+
+  describe("the shipped words", () => {
+    const parsed: unknown = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../gate/config/sensitivity.default.json",
+          import.meta.url
+        ),
+        "utf8"
+      )
+    )
+    const config = parsed as { terms: Record<string, string[]> }
+    // Core goes by its own list only until the gate has said the owner's.
+    const lists = [SENSITIVE_TERMS, config.terms]
+
+    it.each([
+      "Divorce papers",
+      "Custody hearing",
+      "Separation agreement",
+      "Dialysis, 9 AM",
+      "Pregnancy scan",
+      "Chemotherapy, round 2",
+      "HIV test",
+      "Bankruptcy filing",
+      "Addiction support group",
+      "Therapy with Dana",
+      "Eviction notice",
+      "Immigration interview",
+      "Call the debt collector",
+    ])("find what no model looks at in a title: %s", (title) => {
+      for (const terms of lists) expect(sensitiveText(title, terms)).toBe(true)
+    })
+
+    it("leave ordinary titles alone", () => {
+      const titles = [
+        "Water the plot",
+        "Move the seedlings to the greenhouse",
+        "Dinner with Dana and Kai",
+        "Return the library books",
+        "Renew the parking permit",
+        "Paint the shed roof",
+        "Order a visa photo",
+        "Pay the water bill",
+        "Swim practice",
+        "Kitchen rehab: pick tiles",
+        "Probation period review for the new hire",
+        "Adopt the new watering plan",
+        "Plan the anniversary trip",
+        "Visual aids for the talk",
+      ]
+      for (const terms of lists)
+        expect(titles.filter((title) => sensitiveText(title, terms))).toEqual(
+          []
+        )
     })
   })
 

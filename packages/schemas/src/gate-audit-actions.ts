@@ -118,6 +118,8 @@ const LABELS = {
   "clean.restored": "Put the real details back into an answer you pasted",
   "access.rules.changed": "You changed who gets what",
   "access.narrowed": "You took some access away",
+  "access.open_refused": "Refused to open access without your passkey",
+  "changes.many": "Many changes in a few minutes, so you were alerted",
   "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "inference.routes.changed": "You changed which AI models are used",
@@ -207,11 +209,13 @@ const PUSH_SUBJECTS = {
   "": "approvals waiting",
   execution_: "a change that did not run",
   connector_: "a connector that stopped",
+  changes_: "many changes in a few minutes",
   recovery_: "account recovery",
   probe_: "a delivery test",
   apns_pending_: "approvals waiting",
   apns_execution_: "a change that did not run",
   apns_connector_: "a connector that stopped",
+  apns_changes_: "many changes in a few minutes",
   apns_recovery_: "account recovery",
 } as const
 

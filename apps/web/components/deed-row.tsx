@@ -70,7 +70,13 @@ export function DeedLines({
         onUndoSettled={onUndoSettled}
       />
     ) : (
-      <ActivityRun key={run.of.id} run={run.of} onSettled={onUndoSettled} />
+      <ActivityRun
+        key={run.of.id}
+        run={run.of}
+        entries={run.entries}
+        todos={todos}
+        onSettled={onUndoSettled}
+      />
     )
   )
 }

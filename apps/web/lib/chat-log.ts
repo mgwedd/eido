@@ -139,6 +139,8 @@ function openCard(
     }
     // The one the owner has full size stays there, and is a fold once they close it.
     if (unasked && entry.id === log.full) return [fold]
+    // Nor does what opens by itself take a card from the owner while they are in it.
+    if (unasked && entry.id === log.active && !entry.folded) return [entry]
     return entry.folded || entry.id === last ? [] : [fold]
   })
   const words: ChatEntry[] =
@@ -161,14 +163,22 @@ function openCard(
 }
 
 function withTurn(log: ChatLog, id: string, turn: TurnState): ChatLog {
-  const known = log.entries.some((entry) => entry.id === id)
+  const said: ChatEntry = { type: "turn", id, turn }
+  if (log.entries.some((entry) => entry.id === id))
+    return {
+      ...log,
+      entries: log.entries.map((entry) => (entry.id === id ? said : entry)),
+    }
+  // The answer to a stopped question goes before the one asked since, which stays the latest.
+  const asked = log.entries.findIndex(
+    (entry) => entry.type === "turn" && entry.turn.status === "running"
+  )
   return {
     ...log,
-    entries: known
-      ? log.entries.map((entry) =>
-          entry.id === id ? { type: "turn", id, turn } : entry
-        )
-      : [...log.entries, { type: "turn", id, turn }],
+    entries:
+      asked === -1
+        ? [...log.entries, said]
+        : [...log.entries.slice(0, asked), said, ...log.entries.slice(asked)],
   }
 }
 

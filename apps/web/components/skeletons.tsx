@@ -40,8 +40,8 @@ export function AccessEditorSkeleton({ compact }: { compact: boolean }) {
     return (
       <div className="flex flex-col gap-3 px-4 pb-4">
         <Skeleton className="h-11 w-full" />
-        <Skeleton className="h-96 w-full" />
         <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-96 w-full" />
       </div>
     )
   return (

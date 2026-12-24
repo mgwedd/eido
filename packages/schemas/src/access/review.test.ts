@@ -10,10 +10,10 @@ const today: GateAccessRules = {
   dial: 0,
   groups: [
     {
-      id: "yard",
+      id: "greenhouse",
       kind: "company",
-      name: "Harbor Yachts",
-      match: ["yard.example"],
+      name: "Greenhouse Supply",
+      match: ["greenhouse.example"],
       about: "",
       areas: ["email"],
     },
@@ -27,7 +27,7 @@ const today: GateAccessRules = {
       act: 1,
     },
     { party: "claude", thing: "area:email", see: 0, hide: [], act: 2 },
-    { party: "claude", thing: "group:yard", act: 1 },
+    { party: "claude", thing: "group:greenhouse", act: 1 },
     { party: "eido", thing: "area:docs", act: 1 },
   ],
 }

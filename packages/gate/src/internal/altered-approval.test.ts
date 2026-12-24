@@ -817,8 +817,22 @@ describe("never a second send", () => {
     expect([reply.status, code(reply)]).toEqual([409, "already_decided"])
   })
 
-  it("is not held back by another email, or by the same one from before", async () => {
-    proposed()
+  it("offers nothing while the same email from before waits, or once that one went out since", async () => {
+    const before = proposed()
+    const id = await altered()
+    expect((await view(id)).resend).toBe("already_again")
+    approveOnly(before)
+    await call("POST", `/executions/${before}/retry`)
+    expect(stateOf(before)).toBe("executed")
+    expect((await view(id)).resend).toBe("already_again")
+    expect((await resend(id)).status).toBe(409)
+  })
+
+  it("is not held back by another email, or by the same one sent before", async () => {
+    const before = proposed()
+    approveOnly(before)
+    await call("POST", `/executions/${before}/retry`)
+    expect(stateOf(before)).toBe("executed")
     const id = await altered()
     proposed(email("Another text"))
     expect((await view(id)).resend).toBe("available")

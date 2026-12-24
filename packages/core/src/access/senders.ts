@@ -2,7 +2,6 @@ import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import { isPersonalDomain, matchEntry } from "@eido/schemas"
 import type { AssistantWorkAccess } from "@eido/gate"
-import type { AccessArea } from "@eido/schemas"
 import { sentMailUnknown } from "../connectors/mail/sent"
 import { senderKey } from "../mail/marks"
 import { automated } from "../obligations/replies"
@@ -33,13 +32,28 @@ export type UnaskedMail = NonNullable<AssistantWorkAccess["unasked"]>
 /** How far the date on a mail can be from when eido began to send it. */
 const NEAR_MS = 86_400_000
 
+/** Who a mail is from: `own` when the owner sent it. */
+export interface MailAuthor {
+  address: string
+  own: boolean
+}
+
 export interface SenderReader {
+  /**
+   * Who a mail is really from, by its document id, as far as eido can say: exactly one sender, no
+   * failed check of the mail against its domain, and the owner only for mail read from their sent
+   * folder. Undefined for any other: then nobody on it may open anything.
+   */
+  authorOf: (sha256: string) => MailAuthor | undefined
   /** Of a mail, by its document id. */
   ofMail: (sha256: string) => SenderKinds
   /** Of a text conversation with these people. */
   ofChat: (chat: string, people: readonly string[]) => SenderKinds
   /** Of someone the owner typed into the test bench, who has no mail or conversation there. */
-  ofTyped: (area: AccessArea, addresses: readonly string[]) => SenderKinds
+  ofTyped: (
+    area: "email" | "texts",
+    addresses: readonly string[]
+  ) => SenderKinds
   /** Changes when a sender may have moved to another kind. */
   stamp: () => string
 }
@@ -240,24 +254,34 @@ export function createSenderReader(
      WHERE d.ingested_at < ?`
   )
 
+  function authorOf(sha256: string): MailAuthor | undefined {
+    const from = people(sha256).filter((one) => one.role === "from")
+    const address = parseAddress(from[0]?.address ?? "")
+    if (address === null || from.length > 1) return undefined
+    // A mail that only says it is the owner's could be from anyone.
+    if (own().has(address))
+      return sent.get(sha256) === undefined ? undefined : { address, own: true }
+    return forged.get(sha256) === undefined
+      ? { address, own: false }
+      : undefined
+  }
+
   return {
+    authorOf,
     ofChat,
     ofMail(sha256) {
-      const from = people(sha256).filter((one) => one.role === "from")
-      const sender = parseAddress(from[0]?.address ?? "")
-      if (sender === null || from.length > 1) return undefined
-      // The owner is no kind of sender. A mail that only says it is theirs could be from anyone.
-      if (own().has(sender))
-        return sent.get(sha256) === undefined ? undefined : []
-      if (forged.get(sha256) !== undefined) return undefined
-      const kinds = knownBy(sender)
-      const machine = marked(sender) || byMachine(sha256, sender)
+      const author = authorOf(sha256)
+      if (author === undefined) return undefined
+      // The owner is no kind of sender.
+      if (author.own) return []
+      const kinds = knownBy(author.address)
+      const machine =
+        marked(author.address) || byMachine(sha256, author.address)
       return kinds === undefined || machine === undefined
         ? undefined
         : [...kinds, ...(machine ? [BULK] : [])]
     },
     ofTyped(area, addresses) {
-      if (area !== "email" && area !== "texts") return []
       const [typed] = addresses
       if (typed === undefined || addresses.length > 1) return undefined
       if (area === "texts") {

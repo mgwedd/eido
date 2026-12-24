@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAssistantReplyTracking",
-  "description": "Core's answer to a reply_tracking job (#1337): how many open mail threads the owner owes a reply to and is waiting on, the age in whole days of the oldest of each, and the oldest open threads with their counterparty's display name, subject and age. It never holds an address, message text or an attachment. The gate withholds any thread whose name or subject its sensitivity rules flag before a remote client sees it.",
+  "description": "Core's answer to a reply_tracking job (#1337): how many open mail threads the owner owes a reply to and is waiting on, the age in whole days of the oldest of each, and the oldest open threads with their counterparty's display name, subject and age. It never holds an address, message text or an attachment. The gate withholds any thread whose name or subject its sensitivity rules flag, and one that is sensitive where the owner hides that, before a remote client sees it.",
   "type": "object",
   "properties": {
     "owed": {
@@ -96,6 +96,10 @@
                 "type": "null"
               }
             ]
+          },
+          "sensitive": {
+            "type": "boolean",
+            "description": "Whether the model on the Mac judged any mail of the thread to be about a sensitive subject, from what it judged before (ADR 0023). One it did not judge counts as sensitive, and so does a thread without this."
           }
         },
         "required": ["direction", "counterparty", "subject", "days"],

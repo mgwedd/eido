@@ -12,7 +12,7 @@ import {
   TraceCollapsibleTrigger,
 } from "@eido/ui/components/trace"
 import { ActivityHistory } from "@/components/activity-history"
-import { ActivityRun } from "@/components/activity-run"
+import { ActivityRun, UndoRun } from "@/components/activity-run"
 import {
   DaySection,
   FoldButton,
@@ -25,7 +25,7 @@ import {
   useNotRun,
 } from "@/components/exec-outcome-section"
 import { ActivityRowsSkeleton } from "@/components/skeletons"
-import type { ThingSize } from "@/components/things/context"
+import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
@@ -52,6 +52,7 @@ import {
   latestDeeds,
   loadAudit,
   loadChain,
+  loadRun,
   mergePage,
   mergeRefresh,
   nextCursor,
@@ -63,7 +64,10 @@ import {
 } from "@/lib/activity"
 import {
   activityLines,
+  changesText,
+  kindsText,
   mergeRuns,
+  partyName,
   type ActivityLine,
 } from "@/lib/activity-runs"
 import { loadConnectors } from "@/lib/connectors"
@@ -330,6 +334,25 @@ function ActivityRow({
   )
 }
 
+/** The rows of an opened run, which names its to-dos as the rest of the list does. */
+function RunRows({
+  entries,
+  onUndoSettled,
+}: {
+  entries: readonly AuditEntry[]
+  onUndoSettled: () => void
+}) {
+  const todos = useThingsTodos(entries)
+  return entries.map((entry) => (
+    <ActivityRow
+      key={entry.seq}
+      entry={entry}
+      todos={todos}
+      onUndoSettled={onUndoSettled}
+    />
+  ))
+}
+
 function EntryGroups({
   entries,
   runs,
@@ -367,9 +390,13 @@ function EntryGroups({
                 <ActivityRun
                   key={run.of.id}
                   run={run.of}
+                  entries={run.entries}
+                  todos={todos}
                   onSettled={onUndoSettled}
                 >
-                  {run.entries.map(row)}
+                  {(changes) => (
+                    <RunRows entries={changes} onUndoSettled={onUndoSettled} />
+                  )}
                 </ActivityRun>
               )
             })}
@@ -468,6 +495,8 @@ function ActivityBody({
 const CARD_STOPS = 3
 const CARD_DEEDS = 3
 const CARD_OWN = 5
+
+const NO_ENTRIES: readonly AuditEntry[] = []
 
 const isFailed = ({ status }: { status: string }) =>
   status === "error" || status === "offline"
@@ -582,7 +611,10 @@ function LatestDeeds({
     ...yours.slice(0, CARD_DEEDS),
     ...(open ? own.slice(0, CARD_OWN).map(({ entry }) => entry) : []),
   ]
-  const todos = useThingsTodos(shown)
+  const todos = useThingsTodos([
+    ...shown,
+    ...(open ? own.flatMap(({ run }) => run?.entries ?? []) : []),
+  ])
   const oldest = entries.at(-1)
   const rows = (lines: readonly ActivityLine[]) => (
     <DeedLines lines={lines} todos={todos} onUndoSettled={onUndoSettled} />
@@ -710,16 +742,105 @@ function ActivityList() {
   )
 }
 
-/** What eido did: a short card, the whole record at full size, or one change with every step. */
+/** One run by itself, where an alert about many changes leads: Undo, Stop and all it changed. */
+function ActivityRunAlone({ runId, size }: { runId: string; size: ThingSize }) {
+  const load = React.useCallback(
+    (signal: AbortSignal) => loadRun(runId, signal),
+    [runId]
+  )
+  const { state, retry, refresh } = useRead(load)
+  const { entries, run } =
+    state.status === "ready" ? state : { entries: NO_ENTRIES, run: undefined }
+  const todos = useThingsTodos(entries)
+  useThingTitle(
+    run === undefined
+      ? null
+      : `${partyName(run.party)} made ${changesText(run.changes)}`
+  )
+  const shown = size === "card" ? entries.slice(0, CARD_OWN) : entries
+  const hidden = entries.length - shown.length
+  return (
+    <div className="flex flex-col gap-4">
+      {run === undefined ? null : (
+        <div className="flex flex-col">
+          <p className="text-sm text-muted-foreground">
+            {`${kindsText(run.kinds)}, `}
+            <time dateTime={run.to}>{formatDayTime(run.to)}</time>
+          </p>
+          <UndoRun
+            run={run}
+            entries={entries}
+            todos={todos}
+            onSettled={refresh}
+            onSignedOut={signedOut}
+          />
+        </div>
+      )}
+      {state.status === "loading" ? (
+        <>
+          <p role="status" className="sr-only">
+            Loading the changes…
+          </p>
+          <ActivityRowsSkeleton />
+        </>
+      ) : null}
+      {state.status === "error" || state.status === "offline" ? (
+        <ReadProblem text="Couldn't load these changes." onRetry={retry} />
+      ) : null}
+      {state.status === "ready" && entries.length === 0 ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Nothing was changed here.
+        </p>
+      ) : null}
+      {shown.length > 0 ? (
+        <ul className="flex flex-col divide-y">
+          {shown.map((entry) => (
+            <ActivityRow
+              key={entry.seq}
+              entry={entry}
+              todos={todos}
+              onUndoSettled={refresh}
+            />
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap gap-x-4">
+        {hidden > 0 ? (
+          <Link
+            href={thingHref("done", { run: runId }, { full: true })}
+            className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+          >
+            {`${String(hidden)} more`}
+          </Link>
+        ) : null}
+        <Link
+          href={thingHref("done")}
+          className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+        >
+          What eido did
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * What eido did: a short card, the whole record at full size, one change with every step, or the
+ * run a change belongs to.
+ */
 function ActivityView({
   intentId,
+  runId,
   size = "full",
 }: {
   intentId?: string | undefined
+  runId?: string | undefined
   size?: ThingSize
 }) {
   if (intentId !== undefined && intentId !== "")
     return <ActivityHistory key={intentId} intentId={intentId} />
+  if (runId !== undefined && runId !== "")
+    return <ActivityRunAlone key={runId} runId={runId} size={size} />
   return size === "card" ? <DoneSummary /> : <ActivityList />
 }
 

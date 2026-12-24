@@ -1,3 +1,4 @@
+import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { displayName } from "@/lib/connectors"
 import {
   canSettle,
@@ -32,20 +33,19 @@ type Reason = { text: string; link?: NotRunCopy["link"] }
 /**
  * Every code the gate's executor leaves on an approved write that did not run, in plain words
  * (`packages/gate/src/internal/executor.ts` and the writers it calls). `place` is the app the write
- * goes to. A refused write says "retry", since its approval still stands; a failed one is over, so
+ * goes to, `rule` the access rule about it. A refused write says "retry", since its approval still stands; a failed one is over, so
  * its step is to ask again.
  */
-const REASONS: Readonly<Record<string, (place: string) => Reason>> = {
+const REASONS: Readonly<
+  Record<string, (place: string, rule: NotRunCopy["link"]) => Reason>
+> = {
   not_started: () => ({
     text: "Approved, but it never ran. Nothing was sent. Retry to run it now.",
   }),
-  closed: () => ({
-    text: "Your access rules no longer let this be done, so it was let go. Nothing was done.",
-    link: ACCESS,
-  }),
-  asks_now: () => ({
-    text: "Your access rules now ask you first, so it did not run. Ask for it again, then approve it.",
-    link: ACCESS,
+  closed: (_, rule) => ({ text: CLOSED_TEXT, link: rule ?? ACCESS }),
+  asks_now: (_, rule) => ({
+    text: "Not done. Your rule now asks you first. Ask for it again, then approve it.",
+    link: rule ?? ACCESS,
   }),
   already_again: () => ({
     text: "It was asked for again meanwhile, so this one was not sent.",
@@ -180,7 +180,7 @@ export function notRunCopy(
   }
   const reason =
     item.code !== undefined && Object.hasOwn(REASONS, item.code)
-      ? REASONS[item.code]?.(place)
+      ? REASONS[item.code]?.(place, ruleOf(item))
       : undefined
   return {
     label: isAltered(item)

@@ -2031,9 +2031,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
-          return replyTracking(db, new Date())
+          return replyTracking(db, new Date(), await look.sensitive(signal))
         case "look":
           return look.look(job, signal)
+        case "look_find":
+          return look.find(job, signal)
         case "look_texts":
           return look.texts(job, signal)
         case "ask": {
@@ -2119,7 +2121,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             tryAccess(
               request,
               await accessModel(),
-              ahead.terms(),
+              ahead.sensitiveWords(),
               accessItems.senders,
               signal
             ),

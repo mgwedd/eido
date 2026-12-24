@@ -1,11 +1,19 @@
-import { maskedText, maskText, seeZone } from "@eido/schemas"
+import {
+  decide,
+  maskedText,
+  maskText,
+  parseThing,
+  seeZone,
+} from "@eido/schemas"
 import type {
   AccessArea,
   AccessDecision,
   AccessFacts,
   AccessTopicMatches,
+  GateAccessGroup,
+  GateAssistantLookFacts,
 } from "@eido/schemas"
-import { decideItem } from "../decisions/places"
+import { decideItem, NOBODY } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { AssistantContext } from "./types"
 
@@ -30,15 +38,20 @@ export type Shown = {
 
 /**
  * Who an item core reports is from and with. A chat is named by a number or by an address, so each
- * is tried as both. The kinds of sender are what core knows of whoever sent it: without them,
- * nobody could tell, which only closes.
+ * is tried as both. Whoever else is on it only closes. The kinds of sender are what core knows of
+ * whoever sent it: without them, nobody could tell, which only closes too.
  */
-export const factsOf = (
-  addresses: readonly string[],
-  senderKinds?: readonly string[]
-): AccessFacts => ({
+export const factsOf = ({
+  addresses,
+  others = [],
+  senderKinds,
+}: Pick<
+  GateAssistantLookFacts["items"][number],
+  "addresses" | "others" | "senderKinds"
+>): AccessFacts => ({
   addresses,
   handles: addresses,
+  others,
   ...(senderKinds === undefined ? {} : { senderKinds }),
 })
 
@@ -88,6 +101,83 @@ export function showItem(
       value !== null && level.hide.includes("when") ? HIDDEN : value,
   }
 }
+
+/** The areas where an item says who sent it, so where a line for someone can speak of it. */
+const SENT: readonly AccessArea[] = ["email", "texts"]
+
+/** Whether a line for a group can speak of an item there. An event with guests may be anyone's. */
+const counts = (kind: GateAccessGroup["kind"], area: AccessArea): boolean =>
+  SENT.includes(area) ||
+  kind === "topic" ||
+  (kind === "sender" && area === "calendar")
+
+/**
+ * Every reading the party could get in an area: of all of it first, then of what each line in
+ * force there is about. An item in several of these gets the more private of them.
+ */
+export function readings(
+  { access, party }: Pick<Access, "access" | "party">,
+  area: AccessArea
+): [AccessDecision, ...AccessDecision[]] {
+  const { layers } = access()
+  const groups = new Set(
+    layers
+      .flatMap((layer) => layer.groups)
+      .filter((group) => counts(group.kind, area))
+      .map((group) => group.id)
+  )
+  const lines = layers
+    .flatMap((layer) => layer.lines)
+    .filter((line) => line.party === party && line.see !== undefined)
+  return [
+    decideItem(layers, party, SENT.includes(area) ? { area } : ownItem(area)),
+    ...lines.flatMap(({ thing }): AccessDecision[] => {
+      const parsed = parseThing(thing)
+      if (parsed?.kind === "item" && parsed.area === area)
+        return [decideItem(layers, party, { ...ownItem(area), id: parsed.id })]
+      if (
+        parsed?.kind !== "group" ||
+        (parsed.area !== undefined && parsed.area !== area) ||
+        !parsed.ids.every((id) => groups.has(id))
+      )
+        return []
+      const matches = parsed.ids.map((id) => ({ id, sure: 100 }))
+      return [decide(layers, { area, groups: matches }, party)]
+    }),
+  ]
+}
+
+const ownItem = (area: AccessArea) => ({ area, facts: NOBODY })
+
+/** Whether a party gets an item's date. What is only known to be there has none. */
+export const datesShown = ({
+  see,
+  hide,
+}: Pick<AccessDecision, "see" | "hide">): boolean =>
+  see > 0 && seeZone(see) !== "count" && !hide.includes("when")
+
+/**
+ * Whether the party gets the dates of all it is given in an area, of some, or of none. A search by
+ * date finds the date of anything it returns, so unless it is all, a tool looks as far as it can
+ * whatever it was asked, and leaves out how far.
+ */
+export function datesIn(
+  access: Pick<Access, "access" | "party">,
+  area: AccessArea
+): "all" | "some" | "none" {
+  const given = readings(access, area).filter(({ see }) => see > 0)
+  if (given.every(datesShown)) return "all"
+  return given.some(datesShown) ? "some" : "none"
+}
+
+/** The dated ones first, as they came: between two dates, one without would tell its own. */
+export const datedFirst = <T>(
+  items: readonly T[],
+  dated: (item: T) => boolean
+): T[] => [
+  ...items.filter((item) => dated(item)),
+  ...items.filter((item) => !dated(item)),
+]
 
 /** Views of a list: what may be given, how many are only known to be there, how many did not fit. */
 export function listed<T extends object>(

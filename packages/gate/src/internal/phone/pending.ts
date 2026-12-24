@@ -2,7 +2,8 @@ import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
-import { isRemoteIntent, pendingIntents, putUpAgain } from "../intents"
+import { isRemoteIntent, pendingIntents } from "../intents"
+import { titleKept } from "../things/things-undo"
 import { markUnseen } from "../unseen"
 
 type Summary = GatePendingIntentList["intents"][number]
@@ -13,9 +14,30 @@ const MAX_TITLE_CHARS = 300
 /** What the payload itself calls the item, on one line, or undefined when it names none. */
 function titleOf(args: Intent["args"]): string | undefined {
   const named = "title" in args ? args.title : undefined
-  const text = named ?? ("text" in args ? args.text : undefined) ?? ""
+  return oneLine(named ?? ("text" in args ? args.text : undefined) ?? "")
+}
+
+const oneLine = (text: string): string | undefined => {
   const line = text.trim().split(/[\r\n]/)[0] ?? ""
   return line.trim().slice(0, MAX_TITLE_CHARS) || undefined
+}
+
+/**
+ * `displayOf` for a change that was made. Where the payload names a to-do only by its id, it is
+ * called what it was when it was changed, as the state kept for its undo says.
+ */
+export function displayOfChange(
+  intentKind: string,
+  payloadJson: string,
+  inverseJson: unknown
+): Pick<Summary, "title" | "thingsTodoId"> {
+  const display = displayOf(intentKind, payloadJson)
+  if (display.title !== undefined || typeof inverseJson !== "string")
+    return display
+  const title = oneLine(titleKept(JSON.parse(inverseJson)) ?? "")
+  return title === undefined || !plansKind(intentKind)
+    ? display
+    : { ...display, title }
 }
 
 /**
@@ -55,11 +77,17 @@ function shortName(text: string): string {
     : `${marked.slice(0, MAX_NAME_CHARS).join("")}…`
 }
 
-/** "dana@example.invalid and 2 more", or undefined for a draft that names nobody yet. */
-function peopleOf(to: readonly string[]): string | undefined {
-  const [first] = to
+/** "dana@example.invalid and 2 more", copies counted, or undefined for a draft that names nobody. */
+function peopleOf(args: {
+  to: readonly string[]
+  cc?: readonly string[] | undefined
+  bcc?: readonly string[] | undefined
+}): string | undefined {
+  const everyone = [...args.to, ...(args.cc ?? []), ...(args.bcc ?? [])]
+  const [first] = everyone
   if (first === undefined) return undefined
-  const more = to.length > 1 ? ` and ${String(to.length - 1)} more` : ""
+  const more =
+    everyone.length > 1 ? ` and ${String(everyone.length - 1)} more` : ""
   return `${shortName(first)}${more}`
 }
 
@@ -73,13 +101,13 @@ function reachOf(intent: Intent): string | undefined {
   const file = (path: string) => shortName(path.split("/").at(-1) || path)
   switch (intent.kind) {
     case "email.send":
-      return about("Email to", peopleOf(intent.args.to))
+      return about("Email to", peopleOf(intent.args))
     case "email.draft":
-      return about("Draft to", peopleOf(intent.args.to))
+      return about("Draft to", peopleOf(intent.args))
     case "email.reply":
-      return about("Reply to", peopleOf(intent.args.to))
+      return about("Reply to", peopleOf(intent.args))
     case "email.forward":
-      return about("Forward to", peopleOf(intent.args.to))
+      return about("Forward to", peopleOf(intent.args))
     case "file.create":
       return about("Create", file(intent.args.path))
     case "file.rename":
@@ -124,34 +152,23 @@ function waitingOf(payloadJson: string): Pick<Summary, "title" | "event"> {
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
-  const payloads = new Map(
-    db
-      .prepare(
-        "SELECT id, payload_json, payload_hash FROM intents WHERE state = 'pending'"
-      )
-      .all()
-      .map((row) => [
-        String(row["id"]),
-        {
-          json: String(row["payload_json"]),
-          hash: String(row["payload_hash"]),
-        },
-      ])
+  const stored = db.prepare(
+    "SELECT payload_json, payload_hash FROM intents WHERE id = ?"
   )
   return pendingIntents(db).map((summary) => {
-    const payload = payloads.get(summary.id)
+    const row = stored.get(summary.id)
+    const json = String(row?.["payload_json"])
     return {
       ...summary,
       ...(isRemoteIntent(db, summary.id)
         ? { rationaleFrom: "gate" as const }
         : {}),
-      ...(putUpAgain(db, summary.id) ? { confirm: "passkey" as const } : {}),
-      ...(payload === undefined
+      ...(row === undefined
         ? {}
         : {
-            ...displayOf(summary.kind, payload.json),
-            ...waitingOf(payload.json),
-            payloadHash: payload.hash,
+            ...displayOf(summary.kind, json),
+            ...waitingOf(json),
+            payloadHash: String(row["payload_hash"]),
           }),
     }
   })

@@ -17,20 +17,20 @@ export const ROWAN: GateAccessGroup = {
   about: "",
   areas: [],
 }
-export const YARD: GateAccessGroup = {
-  id: "example-yard",
+export const NURSERY: GateAccessGroup = {
+  id: "example-nursery",
   kind: "company",
-  name: "Example Yard",
+  name: "Example Nursery",
   match: ["example.org"],
   about: "",
   areas: [],
 }
-export const BOATS: GateAccessGroup = {
-  id: "boats",
+export const GARDEN: GateAccessGroup = {
+  id: "garden",
   kind: "topic",
-  name: "Boats",
+  name: "Garden",
   match: [],
-  about: "sailing and moorings",
+  about: "plots, plants and beds",
   areas: ["email", "docs"],
 }
 
@@ -57,11 +57,11 @@ export const accessRules = (
 ): GateAccessRules => ({
   edition: 1,
   dial: 3,
-  groups: [ROWAN, YARD, BOATS],
+  groups: [ROWAN, NURSERY, GARDEN],
   lines: [
     {
       party: "claude",
-      thing: "group:boats",
+      thing: "group:garden",
       see: 100,
       hide: ["numbers"],
     },
@@ -108,8 +108,8 @@ export const tryAnswer = (
   actFrom: "dial",
   gets: "view",
   who: [{ text: "Rowan Hale" }],
-  about: [{ text: "Survey on Tuesday" }],
-  text: [{ text: "The yard needs a " }, { hidden: "amounts" }],
+  about: [{ text: "Visit on Tuesday" }],
+  text: [{ text: "The nursery needs a " }, { hidden: "amounts" }],
   summarized: true,
   ...over,
 })
@@ -119,6 +119,6 @@ export const passwordNotice = (
 ): PasswordNotice => ({
   off: false,
   count: 1,
-  items: [{ documentId: "doc-1", source: "gmail", title: "Boat papers" }],
+  items: [{ documentId: "doc-1", source: "gmail", title: "Garden papers" }],
   ...over,
 })

@@ -170,7 +170,8 @@ function TokenCard({
               aria-describedby={`${id}-reach`}
             />
             <FieldDescription id={`${id}-reach`}>
-              Give it one vault that holds only your model API keys.
+              Give it one vault that holds only your model API keys. It stays on
+              your Mac and is not shown again.
             </FieldDescription>
           </Field>
           <Field>
@@ -471,7 +472,7 @@ function PasswordManagerScreen({
               Model API keys
             </h3>
             <InfoTip label="How these keys are used">
-              {`A key chosen here replaces the one typed into eido. If ${MANAGERS[manager].name} cannot be read, the request runs on this Mac’s own model.`}
+              {`A key chosen here replaces the one typed into eido, and Claude never sees it. If ${MANAGERS[manager].name} cannot be read, the request runs on this Mac’s own model.`}
             </InfoTip>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
