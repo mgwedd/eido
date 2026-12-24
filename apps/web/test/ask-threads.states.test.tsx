@@ -40,7 +40,7 @@ describeStates("Ask threads designed states", [
     state: "conversation failed to load",
     render: () => render(rental, { status: "error" }),
     role: "alert",
-    message: "Couldn't load this conversation. Try again.Retry",
+    message: "Couldn't load this conversation.",
   },
   {
     state: "main thread, nothing asked yet",

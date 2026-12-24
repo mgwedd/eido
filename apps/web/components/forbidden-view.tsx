@@ -2,9 +2,9 @@
 
 import { LogOut } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
+import { ProblemLine } from "@/components/trace-lines"
 import type { ForbiddenReason } from "@/lib/auth/access"
 import { performSignOut } from "@/lib/auth/sign-out"
 
@@ -27,11 +27,9 @@ function ForbiddenView({ reason }: { reason: ForbiddenReason | null }) {
           <h1 className="text-xl font-semibold tracking-tight">
             You don&apos;t have access
           </h1>
-          <Alert variant="destructive">
-            <AlertDescription>
-              {reason === null ? GENERIC : MESSAGES[reason]}
-            </AlertDescription>
-          </Alert>
+          <ProblemLine>
+            {reason === null ? GENERIC : MESSAGES[reason]}
+          </ProblemLine>
           <Button
             nativeButton={false}
             variant="outline"

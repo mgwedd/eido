@@ -361,7 +361,7 @@ test(
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     await waitUntil(
-      () => text().includes("Couldn't load this conversation. Try again."),
+      () => text().includes("Couldn't load this conversation."),
       "the error never showed"
     )
     expect(container.querySelector('[role="alert"]')).not.toBeNull()

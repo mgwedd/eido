@@ -4,7 +4,6 @@ import * as React from "react"
 import { createPortal } from "react-dom"
 import { ChevronRight, Maximize2, X } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
@@ -13,6 +12,7 @@ import {
   ThingActiveProvider,
   ThingTitleProvider,
 } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import type { CardEntry } from "@/lib/chat-log"
 import { FULL_SIZE_ATTRIBUTE } from "@/lib/shortcuts"
 import { thingOf } from "@/lib/things"
@@ -45,13 +45,11 @@ class CardBoundary extends React.Component<
     const { error } = this.state
     if (error === null) return this.props.children
     return (
-      <Alert role="none" variant="destructive">
-        <AlertDescription role="alert">
-          This card stopped working.
-        </AlertDescription>
+      <div className="flex flex-col items-start gap-2">
+        <ProblemLine>This card stopped working.</ProblemLine>
         <Button
           variant="outline"
-          className="mt-2 min-h-11 justify-self-start"
+          className="min-h-11"
           onClick={() => {
             // Code that never arrived is not asked for again without a reload, which brings the
             // open cards back.
@@ -61,7 +59,7 @@ class CardBoundary extends React.Component<
         >
           Try again
         </Button>
-      </Alert>
+      </div>
     )
   }
 }

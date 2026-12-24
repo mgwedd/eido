@@ -81,14 +81,14 @@ describeStates("Ask designed states", [
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "busy" }),
     role: "alert",
-    message: "The local model is not responding. Check the Mac.Retry",
+    message: "The local model is not responding. Check the Mac.",
   },
   {
     state: "error: anything else",
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "other" }),
     role: "alert",
-    message: "Eido couldn't answer this. Try again.Retry",
+    message: "Eido couldn't answer this.",
   },
   {
     state: "connection dropped: looking for the answer",

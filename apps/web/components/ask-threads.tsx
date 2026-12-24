@@ -1,13 +1,7 @@
 "use client"
 
 import * as React from "react"
-import {
-  Archive,
-  ChevronRight,
-  CircleAlert,
-  Folder,
-  MessageSquare,
-} from "lucide-react"
+import { Archive, ChevronRight, Folder, MessageSquare } from "lucide-react"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -15,6 +9,7 @@ import { MessageScrollerItem } from "@eido/ui/components/message-scroller"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { PlainReply, QuestionBubble } from "@/components/ask-turn"
 import { ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { threadSubline, type StoredTurn, type Thread } from "@/lib/ask-threads"
 
 /** What the open thread's stored conversation is doing. */
@@ -108,15 +103,12 @@ export function TranscriptLoading() {
 
 export function TranscriptError({ onRetry }: { onRetry: () => void }) {
   return (
-    <Alert variant="destructive">
-      <CircleAlert aria-hidden />
-      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-        <span>Couldn&apos;t load this conversation. Try again.</span>
-        <Button variant="outline" className="min-h-11" onClick={onRetry}>
-          Retry
-        </Button>
-      </AlertDescription>
-    </Alert>
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <ProblemLine>Couldn&apos;t load this conversation.</ProblemLine>
+      <Button variant="outline" className="min-h-11" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
   )
 }
 

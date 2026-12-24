@@ -7,6 +7,7 @@ import { Button } from "@eido/ui/components/button"
 import { BriefCitation } from "@/components/brief-citation"
 import { DaySection, DaySkeleton, ReadProblem } from "@/components/day-section"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { useNotPaid } from "@/hooks/use-looks-paid"
 import { signedOut } from "@/hooks/use-read"
 import { requestConfirmCard } from "@/lib/deferred-confirm-card"
@@ -100,9 +101,7 @@ function Line({
             Already confirmed
           </p>
         ) : asked === "failed" ? (
-          <p role="alert" className="text-sm text-destructive">
-            Couldn&apos;t open it. Try again.
-          </p>
+          <ProblemLine>Couldn&apos;t open it. Try again.</ProblemLine>
         ) : null}
       </div>
       {"source" in line ? (
