@@ -83,6 +83,7 @@ import {
   historyRows,
   mailMessageSha256,
   parseConfirmField,
+  SWIPE_START_PX,
   swipeOutcome,
   swipeStyle,
   waitingSince,
@@ -661,11 +662,22 @@ function ApprovalCard({
       style={swipeStyle(dx, dragging, reducedMotion)}
       onPointerDown={(event) => {
         dragStart.current = event.clientX
-        setDragging(true)
-        event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove={(event) => {
-        if (dragStart.current !== null) setDx(event.clientX - dragStart.current)
+        if (dragStart.current === null) return
+        // Released outside the card before it became a swipe, so no pointerup arrived here.
+        if (event.buttons === 0) {
+          dragStart.current = null
+          return
+        }
+        const moved = event.clientX - dragStart.current
+        if (!dragging) {
+          if (Math.abs(moved) < SWIPE_START_PX) return
+          // Only a swipe takes the pointer: a captured press never clicks the button under it.
+          event.currentTarget.setPointerCapture(event.pointerId)
+          setDragging(true)
+        }
+        setDx(moved)
       }}
       onPointerUp={finishSwipe}
       onPointerCancel={() => {
