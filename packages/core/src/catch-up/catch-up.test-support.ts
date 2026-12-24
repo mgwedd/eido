@@ -115,6 +115,10 @@ export function asRaw(letter: Letter): string {
           `In-Reply-To: ${letter.inReplyTo}`,
           `References: ${letter.inReplyTo}`,
         ]),
+    // Core works the other signals out itself, from what the sender's domain looks like.
+    ...(letter.signals.includes("dmarc_fail")
+      ? ["Authentication-Results: mail.protonmail.ch; dmarc=fail"]
+      : []),
     ...(letter.list
       ? ["List-Unsubscribe: <https://example.net/unsubscribe>"]
       : []),
@@ -498,12 +502,12 @@ const KINDS: readonly Kind[] = [
   {
     share: 2,
     truth: "stays",
-    make: (n, pick) => ({
+    make: (_n, pick) => ({
       from: "news@paypa1.example.com",
       name: "Payments",
       subject: "The week in payments",
       list: true,
-      signals: [of(["dmarc_fail", "lookalike_domain"] as const, n)],
+      signals: ["dmarc_fail"],
       date: old(pick),
     }),
   },

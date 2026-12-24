@@ -6,34 +6,62 @@ import type { GroupKind } from "./types"
 // an answer at the field instead of a refusal at the end.
 
 const MAX_LABEL = 100
-/** Mailboxes the mail service owns, so no label or folder may take their name. */
+/** Mailboxes a mail service gives a meaning of its own, so no label or folder may take their name. */
 const RESERVED: ReadonlySet<string> = new Set([
+  "all",
+  "all drafts",
   "all mail",
+  "all sent",
+  "almost all mail",
   "archive",
+  "archived",
   "bin",
+  "chat",
   "chats",
+  "deleted",
+  "deleted items",
+  "deleted messages",
+  "draft",
   "drafts",
+  "flagged",
+  "folders",
   "important",
   "inbox",
   "junk",
+  "junk e-mail",
+  "junk email",
+  "labels",
   "outbox",
-  "recovered messages",
   "scheduled",
   "sent",
+  "sent items",
+  "sent mail",
+  "sent messages",
   "snoozed",
   "spam",
   "starred",
   "trash",
   "unread",
 ])
+const RESERVED_START =
+  /^(?:recovered messages|category_|\[gmail\]|\[google mail\]|\[imap\])/
 
 /** Whether a label or folder of this name can be named in a change. A nested one cannot. */
-export const isUsableName = (name: string): boolean =>
-  name !== "" &&
-  name === name.trim() &&
-  name.length <= MAX_LABEL &&
-  !/[/\p{Cc}\p{Cf}]/u.test(name) &&
-  !RESERVED.has(name.toLowerCase())
+export function isUsableName(name: string): boolean {
+  const plain = name
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim()
+  return (
+    plain !== "" &&
+    name === name.trim() &&
+    name.length <= MAX_LABEL &&
+    !/[/\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name) &&
+    !RESERVED.has(plain) &&
+    !RESERVED_START.test(plain)
+  )
+}
 
 /** What is wrong with a change, by field; null when it can be proposed. */
 export function changeProblem(

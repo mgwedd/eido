@@ -757,7 +757,7 @@ describe("clearing", () => {
 
   test.each<[Error | { reason: string }, string, string | null]>([
     [{ reason: "connector_disabled" }, "connector_paused", null],
-    [{ reason: "no_operation" }, "gate_refused", "needs_setup"],
+    [{ reason: "no_operation" }, "connector_paused", "needs_setup"],
     [{ reason: "unknown_kind" }, "gate_refused", null],
     [new GateRequestError(422, "invalid_payload", "x"), "gate_refused", null],
   ])("tells why the gate refused (%#)", async (refusal, code, problem) => {
@@ -772,6 +772,21 @@ describe("clearing", () => {
       running: [],
       accounts: [{ problem }],
     })
+  })
+
+  test("tells when the gate takes no list because the setup is not approved", async () => {
+    const { catchUp, gate, read } = start([write(news)])
+    const view = await read()
+    gate.saveList = () =>
+      Promise.reject(new GateRequestError(409, "unavailable", "no sorter"))
+    expect(await catchUp.clear(asShown(view, "newsletters"))).toMatchObject({
+      ok: false,
+      code: "connector_paused",
+    })
+    expect((await catchUp.view()).accounts).toMatchObject([
+      { problem: "needs_setup" },
+    ])
+    expect((await read()).accounts).toMatchObject([{ problem: null }])
   })
 
   test("a gate that kept another number of messages is not believed", async () => {

@@ -50,6 +50,11 @@ const CHANGED: Changed = {
   code: "changed",
   message: "a group is not what it was",
 }
+const PAUSED: Changed = {
+  ok: false,
+  code: "connector_paused",
+  message: "the mail connector cannot sort mail now",
+}
 const REFUSED: Changed = {
   ok: false,
   code: "gate_refused",
@@ -182,19 +187,17 @@ async function proposePart(
       },
     })
   } catch (error) {
-    if (error instanceof GateRequestError) return REFUSED
-    throw error
+    if (!(error instanceof GateRequestError)) throw error
+    // The gate takes no list for a connector whose approved setup cannot sort.
+    if (error.status !== 409) return REFUSED
+    deps.onSetupNeeded(source, mailbox)
+    return PAUSED
   }
   if (result.state === "rejected") {
-    if (result.reason === "connector_disabled")
-      return {
-        ok: false,
-        code: "connector_paused",
-        message: "the mail connector is paused",
-      }
     if (result.reason === "no_operation" || result.reason === "no_writer")
       deps.onSetupNeeded(source, mailbox)
-    return REFUSED
+    else if (result.reason !== "connector_disabled") return REFUSED
+    return PAUSED
   }
   await saveBatch(db, {
     intentId: result.id,
