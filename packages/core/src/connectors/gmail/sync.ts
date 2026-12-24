@@ -7,6 +7,8 @@ import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount } from "../ingest-entity"
 import { isPdfMime, attachmentText, parseMessage } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
+import { GMAIL_AUTHSERV_IDS } from "../mail/auth-results"
+import { authSignals } from "../mail/phishing"
 import {
   GMAIL_SENT_LABEL,
   markSentComplete,
@@ -68,9 +70,16 @@ async function toDocuments(
   message: RawMessage,
   entityId: string,
   parser: Parser | undefined,
-  mailboxId: string
+  mailboxId: string,
+  label: string
 ): Promise<IndexedDocument[]> {
   const parsed = await parseMessage(message.raw)
+  // Gmail delivers a mail whose From is forged when that domain asks for no more than a report, so
+  // its verdict has to be kept. The owner's own mail has none.
+  const mailSignals =
+    label === GMAIL_SENT_LABEL
+      ? []
+      : authSignals(parsed.authenticationResults, GMAIL_AUTHSERV_IDS)
   const contentHash = sha256(message.raw)
   const occurredAt =
     parsed.date ??
@@ -113,6 +122,7 @@ async function toDocuments(
     ],
     addresses: extractAddresses(parsed),
     mailboxId,
+    ...(mailSignals.length === 0 ? {} : { mailSignals }),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
       ...(parsed.autoSubmitted === undefined
@@ -239,7 +249,9 @@ async function commitBatch(
         continue
       throw error
     }
-    documents.push(...(await toDocuments(message, entityId, parser, mailboxId)))
+    documents.push(
+      ...(await toDocuments(message, entityId, parser, mailboxId, label))
+    )
   }
   const result = await writeQueueFor(db).run(() =>
     ingestBatch(db, {

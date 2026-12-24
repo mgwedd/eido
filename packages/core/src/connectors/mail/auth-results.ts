@@ -16,6 +16,9 @@ export const TRUSTED_AUTHSERV_IDS: readonly string[] = [
   "proton.me",
 ]
 
+/** The host that receives the owner's Gmail, and writes its own verdicts at the top of each mail. */
+export const GMAIL_AUTHSERV_IDS: readonly string[] = ["mx.google.com"]
+
 /** Drops RFC 5322 comments, which may nest and may sit anywhere in the value. */
 function stripComments(value: string): string {
   let depth = 0

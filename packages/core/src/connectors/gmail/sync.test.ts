@@ -664,3 +664,59 @@ describe("entity at ingestion", () => {
     expect(cursor()).toEqual(before)
   })
 })
+
+describe("the receiving host's verdict on the sender", () => {
+  const arrives = (id: string, label: string, verdict: string): void => {
+    gmail.add({
+      id,
+      threadId: id,
+      labelIds: [label],
+      raw: `${verdict}\r\n${rfc822({
+        from: "Rowan Hill <rowan@hill.example>",
+        to: ACCOUNT,
+        subject: "The rent",
+        date: "Tue, 05 Jan 2027 08:00:00 +0000",
+        messageId: `${id}@hill.example`,
+        body: "Please use the new account.",
+      })}`,
+    })
+  }
+  const kept = (): unknown[] =>
+    db
+      .prepare(
+        `SELECT d.source_ref AS id, s.kind FROM mail_message_signals s
+         JOIN documents d ON d.sha256 = s.sha256 ORDER BY id, kind`
+      )
+      .all()
+      .map((row) => ({ ...row }))
+
+  test("is kept when it failed, and only when Gmail gave it", async () => {
+    arrives(
+      "forged",
+      "INBOX",
+      "Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=evil.example.org; dmarc=fail header.from=hill.example"
+    )
+    arrives(
+      "real",
+      "INBOX",
+      "Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=hill.example; dkim=pass header.i=@hill.example; dmarc=pass header.from=hill.example"
+    )
+    arrives(
+      "claimed",
+      "INBOX",
+      "Authentication-Results: mail.evil.example.org; dmarc=fail header.from=hill.example"
+    )
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    expect(kept()).toEqual([{ id: "forged", kind: "dmarc_fail" }])
+  })
+
+  test("is nothing for the owner's own mail", async () => {
+    arrives(
+      "mine",
+      "SENT",
+      "Authentication-Results: mx.google.com; dmarc=fail header.from=hill.example"
+    )
+    await syncGmailLabel(db, client, "SENT", config, account)
+    expect(kept()).toEqual([])
+  })
+})
