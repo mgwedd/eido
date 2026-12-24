@@ -8,6 +8,7 @@ struct EidoButtonStyle: ButtonStyle {
     /// Fills the width it is given, as the buttons at the foot of an approval do.
     var wide = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -25,6 +26,8 @@ struct EidoButtonStyle: ButtonStyle {
             }
             .contentShape(RoundedRectangle(cornerRadius: 12))
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 
     private var fill: Color {
@@ -34,6 +37,22 @@ struct EidoButtonStyle: ButtonStyle {
         case .quiet: .clear
         }
     }
+}
+
+/// A row, a chip or any other shape that is itself the button: it dims under the finger, so a tap
+/// is seen at once even when what it opens takes a moment.
+struct PressStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.4)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == PressStyle {
+    static var press: PressStyle { PressStyle() }
 }
 
 extension ButtonStyle where Self == EidoButtonStyle {
@@ -66,7 +85,7 @@ struct Chip: View {
             .overlay { Capsule().strokeBorder(Palette.border) }
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
         .accessibilityLabel(count > 0 ? "\(title), \(count) waiting" : title)
     }
 }
@@ -88,7 +107,7 @@ struct ThingRow<Leading: View, Trailing: View>: View {
         // With a control of its own on the right, only the words are the button.
         HStack(spacing: 12) {
             if let action {
-                Button(action: action) { words }.buttonStyle(.plain)
+                Button(action: action) { words }.buttonStyle(.press)
             } else {
                 words
             }
