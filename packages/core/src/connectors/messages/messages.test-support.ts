@@ -98,6 +98,16 @@ export const namePeople = (
 export const nameMira = (db: DatabaseSync, name: string | null = "Mira Holt") =>
   namePeople(db, [chatWith(MIRA_CHAT, { [MIRA]: name })])
 
+/** Every row of every table, to look for something that must not be stored. */
+export const everyRow = (db: DatabaseSync): string =>
+  db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all()
+    .map(({ name }) =>
+      JSON.stringify(db.prepare(`SELECT * FROM "${String(name)}"`).all())
+    )
+    .join("\n")
+
 /** Messages on the Mac behind a gate: what is written there, what is open, and what was asked. */
 export class FakeMessages {
   /** In rowid order, as chat.db holds them. */

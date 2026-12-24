@@ -8,6 +8,7 @@ import {
   TOBIN,
   TOBIN_CHAT,
   chatWith,
+  everyRow,
   nameMira,
   namePeople,
   own,
@@ -408,13 +409,7 @@ describe("the action line", () => {
     await store([], [TOBIN_CHAT])
     await run()
 
-    const stored = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-      .all()
-      .map(({ name }) =>
-        JSON.stringify(db.prepare(`SELECT * FROM "${String(name)}"`).all())
-      )
-      .join("\n")
+    const stored = everyRow(db)
     expect(stored).not.toContain("Mira")
     expect(stored).not.toContain("5555550123")
     expect(await briefLines(NOW)).toEqual(
