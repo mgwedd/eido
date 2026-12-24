@@ -23,10 +23,11 @@ const item = (
   area: "email",
   id: "one",
   addresses: [ADA],
+  others: [],
   senderKinds: ["written"],
   ...over,
 })
-const boats = topicGroup("boats", "Boats", ["email", "texts"])
+const garden = topicGroup("garden", "Garden", ["email", "texts"])
 const tax = topicGroup("tax", "Tax", ["email"])
 const ada = personGroup("ada", [ADA])
 const known = senderGroup("known", ["written"])
@@ -40,32 +41,32 @@ const asked = (
 
 describe("what the model is asked before a line can apply", () => {
   it.each<[string, string, AccessArea, string[] | undefined]>([
-    ["a topic", "group:boats", "email", ["boats"]],
-    ["a topic in this area", "group:email/boats", "email", ["boats"]],
-    ["a topic in another area", "group:texts/boats", "email", undefined],
-    ["a topic from someone on it", "group:boats+ada", "email", ["boats"]],
+    ["a topic", "group:garden", "email", ["garden"]],
+    ["a topic in this area", "group:email/garden", "email", ["garden"]],
+    ["a topic in another area", "group:texts/garden", "email", undefined],
+    ["a topic from someone on it", "group:garden+ada", "email", ["garden"]],
     [
       "a topic from a kind of sender",
-      "group:email/boats+known",
+      "group:email/garden+known",
       "email",
-      ["boats"],
+      ["garden"],
     ],
-    ["a topic from someone else", "group:boats+cleo", "email", undefined],
+    ["a topic from someone else", "group:garden+cleo", "email", undefined],
   ])("%s", (_, thing, area, topics) => {
     const rules = layer(
       [line(thing, 80)],
-      [boats, ada, known, personGroup("cleo", ["cleo@example.com"])]
+      [garden, ada, known, personGroup("cleo", ["cleo@example.com"])]
     )
     expect(asked(rules, { area })).toEqual(topics)
   })
 
   it.each<[string, string]>([
-    ["a topic in another area", "group:texts/boats"],
-    ["a topic from someone who is not on it", "group:boats+cleo"],
+    ["a topic in another area", "group:texts/garden"],
+    ["a topic from someone who is not on it", "group:garden+cleo"],
   ])("nothing about %s, while the area is open", (_, thing) => {
     const rules = layer(
       [line("area:email", 80), line(thing, 0)],
-      [boats, personGroup("cleo", ["cleo@example.com"])]
+      [garden, personGroup("cleo", ["cleo@example.com"])]
     )
     expect(asked(rules)).toEqual([])
   })
@@ -88,10 +89,10 @@ describe("what the model is asked before a line can apply", () => {
       [
         line("group:ada", 0),
         line("group:cleo", 0),
-        line("group:boats+ada", 80),
+        line("group:garden+ada", 80),
         line("group:tax+cleo", 80, ["sensitive"]),
       ],
-      [boats, tax, ada, personGroup("cleo", [cleo])]
+      [garden, tax, ada, personGroup("cleo", [cleo])]
     )
     const both = item({ addresses: [ADA, cleo] })
     const sure = (...ids: string[]) =>
@@ -101,12 +102,12 @@ describe("what the model is asked before a line can apply", () => {
         { topics: ids.map((group) => ({ group, sure: 100 })), unjudged: [] },
         "claude"
       ).see
-    expect([sure("boats"), sure("tax"), sure("boats", "tax")]).toEqual([
+    expect([sure("garden"), sure("tax"), sure("garden", "tax")]).toEqual([
       0, 0, 80,
     ])
     expect(asked(rules, { addresses: [ADA, cleo] })).toEqual([
       SENSITIVE_TOPIC.id,
-      "boats",
+      "garden",
       "tax",
     ])
   })
@@ -156,8 +157,8 @@ describe("the readers of the rules", () => {
 
   it("get a summary by the closest line, for a sender as much as for a topic", () => {
     const rules = layer(
-      [line("group:known", 45), line("group:boats+known", 80)],
-      [boats, known]
+      [line("group:known", 45), line("group:garden+known", 80)],
+      [garden, known]
     )
     const plan = preparationFor([rules], {
       ...item(),
@@ -166,7 +167,10 @@ describe("the readers of the rules", () => {
     })
     const lengths = (sure: number) =>
       plan
-        ?.summaries({ topics: [{ group: "boats", sure }], unjudged: [] }, false)
+        ?.summaries(
+          { topics: [{ group: "garden", sure }], unjudged: [] },
+          false
+        )
         .map(({ length }) => length)
     // 9,000 characters at 45 and at 80 on the scale: 3,000 and the most there is.
     expect(lengths(0)).toEqual([2_800])

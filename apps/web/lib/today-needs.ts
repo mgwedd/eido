@@ -11,6 +11,8 @@ export type NeedsYou =
   | {
       status: "ready"
       intents: PendingIntent[]
+      /** How many wait in all; more than are listed when the gate cuts the list. */
+      waiting: number
       /** Changes that did not go through and need the owner; null when that could not be read. */
       notRun: NotRunItem[] | null
     }
@@ -34,6 +36,7 @@ export async function loadNeedsYou(
     return {
       status: "ready",
       intents: parsed.value.intents,
+      waiting: Math.max(parsed.value.total ?? 0, parsed.value.intents.length),
       notRun:
         notRun.status === "ready" ? needsOwner(notRun.items, new Date()) : null,
     }
@@ -51,6 +54,7 @@ export async function loadWaiting(
   | { status: "unauthenticated" }
 > {
   const result = await loadQueue(signal)
-  if (result.ok) return { status: "ready", count: result.value.length }
+  if (result.ok)
+    return { status: "ready", count: result.total ?? result.value.length }
   return { status: result.status === 401 ? "unauthenticated" : "error" }
 }

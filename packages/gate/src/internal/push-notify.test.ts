@@ -1174,6 +1174,31 @@ describe("alerts that wait for a phone out of reach", () => {
     }
   })
 
+  it("says who made many changes, where and how many, and never what they were", async () => {
+    const r = recorded(["one"])
+    try {
+      const run = "3f2a9c1e-7b4d-4e8a-9f06-1c2d3e4f5a6b"
+      await r.notifier.notifyManyChanges({
+        party: "claude",
+        area: "todos",
+        run,
+      })
+      await r.notifier.notifyManyChanges({ party: "eido", run })
+      expect(r.sends.map((send) => send.text)).toEqual([
+        `{"v":1,"changes":100,"party":"claude","area":"todos","run":"${run}"}`,
+        `{"v":1,"changes":100,"party":"eido","run":"${run}"}`,
+      ])
+      expect(
+        auditRows(r.s.db).filter(
+          (row) => row.action === "push.changes_sent.201"
+        )
+      ).toHaveLength(2)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
   it("sends one alert for a run of writes that ran alone, and another only for a worse outcome", async () => {
     const r = recorded(["one"])
     try {

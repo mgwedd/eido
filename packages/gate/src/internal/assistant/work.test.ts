@@ -171,7 +171,13 @@ describe("the owner's rules on each poll", () => {
       health: ["", "w".repeat(201), ...Array<string>(1200).fill("scan")],
     })
     expect(many.terms[0]?.words).toHaveLength(1000)
-    for (const each of [access, many])
+    const matching = workAccess(layers, {}, undefined, {
+      phone: "\\d{7,}",
+      none: "",
+      long: "x".repeat(1001),
+    })
+    expect(matching.patterns).toEqual(["\\d{7,}"])
+    for (const each of [access, many, matching])
       expect(
         validateGateAssistantWorkPoll({ jobs: [], access: each })
       ).toMatchObject({ ok: true })

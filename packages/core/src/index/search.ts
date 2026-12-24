@@ -60,7 +60,7 @@ const LAST = "\u{10FFFF}"
  * each position it steps through the characters that really follow there and looks up the few
  * spellings they allow.
  */
-function expansions(db: DatabaseSync, term: string): string[] {
+export function expansions(db: DatabaseSync, term: string): string[] {
   const nextTerm = db.prepare(
     "SELECT term FROM document_vocab WHERE term >= ? ORDER BY term LIMIT 1"
   )

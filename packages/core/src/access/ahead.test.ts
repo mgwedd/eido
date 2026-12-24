@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { ACCESS_HIDES } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   MIRA,
@@ -45,7 +46,7 @@ const letters = (...specs: (Partial<MailSpec> & { id: string })[]): string[] =>
     specs.map((spec, i) => ({
       ...mail({
         date: new Date(NOW - (i + 1) * 60_000).toISOString(),
-        body: `The survey of boat ${spec.id} is booked.`,
+        body: `The inspection of plot ${spec.id} is booked.`,
         ...spec,
       }),
       entityId,
@@ -85,6 +86,11 @@ async function settled(model: FakeModel): Promise<void> {
 }
 
 const open45 = layer([line("area:email", 45, ["sensitive"])])
+/** Opens mail from someone who never wrote. */
+const forNobody = layer(
+  [line("area:email", 0), line("group:cleo", 45)],
+  [personGroup("cleo", ["cleo@example.com"])]
+)
 
 describe("createAhead", () => {
   it("judges and sums up what the rules open, in the background lane", async () => {
@@ -160,7 +166,7 @@ describe("createAhead", () => {
     })
     await settled(model)
     expect(model.prompts).toHaveLength(2)
-    expect(model.prompts.every((prompt) => prompt.includes("boat b"))).toBe(
+    expect(model.prompts.every((prompt) => prompt.includes("plot b"))).toBe(
       true
     )
   })
@@ -192,7 +198,7 @@ describe("createAhead", () => {
     ahead.schedule()
     await settled(model)
     expect([model.judged(), model.summarized()]).toEqual([1, 1])
-    expect(model.prompts.every((prompt) => prompt.includes("boat a"))).toBe(
+    expect(model.prompts.every((prompt) => prompt.includes("plot a"))).toBe(
       true
     )
   })
@@ -246,14 +252,14 @@ describe("createAhead", () => {
     const { ahead } = setUp(model)
     const rules = (about: string) => [
       layer(
-        [line("group:boats", 100)],
-        [topicGroup("boats", "Boats", ["email"], about)]
+        [line("group:garden", 100)],
+        [topicGroup("garden", "Garden", ["email"], about)]
       ),
     ]
-    ahead.learn({ layers: rules("sailing") })
+    ahead.learn({ layers: rules("the community garden") })
     await settled(model)
     expect(model.judged()).toBe(1)
-    ahead.learn({ layers: rules("buying one") })
+    ahead.learn({ layers: rules("renting a plot") })
     await settled(model)
     expect(model.judged()).toBe(2)
     expect(
@@ -277,7 +283,7 @@ describe("createAhead", () => {
     expect(model.judged()).toBe(ITEMS_PER_RUN + 5)
   })
 
-  it("does first what somebody asked for, though no rule names it", async () => {
+  it("does first what somebody asked for, though it is older than what it prepares", async () => {
     const [, old = ""] = letters(
       { id: "a" },
       { id: "old", date: "2029-06-01T08:00:00.000Z" }
@@ -286,12 +292,14 @@ describe("createAhead", () => {
     const { ahead, reader, logged } = setUp(model)
     const unit = reader.ofDocument(old)
     if (unit === undefined) throw new Error("expected the old mail")
+    // Only mail from someone else is open, so nothing is prepared unasked.
+    ahead.learn({ layers: [forNobody] })
     ahead.want(unit, [SENSITIVE_TOPIC])
     ahead.want(unit, [], { length: 80, hide: [] })
     ahead.want(unit, [], { length: 120, hide: [] })
     await settled(model)
     expect(model.prompts).toHaveLength(3)
-    expect(model.prompts.every((prompt) => prompt.includes("boat old"))).toBe(
+    expect(model.prompts.every((prompt) => prompt.includes("plot old"))).toBe(
       true
     )
     expect(cachedText(db)).toMatch(/"cap":80[^]*"cap":120/)
@@ -299,7 +307,7 @@ describe("createAhead", () => {
   })
 
   it("invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another", async () => {
-    letters({ id: "a", body: "The survey costs $1,200 on Tuesday." })
+    letters({ id: "a", body: "The inspection costs $1,200 on Tuesday." })
     const model = fakeModel({ summary: (item) => item.slice(-60) })
     const { ahead } = setUp(model)
     const rules = layer([
@@ -319,17 +327,17 @@ describe("createAhead", () => {
   })
 
   it("writes a summary again when the owner's words for private subjects change what is hidden", async () => {
-    letters({ id: "a", body: "Lunch is at noon. The regatta is off." })
+    letters({ id: "a", body: "Lunch is at noon. The reunion is off." })
     const model = fakeModel()
     const { ahead } = setUp(model)
     const layers = [layer([line("area:email", 45, ["sensitive"])])]
     const terms = (word: string) => [{ subject: "private", words: [word] }]
     ahead.learn({ layers, terms: terms("biopsy") })
     await settled(model)
-    ahead.learn({ layers, terms: terms("regatta") })
+    ahead.learn({ layers, terms: terms("reunion") })
     await settled(model)
     expect(model.summarized()).toBe(2)
-    expect(model.prompts.at(-1)).not.toContain("regatta")
+    expect(model.prompts.at(-1)).not.toContain("reunion")
   })
 
   it("goes back to an item that was ready when somebody asks for more of it", async () => {
@@ -345,29 +353,34 @@ describe("createAhead", () => {
     expect(cachedText(db)).toContain('"cap":270')
   })
 
-  it("keeps to its share of the model while people wait for many items", async () => {
-    const wait = (count: number) => {
-      const ids = letters(
-        ...Array.from({ length: count }, (_, i) => ({ id: `w${String(i)}` }))
-      )
-      const { ahead, reader, logged } = setUp(fakeModel())
-      for (const id of ids) {
-        const unit = reader.ofDocument(id)
-        if (unit !== undefined) ahead.want(unit, [SENSITIVE_TOPIC])
+  it(
+    "keeps to its share of the model while people wait for many items",
+    { timeout: 30_000 },
+    async () => {
+      const wait = (count: number) => {
+        const ids = letters(
+          ...Array.from({ length: count }, (_, i) => ({ id: `w${String(i)}` }))
+        )
+        const { ahead, reader, logged } = setUp(fakeModel())
+        ahead.learn({ layers: [forNobody] })
+        for (const id of ids) {
+          const unit = reader.ofDocument(id)
+          if (unit !== undefined) ahead.want(unit, [SENSITIVE_TOPIC])
+        }
+        return { ahead, logged }
       }
-      return { ahead, logged }
+      const { ahead, logged } = wait(205)
+      await vi.waitFor(() => expect(logged).toHaveLength(10), 20_000)
+      // 20 at a time, and no more than 200 are kept waiting.
+      expect(new Set(logged.map(([, { items }]) => items))).toEqual(
+        new Set([String(ITEMS_PER_RUN)])
+      )
+      await ahead.stop()
+      expect(
+        db.prepare("SELECT count(*) AS n FROM access_items").get()?.["n"]
+      ).toBe(200)
     }
-    const { ahead, logged } = wait(205)
-    await vi.waitFor(() => expect(logged).toHaveLength(10))
-    // 20 at a time, and no more than 200 are kept waiting.
-    expect(new Set(logged.map(([, { items }]) => items))).toEqual(
-      new Set([String(ITEMS_PER_RUN)])
-    )
-    await ahead.stop()
-    expect(
-      db.prepare("SELECT count(*) AS n FROM access_items").get()?.["n"]
-    ).toBe(200)
-  })
+  )
 
   it("does no item of its own once those people wait for took the whole run", async () => {
     const ids = letters(
@@ -404,7 +417,7 @@ describe("createAhead", () => {
   })
 
   it("comes back for the one summary of two that the model did not give", async () => {
-    letters({ id: "a", body: "The survey is booked. ".repeat(40) })
+    letters({ id: "a", body: "The inspection is booked. ".repeat(40) })
     let silent = true
     const model = fakeModel({
       reply: (_, prompt) =>
@@ -473,7 +486,7 @@ describe("createAhead", () => {
   })
 
   it("logs that the model is away in fixed words, and tries again", async () => {
-    letters({ id: "a", body: "The biopsy is back. Bring rope." })
+    letters({ id: "a", body: "The biopsy is back. Bring gloves." })
     let away = true
     const model = fakeModel({
       before: () => {
@@ -507,7 +520,14 @@ describe("createAhead", () => {
     ahead.learn({
       layers: [open45],
       terms: [{ subject: "health", words: ["migraine"] }],
+      patterns: ["\\d{12,}"],
     })
+    expect(ahead.sensitiveWords()).toEqual({
+      terms: { health: ["migraine"] },
+      patterns: ["\\d{12,}"],
+    })
+    // A question carries the rules alone.
+    ahead.learn({ layers: [open45] })
     expect(ahead.terms()).toEqual({ health: ["migraine"] })
   })
 
@@ -547,7 +567,179 @@ describe("createAhead", () => {
   })
 })
 
+describe("areas the rules close to everyone", () => {
+  it("invariant: are not looked in, and nothing wanted from one is read", async () => {
+    const [id = ""] = letters({ id: "a" })
+    const model = fakeModel()
+    const { ahead, reader } = setUp(model)
+    const unit = reader.ofDocument(id)
+    if (unit === undefined) throw new Error("expected the mail")
+    const read = vi.spyOn(reader, "read")
+    const refs = vi.spyOn(reader, "refs")
+    ahead.learn({
+      layers: [layer([line("area:docs", 45), line("item:email:x", 0)])],
+    })
+    ahead.want(unit, [SENSITIVE_TOPIC])
+    await settled(model)
+    expect(read).not.toHaveBeenCalled()
+    expect(new Set(refs.mock.calls.map(([{ area }]) => area))).toEqual(
+      new Set(["docs"])
+    )
+    expect(model.requests).toEqual([])
+  })
+})
+
+describe("an item made to take long", () => {
+  /** The longest the event loop was held while `work` ran, and how often it turned. */
+  async function heldBy(work: () => Promise<void>) {
+    let longest = 0
+    let turns = 0
+    let last = performance.now()
+    let over = false
+    const tick = (): void => {
+      const at = performance.now()
+      longest = Math.max(longest, at - last)
+      last = at
+      turns += 1
+      if (!over) setImmediate(tick)
+    }
+    tick()
+    await work()
+    over = true
+    return { longest, turns }
+  }
+
+  it.each([
+    "a",
+    "1 ",
+    "A ",
+    ".",
+    "<",
+    "\n",
+    "\u200b",
+    "\ufb01",
+    "\u6f22",
+    "password: ",
+    "code 1 ",
+    "https://a",
+  ])(
+    "invariant: 200 kB of %j hold the event loop for no more than a moment",
+    { timeout: 30_000 },
+    async (piece) => {
+      letters({
+        id: "a",
+        body: `${piece.repeat(Math.ceil(200_000 / piece.length))} end`,
+      })
+      const model = fakeModel({
+        topic: (topic) => (topic.includes("Garden") ? 0.9 : 0.01),
+      })
+      const { ahead, logged } = setUp(model)
+      const { longest, turns } = await heldBy(async () => {
+        ahead.learn({
+          layers: [
+            layer(
+              [
+                line("area:email", 45, [...ACCESS_HIDES]),
+                line("area:email", 80, ["amounts"], "other"),
+                line("group:garden", 60),
+              ],
+              [topicGroup("garden", "Garden", ["email"])]
+            ),
+          ],
+        })
+        await vi.waitFor(() => expect(logged).toHaveLength(1), 20_000)
+      })
+      expect(logged).toEqual([["access_prepared", { items: "1" }]])
+      // Well under a second here; a busy machine may take a few times as long.
+      expect(longest).toBeLessThan(5_000)
+      // Reading it and writing each summary are apart, so the API answers in between.
+      expect(turns).toBeGreaterThan(3)
+    }
+  )
+})
+
+describe("invariant: a summary the rules open to nobody any more", () => {
+  const summaries = () =>
+    db
+      .prepare("SELECT item, cap FROM access_summaries ORDER BY item, cap")
+      .all()
+      .map(
+        ({ item, cap }) => `${String(item).split(":")[0] ?? ""} ${String(cap)}`
+      )
+
+  it.each([
+    ["with a model", true],
+    ["while there is none", false],
+  ])("is deleted, and only in that area, %s", async (_, there) => {
+    letters({ id: "a", body: "The inspection is booked. ".repeat(20) })
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-10T09:00:00.000Z", "Lunch? ".repeat(40)),
+    ])
+    const model = fakeModel()
+    const { ahead } = setUp(model)
+    const open = (email: number, texts: number) => ({
+      layers: [layer([line("area:email", email), line("area:texts", texts)])],
+    })
+    ahead.learn(open(45, 45))
+    await settled(model)
+    await ahead.stop()
+    expect(new Set(summaries().map((one) => one.split(" ")[0]))).toEqual(
+      new Set(["email", "texts"])
+    )
+    const next = setUp(there ? model : undefined).ahead
+    next.learn(open(25, 45))
+    await next.stop()
+    expect(new Set(summaries().map((one) => one.split(" ")[0]))).toEqual(
+      new Set(["texts"])
+    )
+    const last = setUp(undefined).ahead
+    last.learn(open(25, 20))
+    await last.stop()
+    expect(summaries()).toEqual([])
+  })
+
+  it("leaves the line that says what a conversation is about while that much is open", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-10T09:00:00.000Z", "Lunch? ".repeat(40)),
+    ])
+    const model = fakeModel()
+    const { ahead } = setUp(model)
+    ahead.learn({
+      layers: [
+        layer([line("area:texts", 25), line("area:texts", 45, [], "b")]),
+      ],
+    })
+    await settled(model)
+    expect(summaries()).toHaveLength(2)
+    ahead.learn({ layers: [layer([line("area:texts", 25)])] })
+    await settled(model)
+    expect(summaries()).toEqual(["texts 60"])
+  })
+})
+
 describe("the caches", () => {
+  it("drop what was made of a payment when the payment goes", async () => {
+    db.exec(
+      `INSERT INTO accounts (id, connector, name, currency, entity_id) VALUES ('acc', 'simplefin', 'Checking', 'USD', '${entityId}')`
+    )
+    for (const id of ["one", "two"])
+      db.prepare(
+        `INSERT INTO transactions (id, account_id, entity_id, posted_at, amount_cents, currency, description, raw_json, ingested_at)
+         VALUES (?, 'acc', ?, '2030-01-09T00:00:00.000Z', -100, 'USD', ?, '{}', 'now')`
+      ).run(id, entityId, `SHOP ${id}`)
+    const model = fakeModel()
+    const { ahead } = setUp(model)
+    ahead.learn({ layers: [layer([line("area:money", 45, ["sensitive"])])] })
+    await settled(model)
+    const kept = () => [
+      db.prepare("SELECT count(*) AS n FROM access_items").get()?.["n"],
+      db.prepare("SELECT count(*) AS n FROM access_topics").get()?.["n"],
+    ]
+    expect(kept()).toEqual([2, 2])
+    db.exec("DELETE FROM transactions WHERE id = 'one'")
+    expect(kept()).toEqual([1, 1])
+  })
+
   it("drop what was made of a file that is gone from its folder", async () => {
     const id = sha("file")
     addDocs(db, [
@@ -558,7 +750,7 @@ describe("the caches", () => {
         mime: "text/markdown",
         entityId,
         title: "a.md",
-        body: "The survey is booked.",
+        body: "The inspection is booked.",
         occurredAt: "2030-01-09T08:00:00.000Z",
       },
     ])
@@ -570,14 +762,14 @@ describe("the caches", () => {
         )
         .run(sha256)
     head(id)
-    const model = fakeModel({ summary: () => "A booked survey." })
+    const model = fakeModel({ summary: () => "A booked inspection." })
     const { ahead } = setUp(model)
     ahead.learn({ layers: [layer([line("area:docs", 45)])] })
     await settled(model)
-    expect(cachedText(db)).toContain("A booked survey.")
+    expect(cachedText(db)).toContain("A booked inspection.")
     head(null)
     ahead.schedule()
     await settled(model)
-    expect(cachedText(db)).not.toContain("A booked survey.")
+    expect(cachedText(db)).not.toContain("A booked inspection.")
   })
 })

@@ -355,10 +355,12 @@ struct PushCoordinatorTests {
         await t.coordinator.tapped(try t.event(.recoveryStarted))
         await t.coordinator.tapped(try t.event(.executionNotRun))
         await t.coordinator.tapped(try t.event(.connectorStopped))
+        await t.coordinator.tapped(try t.event(.manyChanges, id: "run-1"))
         #expect(t.system.opened.map(\.absoluteString) == [
             "https://eido.example.invalid:8443/settings/recovery",
             "https://eido.example.invalid:8443/activity",
             "https://eido.example.invalid:8443/connectors",
+            "https://eido.example.invalid:8443/activity?run=run-1",
         ])
     }
 

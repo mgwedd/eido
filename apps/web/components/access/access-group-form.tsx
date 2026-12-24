@@ -6,7 +6,6 @@ import {
   ACCESS_AREAS,
   AREA_WORDS,
   SENDER_KINDS,
-  type AccessArea,
   type GateAccessGroup,
   type GateAccessRules,
 } from "@eido/schemas"
@@ -21,6 +20,7 @@ import {
   draftOf,
   EMPTY_GROUP,
   groupFrom,
+  type GroupDraft,
   type GroupProblem,
 } from "@/lib/access/group-draft"
 
@@ -39,7 +39,7 @@ export function AccessGroupForm({
   rules,
   editing,
   fills,
-  area,
+  name = "",
   onSave,
   onCancel,
 }: {
@@ -47,22 +47,20 @@ export function AccessGroupForm({
   editing?: GateAccessGroup
   /** The blank of a sentence it is for. */
   fills?: "topic" | "who"
-  /** Where a new topic is looked for to start with. */
-  area: AccessArea
+  /** What was typed where it was not found. */
+  name?: string
   onSave: (group: GateAccessGroup) => void
   onCancel: () => void
 }) {
   const id = React.useId()
   const heading = React.useRef<HTMLHeadingElement>(null)
-  const [draft, setDraft] = React.useState(() =>
-    editing !== undefined
-      ? draftOf(editing)
-      : fills === "topic"
-        ? { ...EMPTY_GROUP, kind: "topic" as const, areas: [area] }
-        : fills === "who"
-          ? { ...EMPTY_GROUP, kind: "company" as const }
-          : EMPTY_GROUP
-  )
+  const [draft, setDraft] = React.useState<GroupDraft>(() => {
+    if (editing !== undefined) return draftOf(editing)
+    const empty = { ...EMPTY_GROUP, name }
+    if (fills === "topic" || (fills === undefined && name !== ""))
+      return { ...empty, kind: "topic" }
+    return fills === "who" ? { ...empty, kind: "company" } : empty
+  })
   const [problem, setProblem] = React.useState<GroupProblem | null>(null)
   React.useEffect(() => heading.current?.focus(), [])
   const topic = draft.kind === "topic"

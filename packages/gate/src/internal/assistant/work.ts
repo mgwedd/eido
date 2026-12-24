@@ -71,6 +71,8 @@ const MAX_SUBJECTS = 50
 const MAX_WORDS = 1000
 const MAX_SUBJECT_LENGTH = 100
 const MAX_WORD_LENGTH = 200
+const MAX_PATTERNS = 50
+const MAX_PATTERN_LENGTH = 1000
 
 /**
  * The rules in force and the owner's words for private subjects, as every poll answer carries them,
@@ -80,7 +82,8 @@ const MAX_WORD_LENGTH = 200
 export function workAccess(
   layers: readonly GateAccessRules[],
   terms: Readonly<Record<string, readonly string[]>>,
-  unasked?: WorkAccess["unasked"]
+  unasked?: WorkAccess["unasked"],
+  patterns: Readonly<Record<string, string>> = {}
 ): WorkAccess {
   const fits = (text: string, most: number): boolean =>
     text !== "" && text.length <= most
@@ -95,6 +98,9 @@ export function workAccess(
           .filter((word) => fits(word, MAX_WORD_LENGTH))
           .slice(0, MAX_WORDS),
       })),
+    patterns: Object.values(patterns)
+      .filter((pattern) => fits(pattern, MAX_PATTERN_LENGTH))
+      .slice(0, MAX_PATTERNS),
     ...(unasked === undefined ? {} : { unasked }),
   }
 }

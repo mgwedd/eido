@@ -155,7 +155,7 @@ describeStates("What did not run", [
       [refusedRow.id]: { phase: "failed", reason: "unreachable" },
     }),
     role: "alert",
-    message: "Can't reach the gate. Nothing was retried.",
+    message: "No connection to your Mac. Nothing was retried.",
   },
   {
     state: "no longer retryable",
@@ -172,7 +172,7 @@ describeStates("What did not run", [
     }),
     role: "alert",
     message:
-      "Not retried. Your access rules now ask you first. Ask for it again, then approve it.",
+      "Not retried. Your rule now asks you first. Ask for it again, then approve it.",
   },
   {
     state: "retry error",
@@ -180,7 +180,7 @@ describeStates("What did not run", [
       [refusedRow.id]: { phase: "failed", reason: "error" },
     }),
     role: "alert",
-    message: "The gate could not run the retry. Reload to see where it stands.",
+    message: "Eido could not try again. Reload to see where it stands.",
   },
   {
     state: "saving the owner's answer",
@@ -255,6 +255,6 @@ describeStates("What did not run", [
       ),
     interact: clickRetry,
     role: "alert",
-    message: "Can't reach the gate. Nothing was retried.",
+    message: "No connection to your Mac. Nothing was retried.",
   },
 ])

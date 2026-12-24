@@ -4,14 +4,21 @@ import { ACCESS_AREAS } from "@eido/schemas"
 import type { AccessArea } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
-import { pruneAccess, readSummary, readTopics } from "./cache"
-import { judgeUnit, summarizeUnit } from "./model"
+import { dropSummaries, pruneAccess, readSummary } from "./cache"
+import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
-import { opensArea, preparationFor, summaryKey, topicsIn } from "./rules"
-import type { AccessLayers, AccessRules } from "./rules"
+import {
+  opensArea,
+  preparationFor,
+  summariesOpen,
+  summaryKey,
+  topicsIn,
+} from "./rules"
+import type { AccessLayers, AccessRules, SensitiveWords } from "./rules"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
-import type { AccessTopic } from "./topics"
+import type { AccessTopic, Sure } from "./topics"
 import type { SummaryWanted } from "./summary"
+import { breathe } from "./text"
 import { unitKey } from "./units"
 import type { AccessUnit, UnitReader, UnitRef } from "./units"
 
@@ -48,7 +55,11 @@ export interface AheadDeps {
   now?: () => number
 }
 
+/** An item to prepare, by where it is stored. */
+export type WantedUnit = Pick<AccessUnit, "area" | "id" | "ref">
+
 interface Wanted {
+  area: AccessArea
   ref: UnitRef
   topics: readonly AccessTopic[]
   summaries: ReadonlyMap<string, SummaryWanted>
@@ -59,13 +70,15 @@ export interface Ahead {
   learn: (access: AssistantWorkAccess | { layers: AccessLayers }) => void
   /** The owner's words for sensitive subjects: the gate's once it said them, else the shipped ones. */
   terms: () => AccessRules["terms"]
+  /** Those words and the owner's patterns, which are none before the gate said them. */
+  sensitiveWords: () => SensitiveWords
   /** Whether the rules give anyone anything in an area. Before any came, they give nothing. */
   opensArea: (area: AccessArea) => boolean
   /** Whether they could give anyone something of this item, so that judging it is worth it. */
   worthJudging: (unit: AccessUnit) => boolean
   /** Puts an item first: somebody asked for it and it was not ready. */
   want: (
-    unit: AccessUnit,
+    unit: WantedUnit,
     topics: readonly AccessTopic[],
     summary?: SummaryWanted
   ) => void
@@ -86,9 +99,11 @@ export function createAhead(deps: AheadDeps): Ahead {
   let doneBy = ""
   let layers: AccessLayers | undefined
   let terms: AccessRules["terms"] = SENSITIVE_TERMS
+  let patterns: readonly string[] = []
   let known = ""
   let running: Promise<void> | undefined
   let again = false
+  let dropping: Promise<void> = Promise.resolve()
 
   /** Prepares one item: whether the model was asked, and whether nothing is missing now. */
   async function prepare(
@@ -104,9 +119,9 @@ export function createAhead(deps: AheadDeps): Ahead {
     )
     const asked = [...topics.values()]
     const key = `${unitKey(unit)}\0${unit.version}`
-    const missing = (judged: ReadonlyMap<string, number>): boolean =>
+    const missing = (judged: ReadonlyMap<string, Sure>): boolean =>
       judged.size < asked.length
-    let judged: ReadonlyMap<string, number> = readTopics(
+    let judged: ReadonlyMap<string, Sure> = judgedUnit(
       db,
       unit,
       asked,
@@ -139,10 +154,12 @@ export function createAhead(deps: AheadDeps): Ahead {
       judged = await judgeUnit(asking, unit, asked)
       whole = !missing(judged)
     }
-    for (const { length, hide } of unwritten())
+    for (const { length, hide } of unwritten()) {
+      await breathe()
       whole =
         (await summarizeUnit(asking, unit, length, { hide, terms })) !==
           undefined && whole
+    }
     if (whole) failing.delete(key)
     else {
       const failures = (failing.get(key)?.failures ?? 0) + 1
@@ -154,7 +171,21 @@ export function createAhead(deps: AheadDeps): Ahead {
     return { asked: true, whole }
   }
 
+  /** A summary outlives nobody's access to it, whether or not the model is there. */
+  function dropClosed(rules: AccessLayers): Promise<void> {
+    dropping = dropSummaries(db, summariesOpen(rules)).catch(
+      (error: unknown) => {
+        log("access_summaries_kept", {
+          reason: error instanceof Error ? error.message : "unknown error",
+        })
+      }
+    )
+    return dropping
+  }
+
   async function run(): Promise<void> {
+    // Again before each run: one may have been written while the rules changed.
+    if (layers !== undefined) await dropClosed(layers)
     if (deps.model === undefined) return
     if (layers === undefined && wanted.size === 0) return
     const rules = layers
@@ -171,10 +202,10 @@ export function createAhead(deps: AheadDeps): Ahead {
         done.has(ref.sha256)
       )
         return true
-      // Reading an item is synchronous: let the API answer in between.
-      await new Promise<void>((resolve) => setImmediate(resolve))
+      await breathe()
       signal.throwIfAborted()
       const unit = reader.read(ref)
+      await breathe()
       const result =
         unit === undefined ? undefined : await prepare(unit, first, model)
       if (result?.asked === true) asked += 1
@@ -184,15 +215,19 @@ export function createAhead(deps: AheadDeps): Ahead {
     }
     for (const [key, first] of [...wanted]) {
       wanted.delete(key)
+      // Closed since somebody asked for it.
+      if (rules === undefined || !opensArea(rules, first.area)) continue
       if (!(await next(first.ref, first))) break
     }
     if (rules !== undefined) {
-      const refs = AREAS.flatMap((area) =>
-        reader.refs({
-          area,
-          since: new Date(now() - AHEAD_DAYS * DAY_MS),
-          limit: LISTED,
-        })
+      // An area closed to everyone is not looked in at all.
+      const refs = AREAS.filter((area) => opensArea(rules, area)).flatMap(
+        (area) =>
+          reader.refs({
+            area,
+            since: new Date(now() - AHEAD_DAYS * DAY_MS),
+            limit: LISTED,
+          })
       )
       for (const ref of refs)
         if (asked >= ITEMS_PER_RUN || !(await next(ref))) break
@@ -229,17 +264,21 @@ export function createAhead(deps: AheadDeps): Ahead {
 
   return {
     learn(access) {
-      if ("terms" in access)
+      if ("terms" in access) {
         terms = Object.fromEntries(
           access.terms.map(({ subject, words }) => [subject, words])
         )
+        patterns = access.patterns ?? []
+      }
       const told = JSON.stringify([access.layers, terms])
       if (told === known) return
       known = told
       layers = access.layers
+      void dropClosed(layers)
       schedule()
     },
     terms: () => terms,
+    sensitiveWords: () => ({ terms, patterns }),
     opensArea: (area) => layers !== undefined && opensArea(layers, area),
     worthJudging: (unit) =>
       layers !== undefined && preparationFor(layers, unit) !== undefined,
@@ -248,6 +287,7 @@ export function createAhead(deps: AheadDeps): Ahead {
       const before = wanted.get(key)
       if (before === undefined && wanted.size >= MAX_WANTED) return
       wanted.set(key, {
+        area: unit.area,
         ref: unit.ref,
         topics: [
           ...new Map(
@@ -269,6 +309,7 @@ export function createAhead(deps: AheadDeps): Ahead {
     stop: async () => {
       abort.abort()
       await running
+      await dropping
     },
   }
 }
