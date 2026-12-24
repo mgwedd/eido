@@ -600,7 +600,7 @@ describe("connected or not (#1393)", () => {
     const simplefinCard = card("SimpleFIN")
     expect(simplefinCard.textContent).toContain("Needs review")
     expect(simplefinCard.textContent).toContain("simplefin.listAccounts")
-    expect(button(simplefinCard, "Review and re-pin")).toBeTruthy()
+    expect(button(simplefinCard, "Re-pin with passkey")).toBeTruthy()
     expect(passwords(simplefinCard)).toBe(0)
   })
 
@@ -619,7 +619,7 @@ describe("connected or not (#1393)", () => {
     const simplefinCard = card("SimpleFIN")
     expect(simplefinCard.textContent).toContain("Connected")
     expect(simplefinCard.textContent).toContain("+ simplefin.extra")
-    expect(button(simplefinCard, "Review and approve")).toBeTruthy()
+    expect(button(simplefinCard, "Approve with passkey")).toBeTruthy()
   })
 
   it("reads the list again after the re-pin, so the card turns Connected", async () => {
@@ -633,11 +633,11 @@ describe("connected or not (#1393)", () => {
       },
     })
     await render()
-    await click(card("SimpleFIN"), "Review and re-pin")
+    await click(card("SimpleFIN"), "Re-pin with passkey")
     await settle()
     expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.drift)
     expect(card("SimpleFIN").textContent).toContain("Connected")
-    expect(() => button(card("SimpleFIN"), "Review and re-pin")).toThrow()
+    expect(() => button(card("SimpleFIN"), "Re-pin with passkey")).toThrow()
   })
 
   it("offers Proton Calendar's re-pin on the Bridge card", async () => {
@@ -658,7 +658,7 @@ describe("connected or not (#1393)", () => {
       { ...things, enabled: false, drift: { added: ["x.y"], removed: [] } },
     ])
     await render()
-    expect(button(card("Things"), "Review and re-pin")).toBeTruthy()
+    expect(button(card("Things"), "Re-pin with passkey")).toBeTruthy()
     expect(() => button(card("Things"), "Connect")).toThrow()
   })
 

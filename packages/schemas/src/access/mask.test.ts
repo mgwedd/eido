@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest"
-const ACCESS_HIDES = [
-  "numbers",
-  "sensitive",
-  "contact",
-  "amounts",
-  "people",
-  "when",
-] as const
-import { holdsPassword, maskText, maskedText, sentences } from "./mask"
+import { ACCESS_HIDES } from "./model"
+import {
+  findPrivate,
+  holdsPassword,
+  maskText,
+  maskedText,
+  sentences,
+} from "./mask"
 import type { MaskOptions } from "./mask"
 
 const terms = { health: ["surgery", "prescription"], legal: ["lawsuit"] }
@@ -17,9 +16,6 @@ const mask = (
   names: string[] = []
 ) => maskedText(maskText(text, { hide, names, terms }))
 
-/** Built here, so the repository holds nothing that looks like a key. */
-const KEY_LINE = (edge: string) => `-----${edge} PRIVATE ${"KEY"}-----`
-
 describe("invariant: passwords and codes are hidden whatever the owner set", () => {
   it.each([
     ["Your code is 482913. Bye", "482913"],
@@ -27,7 +23,6 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["482913 is your sign-in code", "482913"],
     ["Here is the one-time password:\n77-31-09", "77-31-09"],
     ["The wifi password is hunterhunter ok", "hunterhunter"],
-    ["The password is still hunterhunter ok", "hunterhunter"],
     ["Password for the router: Blue!Horse", "Blue!Horse"],
     ["pin = 4471", "4471"],
     ["Your password for the results page is Maple7Lantern.", "Maple7Lantern"],
@@ -37,21 +32,61 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
       "Reset it here: https://site.example/r/Zk39dkS02lsPqz81mm now",
       "Zk39dkS02lsPqz81mm",
     ],
-    [`${KEY_LINE("BEGIN")}\nabc\n${KEY_LINE("END")}`, "abc"],
+    // Put together here, so the check for committed keys does not take it for one.
+    [`-----BEGIN ${"PRIVATE"} KEY-----\nabc\n-----END PRIVATE KEY-----`, "abc"],
     ["Y\u200Bour co\u200Bde is 4\u200B82913", "82913"],
     ["Your code is ４８２９１３", "482913"],
+    ["Password: correct horse battery", "horse battery"],
+    ["the password is \u201Copen sesame\u201D, ok", "sesame"],
+    ["pw = hunterhunter", "hunterhunter"],
+    ["Code: XKQPWZ", "XKQPWZ"],
+    [`Recovery phrase: ${"apple river ".repeat(12)}stone`, "stone"],
+    ["Finish signing in with\n\n4829", "4829"],
+    ["The password is still hunterhunter ok", "hunterhunter"],
+    ["Username dana password hunter ok", "hunter"],
+    ["pass: lantern ok", "lantern"],
+    ["password:Tr0ub4dor&3,#! ok", "#!"],
+    ["The passphrase is correct horse battery staple\nok", "staple"],
+    ["The password is Maple7. Later I typed Maple7 again.", "Maple7"],
+    ["password: Maple7 thanks\nMaple7 again", "Maple7"],
   ])("%s", (text, secret) => {
     const shown = mask(text)
     expect(shown).not.toContain(secret)
     expect(shown).toContain("[hidden]")
   })
 
-  it.each(["The password is wrong.", "Your code came with the bill, $4,200?"])(
-    "does not take part of this for a password: %s",
-    (text) => {
-      expect(mask(text)).toBe(text)
-    }
-  )
+  it.each([
+    ["Your sign-in code", "Hi,\n\nUse this:\n\nsoon.\n\n4829\n", "4829"],
+    ["Wifi password", "correcthorse", "correcthorse"],
+    ["Lockbox", "4417#", "4417"],
+    [
+      "Recovery phrase",
+      "Written down:\ncorrect horse battery",
+      "horse battery",
+    ],
+  ])("under the title %s", (under, text, secret) => {
+    expect(mask(text)).toContain(secret)
+    expect(
+      maskedText(maskText(text, { hide: [], terms, under }))
+    ).not.toContain(secret)
+  })
+
+  it("leaves a sentence under such a title", () => {
+    const text = "Ask Dana, who set it up. It is on the router."
+    expect(
+      maskedText(maskText(text, { hide: [], terms, under: "Wifi password" }))
+    ).toBe(text)
+  })
+
+  it.each([
+    "The password is wrong.",
+    "Your code came with the bill, $4,200?",
+    "The code came on March 3, 2027 at 10:15 AM.",
+    "Email Dana the password tomorrow",
+    "Email dana the login password please",
+  ])("does not take part of this for a password: %s", (text) => {
+    expect(mask(text)).toBe(text)
+  })
 
   it("leaves an ordinary text alone", () => {
     const text =
@@ -125,6 +160,40 @@ describe("maskText hides what the owner chose, and only that", () => {
     ).toEqual(["Pay ", " to ", " by ", "."])
   })
 
+  it("says where each detail stands in the text as it was written", () => {
+    const raw = "Ca\u200Bll Rene\u0301e at 555\u200B-0142, \uFF04\uFF12\uFF10"
+    const found = findPrivate(raw, {
+      hide: ["contact", "amounts"],
+      names: [],
+      terms,
+    })
+    expect(
+      found.map(({ kind, from, to }) => [kind, raw.slice(from, to)])
+    ).toEqual([
+      ["contact", "555\u200B-0142"],
+      ["amounts", "\uFF04\uFF12\uFF10"],
+    ])
+  })
+
+  it.each([
+    ".",
+    "? ",
+    "a ",
+    "a@",
+    "1",
+    "password ",
+    "password: ",
+    "surgery. ",
+    "https://a",
+    "Dr. ",
+    "x-",
+  ])("reads forty thousand characters of %j quickly", (piece) => {
+    const text = piece.repeat(Math.floor(40_000 / piece.length))
+    const started = performance.now()
+    mask(text, ACCESS_HIDES)
+    expect(performance.now() - started).toBeLessThan(1_500)
+  })
+
   it("answers a long hostile text quickly", () => {
     const text = `${"A1-".repeat(4_000)} ${"at ".repeat(4_000)} ${"password ".repeat(1_000)}`
     const started = performance.now()
@@ -140,6 +209,8 @@ describe("holdsPassword", () => {
     ["Passcode: 8841", true],
     ["Your sign-in code is 482913", false],
     ["I forgot my password again", false],
+    ["Your password was changed. If this was not you, tell us.", false],
+    ["A password is required to open this file", false],
     ["Dinner on Sunday?", false],
   ])("%s: %s", (text, found) => {
     expect(holdsPassword(text)).toBe(found)

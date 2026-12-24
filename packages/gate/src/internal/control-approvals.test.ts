@@ -1,4 +1,6 @@
+import type { GateAccessValue } from "@eido/schemas"
 import { describe, expect, it } from "vitest"
+import { accessTable } from "./access/layers"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
 import {
@@ -7,12 +9,7 @@ import {
   prepareManifestPin,
 } from "./connectors"
 import { openControlDb } from "./control-db"
-import {
-  kindTier,
-  loadPolicy,
-  preparePolicyChange,
-  setPolicyOverrides,
-} from "./policy"
+import { kindTier } from "./policy"
 import {
   MAIL_OPS,
   WEBAUTHN,
@@ -20,7 +17,14 @@ import {
   controlAuthorization,
   manifest,
   setup,
+  preparePolicyChange,
 } from "./test-fixtures"
+
+/** Rules under which eido asks before it does anything with one thing. */
+const asks = (thing: string): GateAccessValue => ({
+  rules: { dial: 0, groups: [], lines: [{ party: "eido", thing, act: 1 }] },
+  replaces: "0".repeat(64),
+})
 
 describe("signed control changes", () => {
   it("refuses an unsigned pin without enabling, storing, or auditing the manifest", () => {
@@ -78,45 +82,41 @@ describe("signed control changes", () => {
     db.close()
   })
 
-  it("keeps unsigned policy proposals out of the effective policy across reloads", () => {
+  it("changes nothing for access rules nobody signed", () => {
     const s = setup()
-    const override = { version: 1, tiers: { "email.archive": "approval" } }
-    s.writeOverlay(override)
-    expect(loadPolicy(s.db, s.options, s.policy).errors).toContain(
-      "permissions.json: a changed proposal requires a signed approval"
-    )
-    expect(
-      kindTier(s.db, loadPolicy(s.db, s.options).policy, "email.archive")
-    ).toEqual({ tier: "auto" })
-    expect(() => setPolicyOverrides(s.db, override, "owner")).toThrow(
+    expect(() => accessTable.set(s.db, asks("area:email"))).toThrow(
       "control approval refused"
     )
-    expect(s.db.prepare("SELECT * FROM approved_policy").all()).toEqual([])
+    expect(s.db.prepare("SELECT * FROM approved_access_rules").all()).toEqual(
+      []
+    )
+    expect(kindTier(s.db, s.policy, "email.archive")).toEqual({ tier: "auto" })
     s.cleanup()
   })
 
-  it("applies only the signed policy hash and refuses replay or changed content", () => {
+  it("applies only the signed access rules and refuses replay or changed content", () => {
     const s = setup()
-    const override = { version: 1, tiers: { "email.archive": "approval" } }
-    const prepared = preparePolicyChange(s.db, override)
-    const authorization = controlAuthorization(s.db, prepared)
+    const rules = asks("area:email")
+    const authorization = controlAuthorization(s.db, {
+      ...accessTable.prepare(s.db, rules),
+      purpose: "policy.set",
+      target: "access-rules",
+      payload: JSON.stringify(rules),
+    })
     expect(() =>
-      setPolicyOverrides(
-        s.db,
-        { version: 1, tiers: { "email.draft": "approval" } },
-        "owner",
-        authorization
-      )
+      accessTable.set(s.db, asks("area:docs"), authorization)
     ).toThrow("control approval refused")
-    expect(s.db.prepare("SELECT * FROM approved_policy").all()).toEqual([])
-    setPolicyOverrides(s.db, override, "owner", authorization)
-    expect(
-      kindTier(s.db, loadPolicy(s.db, s.options).policy, "email.archive")
-    ).toEqual({ tier: "approval" })
+    expect(s.db.prepare("SELECT * FROM approved_access_rules").all()).toEqual(
+      []
+    )
+    accessTable.set(s.db, rules, authorization)
+    expect(kindTier(s.db, s.policy, "email.archive")).toEqual({
+      tier: "approval",
+    })
     const before = auditRows(s.db)
-    expect(() =>
-      setPolicyOverrides(s.db, override, "owner", authorization)
-    ).toThrow("control approval refused")
+    expect(() => accessTable.set(s.db, rules, authorization)).toThrow(
+      "control approval refused"
+    )
     expect(auditRows(s.db)).toEqual(before)
     expect(verifyChain(s.db).ok).toBe(true)
     s.cleanup()

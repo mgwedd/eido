@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs"
 import type { IntentClient } from "@eido/gate"
-import { validateConnectorManifest } from "@eido/schemas"
+import { KIND_ACCESS, validateConnectorManifest } from "@eido/schemas"
 import { describe, expect, test } from "vitest"
 import { openIndex } from "../../index/index"
 import { GMAIL_DEFAULTS, resolveGmailConfig } from "./config"
@@ -106,21 +105,7 @@ describe("manifest", () => {
     })
   })
 
-  test("each write verb's tier is the gate policy's tier for its intent kind", () => {
-    const policy: unknown = JSON.parse(
-      readFileSync(
-        new URL(
-          "../../../../gate/config/permissions.default.json",
-          import.meta.url
-        ),
-        "utf8"
-      )
-    )
-    if (typeof policy !== "object" || policy === null || !("tiers" in policy))
-      throw new Error("the gate policy has no tiers")
-    const tiers: unknown = policy.tiers
-    if (typeof tiers !== "object" || tiers === null)
-      throw new Error("tiers is not an object")
+  test("each write verb's tier is what the access rules let eido do with its kind unasked", () => {
     const writes = manifest.operations.filter((op) => op.effect === "write")
     expect(writes.map((op) => op.intentKind)).toEqual([
       "email.draft",
@@ -135,7 +120,11 @@ describe("manifest", () => {
     ])
     for (const op of writes)
       expect(op.defaultTier, op.name).toBe(
-        Object.fromEntries(Object.entries(tiers))[op.intentKind ?? ""]
+        Object.entries(KIND_ACCESS).find(
+          ([kind]) => kind === op.intentKind
+        )?.[1].unasked["eido"] === "runs"
+          ? "auto"
+          : "approval"
       )
   })
 

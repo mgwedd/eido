@@ -34,7 +34,7 @@ export function CleanDial({
         min={0}
         max={CLEAN_DIAL_MAX}
         value={dial}
-        getAriaValueText={() => `Up to ${STOPS[reached]?.name ?? ""}, ${count}`}
+        valueText={`Up to ${STOPS[reached]?.name ?? ""}, ${count}`}
         onValueChange={(value, { reason }) => {
           onDial(
             reason === "drag" || reason === "track-press"

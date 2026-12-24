@@ -5,12 +5,12 @@ import type {
   GateCleanName,
   GateCleanType,
 } from "../generated/types"
-import { findDetails } from "./mask"
+import { findPrivate } from "./mask"
 import type { MaskOptions } from "./mask"
 
 // The text cleaner's details: every private detail of a text once, with a kind, the word its
 // stand-in uses, its places in the text, and its place on the dial. What counts as a detail is
-// `findDetails`, the same finder the access rules mask with; this file settles overlaps, joins
+// `findPrivate`, the same finder the access rules mask with; this file settles overlaps, joins
 // "Dana" to "Dana Whitlock" and numbers them. It hides nothing: the dial only filters.
 
 /** The kinds in the order the dial reaches them, most harmful first. */
@@ -329,7 +329,7 @@ export function cleanDetails(
   const find = wordFinder(raw)
   const pieces: Piece[] = []
   const private_: Piece[] = []
-  for (const mark of findDetails(raw, {
+  for (const mark of findPrivate(raw, {
     hide: CLEAN_KINDS,
     terms: options.terms,
   })) {

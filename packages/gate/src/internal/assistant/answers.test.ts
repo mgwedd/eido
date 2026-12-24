@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { setup } from "../test-fixtures"
+import type {
+  AccessHide,
+  GateAccessRules,
+  GateAssistantAskAnswer,
+} from "@eido/schemas"
+import { accessLayers } from "../access/layers"
+import { setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ANSWER_MAX_BYTES, ASK_TIMEOUT_MS, askLocal } from "./answers"
 import { ArgumentError } from "./args"
+import { contextOf, openRules } from "./rules.test-support"
 import { WorkUnavailable } from "./work"
 import type { AssistantWork, WorkJob } from "./work"
 
@@ -12,10 +19,24 @@ afterEach(() => {
   current = undefined
 })
 
-function sensitivity() {
+/** A call on a gate whose owner opened every area word for word, private subjects left out. */
+function asking(work?: AssistantWork, rules?: Partial<GateAccessRules>) {
   current = setup()
-  return current.policy.sensitivity
+  if (rules === undefined) openRules(current.db, 0)
+  else signedAccess(current.db, rules)
+  return contextOf(current, work === undefined ? {} : { work })
 }
+
+type Used = GateAssistantAskAnswer["used"][number]
+/** One email the answer drew on. */
+const mail = (extra: Partial<Used> = {}): Used => ({
+  area: "email",
+  id: "m1",
+  addresses: ["ada@example.com"],
+  matches: { topics: [], unjudged: [] },
+  sensitive: false,
+  ...extra,
+})
 
 /** A work channel whose core answers with `reply()`, recording each job and its timeout. */
 function answering(reply: () => unknown) {
@@ -31,7 +52,13 @@ function answering(reply: () => unknown) {
   return { work, asked }
 }
 
-const answered = (answer: string) => () => ({ status: "answered", answer })
+const answered =
+  (answer: string, ...used: Used[]) =>
+  () => ({
+    status: "answered",
+    answer,
+    used: used.length === 0 ? [mail()] : used,
+  })
 
 describe("ask_local", () => {
   it("sends the question to core with the long timeout and returns only the answer", async () => {
@@ -39,7 +66,7 @@ describe("ask_local", () => {
       answered("Two venues replied; the riverside one is cheaper.")
     )
     const question = "Which venue offered the lower price?"
-    expect(await askLocal({ question }, work, sensitivity())).toEqual({
+    expect(await askLocal({ question }, asking(work))).toEqual({
       outcome: "ok",
       value: {
         status: "answered",
@@ -47,27 +74,39 @@ describe("ask_local", () => {
       },
     })
     expect(asked).toEqual([
-      { job: { kind: "ask", question }, timeoutMs: ASK_TIMEOUT_MS },
+      {
+        job: {
+          kind: "ask",
+          question,
+          party: "claude",
+          layers: current === undefined ? [] : [...accessLayers(current.db)],
+        },
+        timeoutMs: ASK_TIMEOUT_MS,
+      },
     ])
   })
 
   // No match, a question core declined and an answer core held back all end as one withheld
   // outcome, with no text from core and no counts: the reason is only for the local audit.
   it.each([
-    ["no match", { status: "no_match", answer: "" }, "no_match"],
+    ["no match", { status: "no_match", answer: "", used: [] }, "no_match"],
     [
       "a question core declined",
-      { status: "refused", answer: "lorem ipsum from the mail" },
+      {
+        status: "refused",
+        answer: "lorem ipsum from the mail",
+        used: [mail()],
+      },
       "declined",
     ],
     [
       "an answer core held back as verbatim",
-      { status: "withheld", answer: "" },
+      { status: "withheld", answer: "", used: [mail()] },
       "verbatim",
     ],
   ])("withholds %s, without core's text", async (_label, body, reason) => {
     const { work } = answering(() => body)
-    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+    expect(await askLocal({ question: "q" }, asking(work))).toEqual({
       outcome: "withheld",
       reason,
     })
@@ -105,9 +144,10 @@ describe("ask_local", () => {
       ["an equals separator", "Subject = Venue options"],
     ])("with %s", async (_label, answer) => {
       const { work } = answering(answered(answer))
-      expect(
-        await askLocal({ question: extract }, work, sensitivity())
-      ).toEqual({ outcome: "withheld", reason: "mail_header" })
+      expect(await askLocal({ question: extract }, asking(work))).toEqual({
+        outcome: "withheld",
+        reason: "mail_header",
+      })
     })
 
     it.each([
@@ -127,18 +167,20 @@ describe("ask_local", () => {
       ["a host with no dot", "Write to avery@localhost"],
     ])("with %s", async (_label, answer) => {
       const { work } = answering(answered(answer))
-      expect(
-        await askLocal({ question: extract }, work, sensitivity())
-      ).toEqual({ outcome: "withheld", reason: "address" })
+      expect(await askLocal({ question: extract }, asking(work))).toEqual({
+        outcome: "withheld",
+        reason: "address",
+      })
     })
 
     it("over the size limit, counted in UTF-8 bytes", async () => {
       // Each "é" is two bytes: under the limit in characters, over it in bytes.
       const answer = "é".repeat(ANSWER_MAX_BYTES / 2 + 1)
       const { work } = answering(answered(answer))
-      expect(
-        await askLocal({ question: extract }, work, sensitivity())
-      ).toEqual({ outcome: "withheld", reason: "too_long" })
+      expect(await askLocal({ question: extract }, asking(work))).toEqual({
+        outcome: "withheld",
+        reason: "too_long",
+      })
     })
   })
 
@@ -151,7 +193,7 @@ describe("ask_local", () => {
     ["an at in a sentence", "Lunch at noon, then the venue at 3.30pm."],
   ])("passes %s", async (_label, answer) => {
     const { work } = answering(answered(answer))
-    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+    expect(await askLocal({ question: "q" }, asking(work))).toEqual({
       outcome: "ok",
       value: { status: "answered", answer },
     })
@@ -160,7 +202,7 @@ describe("ask_local", () => {
   it("passes an answer exactly at the size limit", async () => {
     const answer = "a".repeat(ANSWER_MAX_BYTES)
     const { work } = answering(answered(answer))
-    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+    expect(await askLocal({ question: "q" }, asking(work))).toEqual({
       outcome: "ok",
       value: { status: "answered", answer },
     })
@@ -170,7 +212,7 @@ describe("ask_local", () => {
     const { work } = answering(
       answered("You owe the doctor a reply about the results.")
     )
-    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+    expect(await askLocal({ question: "q" }, asking(work))).toEqual({
       outcome: "withheld",
       reason: "sensitive",
     })
@@ -180,7 +222,7 @@ describe("ask_local", () => {
     const { work } = answering(
       answered("You owe the \uff44\uff4f\uff43\uff54\uff4f\uff52 a reply.")
     )
-    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+    expect(await askLocal({ question: "q" }, asking(work))).toEqual({
       outcome: "withheld",
       reason: "sensitive",
     })
@@ -189,19 +231,20 @@ describe("ask_local", () => {
   it.each([
     [
       "a body field beside the answer",
-      { status: "answered", answer: "a", body: "x" },
+      { status: "answered", answer: "a", body: "x", used: [mail()] },
     ],
-    ["an unknown status", { status: "partial", answer: "a" }],
+    ["an unknown status", { status: "partial", answer: "a", used: [mail()] }],
     [
       "an over-long answer field",
-      { status: "answered", answer: "x".repeat(16_001) },
+      { status: "answered", answer: "x".repeat(16_001), used: [mail()] },
     ],
+    ["no word on what it used", { status: "answered", answer: "a" }],
     ["a bare string", "the answer"],
   ])(
     "refuses core's answer with %s as an unexpected shape",
     async (_label, body) => {
       const { work } = answering(() => body)
-      expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+      expect(await askLocal({ question: "q" }, asking(work))).toEqual({
         outcome: "failed",
         message: "eido answered in an unexpected shape",
       })
@@ -210,7 +253,7 @@ describe("ask_local", () => {
 
   it("reports core's own failure", async () => {
     const { work } = answering(() => ({ failed: true }))
-    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual({
+    expect(await askLocal({ question: "q" }, asking(work))).toEqual({
       outcome: "failed",
       message: "eido could not answer that",
     })
@@ -221,24 +264,20 @@ describe("ask_local", () => {
       outcome: "failed",
       message: "eido cannot answer this right now",
     }
-    expect(await askLocal({ question: "q" }, undefined, sensitivity())).toEqual(
-      unavailable
-    )
+    expect(await askLocal({ question: "q" }, asking())).toEqual(unavailable)
     const { work } = answering(() => {
       throw new WorkUnavailable("eido did not answer in time")
     })
-    expect(await askLocal({ question: "q" }, work, sensitivity())).toEqual(
-      unavailable
-    )
+    expect(await askLocal({ question: "q" }, asking(work))).toEqual(unavailable)
   })
 
   it("lets an unexpected error propagate", async () => {
     const { work } = answering(() => {
       throw new TypeError("boom")
     })
-    await expect(
-      askLocal({ question: "q" }, work, sensitivity())
-    ).rejects.toThrow("boom")
+    await expect(askLocal({ question: "q" }, asking(work))).rejects.toThrow(
+      "boom"
+    )
   })
 
   it.each([
@@ -262,9 +301,111 @@ describe("ask_local", () => {
     ],
   ])("refuses %s before asking core", async (_label, args, message) => {
     const { work, asked } = answering(answered("a"))
-    await expect(askLocal(args, work, sensitivity())).rejects.toThrow(
+    await expect(askLocal(args, asking(work))).rejects.toThrow(
       new ArgumentError(message)
     )
     expect(asked).toEqual([])
+  })
+})
+
+describe("what an answer drew on, against the owner's rules", () => {
+  const open = (see: number, hide: AccessHide[] = [], area = "email") => ({
+    party: "claude",
+    thing: `area:${area}`,
+    see,
+    hide,
+  })
+  const ada = {
+    id: "ada",
+    kind: "person" as const,
+    name: "Ada",
+    match: ["ada@example.com"],
+    about: "",
+    areas: ["email" as const],
+  }
+  const closedToAda = {
+    groups: [ada],
+    lines: [
+      open(100),
+      { party: "claude", thing: "group:ada", see: 0, hide: [] },
+    ],
+  }
+  const text = "The riverside venue is cheaper."
+  const ask = async (reply: () => unknown, rules: Partial<GateAccessRules>) =>
+    askLocal({ question: "q" }, asking(answering(reply).work, rules))
+  const notOpen = { outcome: "withheld", reason: "not_open" }
+
+  it("withholds one that names nothing it used", async () => {
+    expect(
+      await ask(() => ({ status: "answered", answer: text, used: [] }), {
+        lines: [open(100)],
+      })
+    ).toEqual(notOpen)
+  })
+
+  it.each([
+    ["is closed", 0],
+    ["is only counted", 10],
+    ["shows who and when only", 29],
+  ])("withholds one from an area that %s", async (_, see) => {
+    expect(await ask(answered(text), { lines: [open(see)] })).toEqual(notOpen)
+  })
+
+  it("answers from an area open to short summaries", async () => {
+    expect(await ask(answered(text), { lines: [open(30)] })).toMatchObject({
+      outcome: "ok",
+    })
+  })
+
+  it("withholds one when any single source is closed", async () => {
+    const other = mail({ id: "m2", addresses: ["bea@example.org"] })
+    expect(await ask(answered(text, other), closedToAda)).toMatchObject({
+      outcome: "ok",
+    })
+    expect(await ask(answered(text, other, mail()), closedToAda)).toEqual(
+      notOpen
+    )
+  })
+
+  it("withholds one from a private item, unless private subjects are shown", async () => {
+    const used = mail({ sensitive: true })
+    expect(
+      await ask(answered(text, used), { lines: [open(100, ["sensitive"])] })
+    ).toEqual({ outcome: "withheld", reason: "sensitive" })
+    expect(await ask(answered(text, used), { lines: [open(100)] })).toEqual({
+      outcome: "ok",
+      value: { status: "answered", answer: text },
+    })
+  })
+
+  it("hides in the answer what any of its sources hides", async () => {
+    const money = mail({ area: "money", id: "p1", addresses: [] })
+    const lines = [open(100), open(100, ["amounts"], "money")]
+    const words = "The riverside venue asks $4,200."
+    expect(await ask(answered(words), { lines })).toMatchObject({
+      value: { answer: words },
+    })
+    const mixed = await ask(answered(words, mail(), money), { lines })
+    expect(JSON.stringify(mixed)).not.toContain("4,200")
+    expect(mixed).toMatchObject({ outcome: "ok" })
+  })
+
+  it("withholds one of which nothing is left", async () => {
+    expect(
+      await ask(answered("$4,200"), { lines: [open(100, ["amounts"])] })
+    ).toEqual({ outcome: "withheld", reason: "sensitive" })
+  })
+
+  it("takes the rules in force when the answer comes, not when it was asked", async () => {
+    const work: AssistantWork = {
+      ...answering(answered(text)).work,
+      ask: () => {
+        if (current !== undefined) signedAccess(current.db, closedToAda)
+        return Promise.resolve(answered(text)())
+      },
+    }
+    expect(
+      await askLocal({ question: "q" }, asking(work, { lines: [open(100)] }))
+    ).toEqual(notOpen)
   })
 })

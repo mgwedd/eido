@@ -1,25 +1,30 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateIntent } from "@eido/schemas"
-import type { GateAssistantEmailRules, Intent } from "@eido/schemas"
+import { foldText, groupThing, validateIntent } from "@eido/schemas"
+import type {
+  GateAccessRules,
+  GateAssistantEmailRules,
+  Intent,
+} from "@eido/schemas"
+import { decideRecipient } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 
-// Which emails a remote assistant proposed may go without the passkey (ADR 0019, decision 9). The
-// owner's signed rules are read here and nowhere else, and every check fails towards asking: an
-// address, a domain or a text the gate is unsure about waits for the owner.
+// Which emails a remote assistant proposed may go without asking (ADR 0019, decision 9; ADR 0023).
+// The owner's access rules say who it may write to unasked; the checks here are code, not settings,
+// and each fails towards asking: an address, a domain or a text the gate is unsure about waits.
 
 type EmailSend = Extract<Intent, { kind: "email.send" }>
 type RecipientDomain = NonNullable<EmailSend["recipientDomains"]>[number]
 
-/** The signed rule that let an email go; the audit row names it. */
-export type EmailRule = "listed" | "known_address" | "business"
+/** Why an email went without asking; the audit row names it. */
+export type EmailRule = "listed" | "known_address"
 
 /** Why an email waits. Shown to the owner only: told to the assistant, it would say what to avoid. */
 export type EmailHold =
+  | "asks"
   | "listed_ask"
   | "personal"
   | "lookalike"
-  | "business_ask"
   | "first_domain"
   | "first_email"
   | "secret"
@@ -29,12 +34,14 @@ export type EmailHold =
   | "sent_before"
   | "turned_down"
   | "daily_limit"
-  | "owner_permission"
 
 export type EmailVerdict =
   { go: true; rule: EmailRule } | { go: false; hold: EmailHold }
 
-/** What the access page suggests. It does nothing until the owner signs it. */
+/** The most emails that go without asking in any rolling day. */
+export const EMAILS_UNASKED_PER_DAY = 10
+
+/** What the old access page suggested, for its table. */
 export const SUGGESTED_EMAIL_RULES: GateAssistantEmailRules = {
   business: "known_address",
   holdSensitive: true,
@@ -445,45 +452,78 @@ export function looksWeighty(text: string, config: SensitivityConfig): boolean {
 
 type Judged = { rule: EmailRule } | { hold: EmailHold }
 
+/** Who asks to send, and the owner's rules in force now. */
+export type EmailAccess = {
+  layers: readonly GateAccessRules[]
+  party: string
+}
+
+/** The people and companies whose lines count for email. One that names no area counts everywhere. */
+const people = (layers: EmailAccess["layers"]) =>
+  layers.flatMap((layer) =>
+    layer.groups.filter(
+      ({ kind, areas }) =>
+        kind !== "topic" && (areas.length === 0 || areas.includes("email"))
+    )
+  )
+
+/**
+ * Whether a line that lets this party go ahead names exactly this address or domain. A line for a
+ * company covers its subdomains too, but the owner did not write those, so one is not let through
+ * on its own.
+ */
+function names({ layers, party }: EmailAccess, wanted: string) {
+  return people(layers).some(
+    (group) =>
+      group.match.some(
+        (entry) => entry.toLowerCase().replace(/^@/, "") === wanted
+      ) &&
+      layers.some((layer) =>
+        layer.lines.some(
+          (line) =>
+            line.party === party &&
+            line.thing === groupThing(group.id) &&
+            line.act === 2
+        )
+      )
+  )
+}
+
 function judge(
   address: string,
-  rules: GateAssistantEmailRules,
+  access: EmailAccess,
   known: ReadonlySet<string>,
   confirmed: Confirmed
 ): Judged {
   // An address the gate cannot read is one it cannot place.
   if (plainAddress(address) === undefined) return { hold: "personal" }
   const domain = domainOf(address)
-  const ask = new Set(rules.ask.map((entry) => entry.toLowerCase()))
-  if (
-    ask.has(address) ||
-    // name+tag@ reaches the same mailbox as name@.
-    ask.has(address.replace(/\+[^@]*@/, "@")) ||
-    withParents(domain).some((candidate) => ask.has(candidate))
+  const { act, actFrom } = decideRecipient(
+    access.layers,
+    access.party,
+    "email",
+    address
   )
-    return { hold: "listed_ask" }
-  const allow = new Set(rules.allow.map((entry) => entry.toLowerCase()))
-  if (allow.has(address)) return { rule: "listed" }
+  const listed = actFrom.startsWith("group:")
+  if (act < 2) return { hold: listed ? "listed_ask" : "asks" }
+  if (listed && names(access, address)) return { rule: "listed" }
   const made = madeOf(confirmed, domain)
-  // The owner's own correction wins over a domain they listed.
+  // Anyone can have an address at a personal domain, so a line for the whole of one is not enough.
   if (isPersonalDomain(domain) || made === "personal")
     return { hold: "personal" }
-  if (allow.has(domain)) return { rule: "listed" }
-  if (rules.business === "ask") return { hold: "business_ask" }
+  if (listed && names(access, domain)) return { rule: "listed" }
   if (made === "business" && known.has(address))
     return { rule: "known_address" }
-  const knownDomains = [...[...known].map(domainOf), ...confirmed.keys()]
-  const listed = [...allow, ...ask].filter((entry) => !entry.includes("@"))
-  if (looksLike(domain, [...PERSONAL_DOMAINS, ...knownDomains, ...listed]))
+  const knownDomains = [
+    ...[...known].map(domainOf),
+    ...confirmed.keys(),
+    ...people(access.layers).flatMap((group) => group.match.map(domainOf)),
+  ]
+  if (looksLike(domain, [...PERSONAL_DOMAINS, ...knownDomains]))
     return { hold: "lookalike" }
   // eido only guesses that a domain it does not know is a business, so the owner sees it first.
-  if (made === undefined) return { hold: "first_domain" }
-  if (rules.business === "known_address") return { hold: "first_email" }
-  return { rule: "business" }
+  return { hold: made === undefined ? "first_domain" : "first_email" }
 }
-
-/** From the narrowest reason to the widest: an email to several people is named by the widest. */
-const WIDTH: readonly EmailRule[] = ["listed", "known_address", "business"]
 
 /**
  * What the rules say of one email, the daily limit aside: `propose` counts that in the transaction
@@ -491,29 +531,33 @@ const WIDTH: readonly EmailRule[] = ["listed", "known_address", "business"]
  */
 export function judgeEmail(
   db: DatabaseSync,
-  rules: GateAssistantEmailRules,
+  access: EmailAccess,
   intent: EmailSend,
   config: SensitivityConfig
 ): EmailVerdict {
   const recipients = recipientsOf(intent.args)
   if (recipients.length === 0 || intent.args.draftId !== undefined)
     return { go: false, hold: "personal" }
-  const text = `${intent.args.subject}\n${intent.args.body}`
+  const raw = `${intent.args.subject}\n${intent.args.body}`
+  // Wide letters and the like read the same to whoever gets it, so they are checked folded too.
+  const holds = (check: (text: string) => boolean) =>
+    [raw, foldText(raw)].some(check)
   const known = approvedRecipients(db)
   const confirmed = confirmedDomains(db)
-  let widest = 0
+  // An email to several people is named by the widest reason, a known address.
+  let rule: EmailRule = "listed"
   for (const address of recipients) {
-    const judged = judge(address, rules, known, confirmed)
+    const judged = judge(address, access, known, confirmed)
     if ("hold" in judged) return { go: false, hold: judged.hold }
-    widest = Math.max(widest, WIDTH.indexOf(judged.rule))
+    if (judged.rule === "known_address") rule = judged.rule
   }
   if (recipients.length > MAX_UNASKED_RECIPIENTS)
     return { go: false, hold: "many_recipients" }
-  if (holdsSecret(text)) return { go: false, hold: "secret" }
-  if (rules.holdSensitive && LINK.test(text)) return { go: false, hold: "link" }
-  if (rules.holdSensitive && looksWeighty(text, config))
+  if (holds(holdsSecret)) return { go: false, hold: "secret" }
+  if (holds((text) => LINK.test(text))) return { go: false, hold: "link" }
+  if (holds((text) => looksWeighty(text, config)))
     return { go: false, hold: "sensitive_text" }
-  return { go: true, rule: WIDTH[widest] ?? "business" }
+  return { go: true, rule }
 }
 
 /**
@@ -562,12 +606,12 @@ export function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
 
 /** What the card tells the owner about an email that waits. */
 export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
+  asks: "Your rules ask you about every email.",
   listed_ask: "Your rules always ask for someone it goes to.",
   personal:
     "It goes to a personal address, or to one Eido can't tell is a business.",
   lookalike:
     "Someone it goes to has a domain that looks like another one you know.",
-  business_ask: "Your rules ask for every business address.",
   first_domain: "You haven't confirmed how Eido counts a domain it goes to.",
   first_email:
     "You haven't approved a new email to someone it goes to before. Once this one is sent, later emails to the business addresses in To may go without asking.",
@@ -581,7 +625,6 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "You turned down or changed an email to the same people with this subject before.",
   daily_limit:
     "The most emails you let go without asking in a day have gone already.",
-  owner_permission: "Your permissions ask for every email.",
 }
 
 /** The note without its reason to wait, which need not hold any more once the owner edited it. */

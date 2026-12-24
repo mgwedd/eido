@@ -1,3 +1,3 @@
-import { AssistantAccessLoading } from "@/components/route-loading"
+import { SignedSettingsLoading } from "@/components/route-loading"
 
-export default AssistantAccessLoading
+export default SignedSettingsLoading

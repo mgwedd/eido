@@ -15,6 +15,11 @@ export type MaskOptions = {
   names?: readonly string[]
   /** The owner's words for sensitive subjects, by subject. */
   terms: Readonly<Record<string, readonly string[]>>
+  /**
+   * The subject or title the text stands under. "Your sign-in code" over a bare "4829" is what says
+   * that the number is one.
+   */
+  under?: string
 }
 
 const INVISIBLE = /[\u00AD\u200B-\u200F\u2028-\u202E\u2060-\u2064\uFEFF]/gu
@@ -61,7 +66,7 @@ export function sentences(text: string): { at: number; text: string }[] {
     const stop = end.index + end[0].length
     if (
       /\b(?:Dr|Mr|Mrs|Ms|Prof|St|No|vs|e\.g|i\.e)$/i.test(
-        text.slice(start, end.index)
+        text.slice(Math.max(start, end.index - 8), end.index)
       ) &&
       end[0].startsWith(".")
     )
@@ -78,6 +83,7 @@ export function sensitiveText(
   text: string,
   terms: MaskOptions["terms"]
 ): boolean {
+  const folded = foldText(text)
   return Object.values(terms).some((list) =>
     list.some(
       (term) =>
@@ -85,13 +91,13 @@ export function sensitiveText(
         new RegExp(
           `(?<![\\p{L}\\p{N}])${escape(term.trim())}(?![\\p{L}\\p{N}])`,
           "iu"
-        ).test(text)
+        ).test(folded)
     )
   )
 }
 
 const SECRET_WORD =
-  /\b(?:pass ?(?:word|code|phrase)|pwd|pin|cvv|cvc|otp|codes?|log[- ]?in|sign[- ]?in|one[- ]time|2fa|verif\w{1,12}|token|secret|api key|recovery key|seed phrase|combination|door code|gate code)\b/iu
+  /\b(?:pass ?(?:word|code|phrase)|pwd|pin|cvv|cvc|otp|codes?|log(?:ging|ged)?[- ]?in|sign(?:ing|ed)?[- ]?in|one[- ]time|2fa|verif\w{1,12}|token|secret|api key|(?:recovery|seed) (?:key|phrase|words?)|combination|lock ?box|door code|gate code)\b/iu
 /** A value a secret word points at: digits, spaced or not, or a word with a digit in it. */
 const SECRET_VALUE =
   /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,60}|\b\d(?:[ -]?\d){3,11}\b/gu
@@ -101,7 +107,15 @@ const SAID_IS =
 const SAID_SHORT = /\b(?:pass|pw)\s*[:=]\s*(?=\S)/giu
 /** "username dana password x": said with no sign at all, next to who it is for. */
 const SAID_BESIDE =
-  /\b(?:user(?:name)?|login|email)\b[^\n]{1,80}?\bpass(?:word|code)?\s+(?=\S)/giu
+  /\b(?:user(?:name)?|login|email)[ \t]+(?!(?:the|your|you|my|me|our|us|a|an|and|or|for|with|this|that|his|her|their|them)\b)\S{1,80}[ \t]+(?:and[ \t]+)?pass(?:word|code)?[ \t]+(?=\S)/giu
+/** What stands after these is the secret whole, spaces and all. */
+const SECRET_REST: readonly RegExp[] = [
+  /\b(?:pass ?(?:word|phrase)|passwd|pwd|pw|(?:recovery|seed) (?:key|phrase|words?))\b[^\n:=]{0,40}[:=][ \t]*([^\n]{3,300})/giu,
+  /\bpass[ \t]*[:=][ \t]*([^\n]{3,300})/giu,
+  /\b(?:pass ?(?:word|code|phrase)|pwd|pin)\b[^\n"\u201C]{0,40}["\u201C]([^"\u201D\n]{3,80})/giu,
+  // A code of letters alone, which only its capitals tell from a word.
+  /\b[Cc](?:ode|ODE)s?\b[ \t]*(?:is|are|:|=|-)+\s*([A-Z0-9][A-Z0-9-]{3,30})\b/gu,
+]
 const PHRASE_WORD = /\b(?:pass ?phrase|recovery phrase|seed phrase)\b/iu
 const QUOTES: Readonly<Record<string, string>> = {
   '"': '"',
@@ -116,15 +130,35 @@ const QUOTES: Readonly<Record<string, string>> = {
 const ABOUT_SECRET =
   /^(?:the same|not (?:right|correct|working|valid|safe)|wrong|right|correct|incorrect|invalid|expired|required|needed|missing|different|safe|secure|weak|strong|reset|changed|gone|stored|saved|hidden)(?=\s*(?:[.,;:!?)]|\n|$))/iu
 
+const PASSWORD_WORD =
+  /\b(?:pass ?(?:word|code|phrase)s?|passwd|pwd|pin|(?:recovery|seed) (?:key|phrase|words?)|log[- ]?in|combination)\b/iu
+
+/** What mail about a password says of it ("your password was changed") without giving one. */
+const NOT_A_PASSWORD =
+  /^(?:about|again|also|already|always|an|any|being|changed|correct|created|due|encrypted|expired|expiring|for|going|hidden|incorrect|invalid|just|kept|long|lost|missing|needed|never|no|not|now|ok|okay|only|out|please|private|protected|recently|removed|required|reset|safe|same|secret|secure|sent|set|still|stolen|stored|strong|successfully|temporary|that|the|too|unchanged|updated|used|valid|weak|what|wrong|your)[.!?]*$/iu
 type Span = { from: number; to: number }
 
+type Said = Span & { said: string; value: string }
+
 /** Every password someone wrote down as one, whole: a quoted one to its closing quote. */
-function secretsSaid(text: string): (Span & { said: string })[] {
-  return [SAID_IS, SAID_SHORT, SAID_BESIDE].flatMap((pattern) =>
+function secretsSaid(text: string): Said[] {
+  const rest = SECRET_REST.flatMap((pattern) =>
+    [...text.matchAll(pattern)].map((match): Said => {
+      const value = match[1] ?? ""
+      const from = match.index + match[0].lastIndexOf(value)
+      return { from, to: from + value.length, said: match[0], value }
+    })
+  )
+  const said = [SAID_IS, SAID_SHORT, SAID_BESIDE].flatMap((pattern) =>
     [...text.matchAll(pattern)].flatMap((match) => {
       const from = match.index + match[0].length
-      const rest = text.slice(from, from + 200)
-      if (ABOUT_SECRET.test(rest)) return []
+      const rest = text.slice(from, from + 300)
+      const word = /^\S+/u.exec(rest)?.[0] ?? ""
+      if (
+        ABOUT_SECRET.test(rest) ||
+        (pattern === SAID_BESIDE && NOT_A_PASSWORD.test(word))
+      )
+        return []
       const close = QUOTES[rest.charAt(0)]
       const quoted = close === undefined ? -1 : rest.indexOf(close, 1)
       const line = rest.split("\n", 1)[0] ?? ""
@@ -133,10 +167,12 @@ function secretsSaid(text: string): (Span & { said: string })[] {
           ? quoted + 1
           : PHRASE_WORD.test(match[0])
             ? line.trimEnd().length
-            : (/^\S+/u.exec(rest)?.[0].length ?? 0)
-      return length < 3 ? [] : [{ from, to: from + length, said: match[0] }]
+            : word.length
+      if (length < 3) return []
+      return [{ from, to: from + length, said: match[0], value: word }]
     })
   )
+  return [...said, ...rest]
 }
 
 /** Links with a long random part, which sign someone in or reset something. */
@@ -184,6 +220,20 @@ function wholeSecrets(text: string, found: readonly Span[]): Span[] {
     else joined.push({ from: one.from, to: one.to })
   }
   return joined
+}
+
+const PASSWORD_SAID =
+  /\b(?:pass(?: ?(?:word|code|phrase)|wd)|pwd?|recovery (?:key|phrase)|seed phrase)\b/iu
+
+/**
+ * Whether a text holds a password someone wrote down: what the password manager advice is shown
+ * for. It answers yes or no and never hands the password on. A sign-in code that a site sent is
+ * not one: it is gone in minutes.
+ */
+export function holdsPassword(raw: string): boolean {
+  return secretsSaid(foldText(raw)).some(
+    ({ said, value }) => PASSWORD_SAID.test(said) && !NOT_A_PASSWORD.test(value)
+  )
 }
 
 const SECRETS: readonly RegExp[] = [
@@ -287,18 +337,6 @@ function nameParts(names: readonly string[]): RegExp[] {
   })
 }
 
-const PASSWORD_SAID =
-  /\b(?:pass(?: ?(?:word|code|phrase)|wd)?|pwd?|recovery (?:key|phrase)|seed phrase)\b/iu
-
-/**
- * Whether a text holds a password someone wrote down: what the password manager advice is shown
- * for. It answers yes or no and never hands the password on. A sign-in code that a site sent is
- * not one: it is gone in minutes.
- */
-export function holdsPassword(raw: string): boolean {
-  return secretsSaid(foldText(raw)).some(({ said }) => PASSWORD_SAID.test(said))
-}
-
 /** The kinds in the order a stretch is named when two of them cover it. */
 const FIRST: readonly HiddenKind[] = [
   "secret",
@@ -310,11 +348,11 @@ const FIRST: readonly HiddenKind[] = [
   "when",
 ]
 
-export type DetailMark = { kind: HiddenKind; from: number; to: number }
+export type PrivateStretch = { kind: HiddenKind; from: number; to: number }
 
 /** Every detail of the kinds asked for, in the folded text. Marks can overlap. */
-function findMarks(text: string, options: MaskOptions): DetailMark[] {
-  const marks: DetailMark[] = []
+function findMarks(text: string, options: MaskOptions): PrivateStretch[] {
+  const marks: PrivateStretch[] = []
   const mark = (kind: HiddenKind, from: number, to: number) => {
     if (to > from) marks.push({ kind, from, to })
   }
@@ -341,12 +379,29 @@ function findMarks(text: string, options: MaskOptions): DetailMark[] {
       to: match.index + match[0].length,
     }))
   )
+  const under = foldText(options.under ?? "")
+  const titled = SECRET_WORD.test(under)
   const parts = sentences(text)
+  // Under a title such as "Wifi password", a word alone on its line is the password, and so is a
+  // row of plain words that is no sentence.
+  if (PASSWORD_WORD.test(under))
+    for (const part of parts)
+      if (
+        /^\S{3,80}$|^[\p{Ll}\d-]{2,20}(?:[ ,]{1,2}[\p{Ll}\d-]{2,20}){1,29}$/u.test(
+          part.text.trim()
+        )
+      )
+        secrets.push({
+          from: part.at,
+          to: part.at + part.text.trimEnd().length,
+        })
   parts.forEach((part, index) => {
     // The value often stands on the next line.
-    const near = [parts[index - 1], part].some(
-      (one) => one !== undefined && SECRET_WORD.test(one.text)
-    )
+    const near =
+      titled ||
+      [parts[index - 1], part].some(
+        (one) => one !== undefined && SECRET_WORD.test(one.text)
+      )
     if (!near) return
     for (const match of part.text.matchAll(SECRET_VALUE)) {
       const from = part.at + match.index
@@ -372,7 +427,10 @@ function findMarks(text: string, options: MaskOptions): DetailMark[] {
 }
 
 /** Every detail of the kinds asked for, with its place in the raw text. Marks can overlap. */
-export function findDetails(raw: string, options: MaskOptions): DetailMark[] {
+export function findPrivate(
+  raw: string,
+  options: MaskOptions
+): PrivateStretch[] {
   const folded = foldWithPlaces(raw)
   return findMarks(folded.text, options).map(({ kind, from, to }) => ({
     kind,

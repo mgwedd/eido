@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AccessTopicMatches",
+  "description": "How sure the model on the Mac is that a text is about each topic (ADR 0023). A topic it could not judge is listed under `unjudged`, and access treats it as a match that only closes.",
+  "type": "object",
+  "properties": {
+    "topics": {
+      "type": "array",
+      "maxItems": 300,
+      "items": {
+        "title": "AccessTopicMatch",
+        "type": "object",
+        "properties": {
+          "group": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "sure": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": ["group", "sure"],
+        "additionalProperties": false
+      }
+    },
+    "unjudged": {
+      "type": "array",
+      "maxItems": 300,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    }
+  },
+  "required": ["topics", "unjudged"],
+  "additionalProperties": false
+}

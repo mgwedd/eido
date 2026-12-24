@@ -28,6 +28,7 @@ import {
 } from "@/components/done-automatically-card"
 import { DueSoonCard } from "@/components/due-soon-card"
 import { MorningBriefCard } from "@/components/morning-brief-card"
+import { PasswordNoticeOnToday } from "@/components/password-notice"
 import { PhoneMoreLinks } from "@/components/phone-more-links"
 import { TodayEventsCard, useTodayEvents } from "@/components/today-events-card"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
@@ -611,6 +612,7 @@ function TodayView() {
             />
             <ConnectorNoticeLine state={connectorsState} now={loadedAt} />
             <AlertsStoppedLine />
+            <PasswordNoticeOnToday />
           </div>
           <div className="order-3">
             <ConnectorsCard

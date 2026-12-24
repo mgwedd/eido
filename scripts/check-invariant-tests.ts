@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
+import { join, relative, sep } from "node:path"
 
 export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
@@ -61,6 +62,35 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/vault/authorized-call.test.ts",
     "invariant: revoked grant disables and audits the connector without retry",
   ],
+  // The promises no access setting can break (ADR 0023).
+  [
+    "packages/gate/src/internal/assistant/promises.test.ts",
+    "invariant: a password or a sign-in code never appears in any tool answer",
+  ],
+  [
+    "packages/gate/src/internal/assistant/promises.test.ts",
+    "invariant: nothing a topic guess says lets a step run unasked",
+  ],
+  [
+    "packages/gate/src/internal/decisions/places.test.ts",
+    "invariant: no topic, however drawn, lets a step do more than the same rules without it",
+  ],
+  [
+    "packages/gate/src/internal/decisions/run.test.ts",
+    "invariant: a tap on record never lets a flagged step run, or one of a kind that takes the passkey",
+  ],
+  [
+    "packages/gate/src/internal/decisions/run.test.ts",
+    "invariant: closing a line takes effect on something already waiting",
+  ],
+  [
+    "packages/gate/src/internal/phone-routes.test.ts",
+    "invariant: a tap never approves a kind that tells others or cannot be undone, at any dial and under any line",
+  ],
+  [
+    "packages/gate/src/internal/phone-routes.test.ts",
+    "invariant: a tap never approves flagged material, whatever its kind",
+  ],
 ]
 
 // The portable Wave 1 isolation tests (#56): the data plane's environment and config, the
@@ -111,7 +141,75 @@ export function findMissingTests(
   return missing
 }
 
+const GATE = "packages/gate/src/internal"
+
+/** The signed settings that decided access before the access rules did (ADR 0023). */
+const OLD_TABLES = /\bapproved_(?:policy|assistant_access)\b/
+
+/** What makes the old tables and seals them, and reads nothing from them. */
+const KEEPS_OLD_TABLES: readonly string[] = [
+  `${GATE}/control-db.ts`,
+  `${GATE}/control-checkpoint.ts`,
+]
+
+/**
+ * Whether anything could let a step or an answer go without asking the access rules: gate code
+ * outside `access/` that reads the settings from before them. `files` is each source file's path,
+ * with `/`, and its text.
+ */
+export function findWaysAround(
+  files: readonly (readonly [path: string, text: string])[]
+): string[] {
+  return files.flatMap(([path, text]) =>
+    path.startsWith(`${GATE}/access/`) ||
+    /\.test(?:-support)?\.ts$|\/test-fixtures\.ts$/.test(path) ||
+    KEEPS_OLD_TABLES.includes(path) ||
+    !OLD_TABLES.test(text)
+      ? []
+      : [`${path} reads a table the access rules replaced`]
+  )
+}
+
+/** Each tool in the catalogue that does not say which part of the owner's life it is about. */
+export function findToolsWithoutArea(source: string): string[] {
+  const start = source.indexOf("export const ASSISTANT_TOOLS")
+  if (start < 0) return ["there is no ASSISTANT_TOOLS"]
+  const tools = source
+    .slice(start)
+    .split(/^ {2}\{$/m)
+    .slice(1)
+  if (tools.length === 0) return ["ASSISTANT_TOOLS lists no tool"]
+  return tools.flatMap((tool) =>
+    /^ {4}areas: (?:"status"|LOOK_AREAS|ACCESS_AREAS|\[")/m.test(tool)
+      ? []
+      : [`${/^ {4}name: "([^"]+)"/m.exec(tool)?.[1] ?? "a tool"} has no area`]
+  )
+}
+
+function sources(dir: string): [string, string][] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(".ts"))
+    .map((name) => {
+      const path = join(dir, name)
+      return [
+        relative(".", path).split(sep).join("/"),
+        readFileSync(path, "utf8"),
+      ]
+    })
+}
+
 function main(): void {
+  const around = [
+    ...findWaysAround(sources("packages/gate/src")),
+    ...findToolsWithoutArea(readFileSync(`${GATE}/assistant/tools.ts`, "utf8")),
+  ]
+  if (around.length > 0) {
+    console.error(
+      "FAIL: something goes around the access rules (ADR 0023):\n" +
+        around.map((problem) => `  - ${problem}`).join("\n")
+    )
+    process.exit(1)
+  }
   const required = [...REQUIRED_TESTS, ...ISOLATION_TESTS]
   const missing = findMissingTests(required, (path) =>
     readFileSync(path, "utf8")

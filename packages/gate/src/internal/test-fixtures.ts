@@ -6,6 +6,7 @@ import { basename, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { validateIntent } from "@eido/schemas"
 import type {
+  GateAccessRules,
   ConnectorManifest,
   ConnectorOperation,
   GateDeviceRegistration,
@@ -14,9 +15,16 @@ import type {
   Intent,
   GateAuditActor,
 } from "@eido/schemas"
+import { accessTable } from "./access/layers"
 import { issueNonce, verifyApproval } from "./approvals"
 import type { ApprovalAssertion } from "./approvals"
+import { append } from "./audit"
+import { canonicalize, payloadHash } from "./canonical"
 import { pinManifest, prepareManifestPin } from "./connectors"
+import {
+  prepareControlApproval,
+  withControlApproval,
+} from "./control-approvals"
 import type {
   PreparedControlApproval,
   ControlAuthorization,
@@ -26,10 +34,7 @@ import type { FileHelper } from "./files/file-helper"
 import { prepareFileRoots, setFileRoots } from "./files/file-roots"
 import {
   loadPolicy,
-  OVERLAY_FILE,
-  preparePolicyChange,
   prepareSensitivityChange,
-  setPolicyOverrides,
   setSensitivityOverrides,
   SENSITIVITY_OVERLAY_FILE,
 } from "./policy"
@@ -249,7 +254,6 @@ export type Setup = {
   dataDir: string
   options: PolicyOptions
   policy: Policy
-  writeOverlay: (value: unknown) => void
   writeSensitivityOverlay: (value: unknown) => void
   cleanup: () => void
 }
@@ -291,12 +295,6 @@ export function setup(
     dataDir,
     options,
     policy: loadPolicy(db, options).policy,
-    writeOverlay: (value) =>
-      writeFileSync(
-        join(dataDir, OVERLAY_FILE),
-        typeof value === "string" ? value : JSON.stringify(value),
-        { mode: 0o600 }
-      ),
     writeSensitivityOverlay: (value) =>
       writeFileSync(
         join(dataDir, SENSITIVITY_OVERLAY_FILE),
@@ -547,15 +545,84 @@ export function signedPin(
   }
 }
 
+type OldOverlay = {
+  version: number
+  tiers: Partial<Record<IntentKind, "auto" | "approval">>
+}
+
+/**
+ * The ceremony that signed a permission overlay before ADR 0023. No code writes that table any
+ * more; the first access rules are worked out from what an owner's gate still holds there.
+ */
+export function preparePolicyChange(
+  db: DatabaseSync,
+  value: OldOverlay
+): PreparedControlApproval {
+  return prepareControlApproval(db, "policy.set", "permissions", value)
+}
+
+export function setPolicyOverrides(
+  db: DatabaseSync,
+  value: OldOverlay,
+  actor: GateAuditActor,
+  authorization?: ControlAuthorization
+): void {
+  const hash = payloadHash(value)
+  withControlApproval(
+    db,
+    "policy.set",
+    "permissions",
+    hash,
+    authorization,
+    (approvalRefHash, approvalId) => {
+      db.prepare(
+        "INSERT INTO approved_policy (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id"
+      ).run(canonicalize(value), hash, approvalId)
+      const audit = append(db, {
+        actor,
+        action: "policy.changed",
+        target: "permissions",
+        detailHash: payloadHash({ policyHash: hash, approvalRefHash }),
+      })
+      return { result: undefined, auditSeq: audit.seq }
+    }
+  )
+}
+
 export function signedPolicy(
   db: DatabaseSync,
-  value: unknown,
+  value: OldOverlay,
   actor: GateAuditActor = "owner"
 ): void {
   const prepared = preparePolicyChange(db, value)
   const authorization = controlAuthorization(db, prepared)
   try {
     setPolicyOverrides(db, value, actor, authorization)
+  } finally {
+    db.prepare("DELETE FROM credentials WHERE credential_id = ?").run(
+      authorization.credentialId
+    )
+  }
+}
+
+/** The owner's access rules (ADR 0023), signed. */
+export function signedAccess(
+  db: DatabaseSync,
+  rules: Partial<GateAccessRules>
+): void {
+  const value = {
+    rules: { dial: 0, groups: [], lines: [], ...rules },
+    replaces: "0".repeat(64),
+  }
+  const prepared = accessTable.prepare(db, value)
+  const authorization = controlAuthorization(db, {
+    ...prepared,
+    purpose: "policy.set",
+    target: "access-rules",
+    payload: canonicalize(value),
+  })
+  try {
+    accessTable.set(db, value, authorization)
   } finally {
     db.prepare("DELETE FROM credentials WHERE credential_id = ?").run(
       authorization.credentialId

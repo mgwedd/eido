@@ -23,6 +23,7 @@ function render(payload: string) {
       <QueueEditForm
         intentId="intent-a"
         payload={payload}
+        strength="passkey"
         busy={false}
         refusal={null}
         onSubmit={(values) => submitted.push(values)}
@@ -65,7 +66,7 @@ const click = (element: Element | null | undefined) =>
   act(() => {
     ;(element as HTMLElement | null | undefined)?.click()
   })
-const submit = () => click(button("Sign and approve"))
+const submit = () => click(button("Approve with passkey"))
 
 const EVENT = JSON.stringify({
   kind: "apple.event_create",
@@ -103,11 +104,11 @@ describe("All day switch", () => {
     })
   })
 
-  test("Sign and approve stays disabled until something changes", () => {
+  test("Approve stays disabled until something changes", () => {
     render(EVENT)
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(true)
+    expect(button("Approve with passkey")?.hasAttribute("disabled")).toBe(true)
     click(control("All day"))
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(false)
+    expect(button("Approve with passkey")?.hasAttribute("disabled")).toBe(false)
   })
 
   test("a date picked while All day is on is kept as that date", () => {
@@ -291,7 +292,7 @@ describe("Checklist", () => {
   test("adding an empty row alone does not count as an edit", () => {
     render(LIST)
     click(button("Add item"))
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(true)
+    expect(button("Approve with passkey")?.hasAttribute("disabled")).toBe(true)
   })
 })
 

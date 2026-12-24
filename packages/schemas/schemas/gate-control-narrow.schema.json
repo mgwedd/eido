@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateControlNarrow",
+  "description": "Body and response of POST /control/narrow on the phone listener (ADR 0023): the whole new value of one signed setting, which may only be less than the value in force. It needs a session and no passkey, because closing never does. A value that opens anything is refused 409 opens_access and takes that setting's signed ceremony instead. The response is the value now in force. The access rules themselves are closed with POST /access/close.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "target": {
+          "const": "file-roots"
+        },
+        "value": {
+          "$ref": "gate-file-roots.schema.json"
+        }
+      },
+      "required": ["target", "value"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "target": {
+          "const": "messages-conversations"
+        },
+        "value": {
+          "$ref": "gate-messages-allowlist.schema.json"
+        }
+      },
+      "required": ["target", "value"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "target": {
+          "const": "inference-routes"
+        },
+        "value": {
+          "$ref": "gate-inference-routes.schema.json"
+        }
+      },
+      "required": ["target", "value"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "target": {
+          "const": "settings-tools"
+        },
+        "value": {
+          "$ref": "gate-settings-tools.schema.json"
+        }
+      },
+      "required": ["target", "value"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "target": {
+          "const": "proton-drive"
+        },
+        "value": {
+          "$ref": "gate-proton-drive-settings.schema.json"
+        }
+      },
+      "required": ["target", "value"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "target": {
+          "const": "proton-pass"
+        },
+        "value": {
+          "$ref": "gate-pass-settings.schema.json"
+        }
+      },
+      "required": ["target", "value"],
+      "additionalProperties": false
+    }
+  ]
+}

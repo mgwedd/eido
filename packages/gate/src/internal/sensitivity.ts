@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
+import { foldText, KIND_ACCESS } from "@eido/schemas"
 import type { GateAuditActor, Intent } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
@@ -256,13 +257,9 @@ export function isDeterministicSensitive(
   return false
 }
 
-export const SENSITIVE_FREE_TEXT_KINDS: ReadonlySet<string> = new Set([
-  "things.add_todo",
-  "reminder.create",
-])
-
+/** What a to-do or reminder says. Text of any other kind is not checked this way. */
 export function extractIntentFreeText(intent: Intent): string[] {
-  if (!SENSITIVE_FREE_TEXT_KINDS.has(intent.kind)) return []
+  if (KIND_ACCESS[intent.kind].area !== "todos") return []
   const texts: string[] = []
   if ("args" in intent && isRecord(intent.args)) {
     const args = intent.args as Record<string, unknown>
@@ -270,11 +267,10 @@ export function extractIntentFreeText(intent: Intent): string[] {
       const val = args[key]
       if (typeof val === "string" && val.trim()) texts.push(val)
     }
-    if (Array.isArray(args.checklist)) {
-      for (const item of args.checklist) {
-        if (typeof item === "string" && item.trim()) texts.push(item)
-      }
-    }
+    for (const list of [args.checklist, args.tags])
+      if (Array.isArray(list))
+        for (const item of list)
+          if (typeof item === "string" && item.trim()) texts.push(item)
   }
   return texts
 }
@@ -285,7 +281,12 @@ export function isIntentSensitive(
 ): boolean {
   if ("sensitivity" in intent && intent.sensitivity === "sensitive") return true
   const texts = extractIntentFreeText(intent)
-  return texts.some((t) => isDeterministicSensitive(t, config))
+  // An invisible character inside a word would otherwise keep it from being found.
+  return texts.some((text) =>
+    [text, foldText(text)].some((read) =>
+      isDeterministicSensitive(read, config)
+    )
+  )
 }
 
 export function approvedSensitivityOverlay(

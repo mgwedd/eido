@@ -24,16 +24,21 @@ var SENSITIVE_SEGMENTS = [
   "inference",
   // Messages conversation metadata reaches the phone the same way (#1147).
   "messages",
+  // Approving a step with a tap (ADR 0023).
+  "tap",
   "backup",
   "permissions",
-  // The assistant connector's signed access table (ADR 0019).
-  "assistant",
+  // Who gets what, and the names, addresses and topics in it (ADR 0023).
+  "access",
+  "control",
   // The Proton Pass settings and item titles (ADR 0021).
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
   // The text cleaner: private details, and the way back to them.
   "clean",
+  // Which items hold a password someone wrote down (ADR 0023).
+  "password-notice",
   "push",
   "approve",
   "sign",

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AccessHide",
-  "description": "A kind of detail the owner can hide from a reader, most harmful first.",
+  "description": "What is taken out of anything a reader gets: account and card numbers, sentences about health, legal or money trouble, addresses, phone numbers and links, amounts, names, and dates and places. Passwords and sign-in codes are always taken out and are not listed.",
   "type": "string",
   "enum": ["numbers", "sensitive", "contact", "amounts", "people", "when"]
 }
