@@ -1981,6 +1981,34 @@ describe("phoneHandler: approvals", () => {
     )
   })
 
+  it("says when a proposed new event would be, and only on the phone's list", async () => {
+    const apple = validateConnectorManifest(
+      structuredClone(REVIEWED_MANIFESTS[APPLE_CONNECTOR])
+    )
+    if (!apple.ok) throw new Error(apple.errors.join("; "))
+    signedPin(s.db, apple.value)
+    const proposed = (intent: Intent) => {
+      const result = propose(s.db, s.policy, { intent, origin: "proactive" })
+      if (!result.ok) throw new Error("not proposed")
+      return result.intentId
+    }
+    const event = {
+      start: "2026-11-02T10:00:00.000Z",
+      end: "2026-11-02T11:00:00.000Z",
+      allDay: false,
+    }
+    const added = proposed(sample("apple.event_create", event))
+    const changed = proposed(sample("apple.event_update", event))
+    const other = proposed(sample("things.complete_todo", { id: "todo-1" }))
+    const reply = await call("GET", "/approvals", { cookie })
+    const parsed = validateGatePendingIntentList(reply.body)
+    if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+    expect(
+      Object.fromEntries(parsed.value.intents.map((i) => [i.id, i.event]))
+    ).toEqual({ [added]: event, [changed]: undefined, [other]: undefined })
+    expect(JSON.stringify(pendingIntents(s.db))).not.toContain("2026-11-02")
+  })
+
   it("prepares the card: payload, its hash, a nonce, the sources and the rationale", async () => {
     const id = pendingSend({ rationale: "lorem ipsum dolor" })
     const reply = await call("POST", `/approvals/${id}/nonce`, { cookie })
