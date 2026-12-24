@@ -1083,6 +1083,15 @@ The Ask routing eval cases file.
 - Change: shell environment.
 - Risk: none.
 
+### `EIDO_EVAL_CONTENT_CASES`
+
+The content eval cases file (sorting, summaries and masking). `eval-content` and the gate's `masking-spans` both read it.
+
+- Default: `fixtures/eval/content/cases.json` (synthetic).
+- Values: a file path.
+- Change: shell environment.
+- Risk: none.
+
 ### `EIDO_EVAL_OUT`
 
 Where results are written.
