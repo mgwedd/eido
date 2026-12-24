@@ -259,6 +259,20 @@ describe("a conversation closed and opened again", () => {
     expect(texts()).toEqual(["Hammer", "Ladder", "Saw", "The boat is sold"])
   })
 
+  test("opened again between the look for deleted messages and the list, it loses nothing for good", async () => {
+    let lists = 0
+    const sync: MessagesClient["sync"] = (request) => {
+      if (request.limit === 1)
+        mac.open = ++lists === 1 ? [TOBIN_CHAT] : [MIRA_CHAT, TOBIN_CHAT]
+      return mac.client.sync(request)
+    }
+    await start({ ...mac.client, sync })()
+    expect(lists).toBe(2)
+    expect(count("message_removed")).toBe(0)
+    await start()()
+    expect(texts()).toEqual(["Hammer", "Ladder", "Saw", "The boat is sold"])
+  })
+
   test("closed while its history is read, it starts over when it opens again", async () => {
     await close()
     mac.open = [MIRA_CHAT, TOBIN_CHAT]

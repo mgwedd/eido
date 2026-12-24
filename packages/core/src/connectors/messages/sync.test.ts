@@ -382,7 +382,7 @@ describe("sweepDeletedMessages", () => {
     expect(fake.presents).toEqual([{ guids: ["g-1", "g-2"] }])
     expect(found("acorns")).toEqual(["g-1"])
     // A purged message is not asked about again.
-    const next = fakeClient([])
+    const next = fakeClient([page([])])
     await sweepDeletedMessages({ db, client: next.client })
     expect(next.presents).toEqual([{ guids: ["g-1"] }])
   })
@@ -406,7 +406,7 @@ describe("sweepDeletedMessages", () => {
       insertHead.run(guid, sha, now)
     })
     db.exec("COMMIT")
-    const fake = fakeClient([], (asked) => [...asked])
+    const fake = fakeClient([page([])], (asked) => [...asked])
     const result = await sweepDeletedMessages({ db, client: fake.client })
     expect(result).toEqual({ checked: MESSAGES_PRESENT_BATCH + 2, removed: 0 })
     expect(fake.presents.map((p) => p.guids.length)).toEqual([
