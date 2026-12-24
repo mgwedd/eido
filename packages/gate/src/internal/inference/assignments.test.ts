@@ -16,7 +16,6 @@ import {
 import type { ControlCheckpoint } from "../control-checkpoint"
 import { openControlDb } from "../control-db"
 import { beginRegistration, registerCredential } from "../credentials"
-import { preparePolicyChange, setPolicyOverrides } from "../policy"
 import {
   WEBAUTHN,
   assertion,
@@ -24,6 +23,8 @@ import {
   controlAuthorization,
   registration,
   testAuthenticator,
+  preparePolicyChange,
+  setPolicyOverrides,
 } from "../test-fixtures"
 import type { TestAuthenticator } from "../test-fixtures"
 import {

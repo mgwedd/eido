@@ -184,8 +184,9 @@ export type AccessConfirm = "tap" | "passkey"
 export type KindAccess = {
   area: AccessArea
   /**
-   * `tap` only where eido stores a working undo and nobody else is told. Everything else is
-   * signed: a send, a delete, an event, anything others see or that cannot be taken back.
+   * `tap` only where nobody else is told and eido stores a working undo, or nothing runs at all.
+   * Everything else is signed: a send, a delete, an event, anything others see or that cannot be
+   * taken back.
    */
   confirm: AccessConfirm
   /** Per party, whether the step runs without asking at "asks when it matters". */
@@ -232,7 +233,8 @@ export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
   "things.complete_todo": kind("todos", "tap", { claude: "runs" }),
   "things.cancel_todo": kind("todos", "tap", { claude: "runs" }),
   "things.add_project": kind("todos", "tap", { claude: "runs" }),
-  "confirm.field": kind("docs", "passkey"),
+  // The owner's own answer about a field eido read. Nothing runs and nobody is told.
+  "confirm.field": kind("docs", "tap"),
 }
 
 /** The kinds the remote assistant has a tool for. */

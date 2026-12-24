@@ -24,6 +24,8 @@ var SENSITIVE_SEGMENTS = [
   "inference",
   // Messages conversation metadata reaches the phone the same way (#1147).
   "messages",
+  // Approving a step with a tap (ADR 0023).
+  "tap",
   "backup",
   "permissions",
   // Who gets what, and the names, addresses and topics in it (ADR 0023).

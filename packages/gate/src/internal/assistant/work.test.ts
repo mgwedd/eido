@@ -7,7 +7,7 @@ import {
   MAX_PENDING_ASKS,
   WorkUnavailable,
 } from "./work"
-import type { AssistantWork } from "./work"
+import type { AssistantWork, WorkJob } from "./work"
 
 let current: AssistantWork | undefined
 afterEach(() => {
@@ -62,6 +62,14 @@ async function poll(
 
 function answer(work: AssistantWork, id: string, text?: string) {
   return routed(work, request("POST", `/assistant/work/${id}`, text))
+}
+
+/** A question, as ask_local puts it on the channel. */
+const ASK: WorkJob = {
+  kind: "ask",
+  question: "q",
+  party: "claude",
+  layers: [{ dial: 0, groups: [], lines: [] }],
 }
 
 describe("assistant work channel", () => {
@@ -126,11 +134,9 @@ describe("assistant work channel", () => {
   it("refuses a question while two wait, but still takes other jobs", async () => {
     const work = broker()
     const asks = Array.from({ length: MAX_PENDING_ASKS }, () =>
-      work.ask({ kind: "ask", question: "q" }).catch(() => undefined)
+      work.ask(ASK).catch(() => undefined)
     )
-    await expect(work.ask({ kind: "ask", question: "q" })).rejects.toThrow(
-      "too many questions wait"
-    )
+    await expect(work.ask(ASK)).rejects.toThrow("too many questions wait")
     const other = work.ask({ kind: "reply_tracking" }).catch(() => undefined)
     const jobs = await poll(work)
     expect(jobs.map((entry) => entry.job.kind)).toEqual([
@@ -156,10 +162,10 @@ describe("assistant work channel", () => {
 
   it("waits for one job as long as its own timeout, past the channel's", async () => {
     const work = broker(20, 10)
-    const asked = work.ask({ kind: "ask", question: "q" }, { timeoutMs: 1000 })
+    const asked = work.ask(ASK, { timeoutMs: 1000 })
     const [job] = await poll(work)
     await new Promise((resolve) => setTimeout(resolve, 30))
-    expect(job?.job).toEqual({ kind: "ask", question: "q" })
+    expect(job?.job).toEqual(ASK)
     await answer(work, job?.id ?? "", '{"status":"answered","answer":"a"}')
     expect(await asked).toEqual({ status: "answered", answer: "a" })
   })

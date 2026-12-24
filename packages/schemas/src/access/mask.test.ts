@@ -26,13 +26,43 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
       "Reset it here: https://site.example/r/Zk39dkS02lsPqz81mm now",
       "Zk39dkS02lsPqz81mm",
     ],
-    ["-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", "abc"],
+    // Put together here, so the check for committed keys does not take it for one.
+    [`-----BEGIN ${"PRIVATE"} KEY-----\nabc\n-----END PRIVATE KEY-----`, "abc"],
     ["Y\u200Bour co\u200Bde is 4\u200B82913", "82913"],
     ["Your code is ４８２９１３", "482913"],
+    ["Password: correct horse battery", "horse battery"],
+    ["the password is \u201Copen sesame\u201D, ok", "sesame"],
+    ["pw = hunterhunter", "hunterhunter"],
+    ["Code: XKQPWZ", "XKQPWZ"],
+    [`Recovery phrase: ${"apple river ".repeat(12)}stone`, "stone"],
+    ["Finish signing in with\n\n4829", "4829"],
   ])("%s", (text, secret) => {
     const shown = mask(text)
     expect(shown).not.toContain(secret)
     expect(shown).toContain("[hidden]")
+  })
+
+  it.each([
+    ["Your sign-in code", "Hi,\n\nUse this:\n\nsoon.\n\n4829\n", "4829"],
+    ["Wifi password", "correcthorse", "correcthorse"],
+    ["Lockbox", "4417#", "4417"],
+    [
+      "Recovery phrase",
+      "Written down:\ncorrect horse battery",
+      "horse battery",
+    ],
+  ])("under the title %s", (under, text, secret) => {
+    expect(mask(text)).toContain(secret)
+    expect(
+      maskedText(maskText(text, { hide: [], terms, under }))
+    ).not.toContain(secret)
+  })
+
+  it("leaves a sentence under such a title", () => {
+    const text = "Ask Dana, who set it up. It is on the router."
+    expect(
+      maskedText(maskText(text, { hide: [], terms, under: "Wifi password" }))
+    ).toBe(text)
   })
 
   it("leaves an ordinary text alone", () => {

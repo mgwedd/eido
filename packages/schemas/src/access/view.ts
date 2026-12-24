@@ -41,6 +41,8 @@ export type AccessItem = {
   /** Its whole text, and a summary of it within `summaryCap`. */
   text?: string
   summary?: string
+  /** How long the whole text is, when only its summary is here. */
+  length?: number
   /** The model on the Mac marked it as sensitive. */
   sensitive?: boolean
 }
@@ -63,6 +65,22 @@ const hiddenWhole = (
   options: MaskOptions
 ): AccessSegment[] =>
   hide.includes(kind) ? [{ hidden: kind }] : maskText(value, options)
+
+/** The first `most` characters. Cut after masking: what tells that a number is a code may be last. */
+function cut(segments: readonly AccessSegment[], most: number) {
+  const kept: AccessSegment[] = []
+  let left = most
+  for (const segment of segments) {
+    if (left <= 0) break
+    if ("hidden" in segment) {
+      kept.push(segment)
+      continue
+    }
+    kept.push({ text: segment.text.slice(0, left) })
+    left -= segment.text.length
+  }
+  return kept
+}
 
 /** One item as a reader gets it; undefined when it gets nothing, `count` when only that it is there. */
 export function viewItem(
@@ -96,13 +114,20 @@ export function viewItem(
   if (zone === "who") return view
   if (item.about !== undefined) view.about = maskText(item.about, options)
   if (zone === "about") return view
+  const body: MaskOptions = {
+    ...options,
+    ...(item.about === undefined ? {} : { under: item.about }),
+  }
   if (zone === "every") {
-    if (item.text !== undefined) view.text = maskText(item.text, options)
+    if (item.text !== undefined) view.text = maskText(item.text, body)
     return view
   }
   if (item.summary !== undefined) {
-    const cap = summaryCap(level.see, (item.text ?? item.summary).length)
-    view.text = maskText(item.summary.slice(0, cap), options)
+    const cap = summaryCap(
+      level.see,
+      item.length ?? (item.text ?? item.summary).length
+    )
+    view.text = cut(maskText(item.summary, body), cap)
     view.summarized = true
   }
   return view

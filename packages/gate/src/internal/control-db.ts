@@ -420,6 +420,15 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      id          TEXT PRIMARY KEY,
      declined_at TEXT NOT NULL
    ) STRICT;`,
+  // A waiting step the owner approved with a tap (ADR 0023). It is its own table, so a tap can
+  // never be read as a signature: the executor takes one only for a kind that needs no more.
+  // `party` is who proposed an intent through a connector; NULL before this and for eido's own.
+  `CREATE TABLE tap_approvals (
+     intent_id    TEXT PRIMARY KEY REFERENCES intents (id),
+     payload_hash TEXT NOT NULL,
+     decided_at   TEXT NOT NULL
+   ) STRICT;
+   ALTER TABLE intents ADD COLUMN party TEXT;`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */

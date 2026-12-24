@@ -115,6 +115,7 @@ describe("classifyRequest", () => {
       "/api/nonce",
       "/api/approvals/123",
       "/api/intents/123/approve",
+      "/api/gate/intents/123/tap",
       "/api/sign",
       "/api/passkeys/options",
       "/api/webauthn/challenge",

@@ -1,44 +1,39 @@
-import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
+import {
+  KIND_ACCESS,
+  REVIEWED_MANIFESTS,
+  validateConnectorManifest,
+} from "@eido/schemas"
 import type { ConnectorManifest } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { append, verifyChain } from "../audit"
 import { payloadHash } from "../canonical"
 import { createExecutor } from "../executor"
 import type { GateRequest, Reply } from "../http"
-import { decidePending, editIntent, intentStatus, propose } from "../intents"
+import { editIntent, intentStatus, propose } from "../intents"
+import { tapApproval } from "../approvals"
+import { accessLayers } from "../access/layers"
 import type { ProposeInput } from "../intents"
-import { loadPolicy, preparePolicyChange, setPolicyOverrides } from "../policy"
 import {
   auditRows,
   CALENDAR_OPS,
-  controlAuthorization,
   MAIL_OPS,
   manifest,
   sample,
   setup,
+  signedAccess,
   THINGS_OPS,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createThingsTransport, THINGS_WRITERS } from "../things/things-writers"
-import { signedAssistantAccess } from "../access/old-settings.test-support"
-import { grantedTools } from "./access"
-import { advertisedDescription, ASSISTANT_TOOLS } from "./tools"
+import { openRules } from "./rules.test-support"
+import { ASSISTANT_TOOLS } from "./tools"
 import type { AssistantContext, ToolResult } from "./tools"
 
-// The `auto` approval mode, "Run without asking" (ADR 0019): which tools may take it, what it
-// runs, and every case that still waits for the owner's passkey.
+// What runs without asking where the owner lets a connector's changes run (ADR 0023), and every
+// case that still waits for them.
 
 const START = Date.parse("2026-12-21T10:00:00.000Z")
 const MINUTE = 60_000
-
-const THINGS_TOOLS = [
-  "propose_things_todo",
-  "propose_things_schedule",
-  "propose_things_complete",
-  "propose_things_update",
-  "propose_things_cancel",
-  "propose_things_project",
-]
 
 let current: Setup | undefined
 
@@ -93,16 +88,18 @@ function dataPlane(request: GateRequest): Promise<Reply> {
   )
 }
 
-/** A gate with Things on, and a context whose tool the owner signed `auto`. */
+/** A gate with Things on, whose owner lets changes run when nothing about one calls for them. */
 function made(connector: ConnectorManifest = shippedThings()) {
   current = setup([connector])
   const s = current
+  openRules(s.db, 2)
   const ran: string[] = []
   const context: AssistantContext = {
     db: s.db,
     policy: s.policy,
     dataPlane,
-    approval: "auto",
+    party: "claude",
+    layers: () => accessLayers(s.db),
     execute: (id) => {
       ran.push(id)
       return Promise.resolve({ ok: true })
@@ -110,22 +107,6 @@ function made(connector: ConnectorManifest = shippedThings()) {
     now: () => Date.now(),
   }
   return { s, context, ran }
-}
-
-/** The context after the owner signs these permission tiers. */
-function withTiers(
-  s: Setup,
-  context: AssistantContext,
-  tiers: Record<string, string>
-): AssistantContext {
-  const override = { version: 1, tiers }
-  setPolicyOverrides(
-    s.db,
-    override,
-    "owner",
-    controlAuthorization(s.db, preparePolicyChange(s.db, override))
-  )
-  return { ...context, policy: loadPolicy(s.db, s.options).policy }
 }
 
 async function call(
@@ -160,46 +141,29 @@ function actionsFor(s: Setup, id: string): string[] {
 
 /** An ordinary waiting answer, with no reason given. */
 const PLAIN_WAIT =
-  "It waits for the owner to approve it with their passkey in eido. Nothing has changed yet."
+  "It waits for the owner to approve it in eido. Nothing has changed yet."
 
 const add = (title: string) => ["propose_things_todo", { title }] as const
 
-describe("who may take auto mode", () => {
-  it("is allowed on the six Things tools only, and the signed mode reaches the grant", () => {
-    const { s } = made()
-    // Nothing is auto until the owner signs it.
-    for (const grant of grantedTools(s.db, ["proposals"]))
-      expect(grant.approval).toBe("each")
-    const table = {
-      tools: THINGS_TOOLS.map((name) => ({
-        name,
-        enabled: true,
-        approval: "auto" as const,
-      })),
-    }
-    signedAssistantAccess(s.db, table)
-    expect(
-      grantedTools(s.db, ["proposals"])
-        .filter((grant) => grant.approval === "auto")
-        .map((grant) => grant.tool.name)
-    ).toEqual(THINGS_TOOLS)
-  })
-
-  it("states the granted mode in the description a client sees", () => {
-    const tool = ASSISTANT_TOOLS.find(
-      (candidate) => candidate.name === "propose_things_schedule"
-    )
-    if (tool === undefined) throw new Error("no tool")
-    expect(advertisedDescription(tool, "auto")).toContain("run without asking")
-    expect(advertisedDescription(tool, "each")).not.toContain("without asking")
-    expect(advertisedDescription(tool, "policy")).not.toContain(
-      "without asking"
-    )
+it("may run six kinds of change to to-dos for a connector, and an email under its checks", () => {
+  const unasked = Object.entries(KIND_ACCESS).flatMap(([kind, access]) =>
+    access.unasked["claude"] === undefined
+      ? []
+      : [[kind, access.unasked["claude"]]]
+  )
+  expect(Object.fromEntries(unasked)).toEqual({
+    "email.send": "rules",
+    "things.add_todo": "runs",
+    "things.schedule_todo": "runs",
+    "things.complete_todo": "runs",
+    "things.update_todo": "runs",
+    "things.cancel_todo": "runs",
+    "things.add_project": "runs",
   })
 })
 
-describe("a proposal under auto mode", () => {
-  it("runs at once, says so, and is audited apart from a policy run", async () => {
+describe("a change where changes may run", () => {
+  it("runs at once, says so, and is audited as one that asked nobody", async () => {
     const { s, context, ran } = made()
     const done = await answer(
       "propose_things_schedule",
@@ -213,24 +177,36 @@ describe("a proposal under auto mode", () => {
     })
     expect(done.next).toContain("without")
     expect(actionsFor(s, done.id)).toContain("intent.remote_auto")
-    expect(actionsFor(s, done.id)).not.toContain("intent.remote_policy_tier")
     expect(verifyChain(s.db).ok).toBe(true)
   })
 
-  it.each(["each", "policy"] as const)(
-    "waits under %s approval",
-    async (approval) => {
-      const { s, context, ran } = made()
-      const waiting = await answer(
-        "propose_things_schedule",
-        { id: "t1", when: "today" },
-        { ...context, approval }
-      )
-      expect(waiting.state).toBe("pending")
-      expect(ran).toEqual([])
-      expect(actionsFor(s, waiting.id)).not.toContain("intent.remote_auto")
-    }
-  )
+  it("waits while changes ask each time", async () => {
+    const { s, context, ran } = made()
+    openRules(s.db, 1)
+    const waiting = await answer(
+      "propose_things_schedule",
+      { id: "t1", when: "today" },
+      context
+    )
+    expect(waiting).toMatchObject({ state: "pending", next: PLAIN_WAIT })
+    expect(ran).toEqual([])
+    expect(actionsFor(s, waiting.id)).not.toContain("intent.remote_auto")
+  })
+
+  it("is refused, and nothing is kept, where changes are closed", async () => {
+    const { s, context, ran } = made()
+    openRules(s.db, 0)
+    const refused = await call(
+      "propose_things_schedule",
+      { id: "t1", when: "today" },
+      context
+    )
+    expect(refused.outcome).toBe("refused")
+    expect(ran).toEqual([])
+    expect(s.db.prepare("SELECT COUNT(*) AS n FROM intents").get()).toEqual({
+      n: 0,
+    })
+  })
 
   it("is executed by the executor, with no passkey and no undo", async () => {
     const { s, context } = made()
@@ -246,7 +222,7 @@ describe("a proposal under auto mode", () => {
     )
     expect(done.state).toBe("executed")
     expect(done.next).toBe(
-      "Done without asking, as the owner set for this tool; eido cannot undo it."
+      "Done without asking, as the owner's rules allow; eido cannot undo it."
     )
   })
 
@@ -263,7 +239,7 @@ describe("a proposal under auto mode", () => {
   })
 })
 
-describe("text under auto mode", () => {
+describe("text in a change that may run", () => {
   it.each([
     ["the title", { title: "New name" }],
     ["the notes", { notes: "New notes" }],
@@ -281,6 +257,11 @@ describe("text under auto mode", () => {
 
   const flagged = [
     ["a title", "propose_things_todo", { title: "Therapy session" }],
+    [
+      "a word broken up by an invisible character",
+      "propose_things_todo",
+      { title: "Ther\u200Bapy session" },
+    ],
     ["a tag", "propose_things_todo", { title: "Call", tags: ["therapy"] }],
     [
       "a checklist item",
@@ -299,32 +280,30 @@ describe("text under auto mode", () => {
     ],
   ] as const
 
-  it.each(flagged)("runs flagged text in %s", async (_, name, args) => {
+  it.each(flagged)("waits with flagged text in %s", async (_, name, args) => {
     const { context, ran } = made()
-    const done = await answer(name, args, context)
-    expect(ran).toEqual([done.id])
-  })
-
-  it("still holds a flagged new to-do under policy, where an ordinary one runs", async () => {
-    const { context, ran } = made()
-    const policyMode = { ...context, approval: "policy" as const }
-    const waiting = await answer(...add("Therapy session"), policyMode)
+    const waiting = await answer(name, args, context)
     expect(waiting).toMatchObject({ state: "pending", next: PLAIN_WAIT })
-    const done = await answer(...add("Buy stamps"), policyMode)
-    expect(ran).toEqual([done.id])
+    expect(ran).toEqual([])
   })
 
-  it("holds an update when the owner's signed permissions set it to approval", async () => {
+  it("holds an update to one to-do whose own line asks, while others run", async () => {
     const { s, context, ran } = made()
-    const signed = withTiers(s, context, { "things.update_todo": "approval" })
+    signedAccess(s.db, {
+      lines: [
+        { party: "claude", thing: "area:todos", see: 100, hide: [], act: 2 },
+        { party: "claude", thing: "item:todos:t1", act: 1 },
+      ],
+    })
     const waiting = await answer(
       "propose_things_update",
       { id: "t1", title: "New name" },
-      signed
+      context
     )
     expect(waiting.state).toBe("pending")
-    expect(waiting.next).toContain("permissions keep this kind")
     expect(ran).toEqual([])
+    const done = await answer(...add("Buy stamps"), context)
+    expect(ran).toEqual([done.id])
   })
 
   it("does not change or reveal a to-do whose own title is flagged", async () => {
@@ -339,7 +318,7 @@ describe("text under auto mode", () => {
   })
 })
 
-describe("what still waits for the passkey under auto mode", () => {
+describe("what still waits where changes may run", () => {
   const remote = (
     s: Setup,
     kind: Parameters<typeof sample>[0],
@@ -348,16 +327,15 @@ describe("what still waits for the passkey under auto mode", () => {
     const result = propose(s.db, s.policy, {
       intent: sample(kind),
       origin: "reactive",
-      remote: true,
-      remoteApproval: "auto",
+      party: "claude",
       ...extra,
     })
     if (!result.ok) throw new Error(result.code)
     return result
   }
 
-  // The floors (an Apple write, a send, deletes) and two kinds whose own tier is auto: none is
-  // on the mode's list, so `auto` reads as `each` for them even where the gate is asked directly.
+  // An Apple write, a send, deletes, and two kinds eido itself may run: none of them ever runs
+  // for a connector, whatever the rules say.
   it.each([
     "apple.reminder_create",
     "email.send",
@@ -365,7 +343,7 @@ describe("what still waits for the passkey under auto mode", () => {
     "calendar.delete",
     "email.archive",
     "calendar.create",
-  ] as const)("%s, which the mode does not cover", (kind) => {
+  ] as const)("%s, which never runs for a connector", (kind) => {
     const apple = validateConnectorManifest(
       structuredClone(REVIEWED_MANIFESTS["apple-eventkit"])
     )
@@ -375,6 +353,7 @@ describe("what still waits for the passkey under auto mode", () => {
       manifest("calendar", CALENDAR_OPS),
       apple.value,
     ])
+    openRules(current.db, 2)
     expect(remote(current, kind).tier).toBe("approval")
   })
 
@@ -390,13 +369,12 @@ describe("what still waits for the passkey under auto mode", () => {
     expect(ran).toEqual([])
   })
 
-  it("a proposal core marked sensitive, without saying so", () => {
+  it("a proposal core marked sensitive", () => {
     const { s } = made()
     const byGate = remote(s, "things.schedule_todo", {
       sensitivity: "sensitive",
     })
     expect(byGate.tier).toBe("approval")
-    expect(byGate.autoHeld).toBeUndefined()
   })
 
   it("a proactive proposal", () => {
@@ -414,26 +392,6 @@ describe("what still waits for the passkey under auto mode", () => {
       }).tier
     ).toBe("approval")
   })
-
-  it.each(["things.schedule_todo", "things.add_todo"])(
-    "%s when the owner's signed permissions set it to approval",
-    async (kind) => {
-      const { s, context, ran } = made()
-      const signed = withTiers(s, context, { [kind]: "approval" })
-      const waiting = await answer(
-        kind === "things.add_todo"
-          ? "propose_things_todo"
-          : "propose_things_schedule",
-        kind === "things.add_todo"
-          ? { title: "Book flights" }
-          : { id: "t1", when: "today" },
-        signed
-      )
-      expect(waiting.state).toBe("pending")
-      expect(waiting.next).toContain("permissions keep this kind")
-      expect(ran).toEqual([])
-    }
-  )
 })
 
 describe("the hourly cap on runs without asking", () => {
@@ -485,40 +443,39 @@ describe("the hourly cap on runs without asking", () => {
     expect(ran).toEqual([])
   })
 
-  it("counts auto mode runs only", async () => {
-    const { context, ran } = made()
-    // add_todo is shipped auto, so these run under `policy`.
-    for (let n = 0; n < 20; n += 1)
-      await answer(...add(`Policy ${String(n)}`), {
-        ...context,
-        approval: "policy",
-      })
-    await answer(...add("First auto"), context)
-    expect(ran).toHaveLength(21)
+  it("does not count what eido ran for itself", async () => {
+    const { s, context, ran } = made()
+    for (let n = 0; n < 25; n += 1)
+      expect(
+        propose(s.db, s.policy, {
+          intent: sample("things.add_todo", { title: `Own ${String(n)}` }),
+          origin: "reactive",
+        })
+      ).toMatchObject({ ok: true, tier: "auto" })
+    await answer(...add("First from the connector"), context)
+    expect(ran).toHaveLength(1)
   })
 
-  it("holds text edits and flagged text too, with the same answer", async () => {
+  it("holds a text edit too, with the same answer, and gives flagged text its own", async () => {
     const { context } = made()
     await runTwenty(context)
     const ordinary = await answer(...add("Buy milk"), context)
     expect(ordinary.next).toContain("20 changes already ran")
-    const flagged = await answer(...add("Therapy session"), context)
     const edit = await answer(
       "propose_things_update",
       { id: "t1", title: "New name" },
       context
     )
-    for (const held of [flagged, edit]) {
-      expect(held.state).toBe("pending")
-      expect(held.next).toBe(ordinary.next)
-    }
+    expect(edit).toMatchObject({ state: "pending", next: ordinary.next })
+    const flagged = await answer(...add("Therapy session"), context)
+    expect(flagged.state).toBe("pending")
   })
 
   it("leaves a held to-do editable and still needing approval", async () => {
     const { s, context } = made()
     await runTwenty(context)
     const held = await answer(...add("Held"), context)
-    // The kind's own tier is auto; the edit must not move the proposal to it, or refuse it.
+    // The rules would let this kind run; the edit must not make it run, or refuse it.
     const edited = editIntent(
       s.db,
       context.policy,
@@ -528,9 +485,9 @@ describe("the hourly cap on runs without asking", () => {
     )
     expect(edited).toMatchObject({ ok: true, tier: "approval" })
     if (!edited.ok) throw new Error(edited.code)
-    expect(
-      decidePending(s.db, edited.intentId, "approved", "approver")
-    ).toBeDefined()
+    expect(tapApproval(s.db, edited.intentId, new Date())).toMatchObject({
+      ok: true,
+    })
   })
 })
 
