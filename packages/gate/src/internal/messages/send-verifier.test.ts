@@ -11,19 +11,26 @@ import type { DatabaseSync } from "node:sqlite"
 import { validateConnectorManifest } from "@eido/schemas"
 import type {
   ConnectorManifest,
+  GateMessagesAllowlist,
   GateProposeResult,
   MessagesConversation,
   MessagesMessage,
 } from "@eido/schemas"
 import { afterEach, describe, expect, test } from "vitest"
 import { issueNonce, verifyApproval } from "../approvals"
+import { append } from "../audit"
 import type { ApprovalRequest } from "../approvals"
 import { canonicalize, payloadHash } from "../canonical"
 import { beginRegistration, registerCredential } from "../credentials"
 import { createExecutor } from "../executor"
 import type { ExecutionResult } from "../executor"
 import type { GateRequest } from "../http"
-import { editIntent, intentHistory, intentStatus } from "../intents"
+import {
+  editIntent,
+  intentHistory,
+  intentStatus,
+  propose as proposeIntent,
+} from "../intents"
 import { dataPlaneHandler } from "../routes"
 import type { GateState } from "../routes"
 import type {
@@ -55,8 +62,10 @@ import {
   fakeMessagesReader,
 } from "./fake-messages-reader.test-support"
 import { MESSAGES_SEND_SCRIPT_PATH, directMessagesSender } from "./direct-send"
+import { WriteRefusedError } from "../executor"
 import { MESSAGES_WRITER, createMessagesTransport } from "./send"
 import type { MessagesScriptSender } from "./send"
+import { sendingState } from "./sending-check"
 
 // The dry-run verifier for sending a message (#1148): propose, approve and execute driven through
 // the real gate (the propose route, the approval ceremony with a real WebAuthn signature, the
@@ -97,6 +106,8 @@ type World = {
   /** The conversations the reader reports; a test changes them to move the world. */
   conversations: MessagesConversation[]
   delivery: { value: Delivery }
+  /** The Contacts names the reader answers with; a test changes them. */
+  names: Map<string, string>
   execute: (id: string) => Promise<ExecutionResult>
 }
 
@@ -147,8 +158,10 @@ function world(
       return Promise.resolve({ ok: true, result: { stdoutBase64: "" } })
     },
   }
+  const names = new Map<string, string>()
   const reader = fakeMessagesReader({
     conversations: () => conversations,
+    names: () => ({ contacts: "granted", names }),
     tail: (chat): MessagesMessage[] => {
       if (sentRowid === 0 || delivery.value === "never_appears") return []
       return [
@@ -173,7 +186,7 @@ function world(
       sentText = text
     }),
     reader,
-    allowlist: () => approvedMessagesAllowlist(db).conversations,
+    allowlist: () => approvedMessagesAllowlist(db),
     confirmTimeoutMs: 100,
     confirmPollMs: 10,
     sleep: () => Promise.resolve(),
@@ -190,6 +203,7 @@ function world(
     bridged,
     conversations,
     delivery,
+    names,
     execute: (id) => executor.execute(id),
   }
 }
@@ -642,6 +656,299 @@ describe("the conversation checks, at proposal and again at execution", () => {
       code: "conversation_not_allowed",
     })
     expect(w.bridged).toEqual([])
+  })
+})
+
+describe("the written-to rule", () => {
+  function sign(w: World, list: GateMessagesAllowlist): void {
+    const prepared = prepareMessagesAllowlist(
+      w.db,
+      list,
+      new Set(CONVERSATIONS.map((entry) => entry.guid))
+    )
+    setMessagesAllowlist(w.db, list, controlAuthorization(w.db, prepared))
+  }
+  function ruled(): World {
+    const w = world([])
+    sign(w, { conversations: [], everyoneWrittenTo: true })
+    for (const entry of w.conversations) entry.writtenTo = true
+    return w
+  }
+
+  test("lets a text go to a person the owner wrote to, with the passkey as always", async () => {
+    const w = ruled()
+    const id = await approvedSend(w)
+    expect(await w.execute(id)).toMatchObject({ ok: true })
+    expect(sends(w)).toHaveLength(1)
+  })
+
+  test("refuses one the owner never wrote to, though the choice does not name it", async () => {
+    const w = ruled()
+    for (const entry of w.conversations) entry.writtenTo = false
+    const proposed = await propose(w)
+    expect(proposed.status).toBe(403)
+    expect(proposed.body.reason).toBe("conversation_not_allowed")
+  })
+
+  test("a choice signed while the reader answers decides the proposal", async () => {
+    const w = ruled()
+    const reader = fakeMessagesReader({
+      conversations: () => {
+        sign(w, { conversations: [CHAT_B] })
+        return w.conversations
+      },
+    })
+    w.state = { ...w.state, messages: reader }
+    expect((await propose(w)).body.reason).toBe("conversation_not_allowed")
+  })
+
+  test("a choice that does not verify allows no proposal, and the reader is not asked", async () => {
+    const w = ruled()
+    w.db
+      .prepare("UPDATE approved_messages_conversations SET payload_json = ?")
+      .run('{"conversations":["' + CHAT_A + '"]}')
+    const reader = fakeMessagesReader()
+    w.state = { ...w.state, messages: reader }
+    expect((await propose(w)).body.reason).toBe("conversation_not_allowed")
+    expect(reader.calls).toEqual([])
+  })
+
+  test("an exception signed between approval and execution sends nothing", async () => {
+    const w = ruled()
+    const id = await approvedSend(w)
+    sign(w, { conversations: [], everyoneWrittenTo: true, except: [CHAT_A] })
+    expect(await w.execute(id)).toEqual({
+      ok: false,
+      code: "conversation_not_allowed",
+    })
+    expect(w.bridged).toEqual([])
+  })
+
+  test("a text that nobody checked against the reader is forbidden, whatever the choice says", () => {
+    const w = ruled()
+    const result = proposeIntent(w.db, w.state.policy, {
+      intent: {
+        kind: "messages.send",
+        args: {
+          conversation: CHAT_A,
+          to: ADA,
+          service: "iMessage",
+          text: TEXT,
+        },
+      },
+      origin: "reactive",
+    })
+    expect(result).toMatchObject({
+      ok: false,
+      code: "forbidden",
+      errors: ["conversation_not_allowed"],
+    })
+  })
+})
+
+describe("the recipient's Contacts name", () => {
+  const argsOf = (w: World, id: string): Record<string, unknown> => {
+    const row = w.db
+      .prepare("SELECT payload_json FROM intents WHERE id = ?")
+      .get(id)
+    return (
+      JSON.parse(String(row?.["payload_json"])) as {
+        args: Record<string, unknown>
+      }
+    ).args
+  }
+  const edited = (w: World, id: string, args: Record<string, unknown>) =>
+    editIntent(
+      w.db,
+      w.state.policy,
+      id,
+      {
+        kind: "messages.send",
+        args: {
+          conversation: CHAT_A,
+          to: ADA,
+          service: "iMessage",
+          text: "Make it half past seven.",
+          ...args,
+        },
+      },
+      "approver"
+    )
+
+  test("is stamped inside the signed payload, and the text still goes to the handle", async () => {
+    const w = world()
+    w.names.set(ADA, "Ada Example")
+    const proposed = await propose(w)
+    expect(argsOf(w, proposed.body.id)["name"]).toBe("Ada Example")
+    // Changing the name after the owner signed breaks the approval, as changing the text does.
+    const request = approvalFor(w, proposed.body.id)
+    const forged = canonicalize({
+      kind: "messages.send",
+      args: { ...argsOf(w, proposed.body.id), name: "Eve Example" },
+    })
+    w.db
+      .prepare(
+        "UPDATE intents SET payload_json = ?, payload_hash = ? WHERE id = ?"
+      )
+      .run(forged, payloadHash(JSON.parse(forged)), proposed.body.id)
+    expect(verifyApproval(w.db, WEBAUTHN, request)).toMatchObject({ ok: false })
+
+    const id = await approvedSend(w)
+    expect(await w.execute(id)).toMatchObject({ ok: true })
+    expect(sends(w)).toEqual([
+      expect.objectContaining({ to: ADA, text: TEXT }) as unknown,
+    ])
+    expect(JSON.stringify(sends(w))).not.toContain("Ada Example")
+  })
+
+  test("is refused from the proposer, even when it is the right one", async () => {
+    const w = world()
+    w.names.set(ADA, "Ada Example")
+    const reply = await propose(w, { name: "Ada Example" })
+    expect(reply.status).toBe(422)
+    expect(reply.body).toEqual({
+      code: "invalid_payload",
+      errors: ["$.args.name: only the gate sets it"],
+    })
+    expect(w.db.prepare("SELECT count(*) AS n FROM intents").get()).toEqual({
+      n: 0,
+    })
+  })
+
+  test("that cannot be read leaves the proposal as it is", async () => {
+    const w = world()
+    const reader = fakeMessagesReader({
+      names: () => {
+        throw new Error("reader gone")
+      },
+    })
+    w.state = { ...w.state, messages: reader }
+    const failed = await propose(w)
+    expect(failed.status).toBe(201)
+    expect(argsOf(w, failed.body.id)).not.toHaveProperty("name")
+    w.state = {
+      ...w.state,
+      messages: fakeMessagesReader({ names: () => "outdated" }),
+    }
+    const outdated = await propose(w)
+    expect(argsOf(w, outdated.body.id)).not.toHaveProperty("name")
+  })
+
+  test("is not looked up for a conversation that is closed", async () => {
+    const w = world([CHAT_B])
+    const reader = fakeMessagesReader()
+    w.state = { ...w.state, messages: reader }
+    await propose(w)
+    expect(reader.calls).toEqual([{ op: "conversations" }])
+  })
+
+  test("stays on an edited text, and an edit cannot change it", async () => {
+    const w = world()
+    w.names.set(ADA, "Ada Example")
+    const first = await propose(w)
+    expect(edited(w, first.body.id, { name: "Eve Example" })).toEqual({
+      ok: false,
+      code: "invalid_payload",
+      errors: ["$.args.name: only the gate sets it"],
+    })
+    // An edit may leave the name out or repeat it.
+    const second = edited(w, first.body.id, {})
+    if (!second.ok) throw new Error(second.code)
+    expect(argsOf(w, second.intentId)).toMatchObject({
+      name: "Ada Example",
+      text: "Make it half past seven.",
+    })
+    const third = edited(w, second.intentId, {
+      name: "Ada Example",
+      text: "Make it eight.",
+    })
+    if (!third.ok) throw new Error(third.code)
+    expect(argsOf(w, third.intentId)).toMatchObject({ name: "Ada Example" })
+  })
+
+  test("cannot be added by an edit to a text that has none", async () => {
+    const w = world()
+    const first = await propose(w)
+    expect(edited(w, first.body.id, { name: "Ada Example" })).toMatchObject({
+      ok: false,
+      code: "invalid_payload",
+    })
+  })
+
+  test("does not make the same text to the same handle a second one", () => {
+    const w = world()
+    const remote = (name: string | undefined, text = TEXT) =>
+      proposeIntent(w.db, w.state.policy, {
+        intent: {
+          kind: "messages.send",
+          args: { conversation: CHAT_A, to: ADA, service: "iMessage", text },
+        },
+        origin: "reactive",
+        remote: true,
+        messages: name === undefined ? {} : { name },
+      })
+    const first = remote(undefined)
+    expect(first).toMatchObject({ ok: true, state: "pending" })
+    expect(remote("Ada Example")).toMatchObject({
+      duplicate: true,
+      ...(first.ok ? { intentId: first.intentId } : {}),
+    })
+    expect(remote("Ada Example", "Another text.")).not.toHaveProperty(
+      "duplicate"
+    )
+  })
+})
+
+describe("what a real send says about sending", () => {
+  test("a delivered text says ready, and a later refusal by macOS says not allowed", async () => {
+    let refused = false
+    const w = world([CHAT_A], MANIFEST, (sent) => (send) => {
+      if (refused)
+        return Promise.reject(new WriteRefusedError("automation_denied"))
+      sent(send.text)
+      return Promise.resolve()
+    })
+    expect(sendingState(w.db).sending).toBe("not_checked")
+    await w.execute(await approvedSend(w))
+    expect(sendingState(w.db)).toEqual({ sending: "ready", sendsOver: [] })
+
+    append(w.db, {
+      actor: "owner",
+      action: "messages.sending_check.sms",
+      target: "messages",
+      detailHash: "0".repeat(64),
+    })
+    expect(sendingState(w.db)).toEqual({ sending: "ready", sendsOver: ["SMS"] })
+
+    refused = true
+    const id = await approvedSend(w, { text: "A second text." })
+    expect(await w.execute(id)).toEqual({
+      ok: false,
+      code: "automation_denied",
+    })
+    expect(sendingState(w.db)).toEqual({
+      sending: "not_allowed",
+      sendsOver: ["SMS"],
+    })
+
+    // The owner allowed it in System Settings and checked again.
+    append(w.db, {
+      actor: "owner",
+      action: "messages.sending_check.imessage",
+      target: "messages",
+      detailHash: "0".repeat(64),
+    })
+    expect(sendingState(w.db)).toEqual({
+      sending: "ready",
+      sendsOver: ["iMessage"],
+    })
+  })
+
+  test("an undelivered text says nothing about the permission", async () => {
+    const w = world()
+    w.delivery.value = "failed"
+    await w.execute(await approvedSend(w))
+    expect(sendingState(w.db).sending).toBe("not_checked")
   })
 })
 

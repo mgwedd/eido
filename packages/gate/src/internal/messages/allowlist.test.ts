@@ -51,6 +51,27 @@ describe("checkedMessagesAllowlist", () => {
     ["a missing list", {}],
     ["a guid with a space", { conversations: ["a b"] }],
     ["an empty guid", { conversations: [""] }],
+    [
+      "a rule that is switched off instead of left out",
+      { conversations: [], everyoneWrittenTo: false },
+    ],
+    ["an exception without the rule", { conversations: [], except: [CHAT_A] }],
+    [
+      "an empty list of exceptions",
+      { conversations: [], everyoneWrittenTo: true, except: [] },
+    ],
+    [
+      "a conversation both picked and excepted",
+      { conversations: [CHAT_A], everyoneWrittenTo: true, except: [CHAT_A] },
+    ],
+    [
+      "an exception listed twice",
+      {
+        conversations: [],
+        everyoneWrittenTo: true,
+        except: [CHAT_A, CHAT_A],
+      },
+    ],
   ])("refuses %s", (_name, value) => {
     expect(() => checkedMessagesAllowlist(value)).toThrow(
       MessagesAllowlistInvalid
@@ -96,6 +117,83 @@ describe("signed Messages allowlist", () => {
       ],
     ])
     expect(verifyChain(db).ok).toBe(true)
+    db.close()
+  })
+
+  it("serves the rule and its exceptions back as signed, and the older list shape unchanged", () => {
+    const db = openControlDb(":memory:")
+    const rule: GateMessagesAllowlist = {
+      conversations: [CHAT_C],
+      everyoneWrittenTo: true,
+      except: [CHAT_B],
+    }
+    signedSet(db, rule)
+    expect(approvedMessagesAllowlist(db)).toEqual(rule)
+    signedSet(db, FIRST)
+    // The bytes and the hash a gate from before the rule stored and signed.
+    const stored = '{"conversations":["iMessage;-;ada@example.invalid"]}'
+    expect(
+      db
+        .prepare(
+          "SELECT payload_json, payload_hash FROM approved_messages_conversations"
+        )
+        .get()
+    ).toEqual({
+      payload_json: stored,
+      payload_hash: createHash("sha256").update(stored).digest("hex"),
+    })
+    expect(approvedMessagesAllowlist(db)).toEqual(FIRST)
+    db.close()
+  })
+
+  it("is unverified when the rule is added to a signed list without a ceremony", () => {
+    const db = openControlDb(":memory:")
+    signedSet(db, FIRST)
+    const wider = { ...FIRST, everyoneWrittenTo: true }
+    db.prepare(
+      "UPDATE approved_messages_conversations SET payload_json = ?, payload_hash = ?"
+    ).run(canonicalize(wider), payloadHash(wider))
+    expect(() => approvedMessagesAllowlist(db)).toThrow(
+      MessagesAllowlistUnverified
+    )
+    db.close()
+  })
+
+  it("lets the rest of the list change while Messages no longer reports a stored conversation", () => {
+    const db = openControlDb(":memory:")
+    signedSet(db, {
+      conversations: [CHAT_A],
+      everyoneWrittenTo: true,
+      except: [CHAT_B],
+    })
+    const now = new Set([CHAT_C])
+    const next: GateMessagesAllowlist = {
+      conversations: [CHAT_A, CHAT_C],
+      everyoneWrittenTo: true,
+      except: [CHAT_B],
+    }
+    expect(prepareMessagesAllowlist(db, next, now).allowlist).toEqual(next)
+    // Neither reported nor stored, picked or excepted.
+    const eve = "iMessage;-;eve@example.invalid"
+    for (const list of [
+      { ...next, conversations: [CHAT_A, eve] },
+      { ...next, except: [CHAT_B, eve] },
+    ])
+      expect(() => prepareMessagesAllowlist(db, list, now)).toThrow(
+        "a conversation is not one Messages reports"
+      )
+    db.close()
+  })
+
+  it("lets a stored list that does not verify vouch for no conversation", () => {
+    const db = openControlDb(":memory:")
+    signedSet(db, FIRST)
+    db.prepare(
+      "UPDATE approved_messages_conversations SET payload_json = ?"
+    ).run(canonicalize(SECOND))
+    expect(() =>
+      prepareMessagesAllowlist(db, SECOND, new Set([CHAT_C]))
+    ).toThrow("a conversation is not one Messages reports")
     db.close()
   })
 

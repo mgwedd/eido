@@ -40,7 +40,7 @@ import {
 } from "./policy"
 import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
-import type { MessagesSendRefusalCode } from "./messages/refusal"
+import type { MessagesSendCheck } from "./messages/proposal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
 import { isSettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
@@ -69,11 +69,11 @@ export type ProposeInput = {
   /** When 'sensitive', core's classifier flagged the text as sensitive. Inside the hashed payload. */
   sensitivity?: "sensitive"
   /**
-   * For a `messages.send`: why the conversation, as the Messages reader reports it now, cannot be
-   * sent to (a group, a changed participant set, an unknown chat). The reader is asynchronous and
-   * `propose` is not, so the route asks it first. The intent is stored as forbidden.
+   * For a `messages.send`: why the conversation cannot be sent to (it is closed, a group, unknown,
+   * or its participants changed), or the recipient's Contacts name. The reader is asynchronous and
+   * `propose` is not, so the route asks it first. A text without this check is forbidden.
    */
-  messagesRefusal?: MessagesSendRefusalCode
+  messages?: MessagesSendCheck
   /**
    * Proposed through the remote assistant connector (#1186, ADR 0018): raised from auto to
    * approval, so it never runs without the owner's signed approval, unless `remoteApproval` is
@@ -282,20 +282,17 @@ function storedPayload(db: DatabaseSync, id: string): Intent | undefined {
   return checked.ok ? checked.intent : undefined
 }
 
-/** Whether `next`, a messages.send, names the same conversation, recipient and service as intent `id`. */
-function sameRecipient(
-  db: DatabaseSync,
-  id: string,
-  next: Extract<Intent, { kind: "messages.send" }>
-): boolean {
-  const before = storedPayload(db, id)
-  return (
-    before?.kind === "messages.send" &&
-    before.args.conversation === next.args.conversation &&
-    before.args.to === next.args.to &&
-    before.args.service === next.args.service
-  )
-}
+type MessagesSend = Extract<Intent, { kind: "messages.send" }>
+
+/** Whether two sends name the same conversation, recipient and service. */
+const sameRecipient = (
+  before: Intent | undefined,
+  next: MessagesSend
+): boolean =>
+  before?.kind === "messages.send" &&
+  before.args.conversation === next.args.conversation &&
+  before.args.to === next.args.to &&
+  before.args.service === next.args.service
 
 type EventInput = {
   intentId: string
@@ -466,6 +463,37 @@ function bindConnector(
   return bound
 }
 
+const NAME_IS_THE_GATES = "$.args.name: only the gate sets it"
+
+/**
+ * A text with the recipient's Contacts name as the gate found it. The owner reads the name beside
+ * the handle, so it is inside the signed payload, and one that came with the proposal is refused.
+ */
+function withRecipientName(
+  checked: Checked,
+  name: string | undefined
+): Checked {
+  if (!checked.ok || checked.intent.kind !== "messages.send") return checked
+  const { args } = checked.intent
+  if (args.name !== undefined) return { ok: false, errors: [NAME_IS_THE_GATES] }
+  return name === undefined
+    ? checked
+    : check({ ...checked.intent, args: { ...args, name } })
+}
+
+/**
+ * An edited text keeps the name the gate gave the first one, whether or not the edit repeats it.
+ * Any other name is refused.
+ */
+function withKeptName(checked: Checked, before: Intent | undefined): Checked {
+  if (!checked.ok || checked.intent.kind !== "messages.send") return checked
+  const kept = before?.kind === "messages.send" ? before.args.name : undefined
+  const { args } = checked.intent
+  return args.name !== undefined && args.name === kept
+    ? checked
+    : withRecipientName(checked, kept)
+}
+
 type NewIntent = {
   checked: Extract<Checked, { ok: true }>
   tier: Tier
@@ -588,9 +616,14 @@ export function remoteIntentStatus(
 
 /**
  * What makes a proposal the same as another. How eido counts an email's domains is the owner's
- * answer and not part of what was proposed, so a changed answer makes no second email of it.
+ * answer and not part of what was proposed, so a changed answer makes no second email of it. Nor
+ * does a changed Contacts name make a second text.
  */
 function proposalHash(intent: Intent): string {
+  if (intent.kind === "messages.send") {
+    const { conversation, to, service, text } = intent.args
+    return payloadHash({ ...intent, args: { conversation, to, service, text } })
+  }
   if (intent.kind !== "email.send") return payloadHash(intent)
   const { kind, connector, from, sensitivity, args } = intent
   return payloadHash({
@@ -756,10 +789,9 @@ export function propose(
     !("sensitivity" in rawIntent)
       ? { ...rawIntent, sensitivity: "sensitive" }
       : rawIntent
-  const validated = domainsAsCounted(
-    db,
-    input,
-    check(withoutEmptyLists(intentToValidate))
+  const validated = withRecipientName(
+    domainsAsCounted(db, input, check(withoutEmptyLists(intentToValidate))),
+    input.messages?.refusal === undefined ? input.messages?.name : undefined
   )
   const checked = validated.ok ? bindConnector(db, validated) : validated
   if (!checked.ok) {
@@ -784,8 +816,11 @@ export function propose(
     const base: TierDecision =
       tiered.tier !== "forbidden" &&
       checked.intent.kind === "messages.send" &&
-      input.messagesRefusal !== undefined
-        ? { tier: "forbidden", reason: input.messagesRefusal }
+      (input.messages === undefined || input.messages.refusal !== undefined)
+        ? {
+            tier: "forbidden",
+            reason: input.messages?.refusal ?? "conversation_not_allowed",
+          }
         : tiered
     const escalated = escalateRemote(
       escalateInjected(
@@ -1051,7 +1086,9 @@ export function editIntent(
   actor: Actor
 ): EditResult {
   const original = stored(db, originalId)
-  const validated = check(withoutEmptyLists(newIntent))
+  const before =
+    original === undefined ? undefined : storedPayload(db, originalId)
+  const validated = withKeptName(check(withoutEmptyLists(newIntent)), before)
   const checked = validated.ok ? bindConnector(db, validated) : validated
   const newHash = checked.ok ? checked.hash : null
   const refuse = (
@@ -1083,12 +1120,12 @@ export function editIntent(
   // the owner signs (ADR 0017, decision 12).
   if (
     checked.intent.kind === "messages.send" &&
-    !sameRecipient(db, originalId, checked.intent)
+    !sameRecipient(before, checked.intent)
   )
     return refuse("forbidden", ["recipient_changed"])
   const problem =
     checked.intent.kind === "email.send"
-      ? domainsProblem(checked.intent, storedPayload(db, originalId))
+      ? domainsProblem(checked.intent, before)
       : undefined
   if (problem !== undefined) return refuse("invalid_payload", [problem])
   // A pending remote proposal stays approval, whatever its kind's own tier says.

@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   createAppleClient,
   createFileClient,
+  createIntentClient,
   createMessagesClient,
   createThingsClient,
 } from "./client"
-import { READER_TIMEOUT_MS } from "./messages/reader-client"
+import { NAMES_TIMEOUT_MS, READER_TIMEOUT_MS } from "./messages/reader-client"
 import { APPLE_BRIDGE_TIMEOUT_MS } from "./apple/runner"
 import { BRIDGE_TIMEOUT_MS as FILE_BRIDGE_TIMEOUT_MS } from "./files/file-helper"
 import { LIST_BUDGET_MS } from "./things/list-turns"
@@ -54,8 +55,19 @@ describe("gate client default timeouts", () => {
     const armed = await armedTimeout(() =>
       client.sync({ cursor: null, limit: 10 })
     )
-    expect(armed).toBe(60_000)
-    expect(armed).toBeGreaterThan(READER_TIMEOUT_MS)
+    // A read may first list the conversations and then read the messages.
+    expect(armed).toBeGreaterThan(2 * READER_TIMEOUT_MS)
+  })
+
+  test("a proposed text waits for the reader's conversations and the name, and only a text does", async () => {
+    const client = createIntentClient({ socketPath })
+    const proposal = (kind: string) => () =>
+      client.propose({ intent: { kind, args: {} }, origin: "reactive" })
+    expect(await armedTimeout(proposal("messages.send"))).toBeGreaterThan(
+      READER_TIMEOUT_MS + NAMES_TIMEOUT_MS
+    )
+    vi.restoreAllMocks()
+    expect(await armedTimeout(proposal("things.add_todo"))).toBe(2000)
   })
 
   test("the file client waits longer than the gate's file helper wait", async () => {

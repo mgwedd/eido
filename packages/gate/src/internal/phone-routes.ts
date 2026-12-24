@@ -38,6 +38,11 @@ import {
   getMessagesConversations,
   prepareMessagesConversationsRoute,
 } from "./messages/routes"
+import {
+  askContactsRoute,
+  checkSendingRoute,
+  getMessagesSetup,
+} from "./messages/setup"
 import { pushSubscriptions, removePushSubscription } from "./push-subscriptions"
 import {
   completeSettingsToolsRoute,
@@ -239,6 +244,9 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/messages/conversations", tier: "session" },
   { method: "POST", path: "/messages/conversations/prepare", tier: "session" },
   { method: "POST", path: "/messages/conversations/complete", tier: "signed" },
+  { method: "GET", path: "/messages/setup", tier: "session" },
+  { method: "POST", path: "/messages/setup/contacts", tier: "session" },
+  { method: "POST", path: "/messages/setup/sending", tier: "session" },
   { method: "GET", path: "/permissions/tools", tier: "session" },
   { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
@@ -559,6 +567,13 @@ function route(
       return prepareMessagesConversationsRoute(request, state)
     case "/messages/conversations/complete":
       return completeMessagesConversationsRoute(request, state)
+    // What texts need on the Mac; the POSTs only make macOS ask the owner for a permission.
+    case "/messages/setup":
+      return getMessagesSetup(state)
+    case "/messages/setup/contacts":
+      return askContactsRoute(request, state)
+    case "/messages/setup/sending":
+      return checkSendingRoute(request, state)
     case "/admin/stack":
     case "/admin/doctor":
     case "/admin/stack/start":
