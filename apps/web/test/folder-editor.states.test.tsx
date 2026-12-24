@@ -94,13 +94,13 @@ describeStates("Allowed folders edit", [
     render: () => <FolderEditorView />,
     fetch: { kind: "response", status: 500 },
     role: "alert",
-    message: "Couldn't load the allowed folders.",
+    message: "The allowed folders could not be read.",
   },
   {
     state: "gate unreachable",
     render: () => <FolderEditorView />,
     fetch: { kind: "network-failure" },
     role: "alert",
-    message: "Can't reach eido on the Mac. Nothing changed.",
+    message: "No answer from your Mac. Nothing changed.",
   },
 ])

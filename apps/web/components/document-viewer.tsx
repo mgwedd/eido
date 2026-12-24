@@ -6,7 +6,11 @@ import type { CoreApiDocumentType, CoreApiDocumentView } from "@eido/schemas"
 import { validateCoreApiDocumentView } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { AskAbout } from "@/components/ask-about"
-import { documentName, waitsForTrash } from "@/components/document-row"
+import {
+  documentName,
+  TRASH_WAITS,
+  waitsForTrash,
+} from "@/components/document-row"
 import { DocumentTypeControl } from "@/components/document-type-control"
 import {
   CardFoot,
@@ -219,7 +223,7 @@ function Lines({
   )
 }
 
-/** What was read in the document. Full size also says how sure eido is of each. */
+/** What was read in the document, and what of it was not found in its text. */
 function DocumentFacts({
   view,
   full,
@@ -236,14 +240,12 @@ function DocumentFacts({
           <dt>{formatFieldLabel(field.field)}</dt>
           <dd>
             <span className="font-medium">{formatExtractedValue(field)}</span>
-            {full ? (
-              <span className="text-muted-foreground">
-                {field.line === null ? null : ` · line ${String(field.line)}`}
-                {field.verified ? " · verified" : " · unverified"}
-              </span>
-            ) : field.verified ? null : (
-              <span className="text-muted-foreground"> · unverified</span>
-            )}
+            <span className="text-muted-foreground">
+              {full && field.line !== null
+                ? ` · line ${String(field.line)}`
+                : null}
+              {field.verified ? null : " · unverified"}
+            </span>
           </dd>
         </React.Fragment>
       ))}
@@ -316,7 +318,7 @@ function Linked({ linked }: { linked: CoreApiDocumentView["linked"] }) {
 function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
   const [waits, setWaits] = React.useState<{ intent?: string } | null>(null)
   const [busy, setBusy] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
+  const [failed, setFailed] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
   const place = parseFileLocation(doc.source, doc.sourceRef)
 
@@ -334,11 +336,11 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
   if (place === null) return null
   const move = async () => {
     setBusy(true)
-    setError(null)
+    setFailed(false)
     const result = await proposeMoveToTrash(place.root, place.path)
     setBusy(false)
     if (result.ok) setWaits({ intent: result.intentId })
-    else setError(result.message)
+    else setFailed(true)
   }
   if (waits !== null)
     return (
@@ -353,7 +355,7 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
         })}
       >
         <Dot mark="waits" />
-        <span role="status">Move to Eido Trash waits for you</span>
+        <span role="status">{TRASH_WAITS}</span>
       </Link>
     )
   return (
@@ -367,11 +369,11 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
       >
         {busy ? "Asking…" : "Move to Eido Trash"}
       </Button>
-      {error === null ? null : (
+      {failed ? (
         <p role="alert" className="basis-full text-sm text-destructive">
-          Couldn&apos;t ask to move it. {error}
+          Couldn&apos;t ask to move it. Try again.
         </p>
-      )}
+      ) : null}
     </>
   )
 }
@@ -468,7 +470,7 @@ export function DocumentViewer({
         <MailSignals sha256={doc.sha256} defaultExpanded={full} />
       ) : null}
       {spanNotFound ? (
-        <ListNote>The place this was opened for is not in the text.</ListNote>
+        <ListNote>The passage this points to is not in the text.</ListNote>
       ) : null}
       <div
         className={
@@ -534,7 +536,7 @@ export function DocumentViewer({
             ) : null}
             {lines.length === 0 ? (
               <p className="py-10 text-center text-sm text-muted-foreground">
-                There is no text to show for this file.
+                No text in this file.
               </p>
             ) : (
               <Lines lines={lines} passage={passage} markRef={marked} />

@@ -295,7 +295,7 @@ describe("unlock", () => {
     expect(await unlock()).toEqual({
       ok: false,
       reason: "rejected",
-      message: "eido answered with an error (502).",
+      message: "eido could not do this (502).",
     })
   })
 

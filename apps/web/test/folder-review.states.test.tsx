@@ -136,6 +136,6 @@ describeStates("Allowed folders review", [
     render: () => <FolderReviewView />,
     fetch: { kind: "network-failure" },
     role: "alert",
-    message: "Can't reach eido on the Mac. Nothing changed.",
+    message: "No answer from your Mac. Nothing changed.",
   },
 ])

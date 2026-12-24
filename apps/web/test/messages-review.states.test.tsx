@@ -137,7 +137,7 @@ describeStates("Messages review", [
       unreachable: false,
     }),
     role: "alert",
-    message: "eido prepared a different list. Nothing was signed.",
+    message: "eido prepared another list, so nothing was signed.",
   },
   {
     state: "gate unreachable",

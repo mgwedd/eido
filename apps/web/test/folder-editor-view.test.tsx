@@ -150,7 +150,7 @@ test("a list that could not be read is read again on Retry", async () => {
   let up = false
   gate(() => (up ? json(signedRoots)() : json({}, 500)()))
   await render()
-  expect(alertText()).toBe("Couldn't load the allowed folders.")
+  expect(alertText()).toBe("The allowed folders could not be read.")
   up = true
   await click(button(/^Retry$/))
   await act(settle)

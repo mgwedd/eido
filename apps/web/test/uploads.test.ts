@@ -4,6 +4,8 @@ import {
   outcomeOf,
   rowDisplay,
   uploadFile,
+  type RowPhase,
+  type SettledOutcome,
   type UploadCallbacks,
 } from "../lib/uploads"
 import { FakeXhr } from "./fake-xhr"
@@ -224,78 +226,59 @@ describe("uploadFile", () => {
 })
 
 describe("rowDisplay", () => {
-  const phases = [
-    [
-      { kind: "needs_entity" },
-      "status",
-      "No business chosen",
-      "Needs a business",
-    ],
+  const settled = (outcome: SettledOutcome): RowPhase => ({
+    kind: "settled",
+    outcome,
+  })
+  const phases: [RowPhase, "status" | "alert", string, string][] = [
+    [{ kind: "needs_entity" }, "status", "Needs a business", "warn"],
     [
       { kind: "uploading", percent: 42 },
       "status",
       "Uploading · 42%",
-      "Uploading",
+      "neutral",
     ],
-    [{ kind: "parsing" }, "status", "Parsing", "Parsing"],
+    [{ kind: "parsing" }, "status", "Reading…", "neutral"],
     [
-      {
-        kind: "settled",
-        outcome: { kind: "parsed", sha256: SHA, entityName: "Rental" },
-      },
+      settled({ kind: "parsed", sha256: SHA, entityName: "Rental" }),
       "status",
-      "Rental",
-      "Parsed",
+      "Added to Rental",
+      "neutral",
     ],
     [
-      {
-        kind: "settled",
-        outcome: { kind: "duplicate", sha256: SHA, entityName: "Rental" },
-      },
+      settled({ kind: "duplicate", sha256: SHA, entityName: "Rental" }),
       "status",
-      "Already uploaded. It can still go in a collection.",
-      "Duplicate",
+      "Already in Documents",
+      "neutral",
     ],
     [
-      {
-        kind: "settled",
-        outcome: { kind: "failed", reason: "ocr_unavailable" },
-      },
+      settled({ kind: "failed", reason: "ocr_unavailable" }),
       "alert",
       "Couldn't read this scan. Text recognition isn't available.",
-      "Failed",
+      "error",
     ],
     [
-      { kind: "settled", outcome: { kind: "failed", reason: "unreadable" } },
+      settled({ kind: "failed", reason: "unreadable" }),
       "alert",
       "Couldn't read this file.",
-      "Failed",
+      "error",
     ],
     [
-      { kind: "settled", outcome: { kind: "unsupported" } },
+      settled({ kind: "unsupported" }),
       "alert",
-      "This file type isn't supported.",
-      "Unsupported",
+      "eido can't read this type of file.",
+      "error",
     ],
+    [settled({ kind: "too_large" }), "alert", "Larger than 25 MB.", "error"],
     [
-      { kind: "settled", outcome: { kind: "too_large" } },
-      "alert",
-      "Larger than 25 MB.",
-      "Too large",
-    ],
-    [
-      { kind: "settled", outcome: { kind: "error" } },
+      settled({ kind: "error" }),
       "alert",
       "Couldn't upload this file.",
-      "Failed",
+      "error",
     ],
-  ] as const
+  ]
 
-  test.each(phases)("%j", (phase, role, message, chip) => {
-    expect(rowDisplay(phase)).toMatchObject({
-      role,
-      message,
-      chip: { label: chip },
-    })
+  test.each(phases)("%j", (phase, role, message, tone) => {
+    expect(rowDisplay(phase)).toEqual({ role, message, tone })
   })
 })

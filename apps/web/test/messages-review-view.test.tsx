@@ -241,7 +241,7 @@ describe("a shorter list", () => {
     gate(routes)
     await render(prompt().device)
     await click(button(/^Save$/))
-    expect(alertText()).toContain("eido did not answer. Nothing changed.")
+    expect(alertText()).toContain("No answer from your Mac. Nothing changed.")
     expect(readMessagesDraft()).toEqual(shorter)
   })
 })

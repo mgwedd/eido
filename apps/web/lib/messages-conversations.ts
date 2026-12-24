@@ -211,15 +211,14 @@ export type SignOutcome =
   | MessagesFailure
 
 export const MESSAGES_FAILURES = {
-  unreachable: "Can't reach eido on the Mac. Nothing changed.",
-  unreadable:
-    "eido sent an answer this device could not read. Nothing changed.",
+  unreachable: "No answer from your Mac. Nothing changed.",
+  unreadable: "eido's answer could not be read. Nothing changed.",
   noAccess:
     "The Messages reader has no Full Disk Access on the Mac. Nothing changed.",
   readerDown: "Can't reach the Messages reader on the Mac. Nothing changed.",
   unknownConversation:
     "A conversation on the list is no longer on this Mac. Go back and review again.",
-  mismatch: "eido prepared a different list. Nothing was signed.",
+  mismatch: "eido prepared another list, so nothing was signed.",
   cannotCheck: "eido can't check the signature right now. Nothing changed.",
 } as const
 

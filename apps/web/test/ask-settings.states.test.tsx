@@ -57,7 +57,7 @@ describeStates("Ask settings proposal states", [
     selector: `${CARDS} [role="alert"]`,
     render: () => render({ 0: { status: "mismatch" } }),
     role: "alert",
-    message: "eido prepared a different change. Nothing was signed.",
+    message: "eido prepared another change, so nothing was signed.",
   },
   {
     state: "refused",
@@ -84,6 +84,6 @@ describeStates("Ask settings proposal states", [
     selector: `${CARDS} [role="alert"]`,
     render: () => render({ 0: { status: "unreachable" } }),
     role: "alert",
-    message: "eido did not answer. Nothing changed.",
+    message: "No answer from your Mac. Nothing changed.",
   },
 ])

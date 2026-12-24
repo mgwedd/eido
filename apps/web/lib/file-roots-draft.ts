@@ -4,7 +4,7 @@ import {
   type GateFileRootsRequest,
 } from "@eido/schemas"
 
-export const FOLDERS_READ_FAILED = "Couldn't load the allowed folders."
+export const FOLDERS_READ_FAILED = "The allowed folders could not be read."
 
 /** The trash directory a new folder gets, as the review boards show it. */
 const DEFAULT_TRASH_DIR = ".eido-trash"

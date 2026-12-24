@@ -163,13 +163,13 @@ describe("prepareFileRoots", () => {
     [
       "an unreachable gate",
       {},
-      "Can't reach eido on the Mac. Nothing changed.",
+      "No answer from your Mac. Nothing changed.",
       true,
     ],
     [
       "the proxy reporting the gate down",
       { [PREPARE]: () => new Response("Bad Gateway", { status: 502 }) },
-      "Can't reach eido on the Mac. Nothing changed.",
+      "No answer from your Mac. Nothing changed.",
       true,
     ],
     [
@@ -209,25 +209,25 @@ describe("prepareFileRoots", () => {
     [
       "an error body that is not a gate error",
       { [PREPARE]: () => new Response("<html>", { status: 500 }) },
-      "eido sent an answer this device could not read. Nothing changed.",
+      "eido's answer could not be read. Nothing changed.",
       false,
     ],
     [
       "a 200 that is not JSON",
       { [PREPARE]: () => new Response("<html>") },
-      "eido sent an answer this device could not read. Nothing changed.",
+      "eido's answer could not be read. Nothing changed.",
       false,
     ],
     [
       "a response outside the schema",
       { [PREPARE]: json({ ...preparedFor(identifiedRoots), purpose: "x" }) },
-      "eido sent an answer this device could not read. Nothing changed.",
+      "eido's answer could not be read. Nothing changed.",
       false,
     ],
     [
       "a list that does not match the request",
       { [PREPARE]: json(preparedFor({ roots: [] })) },
-      "eido prepared a different list. Nothing was signed.",
+      "eido prepared another list, so nothing was signed.",
       false,
     ],
   ])("reports %s", async (_name, routes, message, unreachable) => {
@@ -340,7 +340,7 @@ describe("signFileRoots", () => {
     [
       "a refused signature",
       { [COMPLETE]: apiError(409, "already_decided") },
-      "eido refused the signature. Nothing changed.",
+      "eido did not take the signature. Nothing changed.",
       false,
     ],
     [
@@ -374,13 +374,13 @@ describe("signFileRoots", () => {
     [
       "an unreachable gate",
       {},
-      "Can't reach eido on the Mac. Nothing changed.",
+      "No answer from your Mac. Nothing changed.",
       true,
     ],
     [
       "an answer that is not saved",
       { [COMPLETE]: json({ saved: false }) },
-      "eido sent an answer this device could not read. Nothing changed.",
+      "eido's answer could not be read. Nothing changed.",
       false,
     ],
   ])("reports %s", async (_name, routes, message, unreachable) => {

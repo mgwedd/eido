@@ -290,7 +290,7 @@ describe("outcomeMessage", () => {
     [
       { status: "mismatch" },
       "alert",
-      "eido prepared a different change. Nothing was signed.",
+      "eido prepared another change, so nothing was signed.",
     ],
     [
       { status: "expired" },
@@ -300,12 +300,12 @@ describe("outcomeMessage", () => {
     [
       { status: "unreachable" },
       "alert",
-      "eido did not answer. Nothing changed.",
+      "No answer from your Mac. Nothing changed.",
     ],
     [
       { status: "refused" },
       "alert",
-      "eido refused the change. Nothing changed.",
+      "eido did not take the change. Nothing changed.",
     ],
     [{ status: "refused", message: "no" }, "alert", "no"],
   ] as const)("says %j", (outcome, role, text) => {

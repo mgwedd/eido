@@ -93,7 +93,7 @@ export type UnlockResult =
       message: string
     }
 
-const UNREADABLE = "eido sent an answer this device could not read."
+const UNREADABLE = "eido's answer could not be read."
 
 function rejected(message: string): UnlockResult {
   return { ok: false, reason: "rejected", message }
@@ -119,7 +119,7 @@ async function refusal(response: Response): Promise<UnlockResult> {
   } catch {
     // Not JSON: fall through to the generic message.
   }
-  return rejected(`eido answered with an error (${response.status}).`)
+  return rejected(`eido could not do this (${response.status}).`)
 }
 
 /**

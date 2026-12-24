@@ -181,7 +181,7 @@ describe("reviewing", () => {
   test("a list that cannot be read says so", async () => {
     gate({ [LIST]: () => new Response("{}", { status: 500 }) })
     await render()
-    expect(alertText()).toBe("Couldn't load the allowed folders.")
+    expect(alertText()).toBe("The allowed folders could not be read.")
   })
 
   test("an expired session sends the owner to unlock", async () => {
@@ -237,7 +237,7 @@ describe("signing", () => {
     })
     await vi.waitFor(async () => {
       await act(settle)
-      expect(alertText()).toBe("eido refused the signature. Nothing changed.")
+      expect(alertText()).toBe("eido did not take the signature. Nothing changed.")
     })
   })
 
@@ -333,7 +333,7 @@ describe("a list that only got shorter", () => {
   test("says so when the gate cannot be reached, and that nothing changed", async () => {
     await openShorter({})
     await click(button(/^Save$/))
-    expect(alertText()).toBe("eido did not answer. Nothing changed.")
+    expect(alertText()).toBe("No answer from your Mac. Nothing changed.")
   })
 })
 

@@ -234,7 +234,7 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
     case "mismatch":
       return {
         role: "alert",
-        text: "eido prepared a different change. Nothing was signed.",
+        text: "eido prepared another change, so nothing was signed.",
       }
     case "expired":
       return {
@@ -244,12 +244,13 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
     case "unreachable":
       return {
         role: "alert",
-        text: "eido did not answer. Nothing changed.",
+        text: "No answer from your Mac. Nothing changed.",
       }
     case "refused":
       return {
         role: "alert",
-        text: outcome.message ?? "eido refused the change. Nothing changed.",
+        text:
+          outcome.message ?? "eido did not take the change. Nothing changed.",
       }
   }
 }

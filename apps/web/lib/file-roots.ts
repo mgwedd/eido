@@ -55,13 +55,12 @@ export type SignOutcome =
   | FileRootsFailure
 
 export const FILE_ROOTS_MESSAGES = {
-  unreachable: "Can't reach eido on the Mac. Nothing changed.",
-  unreadable:
-    "eido sent an answer this device could not read. Nothing changed.",
+  unreachable: "No answer from your Mac. Nothing changed.",
+  unreadable: "eido's answer could not be read. Nothing changed.",
   unidentified: "The Mac couldn't find every folder. Nothing changed.",
   noHelper: "The file helper isn't running on the Mac. Nothing changed.",
-  mismatch: "eido prepared a different list. Nothing was signed.",
-  refused: "eido refused the signature. Nothing changed.",
+  mismatch: "eido prepared another list, so nothing was signed.",
+  refused: "eido did not take the signature. Nothing changed.",
   cannotCheck:
     "eido can't check the signature or the folders right now. Nothing changed.",
   changed: "A folder changed on the Mac since you reviewed it. Review again.",
