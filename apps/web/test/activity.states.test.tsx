@@ -47,7 +47,7 @@ describeStates("Activity list", [
       more: "idle",
     }),
     role: "status",
-    message: "Nothing done yet. Turn on Show reads to see what eido looked at.",
+    message: "Nothing done yet. Turn on Show reads to see what Eido looked at.",
   },
   {
     state: "empty with reads shown",
@@ -169,8 +169,6 @@ test("a step the owner's rules ended says so, not its code", () => {
     renderToStaticMarkup(
       hist({ status: "ready", entries: [{ ...first, reason }] })()
     )
-  expect(show("closed")).toContain(
-    "Your access rules no longer let this be done"
-  )
+  expect(show("closed")).toContain("You closed this while it waited")
   expect(show("looks right")).toContain("looks right")
 })

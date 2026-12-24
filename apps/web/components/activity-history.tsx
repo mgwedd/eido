@@ -45,9 +45,9 @@ function useHistory(intentId: string) {
 
 /** What a code in an intent's history means; any other reason is already words. */
 const REASONS: Readonly<Record<string, string>> = {
-  closed: "Your access rules no longer let this be done",
-  asks_now: "Your access rules now ask you first",
-  needs_passkey: "It takes your passkey",
+  closed: "You closed this while it waited",
+  asks_now: "Your rule now asks you first",
+  needs_passkey: "It needs your passkey",
 }
 
 function HistoryRow({ entry }: { entry: HistoryEntry }) {
@@ -128,7 +128,7 @@ function HistoryBody({
           ? "1 history entry"
           : `${state.entries.length} history entries`}
       </p>
-      <ol aria-label="Intent history, oldest first" className="flex flex-col">
+      <ol aria-label="History, oldest first" className="flex flex-col">
         {state.entries.map((entry, index) => (
           <HistoryRow key={`${entry.at}-${index}`} entry={entry} />
         ))}
@@ -149,7 +149,7 @@ function ActivityHistory({ intentId }: { intentId: string }) {
           <ArrowLeft aria-hidden className="size-4" />
           Back to Activity
         </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Intent history</h1>
+        <h1 className="text-xl font-semibold tracking-tight">History</h1>
         <p className="font-mono text-xs break-all text-muted-foreground">
           {intentId}
         </p>
