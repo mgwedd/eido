@@ -18,10 +18,10 @@ import type { AssistantContext, WithheldReason } from "./types"
 import { WorkUnavailable } from "./work"
 
 // ask_local (#1338): the remote assistant asks a question, core's Ask answers it on the local
-// model over the owner's mail, files and calendar, and only the answer text comes back through the
-// work channel (work.ts). Core leaves out what the owner's access rules do not open to the party
-// and says what it used; the gate decides each of those again (ADR 0023), hides in the answer what
-// any of them hides, and withholds it when one is not open. Then the gate applies ADR 0012's checks for
+// model over what is open to it, mail, texts, documents, calendar and to-dos alike, and only the
+// answer text comes back through the work channel (work.ts). Core leaves out what the owner's
+// access rules do not open to the party and says what it used; the gate decides each of those again
+// (ADR 0023), hides in the answer what any of them hides, and withholds it when one is not open. Then the gate applies ADR 0012's checks for
 // anything that leaves the Mac: a size limit, the owner's sensitivity rules, and a refusal of an
 // answer that quotes addresses or mail headers (raw mail), read through the same folding as the
 // shared address detector. Core withholds an answer that repeats its source material word for
