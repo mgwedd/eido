@@ -19,6 +19,13 @@ import type {
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import type { AccessModel } from "./model"
 import type { AccessRules } from "./rules"
+import type { UnaskedMail } from "./senders"
+
+/** What the gate says when eido sent nothing without the owner, for all of the mail there is. */
+export const nothingUnasked = (): UnaskedMail => ({
+  asOf: "9999-12-31T00:00:00.000Z",
+  mails: [],
+})
 
 export interface FakeModel extends AccessModel {
   client: ModelClient

@@ -199,6 +199,45 @@
             "required": ["subject", "words"],
             "additionalProperties": false
           }
+        },
+        "unasked": {
+          "title": "GateAssistantUnaskedMail",
+          "description": "The mails eido sent without the owner's passkey, so core never takes one of them in the sent folder as proof that the owner wrote to someone. Without this, or for a mail that core stored after `asOf`, core cannot tell and counts nobody as written to.",
+          "type": "object",
+          "properties": {
+            "asOf": {
+              "type": "string",
+              "minLength": 24,
+              "maxLength": 24,
+              "description": "When the gate began to read the list. A mail that core stored before then was sent before then, so it is on the list if it went unasked."
+            },
+            "mails": {
+              "type": "array",
+              "maxItems": 2000,
+              "items": {
+                "title": "GateAssistantUnaskedMailItem",
+                "type": "object",
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 998,
+                    "description": "What the mail service called it: a Gmail message id, or a Message-ID for Proton Mail. Left out when eido never heard whether it went."
+                  },
+                  "at": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 30,
+                    "description": "When eido began to send it"
+                  }
+                },
+                "required": ["at"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["asOf", "mails"],
+          "additionalProperties": false
         }
       },
       "required": ["layers", "terms"],

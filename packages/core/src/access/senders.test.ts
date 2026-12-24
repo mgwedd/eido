@@ -15,8 +15,9 @@ import type { IndexedDocument } from "../index/ingest"
 import type { MailSignalKind } from "../index/mail-signals"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { setSenderMark } from "../mail/marks"
+import { nothingUnasked } from "./access.test-support"
 import { createSenderReader } from "./senders"
-import type { SenderReader } from "./senders"
+import type { SenderReader, UnaskedMail } from "./senders"
 import { createUnitReader } from "./units"
 
 const OWNER = "owner@example.net"
@@ -25,12 +26,18 @@ const EVE = "eve@evil.example.org"
 let db: DatabaseSync
 let entityId: string
 let senders: SenderReader
+let unasked: UnaskedMail | undefined
 
 beforeEach(async () => {
+  unasked = nothingUnasked()
   const fixture = await ledgerFixture()
   db = fixture.db
   entityId = fixture.property.id
-  senders = createSenderReader(db, () => new Set([OWNER]))
+  senders = createSenderReader(
+    db,
+    () => new Set([OWNER]),
+    () => unasked
+  )
 })
 
 interface Letter {
@@ -205,6 +212,76 @@ describe("someone the owner wrote to", () => {
   })
 })
 
+describe("a mail eido sent without asking the owner", () => {
+  const LATER = "9999-12-31T00:00:00.000Z"
+  /** When the mails here say they were sent. */
+  const DAY = "2030-01-05T08:00:00.000Z"
+  const list = (...mails: UnaskedMail["mails"]): void => {
+    unasked = { asOf: LATER, mails }
+  }
+  beforeEach(readAll)
+
+  it.each([
+    ["the id Gmail gave it", "s1"],
+    ["its Message-ID", "<s1@example.invalid>"],
+    ["its Message-ID without the brackets", "s1@example.invalid"],
+  ])(
+    "invariant: never makes its recipient someone the owner wrote to, known by %s",
+    (_, ref) => {
+      sent({ id: "s1", to: [EVE] })
+      list({ at: DAY, ref })
+      expect(kindsOf(EVE)).toEqual(["new"])
+      expect(senders.ofTyped("email", [EVE])).toEqual(["new"])
+    }
+  )
+
+  it("takes nothing from someone the owner also wrote to", () => {
+    sent({ id: "s1", to: [EVE] }, { id: "s2", to: [EVE] })
+    list({ at: DAY, ref: "s1" })
+    expect(kindsOf(EVE)).toEqual(["written", "written-business"])
+  })
+
+  it("invariant: leaves unknown who was written to before the gate said which those are", () => {
+    sent({ id: "s1", to: [EVE] })
+    unasked = undefined
+    expect(kindsOf(EVE)).toBeUndefined()
+  })
+
+  it("invariant: leaves unknown who a mail went to that came in after the gate last said", () => {
+    sent({ id: "s1", to: [EVE] })
+    unasked = { asOf: "2020-01-01T00:00:00.000Z", mails: [] }
+    expect(kindsOf(EVE)).toBeUndefined()
+    unasked = nothingUnasked()
+    expect(kindsOf(EVE)).toContain("written")
+  })
+
+  it.each<[string, UnaskedMail["mails"][number]]>([
+    ["eido never heard whether it went", { at: "2030-01-05T20:00:00.000Z" }],
+    ["it is not found by its name", { at: DAY, ref: "gone" }],
+    // Whoever got it knows its Message-ID, and can send the owner a mail under the same.
+    ["only a mail that came in has its name", { at: DAY, ref: "r1" }],
+  ])("invariant: could be any mail of that day when %s", (_, mail) => {
+    received({ id: "r1", from: EVE })
+    sent({ id: "s1", to: [EVE] })
+    list(mail)
+    expect(kindsOf(EVE)).toBeUndefined()
+    list({ ...mail, at: "2030-01-07T08:00:00.000Z" })
+    expect(kindsOf(EVE)).toContain("written")
+  })
+
+  it("moves the stamp when it is told of, and when a mail can be told of at last", () => {
+    sent({ id: "s1", to: [EVE] })
+    const before = senders.stamp()
+    unasked = { asOf: "9999-12-30T00:00:00.000Z", mails: [] }
+    expect(senders.stamp()).toBe(before)
+    unasked = { asOf: "2020-01-01T00:00:00.000Z", mails: [] }
+    const early = senders.stamp()
+    expect(early).not.toBe(before)
+    list({ at: DAY, ref: "s1" })
+    expect(new Set([before, early]).has(senders.stamp())).toBe(false)
+  })
+})
+
 describe("a mail whose sender is not certain", () => {
   beforeEach(() => {
     readAll()
@@ -322,7 +399,7 @@ describe("the item an access rule reads", () => {
     sent({ id: "s1", to: [YARD] })
     received({ id: "r1" })
     addDocs(db, [{ ...attachment("a1", "r1", "Hull report"), entityId }])
-    const reader = createUnitReader(db, () => new Set([OWNER]))
+    const reader = createUnitReader(db, () => new Set([OWNER]), nothingUnasked)
     for (const id of ["r1", "a1"])
       expect(reader.ofDocument(sha(id))?.senderKinds).toEqual([
         "written",

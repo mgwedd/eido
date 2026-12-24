@@ -12,7 +12,7 @@ import {
 import { mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
-import { cachedText, fakeModel } from "./access.test-support"
+import { cachedText, fakeModel, nothingUnasked } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
 import { createLook } from "./look"
 import type { LookDeps } from "./look"
@@ -49,7 +49,7 @@ function setUp(model: FakeModel, over: Partial<LookDeps> = {}) {
   const wanted: { unit: AccessUnit; length: number | undefined }[] = []
   const look = createLook({
     db,
-    reader: createUnitReader(db, () => new Set()),
+    reader: createUnitReader(db, () => new Set(), nothingUnasked),
     model: () => Promise.resolve(model),
     opensArea: () => true,
     worthJudging: () => true,

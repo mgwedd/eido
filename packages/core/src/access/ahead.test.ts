@@ -14,6 +14,7 @@ import {
   fakeModel,
   layer,
   line,
+  nothingUnasked,
   personGroup,
   senderGroup,
   topicGroup,
@@ -55,7 +56,7 @@ function setUp(model: FakeModel | undefined, clock = { now: NOW }) {
   const logged: [string, Record<string, string>][] = []
   /** Each run asks once which model there is. */
   const runs = { started: 0 }
-  const reader = createUnitReader(db, () => new Set())
+  const reader = createUnitReader(db, () => new Set(), nothingUnasked)
   const ahead = createAhead({
     db,
     reader,

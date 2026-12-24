@@ -21,6 +21,7 @@ import {
   fakeModel,
   layer,
   line,
+  nothingUnasked,
   personGroup,
   senderGroup,
   topicGroup,
@@ -67,7 +68,7 @@ const handlerFor = (model: FakeModel | undefined) =>
               body,
               model,
               SENSITIVE_TERMS,
-              createSenderReader(fixture.db, () => new Set()),
+              createSenderReader(fixture.db, () => new Set(), nothingUnasked),
               signal
             ),
         }),

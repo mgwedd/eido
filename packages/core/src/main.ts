@@ -22,6 +22,7 @@ import { createLook } from "./access/look"
 import type { AccessModel } from "./access/model"
 import { findPasswords } from "./access/passwords"
 import { tryAccess } from "./access/try"
+import type { UnaskedMail } from "./access/senders"
 import { createUnitReader } from "./access/units"
 import { assistantAsk } from "./assistant/ask"
 import { replyTracking } from "./assistant/replies"
@@ -1626,8 +1627,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     ])
     return { queue, modelId, contextTokens: model.getContextTokens() }
   }
-  const accessItems = createUnitReader(db, () =>
-    ownerAddresses(db, ownAccounts())
+  let unaskedMail: UnaskedMail | undefined
+  const accessItems = createUnitReader(
+    db,
+    () => ownerAddresses(db, ownAccounts()),
+    () => unaskedMail
   )
   const ahead = createAhead({
     db,
@@ -2013,7 +2017,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   const assistantWork = startAssistantWork({
     client: createAssistantWorkClient({
       socketPath: config.gateSocket,
-      onAccess: ahead.learn,
+      onAccess: (access) => {
+        unaskedMail = access.unasked
+        ahead.learn(access)
+      },
     }),
     handle: async (job, signal) => {
       switch (job.kind) {

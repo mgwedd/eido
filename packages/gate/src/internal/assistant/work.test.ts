@@ -132,6 +132,33 @@ describe("the owner's rules on each poll", () => {
     expect((await waiting).body).toEqual({ jobs: [] })
   })
 
+  it("say since when they hold each time, and wake core only for another mail", async () => {
+    const asked: string[] = []
+    const mails: { at: string; ref: string }[] = []
+    const work = createAssistantWork({
+      pollWaitMs: 5,
+      access: (asOf) => {
+        asked.push(asOf)
+        return workAccess(layers, {}, { asOf, mails: [...mails] })
+      },
+    })
+    const before = new Date().toISOString()
+    const poll = async () => {
+      const reply = await routed(work, request("GET", "/assistant/work"))
+      const checked = validateGateAssistantWorkPoll(reply.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value.access?.unasked
+    }
+    expect((await poll())?.asOf).toBe(asked[0])
+    expect(before <= (asked[0] ?? "")).toBe(true)
+    // Read twice: the same rules are no news, so the poll waited and read them again after.
+    await poll()
+    expect(asked).toHaveLength(3)
+    mails.push({ at: before, ref: "sent-1" })
+    expect((await poll())?.mails).toEqual(mails)
+    expect(asked).toHaveLength(4)
+  })
+
   it("leave out words the schema cannot take, so core still gets its jobs", () => {
     const access = workAccess(layers, {
       ...Object.fromEntries(

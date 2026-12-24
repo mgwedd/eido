@@ -15,6 +15,7 @@ import {
   fakeModel,
   layer,
   line,
+  nothingUnasked,
   personGroup,
   rulesOf,
   topicGroup,
@@ -73,7 +74,7 @@ const ask = (model: FakeModel, rules: AccessRules, party = "claude") =>
     { question: "What about the survey?", party, rules },
     {
       db,
-      reader: createUnitReader(db, () => new Set()),
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
       model,
       queue: model.queue,
       budgetTokens: 3_000,
@@ -355,7 +356,7 @@ describe("judging for a question", () => {
     const model = fakeModel({ topic: () => 0.05 })
     const { access } = createAskSources({
       db,
-      reader: createUnitReader(db, () => new Set()),
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
       model,
       rules: rulesOf(layer([every(["sensitive"])])),
       party: "claude",
@@ -386,7 +387,7 @@ describe("judging for a question", () => {
     const sources = (signal: AbortSignal, judgeMs: number) =>
       createAskSources({
         db,
-        reader: createUnitReader(db, () => new Set()),
+        reader: createUnitReader(db, () => new Set(), nothingUnasked),
         model: stuck,
         rules,
         party: "claude",

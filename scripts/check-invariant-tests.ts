@@ -148,7 +148,28 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/schemas/src/access/view.test.ts",
     "invariant: the assistant runs nothing unasked but to-dos and emails that pass the checks",
   ],
+  // What core counts as written by the owner, since that can open an agent's reading.
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: never makes its recipient someone the owner wrote to, known by %s",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: leaves unknown who was written to before the gate said which those are",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: leaves unknown who a mail went to that came in after the gate last said",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: could be any mail of that day when %s",
+  ],
   // Then what the gate makes of it.
+  [
+    "packages/gate/src/internal/assistant/email.test.ts",
+    "invariant: names every email that went without the owner's passkey",
+  ],
   [
     "packages/gate/src/internal/access/layers.test.ts",
     "invariant: opening access takes the owner's passkey",

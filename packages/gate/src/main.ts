@@ -105,6 +105,7 @@ import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
 import { createAssistantWork, workAccess } from "./internal/assistant/work"
+import { mailsSentUnasked } from "./internal/mail-unasked"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -1244,11 +1245,13 @@ export async function runGate(
     // assistant, so GET /assistant/work answers 404 and core's poller backs off.
     if (config.assistant !== undefined)
       assistantWork = createAssistantWork({
-        access: () => {
+        access: (asOf) => {
           const { db: current, policy } = state()
+          const mails = mailsSentUnasked(current)
           return workAccess(
             accessState(current).layers,
-            policy.sensitivity.terms
+            policy.sensitivity.terms,
+            mails === undefined ? undefined : { asOf, mails }
           )
         },
       })

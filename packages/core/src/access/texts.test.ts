@@ -13,6 +13,7 @@ import {
   fakeModel,
   layer,
   line,
+  nothingUnasked,
   personGroup,
   rulesOf,
   senderGroup,
@@ -39,7 +40,7 @@ let ahead: Ahead | undefined
 beforeEach(async () => {
   const fixture = await ledgerFixture()
   db = fixture.db
-  reader = createUnitReader(db, () => new Set())
+  reader = createUnitReader(db, () => new Set(), nothingUnasked)
   await syncTexts(db, fixture.property.id, [
     text("t1", "2030-01-10T09:00:00.000Z", SAID),
     ownText("t2", "2030-01-10T09:01:00.000Z", "Which survey?"),

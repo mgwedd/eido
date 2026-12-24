@@ -19,7 +19,13 @@ import type {
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
-import { fakeModel, layer, line, rulesOf } from "../access/access.test-support"
+import {
+  fakeModel,
+  layer,
+  line,
+  nothingUnasked,
+  rulesOf,
+} from "../access/access.test-support"
 import { createUnitReader } from "../access/units"
 import { ANSWER_MAX, assistantAsk } from "./ask"
 import type { AssistantAskOptions } from "./ask"
@@ -44,7 +50,7 @@ const ask = (
     },
     {
       db,
-      reader: createUnitReader(db, () => new Set()),
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
       model: fakeModel(),
       budgetTokens: 3000,
       ...deps,

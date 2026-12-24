@@ -20,6 +20,7 @@ import {
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import { nothingUnasked } from "./access.test-support"
 import { createUnitReader } from "./units"
 import type { UnitReader } from "./units"
 
@@ -33,7 +34,7 @@ beforeEach(async () => {
   const fixture = await ledgerFixture()
   db = fixture.db
   entityId = fixture.property.id
-  reader = createUnitReader(db, () => new Set([OWNER]))
+  reader = createUnitReader(db, () => new Set([OWNER]), nothingUnasked)
 })
 
 const store = (...documents: IndexedDocument[]): string[] =>
@@ -264,7 +265,7 @@ describe("a transaction", () => {
 
 describe("to-dos and events", () => {
   it("go by the id their own app gave them, as the gate knows them", () => {
-    const plain = createUnitReader(db, () => new Set())
+    const plain = createUnitReader(db, () => new Set(), nothingUnasked)
     const documents = [
       { spec: { id: "todo-1", title: "Call the yard" }, area: "todos" },
     ]
