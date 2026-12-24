@@ -35,7 +35,7 @@ The owner's idea: a voice match plus a passphrase counts as authentication. It d
 
 - **What it may unlock**, inside the app and only over a gate session a device-key login already opened:
   - reads: briefs, the approval queue, the audit view, mail and calendar summaries the app already shows under the `session` tier;
-  - proposals: dictating a draft, an intent or a settings proposal (ADR 0015), which still waits in the queue for a signature;
+  - proposals: dictating a draft, an intent or a settings proposal (ADR 0015), which still waits in the queue for the owner. The app marks a question it heard (`spoken: true` on `POST /api/core/ask`), core passes the mark on with whatever it proposes, and the gate then raises an auto tier to approval, so no permission lets something said aloud run by itself;
   - low-risk step-up inside the app: un-hiding content the app blurs on a lock screen, or resuming a conversation after the app was backgrounded.
 - **What it never unlocks:** a gate session, an `elevated` step-up, or any `signed` route. Login, step-up, every approval and every signed control change take a fresh device-key signature, and that key needs Face ID or Touch ID. The gate has no route that accepts a voice or passphrase result, and the app holds no key that a voice match releases.
 - **Why.** A voice match and a spoken phrase are both shared secrets that leak and replay:

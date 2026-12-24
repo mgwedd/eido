@@ -16,6 +16,10 @@
       "maxLength": 100,
       "pattern": "\\S",
       "description": "The Ask thread this question continues. Omitted, the question continues the default thread, \"ask\"."
+    },
+    "spoken": {
+      "type": "boolean",
+      "description": "True when the question was said aloud and not typed. A change proposed from it then always waits for the owner, whatever their permissions let run by itself."
     }
   },
   "required": ["question"],

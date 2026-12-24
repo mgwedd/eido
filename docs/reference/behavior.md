@@ -118,6 +118,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - After a request, the box says what each change was called and what became of it, and the queue opens on the first one that waits for you.
 - Text typed in Ask or in the Queue's request box stays in the browser tab until it is sent, through a switch of pages and a reload. Signing out, locking and an ended session clear it with the rest of the kept data.
 - It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
+- A question sent with `"spoken": true` was said aloud. A change proposed from it always waits for your approval, even one your permissions let run by itself, and stays that way if you edit it. The gate enforces it.
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
 - A proposed settings change shows as a card with its from and to values and the ceremony that makes it. A tool-limit card is signed in place with your passkey; a connector re-pin card opens Connectors. Nothing changes until you sign.
 - Asked through the assistant role, settings mode only reads; it proposes nothing.

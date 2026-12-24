@@ -43,7 +43,12 @@ import { ask } from "./ask/ask"
 import { computeLeanings } from "./ask/capabilities"
 import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
-import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
+import type {
+  AskDeps,
+  AskProposer,
+  AskRoutingDeps,
+  RouteHistory,
+} from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
@@ -66,7 +71,7 @@ import type { SimpleFinAccountsDeps } from "./api/simplefin-accounts-route"
 import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
-import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
+import type { ProposalRouteDeps } from "./api/proposal-route"
 import { createReplyPreparer } from "./prepared/prepare"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
@@ -2095,8 +2100,13 @@ export async function serveDataPlane(
             role: AskRole
             onText?: (delta: string) => void
             conversationId: string
+            spoken: boolean
           }
         ) => {
+          const propose: AskProposer | undefined =
+            proposeFromText === undefined
+              ? undefined
+              : (text) => proposeFromText(text, {}, caller.spoken)
           const onText =
             caller.onText === undefined ? {} : { onText: caller.onText }
           const settings: AskSettingsDeps = {
@@ -2124,7 +2134,7 @@ export async function serveDataPlane(
                   budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
                   ...onText,
                 },
-                proposeFromText
+                propose
               ),
               ...onText,
             })
@@ -2186,7 +2196,7 @@ export async function serveDataPlane(
                 budgetTokens: askBudgetTokens,
                 ...onText,
               },
-              proposeFromText,
+              propose,
               {
                 turns: priorTurns,
                 ...(digest === undefined ? {} : { digest: digest.text }),
@@ -2427,13 +2437,13 @@ function askRouting(
     budgetTokens: number
     onText?: (delta: string) => void
   },
-  propose: Proposer | undefined,
+  propose: AskProposer | undefined,
   history?: RouteHistory
 ): AskRoutingDeps {
   return {
     ...(history === undefined ? {} : { history }),
     chat: (question, _topic, client) => runChat(question, chat, client),
-    ...(propose === undefined ? {} : { propose: (text) => propose(text) }),
+    ...(propose === undefined ? {} : { propose }),
     planAssigned: async () =>
       typeof (await inference.routes()).buckets.find((bucket) =>
         bucket.kinds.includes("ask.plan")

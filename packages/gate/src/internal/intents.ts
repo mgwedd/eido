@@ -68,6 +68,8 @@ export type ProposeInput = {
   rationale?: string
   /** Why core flagged the source material; stored next to the intent, never hashed with it. */
   injection?: GateIntentInjection
+  /** The owner said the request aloud. No spoken word approves a change, so it waits for them. */
+  spoken?: true
   /** When 'sensitive', core's classifier flagged the text as sensitive. Inside the hashed payload. */
   sensitivity?: "sensitive"
   /**
@@ -557,6 +559,24 @@ export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
   )
 }
 
+// The reason on the first history entry of an intent proposed from something the owner said aloud.
+const SPOKEN = "spoken"
+
+/** Whether this intent, or the one the owner edited it from, was proposed from spoken words. */
+function isSpokenIntent(db: DatabaseSync, intentId: string): boolean {
+  return (
+    db
+      .prepare(
+        `WITH RECURSIVE line(id) AS (
+           SELECT ? UNION SELECT i.edited_from FROM intents i JOIN line ON i.id = line.id
+           WHERE i.edited_from IS NOT NULL)
+         SELECT 1 FROM intent_events e JOIN line ON e.intent_id = line.id
+         WHERE e.from_state IS NULL AND e.reason = ?`
+      )
+      .get(intentId, SPOKEN) !== undefined
+  )
+}
+
 /**
  * The state of an intent the remote assistant proposed, with a reason code; no payload, no text.
  * An intent the owner edited is followed to its replacement. Undefined for an unknown intent
@@ -799,7 +819,7 @@ export function propose(
     const escalated = escalateRemote(
       escalateInjected(
         escalateProactive(base, input.origin),
-        input.injection !== undefined
+        input.injection !== undefined || input.spoken === true
       ),
       mode === "each"
     )
@@ -885,12 +905,12 @@ export function propose(
       from: null,
       to: "proposed",
       actor: "data-plane",
-      reason: null,
+      reason: input.spoken === true ? SPOKEN : null,
       action: "intent.proposed",
       detailHash: payloadHash({
         from: null,
         to: "proposed",
-        reason: null,
+        reason: input.spoken === true ? SPOKEN : null,
         payload_hash: checked.hash,
         origin: input.origin,
         context_pack_id: contextPackId,
@@ -1107,7 +1127,7 @@ export function editIntent(
         intentTier(db, policy, checked.intent),
         original.origin
       ),
-      original.injectionJson !== null
+      original.injectionJson !== null || isSpokenIntent(db, originalId)
     ),
     isRemoteIntent(db, originalId)
   )

@@ -51,6 +51,10 @@
       "maxLength": 20,
       "description": "Escalation flag from core's classifier: when 'sensitive', escalates an auto write to approval. Absence means not flagged; 'normal' is not allowed."
     },
+    "spoken": {
+      "const": true,
+      "description": "The owner said the request aloud, so the intent waits for their approval whatever tier policy gives it. Stored as the reason of its first history entry, never in the payload or its hash. It only asks for more caution: absence means not known to be spoken."
+    },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
     }

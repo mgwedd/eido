@@ -104,6 +104,7 @@ export type CoreApiOptions = {
       role: "owner" | "assistant"
       onText?: (delta: string) => void
       conversationId: string
+      spoken: boolean
     }
   ) => Promise<AskResult>
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */

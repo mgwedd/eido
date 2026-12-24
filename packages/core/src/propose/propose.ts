@@ -112,6 +112,8 @@ export interface ProposalRequest {
    * check like any other bad reply.
    */
   replyDraft?: boolean
+  /** The owner said `text` aloud: the gate keeps each intent waiting for them. */
+  spoken?: boolean
 }
 
 /** What the owner is asked to pick when the request does not settle an Apple calendar or list, or a Things list. */
@@ -707,6 +709,7 @@ export async function proposeIntents(
             origin: "reactive",
             sources,
             ...injection,
+            ...(request.spoken === true ? { spoken: true as const } : {}),
           })
           const title = intentTitle(intent)
           stored.set(key, {

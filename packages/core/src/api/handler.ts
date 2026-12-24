@@ -191,6 +191,8 @@ export interface ApiDeps {
       onText?: (delta: string) => void
       /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
       conversationId: string
+      /** The question was said aloud, so a change proposed from it waits for the owner. */
+      spoken: boolean
     }
   ) => Promise<AskResult>
   /**
@@ -657,15 +659,16 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           return failure("invalid_transition", "the collection is archived")
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
+      const spoken = validation.value.spoken === true
       if (wantsStream(request)) {
         const ask = deps.ask
         return askEventStream((onText) =>
-          ask(question, { role, onText, conversationId })
+          ask(question, { role, onText, conversationId, spoken })
         )
       }
       let result: AskResult
       try {
-        result = await deps.ask(question, { role, conversationId })
+        result = await deps.ask(question, { role, conversationId, spoken })
       } catch {
         return failure("busy", "ask is temporarily unavailable")
       }

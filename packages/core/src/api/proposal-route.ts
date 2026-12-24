@@ -66,13 +66,15 @@ export interface ProposalPicks {
   thingsList?: string
 }
 
+/** `spoken`: the owner said the text aloud, so whatever it proposes waits for them. */
 export type Proposer = (
   text: string,
-  picks?: ProposalPicks
+  picks?: ProposalPicks,
+  spoken?: boolean
 ) => Promise<ProposalOutcome>
 
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text, picks = {}) => {
+  return async (text, picks = {}, spoken = false) => {
     const { connector, appleCalendar, appleReminderList, thingsList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
@@ -83,6 +85,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
       {
         id: `proposal-${randomUUID()}`,
         text,
+        spoken,
         ...(connector === undefined ? {} : { emailConnector: connector }),
         ...(appleCalendar === undefined ? {} : { appleCalendar }),
         ...(appleReminderList === undefined ? {} : { appleReminderList }),

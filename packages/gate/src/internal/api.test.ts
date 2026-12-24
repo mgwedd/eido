@@ -189,6 +189,22 @@ describe("POST /intents", () => {
     expect(await client.status(result.id)).toMatchObject({ state: "approved" })
   })
 
+  it("keeps the same intent waiting when it was said aloud, and takes no other word for it", async () => {
+    const archive = {
+      intent: sample("email.archive"),
+      origin: "reactive" as const,
+    }
+    const result = await client.propose({ ...archive, spoken: true })
+    expect(result).toMatchObject({ tier: "approval", state: "pending" })
+    const reply = await raw(
+      dataSocket,
+      "POST",
+      "/intents",
+      JSON.stringify({ ...archive, spoken: false })
+    )
+    expect(reply.status).toBe(400)
+  })
+
   it("resolves a forbidden proposal as rejected, with its reason, and audits it", async () => {
     const result = await client.propose({
       intent: sample("file.delete", { root: "secrets" }),

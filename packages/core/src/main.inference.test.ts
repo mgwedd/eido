@@ -60,6 +60,8 @@ type FakeGate = {
   seen: string[]
   /** JSON bodies of the `POST /inference/remote` requests. */
   remoteBodies: unknown[]
+  /** JSON bodies of the `POST /intents` requests, each of which it stores as waiting. */
+  proposals: unknown[]
   close: () => Promise<void>
 }
 
@@ -78,6 +80,7 @@ const UNUSABLE_ROUTE = "not a route"
 async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
   const seen: string[] = []
   const remoteBodies: unknown[] = []
+  const proposals: unknown[] = []
   const server: Server = createServer((request, response) => {
     let body = ""
     request.setEncoding("utf8")
@@ -100,6 +103,12 @@ async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
             outputTokens: 12,
           })
         )
+      } else if (line === "POST /intents") {
+        proposals.push(JSON.parse(body) as unknown)
+        response.writeHead(201)
+        response.end(
+          JSON.stringify({ id: "int-1", tier: "approval", state: "pending" })
+        )
       } else {
         response.writeHead(404)
         response.end(JSON.stringify({ code: "not_found", message: "n/a" }))
@@ -112,6 +121,7 @@ async function startFakeGate(buckets: InferenceBucket[]): Promise<FakeGate> {
     socketPath,
     seen,
     remoteBodies,
+    proposals,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections()
@@ -148,7 +158,10 @@ async function startLocalModel(
 }
 
 /** A plane with one indexed message the question finds, served on an ephemeral port. */
-async function askPlane(env: Record<string, string>) {
+async function askPlane(
+  env: Record<string, string>,
+  ask: object = { question: "When was the invoice paid?" }
+) {
   const config = dataPlaneConfig({
     EIDO_DATA_DIR: join(dir, "data"),
     EIDO_CORE_PORT: "0",
@@ -184,7 +197,7 @@ async function askPlane(env: Record<string, string>) {
   const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: "When was the invoice paid?" }),
+    body: JSON.stringify(ask),
   })
   const answer: unknown = await response.json()
   await api.close()
@@ -304,6 +317,37 @@ describe("the data plane's inference queue", () => {
       refusing.closeAllConnections()
       await new Promise<void>((resolve) => refusing.close(() => resolve()))
     }
+  })
+})
+
+describe("a change asked for in Ask", () => {
+  const TODO = { kind: "things.add_todo", args: { title: "Water the plants" } }
+
+  it.each([
+    [{ spoken: true }, { spoken: true }],
+    [{ spoken: false }, {}],
+    [{}, {}],
+  ])("with %j reaches the gate with %j", async (asked, marked) => {
+    gate = await startFakeGate([])
+    const local = await startLocalModel([
+      JSON.stringify({ route: "propose" }),
+      JSON.stringify({ result: "intents", intents: [TODO] }),
+    ])
+    model = local.model
+    const { status, answer } = await askPlane(
+      {
+        EIDO_GATE_SOCKET: gate.socketPath,
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: local.port,
+      },
+      { question: "Add a to-do to water the plants", ...asked }
+    )
+    expect(status).toBe(200)
+    expect(answer).toMatchObject({ route: "propose" })
+    const sent = gate.proposals.map((body) => body as Record<string, unknown>)
+    expect(sent.map(({ sources: _sources, ...rest }) => rest)).toEqual([
+      { intent: TODO, origin: "reactive", ...marked },
+    ])
   })
 })
 

@@ -192,6 +192,7 @@ async function proposeRoute(
     ...(proposal.rationale === undefined
       ? {}
       : { rationale: proposal.rationale }),
+    ...(proposal.spoken === undefined ? {} : { spoken: proposal.spoken }),
     ...(proposal.injection === undefined
       ? {}
       : { injection: proposal.injection }),
