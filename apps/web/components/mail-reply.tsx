@@ -435,7 +435,7 @@ export function ReplyComposer({
               <TabsTrigger
                 key={index}
                 value={index}
-                className="min-h-10 min-w-0 px-3 font-normal whitespace-normal max-md:px-1 max-md:text-[13px] md:min-h-7.5 data-active:bg-muted!"
+                className="min-h-10 min-w-0 px-3 font-normal whitespace-normal max-md:flex-auto max-md:px-1 max-md:text-[13px] md:min-h-7.5 md:flex-none data-active:bg-muted!"
               >
                 {option.outcome}
               </TabsTrigger>

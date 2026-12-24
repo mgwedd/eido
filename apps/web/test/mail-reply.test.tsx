@@ -586,6 +586,32 @@ describe("what the pane shows", () => {
     await shows("Possible injection")
   })
 
+  test("drafts still being written appear when they are ready", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      let state: "preparing" | "ready" = "preparing"
+      stubMail({
+        "GET /api/core/replies/prepared": () => ({
+          replies: [
+            state === "ready"
+              ? preparedRoof
+              : { ...preparedRoof, state, preparation: null },
+          ],
+        }),
+      })
+      openReply()
+      await act(() => vi.advanceTimersByTimeAsync(10))
+      expect(says("Preparing drafts…")).toBe(true)
+      expect(says("Is the price still the same?")).toBe(true)
+      state = "ready"
+      await act(() => vi.advanceTimersByTimeAsync(15_000))
+      expect(says("Take the 19th")).toBe(true)
+      expect(onChanged).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test("drafts that did not load can be asked for again", async () => {
     let down = true
     stubMail({

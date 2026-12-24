@@ -271,7 +271,7 @@ function RelatedCard({
   return (
     <MailCard>
       <CardLabel>Related</CardLabel>
-      <ul className="divide-y text-sm">
+      <ul className="divide-y border-t text-sm">
         {related.map((item) => (
           <li
             key={item.documentId}

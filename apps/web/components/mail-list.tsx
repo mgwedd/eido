@@ -104,7 +104,7 @@ function OpenRow({
         onClick={onOpen}
         className={cn(
           "block w-full px-5 py-2.5 text-left text-sm outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-          open && (implicit ? "lg:bg-muted" : "bg-muted")
+          open && (implicit ? "lg:bg-muted/60" : "bg-muted/60")
         )}
       >
         <span className="flex items-baseline justify-between gap-3">
@@ -288,7 +288,7 @@ function SenderRow({
     <li
       className={cn(
         "border-t border-border/60",
-        open && (implicit ? "lg:bg-muted" : "bg-muted")
+        open && (implicit ? "lg:bg-muted/60" : "bg-muted/60")
       )}
     >
       <button

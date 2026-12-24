@@ -11,11 +11,19 @@ The canvas is the visual reference, not source code. Build the pages with shadcn
 | -------------------------------------------- | -------- |
 | App shell, navigation, installable           | #31      |
 | Today (needs you, brief, due soon)           | #34, #54 |
+| Mail (list and reply)                        | #1426    |
 | Approval queue (phone swipe, desktop review) | #33      |
 | Ask                                          | #35      |
 | Activity                                     | #36      |
 
-Phone navigation is a four-item bottom bar: Today, Queue (with count), Ledger, Activity.
+Phone navigation is a five-item bottom bar: Today, Mail (with count), Queue (with count), Ask, Ledger. Activity is in the header links on Today.
+
+## Mail behavior
+
+- The approved mockup is in #1423; the design artifact has no Mail page yet.
+- Filters, search text and the open item are in the address. A filter chip that cannot work for the indexed mail is not shown.
+- "Approve and send" and "Archive all" sign in place, and only when the gate's payload matches what is on screen. When it differs, nothing is signed, the payload is shown, and it takes a new click.
+- "Sent", "Saved" and "Archived" appear only once the gate reports the write as executed.
 
 ## Approval queue behavior
 
