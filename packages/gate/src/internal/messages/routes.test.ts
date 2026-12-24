@@ -581,8 +581,8 @@ describe("POST /messages/people", () => {
   test.each<[string, FakeReaderAnswers["names"]]>([
     ["an outdated reader", () => "outdated"],
     [
-      "no Contacts permission",
-      () => ({ contacts: "denied", names: new Map() }),
+      "a Contacts request nobody answered",
+      () => ({ contacts: "not_asked", names: new Map() }),
     ],
     ["a names request that fails", readerFails("unavailable")],
   ])(
@@ -601,6 +601,17 @@ describe("POST /messages/people", () => {
       })
     }
   )
+
+  test("Contacts turned off is an answer: nobody has a name", async () => {
+    const { state } = world({
+      names: () => ({ contacts: "denied", names: new Map() }),
+    })
+    const body = bodyOf(await people(state))
+    expect(body.names).toBe("known")
+    expect(
+      body.people.flatMap(({ participants }) => participants.map((p) => p.name))
+    ).toEqual([null, null])
+  })
 
   test("leaves out a picked conversation that Messages no longer lists", async () => {
     const { state } = world({ conversations: () => writtenTo().slice(0, 1) })
