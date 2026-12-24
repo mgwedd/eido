@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GatePassView } from "@eido/schemas"
 import { ProtonPassView } from "../components/proton-pass-view"
+import { onConnectionsChanged } from "../lib/connections"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   json,
@@ -138,6 +139,8 @@ const sent = (calls: GateCall[], path: string) =>
 
 describe("the access token", () => {
   test("is signed with its date, sent once and cleared from the field", async () => {
+    const changed = vi.fn()
+    const stop = onConnectionsChanged(changed)
     const calls = await open(EMPTY)
     expect(text()).toContain("None")
     type(tokenField(), `PROTON_PASS_PERSONAL_ACCESS_TOKEN=${TOKEN}`)
@@ -150,6 +153,8 @@ describe("the access token", () => {
     ])
     expect(tokenField()?.value).toBe("")
     expect(text()).toContain("Signed and saved.")
+    expect(changed).toHaveBeenCalledOnce()
+    stop()
     expect(container.innerHTML).not.toContain(TOKEN)
   })
 

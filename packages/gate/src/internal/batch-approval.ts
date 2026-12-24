@@ -124,6 +124,7 @@ function check(
   return hashed.map((item) => ({
     intentId: item.intentId,
     nonce: item.nonce,
+    payloadJson: item.payloadJson,
     payloadHash: item.payloadHash,
     credentialId: signed.credentialId,
     storedSignCount: signed.storedSignCount,

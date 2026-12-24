@@ -118,6 +118,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it("a provider inside another shares its step-up and shows no prompt of its own", async () => {
+  const fetchMock = stubGate(null)
+  await act(async () => {
+    root.render(
+      <AdminProvider>
+        <p>outer</p>
+        <AdminProvider>
+          <Probe />
+        </AdminProvider>
+      </AdminProvider>
+    )
+  })
+  await settle()
+  expect(
+    fetchMock.mock.calls.filter(([url]) => url === "/api/gate/auth/step-up")
+  ).toHaveLength(1)
+  await act(async () => {
+    void admin().elevated("Use qwen", vi.fn())
+  })
+  expect(document.body.querySelectorAll("form")).toHaveLength(1)
+  await click("Cancel")
+})
+
 describe("AdminProvider elevated", () => {
   it("runs at once while the session is stepped up", async () => {
     stubGate(FUTURE)
@@ -276,38 +299,8 @@ describe("AdminProvider signed", () => {
   })
 })
 
-describe("AdminProvider, taking something away", () => {
+describe("AdminProvider tapped", () => {
   const ok = { kind: "ok", status: 200, value: "gone" } as const
-
-  it("runs at once without a passkey, though the session is not stepped up", async () => {
-    stubGate(null)
-    const get = stubPasskey(async () => new FakeCredential())
-    await mount()
-    let result: AdminResult<string> | undefined
-    await act(async () => {
-      result = await admin().closing("Stop core and llama", async () => ok)
-    })
-    expect(result).toEqual(ok)
-    expect(get).not.toHaveBeenCalled()
-  })
-
-  it("asks only when the gate still wants a step-up", async () => {
-    stubGate(null)
-    stubPasskey(async () => new FakeCredential())
-    await mount()
-    const run = vi
-      .fn<() => Promise<GateOutcome<string>>>()
-      .mockResolvedValueOnce({ kind: "step-up" })
-      .mockResolvedValueOnce(ok)
-    let pending: Promise<AdminResult<string>> | undefined
-    await act(async () => {
-      pending = admin().closing("Stop core and llama", run)
-    })
-    await settle()
-    expect(promptText()).toContain("Confirm it's you")
-    await click("Confirm with passkey")
-    expect(await pending).toEqual(ok)
-  })
 
   it("says what goes before the tap, and asks for no passkey", async () => {
     stubGate(null)

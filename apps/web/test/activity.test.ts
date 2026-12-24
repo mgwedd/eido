@@ -41,7 +41,7 @@ describe("row view-model", () => {
   test("only UUID targets are intents", () => {
     expect(intentIdOf(intentRow)).toBe(INTENT_ID)
     expect(intentIdOf(autoRow)).toBeNull()
-    expect(intentHref(INTENT_ID)).toBe(`/activity?intent=${INTENT_ID}`)
+    expect(intentHref(INTENT_ID)).toBe(`/?open=done&intent=${INTENT_ID}`)
   })
 
   test.each([

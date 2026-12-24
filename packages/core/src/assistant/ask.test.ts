@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { validateGateAssistantAskAnswer } from "@eido/schemas"
 import { beforeEach, describe, expect, test } from "vitest"
 import { ingestMatching } from "../ask/ask.test-support"
-import { ingest, mail } from "../context/context.test-support"
+import { ingest, mail, sha } from "../context/context.test-support"
 import { plainContent } from "../inference/fence"
 import { createInferenceQueue } from "../inference/queue"
 import type { InferenceQueue, Lane } from "../inference/queue"
@@ -11,25 +11,28 @@ import type {
   InferenceRequest,
   ModelClient,
 } from "../inference/types"
+import { ingestBatch } from "../index/ingest"
 import { openIndex } from "../index/schema"
 import { fakeModel, layer, line, rulesOf } from "../access/access.test-support"
+import { areaOf } from "../access/areas"
 import { createUnitReader } from "../access/units"
 import { ANSWER_MAX, assistantAsk } from "./ask"
 import type { AssistantAskOptions } from "./ask"
 
 let db: DatabaseSync
 
-/** A question under rules that open mail word for word, so nothing has to be judged. */
+/** A question under rules that open one area word for word, so nothing has to be judged. */
 const ask = (
   question: string,
   deps: { queue: InferenceQueue },
-  options?: AssistantAskOptions
+  options?: AssistantAskOptions,
+  area = "email"
 ) =>
   assistantAsk(
     {
       question,
       party: "claude",
-      rules: rulesOf(layer([line("area:email", 100)])),
+      rules: rulesOf(layer([line(`area:${area}`, 100)])),
     },
     {
       db,
@@ -61,6 +64,31 @@ function queueAnswering(replies: string[]) {
     },
   }
   return { requests, queue: createInferenceQueue(client) }
+}
+
+/** An indexed item that is not mail, with the head that makes it live. */
+const otherDocument = (
+  source: string,
+  body: string,
+  threadId?: string
+): void => {
+  const head = { sha256: sha(`${source}-1`), source, sourceRef: `${source}-1` }
+  ingestBatch(db, {
+    connector: source,
+    stream: "all",
+    documents: [
+      {
+        ...head,
+        mime: "text/plain",
+        body,
+        occurredAt: "2030-01-09T09:00:00Z",
+        names: [],
+        ...(threadId === undefined ? {} : { headers: { threadId } }),
+      },
+    ],
+    heads: [head],
+    nextCursor: "c",
+  })
 }
 
 const plan = (term: string) => JSON.stringify({ terms: [term], wants: "find" })
@@ -95,6 +123,66 @@ describe("assistantAsk", () => {
       used: [],
     })
     expect(requests.map((request) => request.kind)).toEqual(["ask.plan"])
+  })
+
+  test("draws on what the rules open, never on what they keep closed", async () => {
+    otherDocument("messages", "The spare key and the invoice are at home.")
+    const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
+    await ask("Was the invoice paid?", { queue })
+    const content = requests[1]?.messages[0]?.content
+    if (content === undefined || typeof content === "string")
+      throw new Error("expected prompt parts")
+    const read = plainContent(content, "B")
+    expect(read).toContain("matched: 2\nsearched: 2\n")
+    expect(read).toContain("[M2] gmail")
+    expect(read).not.toContain("spare key")
+  })
+
+  test.each(["messages", "things"])(
+    "answers no match when only a %s item matches and the rules keep it closed",
+    async (source) => {
+      otherDocument(source, "The spare key is under the pot.")
+      const { requests, queue } = queueAnswering([plan("spare")])
+      expect(await ask("Where is the spare key?", { queue })).toEqual({
+        status: "no_match",
+        answer: "",
+        used: [],
+      })
+      expect(requests.map((request) => request.kind)).toEqual(["ask.plan"])
+    }
+  )
+
+  test.each([
+    "gmail",
+    "proton",
+    "drive",
+    "files",
+    "proton-drive",
+    "upload",
+    "apple-eventkit",
+    "things",
+  ])("draws on a %s item once the rules open its area", async (source) => {
+    otherDocument(source, "The regatta starts at nine.")
+    const { queue } = queueAnswering([plan("regatta"), "At nine [M1]."])
+    expect(
+      await ask("When is the regatta?", { queue }, undefined, areaOf(source))
+    ).toMatchObject({ status: "answered", answer: "At nine [M1]." })
+  })
+
+  test("an overview reads nothing around a mail that comes from elsewhere", async () => {
+    otherDocument("gmail", "The regatta starts at nine.", "thread-1")
+    otherDocument("messages", "The spare key is at home.", "thread-1")
+    const { requests, queue } = queueAnswering([
+      JSON.stringify({ terms: ["regatta"], wants: "summarize" }),
+      "At nine.",
+    ])
+    await ask("Sum up the regatta", { queue })
+    const content = requests[1]?.messages[0]?.content
+    if (content === undefined || typeof content === "string")
+      throw new Error("expected prompt parts")
+    const read = plainContent(content, "B")
+    expect(read).toContain("starts at nine")
+    expect(read).not.toContain("spare key")
   })
 
   test("cuts an over-long answer to the schema limit, for the gate to refuse by size", async () => {
@@ -202,7 +290,7 @@ describe("assistantAsk yields the model", () => {
         { queue: createInferenceQueue(client) },
         { deadlineMs: 10 }
       )
-    ).rejects.toThrow("cut off")
+    ).rejects.toMatchObject({ name: "AbortError" })
     expect(signals).toHaveLength(1)
     expect(signals[0]?.aborted).toBe(true)
   })

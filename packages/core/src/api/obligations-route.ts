@@ -9,7 +9,7 @@ import type {
 import { validateCoreApiObligationList } from "@eido/schemas"
 import type { IntentClient } from "@eido/gate"
 import { LedgerError } from "../ledger/errors"
-import { looksPaid } from "../ledger/looks-paid"
+import { billAmounts, looksPaid } from "../ledger/looks-paid"
 import type {
   ObligationChange,
   ObligationStateStore,
@@ -83,7 +83,8 @@ function draftThread(row: Record<string, unknown>): string | null {
 function toObligationEntry(
   row: Record<string, unknown>,
   hasDraftIntent: boolean,
-  payment: CoreApiLooksPaid | undefined
+  payment: CoreApiLooksPaid | undefined,
+  amount: { minor: number; currency: string } | undefined
 ): CoreApiObligationList["obligations"][number] {
   const id = Number(row["id"])
   const action = String(row["action"])
@@ -99,6 +100,10 @@ function toObligationEntry(
   const documentTitle =
     typeof row["document_title"] === "string"
       ? row["document_title"]
+      : undefined
+  const occurredAt =
+    typeof row["document_occurred_at"] === "string"
+      ? row["document_occurred_at"]
       : undefined
   const span = JSON.parse(String(row["source_span"])) as SourceSpan
 
@@ -120,7 +125,11 @@ function toObligationEntry(
       documentId: String(row["doc_id"]),
       span,
       ...(documentTitle ? { title: documentTitle } : {}),
+      ...(occurredAt === undefined ? {} : { occurredAt }),
     },
+    ...(amount === undefined
+      ? {}
+      : { amount: { amountCents: amount.minor, currency: amount.currency } }),
     ...(payment === undefined ? {} : { looksPaid: payment }),
   }
 }
@@ -139,7 +148,8 @@ const NOT_REPLACED = `(o.status != 'dismissed' OR d.source != 'things' OR o.id I
  * Serves GET /obligations?id=&entity=&status=&direction=&order=&limit=&offset= from the ledger,
  * earliest due first, or newest source mail first with `order=newest`. An owed
  * reply has `hasDraftIntent` when its thread has a live stored draft (#548); without the gate's
- * `status`, no row has one. An open bill has `looksPaid` when the bank shows its payment.
+ * `status`, no row has one. An open bill has `looksPaid` when the bank shows its payment, and any
+ * bill has `amount` when its document gives one that is its own.
  */
 export async function listObligationsRoute(
   db: DatabaseSync,
@@ -246,7 +256,7 @@ export async function listObligationsRoute(
       `SELECT o.id, o.action, o.party, o.due_at, o.status, o.direction, o.updated_at,
               o.source_span, o.doc_id, o.thread_id,
               e.id AS entity_id, e.name AS entity_name, e.tag AS entity_tag,
-              dt.title AS document_title
+              dt.title AS document_title, dt.occurred_at AS document_occurred_at
        FROM obligations o
        JOIN entities e ON e.id = o.entity_id
        JOIN documents d ON d.sha256 = o.doc_id
@@ -273,13 +283,19 @@ export async function listObligationsRoute(
       .map((r) => Number(r["id"]))
   )
 
+  const amounts = billAmounts(
+    db,
+    selected.map((row) => Number(row["id"]))
+  )
+
   const body: CoreApiObligationList = {
     obligations: selected.map((row) => {
       const thread = draftThread(row)
       return toObligationEntry(
         row,
         thread !== null && drafted.has(thread),
-        paid.get(Number(row["id"]))
+        paid.get(Number(row["id"])),
+        amounts.get(Number(row["id"]))
       )
     }),
     nextOffset: more ? offset + limit : null,

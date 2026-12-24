@@ -25,7 +25,6 @@ import {
   EMAILS_UNASKED_PER_DAY,
 } from "./assistant/email-rules"
 import type { EmailRule, EmailVerdict } from "./assistant/email-rules"
-import { accessLayers } from "./access/layers"
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
@@ -36,6 +35,8 @@ import {
   REMOTE_ASSISTANT,
   unaskedKind,
 } from "./decisions/places"
+import type { StepRules } from "./decisions/places"
+import { stepRules } from "./decisions/step-rules"
 import {
   escalateInjected,
   escalateProactive,
@@ -82,8 +83,7 @@ export type ProposeInput = {
   /**
    * Who proposes it: eido itself unless a connector outside the Mac does (ADR 0023). The owner's
    * access rules say what each party may do, and only for a kind KIND_ACCESS lets it run unasked,
-   * within `UNASKED_RUNS_PER_HOUR` and the email checks, does anything a connector proposes run
-   * without the owner.
+   * and for an email within the email checks, does anything a connector proposes run without them.
    */
   party?: string
   /** Nothing here can run it now, so it waits whatever the rules say. */
@@ -99,8 +99,6 @@ export type ProposeResult =
       payloadHash: string
       /** Identical to one the same party already has waiting: nothing new was stored. */
       duplicate?: true
-      /** It waits only because too many steps ran without asking in the last hour. */
-      overLimit?: true
       /** Why this email goes without asking. */
       emailRule?: EmailRule
     }
@@ -319,7 +317,8 @@ function record(db: DatabaseSync, event: EventInput): void {
   ).run(seq, event.intentId, event.from, event.to, event.reason)
 }
 
-function transitionDetail(
+/** The detail hash of a transition's audit row, which binds the payload hash to the audit chain. */
+export function transitionDetail(
   from: IntentState | null,
   to: IntentState,
   reason: string | null,
@@ -525,17 +524,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // without scanning the log. The data plane cannot write it.
 const REMOTE_MARK = "intent.remote_proposed"
 
-/** Who proposed an intent, or the one the owner edited it from; eido when no connector did. */
+/**
+ * Who proposed an intent, or the one it was made from: by the owner's edit, or from what they had
+ * approved of an altered one. eido when no connector did.
+ */
 export function partyOf(db: DatabaseSync, intentId: string): string {
   let id = intentId
   let party: string | null = null
   for (;;) {
     const row = db
-      .prepare("SELECT edited_from, party FROM intents WHERE id = ?")
+      .prepare(
+        `SELECT coalesce(i.edited_from, r.original_id) AS made_from, i.party FROM intents i
+         LEFT JOIN altered_resends r ON r.intent_id = i.id WHERE i.id = ?`
+      )
       .get(id)
     if (row === undefined) return EIDO
     party ??= optionalText(row["party"])
-    const from = optionalText(row["edited_from"])
+    const from = optionalText(row["made_from"])
     if (from === null) break
     id = from
   }
@@ -550,6 +555,24 @@ export function partyOf(db: DatabaseSync, intentId: string): string {
   return remote ? (party ?? REMOTE_ASSISTANT) : EIDO
 }
 
+/**
+ * Whether an intent is what the owner had approved of an altered one, put up again, or an edit of
+ * that: it takes a new signature, whatever its kind (ADR 0024).
+ */
+export function putUpAgain(db: DatabaseSync, intentId: string): boolean {
+  return (
+    db
+      .prepare(
+        `WITH RECURSIVE made (id) AS (
+           SELECT ? UNION
+           SELECT i.edited_from FROM intents i JOIN made m ON i.id = m.id
+           WHERE i.edited_from IS NOT NULL)
+         SELECT 1 FROM altered_resends r JOIN made m ON r.intent_id = m.id`
+      )
+      .get(intentId) !== undefined
+  )
+}
+
 /** Whether a connector outside the Mac proposed this intent. */
 export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
   return partyOf(db, intentId) !== EIDO
@@ -557,8 +580,9 @@ export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
 
 /**
  * The state of an intent this party proposed, with a reason code; no payload, no text. An intent
- * the owner edited is followed to its replacement. Undefined for an unknown intent and for one
- * someone else proposed, so the two read the same.
+ * the owner edited, or whose approved version they put up again, is followed to its replacement,
+ * so an assistant does not propose again what is on its way. Undefined for an unknown intent and
+ * for one someone else proposed, so the two read the same.
  */
 export function remoteIntentStatus(
   db: DatabaseSync,
@@ -570,11 +594,14 @@ export function remoteIntentStatus(
   let edited = false
   for (;;) {
     const next = db
-      .prepare("SELECT id FROM intents WHERE edited_from = ?")
-      .get(id)
+      .prepare(
+        `SELECT id, 1 AS edited FROM intents WHERE edited_from = ?
+         UNION ALL SELECT intent_id, 0 FROM altered_resends WHERE original_id = ?`
+      )
+      .get(id, id)
     if (next === undefined) break
     id = String(next["id"])
-    edited = true
+    edited ||= next["edited"] === 1
   }
   const intent = stored(db, id)
   if (intent === undefined) return undefined
@@ -640,19 +667,8 @@ function pendingDuplicate(
 /** Why a step ended that the owner's rules stopped letting its proposer take. */
 export const CLOSED_REASON = "closed"
 
-/** The most steps connectors propose that run without asking in any rolling hour. */
-export const UNASKED_RUNS_PER_HOUR = 20
-
-// Written once for each such step. The cap is counted from these audit rows, so a restart does
-// not reset it.
+// Written once for each step a connector proposed that ran without asking, so Activity says so.
 const AUTO_MARK = "intent.remote_auto"
-
-function autoRunsInLastHour(db: DatabaseSync): number {
-  const row = db
-    .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = ? AND ts > ?")
-    .get(AUTO_MARK, new Date(Date.now() - 3_600_000).toISOString())
-  return Number(row?.["n"])
-}
 
 /**
  * Whether the owner's rules and the email checks let this email go, then the daily limit. Runs
@@ -674,7 +690,7 @@ function emailVerdict(
     return undefined
   if (intent.sensitivity !== undefined || input.injection !== undefined)
     return { go: false, hold: "sensitive_text" }
-  const access = { layers: accessLayers(db), party }
+  const access = { ...stepRules(db), party }
   const verdict = judgeEmail(db, access, intent, policy.sensitivity)
   // What the owner turned down, or what already went, needs them again, however long ago it was.
   const decided = verdict.go ? decidedBefore(db, intent.args) : undefined
@@ -783,22 +799,13 @@ export function propose(
       escalateProactive(base, input.origin),
       input.injection !== undefined || input.waits === true
     )
-    // Counted inside the transaction that stores the intent, so no two proposals share a slot.
-    const overLimit =
-      outside &&
-      escalated.tier === "auto" &&
-      autoRunsInLastHour(db) >= UNASKED_RUNS_PER_HOUR
     // Only a proposal that would wait can be let go, never one that is forbidden.
     const verdict =
       escalated.tier === "approval"
         ? emailVerdict(db, policy, input, checked.intent)
         : undefined
     const decision: TierDecision =
-      verdict?.go === true
-        ? { tier: "auto" }
-        : overLimit
-          ? { tier: "approval" }
-          : escalated
+      verdict?.go === true ? { tier: "auto" } : escalated
     // The same change already waits for the owner: answer with it instead of queuing and
     // notifying again.
     const waiting =
@@ -816,7 +823,6 @@ export function propose(
         id: waiting.id,
         decision,
         waiting: waiting.tier,
-        overLimit,
         emailRule: undefined,
       }
     }
@@ -881,13 +887,13 @@ export function propose(
         detailHash: payloadHash({
           from: base.tier,
           to: decision.tier,
-          reason: overLimit ? "auto_limit" : "proactive",
+          reason: "proactive",
           payload_hash: checked.hash,
           origin: input.origin,
         }),
       })
     }
-    if (outside && escalated.tier === "auto" && !overLimit)
+    if (outside && escalated.tier === "auto")
       append(db, {
         actor: "policy",
         action: AUTO_MARK,
@@ -900,7 +906,6 @@ export function propose(
       id,
       decision,
       waiting: undefined,
-      overLimit,
       emailRule: verdict?.go === true ? verdict.rule : undefined,
     }
   })
@@ -910,7 +915,7 @@ export function propose(
       code: "closed",
       errors: ["the owner's rules do not let you do this"],
     }
-  const { id, decision, waiting, overLimit, emailRule } = result
+  const { id, decision, waiting, emailRule } = result
   if (decision.tier === "forbidden") {
     return {
       ok: false,
@@ -932,7 +937,6 @@ export function propose(
         : "pending",
     payloadHash: checked.hash,
     ...(waiting === undefined ? {} : { duplicate: true as const }),
-    ...(overLimit ? { overLimit: true as const } : {}),
     ...(emailRule === undefined ? {} : { emailRule }),
   }
 }
@@ -969,7 +973,11 @@ export function recentRemoteTwin(
  * Lets go of a waiting intent whose proposer the owner's rules now let only look, and says whether
  * it did. Closing a line needs no passkey, so what it stops needs none either.
  */
-export function expireClosed(db: DatabaseSync, intentId: string): boolean {
+export function expireClosed(
+  db: DatabaseSync,
+  intentId: string,
+  rules: () => StepRules = () => stepRules(db)
+): boolean {
   return atomically(db, () => {
     if (stored(db, intentId)?.state !== "pending") return false
     // Rules that cannot be read now have not closed anything.
@@ -978,7 +986,7 @@ export function expireClosed(db: DatabaseSync, intentId: string): boolean {
     if (
       intent === undefined ||
       intent.kind === "confirm.field" ||
-      decideStep(accessLayers(db), partyOf(db, intentId), intent).act > 0
+      decideStep(rules(), partyOf(db, intentId), intent).act > 0
     )
       return false
     return (
@@ -989,12 +997,14 @@ export function expireClosed(db: DatabaseSync, intentId: string): boolean {
   })
 }
 
-/** `expireClosed` for everything that waits: called when the owner closes a line. */
+/** `expireClosed` for everything that waits: called whenever the owner's rules change. */
 export function expireAllClosed(db: DatabaseSync): number {
+  let read: StepRules | undefined
+  const rules = () => (read ??= stepRules(db))
   return db
     .prepare("SELECT id FROM intents WHERE state = 'pending'")
     .all()
-    .filter((row) => expireClosed(db, String(row["id"]))).length
+    .filter((row) => expireClosed(db, String(row["id"]), rules)).length
 }
 
 /**
@@ -1150,6 +1160,122 @@ export function editIntent(
     state: "pending",
     payloadHash: checked.hash,
   }
+}
+
+/** The reason on the history row the owner's discard of an altered intent leaves. */
+export const ALTERED_DISCARDED = "altered_discarded"
+
+/**
+ * Settles an intent that failed because it was altered, at the owner's word: an audit row and a
+ * history entry from failed to failed. The state does not change and nothing is sent.
+ */
+export function recordAlteredDiscarded(
+  db: DatabaseSync,
+  intentId: string
+): void {
+  atomically(db, () => {
+    const intent = stored(db, intentId)
+    if (intent?.state !== "failed")
+      throw new Error("only a failed intent can be discarded")
+    record(db, {
+      intentId,
+      from: "failed",
+      to: "failed",
+      actor: "approver",
+      reason: ALTERED_DISCARDED,
+      action: "altered.discarded",
+      detailHash: transitionDetail(
+        "failed",
+        "failed",
+        ALTERED_DISCARDED,
+        intent.payloadHash
+      ),
+    })
+  })
+}
+
+/**
+ * The live or finished intent that is the same proposal as `originalId` was when it was signed, and
+ * was stored after it: someone asked again. Proposing it once more would do it twice.
+ */
+export function proposedAgain(
+  db: DatabaseSync,
+  originalId: string,
+  signedJson: string
+): boolean {
+  const checked = check(JSON.parse(signedJson))
+  if (!checked.ok) return false
+  return db
+    .prepare(
+      `SELECT payload_json FROM intents
+       WHERE kind = ? AND state IN ('proposed', 'pending', 'approved', 'executed')
+         AND json_valid(payload_json)
+         AND rowid > (SELECT rowid FROM intents WHERE id = ?)`
+    )
+    .all(checked.intent.kind, originalId)
+    .some(isSameProposal(checked.intent))
+}
+
+/**
+ * Proposes what the owner had signed of an altered intent again, byte for byte, as a new pending
+ * intent. Policy re-runs on it as it stands now: forbidden is refused, and anything else waits for
+ * a passkey, whatever the kind's own tier says. The altered row's unsigned notes are left behind,
+ * since they may have been altered too; its injection warning is kept. The caller holds the
+ * transaction and has checked `signedJson` against the signature.
+ */
+export function proposeApprovedAgain(
+  db: DatabaseSync,
+  policy: Policy,
+  originalId: string,
+  signedJson: string,
+  messagesRefusal?: MessagesSendRefusalCode
+):
+  | { ok: true; intentId: string }
+  | { ok: false; code: "invalid_payload" | "forbidden" } {
+  const original = stored(db, originalId)
+  if (original === undefined) throw new Error(`unknown intent ${originalId}`)
+  const checked = check(JSON.parse(signedJson))
+  if (
+    !checked.ok ||
+    checked.canonical !== signedJson ||
+    !injectionReadable(original.injectionJson)
+  )
+    return { ok: false, code: "invalid_payload" }
+  if (
+    messagesRefusal !== undefined ||
+    intentTier(db, policy, checked.intent, partyOf(db, originalId)).tier ===
+      "forbidden"
+  )
+    return { ok: false, code: "forbidden" }
+  const id = insert(db, {
+    checked,
+    tier: "approval",
+    origin: original.origin,
+    taskId: original.taskId,
+    contextPackId: null,
+    documentIdsJson: null,
+    rationale: null,
+    injectionJson: original.injectionJson,
+    editedFrom: null,
+    party: original.party,
+  })
+  record(db, {
+    intentId: id,
+    from: null,
+    to: "proposed",
+    actor: "approver",
+    reason: "resent",
+    action: "intent.proposed",
+    detailHash: payloadHash({
+      from: null,
+      to: "proposed",
+      reason: "resent",
+      payload_hash: checked.hash,
+      resend_of: originalId,
+    }),
+  })
+  applyTier(db, id, { tier: "approval" })
+  return { ok: true, intentId: id }
 }
 
 /**
@@ -1344,6 +1470,15 @@ function injectionOf(json: string | null): GateIntentInjection | null {
   const checked = validateGateIntentInjection(JSON.parse(json))
   if (!checked.ok) throw new Error("stored injection flag is not valid")
   return checked.value
+}
+
+function injectionReadable(json: string | null): boolean {
+  try {
+    injectionOf(json)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function documentIds(json: string | null): string[] {

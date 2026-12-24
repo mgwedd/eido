@@ -1,15 +1,12 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
-import {
-  COLLECTION_MEMBER_CONDITION,
-  countMatches,
-  matchTerms,
-  search,
-} from "../index/search"
+import { isDateTime } from "@eido/schemas"
+import { COLLECTION_MEMBER_CONDITION, prepareSearch } from "../index/search"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import type { SearchHit, SearchQuery } from "../index/search"
+import type { PreparedSearch, RankedHit, SearchQuery } from "../index/search"
 import { packParts } from "../context/pack-store"
 import type { PackMember } from "../context/pack-store"
 import { PromptTooLargeError } from "../inference/errors"
+import { abortable, untilAborted } from "../inference/abortable"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import {
   ESTIMATE_BOUNDARY,
@@ -22,6 +19,7 @@ import type { PromptPart } from "../inference/fence"
 import type { ModelClient } from "../inference/types"
 import type { AskFigure } from "@eido/schemas"
 import { indexedFollowUps } from "./follow-ups"
+import { foundItems } from "./found"
 import {
   absenceReplacement,
   checkTags,
@@ -185,7 +183,8 @@ function citationFor(
     source: String(row["source"]),
     sourceRef: String(row["source_ref"]),
     ...(typeof title === "string" && title !== "" ? { title } : {}),
-    ...(typeof occurredAt === "string" && occurredAt !== ""
+    // Things gives a day with no time, which the response schema refuses with the whole answer.
+    ...(typeof occurredAt === "string" && isDateTime(occurredAt)
       ? { occurredAt }
       : {}),
     ...(member.excerpt === undefined ? {} : { excerpt: member.excerpt }),
@@ -311,21 +310,26 @@ async function planStep(
   return { plan, truncated: planned.truncationSuspected }
 }
 
+/** Waits for `freshened`, or until the turn is stopped. */
+function whenFresh(deps: AskDeps): Promise<void> {
+  return untilAborted(deps.freshened?.() ?? Promise.resolve(), deps.signal)
+}
+
 /** Hits looked at for each one wanted: the best ones may all be closed to this reader. */
 const HITS_PER_OPEN = 3
 
 /** The best hits this reader may draw on, with how each may be read. */
 async function openHits(
-  db: DatabaseSync,
-  query: SearchQuery,
+  prepared: PreparedSearch,
+  words: string,
   limit: number,
   access: AskAccess,
   client: ModelClient
-): Promise<{ hits: SearchHit[]; views: ReadonlyMap<string, SourceView> }> {
-  const found = search(db, { ...query, limit: limit * HITS_PER_OPEN })
+): Promise<{ hits: RankedHit[]; views: ReadonlyMap<string, SourceView> }> {
+  const found = prepared.ranked(limit * HITS_PER_OPEN)
   const views = await access.open(
     found.map((hit) => hit.sha256),
-    [query.text],
+    [words],
     limit,
     client
   )
@@ -342,6 +346,7 @@ async function run(
   const planned = routed ?? (await planStep(question, deps, client))
   if ("refused" in planned) return planned.refused
   const { plan, truncated: truncatedPlan } = planned
+  await whenFresh(deps)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const cap = deps.budgetTokens
   const { collectionId, access } = deps
@@ -353,13 +358,14 @@ async function run(
     ...(access === undefined ? {} : { sources: access.sources }),
   }
   const limit = deps.searchLimit ?? DEFAULT_SEARCH_LIMIT
+  const prepared = prepareSearch(db, query)
   const opened =
     access === undefined
       ? undefined
-      : await openHits(db, query, limit, access, client)
+      : await openHits(prepared, query.text, limit, access, client)
   // A count over everything would tell a reader about what it is not given.
   const searched = opened?.hits.length ?? countSearched(db, plan, collectionId)
-  const matchCount = opened?.hits.length ?? countMatches(db, query)
+  const matchCount = opened?.hits.length ?? prepared.count()
 
   if (matchCount === 0) {
     return {
@@ -386,7 +392,8 @@ async function run(
     }
   }
 
-  const hits = opened?.hits ?? search(db, { ...query, limit })
+  const hits = opened?.hits ?? prepared.ranked(limit)
+  if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, hits))
   const historyParts = conversationParts(deps.conversation)
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
@@ -428,7 +435,7 @@ async function run(
       truncatedPlan
     )
   }
-  const terms = matchTerms(db, query)
+  const { terms } = prepared
   const zoomed =
     zoomable && deps.digest !== undefined && hits[0] !== undefined
       ? await buildZoomedAsk(db, {
@@ -624,8 +631,21 @@ async function run(
  * anything; an owner's propose route only queues intents for the owner's approval through
  * `routing.propose`. The whole ask is one foreground job: background work waits behind it, and a
  * background job already running is stopped if the ask has waited the queue's grace period for it.
+ * `deps.signal` stops it at any point.
  */
-export function ask(question: string, deps: AskDeps): Promise<AskResult> {
+export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
+  const { signal } = deps
+  if (signal === undefined) return askTurn(question, deps)
+  const result = await askTurn(question, {
+    ...deps,
+    queue: abortable(deps.queue, signal),
+  })
+  // Stopped in the last moment, or in a step that settles for less when its model call fails.
+  signal.throwIfAborted()
+  return result
+}
+
+function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
   // A remote assistant's question is always a search: no notes lookup, settings or routing. It
   // waits behind the owner's foreground work, not beside it.
   if (deps.fenceQuestion === true)
@@ -669,7 +689,10 @@ async function routedAsk(
   const routed = await deps.queue.run("foreground", (client) =>
     routedTurn(question, deps, routing, client)
   )
-  return "propose" in routed ? proposeTurn(question, routed.propose) : routed
+  if (!("propose" in routed)) return routed
+  // The proposal's to-do ids come from the last read of Things.
+  await whenFresh(deps)
+  return proposeTurn(question, (text) => routed.propose(text, deps.signal))
 }
 
 /** Whether a signed assignment sends `ask.plan` to a vendor; a check that fails counts as not. */
@@ -738,6 +761,8 @@ async function routedTurn(
       route: "chat",
     }
   if (decision?.route === "read") {
+    // Calendar events come from neither Things nor Drive, so only a to-do read waits.
+    if (decision.area === "things") await whenFresh(deps)
     const read = readArea(deps.db, decision.area, question, now)
     if (read !== null)
       return readTurn(
@@ -748,6 +773,7 @@ async function routedTurn(
           ...(deps.charsPerToken === undefined
             ? {}
             : { charsPerToken: deps.charsPerToken }),
+          ...(deps.onText === undefined ? {} : { onText: deps.onText }),
         },
         client
       )

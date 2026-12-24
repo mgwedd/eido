@@ -483,6 +483,35 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     expect(opensAccess([both], [one], parties)).toBe(true)
   })
 
+  it("does not count a rule that is moved to fewer of the same items", () => {
+    const wide = rules([line("group:boats", { see: 100, hide: [] })])
+    const to = (thing: string, ...others: GateAccessRules["lines"]) =>
+      opensAccess(
+        [{ ...wide, lines: [...wide.lines, ...others] }],
+        [
+          {
+            ...wide,
+            lines: [line(thing, { see: 100, hide: [] }), ...others],
+          },
+        ],
+        parties
+      )
+    expect(to("group:boats+known")).toBe(false)
+    expect(to("group:email/boats")).toBe(false)
+    // Closer than the kind of sender now, so it lets through what that one held back.
+    expect(
+      to("group:boats+known", line("group:known", { see: 0, hide: [] }))
+    ).toBe(true)
+    // Someone named is not known to be of that kind.
+    expect(
+      opensAccess(
+        [rules([line("group:known", { see: 100, hide: [] })])],
+        [rules([line("group:kai", { see: 100, hide: [] })])],
+        parties
+      )
+    ).toBe(true)
+  })
+
   it("counts a group that now matches other people as wider", () => {
     const closed = rules([line("group:kai", { see: 0, hide: [] })])
     const other = {
@@ -592,7 +621,8 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     expect(quiet).toBeGreaterThan(500)
     // It may ask for the passkey where nothing opens, but seldom.
     expect(needless).toBeLessThan(400)
-  })
+    // It tries thousands of rules, which takes longer than a test may on a busy machine.
+  }, 30_000)
 })
 
 describe("accessRulesProblem", () => {

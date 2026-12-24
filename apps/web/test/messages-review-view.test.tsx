@@ -3,6 +3,8 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { MessagesReviewView } from "../components/messages-review-view"
+import { OpenThingProvider } from "../components/things/context"
+import { onConnectionsChanged } from "@/lib/connections"
 import {
   allowlistFrom,
   MESSAGES_FAILURES,
@@ -90,9 +92,15 @@ function prompt() {
 
 let container: HTMLElement
 let root: Root
+const open = vi.fn()
+const changed = vi.fn()
+let stop: () => void
 
 beforeEach(() => {
   stubWebAuthnGlobals()
+  open.mockReset()
+  changed.mockReset()
+  stop = onConnectionsChanged(changed)
   saveMessagesDraft(pendingDraft)
   container = document.createElement("div")
   document.body.appendChild(container)
@@ -102,6 +110,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  stop()
   clearMessagesDraft()
   vi.unstubAllGlobals()
 })
@@ -111,7 +120,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 /** WebCrypto hashing resolves over many ticks: let the page work until it leaves preparing. */
 async function render(device?: MessagesDevice, untilPrepared = true) {
   await act(async () => {
-    root.render(<MessagesReviewView device={device} />)
+    root.render(
+      <OpenThingProvider value={open}>
+        <MessagesReviewView device={device} />
+      </OpenThingProvider>
+    )
     await settle()
   })
   if (untilPrepared)
@@ -128,11 +141,6 @@ const button = (name: RegExp) => {
   if (found === undefined) throw new Error(`no button ${String(name)}`)
   return found
 }
-
-const link = (name: RegExp) =>
-  [...container.querySelectorAll("a")].find((a) =>
-    name.test(a.textContent ?? "")
-  )
 
 async function click(target: HTMLElement) {
   await act(async () => {
@@ -208,14 +216,14 @@ describe("reviewing", () => {
     expect(container.textContent).not.toContain("What you sign")
   })
 
-  test("without a kept list it goes back to the picker and asks the gate nothing", async () => {
+  test("without a kept list it says so, asks the gate nothing and leads back to the picker", async () => {
     clearMessagesDraft()
-    const replace = vi.fn()
-    vi.stubGlobal("location", { ...window.location, replace })
     const calls = gate(reviewable)
-    await render(undefined, false)
-    expect(replace).toHaveBeenCalledWith("/admin/connectors/messages")
+    await render()
+    expect(status()).toBe("There is no change to review.")
     expect(calls).toEqual([])
+    await click(button(/^Choose conversations$/))
+    expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
   })
 })
 
@@ -276,8 +284,12 @@ describe("signing", () => {
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE, COMPLETE])
     expect(calls[2]?.body).toMatchObject({ allowlist: request })
     expect(readMessagesDraft()).toBeUndefined()
-    expect(link(/^Done$/)?.getAttribute("href")).toBe(
-      "/admin/connectors/messages?saved=1"
+    expect(changed).toHaveBeenCalledOnce()
+    await click(button(/^Done$/))
+    expect(open).toHaveBeenCalledWith(
+      "messages",
+      { saved: "1" },
+      { full: true }
     )
   })
 
@@ -358,11 +370,11 @@ describe("cancelling", () => {
   test("Cancel discards the kept list and sends nothing", async () => {
     const calls = gate(reviewable)
     await render(prompt().device)
-    await click(link(/^Cancel$/) as HTMLElement)
+    await click(button(/^Cancel$/))
     expect(readMessagesDraft()).toBeUndefined()
-    expect(link(/^Cancel$/)?.getAttribute("href")).toBe(
-      "/admin/connectors/messages"
-    )
+    expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
+    expect(changed).toHaveBeenCalledOnce()
+    expect(() => button(/Sign with/)).toThrow()
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE])
   })
 
@@ -370,9 +382,10 @@ describe("cancelling", () => {
     const calls = gate({ ...reviewable, [COMPLETE]: json({ saved: true }) })
     await render(prompt().device)
     await click(button(/Sign with/))
-    await click(link(/^Cancel$/) as HTMLElement)
+    await click(button(/^Cancel$/))
     expect(calls.map((call) => call.url)).toEqual([LIST, PREPARE])
     expect(readMessagesDraft()).toBeUndefined()
+    expect(status()).toBe("There is no change to review.")
   })
 })
 
@@ -396,7 +409,7 @@ describe("when the list cannot be prepared", () => {
     })
     await render()
     expect(alertText()).toBe(MESSAGES_FAILURES.mismatch)
-    expect(link(/Sign with/)).toBeUndefined()
+    expect(() => button(/Sign with/)).toThrow()
   })
 
   test("a conversation the Mac dropped asks for a new review", async () => {

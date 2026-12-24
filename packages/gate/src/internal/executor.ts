@@ -565,6 +565,14 @@ export function createExecutor(
     registry.set(key, writer)
   }
 
+  /** Whether a run claimed this write: from then on its call may have gone out. */
+  const claimed = (id: string, direction: Direction): boolean =>
+    db
+      .prepare(
+        "SELECT 1 FROM execution_attempts WHERE intent_id=? AND direction=?"
+      )
+      .get(id, direction) !== undefined
+
   const refuse = (
     id: string,
     direction: Direction,
@@ -606,6 +614,18 @@ export function createExecutor(
             }
       )
       return { ok: false, code }
+    })
+
+  /**
+   * Stops a write whose stored intent, or the request built from it, is not what was approved. This
+   * run has claimed nothing and sent nothing. When an earlier run holds the claim its call may have
+   * gone out, so the intent is not failed: the outcome stays unknown and the owner settles it.
+   */
+  const mismatch = (id: string, direction: Direction): ExecutionResult =>
+    atomically(db, () => {
+      if (!claimed(id, direction)) return fail(id, direction, "hash_mismatch")
+      auditEvent(db, id, "alert.hash_mismatch", { reason: "hash_mismatch" })
+      return refuse(id, direction, "outcome_unresolved")
     })
 
   /**
@@ -722,13 +742,7 @@ export function createExecutor(
     ) {
       return refuse(id, direction, "undo_not_allowed")
     }
-    if (
-      db
-        .prepare(
-          "SELECT 1 FROM execution_attempts WHERE intent_id=? AND direction=?"
-        )
-        .get(id, direction) !== undefined
-    )
+    if (claimed(id, direction))
       return refuse(id, direction, "outcome_unresolved")
     let intent: Intent
     try {
@@ -736,7 +750,7 @@ export function createExecutor(
       if (stored.kind !== intent.kind || canonicalize(intent) !== stored.json)
         throw new Error("hash_mismatch")
     } catch {
-      return fail(id, direction, "hash_mismatch")
+      return mismatch(id, direction)
     }
     if (direction === "execute") {
       const refused = notAllowed(id, stored, intent)
@@ -917,7 +931,7 @@ export function createExecutor(
         idempotencyKey: direction === "execute" ? id : `${id}:undo`,
       })
     } catch {
-      return atomically(db, () => fail(id, direction, "hash_mismatch"))
+      return mismatch(id, direction)
     }
     return atomically(db, () => {
       // Authority may change while MIME preparation is awaiting. Validate it again before
@@ -1048,14 +1062,7 @@ export function createExecutor(
         return refuse(id, direction, "record_mismatch")
       }
       // A claimed Undo is never run again, nor its pre-write checks: its outcome is unknown.
-      if (
-        direction === "undo" &&
-        db
-          .prepare(
-            "SELECT 1 FROM execution_attempts WHERE intent_id=? AND direction=?"
-          )
-          .get(id, direction) !== undefined
-      )
+      if (direction === "undo" && claimed(id, direction))
         return refuse(id, direction, "outcome_unresolved")
       const stored = readIntent(db, id)
       if (stored === undefined) return refuse(id, direction, "not_found")
@@ -1065,7 +1072,7 @@ export function createExecutor(
         if (stored.kind !== intent.kind || canonicalize(intent) !== stored.json)
           throw new Error("hash_mismatch")
       } catch {
-        return fail(id, direction, "hash_mismatch")
+        return mismatch(id, direction)
       }
       if (!fileIntent(intent)) return refuse(id, direction, "invalid_state")
       if (

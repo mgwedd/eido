@@ -6,7 +6,6 @@ import type {
   GateConnectorHealth,
   Logger,
 } from "@eido/schemas"
-import type { AskResult } from "../ask/types"
 import type { ObligationStateStore } from "../ledger/obligation-state"
 import type { ProfileStore } from "../profile/store"
 import type { DocumentsDeps } from "./documents-route"
@@ -89,7 +88,7 @@ export function withListenHost(
 
 export type CoreApiOptions = {
   profile: ProfileStore
-  /** Gate-owned read-only connector health projection for the Today page. */
+  /** Gate-owned read-only connector health projection for the My day card. */
   connectorHealth?: () => Promise<GateConnectorHealth["connectors"]>
   /** The Apple calendars and lists behind `/apple/targets`; unset when Apple is not configured. */
   appleTargets?: AppleTargetsDeps
@@ -105,14 +104,7 @@ export type CoreApiOptions = {
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
   /** The Proton account behind `/connectors/send-from`. */
   sendFrom?: string
-  ask?: (
-    question: string,
-    caller: {
-      role: "owner" | "assistant"
-      onText?: (delta: string) => void
-      conversationId: string
-    }
-  ) => Promise<AskResult>
+  ask?: ApiDeps["ask"]
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */
   voiceTurn?: VoiceTurner
   /** The name finder behind `POST /clean/names`. */

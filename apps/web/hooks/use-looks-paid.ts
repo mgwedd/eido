@@ -1,8 +1,11 @@
 "use client"
 
 import * as React from "react"
-import { requestObligationChange } from "@/lib/ledger"
-import type { ObligationChangeFailure } from "@/lib/ledger"
+import {
+  useObligationMarks,
+  type MarkedRow,
+  type ObligationMarks,
+} from "@/hooks/use-obligation-marks"
 import {
   notPaidKey,
   readNotPaid,
@@ -11,17 +14,8 @@ import {
   type LooksPaid,
 } from "@/lib/looks-paid"
 
-/** What the owner did about one bill on this page. A bill with none shows the suggestion. */
-export type MarkState =
-  | { status: "saving"; paid: boolean }
-  | { status: "paid"; failed?: ObligationChangeFailure }
-  /** Said not to be paid; the row says so until the page is left, so a slip can be taken back. */
-  | { status: "not-paid" }
-  | { status: "failed"; reason: ObligationChangeFailure }
-
 /** A row of a list, as core sent it. */
-export interface BillRow {
-  id: number
+export interface BillRow extends MarkedRow {
   looksPaid?: LooksPaid
 }
 
@@ -32,66 +26,33 @@ export function useNotPaid(): readonly string[] {
   return React.useSyncExternalStore(subscribeNotPaid, readNotPaid, () => NONE)
 }
 
-export interface LooksPaidActions {
-  markOf: (row: BillRow) => MarkState | undefined
-  markPaid: (row: BillRow) => void
-  undoPaid: (row: BillRow) => void
+export interface LooksPaidActions extends ObligationMarks {
+  /** Said here, so the row can take it back until the list is read again. */
+  saidNotPaid: (row: BillRow) => boolean
   sayNotPaid: (row: BillRow) => void
   undoNotPaid: (row: BillRow) => void
 }
 
 /** Marking bills as paid from a list. `onChanged` runs after core closed or reopened one. */
 export function useLooksPaid(onChanged?: () => void): LooksPaidActions {
-  // Each mark is kept by the payment object of the read it was made on. Once the list is read
-  // again core's word counts, so a bill reopened somewhere else does not go on saying it is paid.
-  const [marks, setMarks] = React.useState<ReadonlyMap<LooksPaid, MarkState>>(
-    new Map()
-  )
-  const set = (row: BillRow, state: MarkState | null) => {
-    const payment = row.looksPaid
-    if (payment === undefined) return
-    setMarks((current) => {
-      const next = new Map(current)
-      if (state === null) next.delete(payment)
-      else next.set(payment, state)
+  const marks = useObligationMarks("done", onChanged)
+  const [said, setSaid] = React.useState<ReadonlySet<BillRow>>(new Set())
+
+  const say = (row: BillRow, notPaid: boolean) => {
+    if (row.looksPaid === undefined) return
+    setNotPaid(notPaidKey(row.id, row.looksPaid), notPaid)
+    setSaid((current) => {
+      const next = new Set(current)
+      if (notPaid) next.add(row)
+      else next.delete(row)
       return next
     })
   }
 
   return {
-    markOf: (row) =>
-      row.looksPaid === undefined ? undefined : marks.get(row.looksPaid),
-    markPaid: (row) => {
-      set(row, { status: "saving", paid: true })
-      void requestObligationChange(row.id, "done").then((outcome) => {
-        if (outcome.status === "failed") {
-          set(row, { status: "failed", reason: outcome.reason })
-          return
-        }
-        set(row, { status: "paid" })
-        onChanged?.()
-      })
-    },
-    undoPaid: (row) => {
-      set(row, { status: "saving", paid: false })
-      void requestObligationChange(row.id, "reopen").then((outcome) => {
-        if (outcome.status === "failed") {
-          set(row, { status: "paid", failed: outcome.reason })
-          return
-        }
-        set(row, null)
-        onChanged?.()
-      })
-    },
-    sayNotPaid: (row) => {
-      if (row.looksPaid === undefined) return
-      setNotPaid(notPaidKey(row.id, row.looksPaid), true)
-      set(row, { status: "not-paid" })
-    },
-    undoNotPaid: (row) => {
-      if (row.looksPaid === undefined) return
-      setNotPaid(notPaidKey(row.id, row.looksPaid), false)
-      set(row, null)
-    },
+    ...marks,
+    saidNotPaid: (row) => said.has(row),
+    sayNotPaid: (row) => say(row, true),
+    undoNotPaid: (row) => say(row, false),
   }
 }

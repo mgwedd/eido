@@ -100,11 +100,11 @@ import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
-import { accessLayers } from "./internal/access/layers"
+import { accessState } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
-import { createAssistantWork } from "./internal/assistant/work"
+import { createAssistantWork, workAccess } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -331,7 +331,7 @@ export type GateConfig = {
   headroom?: HeadroomAddress
   /** The owner's pinned Proton Pass CLI (ADR 0021); absent leaves Pass off. */
   passCli?: { path: string; sha256: string }
-  /** The gate vault the Admin page's connector secret routes seal into (#661). */
+  /** The gate vault the web app's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /**
    * The remote assistant relay the gate dials out to (#1186, ADR 0018): its loopback agent port
@@ -1270,7 +1270,16 @@ export async function runGate(
     })
     // The work channel core polls for the assistant's core-backed tools (#1337); off with the
     // assistant, so GET /assistant/work answers 404 and core's poller backs off.
-    if (config.assistant !== undefined) assistantWork = createAssistantWork()
+    if (config.assistant !== undefined)
+      assistantWork = createAssistantWork({
+        access: () => {
+          const { db: current, policy } = state()
+          return workAccess(
+            accessState(current).layers,
+            policy.sensitivity.terms
+          )
+        },
+      })
     const dataPlaneRoutes = dataPlaneHandler(
       state,
       mail,
@@ -1340,7 +1349,7 @@ export async function runGate(
       const ceiling = config.assistant.surfaces
       const access = {
         party: REMOTE_ASSISTANT,
-        layers: () => accessLayers(state().db),
+        access: () => accessState(state().db),
       }
       const server = createAssistantServer({
         offers: () => offeredTools(state().db, ceiling, access),

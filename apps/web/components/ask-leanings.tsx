@@ -49,7 +49,7 @@ function CountCard({
     <Card>
       <CardHeader>
         <CardTitle>
-          <h2>{title}</h2>
+          <h4>{title}</h4>
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -79,7 +79,7 @@ function CapabilityOrder({
     <Card>
       <CardHeader className="flex items-center justify-between gap-2">
         <CardTitle>
-          <h2>Capability order</h2>
+          <h4>Capability order</h4>
         </CardTitle>
         {isDefault && <Badge variant="secondary">Default order</Badge>}
       </CardHeader>
@@ -191,7 +191,7 @@ function Counts({
         </Card>
       )}
       {!empty && (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-3 @xl:grid-cols-2">
           <CountCard
             title="Routes"
             rows={ROUTES.map(([key, label]) => ({
@@ -248,7 +248,7 @@ export function LeaningsScreen({
   onConfirmReset: () => void
 }) {
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <header className="flex items-center gap-2">
         <Button
           variant="ghost"
@@ -259,7 +259,7 @@ export function LeaningsScreen({
         >
           <ChevronLeft aria-hidden />
         </Button>
-        <h1 className="text-2xl font-semibold tracking-tight">Leanings</h1>
+        <h3 className="font-semibold">Leanings</h3>
       </header>
       {notice === "reset" && (
         <Alert role="status">
@@ -304,7 +304,7 @@ export function LeaningsScreen({
   )
 }
 
-/** The Leanings page: loads the counts, and resets them after the owner confirms. */
+/** Leanings, inside Past chats: loads the counts, and resets them after the owner confirms. */
 export function LeaningsView({ onBack }: { onBack: () => void }) {
   const [state, setState] = React.useState<LeaningsState>({
     status: "loading",

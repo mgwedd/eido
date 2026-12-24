@@ -1,7 +1,6 @@
 "use client"
 
-import { ArrowLeft, Link2, TriangleAlert, WifiOff } from "lucide-react"
-import Link from "next/link"
+import { Link2, TriangleAlert, WifiOff } from "lucide-react"
 import * as React from "react"
 
 import type {
@@ -12,7 +11,6 @@ import type {
 import { Alert, AlertDescription, AlertTitle } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
-import { Card, CardContent } from "@eido/ui/components/card"
 import {
   Table,
   TableBody,
@@ -23,6 +21,7 @@ import {
 } from "@eido/ui/components/table"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { useReachability } from "@/components/reachability"
+import { useOpenThing } from "@/components/things/context"
 import { closeSetting, outcomeMessage } from "@/lib/ask-settings"
 import { changeStrength } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
@@ -45,18 +44,17 @@ import {
   type PreparedFolders,
   type ReviewFolder,
 } from "@/lib/file-roots"
+import { connectionsChanged } from "@/lib/connections"
 import {
   clearDraft,
-  FOLDER_EDITOR_URL,
   FOLDERS_READ_FAILED,
   readDraft,
-  reviewsEditedList,
 } from "@/lib/file-roots-draft"
 import { loadFileRoots } from "@/lib/settings"
 
 type FolderReviewState =
   | { status: "preparing" }
-  | { status: "empty" }
+  | { status: "empty"; edited: boolean }
   | { status: "review"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "waiting"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "cancelled" }
@@ -71,8 +69,11 @@ const toUnlock = () =>
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`
 
-/** Reads the signed list, asks the host to identify each folder again, then signs on request. */
-function useFolderReview(device?: FileRootsDevice) {
+/**
+ * Reads the list the editor kept, or the signed one, asks the host to identify each folder again,
+ * then signs on request.
+ */
+function useFolderReview(edited: boolean, device?: FileRootsDevice) {
   const [state, setState] = React.useState<FolderReviewState>({
     status: "preparing",
   })
@@ -90,10 +91,9 @@ function useFolderReview(device?: FileRootsDevice) {
     const requested = async (): Promise<
       { request: GateFileRootsRequest; before?: GateFileRoots } | undefined
     > => {
-      const edited = reviewsEditedList(window.location.search)
       const draft = edited ? readDraft() : undefined
       if (edited && draft === undefined)
-        return void window.location.replace(FOLDER_EDITOR_URL)
+        return void settle({ status: "empty", edited })
       const signed = await loadFileRoots(controller.signal)
       if (controller.signal.aborted) return undefined
       if (signed.status === "unauthenticated") return void toUnlock()
@@ -115,7 +115,7 @@ function useFolderReview(device?: FileRootsDevice) {
           unreachable: false,
         })
       if (signed.value.roots.length === 0)
-        return void settle({ status: "empty" })
+        return void settle({ status: "empty", edited })
       return { request: requestFromSigned(signed.value), before: signed.value }
     }
     void (async () => {
@@ -143,7 +143,7 @@ function useFolderReview(device?: FileRootsDevice) {
         })
     })()
     return () => controller.abort()
-  }, [])
+  }, [edited])
 
   React.useEffect(() => () => signing.current?.abort(), [])
 
@@ -159,6 +159,7 @@ function useFolderReview(device?: FileRootsDevice) {
           if (outcome.status === "closed") {
             clearDraft()
             setState({ status: "saved" })
+            connectionsChanged()
           } else if (outcome.status === "opens")
             setState({ status: "review", folders, strength: "passkey" })
           else if (outcome.status === "expired") toUnlock()
@@ -180,6 +181,7 @@ function useFolderReview(device?: FileRootsDevice) {
       if (outcome.ok) {
         clearDraft()
         setState({ status: "saved" })
+        connectionsChanged()
       } else if (outcome.expired) toUnlock()
       else if ("cancelled" in outcome) setState({ status: "cancelled" })
       else
@@ -201,24 +203,9 @@ function useFolderReview(device?: FileRootsDevice) {
   return { state, sign, cancel }
 }
 
-function BackToSettings() {
-  return (
-    <Link
-      href="/settings"
-      className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-    >
-      <ArrowLeft aria-hidden className="size-4" />
-      Settings
-    </Link>
-  )
-}
-
 function LinkChip() {
   return (
-    <Badge
-      variant="outline"
-      className="gap-1 border-status-warn/40 text-status-warn"
-    >
+    <Badge variant="outline" className="gap-1 border-wait text-wait">
       <Link2 aria-hidden className="size-3" />
       Resolved through a link
     </Badge>
@@ -229,7 +216,7 @@ function LinkBanner({ folders }: { folders: readonly ReviewFolder[] }) {
   const linked = folders.filter(resolvedThroughLink)
   if (linked.length === 0) return null
   return (
-    <Alert role="status" className="border-status-warn/40 text-status-warn">
+    <Alert role="status" className="border-wait text-wait">
       <TriangleAlert aria-hidden />
       <AlertTitle>
         {plural(linked.length, "folder", "folders")} resolved to a different
@@ -241,9 +228,7 @@ function LinkBanner({ folders }: { folders: readonly ReviewFolder[] }) {
             {folder.id} points through a link to {folder.root.path}.
           </span>
         ))}
-        <span className="hidden md:block">
-          Sign only if that is the folder you mean.
-        </span>
+        <span className="block">Sign only if that is the folder you mean.</span>
       </AlertDescription>
     </Alert>
   )
@@ -262,7 +247,7 @@ function Field({
     <div className="flex flex-col gap-0.5">
       <dt className="text-xs text-muted-foreground">{term}</dt>
       <dd
-        className={`font-mono text-sm break-all ${changed ? "text-status-warn" : ""}`}
+        className={`font-mono text-sm break-all ${changed ? "text-wait" : ""}`}
       >
         {children}
       </dd>
@@ -272,27 +257,21 @@ function Field({
 
 function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
   return (
-    <ul aria-label="Folders" className="flex flex-col gap-3 md:hidden">
+    <ul aria-label="Folders" className="flex flex-col divide-y @3xl:hidden">
       {folders.map((folder) => (
-        <li key={folder.id}>
-          <Card>
-            <CardContent className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-sm font-semibold">
-                  {folder.id}
-                </span>
-                {resolvedThroughLink(folder) ? <LinkChip /> : null}
-              </div>
-              <dl className="flex flex-col gap-2">
-                <Field term="Requested">{folder.requested}</Field>
-                <Field term="On the host" changed={resolvedThroughLink(folder)}>
-                  {folder.root.path}
-                </Field>
-                <Field term="Identity">{identity(folder.root)}</Field>
-                <Field term="Trash">{trashPath(folder.root)}</Field>
-              </dl>
-            </CardContent>
-          </Card>
+        <li key={folder.id} className="flex flex-col gap-3 py-4 first:pt-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-sm font-semibold">{folder.id}</span>
+            {resolvedThroughLink(folder) ? <LinkChip /> : null}
+          </div>
+          <dl className="flex flex-col gap-2">
+            <Field term="Requested">{folder.requested}</Field>
+            <Field term="On the host" changed={resolvedThroughLink(folder)}>
+              {folder.root.path}
+            </Field>
+            <Field term="Identity">{identity(folder.root)}</Field>
+            <Field term="Trash">{trashPath(folder.root)}</Field>
+          </dl>
         </li>
       ))}
     </ul>
@@ -301,7 +280,7 @@ function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
 
 function FolderTable({ folders }: { folders: readonly ReviewFolder[] }) {
   return (
-    <div className="hidden rounded-xl border bg-card md:block">
+    <div className="hidden @3xl:block">
       <Table className="[&_td]:align-top [&_td]:whitespace-normal">
         <TableHeader>
           <TableRow>
@@ -322,7 +301,7 @@ function FolderTable({ folders }: { folders: readonly ReviewFolder[] }) {
               <TableCell>
                 <span className="flex flex-col items-start gap-1">
                   <span
-                    className={`font-mono break-all ${resolvedThroughLink(folder) ? "text-status-warn" : ""}`}
+                    className={`font-mono break-all ${resolvedThroughLink(folder) ? "text-wait" : ""}`}
                   >
                     {folder.root.path}
                   </span>
@@ -366,7 +345,9 @@ function FolderReviewBody({
     case "empty":
       return (
         <p role="status" className="text-sm text-muted-foreground">
-          No allowed folders are signed.
+          {state.edited
+            ? "There is no change to review."
+            : "No allowed folders are signed."}
         </p>
       )
     case "cancelled":
@@ -407,73 +388,90 @@ function FolderReviewBody({
           <LinkBanner folders={folders} />
           <FolderCards folders={folders} />
           <FolderTable folders={folders} />
-          <Card>
-            <CardContent className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1">
-                <h2 className="text-sm font-semibold">
-                  {tap ? "What changes" : "What you sign"}
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  The gate replaces the whole list. Folders not listed here stop
-                  being readable.
+          <div className="flex flex-col gap-3 border-t pt-4">
+            <div className="flex flex-col gap-1">
+              <h3 className="text-sm font-semibold">
+                {tap ? "What changes" : "What you sign"}
+              </h3>
+              <p className="text-sm text-muted-foreground">
+                The gate replaces the whole list. Folders not listed here stop
+                being readable.
+              </p>
+              {tap ? null : (
+                <p className="text-sm">
+                  <span className="text-muted-foreground">Challenge · </span>
+                  <span className="font-mono">{challengeCode(challenge)}</span>
                 </p>
-                {tap ? null : (
-                  <p className="text-sm">
-                    <span className="text-muted-foreground">Challenge · </span>
-                    <span className="font-mono">
-                      {challengeCode(challenge)}
-                    </span>
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
-                <Button
-                  variant="ghost"
-                  className="min-h-11 md:min-h-9"
-                  onClick={onCancel}
-                >
-                  Cancel
-                </Button>
-                <ConfirmButton
-                  strength={state.strength}
-                  action={tap ? "Save" : "Sign"}
-                  className="h-12 rounded-xl text-base md:h-9 md:rounded-lg md:text-sm"
-                  busy={waiting}
-                  disabled={!reachable}
-                  onConfirm={onSign}
-                />
-              </div>
-            </CardContent>
-          </Card>
+              )}
+            </div>
+            <div className="flex flex-col-reverse gap-2 @md:flex-row @md:justify-end">
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                disabled={tap && waiting}
+                onClick={onCancel}
+              >
+                Cancel
+              </Button>
+              <ConfirmButton
+                strength={state.strength}
+                action={tap ? "Save" : "Sign"}
+                className="min-h-11"
+                busy={waiting}
+                disabled={!reachable}
+                onConfirm={onSign}
+              />
+            </div>
+          </div>
         </>
       )
     }
   }
 }
 
-function FolderReviewView({ device }: { device?: FileRootsDevice }) {
-  const { state, sign, cancel } = useFolderReview(device)
+/** The folders as the host sees them, and the passkey that signs them. */
+function FolderReviewView({
+  edited = false,
+  device,
+}: {
+  /** Reviews the list the editor kept instead of the signed one. */
+  edited?: boolean
+  device?: FileRootsDevice
+}) {
+  const open = useOpenThing()
+  const { state, sign, cancel } = useFolderReview(edited, device)
   const label = useAuthenticatorLabel()
   const reachable = useReachability() === "reachable"
+  const over = !["preparing", "review", "waiting"].includes(state.status)
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <BackToSettings />
-        <h1 className="text-xl font-semibold tracking-tight">
-          <span className="md:hidden">Allowed folders</span>
-          <span className="hidden md:inline">Review allowed folders</span>
-        </h1>
-      </header>
-      <div className="flex max-w-5xl flex-col gap-4">
-        <FolderReviewBody
-          state={state}
-          label={label}
-          reachable={reachable}
-          onSign={sign}
-          onCancel={cancel}
-        />
-      </div>
-    </>
+    <div className="@container flex flex-col gap-4">
+      <FolderReviewBody
+        state={state}
+        label={label}
+        reachable={reachable}
+        onSign={sign}
+        onCancel={cancel}
+      />
+      {over ? (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            className="min-h-11"
+            onClick={() => open("connections", { connector: "files" })}
+          >
+            Done
+          </Button>
+          {state.status === "saved" ? null : (
+            <Button
+              variant="outline"
+              className="min-h-11"
+              onClick={() => open("folders", {}, { full: true })}
+            >
+              Choose folders
+            </Button>
+          )}
+        </div>
+      ) : null}
+    </div>
   )
 }
 

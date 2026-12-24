@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Today page. Imported by tests only; never by app code
+// Synthetic fixtures for the My day card. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
 import type { CoreApiBrief, CoreApiConfirmCardResponse } from "@eido/schemas"
 import type { PendingIntent } from "../../lib/today"
@@ -62,7 +62,7 @@ const confirmCardResponse = {
   intentId: "intent-extraction-fixture",
   field: "amount",
   created: true,
-  queueHref: "/queue?intent=intent-extraction-fixture",
+  queueHref: "/?open=waiting&intent=intent-extraction-fixture",
 } as const satisfies CoreApiConfirmCardResponse
 
 export { NOW, pendingIntents, briefWith, confirmCardResponse }

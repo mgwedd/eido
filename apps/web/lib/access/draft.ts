@@ -1,6 +1,7 @@
 import {
   ACCESS_AREAS,
   ACCESS_DIAL,
+  ACCESS_EDITIONS,
   ACCESS_HIDES,
   ACCESS_PARTIES,
   ACT_WORDS,
@@ -8,12 +9,14 @@ import {
   areaThing,
   AREA_WORDS,
   decide,
-  dialName,
   groupThing,
   itemThing,
+  joinReading,
   levelWords,
   mostAct,
   noWider,
+  parseThing,
+  SENDER_KINDS,
   type AccessAct,
   type AccessArea,
   type AccessChange,
@@ -22,6 +25,7 @@ import {
   type AccessHide,
   type AccessParty,
   type AccessPlace,
+  type DialTick,
   type GateAccessGroup,
   type GateAccessLine,
   type GateAccessRules,
@@ -63,11 +67,71 @@ export const areasOf = (group: GateAccessGroup): readonly AccessArea[] =>
       ? []
       : ACCESS_AREAS
 
+/** What a line's `thing` is made of: the blanks it fills. */
+export type AccessParts = {
+  area?: AccessArea
+  item?: string
+  topic?: GateAccessGroup
+  who?: GateAccessGroup
+}
+
+/** Undefined when it starts at an area or a group these rules do not have. */
+export function partsOf(
+  rules: GateAccessRules,
+  thing: string
+): AccessParts | undefined {
+  const parsed = parseThing(thing)
+  if (parsed === undefined) return undefined
+  if (parsed.kind === "area") return { area: parsed.area }
+  if (parsed.kind === "item") return { area: parsed.area, item: parsed.id }
+  const groups = rules.groups.filter((group) => parsed.ids.includes(group.id))
+  if (groups.length !== parsed.ids.length) return undefined
+  const topic = groups.find((group) => group.kind === "topic")
+  const who = groups.find((group) => group.kind !== "topic")
+  return {
+    ...(parsed.area === undefined ? {} : { area: parsed.area }),
+    ...(topic === undefined ? {} : { topic }),
+    ...(who === undefined ? {} : { who }),
+  }
+}
+
+/** The `thing` for the blanks filled, or undefined when none is. */
+export function thingOf({
+  area,
+  item,
+  topic,
+  who,
+}: AccessParts): string | undefined {
+  if (item !== undefined && area !== undefined) return itemThing(area, item)
+  const first = topic ?? who
+  if (first === undefined)
+    return area === undefined ? undefined : areaThing(area)
+  return groupThing(first.id, {
+    ...(area === undefined ? {} : { area }),
+    ...(topic === undefined || who === undefined ? {} : { from: who.id }),
+  })
+}
+
+/** The group a `thing` is, when it is one group and nothing else. */
 export const groupOf = (
   rules: GateAccessRules,
   thing: string
 ): GateAccessGroup | undefined =>
   rules.groups.find((group) => groupThing(group.id) === thing)
+
+/** The areas a combination counts in: the one it names, or those all its groups count in. */
+export const areasFor = ({
+  area,
+  topic,
+  who,
+}: AccessParts): readonly AccessArea[] =>
+  ACCESS_AREAS.filter(
+    (one) =>
+      (area === undefined || area === one) &&
+      [topic, who].every(
+        (group) => group === undefined || areasOf(group).includes(one)
+      )
+  )
 
 /** The one place of a thing to show, in `area` when the thing is found there. */
 export function placeOf(
@@ -75,30 +139,45 @@ export function placeOf(
   thing: string,
   area: AccessArea
 ): AccessPlace {
-  const own = ACCESS_AREAS.find((candidate) => areaThing(candidate) === thing)
-  if (own !== undefined) return { area: own, groups: [] }
-  const group = groupOf(rules, thing)
-  if (group !== undefined) {
-    const areas = areasOf(group)
-    return {
-      area: areas.includes(area) ? area : (areas[0] ?? area),
-      groups: [{ id: group.id, sure: 100 }],
-    }
+  const parts = partsOf(rules, thing) ?? {}
+  if (parts.item !== undefined)
+    return { area: parts.area ?? area, groups: [], item: parts.item }
+  const areas = areasFor(parts)
+  return {
+    area: areas.includes(area) ? area : (areas[0] ?? area),
+    groups: [parts.topic, parts.who].flatMap((group) =>
+      group === undefined ? [] : [{ id: group.id, sure: 100 }]
+    ),
   }
-  const at = ACCESS_AREAS.find((candidate) =>
-    thing.startsWith(itemThing(candidate, ""))
-  )
-  return at === undefined
-    ? { area, groups: [] }
-    : { area: at, groups: [], item: thing.slice(itemThing(at, "").length) }
 }
+
+/** A kind of sender reads on from the words before it. */
+const midSentence = (group: GateAccessGroup): string =>
+  group.kind === "sender"
+    ? group.name.charAt(0).toLowerCase() + group.name.slice(1)
+    : group.name
 
 export function nameOf(rules: GateAccessRules, thing: string): string {
   if (thing === "dial") return "The main dial"
-  const { area, item } = placeOf(rules, thing, "email")
+  const { area, item, topic, who } = partsOf(rules, thing) ?? {}
+  const where = area === undefined ? "" : AREA_WORDS[area]
+  if (item !== undefined) return `One item in ${where}`
+  const name =
+    topic === undefined
+      ? who?.name
+      : who === undefined
+        ? topic.name
+        : `${topic.name} from ${midSentence(who)}`
+  if (name === undefined) return where
+  return where === "" ? name : `${name} in ${where}`
+}
+
+/** Whether it names a kind of sender that anyone can be, so a line from it only takes away. */
+export const onlyCloses = (rules: GateAccessRules, thing: string): boolean => {
+  const who = partsOf(rules, thing)?.who
   return (
-    groupOf(rules, thing)?.name ??
-    (item === undefined ? AREA_WORDS[area] : `One item in ${AREA_WORDS[area]}`)
+    who?.kind === "sender" &&
+    !SENDER_KINDS.some((kind) => kind.opens && who.match.includes(kind.id))
   )
 }
 
@@ -120,7 +199,7 @@ export const lineOf = (
   rules.lines.find((line) => line.thing === thing && line.party === party)
 
 /** Puts a line in the place of the pair's own; one that sets nothing is taken out. */
-function withLine(
+export function withLine(
   rules: GateAccessRules,
   pair: AccessPair,
   line: Omit<GateAccessLine, "party" | "thing">
@@ -144,18 +223,42 @@ function withLine(
 const inOrder = (hide: readonly AccessHide[]) =>
   ACCESS_HIDES.filter((kind) => hide.includes(kind))
 
+/**
+ * The most this pair can get, or undefined when that is everything. A kind of sender anyone can be
+ * only takes away, so a line from it never gives more than there is without it.
+ */
+export function readLimit(
+  rules: GateAccessRules,
+  pair: AccessPair,
+  area: AccessArea
+): { see: number; hide: readonly AccessHide[] } | undefined {
+  if (!onlyCloses(rules, pair.thing)) return undefined
+  const without = removeLine(rules, pair)
+  return levelAt(without, placeOf(without, pair.thing, area), pair.party)
+}
+
 export function setReading(
   rules: GateAccessRules,
   pair: AccessPair,
-  reading: { see: number; hide: readonly AccessHide[] }
+  reading: { see: number; hide: readonly AccessHide[] },
+  area: AccessArea
 ): GateAccessRules {
   const act = lineOf(rules, pair)?.act
+  const most = readLimit(rules, pair, area)
+  const { see, hide } =
+    most === undefined ? reading : joinReading(reading, most)
   return withLine(rules, pair, {
-    see: reading.see,
-    hide: inOrder(reading.hide),
+    see,
+    hide: inOrder(hide),
     ...(act === undefined ? {} : { act }),
   })
 }
+
+/** Takes the pair's line out, so it follows the next wider setting again. */
+export const removeLine = (
+  rules: GateAccessRules,
+  pair: AccessPair
+): GateAccessRules => withLine(rules, pair, {})
 
 /** Drops one half of a line, so it follows the next wider setting again. */
 export function resetPart(
@@ -179,13 +282,19 @@ export function resetPart(
   )
 }
 
-/** The most this pair can be allowed to do. A topic is a guess, so it can only hold steps back. */
+/**
+ * The most this pair can be allowed to do. A topic is a guess and some kinds of sender can be
+ * anyone, so those only hold steps back.
+ */
 export function actLimit(
   rules: GateAccessRules,
   pair: AccessPair,
   area: AccessArea
 ): AccessAct {
-  if (groupOf(rules, pair.thing)?.kind !== "topic")
+  if (
+    partsOf(rules, pair.thing)?.topic === undefined &&
+    !onlyCloses(rules, pair.thing)
+  )
     return mostAct(pair.party, placeOf(rules, pair.thing, area).area)
   const without = resetPart(rules, pair, "act")
   return levelAt(without, placeOf(without, pair.thing, area), pair.party).act
@@ -238,9 +347,11 @@ export function drawLine(
 ): GateAccessRules {
   const party = partiesOf(rules).find((known) => known.id === pair.party)
   const level = levelAt(rules, placeOf(rules, pair.thing, area), pair.party)
-  return party?.reads !== true || level.see > 0
+  return party?.reads !== true ||
+    level.see > 0 ||
+    readLimit(rules, pair, area) !== undefined
     ? rules
-    : setReading(rules, pair, { see: DRAWN, hide: ACCESS_HIDES })
+    : setReading(rules, pair, { see: DRAWN, hide: ACCESS_HIDES }, area)
 }
 
 /** Adds a group, or puts it in the place of the one with its id. */
@@ -254,14 +365,19 @@ export const saveGroup = (
     : [...rules.groups, group],
 })
 
-/** Takes a group out, with every line that starts at it. */
+const names = (thing: string, id: string): boolean => {
+  const parsed = parseThing(thing)
+  return parsed?.kind === "group" && parsed.ids.includes(id)
+}
+
+/** Takes a group out, with every line that names it. */
 export const removeGroup = (
   rules: GateAccessRules,
   id: string
 ): GateAccessRules => ({
   ...rules,
   groups: rules.groups.filter((group) => group.id !== id),
-  lines: rules.lines.filter((line) => line.thing !== groupThing(id)),
+  lines: rules.lines.filter((line) => !names(line.thing, id)),
 })
 
 /** The rules with a suggested line in place. Undefined when its group is no longer there. */
@@ -269,24 +385,53 @@ export function withSuggestion(
   rules: GateAccessRules,
   { party, thing, ...line }: GateAccessLine
 ): GateAccessRules | undefined {
-  return thing.startsWith("group:") && groupOf(rules, thing) === undefined
+  return partsOf(rules, thing) === undefined
     ? undefined
     : withLine(rules, { party, thing }, line)
 }
 
+/** Most of two lists are the same objects, so only what differs is looked into. */
+const sameList = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a === b ||
+  (a.length === b.length &&
+    a.every(
+      (one, i) => one === b[i] || JSON.stringify(one) === JSON.stringify(b[i])
+    ))
+
 export const sameRules = (a: GateAccessRules, b: GateAccessRules): boolean =>
-  JSON.stringify(a) === JSON.stringify(b)
+  a.edition === b.edition &&
+  a.dial === b.dial &&
+  sameList(a.groups, b.groups) &&
+  sameList(a.lines, b.lines)
 
 /** Everything the draft changes, for every party in either set of rules. */
 export const changesOf = (
   saved: GateAccessRules,
   draft: GateAccessRules
-): AccessChange[] =>
-  accessChanges(
+): AccessChange[] => {
+  if (saved === draft) return []
+  const same =
+    saved.edition === draft.edition &&
+    saved.dial === draft.dial &&
+    saved.groups === draft.groups
+  const lines = (rules: GateAccessRules, party: string) =>
+    rules.lines.filter((line) => line.party === party)
+  return accessChanges(
     [saved],
     [draft],
-    partiesOf(saved, draft).map((party) => party.id)
+    partiesOf(saved, draft)
+      .map((party) => party.id)
+      .filter((id) => {
+        // A drag moves one party's line, and nothing changes for the others.
+        if (!same) return true
+        const now = lines(draft, id)
+        const was = lines(saved, id)
+        return (
+          now.length !== was.length || now.some((line, i) => line !== was[i])
+        )
+      })
   )
+}
 
 /**
  * How saving is confirmed: the passkey exactly when something opens. Rules eido could not verify
@@ -347,7 +492,7 @@ export function changeWords(
   return [
     ...(saved.dial === draft.dial
       ? []
-      : [`${dialName(saved.dial)} → ${dialName(draft.dial)}.`]),
+      : [`${dialNameOf(saved)} → ${dialNameOf(draft)}.`]),
     ...(more.length === 0
       ? []
       : [`More for ${whoAndWhere(more, named, parties)}.`]),
@@ -360,20 +505,24 @@ export function changeWords(
 
 /** The lines that let more through, or allow more, than the main dial does on its own. */
 export function beyondDial(rules: GateAccessRules): AccessPair[] {
-  const bare: GateAccessRules = { ...rules, lines: [] }
   const areaLines = rules.lines.filter((line) => line.thing.startsWith("area:"))
   return rules.lines
     .filter((line) => {
       const { thing, party } = line
-      const group = groupOf(rules, thing)
-      const areas = group === undefined ? (["email"] as const) : areasOf(group)
+      const parts = partsOf(rules, thing)
+      if (parts === undefined) return false
+      const groups = [parts.topic, parts.who].filter(
+        (group) => group !== undefined
+      )
       // Only the area's line and this one bear on the place, and with 300 groups that is quicker.
       const near: GateAccessRules = {
         ...rules,
+        groups,
         lines: areaLines.includes(line) ? [line] : [...areaLines, line],
       }
-      return areas.some((area) => {
-        const place = placeOf(rules, thing, area)
+      const bare: GateAccessRules = { ...rules, groups, lines: [] }
+      return areasFor(parts).some((area) => {
+        const place = placeOf(near, thing, area)
         const now = levelAt(near, place, party)
         const dial = levelAt(bare, place, party)
         return !noWider(now, dial) || now.act > dial.act
@@ -382,8 +531,13 @@ export function beyondDial(rules: GateAccessRules): AccessPair[] {
     .map(({ thing, party }) => ({ thing, party }))
 }
 
-/** The last stop of the main dial. */
-export const DIAL_MOST = ACCESS_DIAL.length - 1
+/** The main dial's stops as these rules know them: the ones published when they were signed. */
+export const dialOf = (
+  rules: Pick<GateAccessRules, "edition">
+): readonly DialTick[] => ACCESS_EDITIONS[rules.edition - 1] ?? ACCESS_DIAL
+
+export const dialNameOf = (rules: GateAccessRules): string =>
+  dialOf(rules)[rules.dial]?.name ?? "Closed"
 
 /** What a party gets and may do, in a few words. eido reads everything, so it shows its steps only. */
 export const levelText = (party: AccessParty, level: AccessDecision): string =>
@@ -395,18 +549,30 @@ export const sameLevel = (a: AccessDecision, b: AccessDecision): boolean =>
   a.see === b.see &&
   (a.see === 0 || (noWider(a, b) && noWider(b, a)))
 
-/** Every group, then every single item with a line of its own. */
+/** Every group, then every combination and single item with a line of its own. */
 export const extrasOf = (rules: GateAccessRules): string[] => [
-  ...rules.groups.map((group) => groupThing(group.id)),
-  ...new Set(
-    rules.lines
+  ...new Set([
+    ...rules.groups.map((group) => groupThing(group.id)),
+    ...rules.lines
       .map((line) => line.thing)
-      .filter((thing) => thing.startsWith("item:"))
-  ),
+      .filter((thing) => !thing.startsWith("area:")),
+  ]),
 ]
 
+const linesByThing = (
+  rules: GateAccessRules
+): Map<string, GateAccessLine[]> => {
+  const found = new Map<string, GateAccessLine[]>()
+  for (const line of rules.lines) {
+    const lines = found.get(line.thing)
+    if (lines === undefined) found.set(line.thing, [line])
+    else lines.push(line)
+  }
+  return found
+}
+
 /**
- * The few groups the graph has room for: the one selected, then what the draft changes, then the
+ * The few of them the graph has room for: the one selected, then what the draft changes, then the
  * ones with a line. The rest are in the list.
  */
 export function shownExtras(
@@ -415,16 +581,19 @@ export function shownExtras(
   selected: string,
   room: number
 ): { shown: string[]; rest: number } {
-  const all = extrasOf(draft)
-  const linesFrom = (rules: GateAccessRules, thing: string) =>
-    JSON.stringify(rules.lines.filter((line) => line.thing === thing))
-  const drawn = new Set(draft.lines.map((line) => line.thing))
+  const extras = extrasOf(draft)
+  const all =
+    selected.startsWith("area:") || extras.includes(selected)
+      ? extras
+      : [...extras, selected]
+  const was = linesByThing(saved)
+  const now = linesByThing(draft)
   const rank = (thing: string) =>
     thing === selected
       ? 0
-      : linesFrom(saved, thing) !== linesFrom(draft, thing)
+      : JSON.stringify(was.get(thing)) !== JSON.stringify(now.get(thing))
         ? 1
-        : drawn.has(thing)
+        : now.has(thing)
           ? 2
           : 3
   const ranks = new Map(all.map((thing) => [thing, rank(thing)]))

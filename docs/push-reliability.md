@@ -12,13 +12,13 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 
 ## What is pushed, and when
 
-| Event                                    | Payload                                         | Opens         |
-| ---------------------------------------- | ----------------------------------------------- | ------------- |
-| Approvals wait                           | `{v:1, pending:<n>}`                            | `/queue`      |
-| A write did not run                      | `{v:1, execution:<refused, failed or unknown>}` | `/activity`   |
-| A connector stopped until the owner acts | `{v:1, connector:"stopped"}`                    | `/connectors` |
-| A passkey recovery started               | `{v:1, recovery:"started"}`                     | `/unlock`     |
-| Probe                                    | `{v:1, probe:<id>, sentAt}`                     | `/queue`      |
+| Event                                    | Payload                                         | Opens                |
+| ---------------------------------------- | ----------------------------------------------- | -------------------- |
+| Approvals wait                           | `{v:1, pending:<n>}`                            | `/?open=waiting`     |
+| A write did not run                      | `{v:1, execution:<refused, failed or unknown>}` | `/?open=done`        |
+| A connector stopped until the owner acts | `{v:1, connector:"stopped"}`                    | `/?open=connections` |
+| A passkey recovery started               | `{v:1, recovery:"started"}`                     | `/unlock`            |
+| Probe                                    | `{v:1, probe:<id>, sentAt}`                     | `/?open=waiting`     |
 
 - Waiting approvals are pushed at most once a minute, however many arrive.
 - A write that did not run is pushed at once for a decision or a retry, and once for a whole batch. For writes that run without asking it is pushed at once, then at most once a minute, unless a later one ended worse.
@@ -39,7 +39,7 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 | `POST /push/receipts`   | The service worker's upload: `{deviceNow, receipts:[{probe, receivedAt}]}`, max 200. |
 | `GET /push/reliability` | The verdict: counts and `pass`, `fail` or `insufficient`.                            |
 
-All three are reached from the web through `/api/gate/push/...`. There is no probe control in the app: the design has none, so a run is driven with the signed-in session, 20 or more sends over seven days.
+All three are reached from the web through `/api/gate/push/...`. "Send a test alert" in Look, alerts and shortcuts sends one probe, so each press also counts here. A run is driven with the signed-in session, 20 or more sends over seven days.
 
 ## The verdict
 

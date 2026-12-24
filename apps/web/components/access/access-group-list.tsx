@@ -21,9 +21,11 @@ import {
 
 const KINDS = [
   { kind: "area", title: "Areas" },
-  { kind: "person", title: "People" },
-  { kind: "company", title: "Companies" },
+  { kind: "sender", title: "Kinds of sender" },
   { kind: "topic", title: "Topics" },
+  { kind: "company", title: "Companies" },
+  { kind: "person", title: "People" },
+  { kind: "rule", title: "Combined" },
   { kind: "item", title: "Single items" },
 ] as const
 
@@ -38,7 +40,11 @@ export function findThings(
     ...extrasOf(rules),
   ].filter((thing) => nameOf(rules, thing).toLowerCase().includes(wanted))
   const kindOf = (thing: string) =>
-    thing.startsWith("area:") ? "area" : (groupOf(rules, thing)?.kind ?? "item")
+    thing.startsWith("area:")
+      ? "area"
+      : thing.startsWith("item:")
+        ? "item"
+        : (groupOf(rules, thing)?.kind ?? "rule")
   return KINDS.flatMap(({ kind, title }) => {
     const things = all.filter((thing) => kindOf(thing) === kind)
     return things.length === 0 ? [] : [{ title, things }]

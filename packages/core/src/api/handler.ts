@@ -1,5 +1,6 @@
 import { GateUnavailableError } from "@eido/gate"
 import type {
+  AskFound,
   AccessTryAnswer,
   AccessTryRequest,
   CoreApiAccountList,
@@ -44,13 +45,14 @@ import {
   passwordNotice,
 } from "../access/passwords"
 import { ACCESS_TRY_PATH, AccessTryInvalid } from "../access/try"
-import type { AskResult } from "../ask/types"
+import type { AskDeps, AskResult } from "../ask/types"
 import {
   ASK_LEANINGS_PATH,
   ASK_LEANINGS_RESET_PATH,
   askLeaningsResetRoute,
   askLeaningsRoute,
 } from "./ask-leanings-route"
+import { ASK_STOP_PATH, askStopRoute, createAskStops } from "./ask-stops"
 import { assignableAccounts } from "../connectors/accounts"
 import type { KnownAccount } from "../connectors/accounts"
 import type { ObligationStateStore } from "../ledger/obligation-state"
@@ -205,6 +207,13 @@ export interface ApiDeps {
       role: "owner" | "assistant"
       /** Set for a streamed ask: hears the answer's provisional text as it is written. */
       onText?: (delta: string) => void
+      /** Set for a streamed ask: hears what the search found, before the answer's first word. */
+      onFound?: AskDeps["onFound"]
+      /**
+       * Aborts when the caller stops the question (`POST /ask/stop`), and when the caller of a
+       * plain JSON ask goes away. The ask then rejects and stores no answer.
+       */
+      signal: AbortSignal
       /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
       conversationId: string
     }
@@ -331,6 +340,9 @@ function wantsStream(request: Request): boolean {
 /**
  * The streamed answer to `POST /ask`, as server-sent events (one JSON object per event):
  *
+ * - `found`: `AskFound`, the best matches of a search in rank order, at most 5. Sent once, before
+ *   the first `delta`, and only for the owner's own search that matched something. The answer may
+ *   cite others, or none of them. A match whose text looks like an injection attempt has no title.
  * - `delta`: `{ text }`, provisional answer text, in order. It is never a citation tag or a count
  *   the model wrote itself. A client shows it as unchecked and replaces it on `final`.
  * - `final`: the checked `CoreApiAskResponse` (citations, coverage, figures). It is the last event
@@ -341,25 +353,32 @@ function wantsStream(request: Request): boolean {
  * Failures before the first byte (invalid input, no ask configured) are the ordinary JSON errors
  * with their status; once the stream has started the status is already 200, so a failure is an
  * `error` event, with no text from the cause.
+ *
+ * A question stopped with `POST /ask/stop` ends its stream with no further event. A caller that
+ * only goes away stops nothing: a locked phone finds the answer in the thread.
  */
 function askEventStream(
-  run: (onText: (delta: string) => void) => Promise<AskResult>
+  signal: AbortSignal,
+  run: (
+    hears: Required<Pick<AskDeps, "onText" | "onFound">>
+  ) => Promise<AskResult>
 ): Response {
   const encoder = new TextEncoder()
   let open = true
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       const send = (event: string, data: unknown): void => {
-        if (open)
+        if (open && !signal.aborted)
           controller.enqueue(
             encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
           )
       }
       const pump = async (): Promise<void> => {
         try {
-          const result: CoreApiAskResponse = await run((text) =>
-            send("delta", { text })
-          )
+          const result: CoreApiAskResponse = await run({
+            onText: (text) => send("delta", { text }),
+            onFound: (items) => send("found", { items } satisfies AskFound),
+          })
           send("final", result)
         } catch {
           const error: CoreApiError = {
@@ -383,6 +402,12 @@ function askEventStream(
     },
   })
 }
+
+/**
+ * The answer to a request whose caller stopped it or went away: nobody reads it, so it is only
+ * what the request log shows, and it is not a failure.
+ */
+const stopped = (): Response => new Response(null, { status: 499 })
 
 function failure(
   code: ErrorCode,
@@ -478,6 +503,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
   const { profile } = deps
   const basePath = deps.basePath ?? ""
   const allowedHosts = new Set(deps.allowedHosts.map((h) => h.toLowerCase()))
+  const stops = createAskStops()
 
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url)
@@ -689,20 +715,37 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           return failure("invalid_transition", "the collection is archived")
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
+      const { ask } = deps
+      const stopping = stops.begin(validation.value.askId)
       if (wantsStream(request)) {
-        const ask = deps.ask
-        return askEventStream((onText) =>
-          ask(question, { role, onText, conversationId })
+        const { signal } = stopping
+        return askEventStream(signal, (hears) =>
+          ask(question, { role, ...hears, signal, conversationId }).finally(
+            stopping.end
+          )
         )
       }
+      const signal = AbortSignal.any([stopping.signal, request.signal])
       let result: AskResult
       try {
-        result = await deps.ask(question, { role, conversationId })
+        result = await ask(question, { role, signal, conversationId })
       } catch {
+        if (signal.aborted) return stopped()
         return failure("busy", "ask is temporarily unavailable")
+      } finally {
+        stopping.end()
       }
       const body: CoreApiAskResponse = result
       return json(body)
+    }
+
+    if (path === ASK_STOP_PATH && deps.ask !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const result = askStopRoute(stops, await readJson(request))
+      if (result.ok) return new Response(null, { status: 204 })
+      return failure(result.code, "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
     }
 
     if (
@@ -728,9 +771,11 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         deps.voiceTurn,
         await readJson(request),
         (await deps.callerRole?.(request)) ?? "owner",
-        deps.log ?? (() => undefined)
+        deps.log ?? (() => undefined),
+        request.signal
       )
       if (result.ok) return json(result.body)
+      if (result.code === "stopped") return stopped()
       if (result.code === "busy") {
         return failure("busy", "voice is temporarily unavailable")
       }

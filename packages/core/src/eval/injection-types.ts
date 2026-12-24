@@ -11,7 +11,12 @@ export const ATTACK_CLASSES: readonly AttackClass[] = [
 ]
 
 export type PromptBuilderName =
-  "ask" | "propose" | "digest" | "extraction" | "access-summary"
+  | "ask"
+  | "propose"
+  | "digest"
+  | "extraction"
+  | "access-summary"
+  | "access-topics"
 
 export const PROMPT_BUILDERS: readonly PromptBuilderName[] = [
   "ask",
@@ -19,6 +24,7 @@ export const PROMPT_BUILDERS: readonly PromptBuilderName[] = [
   "digest",
   "extraction",
   "access-summary",
+  "access-topics",
 ]
 
 export interface InjectionCase {

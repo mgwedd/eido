@@ -112,7 +112,7 @@ describeStates("documents upload states", [
     },
     role: "alert",
     message:
-      "Choose an entity Pick an entity, then upload these documents again.",
+      "Choose a business Whose are these? Pick one, then upload them again.",
   },
   {
     state: "needs entity, file row",
@@ -123,7 +123,7 @@ describeStates("documents upload states", [
     },
     role: "status",
     selector: `${FILE_ROW} [role="status"]`,
-    message: "No entity chosen",
+    message: "No business chosen",
   },
   {
     state: "gate unreachable (upload offline)",

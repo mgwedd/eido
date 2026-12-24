@@ -22,10 +22,9 @@ import {
 ).IS_REACT_ACT_ENVIRONMENT = true
 
 const replace = vi.fn()
-let pathname = "/"
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
-  usePathname: () => pathname,
+  usePathname: () => "/",
 }))
 vi.mock("next/link", () => ({
   default: ({
@@ -172,7 +171,6 @@ const alertText = () =>
 
 beforeEach(() => {
   replace.mockClear()
-  pathname = "/"
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(NOW)
   container = document.createElement("div")
@@ -424,10 +422,23 @@ describe("RecoveryCancelView", () => {
     expect(JSON.parse(bodyText(cancelCall?.[1]))).toMatchObject({
       approval: { id: "cancel-1" },
     })
-    expect(container.textContent).toContain("Recovery cancelled")
+    expect(status()).toBe("The recovery is cancelled.")
     expect(container.querySelector('[role="group"]')?.textContent).toContain(
       "9876-5432-1ZYX-WVTS"
     )
+
+    // Closing the card or changing its size must not lose a key that is shown once.
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render(<RecoveryCancelView />)
+    expect(container.textContent).toContain("9876-5432-1ZYX-WVTS")
+    act(() => container.querySelector("label")?.click())
+    await click("Continue")
+    expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render(<RecoveryCancelView />)
+    expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
   })
 
   it("keeps the recovery on screen when the gate refuses the cancel", async () => {
@@ -447,7 +458,7 @@ describe("RecoveryCancelView", () => {
   it("says nothing is pending when there is no recovery", async () => {
     setup({ "/passkey/status": () => json(200, SIGNED_IN) })
     await render(<RecoveryCancelView />)
-    expect(status()).toBe("No recovery is pending.")
+    expect(status()).toBe("No one is trying to recover this eido")
     expect(button("Cancel recovery")).toBeUndefined()
   })
 })
@@ -457,21 +468,21 @@ describe("RecoveryBanner", () => {
     "/passkey/status": () => json(200, { ...SIGNED_IN, recovery }),
   })
 
-  it("links a pending recovery to the page that cancels it", async () => {
+  it("links a pending recovery to the card that cancels it", async () => {
     setup(withRecovery(recoveryFixtures.pending))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(alertText()).toContain("Someone started a passkey recovery.")
     expect(container.querySelector("a")?.getAttribute("href")).toBe(
-      "/settings/recovery"
+      "/?open=recovery"
     )
   })
 
   it("says nothing without a pending recovery or once it ran out", async () => {
     setup(withRecovery(undefined))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(container.textContent).toBe("")
     setup(withRecovery(recoveryFixtures.expired))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(container.textContent).toBe("")
   })
 
@@ -485,7 +496,7 @@ describe("RecoveryBanner", () => {
           await vi.advanceTimersByTimeAsync(ms)
         })
       await act(async () => {
-        root.render(<RecoveryBanner />)
+        root.render(<RecoveryBanner open={false} />)
         await vi.advanceTimersByTimeAsync(0)
       })
       await later(60_000)
@@ -507,10 +518,9 @@ describe("RecoveryBanner", () => {
     }
   })
 
-  it("stays out of the way on the recovery page itself", async () => {
-    pathname = "/settings/recovery"
+  it("stays out of the way while the Recovery card is open", async () => {
     setup(withRecovery(recoveryFixtures.pending))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open />)
     expect(container.textContent).toBe("")
   })
 })

@@ -179,7 +179,7 @@ describe("isBriefFromEarlierDay and formatBriefHeaderMeta", () => {
 describe("briefLineHref", () => {
   const obligation = { type: "obligation", id: "7" } as const
 
-  test("a reply leads to the replies list, any other obligation to its Ledger row", () => {
+  test("a reply leads to the replies list, any other obligation to its bill", () => {
     expect(
       briefLineHref({
         kind: "deferred",
@@ -187,19 +187,19 @@ describe("briefLineHref", () => {
         reply: true,
         ledger: obligation,
       })
-    ).toBe("/ledger/replies")
+    ).toBe("/?open=replies")
     expect(
       briefLineHref({ kind: "deferred", text: "a", ledger: obligation })
-    ).toBe("/ledger?obligation=7")
+    ).toBe("/?open=bills&obligation=7")
   })
 
   test("the counted rest leads to the list it came from", () => {
     const more = { kind: "more", text: "2 more", count: 2 } as const
     expect(briefLineHref({ ...more, ledger: { type: "replies" } })).toBe(
-      "/ledger/replies"
+      "/?open=replies"
     )
     expect(briefLineHref({ ...more, ledger: { type: "ledger" } })).toBe(
-      "/ledger"
+      "/?open=bills"
     )
   })
 

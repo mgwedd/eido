@@ -109,12 +109,14 @@ import {
   compactConversation,
   dispatchCommand,
   runDigestSweep,
+  storedSummary,
 } from "./conversation/index"
 import { DEFAULT_DIGEST_IDLE_TTL_MINUTES } from "./conversation/digest"
 import { createProfileStore, readDefaultEntityId } from "./profile/store"
 import type { ProfileStore } from "./profile/store"
 import { createAccessAuditor } from "./access-audit/index"
 import type { AccessAuditor } from "./access-audit/index"
+import { abortable } from "./inference/abortable"
 import { localOnly } from "./inference/queue"
 import type { InferenceQueue } from "./inference/queue"
 import type { ModelClient } from "./inference/types"
@@ -890,7 +892,7 @@ export function createProtonSyncRuntime(
   }
 }
 
-/** The Profile page's label for an Apple calendar account: the connector and the calendar's title. */
+/** The accounts card's label for an Apple calendar account: the connector and the calendar's title. */
 export function appleCalendarLabel(title: string): string {
   return title.trim() === ""
     ? "Apple Calendar"
@@ -899,7 +901,7 @@ export function appleCalendarLabel(title: string): string {
 
 type AppleCalendarSyncRuntime = Omit<AppleCalendarSyncOptions, "onCalendar"> & {
   gate: ConnectorHealthReader
-  /** Called with each enabled calendar the Helper lists, so the Profile page can assign it. */
+  /** Called with each enabled calendar the Helper lists, so the accounts card can assign it. */
   onCalendar?: AppleCalendarSyncOptions["onCalendar"]
   onBatchCommitted?: () => void
   log: DataPlane["log"]
@@ -1642,6 +1644,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     db,
     reader: accessItems,
     model: accessModel,
+    opensArea: ahead.opensArea,
     worthJudging: ahead.worthJudging,
     wanted: ahead.want,
   })
@@ -2105,7 +2108,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       ? {}
       : {
           tryAccess: async (request, signal) =>
-            tryAccess(request, await accessModel(), ahead.terms(), signal),
+            tryAccess(
+              request,
+              await accessModel(),
+              ahead.terms(),
+              accessItems.senders,
+              signal
+            ),
         }),
     getDigestService,
     getModelContextTokens: model.getContextTokens,
@@ -2180,11 +2189,22 @@ export async function serveDataPlane(
           caller: {
             role: AskRole
             onText?: (delta: string) => void
+            onFound?: AskDeps["onFound"]
+            signal: AbortSignal
             conversationId: string
           }
         ) => {
+          const { signal, onFound } = caller
           const onText =
             caller.onText === undefined ? {} : { onText: caller.onText }
+          const turn = {
+            signal,
+            ...onText,
+            // What was found and not cited is for the owner's eyes only.
+            ...(onFound === undefined || caller.role !== "owner"
+              ? {}
+              : { onFound }),
+          }
           const settings: AskSettingsDeps = {
             role: caller.role,
             toolkit: (posture) =>
@@ -2199,8 +2219,9 @@ export async function serveDataPlane(
             if (question.trim() === "/compact") {
               return compactAskResult("Nothing to compact yet")
             }
-            await plane.freshen()
+            const freshened = startFreshen(plane)
             return askPipeline(question, plane.db, await getQueue(), {
+              freshened,
               digest: await getDigestService(),
               settings,
               routing: askRouting(
@@ -2212,7 +2233,7 @@ export async function serveDataPlane(
                 },
                 proposeFromText
               ),
-              ...onText,
+              ...turn,
             })
           }
           const queue = await getQueue()
@@ -2230,15 +2251,16 @@ export async function serveDataPlane(
             thresholdTokens: Math.max(1, Math.floor(askBudgetTokens / 2)),
             keepRecentTokens: Math.max(1, Math.floor(askBudgetTokens / 4)),
           }
+          const stoppable = abortable(queue, signal)
           const command = await dispatchCommand(question, conversationId, {
             store: conversation,
-            queue,
+            queue: stoppable,
             options: compactOptions,
           })
           if (command.handled) {
             return compactAskResult(command.reply)
           }
-          await plane.freshen()
+          const freshened = startFreshen(plane)
           const priorTurns = conversation.getTurns(conversationId)
           const digest = conversation.getConversationDigest(conversationId)
           await conversation.appendTurn(conversationId, {
@@ -2251,9 +2273,19 @@ export async function serveDataPlane(
           const compacted = await compactConversation(
             priorTurns,
             compactOptions,
-            { queue }
+            {
+              queue: stoppable,
+              stored: storedSummary(
+                conversation,
+                conversationId,
+                () => new Date()
+              ),
+            }
           )
+          // From here a stopped turn rejects: its question is stored, and no answer is.
+          signal.throwIfAborted()
           const result = await askPipeline(question, plane.db, queue, {
+            freshened,
             digest: await getDigestService(),
             budgetTokens: askBudgetTokens,
             conversation: compacted.turns,
@@ -2279,7 +2311,7 @@ export async function serveDataPlane(
               }
             ),
             ...(collectionId === null ? {} : { collectionId }),
-            ...onText,
+            ...turn,
           })
           await conversation.appendTurn(conversationId, {
             id: randomUUID(),
@@ -2295,9 +2327,15 @@ export async function serveDataPlane(
   const voiceTurn =
     modelBaseUrl === undefined
       ? undefined
-      : async (transcript: string, caller: VoiceTurnCaller) => {
-          await plane.freshen()
+      : async (
+          transcript: string,
+          caller: VoiceTurnCaller,
+          signal: AbortSignal
+        ) => {
+          const freshened = startFreshen(plane)
           return runVoiceTurn(transcript, caller, {
+            signal,
+            freshened,
             db: plane.db,
             queue: await getQueue(),
             budgetTokens: Math.max(
@@ -2437,7 +2475,7 @@ export async function serveDataPlane(
     ...(proposeFromText === undefined
       ? {}
       : {
-          // The request box; Ask's own propose route has freshened already.
+          // The request box; Ask's own propose route waits for its turn's freshening.
           proposeFromText: async (text, picks) => {
             await plane.freshen()
             return proposeFromText(text, picks)
@@ -2477,6 +2515,18 @@ export async function serveDataPlane(
 /** The checkout's `docs/` directory, which the settings toolkit's `docs` tool reads (ADR 0015). */
 const DOCS_ROOT = fileURLToPath(new URL("../../../docs/", import.meta.url))
 
+/**
+ * Starts reading what changed in Things and Drive, and returns the wait for it (capped by
+ * `plane.freshen`), so a question's other steps run meanwhile and a turn that reads neither
+ * never waits.
+ */
+function startFreshen(plane: Pick<DataPlane, "freshen">): () => Promise<void> {
+  const reading = plane.freshen()
+  // A turn that does not wait leaves a failure unheard.
+  reading.catch(() => undefined)
+  return () => reading
+}
+
 function askPipeline(
   question: string,
   db: DatabaseSync,
@@ -2490,6 +2540,9 @@ function askPipeline(
       | "digest"
       | "settings"
       | "onText"
+      | "onFound"
+      | "signal"
+      | "freshened"
       | "routing"
       | "collectionId"
     >
@@ -2529,7 +2582,9 @@ function askRouting(
   return {
     ...(history === undefined ? {} : { history }),
     chat: (question, _topic, client) => runChat(question, chat, client),
-    ...(propose === undefined ? {} : { propose: (text) => propose(text) }),
+    ...(propose === undefined
+      ? {}
+      : { propose: (text, signal) => propose(text, undefined, signal) }),
     planAssigned: async () =>
       typeof (await inference.routes()).buckets.find((bucket) =>
         bucket.kinds.includes("ask.plan")

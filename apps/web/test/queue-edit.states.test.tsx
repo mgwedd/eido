@@ -51,7 +51,7 @@ describeStates("queue edit before approving", [
     ),
     role: "alert",
     message:
-      "This change moves the request to a different approval tier, so it was not saved. Reject it and ask again instead.",
+      "This change moves the request to a different approval tier, so it was not saved. Turn it down and ask again instead.",
   },
   {
     state: "refused, invalid request",

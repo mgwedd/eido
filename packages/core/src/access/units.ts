@@ -10,6 +10,8 @@ import type { MaterialSource } from "../inference/fence"
 import { looksLikeRoleSender } from "../obligations/senders"
 import { parseAddress } from "../propose/draft-recipients"
 import { areaOf, sourcesOf } from "./areas"
+import { createSenderReader, directHandle } from "./senders"
+import type { SenderKinds, SenderReader } from "./senders"
 import { MAX_TEXT, stillFound, withoutSecrets } from "./text"
 
 // The items the owner's access rules are about (ADR 0023), read from the index: one mail, one
@@ -51,6 +53,11 @@ export interface AccessUnit {
   sources: readonly string[]
   /** Everyone else on it, as mail addresses and phone numbers. */
   addresses: readonly string[]
+  /**
+   * The kinds of sender whoever sent it is, by id. Empty for what has no sender, such as a file or
+   * a payment; undefined when the index cannot tell.
+   */
+  senderKinds: SenderKinds
   who?: string
   /** Every name known on it, for hiding them. */
   names: readonly string[]
@@ -84,7 +91,10 @@ export interface UnitReader {
   refs: (query: UnitQuery) => UnitRef[]
   /** The items at those places, and whether there were more. */
   list: (query: UnitQuery) => { units: AccessUnit[]; more: boolean }
+  senders: SenderReader
 }
+
+type People = Pick<AccessUnit, "addresses" | "senderKinds" | "names" | "who">
 
 type Row = Record<string, unknown>
 
@@ -109,16 +119,13 @@ function addressNames(address: string): string[] {
   return local.split(/[._+-]/u).filter((part) => /^\p{L}{3,}$/u.test(part))
 }
 
-/** The other person of a chat its id says is direct, or undefined for a group. */
-const directHandle = (chat: string): string | undefined =>
-  string(chat.split(";-;")[1])
-
 export function createUnitReader(
   db: DatabaseSync,
   /** The owner's own addresses. They are on everything, so they say nothing about an item. */
   own: () => ReadonlySet<string>
 ): UnitReader {
   const nameOf = counterpartyReader(db)
+  const senders = createSenderReader(db, own)
   const placeholders = (list: readonly string[]): string =>
     list.map(() => "?").join(", ")
 
@@ -132,9 +139,7 @@ export function createUnitReader(
         .get(ref, source)?.["sha256"]
     )
 
-  function mailPeople(
-    sha256: string
-  ): Pick<AccessUnit, "addresses" | "names" | "who"> | undefined {
+  function mailPeople(sha256: string): People | undefined {
     const mine = own()
     const rows = db
       .prepare(
@@ -181,6 +186,7 @@ export function createUnitReader(
           party.address)
     return {
       addresses,
+      senderKinds: senders.ofMail(sha256),
       names: [...names],
       ...(who === undefined ? {} : { who: who.slice(0, MAX_WHO) }),
     }
@@ -214,8 +220,9 @@ export function createUnitReader(
     if (area === undefined) return undefined
     const sha256 = String(row["sha256"])
     const parent = string(row["attachment_of"])
-    let people: Pick<AccessUnit, "addresses" | "names" | "who"> | undefined = {
+    let people: People | undefined = {
       addresses: [],
+      senderKinds: [],
       names: [],
     }
     if (area === "email") {
@@ -297,6 +304,7 @@ export function createUnitReader(
       ref: { kind: "texts", chat, day },
       sources,
       addresses,
+      senderKinds: senders.ofChat(chat, addresses),
       ...(addresses.length === 0
         ? {}
         : { who: addresses.join(", ").slice(0, MAX_WHO) }),
@@ -328,6 +336,7 @@ export function createUnitReader(
       ref: { kind: "transaction", transaction: String(row["id"]) },
       sources: [],
       addresses: [],
+      senderKinds: [],
       ...(party === "" ? {} : { who: party }),
       names: [],
       when: String(row["posted_at"]),
@@ -476,6 +485,7 @@ export function createUnitReader(
     )
 
   return {
+    senders,
     ofDocument,
     read,
     refs,

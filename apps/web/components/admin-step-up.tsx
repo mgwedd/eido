@@ -27,7 +27,7 @@ import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import type { GateOutcome } from "@/lib/admin/gate"
-import { loadElevation, stepUp } from "@/lib/admin/elevation"
+import { loadElevation, remaining, stepUp } from "@/lib/admin/elevation"
 import type { SubmitOutcome } from "@/lib/admin/control"
 
 /** What the prompt shows: confirm a step-up, sign one change, or tap to close something. */
@@ -249,14 +249,9 @@ type AdminContextValue = {
     run: () => Promise<GateOutcome<T>>
   ) => Promise<AdminResult<T>>
   /**
-   * Runs an action that only takes something away (stop, remove): no passkey first. The gate has
-   * the last word, so a route that still wants a step-up gets one.
+   * For what only takes something away (stop, remove): says what goes and does it on a tap, with
+   * no passkey (ADR 0023). Resolves `cancelled` when closed.
    */
-  closing: <T>(
-    action: string,
-    run: () => Promise<GateOutcome<T>>
-  ) => Promise<AdminResult<T>>
-  /** Says what will be taken away and does it on a tap. Resolves `cancelled` when closed. */
   tapped: <T>(
     change: {
       action: string
@@ -288,8 +283,26 @@ export function useAdmin(): AdminContextValue {
   return value
 }
 
-/** Holds the step-up for every Admin page and renders the one prompt they share. */
-export function AdminProvider({
+/** "Elevated · 4:12", counting down each second while the step-up lasts. */
+export function ElevatedChip() {
+  const { elevatedUntil } = useAdmin()
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    if (elevatedUntil === null) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [elevatedUntil])
+  if (elevatedUntil === null) return null
+  return (
+    <Badge variant="secondary" className="gap-1 font-mono tabular-nums">
+      <Lock aria-hidden className="size-3" />
+      Elevated · {remaining(elevatedUntil, now)}
+    </Badge>
+  )
+}
+
+/** Holds the step-up for every card and renders the one prompt they share. */
+function StepUpScope({
   children,
   onElevated,
 }: {
@@ -328,7 +341,7 @@ export function AdminProvider({
   }, [until])
 
   const sessionEnded = React.useCallback(() => {
-    router.push(expiredUnlockUrl(pathname))
+    router.push(expiredUnlockUrl(pathname + window.location.search))
   }, [router, pathname])
 
   const close = React.useCallback((done: boolean) => {
@@ -364,25 +377,6 @@ export function AdminProvider({
     [close, onElevated, sessionEnded]
   )
 
-  /** Runs it, and once more after a step-up when the gate answers that it needs one. */
-  const attempt = React.useCallback(
-    async <T,>(
-      action: string,
-      run: () => Promise<GateOutcome<T>>,
-      phase: "idle" | "expired"
-    ): Promise<AdminResult<T>> => {
-      let outcome = await run()
-      if (outcome.kind === "step-up") {
-        setUntil(null)
-        if (!(await askStepUp(action, phase))) return { kind: "cancelled" }
-        outcome = await run()
-      }
-      if (outcome.kind === "expired") sessionEnded()
-      return outcome
-    },
-    [askStepUp, sessionEnded]
-  )
-
   const elevated = React.useCallback(
     async <T,>(
       action: string,
@@ -391,15 +385,16 @@ export function AdminProvider({
       const live = until !== null && Date.parse(until) > Date.now()
       if (!live && !(await askStepUp(action, "idle")))
         return { kind: "cancelled" }
-      return attempt(action, run, "expired")
+      let outcome = await run()
+      if (outcome.kind === "step-up") {
+        setUntil(null)
+        if (!(await askStepUp(action, "expired"))) return { kind: "cancelled" }
+        outcome = await run()
+      }
+      if (outcome.kind === "expired") sessionEnded()
+      return outcome
     },
-    [askStepUp, attempt, until]
-  )
-
-  const closing = React.useCallback(
-    <T,>(action: string, run: () => Promise<GateOutcome<T>>) =>
-      attempt(action, run, "idle"),
-    [attempt]
+    [askStepUp, sessionEnded, until]
   )
 
   /** Shows one change and, once confirmed, sends it. */
@@ -437,12 +432,11 @@ export function AdminProvider({
     () => ({
       elevatedUntil: until,
       elevated,
-      closing,
       signed,
       tapped,
       sessionEnded,
     }),
-    [until, elevated, closing, signed, tapped, sessionEnded]
+    [until, elevated, signed, tapped, sessionEnded]
   )
 
   return (
@@ -457,4 +451,13 @@ export function AdminProvider({
       />
     </AdminContext.Provider>
   )
+}
+
+/**
+ * Every card that needs the step-up brings a provider. Inside another it steps aside, so one
+ * passkey unlocks every card under it and only one prompt can show.
+ */
+export function AdminProvider(props: React.ComponentProps<typeof StepUpScope>) {
+  const outer = React.useContext(AdminContext)
+  return outer === null ? <StepUpScope {...props} /> : <>{props.children}</>
 }

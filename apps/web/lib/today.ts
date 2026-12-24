@@ -100,15 +100,6 @@ export function pendingLabel(
   }
 }
 
-/** "Sunday, October 18" for the calendar date `now` has on this device. */
-export function formatToday(now: Date): string {
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  }).format(now)
-}
-
 /** "2 items need you", "1 item needs you" or "Nothing needs you". */
 export function needsYouSummary(count: number): string {
   if (count === 0) return "Nothing needs you"

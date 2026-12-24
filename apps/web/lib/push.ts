@@ -258,19 +258,8 @@ export async function checkedChallenge(
 export async function loadPushStatus(device: PushDevice): Promise<PushStatus> {
   const availability = pushAvailability(device)
   if (availability !== "available") return { status: availability }
-  let listed: string[]
-  try {
-    const response = await tracedFetch(`${PUSH_URL}/subscriptions`, {
-      cache: "no-store",
-    })
-    if (response.status === 401) return { status: "unauthenticated" }
-    if (!response.ok) return { status: "error" }
-    const parsed = validateGatePushSubscriptionList(await response.json())
-    if (!parsed.ok) return { status: "error" }
-    listed = parsed.value.subscriptions.map(({ id }) => id)
-  } catch (error) {
-    return { status: error instanceof TypeError ? "offline" : "error" }
-  }
+  const listed = await readSubscriptions()
+  if (listed.status !== "ready") return listed
   const stored = storedPushRegistration()
   let subscription: PushSubscriptionLike | null
   try {
@@ -280,10 +269,71 @@ export async function loadPushStatus(device: PushDevice): Promise<PushStatus> {
   }
   return subscription !== null &&
     stored !== null &&
-    listed.includes(stored.id) &&
+    listed.ids.includes(stored.id) &&
     subscription.toJSON().endpoint === stored.endpoint
     ? { status: "subscribed", id: stored.id }
     : { status: "unsubscribed" }
+}
+
+/** One browser the gate sends alerts to. The gate gives its id only. */
+export type PushTarget = { id: string; here: boolean }
+
+export type PushTargets =
+  | { status: "ready"; targets: PushTarget[] }
+  | { status: "offline" | "error" | "unauthenticated" }
+
+async function readSubscriptions(): Promise<
+  | { status: "ready"; ids: string[] }
+  | { status: "offline" | "error" | "unauthenticated" }
+> {
+  try {
+    const response = await tracedFetch(`${PUSH_URL}/subscriptions`, {
+      cache: "no-store",
+    })
+    if (response.status === 401) return { status: "unauthenticated" }
+    if (!response.ok) return { status: "error" }
+    const parsed = validateGatePushSubscriptionList(await response.json())
+    return parsed.ok
+      ? { status: "ready", ids: parsed.value.subscriptions.map(({ id }) => id) }
+      : { status: "error" }
+  } catch (error) {
+    return { status: error instanceof TypeError ? "offline" : "error" }
+  }
+}
+
+/** Every browser that gets alerts, this one first. */
+export async function loadPushTargets(): Promise<PushTargets> {
+  const read = await readSubscriptions()
+  if (read.status !== "ready") return read
+  const here = storedPushRegistration()?.id
+  return {
+    status: "ready",
+    targets: read.ids
+      .map((id) => ({ id, here: id === here }))
+      .sort((a, b) => Number(b.here) - Number(a.here)),
+  }
+}
+
+/** Sends one test alert to every browser that gets alerts; the answer is how many took it. */
+export async function sendTestAlert(): Promise<PushResult<number>> {
+  const sent = await call("/probe", {})
+  if (!sent.ok) return sent
+  const accepted = acceptedSends(sent.value)
+  return accepted === undefined
+    ? fail(MESSAGES.unreadable)
+    : { ok: true, value: accepted }
+}
+
+/** How many sends a push service took (`{sends: [{status}]}`), or undefined for another shape. */
+function acceptedSends(value: unknown): number | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const sends: unknown = Reflect.get(value, "sends")
+  if (!Array.isArray(sends)) return undefined
+  return sends.filter((send: unknown) => {
+    if (typeof send !== "object" || send === null) return false
+    const status: unknown = Reflect.get(send, "status")
+    return typeof status === "number" && status >= 200 && status < 300
+  }).length
 }
 
 /**
@@ -403,13 +453,17 @@ export async function subscribePush(
   return { ok: true, value: { status: "subscribed", id } }
 }
 
-/** Turns push off: the gate forgets the subscription first, then the browser drops it. */
+/**
+ * Turns push off for one registration: the gate forgets it first, then the browser drops it.
+ * `device` is null for a registration of another browser, where only the gate can act.
+ */
 export async function unsubscribePush(
-  device: PushDevice,
+  device: PushDevice | null,
   id: string
 ): Promise<PushResult<PushStatus>> {
   const removed = await call(`/${encodeURIComponent(id)}/remove`, {})
   if (!removed.ok) return removed
+  if (device === null) return { ok: true, value: { status: "unsubscribed" } }
   storePushRegistration(null)
   try {
     await (

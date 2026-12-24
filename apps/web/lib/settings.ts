@@ -1,4 +1,3 @@
-import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateAuditChainStatus,
@@ -7,14 +6,12 @@ import {
   validateGatePasskeyList,
   type GateAuditChainStatus,
   type GateBackupStatus,
-  type GateFileRoots,
   type GatePasskeyList,
 } from "@eido/schemas"
 
 export type Passkey = GatePasskeyList["passkeys"][number]
 export type ChainStatus = GateAuditChainStatus
 export type BackupStatus = GateBackupStatus
-export type FileRoots = GateFileRoots
 
 export const PASSKEYS_URL = "/api/gate/passkeys"
 export const BACKUP_STATUS_URL = "/api/gate/backup/status"
@@ -64,12 +61,6 @@ export const loadAuditChain = (signal: AbortSignal) =>
 export const loadFileRoots = (signal: AbortSignal) =>
   loadSection(FILE_ROOTS_URL, validateGateFileRoots, signal)
 
-/** "1 allowed folder", "3 allowed folders", "No allowed folders". */
-export function folderCount(count: number): string {
-  if (count === 0) return "No allowed folders"
-  return `${count} allowed ${count === 1 ? "folder" : "folders"}`
-}
-
 /** First eight hex characters of the credential fingerprint: enough to tell keys apart. */
 export function shortFingerprint(fingerprint: string): string {
   return fingerprint.slice(0, 8)
@@ -95,19 +86,16 @@ export function revocable(
     : others.some((p) => p.kind !== "device")
 }
 
-/** Revokes a key. It only takes access away, so it needs the session and no passkey (ADR 0023). */
-export const revokePasskey = (
-  fingerprint: string
-): Promise<GateOutcome<GatePasskeyList>> =>
-  callGate("/passkeys/revoke", validateGatePasskeyList, {
-    method: "POST",
-    body: { fingerprint },
-  })
+/** The signed ceremony's payload for revoking this key, as the gate prepares it. */
+export const revokePayload = (fingerprint: string) =>
+  ({ action: "passkey.revoke", fingerprint }) as const
 
 export function chainSummary(status: ChainStatus): string {
   if (status.ok)
-    return status.rows === 1 ? "OK, 1 row" : `OK, ${status.rows} rows`
-  return `Broken at sequence ${status.brokenAtSeq}`
+    return status.rows === 1
+      ? "Complete, 1 step"
+      : `Complete, ${status.rows} steps`
+  return `Broken at step ${status.brokenAtSeq}`
 }
 
 const CHAIN_REASONS: Readonly<Record<string, string>> = {

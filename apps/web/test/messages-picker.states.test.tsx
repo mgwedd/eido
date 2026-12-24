@@ -88,7 +88,7 @@ describeStates("Messages conversation picker", [
       ),
     settle: loaded,
     role: "alert",
-    message: "Can't reach the Messages reader on the Mac.",
+    message: "The Messages reader on the Mac is not answering.",
   },
   {
     state: "populated, nothing changed",

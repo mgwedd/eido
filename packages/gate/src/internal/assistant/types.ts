@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { GateAccessRules } from "@eido/schemas"
+import type { StepRules } from "../decisions/places"
 import type { Handler } from "../http"
 import type { MailSender } from "../mail-senders"
 import type { Policy } from "../policy"
@@ -7,8 +7,8 @@ import type { AssistantWork } from "./work"
 
 // What the remote assistant's tools share: what a call gets and what it answers.
 
-/** How the old access table had a tool's proposals approved (ADR 0019). */
-export type ProposalApproval = "each" | "policy" | "auto" | "rules"
+/** The owner's rules in force: the layers every reading and step is decided by. */
+export type AccessNow = Pick<StepRules, "layers" | "carried">
 
 export type AssistantContext = {
   db: DatabaseSync
@@ -19,7 +19,7 @@ export type AssistantContext = {
    * The rules in force, read each time they are asked for: a line the owner closes while a call is
    * running holds for the rest of that call.
    */
-  layers: () => readonly GateAccessRules[]
+  access: () => AccessNow
   /** The gate's data-plane handler; reads are synthetic GETs against it. */
   dataPlane: Handler
   notifyPending?: () => void

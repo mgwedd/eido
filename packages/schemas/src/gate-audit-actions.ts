@@ -42,6 +42,9 @@ const LABELS = {
   "undo.replayed": "Already undone, so not undone again",
   "undo.outcome_unknown": "Can't tell whether an undo went through",
   "alert.hash_mismatch": "Stopped a change that no longer matched its record",
+  "altered.resend_proposed":
+    "Put back what you approved, for you to approve again",
+  "altered.discarded": "You discarded a change that had been altered",
   "alert.approval_mismatch":
     "Stopped an approval that did not match what was shown",
   "approval.batch": "You approved several changes at once",
@@ -185,6 +188,8 @@ const FAMILIES = {
   "execute.failed.": "Did not work",
   "undo.refused.": "Not undone",
   "undo.failed.": "Undo did not work",
+  "altered.resend_refused.": "Did not put back what you approved",
+  "altered.discard_refused.": "Nothing to discard",
   "approval.refused.": "Your approval was refused",
   "approval.batch_refused.": "Approving several changes was refused",
   "approval.reject_refused.": "Your rejection was refused",

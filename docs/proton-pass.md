@@ -32,15 +32,15 @@ This copy does not update itself. To update, install the new `pass-cli`, repeat 
 
 ## 3. In eido
 
-Open Settings, Proton Pass.
+Open Proton Pass from Connections.
 
 1. Paste the access token, give its expiry date and sign with your passkey. eido stores the token in the gate's vault.
 2. Press "Choose from Proton Pass" to list the items the token can see, by title.
 3. For each vendor, pick the item and the field, then sign.
 4. Press "Test". It reads each key once and says whether it worked.
 
-A vendor with no item keeps using the key typed on Admin, Inference, if there is one. A vendor with an item never does: if Pass cannot be read, the request runs on the local model.
+A vendor with no item keeps using the key typed on the AI model card, if there is one. A vendor with an item never does: if Pass cannot be read, the request runs on the local model.
 
 ## Turning it off
 
-Take the items off and sign, or choose "Remove the token". Then revoke the token in Proton Pass. Removing the two lines from `stack.env` stops the gate from running `pass-cli` at all.
+Take the items off, or choose "Remove the token". Taking something away takes a tap, not your passkey. Then revoke the token in Proton Pass. Removing the two lines from `stack.env` stops the gate from running `pass-cli` at all.

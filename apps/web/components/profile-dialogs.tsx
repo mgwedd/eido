@@ -48,7 +48,7 @@ import {
 } from "@/lib/profile"
 
 const TIP_TAG =
-  "The tag starts every calendar invitation and title for that entity."
+  "The tag starts every calendar invitation and title for that business."
 
 const KINDS: readonly { value: EntityKind; label: string }[] = [
   { value: "personal", label: "Personal" },
@@ -139,7 +139,7 @@ function TextField({
 >) {
   return (
     <Field data-invalid={error ? true : undefined}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-1">
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         {tip ? <InfoTip label={tip.label}>{tip.text}</InfoTip> : null}
       </div>
@@ -244,7 +244,7 @@ function YouForm({
         autoComplete="name"
       />
       <Field data-invalid={form.errors.timezone ? true : undefined}>
-        <FieldLabel htmlFor="profile-timezone">Timezone</FieldLabel>
+        <FieldLabel htmlFor="profile-timezone">Time zone</FieldLabel>
         <Select
           value={timezone}
           items={items}
@@ -273,7 +273,7 @@ function YouForm({
       </Field>
       {profile ? (
         <Field data-invalid={form.errors.signature ? true : undefined}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
             <FieldLabel htmlFor="profile-signature">Sign-off</FieldLabel>
             <InfoTip label="About Sign-off">
               Added to the end of every draft Eido writes for you.
@@ -415,7 +415,8 @@ function EntityForm({
     onClose()
   })
   const nameOf = (id: string) =>
-    entities.find((candidate) => candidate.id === id)?.name ?? "another entity"
+    entities.find((candidate) => candidate.id === id)?.name ??
+    "another business"
 
   async function save(): Promise<FormResult | FieldErrors> {
     const local = checkEntityForm({ name, tag })
@@ -469,7 +470,7 @@ function EntityForm({
     <FormDialog
       open
       onOpenChange={(open) => !open && onClose()}
-      title={entity ? `Edit ${entity.name}` : "Add entity"}
+      title={entity ? `Edit ${entity.name}` : "Add business"}
       saving={form.saving}
       failed={form.failed}
       onSubmit={() => void submit(save)}
@@ -482,7 +483,7 @@ function EntityForm({
             disabled={form.saving}
             onClick={() => void remove()}
           >
-            Remove entity
+            Remove business
           </Button>
         ) : null
       }

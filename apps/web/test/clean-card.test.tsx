@@ -492,7 +492,7 @@ describeStates("clean card", [
   {
     state: "empty",
     render: card,
-    role: "alert",
+    role: "status",
     message: null,
   },
   {
@@ -500,7 +500,7 @@ describeStates("clean card", [
     render: card,
     fetch: { kind: "network-failure" },
     settle: clean,
-    role: "alert",
+    role: "status",
     message: "Your Mac isn’t answering. Check that it’s on and connected.",
   },
   {
@@ -508,7 +508,7 @@ describeStates("clean card", [
     render: card,
     fetch: { kind: "response", status: 401 },
     settle: clean,
-    role: "alert",
+    role: "status",
     message: "Your session ended. Sign in again.",
   },
   {
@@ -516,7 +516,7 @@ describeStates("clean card", [
     render: card,
     fetch: { kind: "response", status: 500 },
     settle: clean,
-    role: "alert",
+    role: "status",
     message: "eido can’t do that right now. Try again.",
   },
 ])

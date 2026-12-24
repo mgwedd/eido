@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { OpenThingProvider } from "../components/things/context"
 import { ProfileView } from "../components/profile-view"
 import {
   calendarToRental,
@@ -89,9 +90,9 @@ const settle = () =>
     await new Promise<void>((r) => setTimeout(r, 0))
   })
 
-async function render() {
+async function render(size?: "card" | "full") {
   await act(async () => {
-    root.render(<ProfileView />)
+    root.render(<ProfileView size={size} />)
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
@@ -140,17 +141,13 @@ test("shows the stored profile, entities and the assistant address", async () =>
   expect(text).toContain(SEND_FROM)
 })
 
-test("the assistant address has no edit control and no input", async () => {
+test("the assistant address has no control", async () => {
   await render()
-  const card = [...container.querySelectorAll('[role="group"]')].find(
-    (c) => c.querySelector("h2")?.textContent === "Assistant identity"
+  const row = [...container.querySelectorAll("li")].find((li) =>
+    li.textContent?.includes(SEND_FROM)
   )
-  expect(card?.querySelectorAll("input, textarea")).toHaveLength(0)
-  expect(
-    [...(card?.querySelectorAll("button") ?? [])].map((b) =>
-      b.getAttribute("aria-label")
-    )
-  ).toEqual(["About Sends as"])
+  expect(row?.textContent).toBe(`${SEND_FROM}Sends your email`)
+  expect(row?.querySelectorAll("input, textarea, button, a")).toHaveLength(0)
 })
 
 test("the page asks for no credential and has no working-hours control", async () => {
@@ -226,16 +223,16 @@ test("an entity whose tag another entity uses is rejected on the tag field", asy
       { status: 409 }
     )
   await render()
-  await click("Add entity")
+  await click("Add business")
   type("entity-name", "Garage")
   type("entity-tag", "Rental")
   await click("Save")
-  expect(document.body.textContent).toContain("Another entity uses this tag.")
+  expect(document.body.textContent).toContain("Another business uses this tag.")
 })
 
 test("an over-length tag is rejected before any request", async () => {
   await render()
-  await click("Add entity")
+  await click("Add business")
   type("entity-name", "Garage")
   type("entity-tag", "x".repeat(25))
   await click("Save")
@@ -259,11 +256,11 @@ test("removing a referenced entity says what references it and keeps it", async 
     )
   await render()
   await click("Edit Personal")
-  await click("Remove entity")
+  await click("Remove business")
   expect(document.body.textContent).toContain(
     "Not removed. Still used by assigned accounts."
   )
-  expect(byLabel("Remove entity")).toBeDefined()
+  expect(byLabel("Remove business")).toBeDefined()
 })
 
 test("saving an entity form with a new account assigns it", async () => {
@@ -374,9 +371,9 @@ test("Cancel closes the dialog without a write", async () => {
 test("a first run asks for name and timezone only, then creates the profile", async () => {
   overrides["GET /profile"] = () => Response.json({})
   await render()
-  expect(container.textContent).toContain("Add your name and timezone.")
-  expect(container.textContent).not.toContain("Email addresses")
-  await click("Edit you")
+  expect(container.textContent).toContain("Add your name and time zone.")
+  expect(container.textContent).not.toContain("Your email addresses")
+  await click("Set up your profile")
   expect(document.body.textContent).toContain("Set up your profile")
   expect(document.body.querySelector("#profile-signature")).toBeNull()
   type("profile-display-name", "Sam New")
@@ -447,7 +444,7 @@ test("adding an entity sends its type, name and tag", async () => {
       { status: 201 }
     )
   await render()
-  await click("Add entity")
+  await click("Add business")
   type("entity-name", " Garage ")
   type("entity-tag", "Garage")
   await click("Save")
@@ -480,18 +477,18 @@ test("removing an unreferenced entity deletes it and closes the dialog", async (
     new Response(null, { status: 204 })
   await render()
   await click("Edit Rental")
-  await click("Remove entity")
+  await click("Remove business")
   expect(writes().map((w) => `${w.method} ${w.path}`)).toEqual([
     `DELETE /entities/${rental.id}`,
   ])
-  expect(byLabel("Remove entity")).toBeUndefined()
+  expect(byLabel("Remove business")).toBeUndefined()
 })
 
 test("a failed removal that is not a reference says to retry", async () => {
   overrides[`DELETE /entities/${rental.id}`] = () => failing()
   await render()
   await click("Edit Rental")
-  await click("Remove entity")
+  await click("Remove business")
   expect(document.body.textContent).toContain("Not removed. Retry.")
 })
 
@@ -624,4 +621,51 @@ test("an unreadable default is marked unavailable and offers no select", async (
   await render()
   expect(container.querySelector('[data-slot="default-entity"]')).toBeNull()
   expect(container.textContent).toContain("Unavailable")
+})
+
+test("the card shows who you are and opens the rest full size", async () => {
+  const open = vi.fn()
+  await act(async () => {
+    root.render(
+      <OpenThingProvider value={open}>
+        <ProfileView size="card" />
+      </OpenThingProvider>
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  const rows = [...container.querySelectorAll("li")].map((li) => li.textContent)
+  expect(rows).toContain("NameSam Example")
+  expect(rows).toContain("Time zoneEurope/Zurich")
+  expect(rows).toContain("Emailsam@mail.example.invalid and 1 more")
+  expect(signOutLink()).toBeDefined()
+  await click("Addresses and businesses")
+  expect(open).toHaveBeenCalledWith("you", {}, { full: true })
+})
+
+test("the card edits you and picks the default business at once", async () => {
+  await render("card")
+  await click("Edit you")
+  type("profile-display-name", "Sam B")
+  await click("Save")
+  expect(writes()[0]?.body).toMatchObject({ displayName: "Sam B" })
+  expect(
+    container.querySelector('[data-slot="default-entity"] [role="combobox"]')
+  ).not.toBeNull()
+})
+
+test("the card of an owner with no profile, address or business offers to set one up", async () => {
+  overrides["GET /profile"] = () => Response.json({})
+  overrides["GET /entities"] = () => Response.json({ entities: [] })
+  overrides["GET /entity-assignments"] = () =>
+    Response.json({ assignments: [] })
+  await render("card")
+  expect(container.querySelectorAll("li")).toHaveLength(0)
+  expect(container.textContent).toContain("Add your name and time zone.")
+  expect(byLabel("Set up your profile")).toBeDefined()
+})
+
+test("sign out is there even when the profile cannot be read", async () => {
+  overrides["GET /entities"] = () => failing()
+  await render("card")
+  expect(signOutLink()?.getAttribute("href")).toBe("/auth/logout")
 })

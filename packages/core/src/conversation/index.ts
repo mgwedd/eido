@@ -6,10 +6,19 @@ export {
   compactConversation,
   summarizeTurns,
 } from "./compact"
-export type { CompactDeps, Summarized, SummaryStart } from "./compact"
+export type {
+  CompactDeps,
+  StoredSummary,
+  Summarized,
+  SummaryStart,
+} from "./compact"
 export { compactReply, dispatchCommand, runCompactCommand } from "./command"
 export type { CommandOutcome, CompactCommandContext } from "./command"
-export { DEFAULT_DIGEST_IDLE_TTL_MINUTES, runDigestSweep } from "./digest"
+export {
+  DEFAULT_DIGEST_IDLE_TTL_MINUTES,
+  runDigestSweep,
+  storedSummary,
+} from "./digest"
 export type {
   ConversationConfig,
   DigestSweepDeps,

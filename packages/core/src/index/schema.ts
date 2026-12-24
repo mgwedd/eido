@@ -529,6 +529,9 @@ CREATE INDEX mail_addresses_address ON mail_addresses(lower(trim(address)), role
   // `password_finds` lists the items someone wrote a password in, and never the password:
   // `seen_at` once the owner put the reminder away. `password_notice` holds the last document
   // looked at, which starts at what is stored now, and whether the owner turned the reminder off.
+  // `mail_sent` names the stored mails that were read from a sent folder. Only those say whom the
+  // owner wrote to: a From line that names the owner can be forged. The sent streams start over
+  // once to fill it: what is stored is not stored again.
   `
 CREATE TABLE access_items (
   item TEXT PRIMARY KEY CHECK (length(item) > 0),
@@ -566,6 +569,11 @@ CREATE TABLE password_notice (
 );
 INSERT INTO password_notice (id, scanned)
   SELECT 1, COALESCE(max(rowid), 0) FROM document_text;
+CREATE TABLE mail_sent (
+  sha256 TEXT PRIMARY KEY REFERENCES documents(sha256)
+);
+DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
+  OR (connector = 'proton' AND stream = 'Sent');
 `,
 ]
 

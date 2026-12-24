@@ -36,7 +36,7 @@ export async function loadNotRun(signal: AbortSignal): Promise<NotRunLoad> {
     : result
 }
 
-/** How long a write that did not go through asks for the owner on Today, after its last try. */
+/** How long a write that did not go through asks for the owner on My day, after its last try. */
 const NEEDS_OWNER_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
@@ -84,21 +84,16 @@ export function notRunSummary(items: readonly NotRunItem[]): {
   }
 }
 
-/** The "Did not run" section of Activity. */
-export const NOT_RUN_ANCHOR = "did-not-run"
+/** The gate stopped it because its content was no longer what the owner approved. */
+export const isAltered = (item: { code?: string }): boolean =>
+  item.code === "hash_mismatch"
 
-/** One line per outcome where the reply gives no reason; the Activity list says more (`not-run-copy.ts`). */
+/** One line per outcome where the reply gives no reason; the list of what did not run says more (`not-run-copy.ts`). */
 export const OUTCOME_TEXT: Readonly<Record<NotRun, string>> = {
   refused: "The gate refused it. Nothing was sent.",
-  failed: "It did not go through. Activity says why and what to do.",
+  failed: "It did not go through. What eido did says why and what to do.",
   unknown:
     "Eido can't tell whether this went through. Check the service it was sent to. Eido won't send it again.",
-}
-
-export const OUTCOME_LABEL: Readonly<Record<NotRun, string>> = {
-  refused: "Refused",
-  failed: "Failed",
-  unknown: "Unknown",
 }
 
 /** The Queue banner after approving, by what the decision reply said happened. */
@@ -135,11 +130,11 @@ export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   unreachable: "Can't reach the gate. Nothing was retried.",
   not_retryable: "Not retried. It is no longer waiting to run.",
   asks_now:
-    "Not retried. Your permissions no longer let this run without asking. Ask for it again, then approve it.",
+    "Not retried. Your access rules now ask you first. Ask for it again, then approve it.",
   error: "The gate could not run the retry. Reload to see where it stands.",
 }
 
-export const SENT_TEXT = "Sent. Moved to Done."
+export const SENT_TEXT = "It went through."
 
 export type RetryOutcome =
   | { status: "answered"; execution: ExecutionOutcome }
@@ -149,7 +144,7 @@ export type RetryOutcome =
 /**
  * POSTs the empty retry request for one intent. Only a 200 whose body is a GateRetryResult for
  * this id is an answer; a 409 means the intent is not an approved write waiting to run (or it is
- * running now), or with `tier_changed` that the owner's permissions now ask first; a TypeError is
+ * running now), or with `tier_changed` that the owner's rules now ask first; a TypeError is
  * fetch's network failure.
  */
 export async function requestRetry(intentId: string): Promise<RetryOutcome> {

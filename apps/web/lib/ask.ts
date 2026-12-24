@@ -5,23 +5,31 @@ import {
   validateGateProposeResult,
   validateIntent,
 } from "@eido/schemas"
-import type { AskFigure, AskFollowUp, CoreApiAskResponse } from "@eido/schemas"
+import type {
+  AskFigure,
+  AskFollowUp,
+  CoreApiAskResponse,
+  CoreApiAskStopRequest,
+} from "@eido/schemas"
 import type { DroppedCheck } from "@/lib/ask-dropped"
 import { failureOf, readAskStream } from "@/lib/ask-stream"
-import type { AskFailure } from "@/lib/ask-stream"
+import type { AskFailure, AskHearing, FoundItem } from "@/lib/ask-stream"
 import { MAIN_THREAD_ID } from "@/lib/ask-threads"
 import { isInjectionSuspected } from "@/lib/injection"
 
-/** One finished exchange in the Ask transcript. */
-export type AskTurn = { question: string; result: CoreApiAskResponse }
-
-/** Why Ask or the request box got no answer when core said the model failed, and where to look. */
+/** Why a question or a request got no answer when core said the model failed, and where to look. */
 export const MODEL_DOWN_TEXT =
   "The local model is not responding. Check the Mac."
 
-/** The turn in flight, the one that failed, or the one whose connection dropped, after the finished turns. */
+/** A turn in flight, one that failed, or one whose connection dropped. */
 export type PendingAsk =
-  | { status: "running"; question: string; text?: string }
+  | {
+      status: "running"
+      question: string
+      text?: string
+      /** What the search found, shown before the words. */
+      found?: readonly FoundItem[]
+    }
   | { status: "error"; question: string; reason: "busy" | "other" }
   | {
       status: "dropped"
@@ -30,28 +38,11 @@ export type PendingAsk =
       check: DroppedCheck
     }
 
-/** What the screen shows for the latest turn: nothing yet, one in flight, a failure, or its answer. */
+/** Where a question stands: nothing asked yet, one in flight, a failure, or its answer. */
 export type AskState =
   | { status: "idle" }
   | PendingAsk
   | { status: "ready"; question: string; result: CoreApiAskResponse }
-
-/**
- * Splits the transcript for the screen: the earlier turns, and the latest turn's state. A pending
- * turn is the latest; otherwise the last finished turn is.
- */
-export function screenState(
-  turns: readonly AskTurn[],
-  pending: PendingAsk | undefined
-): { history: readonly AskTurn[]; state: AskState } {
-  if (pending !== undefined) return { history: turns, state: pending }
-  const last = turns.at(-1)
-  if (last === undefined) return { history: [], state: { status: "idle" } }
-  return {
-    history: turns.slice(0, -1),
-    state: { status: "ready", ...last },
-  }
-}
 
 /** A chat turn is a plain reply: it cites nothing, counts nothing and shows no coverage. */
 export function isChatReply(result: CoreApiAskResponse): boolean {
@@ -63,22 +54,25 @@ export type AskLoad =
   | { status: "error"; reason: AskFailure }
 
 /**
- * Asks core a question. Core answers as an event stream when asked to: `onText` then hears the
- * provisional text as it is written, and the returned value is the checked answer, which
- * replaces whatever the stream showed. A plain JSON answer is read the same way without `onText`.
- * A question goes to the Main thread unless `conversationId` names another thread.
+ * Asks core a question. Core answers as an event stream when asked to: `hearing` then gets what
+ * was found and the provisional text as it is written, and the returned value is the checked
+ * answer, which replaces whatever the stream showed. A plain JSON answer is read without it.
+ * A question goes to the Main thread unless `conversationId` names another thread. `askId`, a
+ * random UUID, is the name `stopAnswer` stops it by.
  */
 export async function loadAnswer(
   question: string,
   signal: AbortSignal,
-  onText?: (delta: string) => void,
-  conversationId?: string
+  hearing?: AskHearing,
+  conversationId?: string,
+  askId?: string
 ): Promise<AskLoad> {
   const request = validateCoreApiAskRequest({
     question: question.trim(),
     ...(conversationId === undefined || conversationId === MAIN_THREAD_ID
       ? {}
       : { conversationId }),
+    ...(askId === undefined ? {} : { askId }),
   })
   if (!request.ok) return { status: "error", reason: "other" }
   try {
@@ -86,7 +80,7 @@ export async function loadAnswer(
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...(onText === undefined ? {} : { accept: "text/event-stream" }),
+        ...(hearing === undefined ? {} : { accept: "text/event-stream" }),
       },
       cache: "no-store",
       body: JSON.stringify(request.value),
@@ -100,11 +94,11 @@ export async function loadAnswer(
         reason: failureOf(await response.json().catch(() => undefined)),
       }
     if (
-      onText !== undefined &&
+      hearing !== undefined &&
       response.body !== null &&
       response.headers.get("content-type")?.startsWith("text/event-stream")
     )
-      return await readAskStream(response.body, onText)
+      return await readAskStream(response.body, hearing)
     const checked = validateCoreApiAskResponse(await response.json())
     return checked.ok
       ? { status: "ready", value: checked.value }
@@ -118,8 +112,21 @@ export async function loadAnswer(
   }
 }
 
+/**
+ * Stops a question in core, which goes on with one whose connection only closed. Nothing depends
+ * on the reply: a stop that never arrives lets the question end by itself.
+ */
+export async function stopAnswer(askId: string): Promise<void> {
+  await tracedFetch("/api/core/ask/stop", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ askId } satisfies CoreApiAskStopRequest),
+  }).catch(() => undefined)
+}
+
 export type ProposalLoad =
-  { status: "proposed"; href: "/queue" | "/activity" } | { status: "error" }
+  { status: "proposed"; opens: "waiting" | "done" } | { status: "error" }
 
 /** A selected candidate goes only to the core-to-gate proposal handoff, never an executor. */
 export async function submitFollowUp(
@@ -142,7 +149,7 @@ export async function submitFollowUp(
       return { status: "error" }
     return {
       status: "proposed",
-      href: result.value.tier === "auto" ? "/activity" : "/queue",
+      opens: result.value.tier === "auto" ? "done" : "waiting",
     }
   } catch {
     return { status: "error" }

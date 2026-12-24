@@ -3,7 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import {
-  PasswordNoticeOnToday,
+  PasswordNoticeOnDay,
   PasswordRemindersOff,
 } from "../components/password-notice"
 import { passwordNotice } from "./fixtures/access"
@@ -56,7 +56,7 @@ async function press(name: string) {
 const sent = (calls: readonly GateCall[]) =>
   calls.filter((call) => call.method === "POST").map((call) => call.body)
 
-test("it is one card for everything found, with a way to each item and never the password", async () => {
+test("it is one line for everything found, with a way to each item and never the password", async () => {
   stubOwnerGate({
     [PATH]: json(
       200,
@@ -69,8 +69,8 @@ test("it is one card for everything found, with a way to each item and never the
       })
     ),
   })
-  await show(<PasswordNoticeOnToday />)
-  expect(container.querySelector("h2")?.textContent).toBe(
+  await show(<PasswordNoticeOnDay />)
+  expect(container.querySelector("h3")?.textContent).toBe(
     "A password is written down in 2 items"
   )
   expect(
@@ -79,8 +79,8 @@ test("it is one card for everything found, with a way to each item and never the
       link.textContent,
     ])
   ).toEqual([
-    ["/documents/doc%2F1?from=%2F", "Boat papers"],
-    ["/documents/doc-2?from=%2F", "imessage"],
+    ["/?open=document&id=doc%2F1", "Boat papers"],
+    ["/?open=document&id=doc-2", "imessage"],
   ])
   expect(container.textContent).toContain(
     "A password manager is a safer place for it."
@@ -95,7 +95,7 @@ test.each([
     [PATH]: ({ method }) =>
       json(200, method === "POST" ? after : passwordNotice()),
   })
-  await show(<PasswordNoticeOnToday />)
+  await show(<PasswordNoticeOnDay />)
   await press(name)
   expect(sent(calls)).toEqual([{ answer }])
   expect(container.textContent).toBe("")
@@ -106,20 +106,20 @@ test("an answer that was not saved leaves it there, and says so", async () => {
     [PATH]: ({ method }) =>
       method === "POST" ? json(500, {}) : json(200, passwordNotice()),
   })
-  await show(<PasswordNoticeOnToday />)
+  await show(<PasswordNoticeOnDay />)
   await press("Got it")
   expect(container.querySelector("[role=alert]")?.textContent).toBe(
     "That was not saved. Try again."
   )
-  expect(container.querySelector("h2")).not.toBeNull()
+  expect(container.querySelector("h3")).not.toBeNull()
 })
 
 test("nothing shows when nothing was found, or core has no answer", async () => {
   stubOwnerGate({ [PATH]: json(200, passwordNotice({ count: 0, items: [] })) })
-  await show(<PasswordNoticeOnToday />)
+  await show(<PasswordNoticeOnDay />)
   expect(container.textContent).toBe("")
   stubOwnerGate({ [PATH]: json(404, {}) })
-  await show(<PasswordNoticeOnToday key="again" />)
+  await show(<PasswordNoticeOnDay key="again" />)
   expect(container.textContent).toBe("")
 })
 

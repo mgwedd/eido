@@ -55,7 +55,8 @@ export function BriefCitation({
         aria-label={`Source citation for: ${text}`}
         className={cn(
           buttonVariants({ variant: "secondary", size: "xs" }),
-          "mx-0.5 h-5 px-1.5 align-baseline font-mono"
+          // A small mark with room around it to press.
+          "relative mx-0.5 h-5 px-1.5 align-baseline font-mono after:absolute after:-inset-3"
         )}
       >
         {number}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 import type { AssistantSurface } from "@eido/schemas"
 import { verifyChain } from "../audit"
-import { accessLayers } from "../access/layers"
+import { accessLayers, accessState } from "../access/layers"
 import { contextOf, openRules, workOf } from "./rules.test-support"
 import { offeredTools } from "./tools"
 import {
@@ -45,7 +45,7 @@ function server(
   current = setup()
   const s = current
   if (options.closed !== true) openRules(s.db, 1)
-  const access = { party: "claude", layers: () => accessLayers(s.db) }
+  const access = { party: "claude", access: () => accessState(s.db) }
   return {
     db: s.db,
     server: createAssistantServer(

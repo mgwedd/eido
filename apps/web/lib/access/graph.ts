@@ -64,7 +64,7 @@ export function graphLayout(input: {
 
   const headings: Heading[] = [
     { text: "Areas", x: edge, y: 5 },
-    { text: "People and topics", x: edge, y: groupsTop - 22 },
+    { text: "Senders and topics", x: edge, y: groupsTop - 22 },
   ]
   const partyX = (step: number) =>
     width - right - edge - (small ? 0 : step * 28)

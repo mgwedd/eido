@@ -55,10 +55,15 @@ export {
   validateGateBatchDecisionRequest,
   validateGateBatchDecisionResult,
   validateGateUndoResult,
+  validateGateUndoRunRequest,
+  validateGateUndoRunResult,
+  validateGateTapDecisionRequest,
   validateGateRetryResult,
   validateGateResolveRequest,
   validateGateResolveResult,
   validateGateNotRunList,
+  validateGateAlteredApproval,
+  validateGateAlteredDiscarded,
   validateGateKeychainResult,
   validateGateFileHelperRequest,
   validateGateFileHelperResponse,
@@ -199,10 +204,6 @@ export {
   validateGateProtonDriveSettings,
   validateGateProtonDriveView,
   validateGateAssistantAccess,
-  validateGateAssistantAccessCompletion,
-  validateGateAssistantAccessPrepared,
-  validateGateAssistantAccessSaved,
-  validateGateAssistantAccessView,
   validateGateSettingsView,
   validateGateToolCallAuditRequest,
   validateGateMessagesConversations,
@@ -230,6 +231,7 @@ export {
   validateProfileUpdate,
   validateCoreApiAskRequest,
   validateCoreApiAskResponse,
+  validateCoreApiAskStopRequest,
   validateCoreApiVoiceTurnRequest,
   validateCoreApiVoiceTurnResponse,
   validateCoreApiDocumentList,
@@ -292,6 +294,7 @@ export {
   validateCoreApiProposalResponse,
   validateAskCoverage,
   validateAskCitation,
+  validateAskFound,
   validateStackDoctorReport,
   validateStackError,
   validateStackJobRequest,
@@ -349,6 +352,7 @@ export {
 } from "./extraction/parse"
 export type { ParsedMoney, ParsedDate } from "./extraction/parse"
 export { validateExtractedFields } from "./extraction/validate"
+export { isDateTime } from "./validate"
 export type { JsonSchema, ValidationResult } from "./validate"
 export {
   DENIED_FIELDS,
@@ -450,7 +454,9 @@ export type {
   AccessPlace,
   AccessThing,
 } from "./access/decide"
-export { TOPIC_UNJUDGED, groupsOf } from "./access/groups"
+export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
+export { TOPIC_UNJUDGED, groupsOf, matchEntry } from "./access/groups"
+export type { AccessFacts } from "./access/groups"
 export {
   findPrivate,
   foldText,
@@ -465,6 +471,8 @@ export type {
   MaskOptions,
   PrivateStretch,
 } from "./access/mask"
+export { readsAsAddress } from "./access/exact"
+export type { PrivateLabel } from "./access/exact"
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {

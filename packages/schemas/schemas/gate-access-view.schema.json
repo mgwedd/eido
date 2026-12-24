@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAccessView",
-  "description": "Response of GET /access on the phone listener (ADR 0023): the rules in force. `verified` is false when the stored rules failed verification; then every party outside the Mac gets nothing. `chosen` is false until the owner first saves rules here; the rules then are the closest match to their earlier settings that opens nothing new.",
+  "description": "Response of GET /access on the phone listener (ADR 0023): the rules in force. `verified` is false when the stored rules failed verification; then every party outside the Mac gets nothing. `chosen` is false until the owner first saves rules here, or answers the newest defaults and takes nothing; the rules then are the closest match to their earlier settings that opens nothing new.",
   "type": "object",
   "properties": {
     "verified": {
@@ -30,6 +30,28 @@
     "review": {
       "type": "boolean",
       "description": "The newest defaults would open something these rules do not, and the owner has not answered yet."
+    },
+    "carried": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "To-do changes the owner once set apart, that still do more than the to-do line in `rules` says: 2 runs without asking, 1 waits. Until the owner signs rules; closing the to-do line ends it too, and taking nothing from the defaults does not.",
+      "items": {
+        "title": "GateAccessCarried",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "act": {
+            "type": "integer",
+            "enum": [1, 2]
+          }
+        },
+        "required": ["kind", "act"],
+        "additionalProperties": false
+      }
     }
   },
   "required": ["verified", "chosen", "rules", "hash", "suggestions", "review"],

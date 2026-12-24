@@ -19,6 +19,7 @@ import {
 } from "@/lib/admin/control"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import { displayName } from "@/lib/connectors"
+import type { ThingParams } from "@/lib/things"
 
 /** The connector ids the gate's Admin routes name. */
 export const PROTON = "proton-mail"
@@ -460,31 +461,30 @@ export function googleName(target: GoogleTarget): string {
   return target === "gmail-read" ? "Gmail (read only)" : displayName(target)
 }
 
-/** What removing a connector's secrets says to the owner, per connector. */
+/** What removing a connector's secrets says to the owner before the tap, per connector. */
 export function removeCopy(id: string): {
-  title: string
-  text: string
   button: string
+  fields: readonly (readonly [string, string])[]
 } {
   const name = displayName(id)
-  if (id === PROTON)
-    return {
-      title: `Remove ${name}?`,
-      text: "Eido deletes the Bridge password from the vault. Mail already indexed stays.",
-      button: `Remove ${name}`,
-    }
-  const noun =
-    id === "drive"
-      ? "Files already indexed stay."
-      : "Mail already indexed stays."
   return {
-    title: `Remove ${name}?`,
-    text: `Eido deletes ${name}'s tokens from the vault. ${noun}`,
     button: `Remove ${name}`,
+    fields: [
+      [
+        "Deleted",
+        id === PROTON
+          ? "The Bridge password in the vault"
+          : `${name}'s tokens in the vault`,
+      ],
+      [
+        "Kept",
+        id === "drive" ? "Files already indexed" : "Mail already indexed",
+      ],
+    ],
   }
 }
 
-/** Deletes the connector's secrets. It only takes access away, so it runs through `useAdmin().closing`. */
+/** Deletes the connector's secrets. It only takes access away, so it runs through `useAdmin().tapped`. */
 export function removeConnector(
   id: string
 ): Promise<GateOutcome<GateConnectorRemoved>> {
@@ -508,20 +508,17 @@ export type GoogleLanding =
   | { kind: "connected"; target: GoogleTarget; health: string }
   | { kind: "failed"; target: GoogleTarget; reason: string }
 
-const isTarget = (value: string | null): value is GoogleTarget =>
-  value !== null && Object.hasOwn(GOOGLE_TARGETS, value)
+const isTarget = (value: string): value is GoogleTarget =>
+  Object.hasOwn(GOOGLE_TARGETS, value)
 
-/** Reads `?google=&connected=`, `?google=&error=` and `?error=expired`; anything else is not a landing. */
-export function readGoogleLanding(search: string): GoogleLanding | null {
-  const query = new URLSearchParams(search)
-  const error = query.get("error")
-  const target = query.get("google")
-  if (error === "expired" && target === null) return { kind: "expired" }
-  if (!isTarget(target)) return null
-  const connected = query.get("connected")
-  if (connected !== null)
+/** Reads what the gate's callback sent: google and connected, google and error, or error=expired. */
+export function readGoogleLanding(params: ThingParams): GoogleLanding | null {
+  const { google: target, connected, error } = params
+  if (error === "expired" && target === undefined) return { kind: "expired" }
+  if (target === undefined || !isTarget(target)) return null
+  if (connected !== undefined)
     return { kind: "connected", target, health: connected }
-  return error === null ? null : { kind: "failed", target, reason: error }
+  return error === undefined ? null : { kind: "failed", target, reason: error }
 }
 
 const FAILURE_REASONS: Readonly<Record<string, string>> = {
@@ -543,5 +540,7 @@ export function landingMessage(landing: GoogleLanding): string {
     return `${name} was not connected. ${FAILURE_REASONS[landing.reason] ?? "The sign-in failed."}`
   if (landing.health === "unpinned")
     return `${name} signed in, but the gate has no valid reviewed manifest to pin, so it stays off.`
-  return `${name} connected. Health: ${landing.health}.`
+  return landing.health === "healthy"
+    ? `${name} connected.`
+    : `${name} signed in, but its first check did not work.`
 }

@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { AccessAct, AccessHide, GateAccessRules } from "@eido/schemas"
 import { ACCESS_AREAS } from "@eido/schemas"
 import { REMOTE_ASSISTANT } from "../decisions/places"
-import { accessLayers } from "../access/layers"
+import { accessState } from "../access/layers"
 import { signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import type { AssistantContext } from "./types"
@@ -40,6 +40,7 @@ export function mailRules(
     ...ask.map((match) => ({ match, act: 1 as const })),
   ].map((entry, index) => ({ ...entry, id: `listed-${String(index)}` }))
   return {
+    edition: 1,
     dial: 0,
     groups: listed.map(({ id, match }) => ({
       id,
@@ -69,7 +70,7 @@ export function contextOf(
     db: s.db,
     policy: s.policy,
     party: REMOTE_ASSISTANT,
-    layers: () => accessLayers(s.db),
+    access: () => accessState(s.db),
     dataPlane: () => ({ status: 404, body: {} }),
     now: () => Date.now(),
     ...extra,

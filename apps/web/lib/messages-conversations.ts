@@ -18,11 +18,6 @@ const CONVERSATIONS_URL = "/api/gate/messages/conversations"
 const PREPARE_URL = "/api/gate/messages/conversations/prepare"
 const COMPLETE_URL = "/api/gate/messages/conversations/complete"
 
-export const MESSAGES_PICKER_URL = "/admin/connectors/messages"
-export const MESSAGES_REVIEW_URL = "/admin/connectors/messages/review"
-/** The picker shows its saved line once when it is opened with this search. */
-export const MESSAGES_SAVED_SEARCH = "?saved=1"
-
 /** One conversation as the picker lists it, with whether the signed list holds it. */
 export type ConversationEntry =
   GateMessagesConversations["conversations"][number]

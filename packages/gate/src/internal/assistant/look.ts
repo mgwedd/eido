@@ -21,7 +21,7 @@ import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
 import { onlyKeys, optionalInteger, oneOf, optionalText } from "./args"
 import type { Args } from "./args"
-import { HIDDEN } from "./shown"
+import { factsOf, HIDDEN } from "./shown"
 import type { AssistantContext, ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
 import type { WorkJob } from "./work"
@@ -43,12 +43,14 @@ const DEFAULT_DAYS = 30
 const ABOUT_MAX = 200
 /** Items core is asked for beyond the limit, since the rules may close some. */
 const SPARE = 3
+/** Topics one job may name; two layers can hold more between them. */
+const MOST_TOPICS = 300
 /** One item's text, and all of an answer's, in characters. */
 export const TEXT_MOST = 8_000
 const ANSWER_MOST = 60_000
 /** Under the relay's 60 s for a whole call. */
-const FACTS_TIMEOUT_MS = 20_000
-const TEXTS_TIMEOUT_MS = 30_000
+export const FACTS_TIMEOUT_MS = 20_000
+export const TEXTS_TIMEOUT_MS = 30_000
 
 export const LOOK_INPUT_SCHEMA = {
   type: "object",
@@ -102,11 +104,10 @@ function decideFact(
   area: LookArea,
   fact: Fact
 ): AccessDecision {
-  return decideItem(context.layers(), context.party, {
+  return decideItem(context.access().layers, context.party, {
     area,
     id: fact.id,
-    // A chat is named by a number or by an address, so each is tried as both.
-    facts: { addresses: fact.addresses, handles: fact.addresses },
+    facts: factsOf(fact.addresses, fact.senderKinds),
     matches: fact.matches,
   })
 }
@@ -201,7 +202,7 @@ export async function look(
   })
   const days = optionalInteger(args, "days", 1, 365) ?? DEFAULT_DAYS
   const limit = optionalInteger(args, "limit", 1, LOOK_MOST) ?? DEFAULT_LIMIT
-  const layers = context.layers()
+  const { layers } = context.access()
   if (widest(layers, area, context.party).see === 0)
     return {
       outcome: "refused",
@@ -223,7 +224,8 @@ export async function look(
         ...(about === undefined ? {} : { about }),
         days,
         limit: Math.min(50, limit * SPARE),
-        topics: [...topics.values()],
+        // An item no topic was judged for only closes, so leaving some out opens nothing.
+        topics: [...topics.values()].slice(0, MOST_TOPICS),
       },
       FACTS_TIMEOUT_MS
     )

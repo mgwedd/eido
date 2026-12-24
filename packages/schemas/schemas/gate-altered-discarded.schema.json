@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAlteredDiscarded",
+  "description": "Response 200 of POST /executions/{id}/altered/discard: the owner settled a change that was stopped because it had been altered. Nothing was sent, the kept copy is gone, and a proposal made from it that still waited is rejected.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "discarded": { "const": true }
+  },
+  "required": ["id", "discarded"],
+  "additionalProperties": false
+}

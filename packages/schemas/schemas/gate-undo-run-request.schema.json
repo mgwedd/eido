@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateUndoRunRequest",
+  "description": "Body of POST /executions/undo on the phone listener (ADR 0023): the changes of one run to take back, by intent id. Each goes through the same checks as POST /executions/{id}/undo.",
+  "type": "object",
+  "properties": {
+    "ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    }
+  },
+  "required": ["ids"],
+  "additionalProperties": false
+}
