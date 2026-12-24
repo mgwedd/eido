@@ -682,9 +682,7 @@ test(
     )
     await click("Turn off")
     await waitUntil(
-      () =>
-        cards()?.querySelector('[role="status"]')?.textContent ===
-        "Done. It took effect at once.",
+      () => cards()?.querySelector('[role="status"]')?.textContent === "Done.",
       "the card never said it was done"
     )
     expect(get).not.toHaveBeenCalled()

@@ -35,6 +35,7 @@ import {
   challengeCode,
   FILE_ROOTS_MESSAGES,
   identity,
+  onlyThese,
   prepareFileRoots,
   requestFromSigned,
   resolvedThroughLink,
@@ -265,10 +266,16 @@ function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
             {resolvedThroughLink(folder) ? <LinkChip /> : null}
           </div>
           <dl className="flex flex-col gap-2">
-            <Field term="Requested">{folder.requested}</Field>
-            <Field term="On the host" changed={resolvedThroughLink(folder)}>
-              {folder.root.path}
-            </Field>
+            {resolvedThroughLink(folder) ? (
+              <>
+                <Field term="Requested">{folder.requested}</Field>
+                <Field term="On the host" changed>
+                  {folder.root.path}
+                </Field>
+              </>
+            ) : (
+              <Field term="Folder">{folder.root.path}</Field>
+            )}
             <Field term="Identity">{identity(folder.root)}</Field>
             <Field term="Trash">{trashPath(folder.root)}</Field>
           </dl>
@@ -279,15 +286,16 @@ function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
 }
 
 function FolderTable({ folders }: { folders: readonly ReviewFolder[] }) {
+  const linked = folders.some(resolvedThroughLink)
   return (
     <div className="hidden @3xl:block">
       <Table className="[&_td]:align-top [&_td]:whitespace-normal">
         <TableHeader>
           <TableRow>
             <TableHead>Id</TableHead>
-            <TableHead>Requested</TableHead>
-            <TableHead>On the host</TableHead>
-            <TableHead>Identity (dev:ino)</TableHead>
+            {linked ? <TableHead>Requested</TableHead> : null}
+            <TableHead>{linked ? "On the host" : "Folder"}</TableHead>
+            <TableHead>Identity</TableHead>
             <TableHead>Eido Trash</TableHead>
           </TableRow>
         </TableHeader>
@@ -295,9 +303,11 @@ function FolderTable({ folders }: { folders: readonly ReviewFolder[] }) {
           {folders.map((folder) => (
             <TableRow key={folder.id}>
               <TableCell className="font-mono">{folder.id}</TableCell>
-              <TableCell className="font-mono break-all">
-                {folder.requested}
-              </TableCell>
+              {linked ? (
+                <TableCell className="font-mono break-all">
+                  {folder.requested}
+                </TableCell>
+              ) : null}
               <TableCell>
                 <span className="flex flex-col items-start gap-1">
                   <span
@@ -378,32 +388,24 @@ function FolderReviewBody({
       const tap = state.strength === "tap"
       return (
         <>
-          <p role="status" className="text-sm text-muted-foreground">
-            {tap
-              ? `${plural(folders.length, "folder", "folders")} left. Nothing is added, so no passkey is needed.`
-              : waiting
-                ? `Waiting for ${authenticatorCopy(label).waitingFor}…`
-                : `${plural(folders.length, "folder", "folders")} · check each one as the host sees it, then sign.`}
+          <p role="status" className="text-sm">
+            {onlyThese(folders.length, "folder")}
+            {waiting && !tap ? (
+              <span className="sr-only">
+                {` Waiting for ${authenticatorCopy(label).waitingFor}…`}
+              </span>
+            ) : null}
           </p>
           <LinkBanner folders={folders} />
           <FolderCards folders={folders} />
           <FolderTable folders={folders} />
           <div className="flex flex-col gap-3 border-t pt-4">
-            <div className="flex flex-col gap-1">
-              <h3 className="text-sm font-semibold">
-                {tap ? "What changes" : "What you sign"}
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                The gate replaces the whole list. Folders not listed here stop
-                being readable.
+            {tap ? null : (
+              <p className="text-sm">
+                <span className="text-muted-foreground">Challenge · </span>
+                <span className="font-mono">{challengeCode(challenge)}</span>
               </p>
-              {tap ? null : (
-                <p className="text-sm">
-                  <span className="text-muted-foreground">Challenge · </span>
-                  <span className="font-mono">{challengeCode(challenge)}</span>
-                </p>
-              )}
-            </div>
+            )}
             <div className="flex flex-col-reverse gap-2 @md:flex-row @md:justify-end">
               <Button
                 variant="ghost"

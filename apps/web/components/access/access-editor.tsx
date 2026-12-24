@@ -232,10 +232,7 @@ export function AccessEditor({
       setAdvised(new Set())
       setNotice({
         role: "status",
-        text:
-          asked === "passkey"
-            ? "Opened with your passkey. It’s in force."
-            : "Done. It took effect at once.",
+        text: asked === "passkey" ? "Opened." : "Done.",
       })
       return
     }

@@ -82,8 +82,8 @@ export function AccessDial({
       {beyond.length === 0 ? null : (
         <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground @2xl/access:col-span-2">
           {beyond.length === 1
-            ? "One exception goes further than the dial:"
-            : `${String(beyond.length)} exceptions go further than the dial:`}
+            ? "Open further than the dial:"
+            : `${String(beyond.length)} open further than the dial:`}
           {beyond.slice(0, NAMED).map((pair) => (
             <Button
               key={`${pair.thing} ${pair.party}`}

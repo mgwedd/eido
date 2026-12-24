@@ -330,7 +330,7 @@ describe("one connection", () => {
     expect(chosen()).toBe("Proton Mail Stopped")
     expect(panel().textContent).toContain("Open Proton Mail Bridge on the Mac.")
     expect(panel().textContent).toContain(
-      "Invitations wait while Bridge is paused."
+      "Invitations are sent once Bridge recovers."
     )
   })
 
@@ -592,9 +592,7 @@ describe("re-pin", () => {
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     const section = panel().querySelector('section[aria-label^="New setup"]')
-    expect(section?.textContent).toContain(
-      "Gmail keeps working as it is. These changes start once you approve."
-    )
+    expect(section?.textContent).toContain("What would change")
     expect(
       [...(section?.querySelectorAll("li") ?? [])].map((li) => li.textContent)
     ).toEqual(["+ send: POST mail.example.invalid/send", "- label"])

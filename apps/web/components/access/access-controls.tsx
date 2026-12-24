@@ -41,18 +41,20 @@ function isAct(value: number): value is AccessAct {
   return value === 0 || value === 1 || value === 2
 }
 
-/** Where a setting comes from, and the way back to that when it was set here. */
+/** Where a setting comes from when that is not the main dial, and the way back to it when it was set here. */
 function Source({
   words,
   own,
   label,
   onReset,
 }: {
-  words: string
+  /** Null when it is as the main dial says. */
+  words: string | null
   own: boolean
   label: string
   onReset: () => void
 }) {
+  if (words === null) return <div aria-hidden className="h-3" />
   return (
     <div className="flex min-h-11 items-center justify-between gap-2 text-xs text-muted-foreground">
       <span>{words}</span>

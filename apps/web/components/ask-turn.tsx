@@ -395,8 +395,7 @@ function SearchReply({
             <Alert>
               <TriangleAlert aria-hidden />
               <AlertDescription>
-                The model may not have read all supplied context. Treat this
-                answer with caution.
+                Eido may not have read everything for this answer.
               </AlertDescription>
             </Alert>
           )}

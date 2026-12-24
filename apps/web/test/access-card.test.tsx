@@ -337,7 +337,7 @@ test("closing goes to the gate in one request, over the rules on screen", async 
   await show()
   await press("Close access")
   await press("Close now")
-  expect(container.textContent).toContain("Done. It took effect at once.")
+  expect(container.textContent).toContain("Done.")
   const [close] = calls.filter((call) => call.path === "/access/close")
   expect(close?.body).toEqual({
     replaces: ACCESS_HASH,

@@ -19,6 +19,7 @@ import {
 } from "@eido/ui/components/native-select"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { FlatCard as Card } from "@/components/flat-card"
+import { InfoTip } from "@/components/info-tip"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
   closeSetting,
@@ -120,20 +121,13 @@ function TokenCard({
         <h3 id={`${id}-title`} className="text-base font-semibold">
           Access token
         </h3>
-        <Badge variant={view.tokenSet ? "secondary" : "outline"}>
-          {view.tokenSet ? "Stored" : "None"}
-        </Badge>
+        {view.tokenSet ? null : <Badge variant="outline">None</Badge>}
       </CardHeader>
       <CardContent>
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => void submit(event)}
         >
-          <p className="text-sm text-muted-foreground">
-            Make one in Proton Pass for an agent, as a viewer of one vault that
-            holds only your model API keys. It is kept in the gate&apos;s vault
-            and never shown again.
-          </p>
           {view.tokenSet ? (
             <p
               className={
@@ -146,9 +140,15 @@ function TokenCard({
             </p>
           ) : null}
           <Field data-invalid={problem !== null || undefined}>
-            <FieldLabel htmlFor={`${id}-token`}>
-              {view.tokenSet ? "New access token" : "Access token"}
-            </FieldLabel>
+            <div className="flex items-center gap-1">
+              <FieldLabel htmlFor={`${id}-token`}>
+                {view.tokenSet ? "New access token" : "Access token"}
+              </FieldLabel>
+              <InfoTip label="How to make an access token">
+                In Proton Pass, make one for an agent, as a viewer. It stays on
+                your Mac and is not shown again.
+              </InfoTip>
+            </div>
             <Input
               ref={input}
               id={`${id}-token`}
@@ -161,8 +161,11 @@ function TokenCard({
               data-lpignore="true"
               disabled={busy}
               aria-invalid={problem !== null || undefined}
+              aria-describedby={`${id}-reach`}
             />
-            <FieldDescription>Cleared once signed.</FieldDescription>
+            <FieldDescription id={`${id}-reach`}>
+              Give it one vault that holds only your model API keys.
+            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor={`${id}-expiry`}>Expires on</FieldLabel>
@@ -366,17 +369,16 @@ function ProtonPassScreen({
         onRemove={onRemoveToken}
       />
       <Card role="group" aria-labelledby={keysId}>
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center gap-1">
           <h3 id={keysId} className="text-base font-semibold">
             Model API keys
           </h3>
+          <InfoTip label="How these keys are used">
+            A key chosen here replaces the one typed into eido. If Proton Pass
+            cannot be read, the request runs on this Mac&apos;s own model.
+          </InfoTip>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <p className="text-sm text-muted-foreground">
-            A vendor read from Proton Pass never uses the key typed into eido.
-            If Proton Pass cannot be read, the request runs on this Mac&apos;s
-            own model.
-          </p>
           <Button
             variant="outline"
             disabled={busy || !canRead}

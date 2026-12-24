@@ -235,9 +235,11 @@ function WaitingRow({
           <span data-row-title className="font-medium break-words">
             {title}
           </span>
-          <span className="text-sm break-words text-muted-foreground">
-            {detail}
-          </span>
+          {detail === "" ? null : (
+            <span className="text-sm break-words text-muted-foreground">
+              {detail}
+            </span>
+          )}
         </span>
         <Chevron
           aria-hidden
@@ -276,7 +278,9 @@ function rowWords(
   intent: PendingIntent,
   now: Date,
   todos: ThingsTodos,
-  read: ReadonlyMap<string, string>
+  read: ReadonlyMap<string, string>,
+  /** It stands open, and says there who asked. */
+  open = false
 ): { title: string; detail: string; asked: string } {
   const action = describeKind(intent.kind)
   const listed = pendingLabel(intent, now, todos).title
@@ -295,7 +299,7 @@ function rowWords(
           ? undefined
           : action),
       settledNote(todo),
-      asked,
+      open ? undefined : asked,
     ]
       .filter((part) => part !== undefined)
       .join(" · "),
@@ -556,7 +560,7 @@ export function QueueView({
                 </li>
               )
             const open = intent === selected
-            const words = rowWords(intent, now, todos, read)
+            const words = rowWords(intent, now, todos, read, open)
             return (
               <li
                 key={intent.id}

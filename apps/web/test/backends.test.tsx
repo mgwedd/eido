@@ -14,8 +14,8 @@ import { tracedFetch } from "../lib/traced-fetch"
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
 
-const CORE = "The part of Eido that reads your mail, calendar and files"
-const GATE = "The part of Eido that holds your approvals"
+const CORE = "Mail, calendar and files are not answering"
+const GATE = "Approvals are not answering"
 const CORE_PROBE = "/api/core/profile"
 
 type Answer = () => Promise<Response>

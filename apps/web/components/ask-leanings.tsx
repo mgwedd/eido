@@ -265,7 +265,7 @@ export function LeaningsScreen({
         <Alert role="status">
           <Info aria-hidden />
           <AlertDescription className="font-semibold">
-            Leanings reset. Counting from now.
+            Leanings reset.
           </AlertDescription>
         </Alert>
       )}

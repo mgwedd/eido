@@ -189,7 +189,7 @@ describe("Queue shortcuts", () => {
     await render()
     await press("r")
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-      "Why? You can skip this."
+      "Why?"
     )
     await click("No reason")
     expect(calls).toContain("POST /api/gate/approvals/intent-a/decision")

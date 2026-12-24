@@ -113,7 +113,7 @@ function TurnDownSheet({
       <SheetContent side="bottom">
         <SheetHeader>
           <SheetTitle>Turn down</SheetTitle>
-          <SheetDescription>Why? You can skip this.</SheetDescription>
+          <SheetDescription>Why?</SheetDescription>
         </SheetHeader>
         <div className="flex flex-wrap gap-2 px-4">
           {REJECT_REASONS.map((reason) => (

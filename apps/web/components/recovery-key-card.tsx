@@ -112,8 +112,7 @@ function RecoveryKeyPanel({
       <Alert role="note">
         <TriangleAlert aria-hidden />
         <AlertDescription>
-          Shown once. Eido keeps no copy it can show again. A password manager
-          is the best place for it, and for all your passwords.
+          Shown once. Save it in a password manager.
         </AlertDescription>
       </Alert>
 
@@ -139,23 +138,15 @@ function RecoveryKeyPanel({
 }
 
 /** The key on a page of its own: after the first enrollment and after a recovery completes. */
-function RecoveryKeyCard({
-  overline,
-  ...panel
-}: React.ComponentProps<typeof RecoveryKeyPanel> & { overline: string }) {
+function RecoveryKeyCard(panel: React.ComponentProps<typeof RecoveryKeyPanel>) {
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
       <p className="text-sm font-semibold tracking-wide">Eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
-          <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              {overline}
-            </p>
-            <h1 className="text-xl font-semibold tracking-tight">
-              Save your recovery key
-            </h1>
-          </header>
+          <h1 className="text-xl font-semibold tracking-tight">
+            Save your recovery key
+          </h1>
           <RecoveryKeyPanel {...panel} />
         </CardContent>
       </Card>

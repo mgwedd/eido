@@ -617,14 +617,12 @@ describe("Queue card", () => {
     expect(button("Send")?.disabled).toBe(true)
   })
 
-  test("the row says who asked and when, and nothing mentions expiry", async () => {
+  test("who asked and when is said once, and nothing mentions expiry", async () => {
     routed()
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-10-18T08:01:30.000Z"))
     const view = await render()
-    expect(view.querySelector("[data-queue-row]")?.textContent).toMatch(
-      /^Reply to x@example\.invalidYou asked, Yesterday, \d/
-    )
+    expect(view.textContent.match(/You asked, Yesterday, \d/g)).toHaveLength(1)
     expect(view.textContent).not.toMatch(/expir/i)
   })
 
@@ -823,14 +821,14 @@ describe("Queue swipe", () => {
     const view = await render()
     await drag(view.querySelector("article")!, 0, 60)
     expect(signApproval).not.toHaveBeenCalled()
-    expect(document.body.textContent).not.toContain("Why? You can skip this.")
+    expect(document.body.textContent).not.toContain("Why?")
   })
 
   test("a swipe left past the threshold asks why", async () => {
     routed()
     const view = await render()
     await drag(view.querySelector("article")!, 200, 50)
-    expect(document.body.textContent).toContain("Why? You can skip this.")
+    expect(document.body.textContent).toContain("Why?")
   })
 
   test("a swipe past the threshold signs the same prepared approval as the button", async () => {

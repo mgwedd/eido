@@ -111,8 +111,7 @@ describeStates("documents upload states", [
       await drop(container, [new File(["x"], "lease.pdf")])
     },
     role: "alert",
-    message:
-      "Choose a business Whose are these? Pick one, then upload them again.",
+    message: "Choose a business, then upload again.",
   },
   {
     state: "needs entity, file row",

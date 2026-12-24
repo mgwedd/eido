@@ -333,7 +333,7 @@ function OwnTest({
             />
           }
         >
-          {own ? "Your text" : "This is an example. Try your own"}
+          {own ? "Your text" : "Example. Try your own"}
           <ChevronDown
             aria-hidden
             className="transition-transform group-data-panel-open/try:rotate-180 motion-reduce:transition-none"
