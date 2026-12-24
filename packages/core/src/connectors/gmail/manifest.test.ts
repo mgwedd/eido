@@ -63,7 +63,8 @@ describe("manifest", () => {
     })
   })
 
-  test("declares exactly the facade's verbs, no more and no fewer", () => {
+  // Mail is sorted from the catch-up screen, never through the facade other code acts with.
+  test("declares exactly the facade's verbs and sort, no more and no fewer", () => {
     const verbs = Object.keys(
       createGmailFacade({
         db: openIndex(":memory:"),
@@ -72,7 +73,9 @@ describe("manifest", () => {
         profile: { getProfile: () => Promise.resolve(null) },
       })
     ).sort()
-    expect(manifest.operations.map((op) => op.name).sort()).toEqual(verbs)
+    expect(manifest.operations.map((op) => op.name).sort()).toEqual(
+      [...verbs, "sort"].sort()
+    )
   })
 
   test("declares effect, reversibility, sensitivity, untrusted output and tier per verb", () => {
@@ -103,6 +106,7 @@ describe("manifest", () => {
       forward: ["write", "irreversible", "sensitive", false, "approval"],
       trash: ["write", "reversible", "sensitive", false, "approval"],
       restore_trash: ["write", "reversible", "sensitive", false, "approval"],
+      sort: ["write", "reversible", "sensitive", false, "approval"],
     })
   })
 
@@ -132,6 +136,7 @@ describe("manifest", () => {
       "email.forward",
       "email.trash",
       "email.untrash",
+      "email.sort",
     ])
     for (const op of writes)
       expect(op.defaultTier, op.name).toBe(
@@ -214,6 +219,18 @@ describe("manifest", () => {
         pathPattern: "/gmail/v1/users/me/drafts",
       },
     ])
+  })
+
+  test("sort can change labels and make one, and only a read lists them", () => {
+    const paths = (name: string) =>
+      manifest.operations
+        .find((op) => op.name === name)
+        ?.routes?.map((route) => `${route.method} ${route.pathPattern}`)
+    expect(paths("sort")).toEqual([
+      "POST /gmail/v1/users/me/messages/batchModify",
+      "POST /gmail/v1/users/me/labels",
+    ])
+    expect(paths("mail_search")).toContain("GET /gmail/v1/users/me/labels")
   })
 
   test("does not pin any permanent delete route", () => {
