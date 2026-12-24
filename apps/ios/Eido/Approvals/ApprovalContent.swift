@@ -1,0 +1,499 @@
+import Foundation
+
+/// One labelled value of a proposal.
+struct ApprovalField: Equatable, Identifiable, Sendable {
+    /// What the value is the id of. The Mac may know its name, which is shown beside it.
+    enum Named: Equatable, Sendable { case todo, calendar, reminderList }
+
+    let id: String
+    let label: String
+    let value: String
+    /// A text of any length, shown apart from the short values.
+    var isLong = false
+    /// An id, which is shown but says little by itself.
+    var isId = false
+    var named: Named?
+    /// Something to know about the value, in eido's words.
+    var remark: String?
+}
+
+/// Someone a proposal reaches.
+struct ApprovalPerson: Equatable, Identifiable, Sendable {
+    enum Role: String, Sendable { case to = "To", cc = "Cc", bcc = "Bcc", guest = "Guest" }
+
+    let id: Int
+    let role: Role
+    let address: String
+    /// "Business" or "Personal", when the proposal says how eido counts the address's domain.
+    let counted: String?
+
+    /// "Bcc, hidden from the others, Personal"
+    var detail: String {
+        [role == .bcc ? "Bcc, hidden from the others" : role.rawValue, counted].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// A text on its way to people: an email, a reply, a forward or a message.
+struct ApprovalMessage: Equatable, Sendable {
+    /// The earlier email this one answers or passes on. Its text is not in the proposal.
+    struct Original: Equatable, Sendable {
+        enum Use: Sendable { case answered, forwarded }
+        let use: Use
+        let documentId: String
+    }
+
+    let sender: String
+    let senderDetail: String?
+    let people: [ApprovalPerson]
+    let subject: String?
+    /// Nil for a forward with no note.
+    let text: String?
+    let original: Original?
+}
+
+/// When something would be in the calendar.
+struct ApprovalEvent: Equatable, Sendable {
+    let title: String
+    let start: Date
+    let end: Date
+    /// Nil when the event is not one that has guests.
+    let guests: [ApprovalPerson]?
+    /// The id of the Apple event it changes, which may be on the same day.
+    let changes: String?
+}
+
+/// A file's name or place, before and after.
+struct ApprovalMove: Equatable, Sendable {
+    let from: String
+    let to: String
+}
+
+/// Everything an approval shows, read only from the checked payload. Each value of the payload is in
+/// exactly one place here; what has no place of its own becomes a field under its own name, so
+/// nothing in it can go unseen. The only value left out is the hash of the message a reply or a
+/// forward is about, as on the web.
+struct ApprovalContent: Equatable, Sendable {
+    let kind: String
+    /// "Email \u{00B7} Send"
+    let heading: String
+    /// "Send this email?"
+    let question: String
+    /// "Send"
+    let button: String
+    /// One line that tells this proposal from another: "Email to ada@example.com".
+    let title: String
+    /// The proposal's own name for the thing, or what it does when it has none. Nil when the
+    /// message or its people already say it.
+    let headline: String?
+    /// What someone must know about the whole change.
+    let aside: String?
+    var message: ApprovalMessage?
+    var event: ApprovalEvent?
+    var move: ApprovalMove?
+    let fields: [ApprovalField]
+    /// The Things to-do it names.
+    let todoId: String?
+
+    /// What Face ID says: the question without its mark.
+    var faceReason: String { question.replacingOccurrences(of: "?", with: "") }
+
+    /// Nil when the payload can't be shown exactly and in full: a part this kind needs is missing or
+    /// of another type, or a number is too large to write out. Then there is nothing to approve.
+    init?(_ approval: CheckedApproval, clock: ApprovalClock = .device) {
+        guard let members = approval.payload.members, let args = approval.args.members else { return nil }
+        let kind = approval.kind
+        guard Self.hasItsParts(kind, args) else { return nil }
+        var parts = Parts(kind: kind, args: args, beside: members, clock: clock)
+
+        self.kind = kind
+        heading = ApprovalWords.describe(kind)
+        question = ApprovalWords.question(kind)
+        button = ApprovalWords.button(kind)
+        title = Self.title(kind, args)
+        todoId = kind.hasPrefix("things.") ? args["id"]?.string : nil
+        message = parts.takeMessage()
+        event = parts.takeEvent()
+        move = parts.takeMove()
+        aside = kind == "calendar.edit" ? "Only what is listed here changes." : nil
+        headline = message == nil ? parts.takeHeadline() : nil
+        guard let fields = parts.takeFields() else { return nil }
+        self.fields = fields
+    }
+
+    // MARK: - What a kind must have
+
+    private enum Shape { case text, texts, flag }
+
+    /// The fields a kind can't do without, as its schema has them. Where to, what and to whom are
+    /// always among them, so a proposal without one says nothing the owner could approve.
+    private static let needed: [String: [String: Shape]] = [
+        "email.draft": ["to": .texts, "subject": .text, "body": .text],
+        "email.send": ["to": .texts, "subject": .text, "body": .text],
+        "email.reply": ["to": .texts, "body": .text, "messageId": .text, "messageSha256": .text, "replyAll": .flag],
+        "email.forward": ["to": .texts, "messageId": .text, "messageSha256": .text],
+        "email.label": ["messageIds": .texts],
+        "email.archive": ["messageIds": .texts],
+        "email.markRead": ["messageIds": .texts, "read": .flag],
+        "email.trash": ["messageIds": .texts],
+        "email.untrash": ["messageIds": .texts],
+        "calendar.create": ["entity": .text, "title": .text, "start": .text, "end": .text, "allDay": .flag],
+        "calendar.edit": ["eventUid": .text],
+        "calendar.delete": ["eventUid": .text],
+        "reminder.create": ["list": .text, "title": .text],
+        "apple.event_create": ["calendarId": .text, "title": .text, "start": .text, "end": .text, "allDay": .flag],
+        "apple.event_update": ["id": .text, "calendarId": .text, "title": .text, "start": .text, "end": .text, "allDay": .flag],
+        "apple.reminder_create": ["listId": .text, "title": .text],
+        "apple.reminder_complete": ["id": .text],
+        "things.update_todo": ["id": .text],
+        "things.schedule_todo": ["id": .text, "when": .text],
+        "things.complete_todo": ["id": .text],
+        "things.cancel_todo": ["id": .text],
+        "things.add_project": ["title": .text],
+        "file.create": ["root": .text, "path": .text, "content": .text],
+        "file.rename": ["root": .text, "path": .text, "newName": .text],
+        "file.move": ["root": .text, "path": .text, "toPath": .text],
+        "file.delete": ["root": .text, "path": .text],
+        "messages.send": ["to": .text, "service": .text, "text": .text, "conversation": .text],
+    ]
+
+    private static func hasItsParts(_ kind: String, _ args: [String: JSONValue]) -> Bool {
+        (needed[kind] ?? [:]).allSatisfy { key, shape in
+            switch shape {
+            case .text: args[key]?.string != nil
+            case .texts: args[key]?.strings != nil
+            case .flag: args[key]?.bool != nil
+            }
+        }
+    }
+
+    // MARK: - The one line
+
+    private static func title(_ kind: String, _ args: [String: JSONValue]) -> String {
+        let named = args["title"]?.string.map(ApprovalText.visible) ?? ""
+        // One address for a message, a list for an email.
+        let addresses: [String] = args["to"]?.strings ?? [args["to"]?.string ?? ""]
+        let to = addresses.map(ApprovalText.visible).joined(separator: ", ")
+        func with(_ start: String, _ rest: String, _ join: String) -> String {
+            rest.isEmpty ? start : "\(start)\(join)\(rest)"
+        }
+        switch kind {
+        case "email.send", "email.draft": return with("Email", to, " to ")
+        case "email.reply": return with("Reply", to, " to ")
+        case "email.forward": return with("Forward", to, " to ")
+        case "messages.send": return with("Message", to, " to ")
+        case "email.label": return "Change labels on \(messages(args))"
+        case "email.archive": return "Archive \(messages(args))"
+        case "email.trash": return "Move \(messages(args)) to trash"
+        case "email.untrash": return "Restore \(messages(args)) from trash"
+        case "email.markRead": return "Mark \(messages(args)) \(args["read"]?.bool == false ? "unread" : "read")"
+        case "calendar.create", "apple.event_create": return with("Create event", named, ": ")
+        case "calendar.edit", "apple.event_update": return with("Change event", named, ": ")
+        case "reminder.create", "apple.reminder_create": return with("Create reminder", named, ": ")
+        case "file.create", "file.rename", "file.move", "file.delete":
+            return with(ApprovalWords.action(kind), ApprovalText.visible(args["path"]?.string ?? ""), ": ")
+        default: return named.isEmpty ? ApprovalWords.action(kind) : named
+        }
+    }
+
+    private static func messages(_ args: [String: JSONValue]) -> String {
+        let count = args["messageIds"]?.items?.count ?? 0
+        return count == 1 ? "1 message" : "\(count) messages"
+    }
+
+    // MARK: - Taking the payload apart
+
+    /// What is left of the payload. A value is removed as it finds its place, and `takeFields`
+    /// turns whatever remains into labelled fields.
+    private struct Parts {
+        let kind: String
+        var args: [String: JSONValue]
+        /// What stands beside `args` in the payload.
+        var beside: [String: JSONValue]
+        let clock: ApprovalClock
+
+        init(kind: String, args: [String: JSONValue], beside: [String: JSONValue], clock: ApprovalClock) {
+            self.kind = kind
+            self.args = args
+            self.beside = beside.filter { $0.key != "kind" && $0.key != "args" }
+            self.clock = clock
+        }
+
+        private static let mailKinds: Set<String> = ["email.send", "email.draft", "email.reply", "email.forward"]
+
+        // MARK: Messages
+
+        mutating func takeMessage() -> ApprovalMessage? {
+            if kind == "messages.send" {
+                guard let to = args["to"]?.string, let service = args["service"]?.string,
+                      let text = args["text"]?.string else { return nil }
+                for key in ["to", "service", "text"] { args[key] = nil }
+                let person = ApprovalPerson(id: 0, role: .to, address: ApprovalText.visible(to), counted: nil)
+                return ApprovalMessage(
+                    sender: "You", senderDetail: ApprovalText.visible(service), people: [person], subject: nil,
+                    text: Self.shown(text), original: nil)
+            }
+            guard Self.mailKinds.contains(kind) else { return nil }
+            let people = takePeople()
+            let (sender, detail) = takeSender()
+            let subject = args["subject"]?.string
+            if subject != nil { args["subject"] = nil }
+            let textKey = kind == "email.forward" ? "note" : "body"
+            let text = args[textKey]?.string
+            if text != nil { args[textKey] = nil }
+            return ApprovalMessage(
+                sender: sender, senderDetail: detail, people: people,
+                subject: subject.map { $0.isEmpty ? "No subject" : ApprovalText.visible($0) },
+                text: text.map(Self.shown), original: takeOriginal())
+        }
+
+        private static func shown(_ text: String) -> String { text.isEmpty ? "Empty" : ApprovalText.visible(text) }
+
+        /// The account it goes out from. The payload may name the service, the address, both or
+        /// neither, and says no more than it does.
+        private mutating func takeSender() -> (String, String?) {
+            let address = beside["from"]?.string
+            let service = beside["connector"]?.string.map(ApprovalWords.connector)
+            if address != nil { beside["from"] = nil }
+            if service != nil { beside["connector"] = nil }
+            if let address { return (ApprovalText.visible(address), service) }
+            if let service { return (service, "Your account") }
+            return ("You", "It does not say from which account")
+        }
+
+        private mutating func takePeople() -> [ApprovalPerson] {
+            var people: [ApprovalPerson] = []
+            let domains = readableDomains()
+            var used: Set<String> = []
+            let roles: [(String, ApprovalPerson.Role)] = [("to", .to), ("cc", .cc), ("bcc", .bcc)]
+            for (key, role) in roles {
+                guard let addresses = args[key]?.strings else { continue }
+                args[key] = nil
+                for address in addresses {
+                    let domain = Self.domain(of: address)
+                    if domains[domain] != nil { used.insert(domain) }
+                    people.append(ApprovalPerson(
+                        id: people.count, role: role, address: ApprovalText.visible(address), counted: domains[domain]))
+                }
+            }
+            // Each domain is said beside its people. When one belongs to nobody here, all of them
+            // stay in the fields too.
+            if used.count == domains.count, domains.count == beside["recipientDomains"]?.items?.count {
+                beside["recipientDomains"] = nil
+            }
+            return people
+        }
+
+        private static func domain(of address: String) -> String {
+            address.split(separator: "@", omittingEmptySubsequences: false).last.map { $0.lowercased() } ?? ""
+        }
+
+        /// How eido counts each domain, or nothing when an entry is not one this app can read.
+        private func readableDomains() -> [String: String] {
+            var counted: [String: String] = [:]
+            for entry in beside["recipientDomains"]?.items ?? [] {
+                guard let members = entry.members, members.count == 2, let domain = members["domain"]?.string,
+                      let kind = members["kind"]?.string, counted[domain] == nil else { return [:] }
+                switch kind {
+                case "business": counted[domain] = "Business"
+                case "personal", "provider": counted[domain] = "Personal"
+                default: return [:]
+                }
+            }
+            return counted
+        }
+
+        private mutating func takeOriginal() -> ApprovalMessage.Original? {
+            guard kind == "email.reply" || kind == "email.forward",
+                  let sha256 = args["messageSha256"]?.string,
+                  sha256.wholeMatch(of: #/[0-9a-f]{64}/#) != nil else { return nil }
+            args["messageSha256"] = nil
+            return ApprovalMessage.Original(use: kind == "email.reply" ? .answered : .forwarded, documentId: sha256)
+        }
+
+        // MARK: Events
+
+        private static let eventKinds: Set<String> = [
+            "calendar.create", "calendar.edit", "apple.event_create", "apple.event_update",
+        ]
+
+        /// Where the event stands in the calendar, for the drawing. Only the guests are taken: the
+        /// title, the times and the rest are written out in words as well.
+        mutating func takeEvent() -> ApprovalEvent? {
+            guard Self.eventKinds.contains(kind) else { return nil }
+            let guests = takeGuests()
+            guard let start = instant("start"), let end = instant("end"), end > start,
+                  args["allDay"]?.bool != true else {
+                // Nothing to draw, so the guests are written out with the rest.
+                if let guests { args["guests"] = .array(guests.map { .string($0.address) }) }
+                return nil
+            }
+            return ApprovalEvent(
+                title: args["title"]?.string.map(ApprovalText.visible) ?? ApprovalWords.action(kind),
+                start: start, end: end, guests: guests,
+                changes: kind == "apple.event_update" ? args["id"]?.string : nil)
+        }
+
+        private mutating func takeGuests() -> [ApprovalPerson]? {
+            guard let guests = args["guests"]?.strings else { return nil }
+            args["guests"] = nil
+            return guests.enumerated().map { index, guest in
+                ApprovalPerson(id: index, role: .guest, address: ApprovalText.visible(guest), counted: nil)
+            }
+        }
+
+        private func instant(_ key: String) -> Date? { args[key]?.string.flatMap(ISODate.parse) }
+
+        // MARK: Files
+
+        mutating func takeMove() -> ApprovalMove? {
+            let toKey = kind == "file.rename" ? "newName" : "toPath"
+            guard kind == "file.rename" || kind == "file.move",
+                  let from = args["path"]?.string, let to = args[toKey]?.string else { return nil }
+            args["path"] = nil
+            args[toKey] = nil
+            return ApprovalMove(from: ApprovalText.visible(from), to: ApprovalText.visible(to))
+        }
+
+        // MARK: The rest
+
+        /// The title of something new. For a change to a to-do or an invitation the title is one of
+        /// the changes, so it stays with the fields.
+        mutating func takeHeadline() -> String {
+            guard kind != "things.update_todo", kind != "calendar.edit",
+                  let title = args["title"]?.string, !title.isEmpty else { return ApprovalWords.action(kind) }
+            args["title"] = nil
+            return ApprovalText.visible(title)
+        }
+
+        /// Shown first, in this order. The others follow by name.
+        private static let order = [
+            "to", "cc", "bcc", "subject", "title", "start", "end", "allDay", "entity", "calendarId", "location", "guests",
+        ]
+        private static let long: Set<String> = ["body", "content", "description", "notes", "note", "text"]
+        private static let ids: Set<String> = [
+            "id", "calendarId", "listId", "messageId", "messageIds", "inReplyToMessageId", "draftId", "eventUid",
+            "conversation", "sourceIntentId",
+        ]
+
+        /// Everything not taken yet, or nil when one of the values can't be shown.
+        mutating func takeFields() -> [ApprovalField]? {
+            var fields: [ApprovalField] = takeWhen().map { [$0] } ?? []
+            let keys = args.keys.sorted { one, other in
+                let first = Self.order.firstIndex(of: one) ?? Self.order.count
+                let second = Self.order.firstIndex(of: other) ?? Self.order.count
+                return first == second ? one < other : first < second
+            }
+            for key in keys {
+                guard let value = args[key], let text = words(key, value) else { return nil }
+                var field = ApprovalField(id: key, label: ApprovalWords.label(kind, key), value: text)
+                field.isLong = Self.long.contains(key)
+                field.isId = Self.ids.contains(key)
+                field.named = named(key)
+                field.remark = remark(key, value)
+                fields.append(field)
+            }
+            fields += cleared()
+            for key in beside.keys.sorted() {
+                guard let value = beside[key], let text = ApprovalText.plain(value) else { return nil }
+                fields.append(besideField(key, value, text))
+            }
+            return fields
+        }
+
+        private func besideField(_ key: String, _ value: JSONValue, _ text: String) -> ApprovalField {
+            switch key {
+            case "connector":
+                ApprovalField(id: "beside.connector", label: "Account", value: value.string.map(ApprovalWords.connector) ?? text)
+            case "from": ApprovalField(id: "beside.from", label: "From", value: text)
+            case "recipientDomains": ApprovalField(id: "beside.recipientDomains", label: "Domains", value: text)
+            case "sensitivity" where value.string == "sensitive":
+                ApprovalField(id: "beside.sensitivity", label: "Marked", value: "Sensitive")
+            default: ApprovalField(id: "beside.\(key)", label: ApprovalText.visible(key), value: text)
+            }
+        }
+
+        /// The start and the end as one line. Left as two fields when either is missing, as in a
+        /// change to only one of them, or can't be read.
+        private mutating func takeWhen() -> ApprovalField? {
+            guard Self.eventKinds.contains(kind), let start = args["start"]?.string, let end = args["end"]?.string,
+                  let allDay = args["allDay"]?.bool ?? (args["allDay"] == nil ? false : nil) else { return nil }
+            let value: String
+            if allDay {
+                guard let first = allDayText("start", start), let last = allDayText("end", end) else { return nil }
+                value = first == last ? "\(first), all day" : "\(first) to \(last), all day"
+            } else {
+                guard let from = ISODate.parse(start), let to = ISODate.parse(end) else { return nil }
+                value = clock.dayKey(from) == clock.dayKey(to)
+                    ? "\(clock.day(from)), \(clock.time(from)) to \(clock.zonedTime(to))"
+                    : "\(clock.moment(from)) to \(clock.moment(to))"
+            }
+            for key in ["start", "end", "allDay"] { args[key] = nil }
+            return ApprovalField(id: "when", label: "When", value: value)
+        }
+
+        /// A day of an all-day event, as written. An Apple event's end is the day after its last, so
+        /// the last day is shown.
+        private func allDayText(_ key: String, _ text: String) -> String? {
+            clock.plainDay(String(text.prefix(10)), offset: key == "end" && kind.hasPrefix("apple.") ? -1 : 0)
+        }
+
+        private func words(_ key: String, _ value: JSONValue) -> String? {
+            if let text = value.string {
+                if kind.hasPrefix("things."), key == "when" || key == "deadline" { return thingsDay(text) }
+                if ["start", "end", "due", "modifiedAt"].contains(key) {
+                    if key == "start" || key == "end", args["allDay"]?.bool == true, let day = allDayText(key, text) {
+                        return day
+                    }
+                    if let date = ISODate.parse(text) { return clock.moment(date) }
+                }
+            }
+            if key == "messageIds" || key == "checklist", let items = value.strings, !items.isEmpty {
+                return items.map(ApprovalText.visible).joined(separator: "\n")
+            }
+            if key == "priorLabels", let items = value.items, !items.isEmpty {
+                let lines = items.compactMap(ApprovalText.plain)
+                return lines.count == items.count ? lines.joined(separator: "\n") : nil
+            }
+            return ApprovalText.plain(value)
+        }
+
+        /// A calendar day, or one of Things' own words.
+        private func thingsDay(_ text: String) -> String {
+            switch text {
+            case "": "None"
+            case "today": "Today"
+            case "tomorrow": "Tomorrow"
+            case "evening": "This evening"
+            case "anytime": "Anytime"
+            case "someday": "Someday"
+            default: clock.plainDay(text) ?? ApprovalText.visible(text)
+            }
+        }
+
+        private func named(_ key: String) -> ApprovalField.Named? {
+            switch key {
+            case "id" where kind.hasPrefix("things."): .todo
+            case "calendarId": .calendar
+            case "listId": .reminderList
+            default: nil
+            }
+        }
+
+        /// Said beside a day that is over: approving still does what it says.
+        private func remark(_ key: String, _ value: JSONValue) -> String? {
+            guard kind.hasPrefix("things."), key == "when", let day = value.string,
+                  ApprovalClock.plainDay(day) != nil, day < clock.dayKey(clock.now) else { return nil }
+            return "This date has passed"
+        }
+
+        /// A change to an Apple event replaces all of it, so what it leaves out is emptied.
+        private func cleared() -> [ApprovalField] {
+            guard kind == "apple.event_update" else { return [] }
+            return ["location", "notes"].filter { args[$0] == nil }.map { key in
+                ApprovalField(
+                    id: "cleared.\(key)", label: ApprovalWords.label(kind, key), value: "None",
+                    remark: "Anything there now is removed")
+            }
+        }
+    }
+}
