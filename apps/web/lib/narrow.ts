@@ -1,11 +1,12 @@
-import type {
-  AccessConfirm,
-  GateFileRoots,
-  GateInferenceRoutes,
-  GateMessagesAllowlist,
-  GatePassSettings,
-  GateProtonDriveSettings,
-  GateSettingsTools,
+import {
+  opensNoMore,
+  type AccessConfirm,
+  type GateFileRoots,
+  type GateInferenceRoutes,
+  type GateMessagesAllowlist,
+  type GatePassSettings,
+  type GateProtonDriveSettings,
+  type GateSettingsTools,
 } from "@eido/schemas"
 import { canonicalize } from "@/lib/approval/canonical"
 import { anyJson, callGate, type GateOutcome } from "@/lib/admin/gate"
@@ -78,8 +79,7 @@ const NARROWER: {
   ) => boolean
 } = {
   "file-roots": (before, after) => subset(before.roots, after.roots),
-  "messages-conversations": (before, after) =>
-    subset(before.conversations, after.conversations),
+  "messages-conversations": opensNoMore,
   "inference-routes": fewerRoutes,
   "settings-tools": tighterTools,
   "proton-drive": (before, after) => subset(before.folders, after.folders),

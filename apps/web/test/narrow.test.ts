@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import type { GateInferenceRoutes, GatePassSettings } from "@eido/schemas"
+import type {
+  GateInferenceRoutes,
+  GateMessagesAllowlist,
+  GatePassSettings,
+} from "@eido/schemas"
 import { changeStrength } from "@/lib/narrow"
 
 const folder = (id: string, name = id) => ({ id, name, token: "TOKEN1" })
@@ -27,6 +31,17 @@ describe("changeStrength", () => {
       changeStrength("messages-conversations", before, { conversations })
     expect(strength(["two"])).toBe("tap")
     expect(strength(["two", "three"])).toBe("passkey")
+  })
+
+  it("reads the rule for people whole: exceptions close, the rule itself opens", () => {
+    const rule = { conversations: ["group"], everyoneWrittenTo: true as const }
+    const strength = (before: GateMessagesAllowlist, after: typeof before) =>
+      changeStrength("messages-conversations", before, after)
+    expect(strength(rule, { ...rule, except: ["one"] })).toBe("tap")
+    expect(strength(rule, { conversations: ["group"] })).toBe("tap")
+    expect(strength({ ...rule, except: ["one"] }, rule)).toBe("passkey")
+    expect(strength({ conversations: ["group"] }, rule)).toBe("passkey")
+    expect(strength(rule, { conversations: ["group", "one"] })).toBe("passkey")
   })
 
   it("lets a tool limit only tighten on a tap", () => {

@@ -207,7 +207,7 @@ describe("connectionsFrom", () => {
     const missing = data({ gate: { messagesReader: "no_full_disk_access" } })
     expect(one(missing, "messages")).toMatchObject({
       mark: "none",
-      why: "The Messages reader has no Full Disk Access. Grant it on the Mac in System Settings › Privacy & Security.",
+      why: "The Messages reader has no Full Disk Access on the Mac.",
     })
   })
 

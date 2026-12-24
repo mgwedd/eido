@@ -230,7 +230,7 @@ export const THINGS = [
     kind: "messages",
     title: "Messages",
     icon: MessageSquare,
-    params: ["saved"],
+    params: ["saved", "ask", "check"],
     full: true,
   },
   {

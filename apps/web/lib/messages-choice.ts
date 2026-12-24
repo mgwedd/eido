@@ -375,12 +375,12 @@ export function ruleText(
     const covers =
       first === undefined
         ? ""
-        : " An exception covers one number or address. Another one of the same person is a conversation of its own."
-    return `Eido reads everyone you have written to or write to later${but}, and only the groups you pick.${covers}`
+        : " An exception covers one number or address, not the person's others."
+    return `eido reads everyone you have written to or write to later${but}, and only the groups you pick.${covers}`
   }
   if (signed.everyoneWrittenTo === true)
-    return "Eido reads only the ones you picked, and nobody you write to later."
+    return "eido reads only the ones you picked, and nobody you write to later."
   return next.conversations.length === 0
-    ? "Eido reads no texts."
-    : "Eido reads only the ones you picked."
+    ? "eido reads no texts."
+    : "eido reads only the ones you picked."
 }

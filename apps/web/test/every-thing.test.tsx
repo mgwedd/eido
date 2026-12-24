@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ChatShell } from "../components/chat-shell"
 import { clearUserCaches } from "../lib/clear-user-caches"
-import { saveMessagesDraft } from "../lib/messages-draft"
+import { readMessagesDraft, saveMessagesDraft } from "../lib/messages-draft"
 import {
   openedThing,
   THINGS,
@@ -29,9 +29,10 @@ import {
 import { capabilities, routes } from "./fixtures/inference"
 import { bill, businesses, NOW, PROPERTY, reply } from "./fixtures/ledger"
 import {
-  entries as conversations,
+  data as conversations,
   pendingDraft,
   preparedFor as preparedList,
+  setup as messagesSetup,
 } from "./fixtures/messages"
 import {
   calendarToRental,
@@ -131,7 +132,9 @@ const ANSWERS: Answers = {
   "/api/gate/pass": passSet,
   "/api/gate/proton-drive": driveSet,
   "/api/gate/messages/conversations": conversations,
-  "/api/gate/messages/conversations/prepare": preparedList(pendingDraft),
+  "/api/gate/messages/conversations/prepare": () =>
+    preparedList(readMessagesDraft() ?? pendingDraft),
+  "/api/gate/messages/setup": messagesSetup(),
   "/api/core/obligations": ({ searchParams }: URL) => ({
     obligations: searchParams.has("direction")
       ? many(9, (id) => reply(id + 20))
@@ -271,8 +274,11 @@ const SHOWS: Readonly<
   connections: { shows: "of 10 connected" },
   folders: { shows: "/Users/owner.example/Notes", full: "2 folders" },
   "folders-review": { shows: "/Users/owner.example/Notes" },
-  messages: { shows: "friend@example.invalid" },
-  "messages-review": { shows: "+1 555 0101" },
+  messages: {
+    shows: "3 chats open · sends over iMessage and SMS",
+    full: "Sam Rivera",
+  },
+  "messages-review": { shows: "Trip planning" },
   pass: { shows: "Work key" },
   drive: { shows: "Boat papers" },
   you: { shows: "Sam Example" },
@@ -328,6 +334,52 @@ describe("every thing, in the chat as it ships", slow, () => {
       expect(unanswered).toEqual([])
     }
   )
+})
+
+const press = (kind: ThingKind, name: string) =>
+  settled(() => {
+    const found = [
+      ...(cardOf(kind)?.querySelectorAll<HTMLElement>("button") ?? []),
+    ].find(
+      (control) =>
+        control.getAttribute("aria-label") === name ||
+        control.textContent === name
+    )
+    if (found === undefined) throw new Error(`no "${name}" in ${text(kind)}`)
+    found.click()
+  })
+
+describe("Messages, in the chat as it ships", slow, () => {
+  test("a link that asks to check sending shows that step and checks nothing", async () => {
+    asked = serveAnswers({
+      ...ANSWERS,
+      "/api/gate/messages/setup": messagesSetup({
+        open: 0,
+        sending: "not_checked",
+      }),
+    })
+    await visit("/?open=messages&check=sending", "messages", "Check sending")
+    expect(text("messages")).toContain(
+      "The Mac will ask to let eido control Messages. Nothing is sent."
+    )
+    expect(asked.filter(({ url }) => url.includes("/messages/"))).toEqual([
+      { url: "/api/gate/messages/setup", method: "GET" },
+    ])
+  })
+
+  test("a second change is reviewed afresh, though the first review is still open", async () => {
+    await visit("/?open=messages&full=1", "messages", "Kim Osei")
+    await press("messages", "Review")
+    await loaded("messages-review", "Trip planning")
+    await press("messages-review", "Cancel")
+    await loaded("messages", "No changes")
+    await press("messages", "Kim Osei +15555550109")
+    await press("messages", "Review")
+    await loaded("messages-review", "Opens 1")
+    expect(layer()?.contains(cardOf("messages-review"))).toBe(true)
+    expect(text("messages-review")).toContain("Kim Osei+15555550109")
+    expect(text("messages-review")).not.toContain("Trip planning")
+  })
 })
 
 /** What a card says stands where its rows end, and the thing that holds the rest. */
