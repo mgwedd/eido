@@ -22,16 +22,16 @@ const documentHref = (id: string) => thingHref("document", documentParams(id))
 
 /** A long message starts folded in a card, and says how much more there is. */
 function MessageText({ text, whole }: { text: string; whole: boolean }) {
-  const [open, setOpen] = React.useState(whole)
+  const [opened, setOpened] = React.useState(false)
   const fold = foldText(plain(text))
-  if (fold === null || open) return <Said>{text}</Said>
+  if (fold === null || whole || opened) return <Said>{text}</Said>
   return (
     <>
       <Said>{fold.head}</Said>
       <Button
         variant="ghost"
         className="-ml-3 min-h-11 self-start px-3 text-muted-foreground"
-        onClick={() => setOpen(true)}
+        onClick={() => setOpened(true)}
       >
         {fold.rest}
       </Button>

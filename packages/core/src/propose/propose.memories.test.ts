@@ -87,7 +87,7 @@ async function run(
             text,
           })),
         }),
-        onUsed: (ids) => used.push(...ids),
+        onUsed: (memories) => used.push(...memories.map(({ id }) => id)),
       },
     }
   )

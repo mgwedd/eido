@@ -2,102 +2,102 @@
   "now": "2026-12-20T09:00:00.000Z",
   "record": {
     "version": 1,
-    "installationId": "a2d03c07-a397-45b6-86cd-5278510318cb",
-    "epoch": "3d0e28e0-ef25-4da6-b8da-c1d2776d270c",
+    "installationId": "e71ab63c-014f-4f02-a69b-8e8e62e8f928",
+    "epoch": "e9da4352-264e-4a8a-8592-2a8b42e51d25",
     "generation": 8,
-    "snapshotHash": "e332fe76a0406693796ac80a2b134e06e01ecbdd6e658b207b5708a6c4ed8c27",
+    "snapshotHash": "220341b522471fdbf18088494f664be609f5fab95ca9ac1c536fb3b9280cdafe",
     "roster": [
       {
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
-        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMRpkDoQ8sV5Y3B84m0cfTnnN8prFWJh-x0n8QuB7UnoosJ7Nh95uab4khJD-WLofbebiLYK2AGrQ6vOG22EuCA",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
+        "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFXa3CAyQS02vIfxRvCU8GOpfm_84ie-aYqvpHQQ1qfM0ji-jTcKbLinfMtM3w5H0wboTPmPwZwWzMqaHXR1vUQ",
         "revoked": false
       }
     ],
     "provenance": [
       {
-        "approvalId": "aa8f4e86-b261-4d4e-b7b1-5fef9fc93095",
+        "approvalId": "29c5d597-9e3b-4e79-81b1-25f21cf07fa9",
         "purpose": "manifest.pin",
         "target": "things",
         "payloadHash": "8ae732b2e928da266c1a94427db973418ed9cb70e87a5c873f07a78c81bde954",
-        "nonce": "Fru3WveJmRDyo_Msv8L9_MMGSKIAVfGGAjYAoe8-bco",
-        "approvalRefHash": "73474f42dcb2515f5a1304f6589e686a6f93d4ca780911f32095c3dcdc1735f5",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "nonce": "EfG_5V2gXLlkHUD2vRMt-IgHxm7A3udp4GCeO9YpLXo",
+        "approvalRefHash": "179c071d8f81da0046884e22039339f3377f12bab1343477f4d68a6c284b808f",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
         "signCount": 0,
         "auditSeq": 2,
         "assertion": {
           "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiemFIY1BRYUlScGFFeXFMd3RRekNlQjJfNEg0aXJiMDNIZmJnOVNNTFFaUSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEQCIC_S3BfYqVA_7U9J32Pc4vjGO4p76gd49YAT_QCX4ULfAiBJRknJCGSrOhDI9chWCTjmY1vhnIi7xpcEGwuwBAeBqg"
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibnJWQlpqYjZ6TFFHaUYwQzNXREF6M05DaW83Yl9uRTdGNmpvaGo4NDBvayIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIGnJqtZjE5h67vv2wk1GyhGSQhUDu0NN4i5nNAfsktD1AiEAwLk2DMGMnniGJD5EoSTxh11LfitAKh3mkq_rWJV6E1A"
         },
-        "auditRowHash": "924a2cc8398888d8a5fc323f3c7571f08a991f5371ca5a8433c0c2b105245989"
+        "auditRowHash": "8c8e08658f7592834b75192c0a167f98fdf7ced970b34bfbe7aea308a80ef9df"
       },
       {
-        "approvalId": "a819fd99-5639-4094-982b-7045d2e5dd4c",
+        "approvalId": "c7ef40cd-e13a-4d64-a097-2acfd3100e31",
         "purpose": "manifest.pin",
         "target": "apple-eventkit",
         "payloadHash": "8b072b97ebbfc76ed9b05b83c16cfff033e465225807543931c2a858fb9805e8",
-        "nonce": "uDkXCe6aW7d6TVg-24goKHUkG5ceMga3ZHhxqeP-t7s",
-        "approvalRefHash": "fab5fde96b311f31e2b7bf06fc68d7302ce2c68fcf6da08cd81587003cb2564d",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "nonce": "WSAPnKhVfsgIjC4yzZMl8aREd6rOoGvEBIUQj0MjcB8",
+        "approvalRefHash": "23f6a70c3906cdff645b31699613dfd7478a847e5954cfd33e859eecf0b43a70",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
         "signCount": 0,
         "auditSeq": 3,
         "assertion": {
           "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibFkyQWhrXzNXMllZeTlIdWVMakc3U3hNb2pCSGowenJQZ2Nnb2hwc0o4byIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEUCIEuFQ2JhfaapE0FAvOr8waZ-SmHqKhywvGnCfZSKD_AOAiEA6ZqBc04RdC8o2LSWOgeC_Zv6o_GNTqcUfBRhwo39iMA"
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiOWZCRVdSZ0h3aHQ5SzUtNHVoOXhkd0VETDdaTlRUVGE0cERJWmxxYjVFdyIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCID7z3Q66qcT1b8mzfKee9XtmwT_jq7EknJ5BcTGrD3BcAiEAwhhrvfmTp5_JBG_cDDvbtxVb3xCvkwDFy7PSAD1ArKQ"
         },
-        "auditRowHash": "6b2d6dee6c33b34929c8646025a10aea128f0f3950bc50687f1461ff6622394f"
+        "auditRowHash": "2c2fd777d67e5cebea925c18c2b8ff52abe9ad9e4793c3f5525458acb6714ff8"
       },
       {
-        "approvalId": "8c18da07-8bd1-43db-92a4-e59c190db112",
+        "approvalId": "f44096fa-c198-4d8c-baef-b368aa526166",
         "purpose": "manifest.pin",
         "target": "gmail",
         "payloadHash": "38a81b8471bb8be40b4bfa6d8eea6f14068931d72ad09a3f8b127dd913920463",
-        "nonce": "WNJzhwrGOHJYuUHsnhN46fUz-8OSTGSA84XB5A77rGU",
-        "approvalRefHash": "a750110c873086622c78bab3cb82201f2165224f29c84a862e3212d1d279b4ae",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "nonce": "h1uCwc9Pz9PQFgGcul6uHGSs2iF2eId6OwwQ0Tm8FY0",
+        "approvalRefHash": "b53a77f005864cb1474e1fd7f958833e114389703c05a8c5c7429ce748a1ac9b",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
         "signCount": 0,
         "auditSeq": 4,
         "assertion": {
           "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieWYwX1hQNWF4Yllab1k4Tl9tVkExU0ZwVmNxZENXaG4xMkQ4Ni11WF9nTSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEYCIQDjmukI3DONFq5NUUK90rbxNkDTkhc_HawkhNxp-0E0AQIhAJaScVFQ8CpHVRuRrYDm6BqgWGdb-_A1adJPcXWBOyTo"
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiR01ULWFPLVJPT2hVSTZmcW1yNkRFLTd0LWh0ckJoQXYwY1c5X0NtOXg0QSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCJbk2PMQ6agxby4nnzh6d2ZbjxrWSddtqZiF2bYNJiiQIgetNDVEj6xkwTOJ2uKxB2gXm4d_4bXYHgA_E2ubQw2-g"
         },
-        "auditRowHash": "87b5bd6731c0e3ed56572d5185e1fe59249d426a372a236dafb1a7ee251cec40"
+        "auditRowHash": "2debb2637a1be685531ddae6933e94bf8889af33774fee6ce1a39ee8da0bb98e"
       },
       {
-        "approvalId": "9eaf176d-9168-4510-9cff-ac26a266ec5c",
+        "approvalId": "a8d5a3ed-0de6-470f-a1f2-a3d63a2bf609",
         "purpose": "policy.set",
         "target": "permissions",
         "payloadHash": "e1015761fefa398491f43eadd2c784a64f4c808a3a75cea73df092f1987a08a4",
-        "nonce": "pYpPLy4nynFoqWjHvJihJo3UzQUgtzk-SSkP5Kt0ntg",
-        "approvalRefHash": "1d7dd4459a3eee4040784043a9307168cd6fd1dc1b44b22ca3c5fd78e4b207e0",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "nonce": "t_0RrPox5e6bH-Xv43h179B4NiDx-GDYvmlLP0t7quY",
+        "approvalRefHash": "c31666c5fa1f7d1a12cfd4f484be26c54629dca082a94f7ae31007a0de2a6bc3",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
         "signCount": 0,
         "auditSeq": 11,
         "assertion": {
           "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMTE4N3JJMkh2RHpZbG0zMDd4eE1lYUNiT3ZQX05xSEM2S2NXdnBtaEZ4VSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEYCIQDhHHYwjjf_i_N9e8_EXlq3UV372owlG8yCVY1HM7sR3wIhAMVT6rK4LbETuLoQA7QI-TxP2C02ntEJMKGTeL6Tb2c_"
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieGdBRXpJX1A5ZHA0UzFqOXNqakx3RmNiT0phV0NnbDJSNGtoRi1sdW9TcyIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEQCIDQRXrA6rC-ANia_uyP9QGVS_cCIXK_C44fdaOCbLsSWAiAkx3Iq2aMQEbvxz14K77fxbIwRtgYawmIMjGv4KzMNtQ"
         },
-        "auditRowHash": "2181f9547d5d50931e42c57e2c6c944af21c14891ca7b89279e8183531f61ca7"
+        "auditRowHash": "5e52b5a57d20d21bd3caa14ba9426b7469f841c9ffaa6a54651b8d0e796af959"
       },
       {
-        "approvalId": "095781e6-2936-4cbf-81ab-32472543859f",
+        "approvalId": "22f302e4-6365-40da-8ce0-faf739bcd9ee",
         "purpose": "policy.set",
         "target": "assistant-access",
-        "payloadHash": "2175d443f30490f84adce02bbc44d4654925e0aea8e6a818cc3e266b3333610c",
-        "nonce": "DkiWyWYQJgbUcD1BCt1uEs4vxv179QGBWuBmYnEgAhE",
-        "approvalRefHash": "3a4e5e6360d80c5e6b5d031a95de8e01ad673de588b91e4ac37e44e99b5f6018",
-        "credentialId": "JKVOyw-AntnkbTwgLbJ41w",
+        "payloadHash": "6c0fdf9bda05068e8b18318d47657ec5130e3d3c3295c1f08d1cb5476e0c21cf",
+        "nonce": "758QEeZCAs5Nj841tCEvcYPawrTQaH-Qli3xirh8vA0",
+        "approvalRefHash": "72602711f32360611cf960e664dec377412f20241d3ae69d49a0768ef32e01b2",
+        "credentialId": "Ob7nGwMs_8vx-VY7X7qy-w",
         "signCount": 0,
         "auditSeq": 13,
         "assertion": {
           "authenticatorData": "wyDyOAbQIkE3e2e4JoAkVP2c7KA1ZEoGtEliuSst1nkFAAAAAA",
-          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRlMtdW5nalY0bEs2UUE5dVoyRnBHTmhBRXhuVEtIa0tWeFJzTTZqLXAwTSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-          "signature": "MEYCIQDqv-drBhmYzANZkG-sW-vSfDggfz6eiN6lqQcFmhUSOgIhAJVCdoxO22rHwSfsvEuZuwyLr4g6ffu4TAoquVmhSRqA"
+          "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidC1MYWZWa3BWX1RIeTBNTm1uYWx4Sy1xa0RlcncyN055dFRzb3ZwVTZDTSIsIm9yaWdpbiI6Imh0dHBzOi8vZWlkby5leGFtcGxlLmludmFsaWQiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCuxTKR7G5pN_uEbLScQfpmwtE73svsjYBqohkzfxexPwIgb31BVcpO4-YTp4rgaI9A-nAu9yoh2Uwu7iHHJZH049M"
         },
-        "auditRowHash": "db808eb822cedd4a8911e9c10883d9ee5428b8487b04d7c762123e76f8182820"
+        "auditRowHash": "be044bdc2574c1e9ea33e4e5270540b521e6e61ddb9034cf39a05674e10d55b0"
       }
     ]
   },
@@ -119,7 +119,7 @@
         },
         {
           "id": "t2",
-          "name": "Call 555-010-0123 about the boat",
+          "name": "Call 555-010-0123 about the shed roof",
           "status": "open",
           "notes": "",
           "tags": [],
@@ -162,7 +162,7 @@
         },
         {
           "id": "t2",
-          "name": "Call 555-010-0123 about the boat",
+          "name": "Call 555-010-0123 about the shed roof",
           "status": "open",
           "notes": "",
           "tags": [],
@@ -203,7 +203,7 @@
     },
     "/things/items/t2": {
       "id": "t2",
-      "name": "Call 555-010-0123 about the boat",
+      "name": "Call 555-010-0123 about the shed roof",
       "status": "open",
       "notes": "",
       "tags": [],
@@ -231,7 +231,7 @@
       "projects": [
         {
           "id": "p1",
-          "name": "Boat",
+          "name": "Garden",
           "area": null,
           "status": "open",
           "headings": [],
@@ -272,7 +272,7 @@
           "start": "2026-12-21T10:00:00.000Z",
           "end": "2026-12-21T11:00:00.000Z",
           "allDay": false,
-          "location": "12 Harbor Street",
+          "location": "12 Garden Street",
           "notes": "Bring the papers",
           "hasAttendees": false,
           "recurring": false,
@@ -331,14 +331,14 @@
         {
           "direction": "owed",
           "counterparty": "Ada",
-          "subject": "The boat",
+          "subject": "The shed roof",
           "days": 2
         }
       ]
     },
     "ask": {
       "status": "answered",
-      "answer": "The survey is on Tuesday."
+      "answer": "The delivery is on Tuesday."
     }
   },
   "claude": [
@@ -399,7 +399,7 @@
           {
             "direction": "owed",
             "counterparty": "Ada",
-            "subject": "The boat",
+            "subject": "The shed roof",
             "days": 2
           }
         ]
@@ -408,11 +408,11 @@
     {
       "tool": "ask_local",
       "args": {
-        "question": "When is the survey?"
+        "question": "When is the delivery?"
       },
       "before": {
         "status": "answered",
-        "answer": "The survey is on Tuesday."
+        "answer": "The delivery is on Tuesday."
       }
     },
     {
@@ -511,7 +511,7 @@
         "projects": [
           {
             "id": "p1",
-            "title": "Boat",
+            "title": "Garden",
             "area": null,
             "deadline": null,
             "todos": 1
@@ -560,7 +560,7 @@
             "start": "2026-12-21T10:00:00.000Z",
             "end": "2026-12-21T11:00:00.000Z",
             "allDay": false,
-            "place": "12 Harbor Street",
+            "place": "12 Garden Street",
             "calendar": "Home"
           },
           {
@@ -683,7 +683,7 @@
       "tool": "propose_calendar_event",
       "args": {
         "calendarId": "c1",
-        "title": "Survey",
+        "title": "Delivery",
         "start": "2026-12-26T12:00:00Z",
         "end": "2026-12-26T13:00:00Z"
       },
@@ -701,8 +701,8 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["pat@harbor.example"],
-        "subject": "Slip for March",
+        "to": ["pat@greenhouse.example"],
+        "subject": "Plot for March",
         "body": "See you then."
       },
       "before": "runs"
@@ -710,17 +710,17 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["pat@harbor.example"],
+        "to": ["pat@greenhouse.example"],
         "subject": "Read this",
-        "body": "See https://harbor.example/x"
+        "body": "See https://greenhouse.example/x"
       },
       "before": "waits"
     },
     {
       "tool": "propose_email",
       "args": {
-        "to": ["sales@harbor.example"],
-        "subject": "Slip for April",
+        "to": ["sales@greenhouse.example"],
+        "subject": "Plot for April",
         "body": "See you then."
       },
       "before": "waits"
@@ -728,8 +728,8 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["lee@northpier.example"],
-        "subject": "The survey",
+        "to": ["lee@seedlings.example"],
+        "subject": "The delivery",
         "body": "See you then."
       },
       "before": "runs"
@@ -737,8 +737,8 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["kim@northpier.example"],
-        "subject": "The survey too",
+        "to": ["kim@seedlings.example"],
+        "subject": "The delivery too",
         "body": "See you then."
       },
       "before": "waits"
@@ -746,7 +746,7 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["ann@quayworks.example"],
+        "to": ["ann@compost.example"],
         "subject": "A quote",
         "body": "See you then."
       },
@@ -764,7 +764,7 @@
     {
       "tool": "propose_email",
       "args": {
-        "to": ["lee@northpier.example", "sales@harbor.example"],
+        "to": ["lee@seedlings.example", "sales@greenhouse.example"],
         "subject": "Both of you",
         "body": "See you then."
       },

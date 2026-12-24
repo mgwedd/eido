@@ -211,7 +211,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await comeBack()
     expect(listReads).toBe(2)
     expect(openCard()).toBe("card-reminder-2")
-    expect(container.textContent).toContain("Cancelled. Nothing was sent.")
+    expect(container.textContent).toContain("Cancelled.")
   })
 
   test("a list read before a decision cannot bring the decided card back", async () => {

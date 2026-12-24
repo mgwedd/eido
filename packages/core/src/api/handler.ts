@@ -115,7 +115,7 @@ import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import { CONFIRM_CARD_PATH } from "./confirm-card-route"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import { PROPOSALS_PATH } from "./proposal-route"
-import type { ProposalOutcome, Proposer } from "./proposal-route"
+import type { ProposalOutcome, ProposalPicks } from "./proposal-route"
 import {
   PREPARED_REPLIES_PATH,
   preparedRepliesRoute,
@@ -226,10 +226,15 @@ export interface ApiDeps {
    */
   draftReply?: ReplyDrafter
   /**
-   * Proposes intents for the owner's request text (`createProposer`). When absent (no model
-   * configured), `/proposals` is not served.
+   * Proposes intents for the request text (`createProposer`). Only the owner's own request is
+   * shaped by their memories, so the caller's role goes along. When absent (no model configured),
+   * `/proposals` is not served.
    */
-  proposeFromText?: Proposer
+  proposeFromText?: (
+    text: string,
+    picks: ProposalPicks,
+    role: "owner" | "assistant"
+  ) => Promise<ProposalOutcome>
   /**
    * Opens the confirm card for a deferred extraction line (`createConfirmCardResolver`). When
    * absent, `/extractions/confirm-card` is not served.
@@ -879,10 +884,14 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       let outcome: ProposalOutcome
       try {
         const { text, connector, picks } = validation.value
-        outcome = await deps.proposeFromText(text, {
-          ...(connector === undefined ? {} : { connector }),
-          ...picks,
-        })
+        outcome = await deps.proposeFromText(
+          text,
+          {
+            ...(connector === undefined ? {} : { connector }),
+            ...picks,
+          },
+          (await deps.callerRole?.(request)) ?? "owner"
+        )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "proposing is temporarily unavailable")

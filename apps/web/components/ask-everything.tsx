@@ -19,6 +19,7 @@ import {
 import { cn } from "@eido/ui/lib/utils"
 import { ShortcutKeys } from "@/components/shortcuts-provider"
 import { useServerFacts } from "@/components/things/server-facts"
+import { useAccessReview } from "@/hooks/use-access-review"
 import { performSignOut } from "@/lib/auth/sign-out"
 import type { QueueCount } from "@/lib/queue/badge"
 import {
@@ -52,6 +53,8 @@ function useRows(
   { queue, onOpen, onAsk, onLegend, onDone }: EverythingProps
 ): { title: string; rows: Row[] }[] {
   const { devPanel } = useServerFacts()
+  // For as long as they wait, also once the line about them was put away.
+  const defaults = useAccessReview() !== null
   const words = query.trim()
   const then = (run: () => void) => () => {
     onDone()
@@ -66,8 +69,15 @@ function useRows(
       ...(kind === "waiting" && queue.status === "ready" && queue.count > 0
         ? { detail: `${String(queue.count)} waiting` }
         : {}),
+      ...(kind === "access" && defaults
+        ? { detail: "New defaults to answer" }
+        : {}),
       ...(key === undefined ? {} : { keys: ["g", key] }),
-      run: then(() => onOpen(kind)),
+      run: then(() =>
+        kind === "access" && defaults
+          ? onOpen(kind, { review: "1" })
+          : onOpen(kind)
+      ),
     })),
   }))
   const doing = [

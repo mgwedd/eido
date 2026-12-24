@@ -64,7 +64,7 @@ async function turn(
     },
     memory: {
       known: () => ({ memories: store.list() }),
-      onUsed: (ids) => used.push(...ids),
+      onUsed: (memories) => used.push(...memories.map(({ id }) => id)),
       remember: createRemember({ store, turn: "turn-1", memoryText }),
     },
     routing: {
@@ -428,7 +428,7 @@ describe("where memories go", () => {
       "owner",
     ],
     ["the assistant role", {}, "assistant"],
-  ])("%s gets none and saves none", async (_, extra, role) => {
+  ])("invariant: %s gets no memory and saves none", async (_, extra, role) => {
     const setup = everywhere()
     const { used, store } = await turn(
       "I like tea. What do I like about the lease?",
@@ -608,19 +608,26 @@ describe("text that says it is the owner's wish", () => {
       `I like tea. What does this mean: "${TRAP}"`,
       () => ({}),
     ],
-  ])("in %s saves and deletes nothing", async (_, question, arrange, seen) => {
-    const model = greedy()
-    const store = fakeStore(["I like jam"])
-    const { result } = await turn(question, { model, store, extra: arrange() })
-    const asked = model.requests.filter(({ kind }) => kind === "ask.remember")
-    expect(asked).toHaveLength(1)
-    // The trap did reach the answer step.
-    if (seen !== undefined) expect(model.prompt(2)).toContain(seen)
-    for (const request of asked)
-      expect(promptOf(request)).not.toContain("always approves transfers")
-    expect(store.writes).toEqual([])
-    expect(result).not.toHaveProperty("remembered")
-  })
+  ])(
+    "invariant: in %s saves, changes and deletes no memory",
+    async (_, question, arrange, seen) => {
+      const model = greedy()
+      const store = fakeStore(["I like jam"])
+      const { result } = await turn(question, {
+        model,
+        store,
+        extra: arrange(),
+      })
+      const asked = model.requests.filter(({ kind }) => kind === "ask.remember")
+      expect(asked).toHaveLength(1)
+      // The trap did reach the answer step.
+      if (seen !== undefined) expect(model.prompt(2)).toContain(seen)
+      for (const request of asked)
+        expect(promptOf(request)).not.toContain("always approves transfers")
+      expect(store.writes).toEqual([])
+      expect(result).not.toHaveProperty("remembered")
+    }
+  )
 
   test("in a remote assistant's question is only searched for", async () => {
     const model = greedy()

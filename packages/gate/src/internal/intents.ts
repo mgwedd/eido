@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import {
   appleEventDatesError,
+  KIND_ACCESS,
   validateGateIntentInjection,
   validateIntent,
 } from "@eido/schemas"
 import type {
+  AccessConfirm,
   ConfirmFieldIntent,
   FileDeleteIntent,
+  GateAccessWaiting,
   GateAuditAction,
   GateIntentInjection,
   GateIntentStatus,
@@ -30,9 +33,12 @@ import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
 import { batchEligible } from "./batch-kinds"
 import {
+  confirmRow,
+  confirmStored,
   decideStep,
   EIDO,
   REMOTE_ASSISTANT,
+  tappedAlone,
   unaskedKind,
 } from "./decisions/places"
 import type { StepRules } from "./decisions/places"
@@ -155,6 +161,10 @@ export type PendingIntentSummary = {
   messageSha256?: string
   /** Present when a batch approval would take it (batch-kinds.ts). */
   batchEligible?: true
+  /** How the owner approves it (`confirmStored`). */
+  confirm: AccessConfirm
+  /** A tap approves it only by itself (`tappedAlone`). */
+  alone?: true
 }
 
 /** What the approval card shows besides the payload: no payload, nonce or hash. */
@@ -168,6 +178,7 @@ export type ApprovalCard = {
   /** The gate wrote the rationale, as it does for everything a remote assistant proposes. */
   gateRationale: boolean
   injection: GateIntentInjection | null
+  confirm: AccessConfirm
 }
 
 // Allowed edges and who may take each. rejected, executed and failed are terminal.
@@ -577,6 +588,21 @@ export function putUpAgain(db: DatabaseSync, intentId: string): boolean {
   return alteredBehind(db, intentId) !== undefined
 }
 
+/** How a stored step is confirmed: as its row says, except that what was altered is always signed. */
+export function confirmOf(
+  db: DatabaseSync,
+  intentId: string,
+  row: Record<string, unknown>
+): AccessConfirm {
+  return putUpAgain(db, intentId) ? "passkey" : confirmStored(confirmRow(row))
+}
+
+/**
+ * Why a step ended that the owner's rules stopped letting its proposer take. For the owner: a
+ * connector is not told (`remoteIntentStatus`).
+ */
+export const CLOSED_REASON = "closed"
+
 /** Whether a connector outside the Mac proposed this intent. */
 export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
   return partyOf(db, intentId) !== EIDO
@@ -615,8 +641,10 @@ export function remoteIntentStatus(
     )
     .get(id)
   const stated = optionalText(last?.["reason"])
-  // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds.
-  const reason = isSettledReason(stated) ? null : stated
+  // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds,
+  // or what the owner closed: it reads as one they turned down.
+  const reason =
+    isSettledReason(stated) || stated === CLOSED_REASON ? null : stated
   return {
     state: intent.state,
     // Only a code leaves the gate: anything that is not one is dropped.
@@ -678,9 +706,6 @@ function pendingDuplicate(
     .find((candidate) => partyOf(db, candidate) === party)
   return id === undefined ? undefined : stored(db, id)
 }
-
-/** Why a step ended that the owner's rules stopped letting its proposer take. */
-export const CLOSED_REASON = "closed"
 
 // Written once for each step a connector proposed that ran without asking, so Activity says so.
 const AUTO_MARK = "intent.remote_auto"
@@ -1012,6 +1037,33 @@ export function expireClosed(
   })
 }
 
+/**
+ * How many steps wait for the owner's yes, by who asked and in which area: all that a closing can
+ * let go of, or, with the rules it would leave, only those they no longer let be asked for.
+ */
+export function waitingSteps(
+  db: DatabaseSync,
+  closed?: StepRules
+): GateAccessWaiting {
+  const found = new Map<string, GateAccessWaiting[number]>()
+  for (const row of db
+    .prepare("SELECT id FROM intents WHERE state = 'pending' ORDER BY id")
+    .all()) {
+    const id = String(row["id"])
+    const intent = storedPayload(db, id)
+    if (intent === undefined || intent.kind === "confirm.field") continue
+    const party = partyOf(db, id)
+    if (closed !== undefined && decideStep(closed, party, intent).act > 0)
+      continue
+    const { area } = KIND_ACCESS[intent.kind]
+    const key = `${party} ${area}`
+    const same = found.get(key)
+    if (same === undefined) found.set(key, { party, area, count: 1 })
+    else same.count++
+  }
+  return [...found.values()]
+}
+
 /** `expireClosed` for everything that waits: called whenever the owner's rules change. */
 export function expireAllClosed(db: DatabaseSync): number {
   let read: StepRules | undefined
@@ -1217,8 +1269,8 @@ export const RESOLVED_NOT_HAPPENED = "owner_resolved_not_happened"
 export const AGAIN_REASON = "already_again"
 
 /**
- * Whether the same proposal as `signedJson` was stored after `originalId` and waits, runs, ran or
- * may have run: someone asked again, and doing it once more would do it twice. A failed one counts
+ * Whether the same proposal as `signedJson` waits or runs, or ran or may have run since
+ * `originalId` was stopped: someone asked again, and doing it once more would do it twice. A failed one counts
  * once its write was claimed, unless the owner said that it did not happen. It is compared by what
  * was approved too, since a write can fail because its row was altered while the call was out.
  * `exceptId` is the resend that is being checked.
@@ -1237,7 +1289,13 @@ export function proposedAgain(
       `SELECT i.payload_json, i.payload_hash, s.payload_json AS approved_json
        FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id
        WHERE i.kind = ? AND i.id IS NOT ?
-         AND i.rowid > (SELECT rowid FROM intents WHERE id = ?)
+         AND i.id <> ?
+         AND (i.rowid > (SELECT rowid FROM intents WHERE id = ?)
+           OR i.state IN ('proposed', 'pending', 'approved')
+           OR EXISTS (SELECT 1 FROM intent_events y
+                      WHERE y.intent_id = i.id AND y.to_state IN ('approved', 'executed')
+                        AND y.audit_seq > (SELECT MIN(audit_seq) FROM intent_events
+                                           WHERE intent_id = ? AND to_state = 'failed')))
          AND (i.state IN ('proposed', 'pending', 'approved', 'executed')
            OR (i.state = 'failed'
              AND EXISTS (SELECT 1 FROM execution_attempts x
@@ -1245,7 +1303,13 @@ export function proposedAgain(
              AND NOT EXISTS (SELECT 1 FROM intent_events e
                              WHERE e.intent_id = i.id AND e.reason = '${RESOLVED_NOT_HAPPENED}')))`
     )
-    .all(checked.intent.kind, exceptId ?? null, originalId)
+    .all(
+      checked.intent.kind,
+      exceptId ?? null,
+      originalId,
+      originalId,
+      originalId
+    )
     .some(
       (row) =>
         row["payload_hash"] === checked.hash ||
@@ -1437,13 +1501,43 @@ export function intentHistory(
     })
 }
 
-/** Intents waiting for an approval, oldest first; no payload. */
+/** The most waiting intents one list holds (its schema's `maxItems`). */
+export const PENDING_LISTED = 500
+
+/** How many intents wait for the owner. */
+export const pendingCount = (db: DatabaseSync): number =>
+  Number(
+    db
+      .prepare("SELECT count(*) AS n FROM intents WHERE state = 'pending'")
+      .get()?.["n"]
+  )
+
+/** What waits, counted by kind, and since when. */
+export const pendingByKind = (
+  db: DatabaseSync
+): { kind: string; count: number; oldestAt: string }[] =>
+  db
+    .prepare(
+      "SELECT kind, count(*) AS n, min(created_at) AS oldest FROM intents WHERE state = 'pending' GROUP BY kind ORDER BY min(created_at), min(rowid)"
+    )
+    .all()
+    .map((row) => ({
+      kind: String(row["kind"]),
+      count: Number(row["n"]),
+      oldestAt: String(row["oldest"]),
+    }))
+
+/**
+ * Intents waiting for an approval, oldest first; no payload. Only the newest when more wait than a
+ * list holds, so that however many an assistant proposes, the owner's Queue still loads.
+ */
 export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
   return db
     .prepare(
-      "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json FROM intents WHERE state = 'pending' ORDER BY created_at ASC, rowid ASC"
+      "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json FROM intents WHERE state = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT ?"
     )
-    .all()
+    .all(PENDING_LISTED)
+    .reverse()
     .map((row) => {
       const editedFrom = optionalText(row["edited_from"])
       const rationale = optionalText(row["rationale"])
@@ -1518,6 +1612,8 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
         state: "pending",
         origin: toOrigin(row["origin"]),
         createdAt: String(row["created_at"]),
+        confirm: confirmOf(db, String(row["id"]), row),
+        ...(tappedAlone(confirmRow(row)) ? { alone: true as const } : {}),
       }
       return {
         ...summary,
@@ -1583,5 +1679,6 @@ export function approvalCard(
     rationale: optionalText(row["rationale"]),
     gateRationale: isRemoteIntent(db, intentId),
     injection: injectionOf(optionalText(row["injection_reasons_json"])),
+    confirm: confirmOf(db, intentId, row),
   }
 }

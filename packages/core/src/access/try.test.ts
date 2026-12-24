@@ -5,6 +5,7 @@ import {
   validateAccessTryAnswer,
 } from "@eido/schemas"
 import type {
+  AccessArea,
   AccessHide,
   AccessTryAnswer,
   AccessTryRequest,
@@ -41,14 +42,17 @@ afterEach(() => {
   fixture.db.close()
 })
 
+/** The owner's words, and one of their patterns. */
+const WORDS = { terms: SENSITIVE_TERMS, patterns: ["\\d{12,}", "("] }
+
 const request = (
   rules: GateAccessRules,
   over: Partial<AccessTryRequest> = {}
 ): AccessTryRequest => ({
   area: "email",
   who: "Dana Whitlock <dana@example.com>",
-  about: "Boat survey",
-  text: "The survey is on Tuesday at noon. Bring the papers.",
+  about: "Plot inspection",
+  text: "The inspection is on Tuesday at noon. Bring the papers.",
   rules,
   party: "claude",
   ...over,
@@ -67,7 +71,7 @@ const handlerFor = (model: FakeModel | undefined) =>
             tryAccess(
               body,
               model,
-              SENSITIVE_TERMS,
+              WORDS,
               createSenderReader(fixture.db, () => new Set(), nothingUnasked),
               signal
             ),
@@ -141,33 +145,37 @@ const ingestMail = (): string[] =>
 describe("POST /access/try", () => {
   it("runs the real judging, summing up, deciding and hiding", async () => {
     const model = fakeModel({
-      topic: (topic) => (topic.includes("Boats") ? 0.93 : 0.02),
-      summary: () => "The survey is on Tuesday.",
+      topic: (topic) => (topic.includes("Garden") ? 0.93 : 0.02),
+      summary: () => "The inspection is on Tuesday.",
     })
     const got = await answer(
       model,
       request(
         layer(
-          [line("area:email", 5), line("group:boats", 60, ["when"])],
+          [line("area:email", 5), line("group:garden", 60, ["when"])],
           [
-            topicGroup("boats", "Boats", ["email"]),
+            topicGroup("garden", "Garden", ["email"]),
             topicGroup("tax", "Tax", ["docs"]),
           ]
         )
       )
     )
     expect(got).toMatchObject({
-      matches: { topics: [{ group: "boats", sure: 93 }], unjudged: [] },
+      matches: { topics: [{ group: "garden", sure: 93 }], unjudged: [] },
       sensitive: false,
       password: false,
       see: 60,
       hide: ["when"],
       act: 0,
-      readFrom: "group:boats",
+      readFrom: "group:garden",
       actFrom: "dial",
       gets: "view",
-      about: [{ text: "Boat survey" }],
-      text: [{ text: "The survey is on " }, { hidden: "when" }, { text: "." }],
+      about: [{ text: "Plot inspection" }],
+      text: [
+        { text: "The inspection is on " },
+        { hidden: "when" },
+        { text: "." },
+      ],
       summarized: true,
     })
     expect(new Set(model.requests.map(({ kind }) => kind))).toEqual(
@@ -252,13 +260,13 @@ describe("POST /access/try", () => {
   })
 
   it("cuts a summary to what the line allows, between words", async () => {
-    const model = fakeModel({ summary: () => "survey booked ".repeat(40) })
+    const model = fakeModel({ summary: () => "inspection booked ".repeat(40) })
     const got = await answer(
       model,
       request(layer([line("area:email", 30)]), { text: "word ".repeat(100) })
     )
     expect(said(got.text)).toBe(
-      "survey booked survey booked survey booked survey booked survey booked survey"
+      "inspection booked inspection booked inspection booked inspection booked"
     )
   })
 
@@ -267,13 +275,13 @@ describe("POST /access/try", () => {
     const got = await answer(
       model,
       request(layer([line("area:email", 60, ["numbers", "contact"])]), {
-        text: "The survey is paid to account 4471 2290. Write to eve@example.org.",
+        text: "The inspection is paid to account 4471 2290. Write to eve@example.org.",
       })
     )
     expect(model.summarized()).toBe(1)
     // The judging before it reads the whole item, and gives only how sure it is.
     const written = model.prompts.at(-1)
-    expect(written).toContain("The survey is paid to")
+    expect(written).toContain("The inspection is paid to")
     expect(written).not.toMatch(/4471|eve@example/)
     expect(got.summarized).toBe(true)
     expect(JSON.stringify(got)).not.toMatch(/4471|eve@example/)
@@ -302,15 +310,133 @@ describe("POST /access/try", () => {
     expect(texted.text).toBeUndefined()
   })
 
+  describe("answers as the tools of the area do", () => {
+    const dana = personGroup("dana", ["dana@example.com"])
+    const stranger = senderGroup("stranger", ["new"])
+
+    it.each(["calendar", "todos", "docs", "money"] as const)(
+      "invariant: a line for a person opens nothing in %s, where nothing names them",
+      async (area) => {
+        const got = await answer(
+          fakeModel(),
+          request(
+            layer([line(`area:${area}`, 5), line("group:dana", 100)], [dana]),
+            { area }
+          )
+        )
+        expect(got).toMatchObject({ see: 5, readFrom: `area:${area}` })
+      }
+    )
+
+    it("takes an event with a guest for anyone's, so a line about strangers closes it", async () => {
+      const see = async (area: AccessArea, who: string) =>
+        (
+          await answer(
+            fakeModel(),
+            request(
+              layer(
+                [line(`area:${area}`, 45), line("group:stranger", 0)],
+                [stranger]
+              ),
+              { area, who }
+            )
+          )
+        ).see
+      expect(await see("calendar", "Dana")).toBe(0)
+      expect(await see("calendar", "")).toBe(45)
+      expect(await see("todos", "Dana")).toBe(45)
+    })
+
+    it("never opens a mail for one of two senders, or a group chat for one in it", async () => {
+      const mira = personGroup("dana", ["dana@example.com", "+15550100123"])
+      const see = async (area: "email" | "texts", who: string, level: number) =>
+        (
+          await answer(
+            fakeModel(),
+            request(
+              layer(
+                [line(`area:${area}`, 20), line("group:dana", level)],
+                [mira]
+              ),
+              { area, who }
+            )
+          )
+        ).see
+      expect(await see("email", "dana@example.com, eve@example.org", 60)).toBe(
+        20
+      )
+      expect(await see("email", "dana@example.com, eve@example.org", 0)).toBe(0)
+      expect(await see("texts", "+1 555 010 0123", 60)).toBe(60)
+      expect(await see("texts", "+1 555 010 0123, +1 555 010 0199", 60)).toBe(
+        20
+      )
+    })
+
+    const listed = (
+      area: "calendar" | "todos",
+      see: number,
+      over: Partial<AccessTryRequest>
+    ) =>
+      answer(
+        fakeModel({ topic: () => 0.99, summary: () => "It is on Tuesday." }),
+        request(layer([line(`area:${area}`, see, ["sensitive"])]), {
+          area,
+          who: "",
+          ...over,
+        })
+      )
+
+    it.each(["calendar", "todos"] as const)(
+      "goes by the owner's words in the title in %s, and asks no model whether it is sensitive",
+      async (area) => {
+        const title = (about: string) => listed(area, 100, { about })
+        expect(await title("Plot inspection")).toMatchObject({
+          sensitive: false,
+          gets: "view",
+          about: [{ text: "Plot inspection" }],
+        })
+        for (const about of ["Follow-up at the clinic", "Pay 123456789012"])
+          expect(await title(about)).toMatchObject({
+            sensitive: true,
+            gets: "withheld",
+          })
+        // With no title typed, what was typed is one.
+        expect(
+          await listed(area, 25, { about: "", text: "Water the plot" })
+        ).toMatchObject({ gets: "view", about: [{ text: "Water the plot" }] })
+      }
+    )
+
+    it("gives an event's notes only at every word, and never who is on it", async () => {
+      const text = "Bring the key."
+      const most = await listed("calendar", 95, { who: "Dana", text })
+      expect(most).toMatchObject({ gets: "view", summarized: false })
+      expect([most.text, most.who]).toEqual([undefined, undefined])
+      const all = await listed("calendar", 100, { text })
+      expect(said(all.text)).toBe(text)
+    })
+
+    it("holds a to-do's notes back whole for one of the owner's words", async () => {
+      const text = "Bring the key. Then the clinic."
+      expect((await listed("todos", 100, { text })).text).toEqual([
+        { hidden: "sensitive" },
+      ])
+      expect((await listed("todos", 60, { text })).text).toBeUndefined()
+      expect(said((await listed("todos", 60, {})).text)).toBe(
+        "It is on Tuesday."
+      )
+    })
+  })
+
   it("invariant: a topic it could not judge can only close", async () => {
     const odd = () => fakeModel({ reply: () => "yes" })
     const rules = (area: number, topic: number) =>
       layer(
-        [line("area:email", area), line("group:boats", topic)],
-        [topicGroup("boats", "Boats", ["email"])]
+        [line("area:email", area), line("group:garden", topic)],
+        [topicGroup("garden", "Garden", ["email"])]
       )
     expect(await answer(odd(), request(rules(10, 100)))).toMatchObject({
-      matches: { topics: [], unjudged: ["boats"] },
+      matches: { topics: [], unjudged: ["garden"] },
       see: 10,
     })
     expect(await answer(odd(), request(rules(100, 0)))).toMatchObject({
@@ -351,7 +477,7 @@ describe("POST /access/try", () => {
     expect((await post(fakeModel(), request(rules))).status).toBe(200)
     const failing = fakeModel({
       before: () => {
-        throw new Error("could not read: The survey is on Tuesday")
+        throw new Error("could not read: The inspection is on Tuesday")
       },
     })
     const failed = await post(failing, request(rules))

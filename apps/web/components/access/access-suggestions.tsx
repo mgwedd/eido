@@ -7,11 +7,11 @@ import { Button } from "@eido/ui/components/button"
 import { Item, ItemActions, ItemContent } from "@eido/ui/components/item"
 import { describeKind } from "@/lib/today"
 
-/** "You approved the last 9 of these. Ask only when it matters?" */
+/** "You approved the last 9 of these. Let these run without asking?" */
 export function suggestionWords(suggestion: GateAccessSuggestion): string {
   const { suggests, answers, line } = suggestion
   if (suggests === "relax")
-    return `You approved the last ${String(answers)} of these. Ask only when it matters?`
+    return `You approved the last ${String(answers)} of these. Let these run without asking?`
   return `You turned down the last ${String(answers)} of these. ${line.act === 0 ? "Stop them?" : "Ask you every time?"}`
 }
 

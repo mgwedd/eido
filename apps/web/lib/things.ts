@@ -196,7 +196,7 @@ export const THINGS = [
       "my history",
     ],
     words: "activity log undo history audit",
-    params: ["intent"],
+    params: ["intent", "run"],
     full: true,
     key: "a",
   },

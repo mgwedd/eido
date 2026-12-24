@@ -328,6 +328,60 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/altered-approval.test.ts",
     "invariant: a tap never approves what was altered and put up again, nor an edit of it",
   ],
+  // What a closing ends, and what no search, window or order may tell.
+  [
+    "packages/gate/src/internal/access/carried-every.test.ts",
+    "invariant: ends what they let run once the owner closes anything about to-dos",
+  ],
+  [
+    "packages/gate/src/internal/access/migration.test.ts",
+    "invariant: %s stays off until the owner signs rules, and nothing but that brings it back",
+  ],
+  [
+    "packages/gate/src/internal/access/layers.test.ts",
+    "invariant: reads again what another process wrote, and what this one closed or rolled back",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: a closed newer item changes nothing in the answer, at any limit (%j)",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: checks what core found again, on what goes out",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: a word that is hidden from the reader finds nothing",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: whether an item is found never depends on what another item holds",
+  ],
+  [
+    "packages/gate/src/internal/assistant/tools.test.ts",
+    "invariant: tells the day of no to-do whose dates are hidden, by a list or a window",
+  ],
+  [
+    "packages/gate/src/internal/assistant/tools.test.ts",
+    "invariant: finds the day of nothing by a shorter window where %s",
+  ],
+  [
+    "packages/gate/src/internal/things/things-undo.test.ts",
+    "invariant: a change that would replace the owner's words is not made while they cannot be kept",
+  ],
+  // Memories come from the owner alone, and go to nobody without a line for them (ADR 0026).
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: in %s saves, changes and deletes no memory",
+  ],
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: %s gets no memory and saves none",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: gives nothing of the memories at any setting of the dial, until a line opens them",
+  ],
 ]
 
 // The portable Wave 1 isolation tests (#56): the data plane's environment and config, the

@@ -76,6 +76,7 @@ import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
 import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
 import { createReplyPreparer } from "./prepared/prepare"
+import { dropStalePreparations } from "./prepared/store"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
 import { emailConnectorChoices } from "./propose/email-connectors"
@@ -104,6 +105,10 @@ import type { ObligationStateStore } from "./ledger/obligation-state"
 import type { MailOwner } from "./mail/list"
 import { createConversationStore } from "./conversation/store"
 import type { ConversationStore } from "./conversation/store"
+import type { PromptMemories } from "./memory/prompt"
+import { createMemoryStore } from "./memory/store"
+import { turnMemories } from "./memory/turn"
+import type { MemoryStore } from "./memory/types"
 import { openConversationIndex } from "./conversation/search-index"
 import {
   compactConversation,
@@ -717,6 +722,8 @@ export function dataPlaneConfig(env: Env): DataPlaneConfig {
 export type DataPlane = {
   db: DatabaseSync
   conversation?: ConversationStore
+  /** What the owner told eido about how they like things. Absent while the ledger is pending. */
+  memories?: MemoryStore
   conversationIndex: DatabaseSync
   gate: IntentClient
   /** The gate's settings view, tool limits and tool-call audit, for the Ask panel's settings mode (ADR 0015). */
@@ -1603,6 +1610,28 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reply_preparations'"
       )
       .get() !== undefined
+  const memories =
+    conversation === undefined
+      ? undefined
+      : createMemoryStore({
+          db,
+          conversations: conversation,
+          onChange: async () => {
+            if (!hasPreparations) return
+            try {
+              await dropStalePreparations(db, {
+                memories: memories?.list() ?? [],
+              })
+            } catch (error) {
+              // The next run drops them before it writes any.
+              log("stale_preparations_kept", {
+                reason:
+                  error instanceof Error ? error.message : "unknown error",
+              })
+            }
+            replyPreparer?.schedule()
+          },
+        })
   const replyPreparer =
     config.api.modelBaseUrl === undefined || !hasPreparations
       ? undefined
@@ -1618,6 +1647,9 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             modelId,
             contextTokens: model.getContextTokens(),
             ownerName: owner?.displayName ?? "",
+            ...(memories === undefined
+              ? {}
+              : { memories: () => ({ memories: memories.list() }) }),
           }
         }, log)
   // What a remote agent may be given of an item is judged and summed up by the local model
@@ -2028,9 +2060,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
-          return replyTracking(db, new Date())
+          return replyTracking(db, new Date(), await look.sensitive(signal))
         case "look":
           return look.look(job, signal)
+        case "look_find":
+          return look.find(job, signal)
         case "look_texts":
           return look.texts(job, signal)
         case "ask": {
@@ -2074,6 +2108,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   return {
     db,
     ...(conversation === undefined ? {} : { conversation }),
+    ...(memories === undefined ? {} : { memories }),
     conversationIndex,
     gate,
     settings: createSettingsClient({ socketPath: config.gateSocket }),
@@ -2115,7 +2150,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             tryAccess(
               request,
               await accessModel(),
-              ahead.terms(),
+              ahead.sensitiveWords(),
               accessItems.senders,
               signal
             ),
@@ -2183,6 +2218,12 @@ export async function serveDataPlane(
 ): Promise<CoreApi> {
   const modelBaseUrl = config.modelBaseUrl
   const conversation = plane.conversation
+  const { memories } = plane
+  /** What a draft or a spoken answer is written with. Nothing here can save one. */
+  const known: PromptMemories | undefined =
+    memories === undefined
+      ? undefined
+      : { known: () => ({ memories: memories.list() }) }
   const getQueue = plane.getInferenceQueue
   const getDigestService = plane.getDigestService
   const ask =
@@ -2265,10 +2306,21 @@ export async function serveDataPlane(
             return compactAskResult(command.reply)
           }
           const freshened = startFreshen(plane)
-          const priorTurns = conversation.getTurns(conversationId)
+          const priorTurns = conversation.turnsForModel(conversationId)
           const digest = conversation.getConversationDigest(conversationId)
+          const questionTurn = randomUUID()
+          // Together with the turns: a memory that goes while they are summed up is still known here.
+          const remembering =
+            memories === undefined
+              ? undefined
+              : turnMemories({
+                  store: memories,
+                  question: questionTurn,
+                  earlier: priorTurns.map(({ id }) => id),
+                  signal,
+                })
           await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
+            id: questionTurn,
             role: "user",
             text: question,
             at: new Date().toISOString(),
@@ -2289,6 +2341,9 @@ export async function serveDataPlane(
           // From here a stopped turn rejects: its question is stored, and no answer is.
           signal.throwIfAborted()
           const result = await askPipeline(question, plane.db, queue, {
+            ...(remembering === undefined
+              ? {}
+              : { memory: remembering.memory }),
             freshened,
             digest: await getDigestService(),
             budgetTokens: askBudgetTokens,
@@ -2317,8 +2372,10 @@ export async function serveDataPlane(
             ...(collectionId === null ? {} : { collectionId }),
             ...turn,
           })
+          const answerTurn = randomUUID()
+          await remembering?.link(answerTurn, result)
           await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
+            id: answerTurn,
             role: "assistant",
             text: result.answer,
             at: new Date().toISOString(),
@@ -2342,6 +2399,7 @@ export async function serveDataPlane(
             freshened,
             db: plane.db,
             queue: await getQueue(),
+            ...(known === undefined ? {} : { memory: known }),
             budgetTokens: Math.max(
               1,
               Math.min(
@@ -2381,6 +2439,7 @@ export async function serveDataPlane(
               )
             ),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
+          ...(known === undefined ? {} : { memory: known }),
         })
   const proposeFromText =
     modelBaseUrl === undefined
@@ -2470,9 +2529,14 @@ export async function serveDataPlane(
       ? {}
       : {
           // The request box; Ask's own propose route waits for its turn's freshening.
-          proposeFromText: async (text, picks) => {
+          proposeFromText: async (text, picks, role) => {
             await plane.freshen()
-            return proposeFromText(text, picks)
+            return proposeFromText(
+              text,
+              picks,
+              undefined,
+              role === "owner" ? known : undefined
+            )
           },
         }),
     confirmCard: plane.confirmCard,
@@ -2485,6 +2549,7 @@ export async function serveDataPlane(
     ...(plane.conversation === undefined
       ? {}
       : { conversations: plane.conversation }),
+    ...(memories === undefined ? {} : { memories }),
     // The native app signs in to the gate, not to Auth0: with a role key set, its web session
     // counts as the owner, checked against the gate's key (#1330).
     webSessionKey: createWebSessionKey(
@@ -2539,6 +2604,7 @@ function askPipeline(
       | "freshened"
       | "routing"
       | "collectionId"
+      | "memory"
     >
   > = {}
 ) {
@@ -2575,10 +2641,18 @@ function askRouting(
 ): AskRoutingDeps {
   return {
     ...(history === undefined ? {} : { history }),
-    chat: (question, _topic, client) => runChat(question, chat, client),
+    chat: (question, _topic, client, memory) =>
+      runChat(
+        question,
+        memory === undefined ? chat : { ...chat, memory },
+        client
+      ),
     ...(propose === undefined
       ? {}
-      : { propose: (text, signal) => propose(text, undefined, signal) }),
+      : {
+          propose: (text, signal, memory) =>
+            propose(text, undefined, signal, memory),
+        }),
     planAssigned: async () =>
       typeof (await inference.routes()).buckets.find((bucket) =>
         bucket.kinds.includes("ask.plan")

@@ -14,6 +14,11 @@ export interface MemoryStoreDeps {
    * put right when the conversation store next opens.
    */
   conversations?: Pick<ConversationStore, "dropLeftOut">
+  /**
+   * Runs after a memory was saved, changed or deleted, before the caller hears of it: what was
+   * prepared with the old ones is put right here. It must not reject, since the change stands.
+   */
+  onChange?: () => Promise<void>
   now?: () => Date
 }
 
@@ -126,7 +131,7 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
     async save(text, from) {
       const checked = memoryText(text)
       if (!checked.ok) return checked
-      return transaction(db, (): MemorySaved => {
+      const saved = await transaction(db, (): MemorySaved => {
         const all = list()
         const same = sameWords(checked.text)
         const known = all.find((memory) => sameWords(memory.text) === same)
@@ -148,6 +153,8 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
         link(memory.id, from.turn)
         return { ok: true, memory }
       })
+      if (saved.ok && saved.known !== true) await deps.onChange?.()
+      return saved
     },
 
     async change(id, text, from) {
@@ -178,7 +185,10 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
           before: old.text,
         }
       })
-      if (saved?.ok === true && saved.known !== true) forgotten()
+      if (saved?.ok === true && saved.known !== true) {
+        forgotten()
+        await deps.onChange?.()
+      }
       return saved
     },
 
@@ -189,7 +199,10 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
         db.prepare("DELETE FROM memories WHERE id = ?").run(id)
         return true
       })
-      if (removed) forgotten()
+      if (removed) {
+        forgotten()
+        await deps.onChange?.()
+      }
       return removed
     },
 

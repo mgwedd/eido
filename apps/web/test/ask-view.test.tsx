@@ -813,7 +813,7 @@ test("Cancel stops the turn, puts the question back in the box and sends no answ
   await click("Cancel")
   // What had already reached the gate would still be told, for a moment.
   expect(requestSignal?.aborted).toBe(false)
-  await flush(() => void vi.advanceTimersByTime(3000))
+  await flush(() => void vi.advanceTimersByTime(60_000))
   vi.useRealTimers()
   expect(requestSignal?.aborted).toBe(true)
   // A closed connection alone stops nothing in core: the stop names the question.

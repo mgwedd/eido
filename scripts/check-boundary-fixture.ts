@@ -63,6 +63,11 @@ export const CASES: FixtureCase[] = [
       /error\s+mail-and-keychain-libs-are-gate-only:\s+\S*packages\/core\/src\/bad-mail-import\.ts\b/,
   },
   {
+    label: "a connector importing what saves a memory (bad-memory-import.ts)",
+    pattern:
+      /error\s+memories-come-from-the-owner:\s+\S*packages\/core\/src\/connectors\/bad-memory-import\.ts\b/,
+  },
+  {
     label: "infra importing a core internal (bad-core-internals.ts)",
     pattern:
       /error\s+infra-uses-public-entry-points-only:\s+\S*infra\/bad-core-internals\.ts\b/,

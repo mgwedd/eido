@@ -114,6 +114,21 @@ const config: IConfiguration = {
       to: { path: "^(node:)?child_process$" },
     },
     {
+      name: "memories-come-from-the-owner",
+      comment:
+        "What saves a memory (ADR 0026) is reached only from main.ts, which hands it to the owner's own chat turn and to their list. No connector, parser, extraction or assistant code can write one.",
+      severity: "error",
+      from: {
+        path: "(^|/)packages/",
+        pathNot: [
+          "(^|/)packages/core/src/main\\.ts$",
+          "(^|/)packages/core/src/memory/",
+          "\\.test(-support)?\\.ts$",
+        ],
+      },
+      to: { path: "(^|/)packages/core/src/memory/(store|turn)\\.ts$" },
+    },
+    {
       name: "ui-imports-nothing",
       comment:
         "packages/ui is presentational and imports no other workspace package.",

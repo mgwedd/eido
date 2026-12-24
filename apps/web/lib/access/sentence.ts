@@ -1,15 +1,15 @@
 import {
   ACCESS_AREAS,
+  actInWords,
   areaThing,
   parseThing,
   ruleSentence,
+  seeInWords,
   SENDER_KINDS,
-  sentenceText,
   type AccessAct,
   type AccessArea,
   type AccessDecision,
   type AccessHide,
-  type AccessOffer,
   type GateAccessGroup,
   type GateAccessRules,
   type RuleBlank,
@@ -72,7 +72,7 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
   )
   if (line === undefined || saidParts(rules, at).area !== undefined)
     return parts
-  // It counts in every area, and what the line leaves out is not the same in each.
+  // It counts in more than one area, and what the rule leaves out is not the same in each.
   const blankAt = (blank: RuleBlank) =>
     parts.findIndex((part) => "blank" in part && part.blank === blank)
   const see = blankAt("see")
@@ -81,7 +81,7 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
   return parts.flatMap((part, index): RulePart[] => {
     if (line.see === undefined && see >= 0) {
       if (index === see)
-        return [{ blank: "see", text: "the usual amount", empty: true }]
+        return [{ blank: "see", text: "as much as it does now", empty: true }]
       if (index === see + 1) return [{ text: " of " }]
       // What is hidden goes with how much gets through.
       if (hide >= 0 && Math.abs(index - hide) <= 1) return []
@@ -89,46 +89,46 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
     if (line.act === undefined && act >= 0) {
       if (index === act - 1) return [{ text: ", and " }]
       if (index === act)
-        return [{ blank: "act", text: "acts as usual", empty: true }]
+        return [{ blank: "act", text: "asks as it does now", empty: true }]
     }
     return [part]
   })
 }
 
-/** The words `ruleSentence` has for one blank, so a list of choices reads like the sentence. */
-const wordsFor = (
-  blank: RuleBlank,
-  rule: Partial<Parameters<typeof ruleSentence>[0]>
-): string =>
-  ruleSentence(
-    { party: "claude", thing: "area:email", see: 0, hide: [], act: 0, ...rule },
-    []
-  ).find((part) => "blank" in part && part.blank === blank)?.text ?? ""
-
 /** The stops the amount can be set to in the sentence. The slider sets anything between. */
-export const SEE_STOPS: readonly { see: number; text: string }[] = [
-  0, 5, 15, 25, 45, 65, 85, 100,
-].map((see) => ({ see, text: wordsFor("see", { see }) }))
+export const seeStops = (
+  area: AccessArea
+): readonly { see: number; text: string }[] =>
+  [0, 5, 15, 25, 45, 65, 85, 100].map((see) => ({
+    see,
+    text: seeInWords(see, area),
+  }))
 
 /** The stop an amount reads as. */
 export const stopOf = (see: number): number =>
-  SEE_STOPS.find(({ text }) => text === wordsFor("see", { see }))?.see ?? 0
+  seeStops("email").find(({ text }) => text === seeInWords(see, "email"))
+    ?.see ?? 0
 
-export const ACT_STOPS: readonly { act: AccessAct; text: string }[] = (
-  [0, 1, 2] as const
-).map((act) => ({ act, text: wordsFor("act", { act }) }))
+const ACTS = [0, 1, 2] as const
 
-export const AREA_STOPS: readonly { area: AccessArea; text: string }[] =
-  ACCESS_AREAS.map((area) => ({
-    area,
-    text: wordsFor("area", { thing: areaThing(area) }),
-  }))
+/** What a party may do in an area, in the words of the sentence. */
+export const actStops = (
+  party: string,
+  area: AccessArea,
+  named: boolean
+): readonly { act: AccessAct; text: string }[] =>
+  ACTS.map((act) => ({ act, text: actInWords(party, area, act, named) }))
+
+/** Whether the sentence is about one person or company rather than a kind of sender or anyone. */
+export const isNamed = ({ who }: AccessParts): boolean =>
+  who?.kind === "person" || who?.kind === "company"
 
 /** What the owner puts in a blank. A blank with nothing in it means any. */
 export type Filled =
   | { blank: "party"; party: string }
   | { blank: "see"; see: number }
-  | { blank: "area"; area?: AccessArea }
+  /** With no area, the rule counts wherever its topic is looked for; `lookIn` turns these on too. */
+  | { blank: "area"; area?: AccessArea; lookIn?: readonly AccessArea[] }
   | { blank: "topic"; id?: string }
   | { blank: "who"; id?: string }
   | { blank: "hide"; hide: readonly AccessHide[] }
@@ -180,7 +180,7 @@ function drawn(
     : setReading(rules, pair, level, area)
 }
 
-/** Moves a line to other blanks, in place of any there. It keeps what it says, within the limits. */
+/** Moves a line to other blanks, where there is none. It keeps what it says, within the limits. */
 function moved(
   rules: GateAccessRules,
   from: AccessPair,
@@ -190,7 +190,7 @@ function moved(
   const line = lineOf(rules, from)
   if (line === undefined) return rules
   const reads = partiesOf(rules).find((one) => one.id === to.party)?.reads
-  let next = removeLine(removeLine(rules, from), to)
+  let next = removeLine(rules, from)
   if (line.see !== undefined && reads !== false)
     next = setReading(next, to, { see: line.see, hide: line.hide ?? [] }, area)
   if (line.act !== undefined) {
@@ -210,42 +210,74 @@ export type RulePick = {
   who?: string
 }
 
+/** A rule at other blanks. `met`: there was one there already, which stays as it is. */
+export type Placed = { rules: GateAccessRules; at: ShownPair; met?: true }
+
+/** The rules with a topic looked for in these areas as well. */
+const lookedForIn = (
+  rules: GateAccessRules,
+  topic: GateAccessGroup | undefined,
+  areas: readonly AccessArea[]
+): GateAccessRules =>
+  topic === undefined || areas.every((area) => topic.areas.includes(area))
+    ? rules
+    : saveGroup(rules, {
+        ...topic,
+        areas: ACCESS_AREAS.filter(
+          (area) => areas.includes(area) || topic.areas.includes(area)
+        ),
+      })
+
 /**
- * Puts a rule at other blanks. `moves`: a line the owner drew on screen goes there with what it
- * says; otherwise it stays, and this only looks there. `draws`: where there is no line yet, one is
- * drawn, so that it can be changed from what the party gets now. Undefined when there is no room
- * for another kind of sender.
+ * Puts a rule at other blanks. `moves`: the one on screen was drawn in this draft, so it goes
+ * there with what it says; otherwise it stays, and this only looks there. A rule that is there
+ * already is never written over. `draws`: where there is no rule yet, one is drawn, starting from
+ * what the party gets at `like`. Undefined when there is no room for another kind of sender.
  */
 export function placeRule(
   rules: GateAccessRules,
   at: ShownPair,
   pick: RulePick,
-  { moves, draws }: { moves: boolean; draws: boolean }
-): { rules: GateAccessRules; at: ShownPair } | undefined {
+  { moves, draws, like }: { moves: boolean; draws: boolean; like?: ShownPair }
+): Placed | undefined {
   const sender =
     pick.who === undefined ? undefined : withSender(rules, pick.who)
   if (pick.who !== undefined && sender === undefined) return undefined
-  const known = sender?.rules ?? rules
+  const topic = rules.groups.find((group) => group.id === pick.topic)
+  // Naming an area for a topic has it looked for there.
+  const known = lookedForIn(
+    sender?.rules ?? rules,
+    topic,
+    pick.area === undefined ? [] : [pick.area]
+  )
   const filled: AccessParts = {
     area: pick.area,
-    topic: rules.groups.find((group) => group.id === pick.topic),
+    topic: known.groups.find((group) => group.id === pick.topic),
     who: sender?.who,
   }
-  // A topic that is not looked for there would make a rule that never applies.
+  // Someone eido cannot know there would make a rule that never applies.
   const parts =
     areasFor(filled).length === 0 ? { ...filled, area: undefined } : filled
   // With every blank empty it is no rule at all, so it falls back to the area on screen.
   const thing = thingOf(parts) ?? areaThing(at.area)
   const { area } = placeOf(known, thing, at.area)
   const to: ShownPair = { thing, party: pick.party, area }
-  if (moves && lineOf(rules, at) !== undefined)
-    return to.thing === at.thing && to.party === at.party
-      ? { rules, at: to }
+  const here = to.thing === at.thing && to.party === at.party
+  const there = !here && lineOf(known, to) !== undefined
+  if (moves && lineOf(rules, at) !== undefined) {
+    if (here) return { rules: known, at: to }
+    return there
+      ? {
+          rules: tidied(removeLine(known, at), at.thing),
+          at: to,
+          met: true,
+        }
       : { rules: tidied(moved(known, at, to, area), at.thing), at: to }
-  if (lineOf(known, to) !== undefined) return { rules: known, at: to }
+  }
+  if (lineOf(known, to) !== undefined)
+    return { rules: known, at: to, ...(there && draws ? { met: true } : {}) }
   if (draws) {
-    // What the sentence on screen says goes with it; a rule made from nothing starts as things are.
-    const from = moves ? at : to
+    const from = like ?? to
     const level = levelAt(
       known,
       placeOf(known, from.thing, from.area),
@@ -258,12 +290,16 @@ export function placeRule(
   return { rules: known, at: { ...to, thing: plain ?? thing } }
 }
 
-/** Fills or clears one blank of the sentence on screen. */
+/**
+ * Fills or clears one blank of the sentence on screen. Only a rule drawn since `saved` moves with
+ * its blanks. Beside one that is in force, a new rule starts.
+ */
 export function fillBlank(
   rules: GateAccessRules,
+  saved: GateAccessRules,
   at: ShownPair,
   filled: Filled
-): { rules: GateAccessRules; at: ShownPair } | undefined {
+): Placed | undefined {
   const level = levelAt(rules, placeOf(rules, at.thing, at.area), at.party)
   const same = (next: GateAccessRules) => ({ rules: next, at })
   switch (filled.blank) {
@@ -284,57 +320,35 @@ export function fillBlank(
       break
   }
   const { area, item, topic, who } = saidParts(rules, at)
-  if (item !== undefined)
+  const own = lineOf(rules, at) !== undefined && lineOf(saved, at) === undefined
+  if (item !== undefined) {
     // One item stays that item; only who it is for can change.
-    return filled.blank === "party" && filled.party !== at.party
-      ? {
-          rules: moved(rules, at, { ...at, party: filled.party }, at.area),
-          at: { ...at, party: filled.party },
-        }
-      : same(rules)
+    if (filled.blank !== "party" || filled.party === at.party)
+      return same(rules)
+    const to = { ...at, party: filled.party }
+    return {
+      rules:
+        own && lineOf(rules, to) === undefined
+          ? moved(rules, at, to, at.area)
+          : rules,
+      at: to,
+    }
+  }
+  const known =
+    filled.blank === "area" && filled.lookIn !== undefined
+      ? lookedForIn(rules, topic, filled.lookIn)
+      : rules
   const pick: RulePick = {
     party: filled.blank === "party" ? filled.party : at.party,
     area: filled.blank === "area" ? filled.area : area,
     topic: filled.blank === "topic" ? filled.id : topic?.id,
     who: filled.blank === "who" ? filled.id : who?.id,
   }
+  const grouped = topic !== undefined || who !== undefined
   const draws =
     filled.blank === "area"
-      ? filled.area === undefined
+      ? grouped &&
+        (filled.area === undefined || lineOf(rules, at) !== undefined)
       : filled.blank !== "party" && filled.id !== undefined
-  return placeRule(rules, at, pick, { moves: true, draws })
-}
-
-/** One side of an offer, in the sentence's words and without the name it starts with. */
-function sideWords(
-  { party, area }: Pick<AccessOffer, "party" | "area">,
-  level: AccessDecision
-): { name: string; rest: string } {
-  const parts = ruleSentence(
-    { party, thing: areaThing(area), ...level, hide: [...level.hide] },
-    []
-  )
-  const at = (blank: RuleBlank) =>
-    parts.findIndex((part) => "blank" in part && part.blank === blank)
-  const name = at("party") + 1
-  // Each is about any topic from anyone, so that part goes without saying.
-  return {
-    name: sentenceText(parts.slice(0, name)),
-    rest: sentenceText([
-      ...parts.slice(name, at("area") + 1),
-      ...parts.slice(at("who") + 1),
-    ]),
-  }
-}
-
-/** "Claude gets a short summary of email, with … hidden, and asks before every change." */
-export function offerWords(offer: AccessOffer): {
-  would: string
-  today: string
-} {
-  const { name, rest } = sideWords(offer, offer.after)
-  return {
-    would: `${name}${rest}`,
-    today: `Today it${sideWords(offer, offer.before).rest}`,
-  }
+  return placeRule(known, at, pick, { moves: own, draws, like: at })
 }

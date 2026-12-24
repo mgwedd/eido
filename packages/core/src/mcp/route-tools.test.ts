@@ -104,6 +104,7 @@ describe("inference_routes_read", () => {
         "ask.settings",
         "ask.route",
         "ask.chat",
+        "ask.remember",
         "choice.resolve",
         "conversation.compact",
         "extraction.fields",

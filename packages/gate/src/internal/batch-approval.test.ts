@@ -31,6 +31,8 @@ import {
   testAuthenticator,
 } from "./test-fixtures"
 import type { Setup, TestAuthenticator } from "./test-fixtures"
+import { withState } from "./things/fake-things.test-support"
+import type { ThingsScriptRunner } from "./things/runner"
 import { THINGS_WRITERS, createThingsTransport } from "./things/things-writers"
 import { batchApprovalChallenge } from "./webauthn"
 
@@ -255,8 +257,8 @@ describe("POST /approvals/batch/decision", () => {
 
   it("writes rows the executor accepts, one Things write per item", async () => {
     const items = three()
-    const runner = vi.fn<(script: string) => Promise<string>>(() =>
-      Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n")
+    const runner = vi.fn<ThingsScriptRunner>(
+      withState(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7\n"))
     )
     const executor = createExecutor(
       s.db,

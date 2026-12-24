@@ -5,6 +5,7 @@ import type { CoreApiProposalResponse } from "@eido/schemas"
 import type { AppleCalendarSelection } from "../connectors/apple-calendar/config"
 import { abortable } from "../inference/abortable"
 import type { InferenceQueue } from "../inference/queue"
+import type { PromptMemories } from "../memory/prompt"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
 import type { ProposalResult, ProposedIntent } from "../propose/propose"
@@ -71,11 +72,13 @@ export interface ProposalPicks {
 /**
  * With `signal`, a stopped request proposes nothing more. What the gate had accepted by then stays
  * there, so the request ends with those intents; with none it rejects with the signal's reason.
+ * `memory` is given for the owner's own request alone (`ProposeDeps.memory`).
  */
 export type Proposer = (
   text: string,
   picks?: ProposalPicks,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  memory?: PromptMemories
 ) => Promise<ProposalOutcome>
 
 /** `gate` that refuses to be asked once `signal` aborts. */
@@ -92,7 +95,7 @@ function untilStopped(
 }
 
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text, picks = {}, signal) => {
+  return async (text, picks = {}, signal, memory) => {
     const { connector, appleCalendar, appleReminderList, thingsList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
@@ -126,6 +129,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
         ...(deps.emailConnectors === undefined
           ? {}
           : { emailConnectors: deps.emailConnectors }),
+        ...(memory === undefined ? {} : { memory }),
         ...(deps.now === undefined ? {} : { now: deps.now }),
         onProposed: (intent) => accepted.push(intent),
       }

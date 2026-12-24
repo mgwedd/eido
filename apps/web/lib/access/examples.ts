@@ -24,12 +24,12 @@ export const ACCESS_EXAMPLES: Readonly<
     {
       who: "Example Window Cleaners <office@cleaners.example>",
       about: "Tuesday at 10",
-      text: "Hi, the window cleaners will be at your house, 18 Pier Road, on Tuesday at 10 AM. Rowan Hale will let them in. The total is $185, paid to account 4471 2290. Can you confirm by Friday? Call 555-0142 with questions.",
+      text: "Hi, the window cleaners will be at your house, 18 Orchard Road, on Tuesday at 10 AM. Rowan Hale will let them in. The total is $185, paid to account 4471 2290. Can you confirm by Friday? Call 555-0142 with questions.",
     },
     {
-      who: "Example Yard <office@yard.example>",
-      about: "Survey on Tuesday",
-      text: "Hi, the survey of the boat is booked for Tuesday at 10 AM at 18 Pier Road. Rowan Hale will meet you there. The yard needs a $1,850 deposit to hold the slip, paid to account 4471 2290. Can you confirm by Friday? Call 555-0142 with questions.",
+      who: "Example Nursery <office@greenhouse.example>",
+      about: "Visit on Tuesday",
+      text: "Hi, the visit is booked for Tuesday at 10 AM at 18 Orchard Road. Rowan Hale will meet you by the shed. The nursery needs a $1,850 deposit to order the greenhouse, paid to account 4471 2290. Can you confirm by Friday? Call 555-0142 with questions.",
     },
   ],
   texts: [
@@ -63,9 +63,9 @@ export const ACCESS_EXAMPLES: Readonly<
       text: "The dishwasher in your kitchen, serial number 4471 2290, is covered until October 31. Repairs under $150 are not. Call 555-0142 to book a visit.",
     },
     {
-      who: "Example Marina",
-      about: "Slip lease",
-      text: "Slip 22 is leased from March 1 to October 31 for $4,950. Either side can end the lease with 30 days of notice. The marina is not liable for storm damage to a boat.",
+      who: "Community Garden",
+      about: "Plot agreement",
+      text: "Plot 22 is yours from March 1 to October 31 for $495. Either side can end the agreement with 30 days of notice. The garden is not liable for storm damage.",
     },
   ],
   calendar: [
@@ -135,7 +135,7 @@ const aboutTopic = (
 ): AccessSample => ({
   who,
   about: name,
-  text: `This is about ${about === "" ? name : about}. Rowan Hale will explain it on Tuesday at 10 AM at 18 Pier Road. The total is $185, paid to account 4471 2290. Call 555-0142 with questions.`,
+  text: `This is about ${about === "" ? name : about}. Rowan Hale will explain it on Tuesday at 10 AM at 18 Orchard Road. The total is $185, paid to account 4471 2290. Call 555-0142 with questions.`,
 })
 
 /**
@@ -182,7 +182,7 @@ export const EXAMPLE_PARTY: AccessParty = {
   reads: true,
 }
 
-const BOATS = "example-boats"
+const GARDEN = "example-garden"
 const HEALTH = "example-health"
 
 /** One outside agent that gets every word about one topic, and nothing about another. */
@@ -191,11 +191,11 @@ export const EXAMPLE_RULES: GateAccessRules = {
   dial: 0,
   groups: [
     {
-      id: BOATS,
+      id: GARDEN,
       kind: "topic",
-      name: "Boats",
+      name: "Garden",
       match: [],
-      about: "boats, sailing, moorings and yards",
+      about: "a community garden: plots, plants, beds and tools",
       areas: ["email"],
     },
     {
@@ -210,7 +210,7 @@ export const EXAMPLE_RULES: GateAccessRules = {
   lines: [
     {
       party: EXAMPLE_PARTY.id,
-      thing: groupThing(BOATS, { area: "email" }),
+      thing: groupThing(GARDEN, { area: "email" }),
       see: 100,
       hide: [],
     },
@@ -244,12 +244,12 @@ const says = (id: string): string => {
 
 export const TOPIC_EXAMPLES: readonly TopicExample[] = [
   {
-    id: BOATS,
-    name: "Every word about boats",
-    says: says(BOATS),
-    who: "Example Yard <office@yard.example>",
-    about: "Survey on Tuesday",
-    text: "The survey of the sloop is booked for Tuesday at 10 AM. The surveyor found some moisture near the keel last spring. The sign-in code for the yard’s page is 482913.",
+    id: GARDEN,
+    name: "Every word about the garden",
+    says: says(GARDEN),
+    who: "Example Nursery <office@greenhouse.example>",
+    about: "Visit on Tuesday",
+    text: "The visit to the plot is booked for Tuesday at 10 AM. The gardener found some moisture under the shed roof last spring. The sign-in code for the nursery’s page is 482913.",
   },
   {
     id: HEALTH,

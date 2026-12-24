@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import {
+  ACCESS_AREAS,
   accessRulesProblem,
   decide,
   validateGateAccessRules,
@@ -18,14 +19,16 @@ import {
   groupFrom,
   matchEntry,
 } from "../lib/access/group-draft"
-import { accessRules, NEW, ROWAN, WRITTEN, YARD } from "./fixtures/access"
+import { accessRules, NEW, ROWAN, WRITTEN, NURSERY } from "./fixtures/access"
 
 test.each([
   [" Rowan@Example.COM ", "rowan@example.com"],
   ["@example.org", "example.org"],
   ["mail.example.org", "mail.example.org"],
   ["+1 (555) 555-0142", "+15555550142"],
-  ["555.555.0142", "5555550142"],
+  ["0044 20 7946 0958", "00442079460958"],
+  // Dialled inside one country, it would match nobody.
+  ["555.555.0142", undefined],
   ["12345", undefined],
   ["rowan", undefined],
   ["rowan hale@example.com", undefined],
@@ -61,7 +64,7 @@ describe("the group a form makes", () => {
       {
         ...PERSON,
         name: " Rowan Hale ",
-        match: "Rowan@example.com, rowan@example.com\n555 555 0142",
+        match: "Rowan@example.com, rowan@example.com\n+1 555 555 0142",
       },
       rules
     )
@@ -70,7 +73,7 @@ describe("the group a form makes", () => {
         id: "rowan-hale-2",
         kind: "person",
         name: "Rowan Hale",
-        match: ["rowan@example.com", "5555550142"],
+        match: ["rowan@example.com", "+15555550142"],
         about: "",
         areas: [],
       },
@@ -86,20 +89,20 @@ describe("the group a form makes", () => {
       groupFrom(
         {
           kind: "topic",
-          name: "Örtliche Häfen",
+          name: "Örtliche Gärten",
           match: "left@example.com",
-          about: " harbours ",
+          about: " gardens ",
           areas: ["docs", "email"],
         },
         rules
       )
     ).toEqual({
       group: {
-        id: "ortliche-hafen",
+        id: "ortliche-garten",
         kind: "topic",
-        name: "Örtliche Häfen",
+        name: "Örtliche Gärten",
         match: [],
-        about: "harbours",
+        about: "gardens",
         areas: ["email", "docs"],
       },
     })
@@ -116,6 +119,24 @@ describe("the group a form makes", () => {
     expect(
       groupFrom({ ...PERSON, name: "山田", match: "example.org" }, rules)
     ).toMatchObject({ group: { id: "group", name: "山田" } })
+  })
+
+  test("a new topic is looked for everywhere", () => {
+    expect(
+      groupFrom({ ...EMPTY_GROUP, kind: "topic", name: "Seedlings" }, rules)
+    ).toMatchObject({ group: { areas: ACCESS_AREAS } })
+  })
+
+  test("a number with no country code is refused, but one from before stays", () => {
+    const typed = { ...PERSON, name: "A", match: "555 555 0142" }
+    expect(groupFrom(typed, rules)).toEqual({
+      problem: {
+        field: "match",
+        message: "Start a phone number with + and its country code.",
+      },
+    })
+    const old = { ...ROWAN, match: ["5555550142"] }
+    expect(groupFrom(draftOf(old), rules, old)).toEqual({ group: old })
   })
 
   test.each([
@@ -180,7 +201,7 @@ describe("the example is one the rule selected decides", () => {
   test("it comes from the sender selected", () => {
     const who = (group: GateAccessGroup) => email({ who: group }).who
     expect(who(ROWAN)).toBe("Rowan Hale <rowan@example.com>")
-    expect(who(YARD)).toBe("Example Yard <mail@example.org>")
+    expect(who(NURSERY)).toBe("Example Nursery <mail@example.org>")
     expect(who({ ...ROWAN, match: ["+15555550142"] })).toBe(
       "Rowan Hale <+15555550142>"
     )
@@ -198,18 +219,18 @@ describe("the example is one the rule selected decides", () => {
   test("for an area it is about none of the owner's topics there", () => {
     const usual = email({}).text
     expect(usual).toContain("window cleaners")
-    expect(email({}, [topic("Boats", "sailing and yards")]).text).toBe(usual)
+    expect(email({}, [topic("Chess", "openings and clubs")]).text).toBe(usual)
     expect(email({}, [topic("Home", "the house and repairs")]).text).toContain(
-      "survey of the boat"
+      "the visit is booked"
     )
     // Looked for somewhere else, the topic decides nothing here.
     expect(email({}, [{ ...topic("House"), areas: ["docs"] }]).text).toBe(usual)
   })
 
   test("for a topic it is about that topic", () => {
-    const boats = email({ topic: topic("Boats", "sailing and yards") })
-    expect(boats.about).toBe("Boats")
-    expect(boats.text).toContain("This is about sailing and yards.")
+    const garden = email({ topic: topic("Garden", "plots and plants") })
+    expect(garden.about).toBe("Garden")
+    expect(garden.text).toContain("This is about plots and plants.")
     const taxes = email({ topic: topic("Taxes"), who: ROWAN })
     expect(taxes.who).toBe("Rowan Hale <rowan@example.com>")
     expect(taxes.text).toContain("This is about Taxes.")
@@ -240,7 +261,7 @@ test("the example agent gets every word about one topic and nothing about anothe
   })
   expect(gets).toEqual([
     {
-      says: "An outside agent gets every word of email that looks to be about Boats from anyone, with nothing else hidden, and may change nothing.",
+      says: "An outside agent gets every word of email that looks to be about Garden from anyone, with nothing else hidden, and may change nothing.",
       see: 100,
       hide: 0,
       act: 0,

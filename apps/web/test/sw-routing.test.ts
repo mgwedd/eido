@@ -5,7 +5,7 @@ import { TRACE_HEADER, isTraceId } from "@eido/schemas"
 import { describe, expect, test } from "vitest"
 import { REFRESH_MESSAGE } from "../hooks/use-refresh-on-return"
 import { QUEUE_TAG } from "../lib/queue/app-badge"
-import { thingHref, thingOf, type ThingKind } from "../lib/things"
+import { openedThing, thingHref } from "../lib/things"
 
 type Kind = "static" | "navigation" | "api-read" | "network-only"
 type Request = {
@@ -29,7 +29,7 @@ const source = readFileSync(
   "utf8"
 )
 const exported: unknown = runInNewContext(
-  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, newTraceId, TRACE_HEADER, QUEUE_TAG, ALERT_KINDS, alertTarget, pageCacheKey })`,
+  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, newTraceId, TRACE_HEADER, QUEUE_TAG, ALERT_URLS, alertTarget, pageCacheKey })`,
   { URL, crypto }
 )
 const {
@@ -41,7 +41,7 @@ const {
   newTraceId,
   TRACE_HEADER: SW_TRACE_HEADER,
   QUEUE_TAG: SW_QUEUE_TAG,
-  ALERT_KINDS,
+  ALERT_URLS,
   alertTarget,
   pageCacheKey,
 } = exported as {
@@ -67,8 +67,8 @@ const {
   newTraceId: () => string
   TRACE_HEADER: string
   QUEUE_TAG: string
-  ALERT_KINDS: Record<string, ThingKind | null>
-  alertTarget: (url: unknown) => { path: string; kind: string | null }
+  ALERT_URLS: readonly string[]
+  alertTarget: (url: unknown) => string
   pageCacheKey: (url: string) => string
 }
 
@@ -291,24 +291,59 @@ describe("push notification routing", () => {
       expect(notificationForPush(payload), payload).toBeNull()
   })
 
-  test("only the addresses of alerts name a card, and each is a card of the app", () => {
-    for (const [url, kind] of Object.entries(ALERT_KINDS)) {
-      expect(alertTarget(url)).toEqual({ path: url, kind })
-      if (kind !== null) expect(thingHref(thingOf(kind).kind)).toBe(url)
-    }
+  test("shows who made many changes, how many and where, and opens their run", () => {
+    const run = "3f2a9c1e-7b4d-4e8a-9f06-1c2d3e4f5a6b"
+    const alert = (over: object) =>
+      notificationForPush(
+        JSON.stringify({ v: 1, changes: 100, party: "claude", run, ...over })
+      )
+    expect(alert({ area: "todos" })).toEqual({
+      title: "Eido",
+      body: "Claude changed 100 to-dos in the last 10 minutes.",
+      url: thingHref("done", { run }),
+      tag: "eido-changes",
+    })
+    expect(alert({ party: "eido" })?.body).toBe(
+      "Eido made 100 changes in the last 10 minutes."
+    )
+    for (const over of [
+      { v: 2 },
+      { changes: "100" },
+      { changes: 0 },
+      { party: "toString" },
+      { party: "Ana" },
+      { area: "__proto__" },
+      { run: "a/../queue" },
+      { run: undefined },
+      { titles: ["Pay Ana"] },
+    ])
+      expect(alert(over), JSON.stringify(over)).toBeNull()
+  })
+
+  test("only the addresses of alerts open, and each opens a card of the app or the sign-in page", () => {
+    const run = thingHref("done", { run: "run-1" })
+    expect(openedThing(run.slice(1))?.params).toEqual({ run: "run-1" })
+    expect([...ALERT_URLS]).toEqual([
+      thingHref("waiting"),
+      thingHref("done"),
+      thingHref("connections"),
+      "/unlock",
+    ])
+    for (const url of [...ALERT_URLS, run]) expect(alertTarget(url)).toBe(url)
     for (const url of [
       "https://elsewhere.invalid/",
       "//elsewhere.invalid",
       "/?open=dev",
+      `${run}&next=/x`,
+      `${run}/../x`,
+      "/?open=dev&run=run-1",
       "/activity",
       "toString",
+      ["/unlock"],
       null,
       undefined,
     ])
-      expect(alertTarget(url), String(url)).toEqual({
-        path: "/?open=waiting",
-        kind: "waiting",
-      })
+      expect(alertTarget(url), String(url)).toBe("/?open=waiting")
   })
 
   test("the chat is kept once, whatever its address asks for", () => {
@@ -370,10 +405,15 @@ describe("push notification routing", () => {
       return { opened, told }
     }
 
-    test.each(["waiting", "done", "connections"])(
-      "opens the %s card in a new window, or in the chat already open",
-      async (kind) => {
-        const url = `/?open=${kind}`
+    test.each([
+      "?open=waiting",
+      "?open=done",
+      "?open=done&run=run-1",
+      "?open=connections",
+    ])(
+      "opens %s in a new window, or in the chat already open",
+      async (search) => {
+        const url = `/${search}`
         expect(await tap({ url }, [])).toEqual({
           opened: [`${ORIGIN}${url}`],
           told: [],
@@ -384,7 +424,7 @@ describe("push notification routing", () => {
         })
         expect(await tap({ url }, [`${ORIGIN}/`])).toEqual({
           opened: [],
-          told: [{ type: "eido:open", kind }, REFRESH_MESSAGE, "focus"],
+          told: [{ type: "eido:open", search }, REFRESH_MESSAGE, "focus"],
         })
       }
     )

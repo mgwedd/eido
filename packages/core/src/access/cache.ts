@@ -1,26 +1,31 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { AccessArea } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { TOPIC_LINE, hideKey, summaryMaker } from "./summary"
 import type { HiddenFrom } from "./summary"
 import { topicKey } from "./topics"
-import type { AccessTopic } from "./topics"
-import { unitKey } from "./units"
+import type { AccessTopic, Sure } from "./topics"
+import { memoryVersion, unitKey } from "./units"
 import type { AccessUnit } from "./units"
 
 // What the model on the Mac made of an item, kept beside the index (ADR 0023). A read names the
 // item's version and the topic's definition, so neither an older text nor an older definition is
 // ever answered for.
 
-type Unit = Pick<AccessUnit, "area" | "id" | "version" | "sources">
+type Unit = Pick<AccessUnit, "area" | "id" | "version" | "sources" | "ref">
+
+/** What `access_sources` calls the payment behind an item; any other item names its documents. */
+const paymentSource = (transaction: string): string =>
+  `transaction:${transaction}`
 
 /** How sure the model was of each of these topics, by topic id. One it lacks was not judged. */
 export function readTopics(
   db: DatabaseSync,
-  unit: Unit,
+  unit: Pick<Unit, "area" | "id" | "version">,
   topics: readonly AccessTopic[],
   modelId: string
-): Map<string, number> {
+): Map<string, Sure> {
   const stored = new Map(
     db
       .prepare(
@@ -28,9 +33,12 @@ export function readTopics(
          WHERE i.item = ? AND i.version = ?`
       )
       .all(unitKey(unit), unit.version)
-      .map((row) => [String(row["topic"]), Number(row["sure"])] as const)
+      .map(
+        ({ topic, sure }) =>
+          [String(topic), sure === null ? null : Number(sure)] as const
+      )
   )
-  const found = new Map<string, number>()
+  const found = new Map<string, Sure>()
   for (const topic of topics) {
     const sure = stored.get(topicKey(topic, modelId))
     if (sure !== undefined) found.set(topic.id, sure)
@@ -72,10 +80,32 @@ export function readSummary(
     : { cap: Number(row["cap"]), text: String(row["text"]) }
 }
 
+/** Whether everything the item was read from is still there. */
+function isThere(db: DatabaseSync, { ref, version, sources }: Unit): boolean {
+  if (ref.kind === "transaction")
+    return (
+      db
+        .prepare("SELECT 1 FROM transactions WHERE id = ?")
+        .get(ref.transaction) !== undefined
+    )
+  // A memory has no document to go with it: the store drops its row when it goes or changes.
+  if (ref.kind === "memory") {
+    const text = db
+      .prepare("SELECT text FROM memories WHERE id = ?")
+      .get(ref.memory)?.["text"]
+    return typeof text === "string" && memoryVersion(text) === version
+  }
+  const live = db.prepare(
+    `SELECT 1 FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+     WHERE d.sha256 = ? AND ${LIVE_DOCUMENT_PREDICATE}`
+  )
+  return sources.every((sha256) => live.get(sha256) !== undefined)
+}
+
 /**
  * Runs `save` with the item's row at this version, dropping what an older version left. Nothing is
- * kept when a document behind the item went away meanwhile: a text the owner unsent while the
- * model was reading it must not come back as a summary.
+ * kept when what is behind the item went away meanwhile: a text the owner unsent, or a memory they
+ * deleted or changed, while the model was reading it must not come back as a summary.
  */
 function keep(
   db: DatabaseSync,
@@ -84,15 +114,9 @@ function keep(
 ): Promise<boolean> {
   return writeQueueFor(db).run(() => {
     const item = unitKey(unit)
-    const live = db.prepare(
-      `SELECT 1 FROM documents d JOIN document_text t ON t.sha256 = d.sha256
-       WHERE d.sha256 = ? AND ${LIVE_DOCUMENT_PREDICATE}`
-    )
     db.exec("SAVEPOINT access_cache")
     try {
-      const whole = unit.sources.every(
-        (sha256) => live.get(sha256) !== undefined
-      )
+      const whole = isThere(db, unit)
       if (whole) {
         db.prepare(
           "DELETE FROM access_items WHERE item = ? AND version <> ?"
@@ -106,7 +130,10 @@ function keep(
           "INSERT INTO access_sources (sha256, item) VALUES (?, ?)"
         )
         if (Number(changes) > 0)
-          for (const sha256 of unit.sources) source.run(sha256, item)
+          for (const from of unit.ref.kind === "transaction"
+            ? [paymentSource(unit.ref.transaction)]
+            : unit.sources)
+            source.run(from, item)
         save(item)
       }
       db.exec("RELEASE access_cache")
@@ -123,7 +150,7 @@ export function writeTopics(
   db: DatabaseSync,
   unit: Unit,
   topics: readonly AccessTopic[],
-  judged: ReadonlyMap<string, number>,
+  judged: ReadonlyMap<string, Sure>,
   modelId: string
 ): Promise<boolean> {
   return keep(db, unit, (item) => {
@@ -149,6 +176,26 @@ export function writeSummary(
     db.prepare(
       "INSERT OR REPLACE INTO access_summaries (item, cap, hide, maker, text) VALUES (?, ?, ?, ?, ?)"
     ).run(item, cap, hideKey(hidden.hide), summaryMaker(modelId, hidden), text)
+  })
+}
+
+/** The summaries that some party could still be given of an area's items. */
+export type SummariesOpen = "all" | "topic line" | "none"
+
+/** Drops the summaries that the rules open to nobody any more, area by area. */
+export function dropSummaries(
+  db: DatabaseSync,
+  open: ReadonlyMap<AccessArea, SummariesOpen>
+): Promise<void> {
+  return writeQueueFor(db).run(() => {
+    const drop = db.prepare(
+      "DELETE FROM access_summaries WHERE substr(item, 1, ?) = ? AND cap <> ?"
+    )
+    for (const [area, kept] of open) {
+      if (kept === "all") continue
+      const key = `${area}:`
+      drop.run(key.length, key, kept === "none" ? 0 : TOPIC_LINE)
+    }
   })
 }
 

@@ -11,8 +11,8 @@ import type { KnownMemories } from "./types"
 /** Memories for one turn or draft, read when a prompt is built so that a deleted one is gone. */
 export interface PromptMemories {
   known: () => KnownMemories
-  /** Hears the ids of the memories that something was written with. */
-  onUsed?: (ids: readonly string[]) => void
+  /** Hears the memories that something was written with, as they were in its prompt. */
+  onUsed?: (memories: KnownMemories["memories"]) => void
   /** The owner asks about the memories themselves, so the reply may state them. */
   asked?: true
 }
@@ -103,5 +103,5 @@ export function noteUsed(
   memory: PromptMemories | undefined,
   block: MemoryBlock
 ): void {
-  if (block.used.length > 0) memory?.onUsed?.(block.used.map(({ id }) => id))
+  if (block.used.length > 0) memory?.onUsed?.(block.used)
 }

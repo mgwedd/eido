@@ -170,6 +170,7 @@ final class PushCoordinator {
         case .recoveryStarted: show(origin, "/settings/recovery")
         case .executionNotRun: show(origin, "/activity")
         case .connectorStopped: show(origin, "/connectors")
+        case .manyChanges: show(origin, "/activity", query: URLQueryItem(name: "run", value: event.id))
         case .approvalWaiting: await openApproval(event, origin: origin)
         }
     }
@@ -188,9 +189,9 @@ final class PushCoordinator {
             return
         }
         if let match = waiting.first(where: { $0.id == event.id }) {
-            show(origin, "/queue", intent: match.id)
+            show(origin, "/queue", query: URLQueryItem(name: "intent", value: match.id))
         } else if waiting.count == 1, let only = waiting.first {
-            show(origin, "/queue", intent: only.id)
+            show(origin, "/queue", query: URLQueryItem(name: "intent", value: only.id))
         } else if waiting.isEmpty {
             notice = .nothingWaiting
         } else {
@@ -198,13 +199,13 @@ final class PushCoordinator {
         }
     }
 
-    private func show(_ origin: ServerOrigin, _ path: String, intent: String? = nil) {
+    private func show(_ origin: ServerOrigin, _ path: String, query: URLQueryItem? = nil) {
         var components = URLComponents()
         components.scheme = "https"
         components.host = origin.host
         components.port = origin.port
         components.path = path
-        components.queryItems = intent.map { [URLQueryItem(name: "intent", value: $0)] }
+        components.queryItems = query.map { [$0] }
         if let url = components.url { system.open(url) }
     }
 }

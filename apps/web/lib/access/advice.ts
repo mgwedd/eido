@@ -38,11 +38,10 @@ export function adviceFor(
     areasFor(parts).some((area) => RISKY.includes(area))
   )
     return "Not recommended in Money, Texts or Memories: one wrong guess lets a private item through. It’s your choice."
-  // eido's settings never open these, so any line here says so, however thin.
+  // No setting opens these, so any line here says so, however thin.
   if (thing === areaThing("memories"))
-    return "eido keeps these to itself unless you open them. What has been read can’t be taken back. It’s your choice."
-  if (level.see < 30) return undefined
-  if (thing === areaThing("texts"))
-    return "These are other people’s words too. It’s your choice."
-  return "Hiding works well, not perfectly. What it has read can’t be taken back."
+    return "eido keeps these to itself unless you open them. It’s your choice."
+  return level.see >= 30 && thing === areaThing("texts")
+    ? "These are other people’s words too. It’s your choice."
+    : undefined
 }

@@ -7,11 +7,86 @@ import { Button } from "@eido/ui/components/button"
 import { Slider } from "@eido/ui/components/slider"
 import { cn } from "@eido/ui/lib/utils"
 import type { EditRules } from "@/components/access/access-controls"
-import { beyondDial, dialOf, nameOf, type AccessPair } from "@/lib/access/draft"
+import { ruleName } from "@/lib/access/changes"
+import {
+  besideDial,
+  dialOf,
+  removeLine,
+  type AccessPair,
+} from "@/lib/access/draft"
 
 const NAMED = 3
 
-/** The main dial: where everything starts, and the lines that let more through than it does. */
+/** The rules that differ from the dial in one direction, each a way to it. */
+function Beside({
+  label,
+  pairs,
+  draft,
+  onEdit,
+  onSelect,
+  onMore,
+}: {
+  label: string
+  pairs: readonly AccessPair[]
+  draft: GateAccessRules
+  onEdit: EditRules
+  onSelect: (pair: AccessPair) => void
+  onMore: () => void
+}) {
+  if (pairs.length === 0) return null
+  const more = pairs.length - NAMED
+  return (
+    <div className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground @2xl/access:col-span-2">
+      <span>
+        {label} by {pairs.length === 1 ? "its own rule" : "their own rules"}:
+      </span>
+      {pairs.slice(0, NAMED).map((pair) => {
+        const name = ruleName(draft, pair, undefined, false)
+        return (
+          <span
+            key={`${pair.thing} ${pair.party}`}
+            className="inline-flex flex-wrap items-center"
+          >
+            <Button
+              variant="link"
+              size="sm"
+              className="min-h-11 px-1.5"
+              onClick={() => onSelect(pair)}
+            >
+              {name}
+            </Button>
+            {pair.thing.startsWith("area:") ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-11 px-2"
+                aria-label={`Let the dial decide ${name}`}
+                onClick={() => {
+                  onEdit(removeLine(draft, pair), undefined, pair)
+                  onSelect(pair)
+                }}
+              >
+                Let the dial decide
+              </Button>
+            ) : null}
+          </span>
+        )
+      })}
+      {more > 0 ? (
+        <Button
+          variant="link"
+          size="sm"
+          className="min-h-11 px-1.5"
+          onClick={onMore}
+        >
+          and {more} more
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+/** The main dial: where everything starts, and the rules that hold back or go further. */
 export function AccessDial({
   saved,
   draft,
@@ -19,6 +94,7 @@ export function AccessDial({
   onEdit,
   onRelease,
   onSelect,
+  onMore,
 }: {
   saved: GateAccessRules
   draft: GateAccessRules
@@ -27,6 +103,8 @@ export function AccessDial({
   onEdit: EditRules
   onRelease: () => void
   onSelect: (pair: AccessPair) => void
+  /** Opens the list of every rule. */
+  onMore: () => void
 }) {
   const id = React.useId()
   const dial = dialOf(draft)
@@ -34,7 +112,8 @@ export function AccessDial({
   const name = tick?.name ?? ""
   const turn = (to: number, hold?: string) =>
     onEdit({ ...draft, dial: to }, hold)
-  const beyond = React.useMemo(() => beyondDial(draft), [draft])
+  const { held, further } = React.useMemo(() => besideDial(draft), [draft])
+  const beside = { draft, onEdit, onSelect, onMore }
   return (
     <section
       aria-labelledby={id}
@@ -85,7 +164,7 @@ export function AccessDial({
               tabIndex={-1}
               onClick={() => turn(at)}
               className={cn(
-                "min-h-8 text-xs text-muted-foreground",
+                "min-h-11 text-xs text-muted-foreground",
                 at === draft.dial && "font-semibold text-foreground"
               )}
             >
@@ -94,26 +173,11 @@ export function AccessDial({
           ))}
         </div>
       </div>
-      {compact || beyond.length === 0 ? null : (
-        <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground @2xl/access:col-span-2">
-          {beyond.length === 1
-            ? "Open further than the dial:"
-            : `${String(beyond.length)} open further than the dial:`}
-          {beyond.slice(0, NAMED).map((pair) => (
-            <Button
-              key={`${pair.thing} ${pair.party}`}
-              variant="link"
-              size="sm"
-              className="min-h-11 px-1.5"
-              onClick={() => onSelect(pair)}
-            >
-              {nameOf(draft, pair.thing)}
-            </Button>
-          ))}
-          {beyond.length > NAMED
-            ? `and ${String(beyond.length - NAMED)} more`
-            : null}
-        </p>
+      {compact ? null : (
+        <>
+          <Beside label="Held back" pairs={held} {...beside} />
+          <Beside label="Goes further" pairs={further} {...beside} />
+        </>
       )}
     </section>
   )

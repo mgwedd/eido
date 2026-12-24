@@ -168,12 +168,12 @@ function dataPlane(request: GateRequest): Reply {
 }
 
 const MAIL = [
-  { who: `Your code: ${CODE}`, about: "Sign in to Harbor", text: "Hello" },
+  { who: `Your code: ${CODE}`, about: "Sign in to Greenhouse", text: "Hello" },
   {
-    who: "Harbor",
+    who: "Greenhouse",
     about: `${CODE} is your verification code`,
     text: `Use ${CODE} to sign in.`,
-    summary: `Harbor sent the code ${CODE}.`,
+    summary: `Greenhouse sent the code ${CODE}.`,
   },
   {
     who: "Ada",
@@ -219,26 +219,32 @@ const work = (answer: string) =>
               addresses: ["ada@example.com"],
               matches: { topics: [], unjudged: [] },
               sensitive: false,
-              length: 9000,
+              length: (MAIL[i]?.text ?? "").length,
             })),
             more: false,
           }
-        : job.kind === "look_texts"
-          ? {
-              items: MAIL.map((text, i) => ({ id: `m${String(i)}`, ...text })),
-            }
-          : job.kind === "ask"
-            ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
-            : {
-                owed: { count: 1, oldestDays: 2 },
-                waiting: { count: 0, oldestDays: null },
-                threads: MAIL.map(({ who, about }) => ({
-                  direction: "owed",
-                  counterparty: who,
-                  subject: about,
-                  days: 1,
+        : job.kind === "look_find"
+          ? { items: job.items.map(({ id }) => ({ id, words: 8 })) }
+          : job.kind === "look_texts"
+            ? {
+                items: MAIL.map((text, i) => ({
+                  id: `m${String(i)}`,
+                  ...text,
                 })),
               }
+            : job.kind === "ask"
+              ? { status: "answered", answer, used: ACCESS_AREAS.map(used) }
+              : {
+                  owed: { count: 1, oldestDays: 2 },
+                  waiting: { count: 0, oldestDays: null },
+                  threads: MAIL.map(({ who, about }) => ({
+                    direction: "owed",
+                    counterparty: who,
+                    subject: about,
+                    days: 1,
+                    sensitive: false,
+                  })),
+                }
     )
   )
 
@@ -247,11 +253,9 @@ const CALLS: Readonly<Record<string, Record<string, unknown>[]>> = {
   approvals_waiting: [{}],
   reply_tracking: [{}],
   ask_local: [{ question: "What is the wifi password?" }],
-  look: (["email", "texts", "money", "docs"] as const).flatMap((area) => [
-    { area },
-    { area, about: "password" },
-    { area, about: CODE },
-  ]),
+  look: (["email", "texts", "money", "docs", "memories"] as const).flatMap(
+    (area) => [{ area }, { area, about: "password" }, { area, about: CODE }]
+  ),
   things_list: [{ list: "Inbox" }],
   things_due: [{}],
   things_todo: TODOS.map(({ id }) => ({ id })),

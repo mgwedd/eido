@@ -18,6 +18,12 @@
       "type": "string",
       "enum": ["actions", "automatic"],
       "description": "Which rows to page through; absent is every row. actions leaves out background reads that worked and requests a connected service answered; refusals, failures, alerts and changes to settings or sign-in stay in. automatic is only the changes eido made on its own that can be undone or were. before pages within the view. A gate from before this field answers 400."
+    },
+    "run": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The intent id of any change in a run: the page is then every change of that run, one row each, newest first, with the run itself in `runs`. It takes the place of view. A change on its own is one row and no run; an id of nothing that was changed is an empty page."
     }
   },
   "required": [],

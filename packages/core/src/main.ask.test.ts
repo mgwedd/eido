@@ -301,3 +301,63 @@ describe("a question over the data plane", () => {
     expect(users[4]).toContain("They spoke of boats.")
   }, 30_000)
 })
+
+describe("what the owner told eido", () => {
+  const MEMORY = "I prefer short answers"
+  const kept = (words = MEMORY, asks = false) =>
+    JSON.stringify({ items: [{ words, replaces: null }], asks })
+  const memories = async (path = "", method = "GET", body?: unknown) =>
+    fetch(`http://127.0.0.1:${String(api.port)}/memories${path}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : {
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+    })
+  const prompts = () =>
+    model.completions().map((c) => c.turns.map((t) => t.content).join("\n"))
+
+  it("is kept from the chat, said so, used for the next answer, and gone after Undo", async () => {
+    await serve([kept(), CHAT, "Scattering.", CHAT, "Reflection, and more."])
+    const saved: unknown = await (
+      await post("/ask", { question: `Remember that ${MEMORY}.` })
+    ).json()
+    expect(saved).toMatchObject({ remembered: [{ text: MEMORY }] })
+    const [memory] = plane.memories?.list() ?? []
+    expect(memory).toMatchObject({ text: MEMORY, origin: "chat" })
+
+    await post("/ask", { question: "Why is the sky blue?" })
+    expect(prompts().at(-1)).toContain(MEMORY)
+    expect((await memories(`/${memory?.id ?? ""}`, "DELETE")).status).toBe(204)
+    expect(await (await memories()).json()).toMatchObject({ memories: [] })
+
+    // Not the memory, nor the turns that said it or were written with it.
+    await post("/ask", { question: "Why is the sea blue?" })
+    for (const prompt of prompts().slice(-2)) {
+      expect(prompt).not.toContain(MEMORY)
+      expect(prompt).not.toContain("Scattering.")
+    }
+    expect(plane.conversation?.searchConversations("short answers")).toEqual([])
+    // The owner still reads what they wrote.
+    expect(turns()?.[0]).toEqual(["user", `Remember that ${MEMORY}.`])
+  }, 30_000)
+
+  it("shapes a spoken answer, and is never saved by voice", async () => {
+    const plan = JSON.stringify({ terms: ["invoice"], wants: "find" })
+    await serve([plan, "Paid [M1]."])
+    await plane.memories?.save(MEMORY, { origin: "list" })
+    await post("/voice/turn", { transcript: "Was the invoice paid?" })
+    expect(prompts().at(-1)).toContain(MEMORY)
+    await post("/voice/turn", { transcript: "Remember that I like tea" })
+    expect(plane.memories?.list().map(({ text }) => text)).toEqual([MEMORY])
+  }, 30_000)
+
+  it("shapes what the request box proposes", async () => {
+    await serve([JSON.stringify({ result: "intents", intents: [] })])
+    await plane.memories?.save(MEMORY, { origin: "list" })
+    await post("/proposals", { text: "Add a to-do to buy milk" })
+    expect(prompts().at(-1)).toContain(MEMORY)
+  }, 30_000)
+})
