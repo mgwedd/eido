@@ -65,6 +65,10 @@ export function world(
     foreign?: Record<number, string>
     failToStart?: string
     buildCode?: number
+    /** Copying the finished web build fails with this message, as it does on a full disk. */
+    stageFails?: string
+    /** The login agent's job exits with this code soon after launchd loads it. */
+    agentExits?: number
     tailscaleDown?: boolean
     /** The login agent is loaded in launchd at the start. */
     agentLoaded?: boolean
@@ -123,7 +127,10 @@ export function world(
   const tailscaleCalls: string[] = []
   const serve: ServeConfig = structuredClone(options.serve ?? {})
   let builds = 0
+  const webBuild: string[] = []
   let agentLoaded = options.agentLoaded === true
+  let bootstrapped = false
+  let agentPrints = 0
   let unloading = 0
   const launchctlCalls: string[] = []
   const planeLabels = {
@@ -168,6 +175,19 @@ export function world(
       unloading--
       return ok("gui/501/com.eido.stack = {\n\tstate = exiting\n}\n")
     }
+    // A job launchd has just loaded has run once and never exited, until its boot fails.
+    if (
+      verb === "print" &&
+      bootstrapped &&
+      target === "gui/501/com.eido.stack"
+    ) {
+      const exits = options.agentExits
+      return ok(
+        exits === undefined || ++agentPrints < 3
+          ? `${target} = {\n\tstate = running\n\truns = 1\n\tpid = 778\n\tlast exit code = (never exited)\n}\n`
+          : `${target} = {\n\tstate = spawn scheduled\n\truns = 1\n\tlast exit code = ${exits}\n}\n`
+      )
+    }
     if (verb === "print")
       return agentLoaded && target === "gui/501/com.eido.stack"
         ? ok(
@@ -188,10 +208,13 @@ export function world(
         }
       }
       agentLoaded = true
+      bootstrapped = true
+      agentPrints = 0
       return ok()
     }
     if (verb === "bootout") {
       agentLoaded = false
+      bootstrapped = false
       unloading = options.bootoutLag ?? 0
       return ok()
     }
@@ -259,6 +282,9 @@ export function world(
       }
       if (command === "ps") {
         const proc = procs.find((p) => p.alive && String(p.pid) === args.at(-1))
+        // Each process leads its own group.
+        if (proc !== undefined && args[1] === "pgid=")
+          return Promise.resolve(ok(`${proc.pid}\n`))
         return Promise.resolve(
           proc === undefined
             ? { code: 1, stdout: "", stderr: "" }
@@ -281,6 +307,15 @@ export function world(
       builds++
       return Promise.resolve(options.buildCode ?? 0)
     },
+    webBuild: {
+      stage: () => {
+        if (options.stageFails !== undefined)
+          throw new Error(options.stageFails)
+        webBuild.push("stage")
+      },
+      swap: () => webBuild.push("swap"),
+    },
+    bootedAt: () => 0,
     launch: (spec, launchOptions) => {
       let exit: (code: number | null) => void = () => undefined
       const exited = new Promise<number | null>((resolve) => {
@@ -395,6 +430,7 @@ export function world(
     launchctlCalls,
     agentLoaded: () => agentLoaded,
     builds: () => builds,
+    webBuild,
     stop: () => stopHandler?.(),
     hasStopHandler: () => stopHandler !== undefined,
   }
