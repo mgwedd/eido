@@ -1,0 +1,441 @@
+import type { DatabaseSync } from "node:sqlite"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import type { GateRoutine } from "@eido/schemas"
+import { sha } from "../context/context.test-support"
+import { insertObligation } from "../ledger/index"
+import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import {
+  DAILY,
+  EMAIL,
+  EVE,
+  OWNER,
+  ROWAN,
+  SINCE,
+  TODO,
+  fakeRoutineGate,
+  inForce,
+  receive,
+  routine,
+  runsOf,
+  scheduled,
+  send,
+} from "./routines.test-support"
+import type { FakeRoutineGate, Letter } from "./routines.test-support"
+
+let db: DatabaseSync
+let entityId: string
+let gate: FakeRoutineGate
+
+const HILL = { name: "Rowan Hill", match: ["hill.example"] }
+const FROM_ROWAN: GateRoutine["when"] = {
+  type: "mail",
+  answers: false,
+  people: HILL,
+}
+const ANSWERS: GateRoutine["when"] = { type: "mail", answers: true }
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  const fixture = await ledgerFixture()
+  ;({ db } = fixture)
+  entityId = fixture.property.id
+  gate = fakeRoutineGate(inForce(routine({ when: FROM_ROWAN, steps: [TODO] })))
+  // The mailbox was read long before.
+  receive(db, entityId, "2026-12-01T08:00:00.000Z", {
+    id: "first",
+    from: "news@lake.example",
+    date: "2026-11-30T08:00:00.000Z",
+  })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+const NOON = "2027-01-10T17:00:00.000Z"
+const arrives = (spec: Partial<Letter> & { id: string }, at = NOON) =>
+  receive(db, entityId, at, { date: "2027-01-10T16:58:00.000Z", ...spec })
+const slots = () => gate.proposals.map(({ slot }) => slot)
+
+/** One tick, a minute after noon on January 10. */
+async function tick(): Promise<void> {
+  const h = scheduled(db, gate, "2027-01-10T17:01:00.000Z")
+  await h.settled()
+  h.s.stop()
+  expect(h.errors).toEqual([])
+}
+
+describe("mail that arrives", () => {
+  test("starts a run for each mail once, about its conversation", async () => {
+    arrives({ id: "m1", threadId: "t1" })
+    arrives({ id: "m2", threadId: "t1", from: `Rowan <${ROWAN}>` })
+    arrives({ id: "m3", threadId: "t2", from: "office@mail.hill.example" })
+    await tick()
+    await tick()
+    expect(slots()).toEqual([
+      `mail:${sha("m1")}`,
+      `mail:${sha("m2")}`,
+      `mail:${sha("m3")}`,
+    ])
+    const [one, two, three] = gate.proposals.map(({ subject }) => subject)
+    expect(one).toMatch(/^thread:[0-9a-f]{64}$/)
+    expect(two).toBe(one)
+    expect(three).not.toBe(one)
+    expect(gate.asked).toBe(3)
+  })
+
+  test("from anyone else, or while the routine is paused, starts none", async () => {
+    arrives({ id: "m1", from: "rowan@nothill.example" })
+    arrives({ id: "m2", from: "ada@lake.example", to: [OWNER, ROWAN] })
+    await tick()
+    gate.routines = [
+      inForce(routine({ when: FROM_ROWAN, steps: [TODO], on: false })),
+    ]
+    arrives({ id: "m3" })
+    await tick()
+    expect(slots()).toEqual([])
+  })
+
+  test("an answer to a mail of the owner counts, whichever header names it", async () => {
+    gate.routines = [inForce(routine({ when: ANSWERS, steps: [TODO] }))]
+    send(db, entityId, "2027-01-10T15:00:00.000Z", {
+      id: "mine",
+      date: "2027-01-10T14:00:00.000Z",
+    })
+    const mine = "<mine@example.invalid>"
+    arrives({ id: "m1", from: "ada@lake.example", inReplyTo: mine })
+    arrives({
+      id: "m2",
+      from: "bo@lake.example",
+      references: [mine, "<other@example.invalid>"],
+    })
+    arrives({ id: "m3", inReplyTo: "mine@example.invalid" })
+    arrives({ id: "m4", inReplyTo: "<other@example.invalid>" })
+    arrives({ id: "away", inReplyTo: mine, autoSubmitted: "auto-replied" })
+    await tick()
+    expect(slots()).toEqual(["m1", "m2", "m3"].map((id) => `mail:${sha(id)}`))
+  })
+
+  test("an answer is still found when the mail it answers is read from the sent folder later", async () => {
+    gate.routines = [
+      inForce(routine({ when: { ...ANSWERS, people: HILL }, steps: [TODO] })),
+    ]
+    arrives({ id: "m1", inReplyTo: "<mine@example.invalid>" })
+    await tick()
+    expect(slots()).toEqual([])
+    send(db, entityId, NOON, { id: "mine", date: "2027-01-10T14:00:00.000Z" })
+    await tick()
+    expect(slots()).toEqual([`mail:${sha("m1")}`])
+  })
+
+  test("is looked through once a day has passed, and new mail is found after that", async () => {
+    arrives({ id: "m1" })
+    const h = scheduled(db, gate, "2027-01-10T17:01:00.000Z")
+    await h.settled()
+    await h.at("2027-01-12T17:00:00.000Z")
+    const scanned = () =>
+      Number(db.prepare("SELECT scanned FROM routine_watch").get()?.["scanned"])
+    expect(scanned()).toBe(
+      Number(db.prepare("SELECT max(rowid) AS n FROM documents").get()?.["n"])
+    )
+    arrives(
+      { id: "m2", date: "2027-01-12T17:00:00.000Z" },
+      "2027-01-12T17:00:30.000Z"
+    )
+    await h.at("2027-01-12T17:01:00.000Z")
+    expect(slots()).toEqual([`mail:${sha("m1")}`, `mail:${sha("m2")}`])
+  })
+
+  test("runs 20 times a day, tells once that it was more, and starts again the next day", async () => {
+    const day = (from: number, to: number) => {
+      for (let n = from; n <= to; n += 1) arrives({ id: `m${String(n)}` })
+    }
+    day(1, 22)
+    await tick()
+    expect(gate.proposals).toHaveLength(20)
+    day(23, 24)
+    await tick()
+    expect(gate.proposals).toHaveLength(20)
+    expect(gate.alerts).toEqual([
+      { routineId: "rent-note", slot: `mail:${sha("m21")}`, about: "not_run" },
+    ])
+    expect(runsOf(db)[0]).toEqual({
+      slot: `mail:${sha("m24")}`,
+      state: "done",
+      steps: ["not_run: limit"],
+    })
+    const h = scheduled(db, gate, "2027-01-11T17:02:00.000Z")
+    await h.settled()
+    arrives(
+      { id: "next", date: "2027-01-11T17:02:00.000Z" },
+      "2027-01-11T17:02:30.000Z"
+    )
+    await h.at("2027-01-11T17:03:00.000Z")
+    expect(gate.proposals).toHaveLength(21)
+  })
+
+  test("ends a routine after so many runs, also when more arrive at once", async () => {
+    gate.routines = [
+      inForce(
+        routine({
+          when: FROM_ROWAN,
+          steps: [TODO],
+          ends: { type: "runs", runs: 2 },
+        })
+      ),
+    ]
+    for (const id of ["m1", "m2", "m3"]) arrives({ id })
+    await tick()
+    await tick()
+    expect(gate.proposals).toHaveLength(2)
+    expect(runsOf(db)).toHaveLength(2)
+  })
+})
+
+describe("a routine that ends with a mail", () => {
+  const until: Partial<GateRoutine> = {
+    when: { ...DAILY, time: "12:00" },
+    steps: [EMAIL],
+    ends: { type: "mail", people: HILL },
+  }
+
+  test("goes on until it arrives", async () => {
+    gate.routines = [inForce(routine(until), "2027-01-09T00:00:00.000Z")]
+    const h = scheduled(db, gate, "2027-01-09T17:00:00.000Z")
+    await h.settled()
+    expect(slots()).toEqual(["2027-01-09"])
+    arrives({ id: "m1" })
+    await h.at(NOON)
+    await h.at("2027-01-11T17:00:00.000Z")
+    expect(slots()).toEqual(["2027-01-09"])
+  })
+
+  test("does not run for the time it missed when the mail came in the meantime", async () => {
+    gate.routines = [inForce(routine(until), "2027-01-10T00:00:00.000Z")]
+    let ready = false
+    const h = scheduled(db, gate, "2027-01-10T17:05:00.000Z", {
+      inputsReady: () => Promise.resolve(ready),
+    })
+    await h.settled()
+    expect(gate.proposals).toEqual([])
+    arrives({ id: "m1" })
+    ready = true
+    await h.at("2027-01-10T17:06:00.000Z")
+    expect(gate.proposals).toEqual([])
+    expect(runsOf(db)).toEqual([
+      { slot: "2027-01-10", state: "skipped", steps: [] },
+    ])
+  })
+
+  test("that also starts it runs once more", async () => {
+    gate.routines = [
+      inForce(routine({ ...until, when: FROM_ROWAN, steps: [TODO] })),
+    ]
+    arrives({ id: "m1" })
+    await tick()
+    arrives({ id: "m2" })
+    await tick()
+    expect(slots()).toEqual([`mail:${sha("m1")}`])
+  })
+
+  test("goes on when the owner turned it on again after that mail", async () => {
+    gate.routines = [inForce(routine(until), "2027-01-10T00:00:00.000Z")]
+    arrives({ id: "m1" })
+    await tick()
+    gate.routines = [inForce(routine(until), "2027-01-10T18:00:00.000Z")]
+    const h = scheduled(db, gate, "2027-01-11T17:00:00.000Z")
+    await h.settled()
+    expect(slots()).toEqual(["2027-01-11"])
+  })
+})
+
+describe("invariant: a routine starts only for a sender eido can vouch for", () => {
+  beforeEach(() => {
+    gate.routines = [
+      inForce(routine({ when: FROM_ROWAN, steps: [TODO] })),
+      inForce(routine({ id: "answered", when: ANSWERS, steps: [TODO] })),
+      inForce(
+        routine({
+          id: "until",
+          when: { ...DAILY, time: "12:00" },
+          ends: { type: "mail", people: HILL },
+        }),
+        "2027-01-10T00:00:00.000Z"
+      ),
+    ]
+    send(db, entityId, "2027-01-10T15:00:00.000Z", {
+      id: "mine",
+      date: "2027-01-10T14:00:00.000Z",
+    })
+  })
+
+  test.each<[string, Partial<Letter>]>([
+    ["a forged From that SPF gives away", { signals: ["spf_fail"] }],
+    ["one that DKIM gives away", { signals: ["dkim_fail"] }],
+    ["one that DMARC gives away", { signals: ["dmarc_fail"] }],
+    ["a From with two people in it", { from: [ROWAN, EVE] }],
+    ["a mail that says it is from the owner", { from: OWNER }],
+  ])("%s starts nothing and ends nothing", async (_what, spec) => {
+    arrives({ id: "m1", inReplyTo: "<mine@example.invalid>", ...spec })
+    await tick()
+    expect(slots()).toEqual(["2027-01-10"])
+  })
+
+  test("a name that looks like theirs starts nothing and ends nothing", async () => {
+    arrives({ id: "m1", from: `"${ROWAN}" <${EVE}>`, name: "Rowan Hill" })
+    await tick()
+    expect(slots()).toEqual(["2027-01-10"])
+  })
+
+  test("a mail that the owner, or eido for them, sent starts nothing", async () => {
+    send(db, entityId, NOON, {
+      id: "again",
+      // From an address that eido does not know as the owner's yet.
+      from: "me@hill.example",
+      inReplyTo: "<mine@example.invalid>",
+      date: "2027-01-10T16:59:00.000Z",
+    })
+    await tick()
+    expect(slots()).toEqual(["2027-01-10"])
+  })
+})
+
+describe("invariant: old mail starts nothing", () => {
+  test("mail from before the routine, read by a first sync after it", async () => {
+    arrives({ id: "m1", date: "2027-01-05T11:59:00.000Z" })
+    arrives({ id: "m2", date: "2019-03-01T08:00:00.000Z" })
+    await tick()
+    expect(slots()).toEqual([])
+  })
+
+  test("mail stored before the routine, whatever date it claims", async () => {
+    arrives(
+      { id: "m1", date: "2027-02-01T08:00:00.000Z" },
+      "2027-01-05T11:00:00.000Z"
+    )
+    await tick()
+    expect(slots()).toEqual([])
+  })
+
+  test("mail with no date, or one that is none", async () => {
+    arrives({ id: "m1", date: "yesterday" })
+    await tick()
+    expect(slots()).toEqual([])
+  })
+
+  test("mail of an account that was connected after it, from before that", async () => {
+    // Everything of the new mailbox is newer than the routine, and old all the same.
+    const mailbox = "second@example.net"
+    for (const day of ["06", "07", "08"])
+      arrives({
+        id: `old-${day}`,
+        mailbox,
+        date: `2027-01-${day}T08:00:00.000Z`,
+      })
+    await tick()
+    expect(slots()).toEqual([])
+    arrives(
+      { id: "fresh", mailbox, date: "2027-01-10T17:01:00.000Z" },
+      "2027-01-10T17:02:00.000Z"
+    )
+    const h = scheduled(db, gate, "2027-01-10T17:03:00.000Z")
+    await h.settled()
+    expect(slots()).toEqual([`mail:${sha("fresh")}`])
+  })
+})
+
+describe("a bill that comes due", () => {
+  const BILL = {
+    type: "bill" as const,
+    daysBefore: 3,
+    time: "09:00",
+  }
+  let docs = 0
+
+  async function bill(
+    due: string,
+    learnt = "2027-01-01T08:00:00.000Z",
+    over: { direction?: "owed"; source?: string } = {}
+  ): Promise<number> {
+    docs += 1
+    vi.setSystemTime(new Date(learnt))
+    const [docId = ""] = addDocs(db, [
+      {
+        sha256: sha(`bill-${String(docs)}`),
+        source: over.source ?? "gmail",
+        sourceRef: `bill-${String(docs)}`,
+        mime: "message/rfc822",
+        entityId,
+        body: "Amount due",
+      },
+    ])
+    return insertObligation(db, {
+      entityId,
+      action: "Pay the water bill",
+      dueAt: due,
+      status: "open",
+      docId,
+      span: { start: 0, end: 6 },
+      ...(over.direction === undefined ? {} : { direction: over.direction }),
+    })
+  }
+
+  beforeEach(() => {
+    gate.routines = [inForce(routine({ when: BILL, steps: [TODO] }))]
+  })
+
+  test("starts a run that many days before, at the time, once", async () => {
+    const id = await bill("2027-01-20")
+    const h = scheduled(db, gate, "2027-01-17T13:59:00.000Z")
+    await h.settled()
+    expect(slots()).toEqual([])
+    await h.at("2027-01-17T14:00:00.000Z")
+    await h.at("2027-01-18T14:00:00.000Z")
+    expect(gate.proposals).toEqual([
+      {
+        routineId: "rent-note",
+        id: "int_1",
+        slot: `bill:${String(id)}:2027-01-20`,
+        step: 0,
+        subject: `bill:${String(id)}`,
+      },
+    ])
+  })
+
+  test("learnt of later starts one at once until the day it is due", async () => {
+    const late = await bill("2027-01-11", "2027-01-10T17:00:00.000Z")
+    await bill("2027-01-09", "2027-01-10T17:00:00.000Z")
+    await tick()
+    expect(slots()).toEqual([`bill:${String(late)}:2027-01-11`])
+  })
+
+  test("known, and past its time when the routine was turned on, starts none", async () => {
+    await bill("2027-01-07")
+    const h = scheduled(db, gate, SINCE)
+    await h.settled()
+    expect(slots()).toEqual([])
+  })
+
+  test("runs again for a new due date, and not once it is paid", async () => {
+    const id = await bill("2027-01-11")
+    await tick()
+    vi.setSystemTime(new Date("2027-01-10T18:00:00.000Z"))
+    db.prepare(
+      "UPDATE obligations SET due_at = '2027-01-13', updated_at = '2027-01-10T18:00:00.000Z' WHERE id = ?"
+    ).run(id)
+    const paid = await bill("2027-01-13")
+    db.prepare("UPDATE obligations SET status = 'done' WHERE id = ?").run(paid)
+    const h = scheduled(db, gate, "2027-01-10T18:01:00.000Z")
+    await h.settled()
+    expect(slots()).toEqual([
+      `bill:${String(id)}:2027-01-11`,
+      `bill:${String(id)}:2027-01-13`,
+    ])
+  })
+
+  test("a reply that is owed, or a dated to-do that a routine may have added, is no bill", async () => {
+    await bill("2027-01-11", undefined, { direction: "owed" })
+    await bill("2027-01-11", undefined, { source: "things" })
+    await tick()
+    expect(slots()).toEqual([])
+  })
+})

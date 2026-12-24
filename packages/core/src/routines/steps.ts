@@ -1,0 +1,335 @@
+import type { DatabaseSync } from "node:sqlite"
+import { randomUUID } from "node:crypto"
+import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import { ACCESS_AREAS, fillBlanks, validateRoutineWhy } from "@eido/schemas"
+import type {
+  BlankFacts,
+  GateProposeResult,
+  GateRoutineProposeRequest,
+  GateRoutineStep,
+  RoutineWhy,
+} from "@eido/schemas"
+import { sourcesOf } from "../access/areas"
+import { withoutSecrets } from "../access/text"
+import { ask } from "../ask/ask"
+import type { AskAccess } from "../ask/types"
+import { abortable } from "../inference/abortable"
+import {
+  InferenceError,
+  UnsupportedModelServerError,
+} from "../inference/errors"
+import type { InferenceQueue } from "../inference/queue"
+import { DEFAULT_CHARS_PER_TOKEN } from "../inference/budget"
+import { proposeIntents } from "../propose/propose"
+import type { ProposalRequest, ProposalResult } from "../propose/propose"
+import type { StepResult } from "./store"
+import type { RoutineModel, WriteTargets } from "./types"
+
+// What one step of a routine does with the model on the Mac (ADR 0025). `ask` only searches and
+// answers: it is given nothing that could change anything. `write` ends in the gate, which makes
+// what the model wrote wait for the owner.
+
+/** The answer schema's limit. */
+const ANSWER_CHARS = 8_000
+const MAX_DOCUMENTS = 50
+/** What the answer step is told to say, and what code says, when the material holds no answer. */
+const NOTHING_FOUND = /^no match found\b/i
+
+/** A step that did not go through, though it may the next time. `gate`: it waits for the gate. */
+export class StepWaits extends Error {
+  override readonly name = "StepWaits"
+  readonly why: RoutineWhy
+  readonly gate: boolean
+  constructor(why: RoutineWhy, gate = false) {
+    super(`the step waits: ${why}`)
+    this.why = why
+    this.gate = gate
+  }
+}
+
+/** The gate said no to a step, for a reason that another try of the model does not change. */
+class StepRefused extends Error {
+  override readonly name = "StepRefused"
+  readonly why: RoutineWhy
+  constructor(why: RoutineWhy) {
+    super(`the step is refused: ${why}`)
+    this.why = why
+  }
+}
+
+const notRun = (why: RoutineWhy): StepResult => ({ outcome: "not_run", why })
+
+/** Behind what the owner asks for themselves, and before work nobody waits for. */
+function behindOwner(queue: InferenceQueue): InferenceQueue {
+  return {
+    run: (_lane, job, options) => queue.run("assistant", job, options),
+    runBatched: (items, plan, job, options) =>
+      queue.runBatched(items, plan, job, options),
+    get pending() {
+      return queue.pending
+    },
+  }
+}
+
+export interface ModelStepDeps {
+  db: DatabaseSync
+  /** Absent when no model is configured. */
+  model?: () => Promise<RoutineModel>
+  targets: WriteTargets
+  now: () => Date
+  /** False for a try: nothing is written. */
+  store: boolean
+}
+
+/** What the step is about: the dates its blanks stand for, and the document that started the run. */
+export interface StepSubject {
+  facts: BlankFacts
+  document?: string
+}
+
+/** `work` with the model on the Mac. One that does not answer may do so in a minute. */
+async function withModel(
+  deps: ModelStepDeps,
+  signal: AbortSignal,
+  work: (model: RoutineModel) => Promise<StepResult>
+): Promise<StepResult> {
+  if (deps.model === undefined) return notRun("model")
+  let model: RoutineModel
+  try {
+    model = await deps.model()
+  } catch {
+    throw new StepWaits("model")
+  }
+  try {
+    const queue = behindOwner(abortable(model.queue, signal))
+    return await work({ ...model, queue })
+  } catch (error) {
+    if (
+      error instanceof InferenceError ||
+      error instanceof UnsupportedModelServerError
+    )
+      throw new StepWaits("model")
+    throw error
+  }
+}
+
+/** Everything the owner has, without the passwords and sign-in codes in it. */
+function withoutPasswords(about: string | undefined): AskAccess {
+  return {
+    sources: ACCESS_AREAS.flatMap(sourcesOf),
+    ...(about === undefined ? {} : { about }),
+    open: (documents, _words, enough) =>
+      Promise.resolve(
+        new Map(
+          documents
+            .slice(0, enough)
+            .map((sha256) => [
+              sha256,
+              { text: withoutSecrets, people: true, when: true },
+            ])
+        )
+      ),
+  }
+}
+
+/** The answer with its citations numbered in the order of the documents it names. */
+function numbered(answer: string, tags: readonly string[]): string {
+  return answer.replace(/\[(M\d+)\]/g, (whole, tag: string) => {
+    const place = tags.indexOf(tag)
+    return place < 0 ? whole : `[M${String(place + 1)}]`
+  })
+}
+
+/** Answers a question from the owner's material. It can change nothing. */
+export function runAsk(
+  step: Extract<GateRoutineStep, { do: "ask" }>,
+  { facts, document }: StepSubject,
+  deps: ModelStepDeps,
+  signal: AbortSignal
+): Promise<StepResult> {
+  return withModel(deps, signal, async ({ queue, budgetTokens }) => {
+    const result = await ask(fillBlanks(step.question, facts), {
+      db: deps.db,
+      queue,
+      budgetTokens,
+      now: deps.now,
+      signal,
+      access: withoutPasswords(document),
+      store: deps.store,
+    })
+    if (result.status === "refused") return notRun("failed")
+    const answer = withoutSecrets(
+      numbered(
+        result.answer,
+        result.citations.map(({ tag }) => tag)
+      )
+    )
+      .slice(0, ANSWER_CHARS)
+      .trim()
+    if (
+      result.status === "no_match" ||
+      answer === "" ||
+      (NOTHING_FOUND.test(answer) && result.citations.length === 0)
+    )
+      return { outcome: "nothing" }
+    const documentIds = result.citations
+      .map(({ documentId }) => documentId)
+      .slice(0, MAX_DOCUMENTS)
+    return {
+      outcome: "done",
+      answer,
+      ...(documentIds.length === 0 ? {} : { documentIds }),
+    }
+  })
+}
+
+const NOT_WRITTEN: Readonly<
+  Record<Exclude<ProposalResult["status"], "proposed" | "empty">, RoutineWhy>
+> = {
+  rejected: "failed",
+  refused: "failed",
+  rate_limited: "limit",
+  needs_connector: "account",
+  needs_choice: "failed",
+}
+
+/** The first of the lists there were, when the request does not say which. The owner sees it on the card. */
+function firstOf({
+  choice,
+}: ProposalResult): Partial<ProposalRequest> | undefined {
+  const value = choice?.options[0]?.value
+  if (value === undefined) return undefined
+  switch (choice?.target) {
+    case "apple_calendar":
+      return { appleCalendar: value }
+    case "apple_reminder_list":
+      return { appleReminderList: value }
+    case "things_list":
+      return { thingsList: value }
+    case undefined:
+      return undefined
+  }
+}
+
+/** Where the change goes that the model wrote. */
+type WriteGate = (
+  change: Pick<
+    GateRoutineProposeRequest,
+    "intent" | "sources" | "injection" | "sensitivity"
+  >
+) => Promise<GateProposeResult>
+
+/** Has the model write one change from the owner's request and hands it to `gate`. */
+export function runWrite(
+  step: Extract<GateRoutineStep, { do: "write" }>,
+  { facts, document }: StepSubject,
+  gate: WriteGate,
+  deps: ModelStepDeps,
+  signal: AbortSignal
+): Promise<StepResult> {
+  return withModel(deps, signal, async ({ queue, budgetTokens }) => {
+    const { apple, emailConnectors, things } = deps.targets
+    const request: ProposalRequest = {
+      id: `routine-${randomUUID()}`,
+      text: fillBlanks(step.request, facts),
+      ...(document === undefined ? {} : { seed: document }),
+    }
+    const write = (picked: Partial<ProposalRequest> = {}) =>
+      proposeIntents(
+        { ...request, ...picked },
+        {
+          db: deps.db,
+          queue,
+          gate: {
+            propose: async (proposal) => {
+              signal.throwIfAborted()
+              const { intent, sources, injection, sensitivity } = proposal
+              try {
+                return await gate({
+                  intent: { ...intent },
+                  ...(sources === undefined ? {} : { sources }),
+                  ...(injection === undefined ? {} : { injection }),
+                  ...(sensitivity === undefined ? {} : { sensitivity }),
+                })
+              } catch (error) {
+                throw gateError(error)
+              }
+            },
+          },
+          // The gate counts the runs of a day.
+          limiter: { tryAcquire: () => true },
+          config: {
+            budgetTokens,
+            maxIntentsPerRequest: 1,
+            charsPerToken: DEFAULT_CHARS_PER_TOKEN,
+          },
+          store: deps.store,
+          now: deps.now,
+          ...(apple === undefined ? {} : { apple }),
+          ...(emailConnectors === undefined ? {} : { emailConnectors }),
+          ...(things === undefined ? {} : { things }),
+        }
+      )
+    try {
+      let result = await write()
+      const picked = firstOf(result)
+      if (picked !== undefined) result = await write(picked)
+      if (result.status === "empty") return { outcome: "nothing" }
+      if (result.status !== "proposed")
+        return notRun(NOT_WRITTEN[result.status])
+      const [intent] = result.intents
+      return intent?.status === "rejected"
+        ? notRun(rejectedWhy(intent.reason))
+        : { outcome: "proposed" }
+    } catch (error) {
+      if (error instanceof StepRefused) return notRun(error.why)
+      throw error
+    }
+  })
+}
+
+const CONNECTION_REASON = /^connector_/
+
+const rejectedWhy = (reason: string | undefined): RoutineWhy =>
+  reason !== undefined && CONNECTION_REASON.test(reason)
+    ? "connection"
+    : "rules"
+
+/** Whether the gate cannot answer now, such as while it is locked. */
+export const isDown = (error: unknown): boolean =>
+  error instanceof GateUnavailableError ||
+  (error instanceof GateRequestError && error.status === 503)
+
+/** What an error of the gate means for the step: a refusal with its reason, a wait, or itself. */
+function gateError(error: unknown): unknown {
+  if (error instanceof GateRequestError) {
+    const why = validateRoutineWhy(error.code)
+    if (why.ok) return new StepRefused(why.value)
+  }
+  return isDown(error) ? new StepWaits("connection", true) : error
+}
+
+/** Why a step did not go through, in the words the owner is told. */
+export function whyOf(raw: unknown): RoutineWhy {
+  const error = gateError(raw)
+  return error instanceof StepRefused || error instanceof StepWaits
+    ? error.why
+    : "failed"
+}
+
+/** What became of a change in the owner's own words, which the gate fills in itself. */
+export async function runChange(
+  propose: () => Promise<GateProposeResult>
+): Promise<StepResult> {
+  try {
+    const { state, reason } = await propose()
+    return state === "rejected"
+      ? notRun(rejectedWhy(reason))
+      : { outcome: "proposed" }
+  } catch (raw) {
+    const error = gateError(raw)
+    if (error instanceof StepRefused) return notRun(error.why)
+    if (error instanceof GateRequestError) return notRun("failed")
+    throw error
+  }
+}
