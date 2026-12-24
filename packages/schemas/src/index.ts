@@ -90,6 +90,7 @@ export {
   validateAccessTryAnswer,
   validateAccessTryRequest,
   validateGateAccessCompletion,
+  validateGateAccessDrops,
   validateGateAccessPrepared,
   validateGateAccessSuggestion,
   validateGateAccessSuggestionAnswer,

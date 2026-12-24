@@ -152,7 +152,11 @@ export function groupAreas(
   )
 }
 
-/** A topic counts only in the areas it names; a person or company that names none, everywhere. */
+/**
+ * Whether a line about a group is read in an area at all. One about a person, a company or a kind
+ * of sender is read everywhere its group names, so that rules stored before `groupAreas` still
+ * close what they closed; where the group does nothing it can only close (`drawnIn`).
+ */
 const countsIn = (group: GateAccessGroup, area: AccessArea): boolean =>
   group.areas.includes(area) ||
   (group.kind !== "topic" && group.areas.length === 0)
