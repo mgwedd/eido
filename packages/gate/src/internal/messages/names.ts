@@ -3,18 +3,32 @@
 // signs, so it takes no name that could pass for something else.
 
 const MAX_NAME_CHARS = 100
-/** Control, invisible, bidirectional, private-use and line-breaking characters. */
-const HIDDEN = /[\p{C}\p{Zl}\p{Zp}]/u
-/** Seven digits in a row, whatever separates them, are a phone number and not a name. */
-const PHONE = /(?:\p{Nd}[\s().+-]*){7}/u
+/**
+ * Control, invisible, bidirectional, private-use and line-breaking characters, and the two symbols
+ * that are drawn as nothing.
+ */
+const HIDDEN =
+  /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]/u
+/** Something that leaves ink: a mark alone or a space does not count. */
+const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u
+/** Seven digits with only spaces or up to three signs between them are a phone number, not a name. */
+const PHONE = /\p{N}(?:(?:[\s().+-]*|[^\p{L}\p{N}]{1,3})\p{N}){6}/u
 
-/** Whether `name` may be shown beside a handle: never one that reads as another handle. */
-export const showableName = (name: string): boolean =>
-  name.trim() !== "" &&
-  [...name].length <= MAX_NAME_CHARS &&
-  !HIDDEN.test(name) &&
-  !name.includes("@") &&
-  !PHONE.test(name)
+/**
+ * Whether `name` may be shown beside a handle: never one that reads as another handle. The checks
+ * see the compatibility form, in which a fullwidth or circled character is the plain one.
+ */
+export function showableName(name: string): boolean {
+  const plain = name.normalize("NFKC")
+  return (
+    [...name].length <= MAX_NAME_CHARS &&
+    [...plain].length <= MAX_NAME_CHARS &&
+    VISIBLE.test(plain) &&
+    !HIDDEN.test(plain) &&
+    !plain.includes("@") &&
+    !PHONE.test(plain)
+  )
+}
 
 /**
  * The name of each asked handle that the answer names exactly once. A handle that was not asked
