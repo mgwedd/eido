@@ -16,6 +16,7 @@ import { openControlDb } from "../control-db"
 import { auditRows } from "../test-fixtures"
 import {
   CHECK_GAP_MS,
+  LAST_CHECK_SQL,
   MESSAGES_CHECK_SCRIPT_PATH,
   MESSAGES_CHECK_SCRIPT_SHA256,
   createSendingCheck,
@@ -124,9 +125,7 @@ describe("the outcome of a check", () => {
 
   test("is found from its index, without a scan of the log", () => {
     const plan = db
-      .prepare(
-        "EXPLAIN QUERY PLAN SELECT seq, action FROM audit_log WHERE action GLOB 'messages.sending_check.*' ORDER BY seq DESC LIMIT 1"
-      )
+      .prepare(`EXPLAIN QUERY PLAN ${LAST_CHECK_SQL}`)
       .all()
       .map((row) => String(row["detail"]))
     expect(plan.join("\n")).toContain("audit_log_sending_check")

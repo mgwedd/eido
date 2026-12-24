@@ -111,16 +111,16 @@ export function createSendingCheck(
   }
 }
 
+/** The newest check. Its index is on this exact pattern. */
+export const LAST_CHECK_SQL =
+  "SELECT seq, action FROM audit_log WHERE action GLOB 'messages.sending_check.*' ORDER BY seq DESC LIMIT 1"
+
 /**
  * What is known about sending: the newest of the last check, the last text that chat.db showed as
  * sent, and the last one that macOS refused. `sendsOver` is always the last check's.
  */
 export function sendingState(db: DatabaseSync): SendingState {
-  const check = db
-    .prepare(
-      "SELECT seq, action FROM audit_log WHERE action GLOB 'messages.sending_check.*' ORDER BY seq DESC LIMIT 1"
-    )
-    .get()
+  const check = db.prepare(LAST_CHECK_SQL).get()
   const send = db
     .prepare(
       `SELECT a.seq, a.action FROM intents i
