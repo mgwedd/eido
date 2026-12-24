@@ -37,11 +37,12 @@ struct AppModelTests {
 
     // MARK: Enrolment
 
-    @Test("a fresh install starts at enrolment")
+    @Test("a fresh install starts at the first screen")
     func freshInstall() async throws {
         let t = try Self(); let model = t.appModel()
         await model.start()
         #expect(model.phase == .enrolment)
+        #expect(EnrolmentView.opening(model).isEmpty)
     }
 
     @Test("enrolment signs a create ceremony the gate accepts, then shows the recovery key once")
@@ -185,6 +186,7 @@ struct AppModelTests {
         #expect(relaunched.phase == .enrolment)
         #expect(relaunched.unsettled == .enrolment)
         #expect(relaunched.enrolmentFailure == .unconfirmed)
+        #expect(EnrolmentView.opening(relaunched) == [.setup])
         t.server.configure(reachable: true)
         await relaunched.checkSetup()
         #expect(relaunched.phase == .recoveryKey(nil))
@@ -552,7 +554,8 @@ struct AppModelTests {
         await model.unlock()
         #expect(model.phase == .enrolment)
         #expect(model.loss == .revoked)
-        #expect(EnrolmentView.lossMessage(model.loss) == "This device was revoked. Re-enrol it from the Mac.")
+        #expect(EnrolmentView.lossMessage(model.loss) == "This iPhone was removed from eido. Set it up again with a new code from your Mac.")
+        #expect(EnrolmentView.opening(model) == [.setup])
         #expect(!t.signer.hasKey())
         #expect(!t.store.isEnrolled)
         #expect(t.store.loss == .revoked)
@@ -577,6 +580,7 @@ struct AppModelTests {
         model.setUpAgain()
         #expect(model.phase == .enrolment)
         #expect(model.isReplacingKey)
+        #expect(EnrolmentView.opening(model) == [.setup])
         #expect(t.signer.hasKey())
         #expect(t.store.isEnrolled)
         model.keepKey()

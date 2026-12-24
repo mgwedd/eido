@@ -16,8 +16,15 @@ final class PictureTests: XCTestCase {
     private func walk(_ look: DemoApp.Look) {
         self.look = look
         let demo = DemoApp.launch(look)
-        XCTAssertTrue(demo.app.navigationBars["Set up this iPhone"].waitForExistence(timeout: 20))
-        keep("setup")
+        XCTAssertTrue(demo.app.buttons["Try the demo"].waitForExistence(timeout: 20))
+        keepAll("welcome", demo)
+        demo.app.swipeDown()
+        demo.openPage("Set up with your Mac", title: "Set up this iPhone")
+        keepAll("setup", demo)
+        demo.goBack(from: "Set up this iPhone")
+        demo.openPage("Lost your devices? Recover", title: "Recover")
+        keepAll("recover", demo)
+        demo.goBack(from: "Recover")
         demo.enter()
         keep("chat")
         demo.openFull()
