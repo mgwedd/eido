@@ -1,19 +1,16 @@
 import {
-  decide,
   joinReading,
   maskedText,
   maskText,
-  parseThing,
   seeZone,
   validateGateAssistantReplyTracking,
   validateGateAssistantWorkFailure,
 } from "@eido/schemas"
 import type { GateAssistantReplyTracking } from "@eido/schemas"
 import { containsAddress } from "../address"
-import { decideItem } from "../decisions/places"
 import { onlyKeys, optionalInteger } from "./args"
 import type { Args } from "./args"
-import { flagged, HIDDEN } from "./shown"
+import { datesShown, flagged, HIDDEN, readings } from "./shown"
 import type { AssistantContext } from "./types"
 import { WorkUnavailable } from "./work"
 
@@ -21,7 +18,8 @@ import { WorkUnavailable } from "./work"
 // obligation index through the work channel (work.ts). Core sends counts, ages in whole days and
 // the oldest threads' counterparty display names and subjects; no address, body or attachment.
 // The gate checks the answer against its schema and withholds any thread whose name or subject
-// holds a mail address (address.ts, the detector core also applies) or a subject the owner hides.
+// holds a mail address (address.ts, the detector core also applies), or that is on a subject the
+// owner hides: by their words for one, or as the model on the Mac judged the mail.
 
 export const REPLY_TRACKING_MAX_LIMIT = 25
 const DEFAULT_LIMIT = 10
@@ -35,33 +33,11 @@ export type ReplyTrackingResult =
  * What the party gets of a thread nobody can place: a name is not an address, so any line for a
  * person, a company or one email may be this thread's, and the most private of them all holds.
  */
-function leastOfMail({ access, party }: AssistantContext) {
-  const now = access().layers
-  const mail = { area: "email" } as const
-  const lines = now
-    .flatMap((layer) => layer.lines)
-    .filter((line) => line.party === party && line.see !== undefined)
-  return lines
-    .flatMap(({ thing }) => {
-      const parsed = parseThing(thing)
-      if (parsed?.kind === "item" && parsed.area === "email")
-        return [decideItem(now, party, { ...mail, id: parsed.id })]
-      return parsed?.kind === "group" &&
-        (parsed.area === undefined || parsed.area === "email")
-        ? [
-            decide(
-              now,
-              { ...mail, groups: parsed.ids.map((id) => ({ id, sure: 100 })) },
-              party
-            ),
-          ]
-        : []
-    })
-    .reduce(
-      (least, level) => ({ ...least, ...joinReading(least, level) }),
-      decideItem(now, party, mail)
-    )
-}
+const leastOfMail = (context: AssistantContext) =>
+  readings(context, "email").reduce((least, level) => ({
+    ...least,
+    ...joinReading(least, level),
+  }))
 
 type Thread = GateAssistantReplyTracking["threads"][number]
 
@@ -95,26 +71,27 @@ export async function replyTracking(
     }
   const level = leastOfMail(context)
   const zone = seeZone(level.see)
+  const dated = datesShown(level)
   const options = {
     hide: level.hide,
     terms: context.policy.sensitivity.terms,
   }
   const view = (thread: Thread) => {
-    const { direction, days, counterparty, subject } = thread
+    const { direction, counterparty, subject } = thread
+    const days = dated ? { days: thread.days } : {}
     const names = counterparty === null ? [] : [counterparty]
+    const texts = [...names, subject ?? ""]
     if (
-      [...names, subject ?? ""].some(
-        (text) =>
-          containsAddress(text) ||
-          (level.hide.includes("sensitive") && flagged(context, [text]))
-      )
+      texts.some(containsAddress) ||
+      (level.hide.includes("sensitive") &&
+        (thread.sensitive !== false || flagged(context, texts)))
     )
-      return { direction, days, withheld: true }
+      return { direction, ...days, withheld: true }
     const text = (value: string | null) =>
       value === null ? null : maskedText(maskText(value, { ...options, names }))
     return {
       direction,
-      days,
+      ...days,
       counterparty: level.hide.includes("people") ? HIDDEN : text(counterparty),
       ...(zone === "who" ? {} : { subject: text(subject) }),
     }
@@ -123,8 +100,15 @@ export async function replyTracking(
     zone === "nothing" || zone === "count"
       ? []
       : answer.value.threads.slice(0, limit).map(view)
+  // The age of a thread is its date.
+  const sum = ({ count, oldestDays }: GateAssistantReplyTracking["owed"]) =>
+    dated ? { count, oldestDays } : { count }
   return {
     outcome: "ok",
-    value: { owed: answer.value.owed, waiting: answer.value.waiting, threads },
+    value: {
+      owed: sum(answer.value.owed),
+      waiting: sum(answer.value.waiting),
+      threads,
+    },
   }
 }

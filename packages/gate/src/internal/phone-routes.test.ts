@@ -66,6 +66,7 @@ import {
 } from "./control-checkpoint"
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
+import { ownerApproved } from "./decisions/run"
 import { pendingIntents, propose } from "./intents"
 import type { ProposeInput } from "./intents"
 import { recordProbe } from "./push-reliability"
@@ -2464,15 +2465,101 @@ describe("phoneHandler: approvals", () => {
       return checked.value
     }
 
+    /** What the owner's list says of one step. */
+    const listedOne = async (id: string) => {
+      const listed = validateGatePendingIntentList(
+        (await call("GET", "/approvals", { cookie })).body
+      )
+      if (!listed.ok) throw new Error(listed.errors.join("; "))
+      return listed.value.intents.find((intent) => intent.id === id)
+    }
+
+    describe("once the owner's session has edited it", () => {
+      beforeEach(() => {
+        // Every step of eido's own waits, as it does for an owner who wants to be asked.
+        signedAccess(s.db, {
+          lines: ACCESS_AREAS.map((area) => ({
+            party: "eido",
+            thing: `area:${area}`,
+            act: 1,
+          })),
+        })
+      })
+
+      /** Edits a waiting step the way the app does, and gives the id of the new one. */
+      const edited = async (
+        id: string,
+        kind: Intent["kind"],
+        args: Readonly<Record<string, unknown>>
+      ) => {
+        const reply = await call("POST", `/approvals/${id}/edit`, {
+          cookie,
+          body: { intent: sample(kind, args) },
+        })
+        const checked = validateGatePrepareApproval(reply.body)
+        if (!checked.ok) throw new Error(checked.errors.join("; "))
+        return checked.value
+      }
+
+      it.each([
+        ["email.archive", { messageIds: ["other"] }],
+        ["email.label", { messageIds: ["other"] }],
+        ["email.markRead", { messageIds: ["other"] }],
+        ["confirm.field", { field: "amount" }],
+      ] as const)(
+        "invariant: %s takes the passkey, whichever way a tap comes and at the moment it runs",
+        async (kind, args) => {
+          const first = waiting(kind)
+          expect(await listedOne(first)).toMatchObject({ confirm: "tap" })
+          const { intentId, confirm } = await edited(first, kind, args)
+          expect(confirm).toBe("passkey")
+          expect(await listedOne(intentId)).toMatchObject({
+            confirm: "passkey",
+            editedFrom: first,
+          })
+          expect((await tap(intentId)).status).toBe(403)
+          expect(refusedFor(await tapAll([intentId]))).toMatchObject({
+            reason: "ineligible",
+          })
+          expect(intentState(intentId)).toBe("pending")
+          // Even with a tap on record, the executor does not take it for the owner's yes.
+          s.db
+            .prepare(
+              "INSERT INTO tap_approvals (intent_id, payload_hash, decided_at) SELECT id, payload_hash, 'now' FROM intents WHERE id = ?"
+            )
+            .run(intentId)
+          const stored = s.db
+            .prepare("SELECT payload_hash FROM intents WHERE id = ?")
+            .get(intentId)
+          const step = {
+            id: intentId,
+            hash: String(stored?.["payload_hash"]),
+            tier: "approval",
+            injectionJson: null,
+          }
+          for (const own of [kind, "file.create", "file.move"] as const)
+            expect(ownerApproved(s.db, step, own), own).toBe(false)
+        }
+      )
+
+      it("a to-do and a draft still take a tap: only the owner sees them", async () => {
+        for (const [kind, args] of [
+          ["things.add_todo", { title: "Another" }],
+          ["email.draft", { subject: "Another" }],
+        ] as const) {
+          const { intentId, confirm } = await edited(waiting(kind), kind, args)
+          expect(confirm).toBe("tap")
+          expect((await tap(intentId)).status).toBe(200)
+        }
+      })
+    })
+
     describe("on several at once (POST /intents/tap)", () => {
       it("approves them all and runs them one after another, in the order sent", async () => {
         const first = waiting("things.add_todo")
-        const answer = waiting("confirm.field")
-        const last = waiting("things.cancel_todo", {
-          injection: { reasons: ["fence-tag"] },
-        })
+        const last = waiting("things.cancel_todo")
         const ran: string[] = []
-        const reply = await tapAll([last, answer, first], {
+        const reply = await tapAll([last, first], {
           execute: (id) => {
             ran.push(id)
             return Promise.resolve(
@@ -2489,8 +2576,6 @@ describe("phoneHandler: approvals", () => {
             nudge: false,
             items: [
               { intentId: last, execution: "refused" },
-              // The owner's answer itself: there is nothing to run.
-              { intentId: answer },
               { intentId: first, execution: "executed" },
             ],
           },
@@ -2498,10 +2583,42 @@ describe("phoneHandler: approvals", () => {
         expect(ran).toEqual([last, first])
         expect(
           s.db.prepare("SELECT COUNT(*) AS n FROM tap_approvals").get()
-        ).toEqual({ n: 3 })
+        ).toEqual({ n: 2 })
         expect(
           auditRows(s.db).filter((row) => row.action === "approval.batch")
-        ).toMatchObject([{ actor: "approver", target: "tap:3" }])
+        ).toMatchObject([{ actor: "approver", target: "tap:2" }])
+      })
+
+      it.each<[string, () => string]>([
+        [
+          "one whose material tried to give eido orders",
+          () =>
+            waiting("things.cancel_todo", {
+              injection: { reasons: ["fence-tag"] },
+            }),
+        ],
+        [
+          "the owner's own answer about a field",
+          () => waiting("confirm.field"),
+        ],
+      ])("invariant: takes %s only by itself", async (_, make) => {
+        const plain = waiting("things.add_todo")
+        const alone = make()
+        expect(await listedOne(alone)).toMatchObject({
+          confirm: "tap",
+          alone: true,
+        })
+        expect(await listedOne(plain)).not.toHaveProperty("alone")
+        expect(refusedFor(await tapAll([plain, alone]))).toMatchObject({
+          reason: "ineligible",
+          intentId: alone,
+        })
+        expect([intentState(plain), intentState(alone)]).toEqual([
+          "pending",
+          "pending",
+        ])
+        expect((await tapAll([alone])).status).toBe(200)
+        expect(intentState(alone)).toBe("approved")
       })
 
       it("takes its hashes from the list the owner was shown", async () => {
@@ -3212,10 +3329,17 @@ describe("phoneHandler: approvals", () => {
             if (next === undefined) throw new Error("no answer left")
             return next()
           },
-          notify
+          notify,
+          (id) => {
+            made.push(id)
+            throw new Error("the alert could not be made")
+          }
         )
-        expect(await run(unaskedIntent())).toMatchObject({ ok: true })
+        const made: string[] = []
+        const first = unaskedIntent()
+        expect(await run(first)).toMatchObject({ ok: true })
         expect(notify).not.toHaveBeenCalled()
+        expect(made).toEqual([first])
         const second = await run(unaskedIntent())
         expect(second).toEqual({ ok: false, code: "session_unavailable" })
         await run(unaskedIntent())
@@ -3226,6 +3350,7 @@ describe("phoneHandler: approvals", () => {
           ["unknown"],
         ])
         expect(listed[0]).toEqual([])
+        expect(made).toEqual([first])
       })
     })
 

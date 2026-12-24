@@ -61,7 +61,7 @@
               },
               {
                 "title": "GateAssistantLookJob",
-                "description": "Which items a remote agent's request matches in one area, as facts only (ADR 0023). `about` is the agent's text: core treats it as untrusted.",
+                "description": "Which items a remote agent's request matches in one area, newest first, as facts only (ADR 0023). `about` is the agent's text: core treats it as untrusted. An item is a match by its own words and names alone, whatever any other item holds. The gate then leaves out each that the reader's own view does not match.",
                 "type": "object",
                 "properties": {
                   "kind": {
@@ -110,6 +110,12 @@
                       "required": ["id", "name", "about"],
                       "additionalProperties": false
                     }
+                  },
+                  "skip": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000,
+                    "description": "Matches to pass over at the start: the gate asks for the next page when it had to leave some out."
                   }
                 },
                 "required": ["kind", "area", "days", "limit", "topics"],
@@ -161,6 +167,54 @@
                 },
                 "required": ["kind", "items"],
                 "additionalProperties": false
+              },
+              {
+                "title": "GateAssistantLookFindJob",
+                "description": "Which of these items a search finds in what the reader is given of each: core builds the same view as the gate, from what is written already, and matches it with the same matcher (`viewHolds`). Nothing is written for it, and nothing but the count of words goes back.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "look_find"
+                  },
+                  "about": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "title": "GateAssistantLookFindItem",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "see": {
+                          "type": "integer",
+                          "minimum": 11,
+                          "maximum": 100,
+                          "description": "How much the reader is given of it, on the scale of the owner's rules."
+                        },
+                        "hide": {
+                          "type": "array",
+                          "maxItems": 6,
+                          "items": {
+                            "$ref": "access-hide.schema.json"
+                          }
+                        }
+                      },
+                      "required": ["id", "see", "hide"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["kind", "about", "items"],
+                "additionalProperties": false
               }
             ]
           }
@@ -207,6 +261,16 @@
             "required": ["subject", "words"],
             "additionalProperties": false
           }
+        },
+        "patterns": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "description": "The owner's patterns for sensitive text, beside their words, so the test bench can check a to-do or an event as the tools do."
         },
         "unasked": {
           "title": "GateAssistantUnaskedMail",

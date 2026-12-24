@@ -262,7 +262,7 @@ describe("judgeEmail", () => {
 
   it("holds a domain that looks like a listed one", () => {
     expect(
-      judge({ allow: ["harborline.com"] }, { to: ["ada@harbor1ine.com"] })
+      judge({ allow: ["greenline.com"] }, { to: ["ada@green1ine.com"] })
     ).toEqual({ go: false, hold: "lookalike" })
   })
 

@@ -35,10 +35,10 @@ const SAID_BESIDE =
 /** "I changed the password to x", but not "reset your password to continue". */
 const SAID_SET =
   /\b(?:chang|set|reset|updat)\p{L}{0,4} (?:[\p{L}-]{1,20} ){0,4}pass(?:word|code|phrase) to\s{1,5}(?!(?:continue|log|sign|get|gain|regain|access|use|start|proceed|keep|make|avoid|protect|be|something|one|a|an|the|your|my|our)\b)(?=\S)/giu
-/** "wifi Harbor, password x." in a list of what to know. */
+/** "wifi Orchard, password x." in a list of what to know. */
 const SAID_LISTED =
   /[,;(][ \t]{0,5}(?:and[ \t]{1,5})?pass(?:word|code)[ \t]{1,5}(?:\([^()\n]{1,20}\)[ \t]{1,5})?(?=\S{3,80}?[ \t]{0,5}(?:[.,;)\n]|$))/giu
-/** "temp password VelvetHarbor2": a word that looks made up, with no sign before it. */
+/** "temp password VelvetOrchard2": a word that looks made up, with no sign before it. */
 const SAID_BARE =
   /(?:[Pp]ass(?:word|code|phrase)|PASSWORD|[Pp]asswd|\b[Pp]wd|\b[Pp][Ww]|\bPIN|\bpin|\b[Cc][Vv][CcVv]2?)[ \t]{1,20}(?:\([^()\n]{1,20}\)[ \t]{1,5})?(?=\S)/gu
 /** What stands after these is the secret whole, spaces and all. */

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
-import { foldText, sensitiveText } from "@eido/schemas"
+import { flaggedText } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
@@ -230,22 +230,10 @@ export function mergeSensitivity(
   }
 }
 
-export function isDeterministicSensitive(
+export const isDeterministicSensitive = (
   text: string,
-  config: SensitivityConfig
-): boolean {
-  if (!text) return false
-  const folded = foldText(text)
-  for (const pattern of Object.values(config.patterns)) {
-    try {
-      const regex = new RegExp(pattern, "i")
-      if (regex.test(text) || regex.test(folded)) return true
-    } catch {
-      // Ignored malformed pattern
-    }
-  }
-  return sensitiveText(text, config.terms)
-}
+  { patterns, terms }: SensitivityConfig
+): boolean => flaggedText(text, { patterns: Object.values(patterns), terms })
 
 export function approvedSensitivityOverlay(
   db: DatabaseSync

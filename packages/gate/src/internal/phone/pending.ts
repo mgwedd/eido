@@ -3,6 +3,7 @@ import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
 import { pendingIntents } from "../intents"
+import { titleKept } from "../things/things-undo"
 
 type Summary = GatePendingIntentList["intents"][number]
 
@@ -12,9 +13,30 @@ const MAX_TITLE_CHARS = 300
 /** What the payload itself calls the item, on one line, or undefined when it names none. */
 function titleOf(args: Intent["args"]): string | undefined {
   const named = "title" in args ? args.title : undefined
-  const text = named ?? ("text" in args ? args.text : undefined) ?? ""
+  return oneLine(named ?? ("text" in args ? args.text : undefined) ?? "")
+}
+
+const oneLine = (text: string): string | undefined => {
   const line = text.trim().split(/[\r\n]/)[0] ?? ""
   return line.trim().slice(0, MAX_TITLE_CHARS) || undefined
+}
+
+/**
+ * `displayOf` for a change that was made. Where the payload names a to-do only by its id, it is
+ * called what it was when it was changed, as the state kept for its undo says.
+ */
+export function displayOfChange(
+  intentKind: string,
+  payloadJson: string,
+  inverseJson: unknown
+): Pick<Summary, "title" | "thingsTodoId"> {
+  const display = displayOf(intentKind, payloadJson)
+  if (display.title !== undefined || typeof inverseJson !== "string")
+    return display
+  const title = oneLine(titleKept(JSON.parse(inverseJson)) ?? "")
+  return title === undefined || !plansKind(intentKind)
+    ? display
+    : { ...display, title }
 }
 
 /**
@@ -52,28 +74,17 @@ export function displayOf(
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
-  const payloads = new Map(
-    db
-      .prepare(
-        "SELECT id, payload_json, payload_hash FROM intents WHERE state = 'pending'"
-      )
-      .all()
-      .map((row) => [
-        String(row["id"]),
-        {
-          json: String(row["payload_json"]),
-          hash: String(row["payload_hash"]),
-        },
-      ])
+  const stored = db.prepare(
+    "SELECT payload_json, payload_hash FROM intents WHERE id = ?"
   )
   return pendingIntents(db).map((summary) => {
-    const payload = payloads.get(summary.id)
-    return payload === undefined
+    const row = stored.get(summary.id)
+    return row === undefined
       ? summary
       : {
           ...summary,
-          ...displayOf(summary.kind, payload.json),
-          payloadHash: payload.hash,
+          ...displayOf(summary.kind, String(row["payload_json"])),
+          payloadHash: String(row["payload_hash"]),
         }
   })
 }

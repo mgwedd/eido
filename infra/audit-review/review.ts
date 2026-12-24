@@ -141,6 +141,8 @@ type ExecutedRow = {
   party: string | null
   /** Whether its material tried to give eido orders. */
   flagged: boolean
+  /** The owner's session changed what was proposed. */
+  edited: boolean
   /** The hash of what the owner approved with a tap. */
   tapHash: string | null
   /** Whether the gate recorded that the email rules let exactly this one go. */
@@ -207,6 +209,7 @@ function executedRows(db: DatabaseSync, tapped: readonly Tap[]): ExecutedRow[] {
       payloadHash: toText(r["payload_hash"]),
       party: toText(r["party"]),
       flagged: toText(r["injection_reasons_json"]) !== null,
+      edited: toText(r["edited_from"]) !== null,
       tapHash: tapOf.get(toText(r["intent_id"]) ?? "") ?? null,
       letGo:
         mark.get(
@@ -250,7 +253,7 @@ function letGoProblem(row: ExecutedRow): string | undefined {
   if (row.tier === "approval") {
     if (row.decision === "approved" && row.signed) return undefined
     if (row.tapHash === null) return "no_approval"
-    return confirmFor(row.kind ?? "", row.flagged) === "tap"
+    return confirmFor(row.kind ?? "", row.flagged, row.edited) === "tap"
       ? undefined
       : "tap_not_enough"
   }

@@ -1,17 +1,26 @@
 import type { DatabaseSync } from "node:sqlite"
-import { ACCESS_AREAS, maskText, maskedText, widest } from "@eido/schemas"
-import type { GateAssistantAskAnswer } from "@eido/schemas"
+import {
+  ACCESS_AREAS,
+  maskText,
+  maskedText,
+  seeZone,
+  sensitiveText,
+  tokenize,
+  widest,
+  wordsHeld,
+} from "@eido/schemas"
+import type { AccessDecision, GateAssistantAskAnswer } from "@eido/schemas"
 import type { AskAccess, SourceView } from "../ask/types"
 import type { ModelClient } from "../inference/types"
 import { sourcesOf } from "./areas"
-import { readTopics } from "./cache"
-import { judgeUnit } from "./model"
+import { factsOf } from "./facts"
+import { judgeUnit, judgedUnit } from "./model"
 import type { AccessModel } from "./model"
 import { accessTo, judgementsFor, topicsIn } from "./rules"
 import type { AccessRules } from "./rules"
-import { stillFound } from "./text"
+import { HIDDEN, breathe } from "./text"
 import { matchesOf } from "./topics"
-import type { AccessTopic } from "./topics"
+import type { AccessTopic, Sure } from "./topics"
 import type { AccessUnit, UnitReader } from "./units"
 
 // What a remote agent's question may draw on (ADR 0023). A document the owner's rules do not open
@@ -58,7 +67,7 @@ export function createAskSources(deps: {
   ): Promise<ReturnType<typeof matchesOf> | undefined> {
     const needed = judgementsFor(layers, unit, party, ANSWER_FROM)
     if (needed === undefined) return undefined
-    let judged: ReadonlyMap<string, number> = readTopics(
+    let judged: ReadonlyMap<string, Sure> = judgedUnit(
       db,
       unit,
       needed,
@@ -76,7 +85,36 @@ export function createAskSources(deps: {
         if (!deadline.aborted || deps.signal.aborted) throw error
       }
     if (judged.size < needed.length) deps.wanted?.(unit, needed)
-    return matchesOf(topicsIn(layers, unit.area), judged)
+    const { matches, sensitive } = matchesOf(
+      topicsIn(layers, unit.area),
+      judged
+    )
+    return {
+      matches,
+      // One of the owner's words in who it is from or its title is enough, as in every other tool.
+      sensitive:
+        sensitive ||
+        sensitiveText(`${unit.who ?? ""}\n${unit.about ?? ""}`, terms),
+    }
+  }
+
+  /** How the model may read an item that is open at this level. */
+  function viewOf(unit: AccessUnit, level: AccessDecision): SourceView {
+    const { hide } = level
+    const names = [...unit.names, ...(unit.who === undefined ? [] : [unit.who])]
+    const text = (value: string): string =>
+      maskedText(maskText(value, { hide, names, terms }))
+    const when = !hide.includes("when")
+    return {
+      text,
+      people: !hide.includes("people") && !hide.includes("contact"),
+      when,
+      // The calendar tools never give an event's notes, so an answer draws on them only where the
+      // owner gives every word. Its place goes with its time, as there.
+      ...(unit.place === undefined || seeZone(level.see) === "every"
+        ? {}
+        : { body: when ? text(unit.place) : "" }),
+    }
   }
 
   const access: AskAccess = {
@@ -92,6 +130,7 @@ export function createAskSources(deps: {
       const byItem = new Map<string, SourceView | undefined>()
       for (const sha256 of documents) {
         if (views.size >= enough) break
+        await breathe()
         deps.signal.throwIfAborted()
         const unit = reader.ofDocument(sha256)
         if (unit === undefined) continue
@@ -110,48 +149,27 @@ export function createAskSources(deps: {
           if (open)
             facts.set(item, {
               area: unit.area,
-              id: unit.id,
-              addresses: [...unit.addresses],
-              ...(unit.senderKinds === undefined
-                ? {}
-                : { senderKinds: [...unit.senderKinds] }),
+              ...factsOf(unit),
               matches: found.matches,
               sensitive: found.sensitive,
+              length: unit.length,
+              ...(unit.names.length === 0 ? {} : { names: [...unit.names] }),
             })
-          byItem.set(
-            item,
-            open
-              ? {
-                  text: (text) =>
-                    maskedText(
-                      maskText(text, {
-                        hide: level.hide,
-                        names: [
-                          ...unit.names,
-                          ...(unit.who === undefined ? [] : [unit.who]),
-                        ],
-                        terms,
-                      })
-                    ),
-                  people:
-                    !level.hide.includes("people") &&
-                    !level.hide.includes("contact"),
-                  when: !level.hide.includes("when"),
-                }
-              : undefined
-          )
+          byItem.set(item, open ? viewOf(unit, level) : undefined)
         }
         const view = byItem.get(item)
         if (
           view === undefined ||
-          !stillFound(
-            [
-              // The search also finds a mail by who is on it.
-              ...(view.people ? [unit.who ?? "", ...unit.names] : []),
-              view.text(`${unit.about ?? ""}\n${unit.text}`),
-            ].join("\n"),
-            words
-          )
+          wordsHeld(words.flatMap(tokenize), {
+            // The search also finds a mail by who is on it.
+            names: view.people
+              ? [unit.who ?? "", ...unit.names].join("\n")
+              : "",
+            text: (view.body === undefined
+              ? view.text(`${unit.about ?? ""}\n${unit.text}`)
+              : `${view.text(unit.about ?? "")}\n${view.body}`
+            ).replaceAll(HIDDEN, " "),
+          }) === 0
         )
           continue
         itemOf.set(sha256, item)

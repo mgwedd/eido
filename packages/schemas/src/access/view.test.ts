@@ -6,12 +6,12 @@ import { hideWords, levelWords, seeWords } from "./words"
 
 const item: AccessItem = {
   id: "m1",
-  who: "Harbor Yachts",
+  who: "Greenhouse Supply",
   names: ["Dana Whitlock"],
   when: "2027-01-05T10:00:00Z",
-  about: "Survey for Dana",
-  text: "The survey is on Tuesday. Dana will meet you.",
-  summary: "The survey is on Tuesday and Dana will be there.",
+  about: "Inspection for Dana",
+  text: "The inspection is on Tuesday. Dana will meet you.",
+  summary: "The inspection is on Tuesday and Dana will be there.",
 }
 const terms = { health: ["surgery"] }
 const shown = (
@@ -30,18 +30,22 @@ describe("viewItem along the scale", () => {
   })
 
   it("gives who and when, then what about, then a summary, then every word", () => {
-    const who = { id: "m1", who: "Harbor Yachts", when: "2027-01-05T10:00:00Z" }
+    const who = {
+      id: "m1",
+      who: "Greenhouse Supply",
+      when: "2027-01-05T10:00:00Z",
+    }
     expect(shown(20)).toEqual(who)
-    expect(shown(29)).toEqual({ ...who, about: "Survey for Dana" })
+    expect(shown(29)).toEqual({ ...who, about: "Inspection for Dana" })
     expect(shown(95)).toEqual({
       ...who,
-      about: "Survey for Dana",
+      about: "Inspection for Dana",
       text: item.summary,
       summarized: true,
     })
     expect(shown(96)).toEqual({
       ...who,
-      about: "Survey for Dana",
+      about: "Inspection for Dana",
       text: item.text,
     })
   })
@@ -90,8 +94,8 @@ describe("viewItem along the scale", () => {
       id: "m1",
       who: "[hidden]",
       when: "2027-01-05T10:00:00Z",
-      about: "Survey for [hidden]",
-      text: "The survey is on Tuesday. [hidden] will meet you.",
+      about: "Inspection for [hidden]",
+      text: "The inspection is on Tuesday. [hidden] will meet you.",
     })
   })
 

@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite"
 import {
   GATE_AUDIT_READ_ACTIONS,
   gateAuditDisplayActor,
@@ -22,7 +23,7 @@ import { sessionCredential, sessionToken } from "../sessions"
 import type { Clock } from "../sessions"
 import { runFinder } from "./activity-runs"
 import type { ChangeQuery } from "./activity-runs"
-import { displayOf } from "./pending"
+import { displayOfChange } from "./pending"
 import type { PhoneState } from "./types"
 
 /**
@@ -132,10 +133,34 @@ export function auditPageSql(view: keyof typeof VIEWS, paged: boolean): string {
 
 const CHANGES = `SELECT ${COLUMNS} FROM executions e CROSS JOIN audit_log a ON a.seq = e.audit_seq ${RECORDS}`
 /** The changes that were made, each by its own row, around one place in the log. */
-const CHANGE_QUERY: ChangeQuery = {
+export const CHANGE_QUERY: ChangeQuery = {
   before: `${CHANGES} WHERE e.audit_seq < ? ORDER BY e.audit_seq DESC`,
   after: `${CHANGES} WHERE e.audit_seq > ? ORDER BY e.audit_seq`,
   undoOf: undoState,
+  titleOf: (row) =>
+    displayOfChange(
+      String(row["named_kind"]),
+      String(row["named_payload"]),
+      row["inverse_op"]
+    ).title,
+}
+
+/** These changes, newest first, before a place in the log. */
+const CHANGES_OF = `${CHANGES} WHERE e.intent_id IN (SELECT value FROM json_each(?))
+  AND e.audit_seq < ? ORDER BY e.audit_seq DESC`
+
+/** Every change in the run a change belongs to, or that one alone. */
+function changesOf(
+  db: DatabaseSync,
+  finder: ReturnType<typeof runFinder>,
+  id: string
+): readonly string[] {
+  const seq = db
+    .prepare("SELECT audit_seq FROM executions WHERE intent_id = ?")
+    .get(id)?.["audit_seq"]
+  if (seq === undefined) return []
+  const run = finder.runOf(Number(seq))
+  return run === undefined ? [id] : finder.changesIn(run)
 }
 
 /** Whether the change a row is about can be undone now. */
@@ -175,7 +200,7 @@ function auditEntry(
     undo: undoState(row),
     ...(description === undefined ? {} : { description }),
     ...(typeof namedKind === "string" && typeof namedPayload === "string"
-      ? displayOf(namedKind, namedPayload)
+      ? displayOfChange(namedKind, namedPayload, row["inverse_op"])
       : {}),
   }
 }
@@ -188,23 +213,32 @@ export function auditPage(state: PhoneState, request: GateRequest): Reply {
     const value = request.query.get(key)
     if (value === null || request.query.getAll(key).length !== 1)
       return invalid()
-    if (key === "view") raw[key] = value
+    if (key === "view" || key === "run") raw[key] = value
     else if ((key === "before" || key === "limit") && /^\d+$/.test(value))
       raw[key] = Number(value)
     else return invalid()
   }
   const checked = validateGateAuditPageRequest(raw)
   if (!checked.ok) return invalid(checked.errors[0])
-  const { before, limit = 50, view = "all" } = checked.value
-  const statement = state.db.prepare(auditPageSql(view, before !== undefined))
+  const { before, limit = 50, view = "all", run: asked } = checked.value
+  if (asked !== undefined && view !== "all") return invalid()
   const entries: GateAuditPage["entries"] = []
   const finder = runFinder(state.db, CHANGE_QUERY)
+  const rows =
+    asked === undefined
+      ? state.db
+          .prepare(auditPageSql(view, before !== undefined))
+          .iterate(...(before === undefined ? [] : [before]))
+      : state.db
+          .prepare(CHANGES_OF)
+          .iterate(
+            JSON.stringify(changesOf(state.db, finder, asked)),
+            before ?? Number.MAX_SAFE_INTEGER
+          )
   let hasMore = false
   // One row past the page says whether there is another page. Rows are read one at a time because
   // an undo the executor always refuses is only found here, and `automatic` leaves it out.
-  for (const row of before === undefined
-    ? statement.iterate()
-    : statement.iterate(before)) {
+  for (const row of rows) {
     const entry = auditEntry(row)
     if (view === "automatic" && entry.undo === "none") continue
     if (entries.length === limit) {

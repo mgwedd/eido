@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { append, verifyChain } from "./audit"
+import { append, chainHolds } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { captureNarrowing } from "./control-checkpoint"
 
@@ -99,7 +99,7 @@ export function storedNarrowing(db: DatabaseSync, target: string): unknown {
     canonicalize(value) !== text ||
     hash !== row["payload_hash"] ||
     written["detail_hash"] !== detail(hash, signed?.id) ||
-    !verifyChain(db).ok
+    !chainHolds(db)
   )
     throw new NarrowingUnverified(target)
   return value

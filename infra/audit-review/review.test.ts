@@ -183,6 +183,13 @@ describe("check 2: executed writes map to approvals", () => {
   /** A step that waited, approved with a tap, and run. */
   const tappedWeek = (kind: string, over: Partial<IntentSpec> = {}) =>
     week((fx) => {
+      if (over.editedFrom !== undefined)
+        fx.propose({
+          id: over.editedFrom,
+          kind,
+          payload: { args: {}, kind },
+          tier: "approval",
+        })
       fx.propose({
         id: "tapped",
         kind,
@@ -206,6 +213,7 @@ describe("check 2: executed writes map to approvals", () => {
     ["others see it", "email.send", {}],
     ["its material tried to give orders", "email.archive", { flagged: true }],
     ["eido does not know the kind", "task.create", {}],
+    ["the owner's session changed it", "email.archive", { editedFrom: "old" }],
   ])("a tap is not enough when %s", (_, kind, over) => {
     const report = tappedWeek(kind, over)
     expect(report.writes.violations).toEqual({ tap_not_enough: 1 })
@@ -222,6 +230,14 @@ describe("check 2: executed writes map to approvals", () => {
     })
     expect(report.markRead).toMatchObject({ undoAvailable: 2, withoutUndo: 0 })
     expect(report.failed).toEqual([])
+  })
+
+  test("a to-do or a mail draft that was edited is allowed with a tap", () => {
+    for (const kind of ["things.update_todo", "email.draft"])
+      expect(
+        tappedWeek(kind, { editedFrom: "old" }).writes.violations,
+        kind
+      ).toEqual({})
   })
 
   test("a flagged to-do the owner tapped is allowed", () => {
