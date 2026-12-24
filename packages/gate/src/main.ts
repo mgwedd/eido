@@ -902,39 +902,9 @@ export async function runGate(
     log("keychain_unlocked")
   }
   const db: DatabaseSync = openControlDb(join(config.dataDir, CONTROL_DB_FILE))
-  if (config.googleDailyRequests !== undefined)
-    configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
-  // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
-  // A broken chain does not stop the gate: the owner needs it up to see and repair it.
-  const seen = createSeen()
-  const chain = checkedChain(db, seen)
-  if (!chain.ok) {
-    log("audit_chain_broken", {
-      brokenAtSeq: chain.brokenAtSeq,
-      reason: chain.reason,
-    })
-  }
-  // Before anything reads connector, policy or credential authority from the database: it is
-  // used only while it matches the checkpoint held outside it. A mismatch is reported, and every
-  // authority read then refuses until the owner runs supervised recovery.
   let checkpoint: ControlCheckpoint | undefined
   // Set once the gate has started; a gate that started locked finishes starting through it (#870).
   let onVerified: (() => void) | undefined
-  if (config.controlCheckpoint !== undefined) {
-    const logChange = logCheckpointChange(log)
-    checkpoint = attachControlCheckpoint(db, {
-      store: controlStoreFactory(config.controlCheckpoint.keychainPath),
-      lockPath: config.controlCheckpoint.lockPath,
-      ...(retrySchedule === undefined ? {} : { schedule: retrySchedule }),
-      onChange: (denied) => {
-        logChange(denied)
-        if (denied === undefined) onVerified?.()
-      },
-    })
-    const denied = checkpoint.denied()
-    if (denied !== undefined)
-      log("control_checkpoint_denied", { reason: denied })
-  }
   // A secret read that finds the keychain locked moves the checkpoint into keychain_locked and
   // starts its retry, so a keychain that locks while the gate runs is noticed and recovers (#878).
   // Every vault is on the checkpoint's keychain (assertOneKeychain), so the retry's own load
@@ -954,6 +924,36 @@ export async function runGate(
   let drive: DriveReader | undefined
   let stopUpdateWatch: (() => void) | undefined
   try {
+    if (config.googleDailyRequests !== undefined)
+      configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
+    // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
+    // A broken chain does not stop the gate: the owner needs it up to see and repair it.
+    const seen = createSeen()
+    const chain = checkedChain(db, seen)
+    if (!chain.ok) {
+      log("audit_chain_broken", {
+        brokenAtSeq: chain.brokenAtSeq,
+        reason: chain.reason,
+      })
+    }
+    // Before anything reads connector, policy or credential authority from the database: it is
+    // used only while it matches the checkpoint held outside it. A mismatch is reported, and every
+    // authority read then refuses until the owner runs supervised recovery.
+    if (config.controlCheckpoint !== undefined) {
+      const logChange = logCheckpointChange(log)
+      checkpoint = attachControlCheckpoint(db, {
+        store: controlStoreFactory(config.controlCheckpoint.keychainPath),
+        lockPath: config.controlCheckpoint.lockPath,
+        ...(retrySchedule === undefined ? {} : { schedule: retrySchedule }),
+        onChange: (denied) => {
+          logChange(denied)
+          if (denied === undefined) onVerified?.()
+        },
+      })
+      const denied = checkpoint.denied()
+      if (denied !== undefined)
+        log("control_checkpoint_denied", { reason: denied })
+    }
     const reviewed = (connector: string) =>
       readReviewedManifest(config.dataDir, connector)
     const { tracker, calendarOwner, writers, options } = policySource(config)

@@ -407,9 +407,22 @@ export function userVersion(db: DatabaseSync): number {
   return Number(row?.["user_version"] ?? 0)
 }
 
-/** Opens (creating if needed) the gate's control database and applies pending migrations. */
+/**
+ * Opens (creating if needed) the gate's control database and applies pending migrations. A file it
+ * cannot use is let go of again: an open handle keeps the file from being replaced or removed.
+ */
 export function openControlDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
+  try {
+    migrate(db)
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  return db
+}
+
+function migrate(db: DatabaseSync): void {
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA journal_mode = WAL")
   for (let v = userVersion(db); v < MIGRATIONS.length; v++) {
@@ -428,5 +441,4 @@ export function openControlDb(path: string): DatabaseSync {
       throw error
     }
   }
-  return db
 }
