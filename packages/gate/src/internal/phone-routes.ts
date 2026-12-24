@@ -135,6 +135,7 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import { sortStatus, sortStop, sortUndo } from "./mail-sort/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -215,6 +216,9 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/executions/:id/resolve", tier: "session" },
   { method: "GET", path: "/executions/not-run", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
+  { method: "GET", path: "/mail/sort/:id", tier: "session" },
+  { method: "POST", path: "/mail/sort/:id/stop", tier: "session" },
+  { method: "POST", path: "/mail/sort/:id/undo", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
   { method: "POST", path: "/push/prepare", tier: "session" },
@@ -337,7 +341,7 @@ function route(
   elevations: Elevations,
   execute?: (id: string) => Promise<ExecutionResult>,
   executeUndo?: (id: string) => Promise<ExecutionResult>,
-  batchReplyMs?: number
+  replyMs?: number
 ): Reply | Promise<Reply> {
   const path: RoutePath = matched.route.path
   switch (path) {
@@ -409,19 +413,27 @@ function route(
     case "/approvals/:id/nonce":
       return prepared(state, issueNonce(state.db, matched.id))
     case "/approvals/batch/decision":
-      return batchDecision(state, request, now, execute, batchReplyMs)
+      return batchDecision(state, request, now, execute, replyMs)
     case "/approvals/:id/decision":
-      return decision(state, request, matched.id, now, execute)
+      return decision(state, request, matched.id, now, execute, replyMs)
     case "/approvals/:id/edit":
       return edit(state, request, matched.id)
     case "/executions/:id/undo":
-      return undo(state, request, matched.id, executeUndo)
+      return undo(state, request, matched.id, executeUndo, replyMs)
     case "/executions/:id/retry":
-      return retry(state, request, matched.id, execute)
+      return retry(state, request, matched.id, execute, replyMs)
     case "/executions/:id/resolve":
       return resolve(state, request, matched.id)
     case "/executions/:id/discard-draft":
       return discardDraft(state, request, matched.id)
+    // Clearing an inbox. Undo needs no new passkey, as for a change to a to-do: it only puts back
+    // what the signed batch moved.
+    case "/mail/sort/:id":
+      return sortStatus(state.mailSorts, matched.id)
+    case "/mail/sort/:id/stop":
+      return sortStop(state.mailSorts, request, matched.id)
+    case "/mail/sort/:id/undo":
+      return sortUndo(state.mailSorts, request, matched.id)
     case "/executions/not-run":
       return notRunList(state, now)
     case "/push/key":
@@ -580,7 +592,7 @@ export type PhoneOptions = {
   now: Clock
   execute?: (id: string) => Promise<ExecutionResult>
   undo?: (id: string) => Promise<ExecutionResult>
-  /** How long a batch reply waits for its writes; BATCH_REPLY_MS unless a test shortens it. */
+  /** How long a batch's or a sort's reply waits for it; REPLY_WAIT_MS unless a test shortens it. */
   batchReplyMs?: number
 }
 

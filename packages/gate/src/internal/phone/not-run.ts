@@ -3,6 +3,7 @@ import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
 import { intentBindings } from "../connectors"
+import { sortActive } from "../mail-sort/runs"
 import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
@@ -122,17 +123,19 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     })
   }
   for (const row of rows) {
+    const id = String(row["id"])
     const code = attemptCode(String(row["action"]))
     if (
       code === undefined ||
-      (code === "outcome_unresolved" &&
-        isExecuting(state.db, String(row["id"])))
+      sortActive(state.db, id) ||
+      (code === "outcome_unresolved" && isExecuting(state.db, id))
     )
       continue
     add(row, code, row["state"])
   }
   for (const row of state.db.prepare(NEVER_RECORDED).all(LIMIT)) {
-    if (isExecuting(state.db, String(row["id"]))) continue
+    const id = String(row["id"])
+    if (isExecuting(state.db, id) || sortActive(state.db, id)) continue
     const code = row["claimed"] === 1 ? "outcome_unresolved" : "not_started"
     add(row, code, "approved")
   }

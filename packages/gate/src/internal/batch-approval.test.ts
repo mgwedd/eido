@@ -196,12 +196,13 @@ describe("batch approval challenge", () => {
     }
   })
 
-  it("lists only to-do, reminder and event changes", () => {
+  it("lists only to-do, reminder and event changes, and clearing an inbox", () => {
     expect([...BATCH_KINDS].sort()).toEqual([
       "apple.event_create",
       "apple.event_update",
       "apple.reminder_complete",
       "apple.reminder_create",
+      "email.sort",
       "things.add_project",
       "things.add_todo",
       "things.cancel_todo",

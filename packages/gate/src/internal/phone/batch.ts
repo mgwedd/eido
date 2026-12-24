@@ -7,14 +7,9 @@ import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import type { Clock } from "../sessions"
 import { runInOrder } from "./approvals"
+import { REPLY_WAIT_MS, within } from "./reply-wait"
 import { invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
-
-/**
- * How long the batch reply waits for the writes. Ten writes can take minutes, longer than a
- * phone or a proxy holds a request open, so what has not finished by now is reported `running`.
- */
-export const BATCH_REPLY_MS = 20_000
 
 const REFUSAL_TEXT: Readonly<Record<BatchRefusal, string>> = {
   duplicate: "the batch names an item twice",
@@ -32,7 +27,7 @@ export async function batchDecision(
   request: GateRequest,
   now: Clock,
   execute?: (id: string) => Promise<ExecutionResult>,
-  replyMs: number = BATCH_REPLY_MS
+  replyMs: number = REPLY_WAIT_MS
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
@@ -59,16 +54,7 @@ export async function batchDecision(
     execute === undefined
       ? undefined
       : runInOrder(state, result.intentIds, execute)
-  if (run !== undefined) {
-    let timer: NodeJS.Timeout | undefined
-    await Promise.race([
-      run.done,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, replyMs)
-      }),
-    ])
-    clearTimeout(timer)
-  }
+  if (run !== undefined) await within(run.done, replyMs)
   const approved: GateBatchDecisionResult = {
     state: "approved",
     nudge: result.nudge,

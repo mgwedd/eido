@@ -350,6 +350,8 @@ export function kindTier(
     kind === "email.forward"
   )
     return { tier: "approval" }
+  // One of these can move a whole inbox, so the owner signs the exact list every time.
+  if (kind === "email.sort") return { tier: "approval" }
   if (configured === "auto" && operation.reversibility !== "reversible") {
     return { tier: "approval" }
   }

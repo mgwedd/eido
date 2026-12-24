@@ -59,6 +59,9 @@ import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
+import { createMailSorts } from "./internal/mail-sort/run"
+import type { MailSorts } from "./internal/mail-sort/run"
+import type { MailSorter } from "./internal/mail-sort/types"
 import { openControlDb } from "./internal/control-db"
 import { createExecutor, writerLookup } from "./internal/executor"
 import {
@@ -353,6 +356,8 @@ export type GateConfig = {
   calendarTracker?: CalendarTracker
   /** Overrides the stored attendees reader for policy (#168, #290). */
   storedAttendees?: StoredAttendees
+  /** The mailboxes an inbox can be cleared in, one sorter each. */
+  sorters?: readonly MailSorter[]
 }
 
 /** `stdin`: the gate reads its keychain passphrase from stdin at start (#821). */
@@ -845,6 +850,7 @@ export async function runGate(
   let helperCopy: FileHelperCopy | undefined
   let passCopy: FileHelperCopy | undefined
   let drive: DriveReader | undefined
+  let mailSorts: MailSorts | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -861,6 +867,7 @@ export async function runGate(
       ...APPLE_WRITERS,
       MESSAGES_WRITER,
     ]
+    const sorters = config.sorters ?? []
     const overlayErrors = startGate(
       db,
       {
@@ -869,7 +876,7 @@ export async function runGate(
         allowedRoots: [],
         ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
         storedAttendees,
-        hasWriter: writerLookup(writers),
+        hasWriter: writerLookup(writers, sorters),
       },
       config.webAuthn
     )
@@ -1156,6 +1163,7 @@ export async function runGate(
       ...(pass === undefined ? {} : { pass }),
       passConfigured: config.passCli !== undefined,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
+      ...(mailSorts === undefined ? {} : { mailSorts }),
       fileHelper: nativeFiles,
       files: fileReads,
       assistantSurfaces: config.assistant?.surfaces ?? [],
@@ -1203,6 +1211,9 @@ export async function runGate(
       reader: messages,
       allowlist: () => approvedMessagesAllowlist(db).conversations,
     })
+    const recheck = (id: string) =>
+      recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+    mailSorts = createMailSorts({ db, sorters, now, recheck, log })
     const executor = createExecutor(
       db,
       writers,
@@ -1223,17 +1234,21 @@ export async function runGate(
                   : Promise.reject(
                       new Error("no write transport for connector")
                     ),
-      nativeFiles
+      nativeFiles,
+      mailSorts
     )
     const execute = (id: string) => executor.execute(id)
     // The owner is waiting on these: a decision or a retry.
     const executeApproved = async (id: string) => {
-      await recheckOpenConnector({ db, probes, now: () => now().getTime() }, id)
+      await recheck(id)
       return execute(id)
     }
     // The data plane and the assistant run only what needs no approval, and drop its result.
     const executeAlone = executeUnasked(db, execute, (outcome) =>
       notifier?.notifyUnaskedExecution(outcome)
+    )
+    const executeLeftOver = executeUnasked(db, execute, (outcome) =>
+      notifier?.notifyExecution(outcome)
     )
     onConnectorStopped(db, () => {
       void notifier?.notifyConnectorStopped().catch(() => undefined)
@@ -1299,6 +1314,8 @@ export async function runGate(
         prepare: prepareSecrets,
         log,
       })
+      // A batch the last run of the gate did not finish goes on now, and nobody waits for a reply.
+      if (!policyPending()) mailSorts?.resume(executeLeftOver)
     }
     // The checkpoint may have verified while the gate was still starting.
     if (checkpoint?.denied() === undefined) onVerified()
@@ -1365,6 +1382,7 @@ export async function runGate(
     await assistantAgent?.stop()
     assistantWork?.stop()
     notifier?.close()
+    await mailSorts?.close()
     await egressProxy?.close()
     await Promise.all(servers.filter((s) => s.listening).map(close))
     stopGate()
@@ -1384,6 +1402,9 @@ export async function runGate(
       await assistantAgent?.stop()
       assistantWork?.stop()
       notifier?.close()
+      // Before the database closes, so that it writes down where it is; after the notifier, since a
+      // batch that goes on at the next start is nothing to alert about.
+      await mailSorts?.close()
       await egressProxy?.close()
       await Promise.all(servers.map(close))
       stopGate()

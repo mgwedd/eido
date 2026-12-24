@@ -13,6 +13,7 @@ import type { MessagesReader } from "../messages/reader-client"
 import type { AssistantSurface } from "@eido/schemas"
 import type { PassCli } from "../pass/pass-cli"
 import type { DriveReader } from "../proton-drive/reader"
+import type { MailSorts } from "../mail-sort/run"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -64,4 +65,6 @@ export type PhoneState = {
   passConfigured?: boolean
   /** Reads the owner's signed Proton Drive folders (ADR 0022). */
   drive?: DriveReader
+  /** Runs, stops and undoes the batches that clear an inbox; absent, their routes answer 503. */
+  mailSorts?: MailSorts
 }
