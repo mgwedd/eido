@@ -43,6 +43,12 @@ describe("how a step is confirmed", () => {
     ).toBe("passkey")
   })
 
+  test("one that was altered and put up again is signed, whatever the step", () => {
+    const again = { ...step("again"), confirm: "passkey" } as const
+    expect(strengthOf(again)).toBe("passkey")
+    expect(batchStrength([step("a"), again])).toBe("passkey")
+  })
+
   test("one signed step in a batch signs the batch", () => {
     const mail = { ...step("c"), kind: "email.send" } as const
     expect(batchStrength([step("a"), step("b")])).toBe("tap")
