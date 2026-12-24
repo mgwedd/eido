@@ -68,6 +68,9 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 ## Ask panel
 
 - The Ask panel answers from your local index with the local model. It cites the items it used.
+- Core goes on with a question when the phone locks or loses signal, and stores the answer in the thread. Ask then looks in the thread before anything runs again: at once, when the Mac is reachable again, and every 15 seconds for the first 5 minutes while the page is open. It shows the answer, or says whether Eido is still working on the question or never got it. "Ask again" is the only thing that runs it twice.
+- "The local model is not responding" is shown only when core says the model failed or is busy. An ended session goes to unlock.
+- Text typed in Ask or in the Queue's request box stays in the browser tab until it is sent, through a switch of pages and a reload. Signing out, locking and an ended session clear it with the rest of the kept data.
 - It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
 - A proposed settings change shows as a card with its from and to values and the ceremony that makes it. A tool-limit card is signed in place with your passkey; a connector re-pin card opens Connectors. Nothing changes until you sign.

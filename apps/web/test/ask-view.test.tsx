@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import type { CoreApiConversationGet } from "@eido/schemas"
 import { AskView } from "../components/ask-view"
 import { ReachabilityProvider } from "../components/reachability"
 import AskPage from "../app/(shell)/ask/page"
@@ -20,7 +21,9 @@ import {
   toolLimitsPrepared,
 } from "./fixtures/ask"
 import { routesPrepared } from "./fixtures/inference"
+import { clearUserCaches } from "../lib/clear-user-caches"
 import { readDraft } from "../lib/file-roots-draft"
+import { readTextDraft } from "../lib/text-draft"
 import { withAskThreads } from "./ask-threads-stub"
 
 ;(
@@ -43,6 +46,7 @@ beforeEach(() => {
 afterEach(() => {
   if (mounted) act(() => root.unmount())
   container.remove()
+  clearUserCaches()
   vi.unstubAllGlobals()
 })
 async function flush(action: () => void) {
@@ -250,9 +254,6 @@ function fakeCoreStream() {
     end() {
       controller?.close()
     },
-    fail() {
-      controller?.error(new TypeError("network"))
-    },
   }
 }
 const answerSoFar = () =>
@@ -308,7 +309,7 @@ test(
 )
 
 test(
-  "a stream that fails partway shows the error and drops the text it had shown",
+  "a stream core ends with an error shows the error and drops the text it had shown",
   async () => {
     const core = fakeCoreStream()
     stubFetch(() => Promise.resolve(core.response))
@@ -320,7 +321,11 @@ test(
       () => answerSoFar() === "The invoice ",
       "the streamed text never appeared"
     )
-    await flush(() => core.fail())
+    await flush(() =>
+      core.send("error", {
+        error: { code: "busy", message: "ask is temporarily unavailable" },
+      })
+    )
     await waitUntil(
       () => container.querySelector('[role="alert"]') !== null,
       "the failed stream never showed an error"
@@ -366,7 +371,7 @@ test("retry resends the failed question; a later failure keeps the earlier turn 
     container.querySelector('[aria-label="Follow-up proposals"]')
   ).toBeNull()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "The local model is not responding. Check the Mac.Retry"
+    "Eido couldn't answer this. Try again.Retry"
   )
   expect(fetcher.mock.calls.map((call) => call[1]?.body)).toEqual([
     '{"question":"Find invoice"}',
@@ -835,3 +840,190 @@ test.each([
     else expect(shown).toContain(reason)
   }
 )
+
+type StoredTurn = CoreApiConversationGet["turns"][number]
+const storedTurn = (
+  role: "user" | "assistant",
+  text: string,
+  at = new Date().toISOString()
+): StoredTurn => ({
+  id: `${role}-${text}-${at}`,
+  role,
+  text,
+  at,
+  sources: [],
+  digested: false,
+})
+
+/**
+ * Core with one Main thread the test edits, where every question's connection drops. Returns how
+ * many questions were sent.
+ */
+function dropEveryQuestion(turns: StoredTurn[]): () => number {
+  let asked = 0
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.startsWith("/api/core/conversations?"))
+      return Promise.resolve(
+        Response.json({ conversations: [], nextOffset: null })
+      )
+    if (url === "/api/core/conversations/ask")
+      return Promise.resolve(
+        Response.json({
+          id: "ask",
+          conversationId: "ask",
+          turns,
+          digest: null,
+        } satisfies CoreApiConversationGet)
+      )
+    asked += 1
+    return Promise.reject(new TypeError("Load failed"))
+  })
+  return () => asked
+}
+
+test("a dropped question whose answer core stored shows it, without asking twice", async () => {
+  const turns: StoredTurn[] = []
+  const asked = dropEveryQuestion(turns)
+  await render()
+  turns.push(
+    storedTurn("user", "Find invoice"),
+    storedTurn("assistant", "It was paid on Friday.")
+  )
+  await fill()
+  await send()
+  expect(container.querySelector('[role="log"]')?.textContent).toContain(
+    "It was paid on Friday."
+  )
+  expect(
+    container.querySelectorAll('[aria-label="Your question"]')
+  ).toHaveLength(1)
+  expect(container.textContent).not.toContain("Connection dropped")
+  expect(asked()).toBe(1)
+  expect(readTextDraft("ask")).toBe("")
+})
+
+test("a dropped question core still works on says so, and Check again finds the answer", async () => {
+  const turns: StoredTurn[] = []
+  const asked = dropEveryQuestion(turns)
+  await render()
+  turns.push(storedTurn("user", "Find invoice"))
+  await fill()
+  await send()
+  expect(container.textContent).toContain(
+    "Connection dropped. Eido is still working on this."
+  )
+  turns.push(storedTurn("assistant", "It was paid on Friday."))
+  await click("Check again")
+  expect(container.textContent).toContain("It was paid on Friday.")
+  expect(container.textContent).not.toContain("Connection dropped")
+  expect(asked()).toBe(1)
+})
+
+test("a dropped question core never stored is kept for a reload and can be asked again", async () => {
+  const turns = [
+    // The same words an hour ago are another question.
+    storedTurn(
+      "user",
+      "Find invoice",
+      new Date(Date.now() - 3_600_000).toISOString()
+    ),
+    storedTurn("assistant", "An old answer."),
+  ]
+  const asked = dropEveryQuestion(turns)
+  await render()
+  await fill()
+  await send()
+  expect(container.textContent).toContain(
+    "Connection dropped. Eido didn't get this question."
+  )
+  expect(readTextDraft("ask")).toBe("Find invoice")
+  const input = await fill("Another thing")
+  await click("Ask again")
+  expect(asked()).toBe(2)
+  expect(input.value).toBe("Another thing")
+})
+
+test("an ended session goes to unlock", async () => {
+  stubFetch(() => Promise.resolve(new Response(null, { status: 401 })))
+  const replace = vi
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => undefined)
+  await render()
+  await fill()
+  await send()
+  expect(replace).toHaveBeenCalledWith(
+    expect.stringMatching(/^\/unlock\?next=.*&expired=1$/)
+  )
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+})
+
+test("a question typed and not sent is still in the box after leaving the page; a sent one is not", async () => {
+  stubFetch(() => Promise.resolve(Response.json(answered)))
+  const leaveAndReturn = async () => {
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render()
+    return container.querySelector<HTMLTextAreaElement>("#ask-question")?.value
+  }
+  await render()
+  await fill("When does the lease end?")
+  expect(await leaveAndReturn()).toBe("When does the lease end?")
+  await send()
+  expect(await leaveAndReturn()).toBe("")
+})
+
+test("the answer to a dropped question shows by itself while the page is open", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+  try {
+    const turns: StoredTurn[] = []
+    const asked = dropEveryQuestion(turns)
+    await render()
+    turns.push(storedTurn("user", "Find invoice"))
+    await fill()
+    await send()
+    turns.push(storedTurn("assistant", "It was paid on Friday."))
+    await flush(() => vi.advanceTimersByTime(14_999))
+    expect(container.textContent).not.toContain("It was paid on Friday.")
+    await flush(() => vi.advanceTimersByTime(1))
+    expect(container.textContent).toContain("It was paid on Friday.")
+    expect(asked()).toBe(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test("a question dropped with the Mac out of reach is looked up when it is back", async () => {
+  const turns: StoredTurn[] = []
+  dropEveryQuestion(turns)
+  const core = globalThis.fetch
+  let up = true
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    input === "/healthz"
+      ? Promise.resolve(new Response(null, { status: up ? 200 : 502 }))
+      : up || input === "/api/core/ask"
+        ? core(input, init)
+        : Promise.reject(new TypeError("Load failed"))
+  )
+  await flush(() => {
+    root.render(
+      <ReachabilityProvider>
+        <AskView />
+      </ReachabilityProvider>
+    )
+  })
+  await fill()
+  await send()
+  up = false
+  await flush(() => window.dispatchEvent(new Event("offline")))
+  expect(container.textContent).toContain(
+    "Connection dropped. Can't reach the Mac to look for the answer."
+  )
+  turns.push(
+    storedTurn("user", "Find invoice"),
+    storedTurn("assistant", "It was paid on Friday.")
+  )
+  up = true
+  await flush(() => window.dispatchEvent(new Event("online")))
+  expect(container.textContent).toContain("It was paid on Friday.")
+})
