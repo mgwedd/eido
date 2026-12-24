@@ -24,15 +24,22 @@ type LabelKind =
   | "CODE"
   | "ADDRESS"
   | "PERSON"
+  | "AMOUNT"
+  | "DATE"
   | "OTHER"
+
+/** What a live request leaves readable; the content eval also measures the masking with it. */
+export type HideOptions = { amounts?: boolean; dates?: boolean }
 
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 const LABEL_LENGTH = 6
 /**
  * A label, with its kind as the first group. Its length is fixed, so it is found even where the
- * text goes on without a space: a@example.invalid(555) 010-0100 leaves two labels in a row.
+ * text goes on without a space: a@example.invalid(555) 010-0100 leaves two labels in a row. A
+ * reply may write DATE_PERSON_ABCDEF, where the label is PERSON_ABCDEF.
  */
-const LABEL = /(LINK|EMAIL|PHONE|NUMBER|CODE|ADDRESS|PERSON|OTHER)_[A-Z]{6}/g
+export const LABEL =
+  /(LINK|EMAIL|PHONE|NUMBER|CODE|ADDRESS|PERSON|AMOUNT|DATE|OTHER)_(?!(?:NUMBER|PERSON|AMOUNT)_)[A-Z]{6}/g
 
 // Every pattern below runs on mail anyone can send, so none may backtrack without a bound: each
 // repeat is bounded, or starts only where its run starts.
@@ -163,6 +170,96 @@ const ACCOUNT_GROUPS: readonly Rule[] = [
     kind: "NUMBER",
     pattern:
       /(?<=\b(?:account|acct|a\/c|sort[ -]?code)(?: (?:number|no|num))?(?: is)?[\s.:#]{1,3})\d(?:[ -]?\d){5,19}(?!\d)/gi,
+  },
+]
+
+const NUMERAL =
+  "(?:\\d{1,3}(?:[,.'’ \\u00a0\\u202f]\\d{3}){1,5}(?!\\d)(?:[.,]\\d{1,2}(?!\\d))?|\\d{1,15}(?:[.,]\\d{1,2}(?!\\d))?)"
+const MAGNITUDE = "(?:\\s?(?:k|mn?|bn|thousand|million|billion)\\b)?"
+const CURRENCY_CODE =
+  "(?:USD|EUR|GBP|CHF|CAD|AUD|NZD|JPY|CNY|INR|SEK|NOK|DKK|PLN|CZK|HUF|ZAR|SGD|HKD|KRW|MXN|BRL)"
+const CURRENCY_WORD =
+  "(?:dollars?|euros?|pounds?|cents?|pence|quid|bucks|francs?|yen|rupees?|pesos?|kron(?:or|er|a|e)|zł|kr)"
+
+const AMOUNTS: readonly Rule[] = [
+  // The symbol or the code first: $1,200.00, € 45, US$5k, GBP 1.2m, Rs. 500.
+  {
+    kind: "AMOUNT",
+    pattern: new RegExp(
+      `(?:(?<![\\p{L}\\p{N}_])(?:${CURRENCY_CODE}|Rs\\.?|kr\\.?)\\s?\\p{Sc}?|\\p{Sc})\\s?[-−]?${NUMERAL}${MAGNITUDE}(?:\\s?${CURRENCY_CODE}(?![\\p{L}\\p{N}_]))?`,
+      "giu"
+    ),
+  },
+  // The symbol, the code or the word last: 1.200,00 €, 45 EUR, 20 dollars, 2 million euros.
+  {
+    kind: "AMOUNT",
+    pattern: new RegExp(
+      `(?<!\\d)${NUMERAL}${MAGNITUDE}\\s?(?:\\p{Sc}|(?:${CURRENCY_CODE}|${CURRENCY_WORD})(?![\\p{L}\\p{N}_]))`,
+      "giu"
+    ),
+  },
+  // No currency, but written as money: 1,200.00.
+  {
+    kind: "AMOUNT",
+    pattern: /(?<![\d.,])\d{1,3}(?:,\d{3}){1,5}\.\d{2}(?![\d,]|\.\d)/g,
+  },
+]
+
+const DAY = "(?:0?[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?"
+const MONTH =
+  "(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)\\b|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\\b\\.?)"
+const YEAR = "(?:(?:19|20)\\d{2}|['’]\\d{2})(?!\\d)"
+const SPAN = "\\s?(?:[-–—&]|to|and)\\s?"
+/** "Only 12 may attend" and "we march 5 miles" are no dates; with a capital, "th" or a year they are. */
+const PLAIN_WORD = /^(?:\d{1,2}\s(?:may|march)|(?:may|march)\s\d{1,2})$/
+
+const DATES: readonly Rule[] = [
+  // Weekdays; "Sat" and "Sun" only before a number, since they are also words.
+  {
+    kind: "DATE",
+    pattern: /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b/gi,
+  },
+  {
+    kind: "DATE",
+    pattern:
+      /\b(?:Mon|Tues?|Wed|Thu(?:rs?)?|Fri|(?:Sat|Sun)(?=\.?,?\s\d))\b(?!-)/g,
+  },
+  // 2027-08-02, with a time or without.
+  {
+    kind: "DATE",
+    pattern:
+      /(?<![\d.])(?:19|20)\d{2}([-/.])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])(?:[T ][0-2]\d:[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?![\d:]|\.\d)/g,
+  },
+  // 02/08/2027 and 2.8.2027; with two digits for the year, points need two everywhere: 1.2.10 is
+  // a version.
+  {
+    kind: "DATE",
+    pattern:
+      /(?<![\w.])(?:(?:0?[1-9]|[12]\d|3[01])([-/.])(?:0?[1-9]|[12]\d|3[01])\1(?:19|20)\d{2}|(?:0?[1-9]|[12]\d|3[01])([-/])(?:0?[1-9]|[12]\d|3[01])\2\d{2}|(?:0[1-9]|[12]\d|3[01])\.(?:0[1-9]|1[0-2])\.\d{2})(?![\d/-]|\.\d)/g,
+  },
+  // 2 August 2027, the 2nd of August, 2-5 Aug.
+  {
+    kind: "DATE",
+    pattern: new RegExp(
+      `(?<![\\w.])(?:${DAY}${SPAN})?${DAY}[\\s-](?:of\\s)?${MONTH}(?:,?[\\s-]${YEAR})?`,
+      "gi"
+    ),
+    accept: (match) => !PLAIN_WORD.test(match),
+  },
+  // August 2, 2027, Aug 2nd, August 2-5, August 2027.
+  {
+    kind: "DATE",
+    pattern: new RegExp(
+      `\\b${MONTH}\\s(?:${YEAR}|${DAY}(?![\\d:])(?:${SPAN}${DAY}(?![\\d:]))?(?:,?\\s${YEAR})?)`,
+      "gi"
+    ),
+    accept: (match) => !PLAIN_WORD.test(match),
+  },
+  // Times: 14:30, 9:05 pm, 9 am, 9.30pm, 14h30.
+  {
+    kind: "DATE",
+    pattern:
+      /(?<![\w:.])(?:(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s?(?:[ap]m\b|[ap]\.m\b\.?))?(?![\d:])|(?:0?[1-9]|1[0-2])(?:\.[0-5]\d)?\s?(?:[ap]m\b|[ap]\.m\b\.?)|(?:[01]?\d|2[0-3])h[0-5]\d\b)/gi,
   },
 ]
 
@@ -346,12 +443,18 @@ function replaceSpans(
   return out + text.slice(read)
 }
 
-/** Masks every text with one shared table, so the same value gets the same label throughout. */
+/**
+ * Masks every text with one shared table, so the same value gets the same label throughout.
+ * Amounts and dates stay readable unless `hide` asks for them.
+ */
 export function maskTexts(
   texts: readonly string[],
   names: readonly string[],
   patterns: SensitivityPatterns,
-  random: (max: number) => number = randomInt
+  {
+    hide = {},
+    random = randomInt,
+  }: { hide?: HideOptions; random?: (max: number) => number } = {}
 ): Masked {
   const labels = new Map<string, string>()
   const originals = new Map<string, string>()
@@ -390,6 +493,8 @@ export function maskTexts(
       kind: "PERSON" as const,
       pattern,
     })),
+    ...(hide.dates === true ? DATES : []),
+    ...(hide.amounts === true ? AMOUNTS : []),
     ...ACCOUNT_NUMBERS,
     { kind: "PHONE", pattern: INTERNATIONAL_PHONE },
     AREA_PHONE,
