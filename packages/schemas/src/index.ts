@@ -477,5 +477,12 @@ export {
   sentenceText,
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
+export {
+  KIND_LIFETIME,
+  LAPSE_REASONS,
+  isLapseReason,
+  lapseOf,
+} from "./lifetimes"
+export type { Lifetime } from "./lifetimes"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"

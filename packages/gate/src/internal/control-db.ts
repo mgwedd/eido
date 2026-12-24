@@ -447,6 +447,20 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TRIGGER altered_resends_decided AFTER UPDATE OF state ON intents WHEN NEW.state IN ('approved', 'rejected') BEGIN DELETE FROM approved_payloads WHERE intent_id IN (SELECT original_id FROM altered_resends WHERE intent_id = NEW.id); END;
    CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
    CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
+  // `request_keys` holds the name a caller gave a proposal before its first try, with a hash of what
+  // it asked for, so the same request sent again finds that proposal (#1476). A key is never freed:
+  // forgetting one could make a second change of it. `event_start` is when the event a change is
+  // about begins as it stood when the change was proposed, for a payload that does not say it.
+  `CREATE TABLE request_keys (
+     party     TEXT NOT NULL,
+     key       TEXT NOT NULL,
+     call_hash TEXT NOT NULL,
+     intent_id TEXT NOT NULL REFERENCES intents (id),
+     PRIMARY KEY (party, key)
+   ) STRICT;
+   CREATE TRIGGER request_keys_no_update BEFORE UPDATE ON request_keys BEGIN SELECT RAISE(ABORT, 'request_keys is append-only'); END;
+   CREATE TRIGGER request_keys_no_delete BEFORE DELETE ON request_keys BEGIN SELECT RAISE(ABORT, 'request_keys is append-only'); END;
+   ALTER TABLE intents ADD COLUMN event_start TEXT;`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */

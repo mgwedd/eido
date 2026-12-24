@@ -37,6 +37,13 @@
             "minLength": 20,
             "maxLength": 40
           },
+          "lapsesAt": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 20,
+            "maxLength": 40,
+            "description": "When it lapses if nobody decides it. Sent by the phone listener only."
+          },
           "editedFrom": {
             "type": "string",
             "minLength": 1,
@@ -118,6 +125,46 @@
           }
         },
         "required": ["id", "kind", "tier", "state", "origin", "createdAt"],
+        "additionalProperties": false
+      }
+    },
+    "lapsed": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Proposals that lapsed in the last few days and were not put up again, newest first. Sent by the phone listener only.",
+      "items": {
+        "title": "GateLapsedIntent",
+        "description": "One proposal whose time was up before it ran. Nothing was done.",
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "thingsTodoId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "rationaleFrom": { "const": "gate" },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 20,
+            "maxLength": 40
+          },
+          "lapsedAt": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 20,
+            "maxLength": 40
+          },
+          "reason": { "$ref": "gate-lapse-reason.schema.json" },
+          "again": {
+            "type": "boolean",
+            "description": "Whether POST /intents/{id}/again can put it up again. False once its event has begun."
+          }
+        },
+        "required": ["id", "kind", "createdAt", "lapsedAt", "reason", "again"],
         "additionalProperties": false
       }
     }

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import {
   appleEventDatesError,
+  isLapseReason,
+  lapseOf,
   validateGateIntentInjection,
   validateIntent,
 } from "@eido/schemas"
@@ -11,6 +13,7 @@ import type {
   GateAuditAction,
   GateIntentInjection,
   GateIntentStatus,
+  GateLapseReason,
   Intent,
 } from "@eido/schemas"
 import {
@@ -1010,6 +1013,85 @@ export function expireClosed(
       }) !== undefined
     )
   })
+}
+
+/**
+ * When an intent lapses, and why (#1476): worked out from what is stored each time it is asked, so
+ * one that has waited since before lifetimes existed follows them too. Undefined for an unknown
+ * intent and for one whose payload cannot be read, which nothing can run.
+ */
+export function lapseFor(
+  db: DatabaseSync,
+  intentId: string
+): { at: number; reason: GateLapseReason } | undefined {
+  const row = db
+    .prepare(
+      "SELECT payload_json, created_at, event_start FROM intents WHERE id = ?"
+    )
+    .get(intentId)
+  if (row === undefined) return undefined
+  const checked = check(JSON.parse(String(row["payload_json"])))
+  return checked.ok
+    ? lapseOf(
+        checked.intent,
+        Date.parse(String(row["created_at"])),
+        optionalText(row["event_start"]) ?? undefined
+      )
+    : undefined
+}
+
+/** Why an intent has lapsed by `now` on its own time, or undefined while it has not. */
+export function lapsedBy(
+  db: DatabaseSync,
+  intentId: string,
+  now: number
+): GateLapseReason | undefined {
+  const lapse = lapseFor(db, intentId)
+  return lapse !== undefined && lapse.at <= now ? lapse.reason : undefined
+}
+
+/** Lets go of a waiting intent whose time is up, and says why, or undefined when it still waits. */
+export function expireLapsed(
+  db: DatabaseSync,
+  intentId: string,
+  now: number
+): GateLapseReason | undefined {
+  return atomically(db, () => {
+    if (stored(db, intentId)?.state !== "pending") return undefined
+    const reason = lapsedBy(db, intentId, now)
+    return reason !== undefined &&
+      decidePending(db, intentId, "rejected", "system", { reason }) !==
+        undefined
+      ? reason
+      : undefined
+  })
+}
+
+/** `expireLapsed` for everything that waits: before it is listed or counted, and every minute. */
+export function expireAllLapsed(db: DatabaseSync, now: number): number {
+  return db
+    .prepare("SELECT id FROM intents WHERE state = 'pending'")
+    .all()
+    .filter((row) => expireLapsed(db, String(row["id"]), now) !== undefined)
+    .length
+}
+
+/** Why an intent ended without running because it had lapsed, and when; undefined for any other. */
+export function lapsedIntent(
+  db: DatabaseSync,
+  intentId: string
+): { reason: GateLapseReason; at: string } | undefined {
+  const row = db
+    .prepare(
+      `SELECT e.reason, a.ts FROM intents i
+       JOIN intent_events e ON e.intent_id = i.id
+       JOIN audit_log a ON a.seq = e.audit_seq
+       WHERE i.id = ? AND i.state IN ('rejected', 'failed')
+       ORDER BY e.audit_seq DESC LIMIT 1`
+    )
+    .get(intentId)
+  const reason = row?.["reason"]
+  return isLapseReason(reason) ? { reason, at: String(row?.["ts"]) } : undefined
 }
 
 /** `expireClosed` for everything that waits: called whenever the owner's rules change. */
