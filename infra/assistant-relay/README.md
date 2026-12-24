@@ -32,7 +32,7 @@ Claude sees only the tools you leave on, and every change it asks for waits in e
    pnpm stack:gate connect apple-eventkit
    ```
 
-   Calendar and reminders first need the Eido Helper: run `pnpm install:eventkit-helper`, put the two lines it prints in `stack.env`, run `pnpm install:eventkit-helper --authorize` and allow `eido-helper` when macOS asks, and restart the stack. Without it, `connect apple-eventkit` stops and says the Helper is missing.
+   Calendar and reminders first need the Eido Helper: run `pnpm install:eventkit-helper` and allow `eido-helper` both times macOS asks. Without it, `connect apple-eventkit` stops and says the Helper is missing.
 
    Each prints the connector's health. `healthy` means it worked; `auth_failed` means macOS refused access, so allow it under System Settings, Privacy & Security (Automation for Things, Calendars and Reminders for the Helper) and run it again.
 

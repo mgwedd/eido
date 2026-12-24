@@ -59,8 +59,9 @@ printable as hex, so the item holds the passphrase as plain text. See
 ## Keep it unlocked on the login stack
 
 A keychain made as above locks on sleep and after an idle timeout, and a locked
-keychain stops every connector until someone unlocks it. Run this once, as
-yourself, in a terminal (#1380):
+keychain stops every connector until someone unlocks it. `pnpm stack:setup` turns
+that off and stores the passphrase for the keychain it creates. For any other, run
+this once, as yourself, in a terminal (#1380):
 
 ```sh
 pnpm stack:keychain
@@ -81,8 +82,8 @@ From then on `pnpm stack:prod`, including each restart it makes, starts the gate
 through a small `zsh` launcher. It reads the item, sets
 `EIDO_GATE_KEYCHAIN_UNLOCK=stdin` and pipes the passphrase into the gate's stdin;
 it is in no argument, environment, file or log. With no item the gate starts as it
-did before, and `stack:doctor` warns, naming this command, while the keychain can
-still lock. `pnpm stack:dev` does not do this: its watcher restarts the gate
+did before, and `stack:doctor` names this command while the keychain can still lock
+or has no stored passphrase. `pnpm stack:dev` does not do this: its watcher restarts the gate
 without a new stdin.
 
 If you change the keychain's passphrase, run `pnpm stack:keychain` again. Until

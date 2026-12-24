@@ -654,7 +654,7 @@ Which Apple calendars core reads.
 The path of the Eido Helper (Swift, EventKit) the gate uses for Apple Calendar.
 
 - Default: unset.
-- Values: an absolute path; set it together with `EIDO_EVENTKIT_HELPER_SHA256`. `pnpm install:eventkit-helper` prints both lines; they go in `stack.env` under the stack directory (`~/Library/Application Support/eido-dev/stack.env` by default).
+- Values: an absolute path; set it together with `EIDO_EVENTKIT_HELPER_SHA256`. `pnpm install:eventkit-helper` writes both to `stack.env`.
 - Change: the local setup command only (the settings API refuses it).
 - Risk: high. launchd runs this binary as the Helper's own LaunchAgent, and the gate checks it on disk and asks the running agent for its hash before every call; the pin below is what makes that safe.
 
@@ -752,7 +752,7 @@ Turns on local file sync.
 The path of the native file helper the gate uses for file reads (ADR 0006).
 
 - Default: unset.
-- Values: an absolute path; set it together with `EIDO_FILE_HELPER_SHA256`. `scripts/install-file-helper.ts` prints both lines.
+- Values: an absolute path; set it together with `EIDO_FILE_HELPER_SHA256`. `pnpm install:file-helper` writes both to `stack.env`.
 - Change: `stack.env` (restart).
 - Risk: high. The gate runs this binary; the pin makes that safe.
 
