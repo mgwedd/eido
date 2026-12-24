@@ -8,7 +8,8 @@ import { Loader2 } from "lucide-react"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
-import { AuthenticatorIcon } from "@/components/authenticator-icon"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { passkeysSupported } from "@/lib/auth/passkey"
 import { enrolUrl } from "@/lib/enrol"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import {
@@ -167,15 +168,14 @@ function UnlockCard({
           ) : null}
 
           {canUnlock || waiting ? (
-            <Button
+            <ConfirmButton
+              strength="passkey"
+              action="Unlock"
               size="lg"
-              onClick={onUnlock}
-              disabled={waiting}
+              onConfirm={onUnlock}
+              busy={waiting}
               className="h-12 rounded-xl"
-            >
-              <AuthenticatorIcon />
-              {copy.unlockWith}
-            </Button>
+            />
           ) : null}
         </CardContent>
       </Card>
@@ -185,11 +185,7 @@ function UnlockCard({
 
 const subscribeNever = () => () => undefined
 const readEnvironment = (): Environment =>
-  checkEnvironment(
-    window.location.hostname,
-    typeof PublicKeyCredential !== "undefined" &&
-      typeof navigator.credentials?.get === "function"
-  )
+  checkEnvironment(window.location.hostname, passkeysSupported("get"))
 const readHost = () => window.location.hostname
 
 function UnlockView({

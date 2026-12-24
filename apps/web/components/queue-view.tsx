@@ -189,13 +189,18 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
           <Button
             variant="outline"
             className="min-h-11 @md:min-h-9"
-            onClick={() => openThing("done", { intent: intent.id })}
+            onClick={() =>
+              openThing("done", {
+                intent:
+                  decision.kind === "approved" ? decision.intentId : intent.id,
+              })
+            }
           >
             See why
           </Button>
         ) : null}
         {decision.kind === "approved" && decision.execution === "executed" ? (
-          <UndoDone intentId={intent.id} name={decision.title} />
+          <UndoDone intentId={decision.intentId} name={decision.title} />
         ) : null}
       </ThingRow>
       {latest && decision.kind === "approved" ? (

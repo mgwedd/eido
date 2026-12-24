@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AccessTryRequest",
+  "description": "Body of POST /access/try on core: a text the owner typed or edited, and the rules they are editing. Core judges and summarises it with the same models and the same code real items go through. Nothing in it is saved or logged.",
+  "type": "object",
+  "properties": {
+    "area": {
+      "$ref": "access-area.schema.json"
+    },
+    "who": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "about": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000
+    },
+    "rules": {
+      "$ref": "gate-access-rules.schema.json"
+    },
+    "party": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    }
+  },
+  "required": ["area", "text", "rules", "party"],
+  "additionalProperties": false
+}

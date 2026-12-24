@@ -615,7 +615,8 @@ test(
             ? settingsAnswered
             : url === "/api/gate/permissions/tools/prepare"
               ? toolLimitsPrepared
-              : { saved: true }
+              : // The limits in force cannot be read, so the change stays on the passkey.
+                { saved: true }
         )
       )
     )
@@ -640,6 +641,7 @@ test(
     expect(cards()?.querySelectorAll("button")).toHaveLength(0)
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       "/api/core/ask",
+      "/api/gate/permissions/tools",
       "/api/gate/permissions/tools/prepare",
       "/api/gate/permissions/tools/complete",
     ])
@@ -649,6 +651,49 @@ test(
     expect(
       [...(cards()?.querySelectorAll("button") ?? [])].map((b) => b.textContent)
     ).toEqual(["Sign with passkey"])
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a tool-limit card that only turns a tool off is a tap, and stays done",
+  async () => {
+    const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+    const fetcher = vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        Response.json(
+          url === "/api/core/ask"
+            ? settingsAnswered
+            : url === "/api/gate/permissions/tools"
+              ? { tools: [] }
+              : {}
+        )
+      )
+    )
+    stubFetch(fetcher)
+    await render()
+    await fill("Turn off the settings_read tool")
+    await send()
+    const cards = () =>
+      container.querySelector('[aria-label="Settings proposals"]')
+    await waitUntil(
+      () => cards()?.querySelector("button")?.textContent === "Turn off",
+      "the card never offered the tap"
+    )
+    await click("Turn off")
+    await waitUntil(
+      () =>
+        cards()?.querySelector('[role="status"]')?.textContent ===
+        "Done. It took effect at once.",
+      "the card never said it was done"
+    )
+    expect(get).not.toHaveBeenCalled()
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
+      "/api/core/ask",
+      "/api/gate/permissions/tools",
+      "/api/gate/control/narrow",
+    ])
+    expect(cards()?.querySelectorAll("button")).toHaveLength(0)
   },
   WAITING_TEST_TIMEOUT_MS
 )
@@ -664,7 +709,9 @@ test(
             ? routesAnswered
             : url === "/api/gate/inference/routes/prepare"
               ? routesPrepared(movedRoutes)
-              : { saved: true }
+              : url === "/api/gate/inference/routes"
+                ? { buckets: [] }
+                : { saved: true }
         )
       )
     )
@@ -697,6 +744,7 @@ test(
     expect(get).toHaveBeenCalledTimes(1)
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       "/api/core/ask",
+      "/api/gate/inference/routes",
       "/api/gate/inference/routes/prepare",
       "/api/gate/inference/routes/complete",
     ])

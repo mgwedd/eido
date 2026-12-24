@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { CircleCheck, CircleSlash, Fingerprint } from "lucide-react"
+import { CircleCheck, CircleSlash } from "lucide-react"
 
 import type {
   GateBatchDecisionResult,
@@ -15,6 +15,7 @@ import {
   NotShown,
   RoomProvider,
 } from "@/components/approval-parts"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { ApprovalBody, QueueFactsProvider } from "@/components/queue-bodies"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
@@ -24,8 +25,11 @@ import {
   BATCH_MIN,
   prepareBatch,
   signBatch,
+  tapBatch,
+  batchStrength,
 } from "@/lib/approval/batch"
 import { formatDayTime } from "@/lib/activity"
+import { TAP_EFFECT } from "@/lib/approval/sign"
 import { whoAsked } from "@/lib/queue/acts"
 import {
   UNCONFIRMED_TEXT,
@@ -56,6 +60,7 @@ type Phase =
       step: "done"
       items: Reviewed[]
       results: GateBatchDecisionResult["items"]
+      stopped?: { intentId: string; message: string }
     }
   | { step: "stopped"; message: string }
 
@@ -259,13 +264,19 @@ function QueueBatch({
   const approve = async (items: Reviewed[]) => {
     setPhase({ step: "signing", items })
     // Not tied to the abort signal above: once sent, the reply is what says what happened.
-    const outcome = await signBatch(items.map((item) => item.prepared))
+    const prepared = items.map((item) => item.prepared)
+    const outcome = await (batchStrength(prepared) === "tap"
+      ? tapBatch(prepared)
+      : signBatch(prepared))
     switch (outcome.status) {
       case "approved":
         return setPhase({
           step: "done",
           items,
           results: outcome.result.items,
+          ...(outcome.stopped === undefined
+            ? {}
+            : { stopped: outcome.stopped }),
         })
       case "cancelled":
         return setPhase({ step: "reviewing", items, cancelled: true })
@@ -312,6 +323,11 @@ function QueueBatch({
         >
           {summary.text}
         </OutcomeLine>
+        {phase.stopped === undefined ? null : (
+          <OutcomeLine role="alert">
+            {`Stopped at ${nameOf(phase.items, todos, phase.stopped.intentId) ?? "one"}: ${phase.stopped.message} The rest still wait.`}
+          </OutcomeLine>
+        )}
         <ThingRows>
           {phase.results.map(({ intentId, execution }) => (
             <li key={intentId} data-execution={execution ?? "approved"}>
@@ -352,6 +368,7 @@ function QueueBatch({
   if (phase.step === "reviewing" || phase.step === "signing") {
     const busy = phase.step === "signing"
     const count = phase.items.length
+    const strength = batchStrength(phase.items.map((item) => item.prepared))
     return (
       <section aria-label="Batch approval" className="flex flex-col gap-3">
         <Folds>
@@ -374,25 +391,31 @@ function QueueBatch({
               </ol>
             </RoomProvider>
           </QueueFactsProvider>
-          {busy ? <RunningLine label="Waiting for your passkey" /> : null}
+          {busy ? (
+            <RunningLine
+              label={
+                strength === "tap" ? "Approving…" : "Waiting for your passkey"
+              }
+            />
+          ) : null}
           {phase.step === "reviewing" && phase.cancelled ? (
             <OutcomeLine role="status" icon={<CircleSlash />}>
               Cancelled. Nothing was sent.
             </OutcomeLine>
           ) : null}
           <NotShown />
+          {strength === "tap" ? (
+            <p className="text-sm text-muted-foreground">{TAP_EFFECT}</p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button
+            <ConfirmButton
+              strength={strength}
+              action={`Approve ${String(count)}`}
               className="min-h-11 px-4"
-              disabled={busy || offline}
-              onClick={() => void approve(phase.items)}
-            >
-              <Fingerprint aria-hidden />
-              <span>
-                Approve {count}
-                <span className="sr-only"> with passkey</span>
-              </span>
-            </Button>
+              busy={busy}
+              disabled={offline}
+              onConfirm={() => approve(phase.items)}
+            />
             <Button
               variant="outline"
               className="min-h-11 px-4"

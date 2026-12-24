@@ -48,7 +48,7 @@ export type ReadyState = {
   capabilities: GateInferenceCapabilities
   /** The list as the gate holds it. */
   saved: readonly DraftBucket[]
-  /** The list as edited here, not live until signed. */
+  /** The list as edited here, not live until saved. */
   draft: readonly DraftBucket[]
   selected: string | null
   editor: EditorState | null
@@ -105,7 +105,7 @@ function Empty({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
   )
 }
 
-/** The bar that holds the unsigned list: what changed, Discard, and the way to sign. */
+/** The bar that holds the unsaved list: what changed, Discard, and the way to save. */
 function SignBar({
   state,
   problem,
@@ -128,7 +128,7 @@ function SignBar({
         <strong className="font-semibold">
           {count} {count === 1 ? "bucket" : "buckets"} edited.
         </strong>{" "}
-        Not live until signed.
+        Not live until saved.
         {problem === undefined ? null : (
           <span className="block text-destructive">{problem}</span>
         )}
@@ -149,7 +149,7 @@ function SignBar({
         aria-busy={signing || undefined}
         onClick={onSign}
       >
-        {signing ? "Waiting for your passkey…" : "Review and sign"}
+        Review and save
       </Button>
     </section>
   )
@@ -250,7 +250,7 @@ function Ready({
       ) : null}
       {state.sign.phase === "saved" && !dirty ? (
         <p role="status" className="rounded-xl border px-3 py-2 text-sm">
-          Routing saved and signed. It applies to the next request.
+          Routing saved. It applies to the next request.
         </p>
       ) : null}
       {mobile ? (

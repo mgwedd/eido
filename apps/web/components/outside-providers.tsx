@@ -39,7 +39,7 @@ function lineOf({ use, unsigned }: { use: OutsideUse; unsigned: boolean }): {
   detail: string
 } {
   if (unsigned)
-    return { mark: "waits", detail: "Your changes are not signed yet" }
+    return { mark: "waits", detail: "Your changes are not saved yet" }
   if (use.vendors.length > 0)
     return {
       mark: "so",

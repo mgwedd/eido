@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { CoreApiThingsTodos } from "@eido/schemas"
 import { QueueView } from "../components/queue-view"
 import type { PendingIntent } from "../lib/today"
-import { hashOf, press, ready } from "./batch-gate-stub"
+import { hashOf, press } from "./batch-gate-stub"
 import { batchPrepared, batchQueue } from "./fixtures/queue-batch"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
@@ -29,6 +29,7 @@ vi.mock(
   async (importOriginal: () => Promise<object>) => ({
     ...(await importOriginal()),
     signApproval,
+    tapApproval: signApproval,
   })
 )
 
@@ -92,10 +93,15 @@ async function step(action: () => void) {
   })
 }
 
+/** The card's approve button, whether it takes the passkey or a tap. */
+const approve = () =>
+  container.querySelector<HTMLButtonElement>("article button[data-strength]")
+const pressApprove = () => step(() => approve()?.click())
+
 async function open() {
   await step(() => root.render(<QueueView />))
   await waitUntil(
-    () => ready(container, "with passkey"),
+    () => approve()?.disabled === false,
     "the card never became ready"
   )
 }
@@ -165,10 +171,10 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     await open()
     await step(() => press(container, "Skip"))
     await waitUntil(
-      () => ready(container, "with passkey"),
+      () => approve()?.disabled === false,
       "the next card never became ready"
     )
-    await step(() => press(container, "with passkey"))
+    await pressApprove()
     expect(openCard()).toBe("card-mail-3")
     expect(rows()).toEqual(["todo-1", "mail-3"])
     holds(todo, mail)
@@ -191,11 +197,11 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
   })
 
   test("a focus while the passkey sheet is up reads nothing, and the list is read after it", async () => {
-    holds(todo, reminder)
+    holds(reminder, mail)
     let answer: (result: unknown) => void = () => undefined
     signApproval.mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await open()
-    await step(() => press(container, "with passkey"))
+    await pressApprove()
     await comeBack()
     expect(listReads).toBe(1)
     expect(container.textContent).toContain("Waiting for your passkey")
@@ -204,7 +210,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     )
     await comeBack()
     expect(listReads).toBe(2)
-    expect(openCard()).toBe("card-todo-1")
+    expect(openCard()).toBe("card-reminder-2")
     expect(container.textContent).toContain("Cancelled. Nothing was sent.")
   })
 
@@ -215,7 +221,7 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     let answer: (response: Response) => void = () => undefined
     list = () => new Promise((resolve) => (answer = resolve))
     await comeBack()
-    await step(() => press(container, "with passkey"))
+    await pressApprove()
     expect(rows()).toEqual(["reminder-2"])
     await step(() => answer(Response.json({ intents: [todo, reminder] })))
     expect(rows()).toEqual(["reminder-2"])

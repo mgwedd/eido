@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAccessGroup",
+  "description": "A person, a company or a topic the owner drew a line from (ADR 0023). A person or company is matched by address, domain or phone number. A topic is matched by the model on the Mac, so it is a guess, and only in the areas it names.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["person", "company", "topic"]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "match": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 254
+      },
+      "description": "Addresses, domains and phone numbers in lower case. Empty for a topic."
+    },
+    "about": {
+      "type": "string",
+      "maxLength": 300,
+      "description": "For a topic, a few words on what belongs to it, for the model."
+    },
+    "areas": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "$ref": "access-area.schema.json"
+      },
+      "description": "Where a topic is looked for, or the only areas a person or company counts in. Empty for a person or company that counts everywhere, as one the owner draws does."
+    }
+  },
+  "required": ["id", "kind", "name", "match", "about", "areas"],
+  "additionalProperties": false
+}

@@ -5,7 +5,7 @@ import * as React from "react"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { PayloadFields } from "@/components/approval-parts"
-import { AuthenticatorIcon } from "@/components/authenticator-icon"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, FlowLine } from "@/components/things/marks"
@@ -267,16 +267,16 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
       </p>
       <div className="flex flex-wrap gap-2">
         {view.again !== undefined && (
-          <Button
+          // Always signed, whatever the kind: the gate takes no tap for it (ADR 0024).
+          <ConfirmButton
             type="button"
+            strength="passkey"
+            action={view.again}
             className="min-h-11 flex-1 @md:flex-none"
             disabled={busy || offline}
-            aria-busy={doing === "send"}
-            onClick={() => void send()}
-          >
-            <AuthenticatorIcon />
-            {view.again}
-          </Button>
+            busy={doing === "send"}
+            onConfirm={send}
+          />
         )}
         <Button
           type="button"

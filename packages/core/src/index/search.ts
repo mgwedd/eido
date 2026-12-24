@@ -7,6 +7,8 @@ export interface SearchQuery {
   after?: string
   before?: string
   source?: string
+  /** Only documents of one of these sources; none of them matches nothing. */
+  sources?: readonly string[]
   limit?: number
   fuzzy?: boolean
   /** Only documents that are live members of this collection. An unknown id matches nothing. */
@@ -138,6 +140,10 @@ function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
   if (q.source !== undefined) {
     conditions.push("d.source = ?")
     params.push(q.source)
+  }
+  if (q.sources !== undefined) {
+    conditions.push("d.source IN (SELECT value FROM json_each(?))")
+    params.push(JSON.stringify(q.sources))
   }
   if (q.collectionId !== undefined) {
     conditions.push(COLLECTION_MEMBER_CONDITION)

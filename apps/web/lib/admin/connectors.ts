@@ -46,6 +46,15 @@ export type Signer = <T>(
   send: () => Promise<SubmitOutcome<T>>
 ) => Promise<SubmitOutcome<T>>
 
+/** What `useAdmin().tapped` is: the same for a change that only takes something away. */
+export type Tapper = <T>(
+  change: {
+    action: string
+    fields: readonly (readonly [string, string])[]
+  },
+  send: () => Promise<GateOutcome<T>>
+) => Promise<SubmitOutcome<T>>
+
 /** What one secret or sign-in attempt came to, as the secret field announces it. */
 export type SecretResult =
   | { kind: "sealed"; message?: string }
@@ -476,7 +485,7 @@ export function removeCopy(id: string): {
   }
 }
 
-/** Deletes the connector's secrets; elevated, so the caller wraps it in `useAdmin().elevated`. */
+/** Deletes the connector's secrets. It only takes access away, so it runs through `useAdmin().closing`. */
 export function removeConnector(
   id: string
 ): Promise<GateOutcome<GateConnectorRemoved>> {

@@ -50,20 +50,42 @@ describeStates("Allowed folders review", [
   },
   {
     state: "review",
-    render: body({ status: "review", folders: reviewedFolders() }),
+    render: body({
+      status: "review",
+      folders: reviewedFolders(),
+      strength: "passkey",
+    }),
     role: "status",
     message: "2 folders · check each one as the host sees it, then sign.",
   },
   {
+    state: "review of a list that only got shorter",
+    render: body({
+      status: "review",
+      folders: reviewedFolders(),
+      strength: "tap",
+    }),
+    role: "status",
+    message: "2 folders left. Nothing is added, so no passkey is needed.",
+  },
+  {
     state: "resolved through a link",
-    render: body({ status: "review", folders: reviewedFolders() }),
+    render: body({
+      status: "review",
+      folders: reviewedFolders(),
+      strength: "passkey",
+    }),
     role: "status",
     selector: '[data-slot="alert"][role="status"] [data-slot="alert-title"]',
     message: "1 folder resolved to a different place.",
   },
   {
     state: "waiting",
-    render: body({ status: "waiting", folders: reviewedFolders() }),
+    render: body({
+      status: "waiting",
+      folders: reviewedFolders(),
+      strength: "passkey",
+    }),
     role: "status",
     message: "Waiting for your passkey…",
   },

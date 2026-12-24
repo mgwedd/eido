@@ -120,7 +120,7 @@ function useConnectorActions(
   navigate: (url: string) => void,
   setNotice: (notice: Notice) => void
 ): ConnectorActions {
-  const { signed, elevated } = useAdmin()
+  const { signed, closing } = useAdmin()
   return React.useMemo(() => {
     const told = async (result: Promise<SecretResult>) => {
       const outcome = await result
@@ -142,7 +142,7 @@ function useConnectorActions(
       },
       remove: (id) => {
         void (async () => {
-          const outcome = await elevated(removeCopy(id).button, () =>
+          const outcome = await closing(removeCopy(id).button, () =>
             removeConnector(id)
           )
           if (outcome.kind === "ok") {
@@ -156,7 +156,7 @@ function useConnectorActions(
         })()
       },
     }
-  }, [signed, elevated, navigate, setNotice])
+  }, [signed, closing, navigate, setNotice])
 }
 
 const LANDING_PARAMS = ["google", "connected", "error"] as const

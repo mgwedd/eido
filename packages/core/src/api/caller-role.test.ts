@@ -201,6 +201,9 @@ describe("permissionsFor", () => {
     ["POST", "/conversations", ["ask:query"]],
     ["PATCH", "/conversations", []],
     ["GET", "/things/todos", ["approval:decide"]],
+    ["POST", "/access/try", ["approval:decide"]],
+    ["GET", "/password-notice", ["approval:decide"]],
+    ["POST", "/password-notice", ["approval:decide"]],
   ])("%s %s needs %j", (method, path, needed) => {
     expect(permissionsFor(method, path)).toEqual(needed)
   })

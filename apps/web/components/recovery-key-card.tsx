@@ -112,7 +112,8 @@ function RecoveryKeyPanel({
       <Alert role="note">
         <TriangleAlert aria-hidden />
         <AlertDescription>
-          Shown once. Eido keeps no copy it can show again.
+          Shown once. Eido keeps no copy it can show again. A password manager
+          is the best place for it, and for all your passwords.
         </AlertDescription>
       </Alert>
 

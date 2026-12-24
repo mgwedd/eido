@@ -1,4 +1,4 @@
-// A change the gate stopped because it was altered after the owner approved it (ADR 0023): what
+// A change the gate stopped because it was altered after the owner approved it (ADR 0024): what
 // it said before and after, and the two ways to settle it. Everything shown comes from the gate's
 // reply; what the passkey signs is the proposal the gate makes from its own copy.
 import {

@@ -52,6 +52,10 @@
             "description": "`gate` when a remote assistant proposed it, so the list can say who asked. Sent by the phone listener only.",
             "const": "gate"
           },
+          "confirm": {
+            "description": "`passkey` when this one is always signed, whatever its kind (ADR 0024). Sent by the phone listener only.",
+            "const": "passkey"
+          },
           "title": {
             "type": "string",
             "minLength": 1,

@@ -9,6 +9,7 @@ import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
 import type { SettingsToolkit, TurnPosture } from "../mcp"
+import type { EntryView } from "../context/assemble"
 import type { ModelClient } from "../inference/types"
 import type { ProposalOutcome } from "../api/proposal-route"
 
@@ -87,6 +88,26 @@ export interface AskRoutingDeps {
    * when a signed assignment sends `ask.plan` to a bucket no prior turn leaves the Mac.
    */
   history?: RouteHistory
+}
+
+/** One open document as the model may read it for a reader outside the Mac (ADR 0023). */
+export type SourceView = EntryView
+
+/** What a question from outside the Mac may draw on (ADR 0023). */
+export interface AskAccess {
+  /** The document sources open to this reader at all. */
+  sources: readonly string[]
+  /**
+   * Which of these documents, found by `words`, are open, each with how it may be read: the
+   * first `enough` of them, best first. Runs inside the turn's own queue job, so it asks the
+   * model through that job's client.
+   */
+  open: (
+    documents: readonly string[],
+    words: readonly string[],
+    enough: number,
+    client: ModelClient
+  ) => Promise<ReadonlyMap<string, SourceView>>
 }
 
 export interface AskDeps {
@@ -169,11 +190,17 @@ export interface AskDeps {
    */
   fenceQuestion?: boolean
   /**
-   * Called with the text of the material the answer step reads (the messages and summaries),
-   * before the model answers. The remote assistant's ask uses it to withhold an answer that
-   * repeats that material word for word.
+   * Called with the text of the material the answer step reads (the messages and summaries) and
+   * the documents it came from, before the model answers. The remote assistant's ask uses it to
+   * withhold an answer that repeats that material word for word, and to tell the gate its sources.
    */
-  onMaterial?: (text: string) => void
+  onMaterial?: (text: string, documents: readonly string[]) => void
+  /**
+   * Set for a question from outside the Mac: only documents this opens are searched, read, counted
+   * or cited. The pack is then always focused, since the broad one pulls in documents around a
+   * hit, and no digest is read, since a digest mixes a whole thread.
+   */
+  access?: AskAccess
   /**
    * The collection this conversation is bound to (#1303). Set, the search, its counts and the
    * citations cover only the collection's live members, and the direct notes lookup is skipped.

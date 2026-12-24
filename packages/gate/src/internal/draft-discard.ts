@@ -55,8 +55,8 @@ export function proposeDraftDiscard(
       connector: "gmail",
       args: { messageIds: [result.messageId] },
     })
-    // This compensation always requires an ordinary signed approval, even if an owner
-    // override allows other Trash proposals to run automatically. Never execute here.
+    // This compensation always waits for the owner's signed approval, as every move to Trash
+    // does. Never execute here.
     if (
       !trash.ok ||
       kindTier(db, policy, "email.trash", "gmail").tier !== "approval"

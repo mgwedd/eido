@@ -4,6 +4,7 @@ import {
   validateGateAlteredDiscarded,
   validateGateDecisionResult,
   validateGateNotRunList,
+  validateGatePendingIntentList,
   validateGatePrepareApproval,
 } from "@eido/schemas"
 import type {
@@ -12,9 +13,10 @@ import type {
   GatePrepareApproval,
   Intent,
 } from "@eido/schemas"
-import { signedCopy } from "./altered-approval"
-import { issueNonce, verifyApproval } from "./approvals"
+import { approvedCopy } from "./altered-approval"
+import { issueNonce, tapApproval, verifyApproval } from "./approvals"
 import type { ApprovalAssertion } from "./approvals"
+import { openRules } from "./assistant/rules.test-support"
 import { append, verifyChain } from "./audit"
 import { verifyBatchApproval } from "./batch-approval"
 import { canonicalize, payloadHash } from "./canonical"
@@ -247,7 +249,7 @@ const stateOf = (id: string) =>
   s.db.prepare("SELECT state FROM intents WHERE id = ?").get(id)?.["state"]
 const copyOf = (id: string) =>
   s.db
-    .prepare("SELECT payload_json FROM signed_payloads WHERE intent_id = ?")
+    .prepare("SELECT payload_json FROM approved_payloads WHERE intent_id = ?")
     .get(id)?.["payload_json"] ?? EMPTY
 const actionsFor = (id: string) =>
   auditRows(s.db)
@@ -255,9 +257,11 @@ const actionsFor = (id: string) =>
     .map((row) => row.action)
 /** What someone who can write the database file could do to the write-once copy. */
 function forgeCopy(id: string, json: string): void {
-  s.db.exec("DROP TRIGGER signed_payloads_no_update")
+  s.db.exec("DROP TRIGGER approved_payloads_no_update")
   s.db
-    .prepare("UPDATE signed_payloads SET payload_json = ? WHERE intent_id = ?")
+    .prepare(
+      "UPDATE approved_payloads SET payload_json = ? WHERE intent_id = ?"
+    )
     .run(json, id)
 }
 
@@ -292,7 +296,7 @@ describe("the copy kept with an approval", () => {
   it("rolls the approval back with it when it cannot be written", () => {
     const id = proposed()
     s.db.exec(
-      "CREATE TRIGGER full BEFORE INSERT ON signed_payloads BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+      "CREATE TRIGGER full BEFORE INSERT ON approved_payloads BEGIN SELECT RAISE(ABORT, 'disk full'); END"
     )
     expect(() => approveOnly(id)).toThrow("disk full")
     expect(stateOf(id)).toBe("pending")
@@ -305,7 +309,7 @@ describe("the copy kept with an approval", () => {
     const id = proposed()
     approveOnly(id)
     expect(() =>
-      s.db.exec("UPDATE signed_payloads SET payload_json = '{}'")
+      s.db.exec("UPDATE approved_payloads SET payload_json = '{}'")
     ).toThrow("written once")
   })
 
@@ -570,7 +574,7 @@ describe("whoever altered the row may have altered the copy", () => {
 
   it("says there is no copy for an approval from before copies were kept", async () => {
     const id = await altered()
-    s.db.prepare("DELETE FROM signed_payloads WHERE intent_id = ?").run(id)
+    s.db.prepare("DELETE FROM approved_payloads WHERE intent_id = ?").run(id)
     const shown = await view(id)
     expect(shown.resend).toBe("no_copy")
     expect(shown.approvedAt).toBe(at.toISOString())
@@ -593,20 +597,22 @@ describe("whoever altered the row may have altered the copy", () => {
   })
 })
 
+/** The one folder file changes may touch here. */
+async function files() {
+  await signedFileRoots(s.db, {
+    roots: [
+      {
+        id: "notes",
+        root: { path: "/synthetic", dev: "1", ino: "2", trashDir: ".trash" },
+      },
+    ],
+  })
+}
+
 describe("never a second send", () => {
   const fileDelete: Intent = {
     kind: "file.delete",
     args: { root: "notes", path: "old.txt" },
-  }
-  async function files() {
-    await signedFileRoots(s.db, {
-      roots: [
-        {
-          id: "notes",
-          root: { path: "/synthetic", dev: "1", ino: "2", trashDir: ".trash" },
-        },
-      ],
-    })
   }
 
   /** An approved move to eido's trash, altered before it runs again. */
@@ -784,20 +790,103 @@ describe("never a second send", () => {
   })
 
   it("tells the remote assistant that its proposal is on its way again, and takes no copy of it", async () => {
-    const id = await altered(undefined, { remote: true })
-    expect(remoteIntentStatus(s.db, id)).toEqual({
+    openRules(s.db, 1)
+    const id = await altered(undefined, { party: "claude" })
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
       state: "failed",
       reason: "hash_mismatch",
     })
     const { intentId } = await resent(id)
-    expect(remoteIntentStatus(s.db, id)).toEqual({ state: "pending" })
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
     expect(
       propose(s.db, s.policy, {
         intent: email(),
         origin: "reactive",
-        remote: true,
+        party: "claude",
       })
     ).toMatchObject({ duplicate: true, intentId })
+  })
+})
+
+describe("a change approved with a tap", () => {
+  const rename = (newName: string): Intent => ({
+    kind: "file.rename",
+    args: { root: "notes", path: "slip.pdf", newName },
+  })
+  const tap = (id: string) => call("POST", `/intents/${id}/tap`)
+
+  /** Tapped, altered before it ran, and stopped by the gate. */
+  async function tappedThenAltered(): Promise<string> {
+    await files()
+    const id = proposed(rename("lease.pdf"), { origin: "proactive" })
+    expect(tapApproval(s.db, id, at)).toMatchObject({ ok: true })
+    setPayload(id, canonicalize(rename("other.pdf")))
+    await call("POST", `/executions/${id}/retry`)
+    expect(stateOf(id)).toBe("failed")
+    return id
+  }
+
+  it("shows what was tapped beside what it became", async () => {
+    const id = await tappedThenAltered()
+    const { approved, became, approvedAt, resend: offer } = await view(id)
+    expect(approved?.payload).toBe(canonicalize(rename("lease.pdf")))
+    expect(became.payload).toBe(canonicalize(rename("other.pdf")))
+    expect(approvedAt).toBe(at.toISOString())
+    expect(offer).toBe("available")
+    expect(helper).not.toHaveBeenCalled()
+  })
+
+  it("invariant: a tap never approves what was altered and put up again, nor an edit of it", async () => {
+    const prepared = await resent(await tappedThenAltered())
+    expect(prepared.confirm).toBe("passkey")
+    const listed = parsed(
+      validateGatePendingIntentList((await call("GET", "/approvals")).body)
+    )
+    expect(listed.intents.map((intent) => intent.confirm)).toEqual(["passkey"])
+    const refused = await tap(prepared.intentId)
+    expect([refused.status, code(refused)]).toEqual([
+      403,
+      "verification_failed",
+    ])
+    expect(stateOf(prepared.intentId)).toBe("pending")
+
+    const edited = parsed(
+      validateGatePrepareApproval(
+        (
+          await call("POST", `/approvals/${prepared.intentId}/edit`, {
+            intent: rename("lease-2027.pdf"),
+          })
+        ).body
+      )
+    )
+    expect(edited.confirm).toBe("passkey")
+    expect((await tap(edited.intentId)).status).toBe(403)
+    expect(stateOf(edited.intentId)).toBe("pending")
+    expect(helper).not.toHaveBeenCalled()
+  })
+
+  it("does not run it on a tap that someone wrote into the file", async () => {
+    const { intentId, payloadHash: hash } = await resent(
+      await tappedThenAltered()
+    )
+    s.db
+      .prepare("UPDATE intents SET state = 'approved' WHERE id = ?")
+      .run(intentId)
+    s.db
+      .prepare(
+        "INSERT INTO tap_approvals (intent_id, payload_hash, decided_at) VALUES (?, ?, ?)"
+      )
+      .run(intentId, hash, at.toISOString())
+    await call("POST", `/executions/${intentId}/retry`)
+    expect(actionsFor(intentId)).toContain("execute.refused.missing_approval")
+    expect(helper).not.toHaveBeenCalled()
+  })
+
+  it("is not shown as the owner's when the copy was forged", async () => {
+    const id = await tappedThenAltered()
+    forgeCopy(id, canonicalize(rename("other.pdf")))
+    expect(await view(id)).toMatchObject({ resend: "copy_changed" })
+    expect((await view(id)).approved).toBeUndefined()
   })
 })
 
@@ -866,7 +955,7 @@ describe("the routes", () => {
     expect(parsed(validateGateNotRunList(list.body)).items).toMatchObject([
       { id, title: "Buy milk", code: "hash_mismatch" },
     ])
-    s.db.prepare("DELETE FROM signed_payloads").run()
+    s.db.prepare("DELETE FROM approved_payloads").run()
     const after = await call("GET", "/executions/not-run")
     expect(
       parsed(validateGateNotRunList(after.body)).items[0]?.title
@@ -912,6 +1001,6 @@ describe("the routes", () => {
   })
 })
 
-it("signedCopy finds nothing for an intent that was never approved", () => {
-  expect(signedCopy(s.db, proposed())).toEqual({ ok: false, why: "no_copy" })
+it("approvedCopy finds nothing for an intent that was never approved", () => {
+  expect(approvedCopy(s.db, proposed())).toEqual({ ok: false, why: "no_copy" })
 })

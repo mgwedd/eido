@@ -17,6 +17,12 @@ import {
   createSettingsClient,
 } from "@eido/gate"
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
+import { AHEAD_TICK_INTERVAL_MS, createAhead } from "./access/ahead"
+import { createLook } from "./access/look"
+import type { AccessModel } from "./access/model"
+import { findPasswords } from "./access/passwords"
+import { tryAccess } from "./access/try"
+import { createUnitReader } from "./access/units"
 import { assistantAsk } from "./assistant/ask"
 import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
@@ -59,6 +65,7 @@ import type {
 import type { KeyObject } from "node:crypto"
 import { createWebSessionKey, rolePublicKey } from "./api/caller-role"
 import { basePath, listenCoreApi, loopbackHost } from "./api/listen"
+import type { ApiDeps } from "./api/handler"
 import type { CoreApi, LoopbackHost } from "./api/listen"
 import type { UploadsDeps } from "./api/upload-route"
 import type { SimpleFinSyncer } from "./api/simplefin-sync-route"
@@ -116,7 +123,7 @@ import { createDigestService } from "./digest/service"
 import { protonMailOrigin } from "./digest/origin"
 import type { DigestService } from "./digest/service"
 import { scheduleIngestedDigests } from "./digest/ingest"
-import { isOutgoingMail } from "./connectors/mail/sent"
+import { isOutgoingMail, ownerAddresses } from "./connectors/mail/sent"
 import type { IndexedDocument } from "./index/ingest"
 import { DEFAULT_SECTION_TOKENS } from "./digest/types"
 import { secureDataDir, secureDataFiles } from "./data-perms"
@@ -755,6 +762,8 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
+  /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
+  tryAccess?: NonNullable<ApiDeps["tryAccess"]>
   /** The model-backed digest service; Ask reads thread digests through it. */
   getDigestService: () => Promise<DigestService>
   getModelContextTokens: () => number
@@ -1610,9 +1619,52 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             ownerName: owner?.displayName ?? "",
           }
         }, log)
+  // What a remote agent may be given of an item is judged and summed up by the local model
+  // whatever routes are signed (ADR 0023).
+  const accessModel = async (): Promise<AccessModel> => {
+    const [queue, modelId] = await Promise.all([
+      model.getLocalQueue(),
+      model.getModelId(),
+    ])
+    return { queue, modelId, contextTokens: model.getContextTokens() }
+  }
+  const accessItems = createUnitReader(db, () =>
+    ownerAddresses(db, ownAccounts())
+  )
+  const ahead = createAhead({
+    db,
+    reader: accessItems,
+    ...(config.api.modelBaseUrl === undefined ? {} : { model: accessModel }),
+    log,
+  })
+  const look = createLook({
+    db,
+    reader: accessItems,
+    model: accessModel,
+    worthJudging: ahead.worthJudging,
+    wanted: ahead.want,
+  })
+  const passwordAbort = new AbortController()
+  let passwordScan = Promise.resolve()
+  const lookForPasswords = (): void => {
+    passwordScan = passwordScan.then(async () => {
+      try {
+        const found = await findPasswords(db, passwordAbort.signal)
+        if (found > 0) log("passwords_noticed", { items: String(found) })
+      } catch (error) {
+        log("password_scan_failed", {
+          reason: error instanceof Error ? error.message : "unknown error",
+        })
+      }
+    })
+  }
+  const accessTimer = setInterval(ahead.schedule, AHEAD_TICK_INTERVAL_MS)
+  accessTimer.unref()
   const onBatchCommitted = (): void => {
     scheduleReplies()
     scheduleTriage()
+    lookForPasswords()
+    ahead.schedule()
   }
   // The extractions table exists once the ledger is applied (not while `ledger_pending`).
   const hasExtractions =
@@ -1722,6 +1774,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       : startSyncTimer(backfillTick, BACKFILL_TICK_INTERVAL_MS)
   const onIngested = (documents: readonly IndexedDocument[]): void => {
     scheduleExtraction(documents)
+    lookForPasswords()
+    ahead.schedule()
     digestScheduling = digestScheduling.then(async () => {
       try {
         scheduleIngestedDigests(
@@ -1927,6 +1981,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   })
   scheduleReplies()
   scheduleTriage()
+  lookForPasswords()
   // Replies run first on every tick so an `afterDays` threshold is crossed without a new sync.
   const triageTimer = setInterval(onBatchCommitted, TRIAGE_TICK_INTERVAL_MS)
   triageTimer.unref()
@@ -1957,19 +2012,35 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   )
   // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
   const assistantWork = startAssistantWork({
-    client: createAssistantWorkClient({ socketPath: config.gateSocket }),
+    client: createAssistantWorkClient({
+      socketPath: config.gateSocket,
+      onAccess: ahead.learn,
+    }),
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
           return replyTracking(db, new Date())
-        case "ask":
+        case "look":
+          return look.look(job, signal)
+        case "look_texts":
+          return look.texts(job, signal)
+        case "ask": {
           // Local model only (#1338): the question came from outside, and the answer leaves. It
           // stops at the gate's deadline, or when core stops.
+          ahead.learn({ layers: job.layers })
+          const local = await accessModel()
           return assistantAsk(
-            job.question,
+            {
+              question: job.question,
+              party: job.party,
+              rules: { layers: job.layers, terms: ahead.terms() },
+            },
             {
               db,
-              queue: await model.getLocalQueue(),
+              reader: accessItems,
+              model: local,
+              wanted: ahead.want,
+              queue: local.queue,
               budgetTokens: Math.max(
                 1,
                 Math.min(
@@ -1980,6 +2051,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             },
             { signal }
           )
+        }
       }
     },
     log,
@@ -2027,6 +2099,12 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     mailOwner,
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
+    ...(config.api.modelBaseUrl === undefined
+      ? {}
+      : {
+          tryAccess: async (request, signal) =>
+            tryAccess(request, await accessModel(), ahead.terms(), signal),
+        }),
     getDigestService,
     getModelContextTokens: model.getContextTokens,
     scheduleIngestedDocuments: onIngested,
@@ -2050,10 +2128,14 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       simplefinTimer?.stop()
       backfillTimer?.stop()
       clearInterval(triageTimer)
+      clearInterval(accessTimer)
+      passwordAbort.abort()
       extractionAbort.abort()
       await replyPreparer?.stop()
       brief.stop()
       await assistantWork.stop()
+      await ahead.stop()
+      await passwordScan
       await brief.whenIdle()
       await firstEntityTimer.inFlight()
       await gmailTimer?.inFlight()
@@ -2369,6 +2451,7 @@ export async function serveDataPlane(
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
+    ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),
     ...(proposeFromText === undefined
       ? {}
       : {

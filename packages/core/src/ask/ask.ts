@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { isDateTime } from "@eido/schemas"
 import { COLLECTION_MEMBER_CONDITION, prepareSearch } from "../index/search"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import type { SearchQuery } from "../index/search"
+import type { PreparedSearch, RankedHit, SearchQuery } from "../index/search"
 import { packParts } from "../context/pack-store"
 import type { PackMember } from "../context/pack-store"
 import { PromptTooLargeError } from "../inference/errors"
@@ -41,12 +41,14 @@ import {
   routeRequestContent,
 } from "./route"
 import type {
+  AskAccess,
   AskCitation,
   AskDeps,
   AskProposer,
   AskResult,
   AskRoutingDeps,
   SearchPlan,
+  SourceView,
 } from "./types"
 import { askSettings, isSettingsQuestion, secretTurn } from "./settings"
 import { smallTalkTopic } from "./small-talk"
@@ -313,6 +315,27 @@ function whenFresh(deps: AskDeps): Promise<void> {
   return untilAborted(deps.freshened?.() ?? Promise.resolve(), deps.signal)
 }
 
+/** Hits looked at for each one wanted: the best ones may all be closed to this reader. */
+const HITS_PER_OPEN = 3
+
+/** The best hits this reader may draw on, with how each may be read. */
+async function openHits(
+  prepared: PreparedSearch,
+  words: string,
+  limit: number,
+  access: AskAccess,
+  client: ModelClient
+): Promise<{ hits: RankedHit[]; views: ReadonlyMap<string, SourceView> }> {
+  const found = prepared.ranked(limit * HITS_PER_OPEN)
+  const views = await access.open(
+    found.map((hit) => hit.sha256),
+    [words],
+    limit,
+    client
+  )
+  return { hits: found.filter((hit) => views.has(hit.sha256)), views }
+}
+
 async function run(
   question: string,
   deps: AskDeps,
@@ -326,16 +349,23 @@ async function run(
   await whenFresh(deps)
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const cap = deps.budgetTokens
-  const { collectionId } = deps
+  const { collectionId, access } = deps
   const query: SearchQuery = {
     text: plan.terms.join(" "),
     ...(plan.after === undefined ? {} : { after: plan.after }),
     ...(plan.before === undefined ? {} : { before: plan.before }),
     ...(collectionId === undefined ? {} : { collectionId }),
+    ...(access === undefined ? {} : { sources: access.sources }),
   }
-  const searched = countSearched(db, plan, collectionId)
+  const limit = deps.searchLimit ?? DEFAULT_SEARCH_LIMIT
   const prepared = prepareSearch(db, query)
-  const matchCount = prepared.count()
+  const opened =
+    access === undefined
+      ? undefined
+      : await openHits(prepared, query.text, limit, access, client)
+  // A count over everything would tell a reader about what it is not given.
+  const searched = opened?.hits.length ?? countSearched(db, plan, collectionId)
+  const matchCount = opened?.hits.length ?? prepared.count()
 
   if (matchCount === 0) {
     return {
@@ -362,12 +392,15 @@ async function run(
     }
   }
 
-  const hits = prepared.ranked(deps.searchLimit ?? DEFAULT_SEARCH_LIMIT)
+  const hits = opened?.hits ?? prepared.ranked(limit)
   if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, hits))
   const historyParts = conversationParts(deps.conversation)
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
-  const focused = askScope(plan) === "focused" || collectionId !== undefined
+  const focused =
+    askScope(plan) === "focused" ||
+    collectionId !== undefined ||
+    access !== undefined
   const zoomable = !focused && deps.digest !== undefined
   const contextHeaderParts: PromptPart[] = [
     `${factsText(
@@ -433,6 +466,7 @@ async function run(
                 focus: {
                   terms,
                   searchScores: new Map(hits.map((h) => [h.sha256, h.score])),
+                  ...(opened === undefined ? {} : { views: opened.views }),
                 },
               }
             : {}),
@@ -465,7 +499,8 @@ async function run(
   )
 
   deps.onMaterial?.(
-    plainContent([...summaryParts, ...packParts(pack)], ESTIMATE_BOUNDARY)
+    plainContent([...summaryParts, ...packParts(pack)], ESTIMATE_BOUNDARY),
+    pack.members.map((member) => member.sha256)
   )
 
   // Step 2: the model answers from the pack.

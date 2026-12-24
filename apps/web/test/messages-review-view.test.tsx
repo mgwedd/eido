@@ -227,6 +227,46 @@ describe("reviewing", () => {
   })
 })
 
+describe("a shorter list", () => {
+  const NARROW = "/api/gate/control/narrow"
+  const shorter = allowlistFrom(entries.conversations, new Set(["chat-0001"]))
+  const routes = {
+    [LIST]: json(entries),
+    [PREPARE]: json(preparedFor(shorter)),
+  }
+  beforeEach(() => saveMessagesDraft(shorter))
+
+  test("is saved on a tap, with the list left and no passkey", async () => {
+    const calls = gate({ ...routes, [NARROW]: json({}) })
+    const { device } = prompt()
+    const getCredential = vi.spyOn(device, "getCredential")
+    await render(device)
+    await click(button(/^Save$/))
+    expect(calls.at(-1)).toEqual({
+      url: NARROW,
+      body: { target: "messages-conversations", value: shorter },
+    })
+    expect(getCredential).not.toHaveBeenCalled()
+    expect(readMessagesDraft()).toBeUndefined()
+  })
+
+  test("is signed after all when the gate says it opens something", async () => {
+    gate({ ...routes, [NARROW]: apiError("opens_access", 409) })
+    await render(prompt().device)
+    await click(button(/^Save$/))
+    expect(button(/Sign with/).disabled).toBe(false)
+    expect(readMessagesDraft()).toEqual(shorter)
+  })
+
+  test("says when the gate did not answer, and keeps the edit", async () => {
+    gate(routes)
+    await render(prompt().device)
+    await click(button(/^Save$/))
+    expect(alertText()).toContain("The gate did not answer. Nothing changed.")
+    expect(readMessagesDraft()).toEqual(shorter)
+  })
+})
+
 describe("signing", () => {
   test("Sign waits for the passkey, then stores the list and clears the kept one", async () => {
     const calls = gate({ ...reviewable, [COMPLETE]: json({ saved: true }) })

@@ -3,7 +3,8 @@ import type { DatabaseSync } from "node:sqlite"
 import type { GateDecisionRequest, GateRejectReason } from "@eido/schemas"
 import { append } from "./audit"
 import { hashCanonicalString, payloadHash } from "./canonical"
-import { decidePending } from "./intents"
+import { confirmStep } from "./decisions/run"
+import { decidePending, expireClosed } from "./intents"
 import { issueCurrentNonce } from "./nonces"
 import { atomically } from "./transaction"
 import {
@@ -52,6 +53,7 @@ export type RefusalReason =
   | "bad_signature"
   | "sign_count"
   | "approval_mismatch"
+  | "closed"
   | "lost_race"
 
 export type ApprovalResult =
@@ -305,6 +307,17 @@ export function checkApproval(
   }
 }
 
+/** Keeps what the owner approved, so an altered intent can be compared with it (ADR 0024). */
+function keepCopy(
+  db: DatabaseSync,
+  intentId: string,
+  payloadJson: string
+): void {
+  db.prepare(
+    "INSERT INTO approved_payloads (intent_id, payload_json) VALUES (?, ?)"
+  ).run(intentId, payloadJson)
+}
+
 const LOST = new Error("approval lost the race")
 
 /**
@@ -368,9 +381,7 @@ export function commitApprovals(
           decidedAt
         )
         // The bytes that were checked, not the row read again.
-        db.prepare(
-          "INSERT INTO signed_payloads (intent_id, payload_json) VALUES (?, ?)"
-        ).run(approval.intentId, approval.payloadJson)
+        keepCopy(db, approval.intentId, approval.payloadJson)
       }
       also?.()
       return true
@@ -456,6 +467,11 @@ export function verifyApproval(
   request: ApprovalRequest,
   options: { now?: () => Date; threshold?: number; windowMs?: number } = {}
 ): ApprovalResult {
+  // What the owner has since closed for its proposer is let go, not run, however it is answered.
+  if (expireClosed(db, request.intentId)) {
+    auditRefusal(db, request, "closed")
+    return { ok: false, error: "approval_refused" }
+  }
   const checked = checkApproval(db, config, request)
   let reason: RefusalReason
   if (checked.ok) {
@@ -486,6 +502,74 @@ export function verifyApproval(
     auditRefusal(db, request, reason)
   })
   return { ok: false, error: "approval_refused" }
+}
+
+export type TapResult =
+  | { ok: true; intentId: string; state: "approved" }
+  | {
+      ok: false
+      code:
+        "not_found" | "not_pending" | "needs_passkey" | "closed" | "mismatch"
+    }
+
+/**
+ * Approves a pending intent with a tap: a signed-in session and no passkey (ADR 0023). Only a kind
+ * that tells nobody else and that eido can undo takes one, and never one from material that tried
+ * to give eido orders. The executor works the strength out again before it runs anything, so a row
+ * in `tap_approvals` alone lets nothing else go.
+ */
+export function tapApproval(
+  db: DatabaseSync,
+  intentId: string,
+  now: Date = new Date()
+): TapResult {
+  return atomically(db, () => {
+    const refuse = (
+      code: Extract<TapResult, { ok: false }>["code"]
+    ): TapResult => {
+      append(db, {
+        actor: "approver",
+        action:
+          code === "mismatch"
+            ? "alert.approval_mismatch"
+            : `approval.refused.${code}`,
+        target: intentId,
+        detailHash: payloadHash({ reason: code, intent_id: intentId }),
+      })
+      return { ok: false, code }
+    }
+    const row = db
+      .prepare(
+        "SELECT kind, state, payload_json, payload_hash, injection_reasons_json FROM intents WHERE id = ?"
+      )
+      .get(intentId)
+    if (row === undefined) return refuse("not_found")
+    if (row["state"] !== "pending") return refuse("not_pending")
+    const flag = row["injection_reasons_json"]
+    const step = {
+      id: intentId,
+      injectionJson: flag === null ? null : String(flag),
+    }
+    if (confirmStep(db, step, row["kind"]) !== "tap")
+      return refuse("needs_passkey")
+    if (expireClosed(db, intentId)) return refuse("closed")
+    const hash = hashCanonicalString(String(row["payload_json"]))
+    if (hash !== row["payload_hash"]) {
+      const rejected = decidePending(db, intentId, "rejected", "system", {
+        reason: "approval_mismatch",
+      })
+      if (rejected !== undefined)
+        insertRejection(db, intentId, rejected, "approval_mismatch")
+      return refuse("mismatch")
+    }
+    if (decidePending(db, intentId, "approved", "approver") === undefined)
+      return refuse("not_pending")
+    db.prepare(
+      "INSERT INTO tap_approvals (intent_id, payload_hash, decided_at) VALUES (?, ?, ?)"
+    ).run(intentId, hash, now.toISOString())
+    keepCopy(db, intentId, String(row["payload_json"]))
+    return { ok: true, intentId, state: "approved" }
+  })
 }
 
 /** The owner's reject of a pending intent, with an optional reason code for the eval set. */

@@ -3,7 +3,9 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAccessValue } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { accessTable } from "./access/layers"
 import { append, verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
 import {
@@ -36,12 +38,8 @@ import {
   revokeCredential,
 } from "./credentials"
 import { startEgressProxy } from "./egress"
-import {
-  kindTier,
-  loadPolicy,
-  preparePolicyChange,
-  setPolicyOverrides,
-} from "./policy"
+import { OwnerTableUnverified } from "./owner-table"
+import { kindTier, loadPolicy } from "./policy"
 import type { PolicyOptions } from "./policy"
 import {
   MAIL_OPS,
@@ -166,14 +164,27 @@ function policyOptions(): PolicyOptions {
   }
 }
 
-const OVERRIDE = { version: 1, tiers: { "email.archive": "approval" } }
+/** The owner's access rules (ADR 0023): eido asks before anything it does with mail. */
+const RULES: GateAccessValue = {
+  rules: {
+    dial: 0,
+    groups: [],
+    lines: [{ party: "eido", thing: "area:email", act: 1 }],
+  },
+  replaces: "0".repeat(64),
+}
 
-function setPolicy(db: DatabaseSync, owner: TestAuthenticator): void {
-  setPolicyOverrides(
+function setRules(db: DatabaseSync, owner: TestAuthenticator): void {
+  const prepared = accessTable.prepare(db, RULES)
+  accessTable.set(
     db,
-    OVERRIDE,
-    "owner",
-    sign(owner, preparePolicyChange(db, OVERRIDE))
+    RULES,
+    sign(owner, {
+      ...prepared,
+      purpose: "policy.set",
+      target: "access-rules",
+      payload: JSON.stringify(prepared.value),
+    })
   )
 }
 
@@ -202,13 +213,13 @@ function forgePin(db: DatabaseSync, name: string): void {
 }
 
 describe("an established installation", () => {
-  it("initialises an empty database once and lets a signed pin and policy through, before and after restart", () => {
+  it("initialises an empty database once and lets a signed pin and access rules through, before and after restart", () => {
     const owner = testAuthenticator()
     const first = start()
     expect(first.guard.denied()).toBeUndefined()
     enrol(first.db, owner)
     pin(first.db, owner)
-    setPolicy(first.db, owner)
+    setRules(first.db, owner)
     expect(getPinnedManifest(first.db, "mail")?.name).toBe("mail")
     expect(
       kindTier(
@@ -295,14 +306,14 @@ describe("forged control state in the database file", () => {
     )
   })
 
-  it("refuses a policy row replaced with another payload", () => {
+  it("refuses an access rules row replaced with another payload", () => {
     const owner = testAuthenticator()
     const { db } = start()
     enrol(db, owner)
-    setPolicy(db, owner)
-    const forged = { version: 1, tiers: { "email.archive": "auto" } }
+    setRules(db, owner)
+    const forged = { ...RULES, rules: { ...RULES.rules, lines: [] } }
     db.prepare(
-      "UPDATE approved_policy SET payload_json = ?, payload_hash = ?"
+      "UPDATE approved_access_rules SET payload_json = ?, payload_hash = ?"
     ).run(JSON.stringify(forged), payloadHash(forged))
     expect(denial(() => loadPolicy(db, policyOptions()))).toBe(
       "control_state_mismatch"
@@ -520,7 +531,7 @@ describe("supervised recovery", () => {
     const first = start()
     enrol(first.db, owner)
     pin(first.db, owner)
-    setPolicy(first.db, owner)
+    setRules(first.db, owner)
     stop(first.db, first.guard)
     store.value = undefined
 
@@ -536,11 +547,11 @@ describe("supervised recovery", () => {
 
     const restarted = start()
     expect(restarted.guard.denied()).toBeUndefined()
-    // Nothing signed before the epoch is trusted: the pin is disabled and the policy is not anchored.
+    // Nothing signed before the epoch is trusted: the pin is disabled and the rules are not anchored.
     expect(getPinnedManifest(restarted.db, "mail")).toBeUndefined()
     expect(getConnectorState(restarted.db, "mail")?.enabled).toBe(false)
-    expect(() => loadPolicy(restarted.db, policyOptions())).toThrow(
-      "approved policy is not anchored"
+    expect(() => accessTable.approved(restarted.db)).toThrow(
+      OwnerTableUnverified
     )
     // The old passkey is revoked, so it cannot sign the re-pin.
     const old = manifest("mail", MAIL_OPS)

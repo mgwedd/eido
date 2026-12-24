@@ -3,6 +3,7 @@
 import * as React from "react"
 
 import type {
+  AccessConfirm,
   GatePassSettings,
   GatePassView,
   InferenceVendor,
@@ -16,9 +17,15 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { FlatCard as Card } from "@/components/flat-card"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
-import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
+import {
+  closeSetting,
+  outcomeMessage,
+  type ToolLimitOutcome,
+} from "@/lib/ask-settings"
+import { changeStrength } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
@@ -60,13 +67,6 @@ function NoticeLine({ notice }: { notice: Notice | null }) {
       {notice.text}
     </p>
   )
-}
-
-function signingNotice(state: SettingsProposalState | undefined) {
-  if (state === undefined) return null
-  if (state.status === "signing")
-    return { role: "status", text: "Signing…" } as const
-  return outcomeMessage(state)
 }
 
 /**
@@ -175,19 +175,23 @@ function TokenCard({
             />
           </Field>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy} className="min-h-11">
-              Sign and save token
-            </Button>
+            <ConfirmButton
+              type="submit"
+              strength="passkey"
+              action="Save token"
+              disabled={busy}
+              className="min-h-11"
+            />
             {view.tokenSet ? (
-              <Button
+              <ConfirmButton
                 type="button"
+                strength="tap"
+                action="Remove the token"
                 variant="outline"
                 disabled={busy}
                 className="min-h-11"
-                onClick={onRemove}
-              >
-                Remove the token
-              </Button>
+                onConfirm={onRemove}
+              />
             ) : null}
           </div>
           <NoticeLine
@@ -286,6 +290,7 @@ function ProtonPassScreen({
   keysNotice,
   results,
   onSaveToken,
+  keysStrength,
   onRemoveToken,
   onChoose,
   onPick,
@@ -302,6 +307,8 @@ function ProtonPassScreen({
   keysNotice: Notice | null
   results: readonly PassCheckResult[] | null
   onSaveToken: (read: () => string, expiresOn: string) => Promise<void>
+  /** How the picks as they are now would be confirmed. */
+  keysStrength: AccessConfirm
   onRemoveToken: () => void
   onChoose: () => void
   onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => void
@@ -396,13 +403,13 @@ function ProtonPassScreen({
             ))}
           </ul>
           <div className="flex flex-wrap gap-2">
-            <Button
+            <ConfirmButton
+              strength={keysStrength}
+              action="Save"
               disabled={busy || !changed || incomplete}
               className="min-h-11"
-              onClick={onSaveKeys}
-            >
-              Sign and save
-            </Button>
+              onConfirm={onSaveKeys}
+            />
             <Button
               variant="outline"
               disabled={
@@ -452,6 +459,8 @@ function useProtonPass() {
   const [tokenNotice, setTokenNotice] = React.useState<Notice | null>(null)
   const [keysNotice, setKeysNotice] = React.useState<Notice | null>(null)
   const [attempt, setAttempt] = React.useState(0)
+  /** The gate said the picks open something after all, so they take the passkey. */
+  const [opened, setOpened] = React.useState(false)
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -473,20 +482,21 @@ function useProtonPass() {
     return () => controller.abort()
   }, [attempt])
 
-  async function sign(
-    settings: GatePassSettings,
+  async function save(
+    run: () => Promise<ToolLimitOutcome>,
     show: (notice: Notice | null) => void,
-    readToken?: () => string
+    waiting = "Signing…"
   ) {
     setBusy(true)
     setTokenNotice(null)
     setKeysNotice(null)
     setResults(null)
-    show(signingNotice({ status: "signing" }))
-    const outcome = await signPass(settings, readToken)
-    show(signingNotice(outcome))
+    show({ role: "status", text: waiting })
+    const outcome = await run()
+    show(outcomeMessage(outcome))
     setBusy(false)
-    if (outcome.status === "saved") {
+    if (outcome.status === "opens") setOpened(true)
+    if (outcome.status === "saved" || outcome.status === "closed") {
       setAttempt((n) => n + 1)
       connectionsChanged()
     }
@@ -512,6 +522,10 @@ function useProtonPass() {
 
   const settings: GatePassSettings =
     load.status === "ready" ? load.view.settings : { token: "keep", keys: [] }
+  const next = keepToken(settings, draft)
+  const keysStrength = opened
+    ? "passkey"
+    : changeStrength("proton-pass", settings, next)
   return {
     load,
     now,
@@ -522,23 +536,39 @@ function useProtonPass() {
     keysNotice,
     results,
     onSaveToken: (readToken: () => string, expiresOn: string) =>
-      sign(
-        { token: "set", tokenExpiresOn: expiresOn, keys: settings.keys },
-        setTokenNotice,
-        readToken
+      save(
+        () =>
+          signPass(
+            { token: "set", tokenExpiresOn: expiresOn, keys: settings.keys },
+            readToken
+          ),
+        setTokenNotice
       ),
     onRemoveToken: () => {
       setItems(null)
-      void sign({ token: "remove", keys: [] }, setTokenNotice)
+      void save(
+        () => closeSetting("proton-pass", { token: "remove", keys: [] }),
+        setTokenNotice,
+        "Removing…"
+      )
     },
     onChoose: () =>
       void read(listPassItems, (listed) => setItems(listed.items)),
     onPick: (vendor: InferenceVendor, next: PassDraft[InferenceVendor]) => {
       setKeysNotice(null)
       setResults(null)
+      setOpened(false)
       setDraft((current) => ({ ...current, [vendor]: next }))
     },
-    onSaveKeys: () => void sign(keepToken(settings, draft), setKeysNotice),
+    keysStrength,
+    onSaveKeys: () =>
+      void (keysStrength === "tap"
+        ? save(
+            () => closeSetting("proton-pass", next),
+            setKeysNotice,
+            "Saving…"
+          )
+        : save(() => signPass(next), setKeysNotice)),
     onCheck: () =>
       void read(checkPass, (checked) => setResults(checked.results)),
     onRetry: () => {

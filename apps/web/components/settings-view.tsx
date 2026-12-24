@@ -6,18 +6,17 @@ import { useTheme } from "next-themes"
 
 import { Button } from "@eido/ui/components/button"
 import { Kbd, KbdGroup } from "@eido/ui/components/kbd"
-import { Switch } from "@eido/ui/components/switch"
 import { TooltipProvider } from "@eido/ui/components/tooltip"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
 import {
   Group,
-  LoadingRows,
   LoadProblem,
   OpenFull,
   UNREACHABLE,
 } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
-import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
@@ -30,16 +29,7 @@ import {
   type PushDevice,
   type PushStatus,
 } from "@/lib/push"
-import {
-  loadPermissions,
-  reasonLabel,
-  TIER_LABELS,
-  type PermissionList,
-  type SectionLoad,
-  type Tier,
-} from "@/lib/settings"
 import { legendGroups } from "@/lib/shortcuts"
-import { describeKind } from "@/lib/today"
 
 const toUnlock = () =>
   window.location.replace(
@@ -139,15 +129,15 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
     refresh()
   }
 
-  const toggle = (on: boolean) => {
+  const toggle = () => {
     if (status === null || busy) return
     setBusy(true)
     setProblem(null)
     setTested(null)
     const run =
-      on || status.status !== "subscribed"
-        ? subscribePush(push)
-        : unsubscribePush(push, status.id)
+      status.status === "subscribed"
+        ? unsubscribePush(push, status.id)
+        : subscribePush(push)
     void run.then((result) => {
       if (result.ok) {
         setStatus(result.value)
@@ -203,12 +193,20 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
           </span>
         }
       >
-        <Switch
-          aria-label="Alerts on this device"
-          checked={status?.status === "subscribed"}
-          disabled={!ready || busy}
-          onCheckedChange={toggle}
-        />
+        {ready ? (
+          <ConfirmButton
+            strength={status.status === "subscribed" ? "tap" : "passkey"}
+            action={
+              status.status === "subscribed"
+                ? "Turn alerts off"
+                : "Turn alerts on"
+            }
+            variant="outline"
+            busy={busy}
+            className="min-h-11"
+            onConfirm={toggle}
+          />
+        ) : null}
       </ThingRow>
       {status?.status === "subscribed" ? (
         <div className="flex flex-wrap items-center gap-3 pb-2">
@@ -260,76 +258,10 @@ function Shortcuts({ items }: { items: readonly Shortcut[] }) {
   )
 }
 
-const TIER_MARK = {
-  auto: "so",
-  approval: "waits",
-  forbidden: "stopped",
-} as const satisfies Record<Tier, Mark>
-
-type PermissionsState =
-  | { status: "loading" }
-  | Exclude<SectionLoad<PermissionList>, { status: "unauthenticated" }>
-
-/** What eido may do by itself, what waits for the owner and what it never does, as the gate has it. */
-function PermissionsSection() {
-  const [state, setState] = React.useState<PermissionsState>({
-    status: "loading",
-  })
-  const [attempt, setAttempt] = React.useState(0)
-  React.useEffect(() => {
-    const controller = new AbortController()
-    void loadPermissions(controller.signal).then((next) => {
-      if (controller.signal.aborted) return
-      if (next.status === "unauthenticated") toUnlock()
-      else setState(keepShown<PermissionsState>(next))
-    })
-    return () => controller.abort()
-  }, [attempt])
-  const refresh = () => setAttempt((n) => n + 1)
-  useRefreshOnReturn(refresh)
-
-  if (state.status === "loading")
-    return <LoadingRows label="Loading what eido may do…" count={4} />
-  if (state.status !== "ready")
-    return (
-      <LoadProblem
-        message={
-          state.status === "offline"
-            ? UNREACHABLE
-            : "Could not read what eido may do from the gate."
-        }
-        onRetry={() => {
-          setState({ status: "loading" })
-          refresh()
-        }}
-      />
-    )
-  return (
-    <ThingRows aria-label="What eido may do">
-      {state.value.tiers.map((row) => {
-        const why = reasonLabel(row.reason)
-        return (
-          <li key={row.kind}>
-            <ThingRow
-              mark={<Dot mark={TIER_MARK[row.tier]} />}
-              title={describeKind(row.kind)}
-              detail={
-                why === null
-                  ? TIER_LABELS[row.tier]
-                  : `${TIER_LABELS[row.tier]}. ${why}`
-              }
-            />
-          </li>
-        )
-      })}
-    </ThingRows>
-  )
-}
-
 /** How many shortcuts the card lists itself. */
 const CARD_SHORTCUTS = 4
 
-/** The look, alerts and shortcuts of this device, and what eido may do. */
+/** The look, alerts and shortcuts of this device. */
 function SettingsView({
   size = "full",
   pushDevice,
@@ -356,7 +288,7 @@ function SettingsView({
           {device}
           <Shortcuts items={all.slice(0, CARD_SHORTCUTS)} />
           <OpenFull kind="look">
-            {all.length - CARD_SHORTCUTS} more shortcuts, and what eido may do
+            {all.length - CARD_SHORTCUTS} more shortcuts
           </OpenFull>
         </div>
       </TooltipProvider>
@@ -366,12 +298,7 @@ function SettingsView({
     <TooltipProvider>
       <div className="@container">
         <div className="grid items-start gap-8 @2xl:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-8">
-            <Group title="This device">{device}</Group>
-            <Group title="What eido may do">
-              <PermissionsSection />
-            </Group>
-          </div>
+          <Group title="This device">{device}</Group>
           <div className="flex min-w-0 flex-col gap-6">
             {groups.map((group) => (
               <Group key={group.title} title={group.title}>

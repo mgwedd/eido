@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import * as React from "react"
-import { Check, CircleCheck, CircleSlash, Fingerprint } from "lucide-react"
+import { Check, CircleCheck, CircleSlash } from "lucide-react"
 
 import type { GateDecisionResult, GatePrepareApproval } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
@@ -24,6 +24,7 @@ import {
   NotShown,
   RoomProvider,
 } from "@/components/approval-parts"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import {
@@ -39,7 +40,12 @@ import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
-import { prepareApproval, signApproval } from "@/lib/approval/sign"
+import {
+  confirmStep,
+  prepareApproval,
+  strengthOf,
+  TAP_EFFECT,
+} from "@/lib/approval/sign"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { enrolUrl } from "@/lib/enrol"
 import { actOf, type Act } from "@/lib/queue/acts"
@@ -70,6 +76,8 @@ import { describeKind, type PendingIntent } from "@/lib/today"
 export type Decision =
   | {
       kind: "approved"
+      /** What ran: another one than what waited when the owner edited it first. */
+      intentId: string
       act: Act
       title: string
       execution: GateDecisionResult["execution"]
@@ -320,8 +328,13 @@ export function ApprovalCard({
   const offline = useReachability() === "unreachable"
   // A confirm card that cannot be read whole has nothing to confirm.
   const readable = isConfirm ? confirmData !== undefined : view !== undefined
+  const strength = strengthOf(prepared ?? intent)
   const canApprove =
-    !isConfirm && readable && !busy && !offline && passkeyEnrolled
+    !isConfirm &&
+    readable &&
+    !busy &&
+    !offline &&
+    (strength === "tap" || passkeyEnrolled)
   const canTurnDown = !isConfirm && !busy && !offline
   const canConfirm = isConfirm && readable && !busy && !offline
   const canEdit =
@@ -335,10 +348,11 @@ export function ApprovalCard({
   const approve = async () => {
     if (prepared === undefined) return
     setAction({ status: "signing" })
-    const result = await signApproval(prepared)
+    const result = await confirmStep(prepared)
     if (result.ok)
       return onDecided({
         kind: "approved",
+        intentId: intent.id,
         act,
         title,
         execution: result.value.execution,
@@ -355,9 +369,11 @@ export function ApprovalCard({
     setAction({
       status: "error",
       message:
-        result.error.code === "verification_failed"
-          ? "Signature refused. The gate logged this. Nothing was sent."
-          : result.error.message,
+        result.error.code !== "verification_failed"
+          ? result.error.message
+          : strength === "tap"
+            ? "The gate did not take this on a tap. Nothing was done."
+            : "Signature refused. The gate logged this. Nothing was sent.",
     })
   }
 
@@ -380,7 +396,7 @@ export function ApprovalCard({
       }
       return setEditError(editRefusal(result.error))
     }
-    const signed = await signApproval(result.value)
+    const signed = await confirmStep(result.value)
     if (!signed.ok && signed.error.code === "unauthenticated")
       return goToUnlock()
     setEditOpen(false)
@@ -388,6 +404,7 @@ export function ApprovalCard({
       const { kind, payload } = result.value
       return onDecided({
         kind: "approved",
+        intentId: result.value.intentId,
         act: actOf(kind, payload),
         title: buildCard(kind, payload)?.title ?? title,
         execution: signed.value.execution,
@@ -414,6 +431,7 @@ export function ApprovalCard({
     if (result.ok)
       return onDecided({
         kind: "approved",
+        intentId: intent.id,
         act,
         title,
         execution: "executed",
@@ -604,7 +622,13 @@ export function ApprovalCard({
         ) : null}
         {busy ? (
           <RunningLine
-            label={isConfirm ? "Confirming…" : "Waiting for your passkey"}
+            label={
+              isConfirm
+                ? "Confirming…"
+                : strength === "tap"
+                  ? "Working…"
+                  : "Waiting for your passkey"
+            }
           />
         ) : null}
         {action.status === "cancelled" ? (
@@ -616,6 +640,14 @@ export function ApprovalCard({
           <OutcomeLine role="alert">{action.message}</OutcomeLine>
         ) : null}
         <NotShown />
+        {canApprove && strength === "tap" ? (
+          <p
+            id={`effect-${intent.id}`}
+            className="text-sm text-muted-foreground"
+          >
+            {TAP_EFFECT}
+          </p>
+        ) : null}
         <div className="flex flex-wrap gap-2">
           {turnDownFirst ? turnDownButton : null}
           {isConfirm ? (
@@ -628,20 +660,19 @@ export function ApprovalCard({
               <Check aria-hidden />
               Confirm
             </Button>
-          ) : passkeyEnrolled ? (
-            <Button
+          ) : passkeyEnrolled || strength === "tap" ? (
+            <ConfirmButton
+              strength={strength}
+              action={act.verb}
               variant={turnDownFirst ? "outline" : "default"}
               className={ACTION}
               disabled={!canApprove}
+              aria-describedby={
+                strength === "tap" ? `effect-${intent.id}` : undefined
+              }
               aria-keyshortcuts="a"
-              onClick={() => void approve()}
-            >
-              <Fingerprint aria-hidden />
-              <span>
-                {act.verb}
-                <span className="sr-only"> with passkey</span>
-              </span>
-            </Button>
+              onConfirm={approve}
+            />
           ) : (
             <Link
               href={enrolUrl(thingHref("waiting", { intent: intent.id }))}
@@ -694,6 +725,7 @@ export function ApprovalCard({
           intentId={intent.id}
           kind={intent.kind}
           payload={prepared.payload}
+          strength={strength}
           busy={busy}
           refusal={editError}
           onSubmit={(values) => void submitEdit(values)}

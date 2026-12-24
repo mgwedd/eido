@@ -11,7 +11,11 @@ import {
   Settings2,
   type LucideIcon,
 } from "lucide-react"
-import type { AskSettingsProposal, GateFileRootsRequest } from "@eido/schemas"
+import type {
+  AccessConfirm,
+  AskSettingsProposal,
+  GateFileRootsRequest,
+} from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
@@ -32,6 +36,7 @@ import {
   TraceTitle,
 } from "@eido/ui/components/trace"
 import { AskReply } from "@/components/ask-turn"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import {
   KeepAsTodo,
   ProposalReply,
@@ -45,7 +50,12 @@ import {
   type ProposalLoad,
 } from "@/lib/ask"
 import type { DroppedCheck } from "@/lib/ask-dropped"
-import { outcomeMessage, type SettingsProposalState } from "@/lib/ask-settings"
+import {
+  outcomeMessage,
+  proposalStrength,
+  signedOnCard,
+  type SettingsProposalState,
+} from "@/lib/ask-settings"
 import type { FoundItem } from "@/lib/ask-stream"
 import type { TurnState } from "@/lib/chat-log"
 import { displayName } from "@/lib/connectors"
@@ -71,6 +81,28 @@ function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
 
 const LINK = "inline-flex min-h-11 items-center underline underline-offset-4"
 
+/**
+ * How this change is confirmed; undefined until the setting in force was read. A change the gate
+ * says opens something after all takes the passkey.
+ */
+function useProposalStrength(
+  ceremony: AskSettingsProposal["ceremony"],
+  state: SettingsProposalState | undefined
+): AccessConfirm | undefined {
+  const [strength, setStrength] = React.useState<AccessConfirm>()
+  React.useEffect(() => {
+    if (!signedOnCard(ceremony)) return
+    const controller = new AbortController()
+    void proposalStrength(ceremony, controller.signal).then(
+      setStrength,
+      // Aborted on unmount; nothing to show.
+      () => undefined
+    )
+    return () => controller.abort()
+  }, [ceremony])
+  return state?.status === "opens" ? "passkey" : strength
+}
+
 /** A settings change waiting for the owner: a confirmation until it is signed, then a line that says so. */
 function SettingsConfirmation({
   proposal,
@@ -81,13 +113,15 @@ function SettingsConfirmation({
   proposal: AskSettingsProposal
   state: SettingsProposalState | undefined
   busy: boolean
-  onSign: () => void
+  onSign: (strength: AccessConfirm) => void
 }) {
+  const { ceremony } = proposal
+  const strength = useProposalStrength(ceremony, state)
   const ended =
     state === undefined || state.status === "signing"
       ? undefined
       : outcomeMessage(state)
-  if (state?.status === "saved" && ended)
+  if ((state?.status === "saved" || state?.status === "closed") && ended)
     return (
       <Trace>
         <TraceLine className="items-start">
@@ -105,7 +139,6 @@ function SettingsConfirmation({
         </TraceLine>
       </Trace>
     )
-  const { ceremony } = proposal
   return (
     <Item variant="outline" className="items-start">
       <ItemMedia variant="icon">
@@ -136,9 +169,14 @@ function SettingsConfirmation({
         ) : ceremony.target === "file-roots" ? (
           <ReviewFoldersLink request={ceremony.payload} />
         ) : (
-          <Button className="min-h-11" disabled={busy} onClick={onSign}>
-            Sign with passkey
-          </Button>
+          <ConfirmButton
+            className="min-h-11"
+            strength={strength ?? "passkey"}
+            action={strength === "tap" ? "Turn off" : "Sign"}
+            disabled={busy || strength === undefined}
+            busy={state?.status === "signing"}
+            onConfirm={() => onSign(strength ?? "passkey")}
+          />
         )}
       </ItemActions>
       {(state?.status === "signing" || ended) && (
@@ -355,7 +393,7 @@ export type TurnActions = {
   settings: Readonly<Record<number, SettingsProposalState>>
   busy: boolean
   onPropose: (index: number) => void
-  onSign: (index: number) => void
+  onSign: (index: number, strength: AccessConfirm) => void
 }
 
 function AnswerActions({
@@ -380,7 +418,7 @@ function AnswerActions({
               proposal={proposal}
               state={settings[index]}
               busy={busy}
-              onSign={() => onSign(index)}
+              onSign={(strength) => onSign(index, strength)}
             />
           ))}
         </section>

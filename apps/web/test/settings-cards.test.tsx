@@ -186,7 +186,7 @@ describe("outside providers in the model card", () => {
     const draft = fromRoutes(routes)
     holdRoutesDraft(routes, draft.slice(1))
     await show(ModelCard)
-    expect(container.textContent).toContain("Your changes are not signed yet")
+    expect(container.textContent).toContain("Your changes are not saved yet")
     expect(outsideMark()).toBe("waits")
   })
 

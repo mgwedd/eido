@@ -68,14 +68,18 @@ export function optionalBoolean(args: Args, key: string): boolean | undefined {
   return value
 }
 
+/** One of `choices`. Without a `fallback` the argument is required. */
 export function oneOf<T extends string>(
   args: Args,
   key: string,
   choices: readonly T[],
-  fallback: T
+  fallback: T | undefined
 ): T {
   const value = args[key]
-  if (value === undefined) return fallback
+  if (value === undefined) {
+    if (fallback === undefined) throw new ArgumentError(`${key} is required`)
+    return fallback
+  }
   const match = choices.find((choice) => choice === value)
   if (match === undefined)
     throw new ArgumentError(`${key} must be one of ${choices.join(", ")}`)

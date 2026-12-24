@@ -7,7 +7,7 @@ import { hashCanonicalString, payloadHash } from "./canonical"
 import {
   ALTERED_DISCARDED,
   intentSummary,
-  proposeSignedAgain,
+  proposeApprovedAgain,
   proposedAgain,
   recordAlteredDiscarded,
   transitionDetail,
@@ -17,7 +17,7 @@ import type { Policy } from "./policy"
 import { atomically } from "./transaction"
 
 // What the owner can do about a write the executor stopped because the stored intent no longer
-// matched what they approved (ADR 0023). The copy kept with the approval is trusted no more than
+// matched what they approved (ADR 0024). The copy kept with the approval is trusted no more than
 // the row it is compared with: it is shown as theirs only when its recomputed hash is the one in
 // the approval and in the audit row of that approval, and it is sent only as a new intent under a
 // new passkey signature. Nothing here runs a write, and no failed intent is opened again.
@@ -26,7 +26,7 @@ import { atomically } from "./transaction"
 type Stuck = Exclude<GateAlteredApproval["resend"], "available" | "resent">
 type Next = NonNullable<GateAlteredApproval["next"]>
 
-/** `signed` is the canonical payload the owner signed, once its hash has checked out. */
+/** `signed` is the canonical payload the owner approved, once its hash has checked out. */
 type Altered = {
   id: string
   kind: string
@@ -39,6 +39,10 @@ type Altered = {
   | { resend: Stuck; signed?: string }
 )
 
+/** The owner's approvals, signed or tapped: `hash` is of the payload they were shown. */
+const APPROVED = `(SELECT intent_id, bundle_hash AS hash, decided_at FROM approvals WHERE decision = 'approved'
+  UNION ALL SELECT intent_id, payload_hash, decided_at FROM tap_approvals)`
+
 /** Stopped by the executor before it claimed the write; the row says which transition did it. */
 const STOPPED = `SELECT i.kind, i.payload_json, a.ts,
     EXISTS (SELECT 1 FROM intent_events d
@@ -48,16 +52,15 @@ const STOPPED = `SELECT i.kind, i.payload_json, a.ts,
     AND e.from_state IN ('proposed', 'approved') AND e.to_state = 'failed'
     AND a.actor = 'executor' AND a.action = 'alert.hash_mismatch'`
 
-/** What the owner signed for `id`, or why there is nothing to show for it. */
-export function signedCopy(
+/** What the owner approved for `id`, or why there is nothing to show for it. */
+export function approvedCopy(
   db: DatabaseSync,
   id: string
 ): { ok: true; json: string } | { ok: false; why: "no_copy" | "copy_changed" } {
   const row = db
     .prepare(
-      `SELECT s.payload_json, p.bundle_hash FROM signed_payloads s
-       JOIN approvals p ON p.intent_id = s.intent_id AND p.decision = 'approved'
-       WHERE s.intent_id = ?`
+      `SELECT s.payload_json, p.hash FROM approved_payloads s
+       JOIN ${APPROVED} p ON p.intent_id = s.intent_id WHERE s.intent_id = ?`
     )
     .get(id)
   if (row === undefined) return { ok: false, why: "no_copy" }
@@ -70,7 +73,7 @@ export function signedCopy(
          AND a.action = 'intent.transition' AND a.detail_hash = ?`
     )
     .get(id, transitionDetail("pending", "approved", null, hash))
-  return hash === row["bundle_hash"] && approval !== undefined
+  return hash === row["hash"] && approval !== undefined
     ? { ok: true, json }
     : { ok: false, why: "copy_changed" }
 }
@@ -118,11 +121,9 @@ export function alteredApproval(
     return intentSummary(db, id) === undefined ? "not_found" : "not_altered"
   if (row["discarded"] === 1) return "not_altered"
   const approvedAt = db
-    .prepare(
-      "SELECT decided_at FROM approvals WHERE intent_id = ? AND decision = 'approved'"
-    )
+    .prepare(`SELECT decided_at FROM ${APPROVED} WHERE intent_id = ?`)
     .get(id)?.["decided_at"]
-  const copy = signedCopy(db, id)
+  const copy = approvedCopy(db, id)
   const next = resentAs(db, id)
   const signed = copy.ok ? { signed: copy.json } : {}
   const about = {
@@ -140,9 +141,12 @@ export function alteredApproval(
     : { ...about, resend: "available", signed: copy.json }
 }
 
-/** The signed intent behind an altered one, for the checks a caller makes before `resendSigned`. */
-export function signedIntent(db: DatabaseSync, id: string): Intent | undefined {
-  const copy = signedCopy(db, id)
+/** The approved intent behind an altered one, for the checks a caller makes before `resendApproved`. */
+export function approvedIntent(
+  db: DatabaseSync,
+  id: string
+): Intent | undefined {
+  const copy = approvedCopy(db, id)
   if (!copy.ok) return undefined
   const checked = validateIntent(JSON.parse(copy.json))
   return checked.ok ? checked.value : undefined
@@ -177,7 +181,7 @@ function refused(
  * write transaction, and the link's key is the altered intent, so however often this is asked there
  * is one new intent; asking again while it waits answers with the same one.
  */
-export function resendSigned(
+export function resendApproved(
   db: DatabaseSync,
   policy: Policy,
   id: string,
@@ -202,7 +206,13 @@ export function resendSigned(
     if (altered.resend !== "available")
       return refused(db, "resend", id, altered.resend)
     const { signed } = altered
-    const proposed = proposeSignedAgain(db, policy, id, signed, messagesRefusal)
+    const proposed = proposeApprovedAgain(
+      db,
+      policy,
+      id,
+      signed,
+      messagesRefusal
+    )
     if (!proposed.ok) return refused(db, "resend", id, proposed.code)
     db.prepare(
       "INSERT INTO altered_resends (original_id, intent_id) VALUES (?, ?)"
@@ -235,7 +245,7 @@ export function discardAltered(
     if (altered.resend === "resent" && !reject(db, altered.next.id).ok)
       return refused(db, "discard", id, "already_decided")
     recordAlteredDiscarded(db, id)
-    db.prepare("DELETE FROM signed_payloads WHERE intent_id = ?").run(id)
+    db.prepare("DELETE FROM approved_payloads WHERE intent_id = ?").run(id)
     return { ok: true }
   })
 }

@@ -23,6 +23,7 @@ import {
   MorningBriefLines,
   MorningBriefSection,
 } from "@/components/morning-brief-card"
+import { PasswordNoticeOnDay } from "@/components/password-notice"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRows } from "@/components/things/marks"
 import { TodayEvents } from "@/components/today-events-card"
@@ -305,6 +306,7 @@ export function TodayView({
     return (
       <div className="@container flex flex-col gap-4">
         <AlertsStoppedLine />
+        <PasswordNoticeOnDay />
         {events.state.status === "error" ? null : (
           <TodayEvents
             state={events.state}
@@ -341,6 +343,7 @@ export function TodayView({
   return (
     <div className="@container flex flex-col gap-6">
       <AlertsStoppedLine />
+      <PasswordNoticeOnDay />
       <div className="grid grid-cols-1 items-start gap-8 @3xl:grid-cols-2 @3xl:gap-12">
         <div className="flex min-w-0 flex-col gap-8">
           <TodayEvents

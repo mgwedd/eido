@@ -4,7 +4,7 @@ import { TriangleAlert } from "lucide-react"
 import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Button } from "@eido/ui/components/button"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { repinConnector } from "@/lib/connector-repin"
@@ -22,12 +22,12 @@ type RepinState =
 function RepinAction({
   connector,
   drift,
-  label = "Review and re-pin",
+  action = "Re-pin",
   shown,
   onRepinned,
 }: {
   connector: string
-  label?: string
+  action?: string
   /** The hash of the manifest that `drift` lists line by line (manifestFacts); only it is signed. */
   shown?: string
   drift: { added: readonly string[]; removed: readonly string[] }
@@ -57,14 +57,14 @@ function RepinAction({
 
   return (
     <div className="flex flex-col gap-2">
-      <Button
+      <ConfirmButton
+        strength="passkey"
+        action={action}
         variant="outline"
-        disabled={signing}
-        onClick={() => void start()}
+        busy={signing}
+        onConfirm={start}
         className="min-h-11 self-start"
-      >
-        {label}
-      </Button>
+      />
       {signing ? (
         <p role="status" className="text-sm text-muted-foreground">
           Waiting for {copy.waitingFor}…
@@ -151,7 +151,7 @@ export function UpdateReview({
       <RepinAction
         connector={connector.name}
         drift={connector.update}
-        label="Review and approve"
+        action="Approve"
         shown={connector.update.manifestHash}
         onRepinned={onRepinned}
       />

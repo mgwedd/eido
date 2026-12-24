@@ -4,6 +4,7 @@ import * as React from "react"
 import { flushSync } from "react-dom"
 import { useSearchParams } from "next/navigation"
 import { ArrowUp, Folder, LayoutGrid, MessageSquare } from "lucide-react"
+import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import {
@@ -990,18 +991,19 @@ export function AskView() {
     setProposals((previous) => ({ ...previous, [index]: loaded }))
     recount()
   }
-  async function sign(index: number) {
+  async function sign(index: number, strength: AccessConfirm) {
     if (lock.current || latest?.turn.status !== "ready") return
     const ceremony = latest.turn.result.proposals?.[index]?.ceremony
     if (
       ceremony === undefined ||
       !signedOnCard(ceremony) ||
-      settings[index]?.status === "saved"
+      settings[index]?.status === "saved" ||
+      settings[index]?.status === "closed"
     )
       return
     lock.current = true
     setSettings((previous) => ({ ...previous, [index]: { status: "signing" } }))
-    const outcome = await signProposal(ceremony)
+    const outcome = await signProposal(ceremony, strength)
     lock.current = false
     setSettings((previous) => ({ ...previous, [index]: outcome }))
   }
@@ -1046,7 +1048,7 @@ export function AskView() {
                   settings,
                   busy,
                   onPropose: (index) => void propose(index),
-                  onSign: (index) => void sign(index),
+                  onSign: (index, strength) => void sign(index, strength),
                 }}
                 offline={offline}
                 inputRef={inputRef}

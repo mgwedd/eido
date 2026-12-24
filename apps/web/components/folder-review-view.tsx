@@ -1,9 +1,13 @@
 "use client"
 
-import { Link2, ScanFace, TriangleAlert, WifiOff } from "lucide-react"
+import { Link2, TriangleAlert, WifiOff } from "lucide-react"
 import * as React from "react"
 
-import type { GateFileRootsRequest } from "@eido/schemas"
+import type {
+  AccessConfirm,
+  GateFileRoots,
+  GateFileRootsRequest,
+} from "@eido/schemas"
 import { Alert, AlertDescription, AlertTitle } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -15,8 +19,11 @@ import {
   TableHeader,
   TableRow,
 } from "@eido/ui/components/table"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
+import { closeSetting, outcomeMessage } from "@/lib/ask-settings"
+import { changeStrength } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
@@ -48,8 +55,8 @@ import { loadFileRoots } from "@/lib/settings"
 type FolderReviewState =
   | { status: "preparing" }
   | { status: "empty"; edited: boolean }
-  | { status: "review"; folders: PreparedFolders }
-  | { status: "waiting"; folders: PreparedFolders }
+  | { status: "review"; folders: PreparedFolders; strength: AccessConfirm }
+  | { status: "waiting"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "cancelled" }
   | { status: "saved" }
   | { status: "failed"; message: string; unreachable: boolean }
@@ -77,16 +84,24 @@ function useFolderReview(edited: boolean, device?: FileRootsDevice) {
     const settle = (next: FolderReviewState) => {
       if (!controller.signal.aborted) setState(next)
     }
-    /** The edited list the editor kept, else the signed list; undefined once settled. */
-    const requested = async (): Promise<GateFileRootsRequest | undefined> => {
-      if (edited) {
-        const draft = readDraft()
-        if (draft === undefined) settle({ status: "empty", edited })
-        return draft
-      }
+    /**
+     * The list to review and the one in force to compare it with: the edited list the editor kept,
+     * else the one in force again. Undefined once settled.
+     */
+    const requested = async (): Promise<
+      { request: GateFileRootsRequest; before?: GateFileRoots } | undefined
+    > => {
+      const draft = edited ? readDraft() : undefined
+      if (edited && draft === undefined)
+        return void settle({ status: "empty", edited })
       const signed = await loadFileRoots(controller.signal)
       if (controller.signal.aborted) return undefined
       if (signed.status === "unauthenticated") return void toUnlock()
+      if (draft !== undefined)
+        // Without the list in force the change counts as one that opens something.
+        return signed.status === "ready"
+          ? { request: draft, before: signed.value }
+          : { request: draft }
       if (signed.status === "offline")
         return void settle({
           status: "failed",
@@ -101,14 +116,24 @@ function useFolderReview(edited: boolean, device?: FileRootsDevice) {
         })
       if (signed.value.roots.length === 0)
         return void settle({ status: "empty", edited })
-      return requestFromSigned(signed.value)
+      return { request: requestFromSigned(signed.value), before: signed.value }
     }
     void (async () => {
-      const request = await requested()
-      if (request === undefined) return
+      const list = await requested()
+      if (list === undefined) return
+      const { request, before } = list
       const prepared = await prepareFileRoots(request, controller.signal)
       if (controller.signal.aborted) return
-      if (prepared.ok) settle({ status: "review", folders: prepared.value })
+      if (prepared.ok)
+        settle({
+          status: "review",
+          folders: prepared.value,
+          strength: changeStrength(
+            "file-roots",
+            before,
+            prepared.value.prepared.roots
+          ),
+        })
       else if (prepared.expired) toUnlock()
       else
         settle({
@@ -124,11 +149,32 @@ function useFolderReview(edited: boolean, device?: FileRootsDevice) {
 
   const sign = React.useCallback(() => {
     if (state.status !== "review") return
+    const { folders, strength } = state
     const controller = new AbortController()
     signing.current = controller
-    setState({ status: "waiting", folders: state.folders })
+    setState({ status: "waiting", folders, strength })
+    if (strength === "tap") {
+      void closeSetting("file-roots", folders.prepared.roots).then(
+        (outcome) => {
+          if (outcome.status === "closed") {
+            clearDraft()
+            setState({ status: "saved" })
+            connectionsChanged()
+          } else if (outcome.status === "opens")
+            setState({ status: "review", folders, strength: "passkey" })
+          else if (outcome.status === "expired") toUnlock()
+          else
+            setState({
+              status: "failed",
+              message: outcomeMessage(outcome).text,
+              unreachable: outcome.status === "unreachable",
+            })
+        }
+      )
+      return
+    }
     void signFileRoots(
-      state.folders,
+      folders,
       device ?? browserFileRootsDevice(),
       controller.signal
     ).then((outcome) => {
@@ -276,10 +322,6 @@ function FolderTable({ folders }: { folders: readonly ReviewFolder[] }) {
   )
 }
 
-function signLabel(label: AuthenticatorLabel) {
-  return label === "passkey" ? "Sign with passkey" : `Sign with ${label}`
-}
-
 function FolderReviewBody({
   state,
   label,
@@ -333,40 +375,52 @@ function FolderReviewBody({
     case "waiting": {
       const { folders, challenge } = state.folders
       const waiting = state.status === "waiting"
+      const tap = state.strength === "tap"
       return (
         <>
           <p role="status" className="text-sm text-muted-foreground">
-            {waiting
-              ? `Waiting for ${authenticatorCopy(label).waitingFor}…`
-              : `${plural(folders.length, "folder", "folders")} · check each one as the host sees it, then sign.`}
+            {tap
+              ? `${plural(folders.length, "folder", "folders")} left. Nothing is added, so no passkey is needed.`
+              : waiting
+                ? `Waiting for ${authenticatorCopy(label).waitingFor}…`
+                : `${plural(folders.length, "folder", "folders")} · check each one as the host sees it, then sign.`}
           </p>
           <LinkBanner folders={folders} />
           <FolderCards folders={folders} />
           <FolderTable folders={folders} />
           <div className="flex flex-col gap-3 border-t pt-4">
             <div className="flex flex-col gap-1">
-              <h3 className="text-sm font-semibold">What you sign</h3>
+              <h3 className="text-sm font-semibold">
+                {tap ? "What changes" : "What you sign"}
+              </h3>
               <p className="text-sm text-muted-foreground">
                 The gate replaces the whole list. Folders not listed here stop
                 being readable.
               </p>
-              <p className="text-sm">
-                <span className="text-muted-foreground">Challenge · </span>
-                <span className="font-mono">{challengeCode(challenge)}</span>
-              </p>
+              {tap ? null : (
+                <p className="text-sm">
+                  <span className="text-muted-foreground">Challenge · </span>
+                  <span className="font-mono">{challengeCode(challenge)}</span>
+                </p>
+              )}
             </div>
             <div className="flex flex-col-reverse gap-2 @md:flex-row @md:justify-end">
-              <Button variant="ghost" className="min-h-11" onClick={onCancel}>
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                disabled={tap && waiting}
+                onClick={onCancel}
+              >
                 Cancel
               </Button>
-              <Button
+              <ConfirmButton
+                strength={state.strength}
+                action={tap ? "Save" : "Sign"}
                 className="min-h-11"
-                disabled={waiting || !reachable}
-                onClick={onSign}
-              >
-                <ScanFace aria-hidden />
-                {signLabel(label)}
-              </Button>
+                busy={waiting}
+                disabled={!reachable}
+                onConfirm={onSign}
+              />
             </div>
           </div>
         </>

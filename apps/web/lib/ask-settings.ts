@@ -1,8 +1,11 @@
 import {
+  validateGateInferenceRoutes,
   validateGateInferenceRoutesPrepared,
   validateGateInferenceRoutesSaved,
+  validateGateSettingsTools,
   validateGateSettingsToolsPrepared,
   validateGateSettingsToolsSaved,
+  type AccessConfirm,
   type AskSettingsProposal,
   type GateInferenceRoutes,
   type GateSettingsTools,
@@ -11,7 +14,14 @@ import {
 import { canonicalize, sha256 } from "@/lib/approval/canonical"
 import { checkedRoutes } from "@/lib/admin/inference"
 import { controlChallenge, submitControl } from "@/lib/admin/control"
-import { callGate } from "@/lib/admin/gate"
+import { callGate, type GateOutcome } from "@/lib/admin/gate"
+import {
+  changeStrength,
+  narrow,
+  opensAfterAll,
+  type NarrowTarget,
+  type NarrowValues,
+} from "@/lib/narrow"
 
 // Settings proposals from the Ask panel (issues 1163 and 1192, ADR 0015). Core only proposes; this
 // device runs the ceremony. A tool-limit change is a `policy.set` on target `settings-tools` over
@@ -25,9 +35,14 @@ const TOOLS_COMPLETE_PATH = "/permissions/tools/complete"
 const ROUTES_PREPARE_PATH = "/inference/routes/prepare"
 const ROUTES_COMPLETE_PATH = "/inference/routes/complete"
 
-/** What signing a tool-limit proposal came to. `mismatch`: the gate prepared another change. */
+/**
+ * What saving a setting came to. `closed`: it only took something away and is in force, unsigned.
+ * `opens`: the gate wants the passkey for it after all. `mismatch`: the gate prepared another change.
+ */
 export type ToolLimitOutcome =
   | { status: "saved" }
+  | { status: "closed" }
+  | { status: "opens" }
   | { status: "cancelled" }
   | { status: "mismatch" }
   | { status: "expired" }
@@ -126,20 +141,60 @@ export function signedOnCard(ceremony: Ceremony): ceremony is CardCeremony {
   )
 }
 
-/** Runs the card's ceremony: prepare, check on this device, passkey, complete. */
-export function signProposal(
-  ceremony: CardCeremony
+/** Stores a setting that only takes something away, on a tap. */
+export async function closeSetting<T extends NarrowTarget>(
+  target: T,
+  value: NarrowValues[T]
 ): Promise<ToolLimitOutcome> {
-  return ceremony.target === "settings-tools"
-    ? signToolLimits(ceremony.payload)
+  const outcome = await narrow(target, value)
+  if (outcome.kind === "ok") return { status: "closed" }
+  return opensAfterAll(outcome) ? { status: "opens" } : failedOutcome(outcome)
+}
+
+/**
+ * How the card's change is confirmed: compared with the setting in force, a change that only takes
+ * something away is a tap. A setting that cannot be read leaves it on the passkey.
+ */
+export async function proposalStrength(
+  ceremony: CardCeremony,
+  signal: AbortSignal
+): Promise<AccessConfirm> {
+  if (ceremony.target === "settings-tools") {
+    const now = await callGate(
+      "/permissions/tools",
+      validateGateSettingsTools,
+      {
+        signal,
+      }
+    )
+    return changeStrength(ceremony.target, valueOf(now), ceremony.payload)
+  }
+  const now = await callGate("/inference/routes", validateGateInferenceRoutes, {
+    signal,
+  })
+  return changeStrength(ceremony.target, valueOf(now), ceremony.payload)
+}
+
+const valueOf = <T>(outcome: GateOutcome<T>): T | undefined =>
+  outcome.kind === "ok" ? outcome.value : undefined
+
+/** Runs the card's change: a tap stores it, else prepare, check on this device, passkey, complete. */
+export function signProposal(
+  ceremony: CardCeremony,
+  strength: AccessConfirm
+): Promise<ToolLimitOutcome> {
+  if (ceremony.target === "settings-tools")
+    return strength === "tap"
+      ? closeSetting(ceremony.target, ceremony.payload)
+      : signToolLimits(ceremony.payload)
+  return strength === "tap"
+    ? closeSetting(ceremony.target, ceremony.payload)
     : signInferenceRoutes(ceremony.payload)
 }
 
-/** The outcome for a gate answer that was not a save. Shared with the Claude access page. */
+/** The outcome for a gate answer that was not a save. Shared with the pages of signed settings. */
 export function failedOutcome(
-  outcome:
-    | { kind: "unreachable" | "expired" | "step-up" | "invalid" }
-    | { kind: "refused"; message?: string }
+  outcome: Exclude<GateOutcome<unknown>, { kind: "ok" }>
 ): ToolLimitOutcome {
   switch (outcome.kind) {
     case "unreachable":
@@ -164,6 +219,13 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
   switch (outcome.status) {
     case "saved":
       return { role: "status", text: "Signed and saved." }
+    case "closed":
+      return { role: "status", text: "Done. It took effect at once." }
+    case "opens":
+      return {
+        role: "alert",
+        text: "This opens something, so it needs your passkey. Nothing changed.",
+      }
     case "cancelled":
       return {
         role: "status",

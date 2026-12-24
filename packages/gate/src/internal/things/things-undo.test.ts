@@ -13,6 +13,7 @@ import {
   loggedText,
   manifest,
   setup,
+  signedAccess,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import {
@@ -57,7 +58,13 @@ function ready(
 ) {
   s ??= setup([thingsManifest()])
   const { db, policy } = s
-  const proposed = propose(db, policy, { intent, origin: "reactive" })
+  // Only a connector's to-do changes may run unasked, so the "auto" ones are the connector's.
+  if (tier === "auto") signedAccess(db, { dial: 3 })
+  const proposed = propose(db, policy, {
+    intent,
+    origin: "reactive",
+    ...(tier === "auto" ? { party: "claude" } : {}),
+  })
   if (!proposed.ok) throw new Error(proposed.code)
   const id = proposed.intentId
   db.prepare("UPDATE intents SET tier=? WHERE id=?").run(tier, id)

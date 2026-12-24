@@ -6,8 +6,8 @@ import type {
 import {
   alteredApproval,
   discardAltered,
-  resendSigned,
-  signedIntent,
+  resendApproved,
+  approvedIntent,
 } from "../altered-approval"
 import type { AlteredRefusal } from "../altered-approval"
 import { issueNonce } from "../approvals"
@@ -97,7 +97,7 @@ export async function resendAltered(
 ): Promise<Reply> {
   const bad = await badRequest(request, id)
   if (bad !== undefined) return bad
-  const intent = signedIntent(state.db, id)
+  const intent = approvedIntent(state.db, id)
   let messagesRefusal: MessagesSendRefusalCode | undefined
   if (intent?.kind === "messages.send") {
     // The conversation may have changed since they approved it, as for a new proposal.
@@ -115,7 +115,7 @@ export async function resendAltered(
       )
     }
   }
-  const result = resendSigned(state.db, state.policy, id, messagesRefusal)
+  const result = resendApproved(state.db, state.policy, id, messagesRefusal)
   if (!result.ok) return refusal(result.code)
   if (result.created) state.push?.notifyPending()
   return prepared(state, issueNonce(state.db, result.intentId))

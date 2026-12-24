@@ -6,7 +6,7 @@ import type { GateRecoveryWindow } from "@eido/schemas"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
-import { AuthenticatorIcon } from "@/components/authenticator-icon"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyPanel } from "@/components/recovery-key-card"
 import {
   DelayProgress,
@@ -139,17 +139,16 @@ function RecoveryCancelCard({
             </>
           ) : null}
           <WindowTimes window={pending.window} />
-          <Button
+          <ConfirmButton
             type="button"
+            strength="passkey"
+            action="Cancel recovery"
             size="lg"
             variant="destructive"
-            disabled={pending.cancelling}
-            onClick={onCancel}
+            busy={pending.cancelling}
+            onConfirm={onCancel}
             className="h-12 rounded-xl"
-          >
-            <AuthenticatorIcon />
-            Cancel recovery
-          </Button>
+          />
           <p className="text-xs text-muted-foreground">
             Cancelling asks for your passkey and replaces your recovery key.
           </p>

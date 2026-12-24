@@ -36,6 +36,7 @@ export {
   validateGateConnectorRemoved,
   validateGateConnectorSettings,
   validateGateControlDenyReason,
+  validateGateControlNarrow,
   validateGateControlPrepared,
   validateGateControlStatus,
   validateGateCredentialStatus,
@@ -81,6 +82,22 @@ export {
   validateGateEnrolOptionsRequest,
   validateGateEnrolRequest,
   validateGateEnrolled,
+  validateAccessArea,
+  validateAccessHide,
+  validateGateAccessRules,
+  validateAccessTopicMatches,
+  validateAccessTryAnswer,
+  validateAccessTryRequest,
+  validateGateAccessCompletion,
+  validateGateAccessPrepared,
+  validateGateAccessSuggestion,
+  validateGateAccessSuggestionAnswer,
+  validateGateAccessValue,
+  validateGateAccessView,
+  validateGateAssistantLookFacts,
+  validateGateAssistantLookTexts,
+  validatePasswordNotice,
+  validatePasswordNoticeAnswer,
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
@@ -368,3 +385,63 @@ export type {
   LoggerOptions,
   RecordOptions,
 } from "./log/record"
+export {
+  ACCESS_AREAS,
+  ACCESS_DIAL,
+  ACCESS_HIDES,
+  ACCESS_PARTIES,
+  ASSISTANT_KINDS,
+  CLOSED_RULES,
+  KIND_ACCESS,
+  confirmFor,
+  dialLevel,
+  mostAct,
+} from "./access/model"
+export type {
+  AccessAct,
+  AccessConfirm,
+  AccessLevel,
+  AccessParty,
+  AccessZone,
+  KindAccess,
+} from "./access/model"
+export {
+  TOPIC_CLOSES,
+  TOPIC_OPENS,
+  accessChanges,
+  accessRulesProblem,
+  areaThing,
+  decide,
+  groupThing,
+  itemThing,
+  joinReading,
+  noWider,
+  opensAccess,
+  widest,
+} from "./access/decide"
+export type {
+  AccessChange,
+  AccessDecision,
+  AccessMatch,
+  AccessPlace,
+} from "./access/decide"
+export { TOPIC_UNJUDGED, groupsOf } from "./access/groups"
+export {
+  foldText,
+  holdsPassword,
+  maskText,
+  maskedText,
+  sensitiveText,
+} from "./access/mask"
+export type { AccessSegment, HiddenKind, MaskOptions } from "./access/mask"
+export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
+export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
+export {
+  ACT_WORDS,
+  AREA_WORDS,
+  HIDE_WORDS,
+  dialName,
+  hideWords,
+  levelWords,
+  seeWords,
+} from "./access/words"

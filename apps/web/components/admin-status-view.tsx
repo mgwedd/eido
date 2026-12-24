@@ -736,9 +736,9 @@ function AdminStatusView({ size = "full" }: { size?: ThingSize }) {
   async function act(verb: StackVerb, names: readonly ControlledPart[]) {
     setActing({ verb, names })
     setNotice(null)
-    const result = await admin.elevated(
-      `${VERBS[verb]} ${partList(names)}`,
-      () => requestJob(verb, names)
+    const confirm = verb === "stop" ? admin.closing : admin.elevated
+    const result = await confirm(`${VERBS[verb]} ${partList(names)}`, () =>
+      requestJob(verb, names)
     )
     setActing(null)
     if (result.kind === "ok") {
@@ -757,7 +757,8 @@ function AdminStatusView({ size = "full" }: { size?: ThingSize }) {
   async function toggleLogin(enabled: boolean) {
     setLoginPending(true)
     setNotice(null)
-    const result = await admin.elevated(
+    const confirm = enabled ? admin.elevated : admin.closing
+    const result = await confirm(
       enabled ? "Start eido at login" : "Stop starting eido at login",
       () => setLoginItem(enabled)
     )

@@ -1,7 +1,9 @@
 "use client"
 
-import { ScanFace, WifiOff } from "lucide-react"
+import { WifiOff } from "lucide-react"
 import * as React from "react"
+
+import type { AccessConfirm } from "@eido/schemas"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
@@ -15,7 +17,10 @@ import {
   TableRow,
 } from "@eido/ui/components/table"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { useReachability } from "@/components/reachability"
+import { closeSetting, outcomeMessage } from "@/lib/ask-settings"
+import { changeStrength } from "@/lib/narrow"
 import {
   ChangeChip,
   ConversationName,
@@ -38,13 +43,18 @@ import {
   prepareAllowlist,
   reviewRows,
   signAllowlist,
+  signedGuids,
   type MessagesDevice,
   type PreparedAllowlist,
   type ReviewRow,
 } from "@/lib/messages-conversations"
 import { clearMessagesDraft, readMessagesDraft } from "@/lib/messages-draft"
 
-type ReviewList = { rows: readonly ReviewRow[]; list: PreparedAllowlist }
+type ReviewList = {
+  rows: readonly ReviewRow[]
+  list: PreparedAllowlist
+  strength: AccessConfirm
+}
 
 type MessagesReviewState =
   | { status: "preparing" }
@@ -107,6 +117,11 @@ function useMessagesReview(device?: MessagesDevice) {
           refused: false,
           rows: reviewRows(load.conversations, request),
           list: prepared.value,
+          strength: changeStrength(
+            "messages-conversations",
+            allowlistFrom(load.conversations, signedGuids(load.conversations)),
+            prepared.value.prepared.allowlist
+          ),
         })
       else if (prepared.expired) toUnlock()
       else
@@ -123,10 +138,36 @@ function useMessagesReview(device?: MessagesDevice) {
 
   const sign = React.useCallback(() => {
     if (state.status !== "review") return
-    const { rows, list } = state
+    const { rows, list, strength } = state
+    const review = { rows, list, strength }
     const controller = new AbortController()
     signing.current = controller
-    setState({ status: "waiting", rows, list })
+    setState({ status: "waiting", ...review })
+    if (strength === "tap") {
+      void closeSetting("messages-conversations", list.prepared.allowlist).then(
+        (outcome) => {
+          if (outcome.status === "closed") {
+            clearMessagesDraft()
+            setState({ status: "signed", ...review })
+            connectionsChanged()
+          } else if (outcome.status === "opens")
+            setState({
+              status: "review",
+              refused: false,
+              ...review,
+              strength: "passkey",
+            })
+          else if (outcome.status === "expired") toUnlock()
+          else
+            setState({
+              status: "failed",
+              message: outcomeMessage(outcome).text,
+              unreachable: outcome.status === "unreachable",
+            })
+        }
+      )
+      return
+    }
     void signAllowlist(
       list,
       device ?? browserMessagesDevice(),
@@ -135,13 +176,13 @@ function useMessagesReview(device?: MessagesDevice) {
       if (cancelled.current) return
       if (outcome.ok) {
         clearMessagesDraft()
-        setState({ status: "signed", rows, list })
+        setState({ status: "signed", ...review })
         connectionsChanged()
       } else if (outcome.expired) toUnlock()
       else if ("cancelled" in outcome)
-        setState({ status: "review", refused: false, rows, list })
+        setState({ status: "review", refused: false, ...review })
       else if ("refused" in outcome)
-        setState({ status: "review", refused: true, rows, list })
+        setState({ status: "review", refused: true, ...review })
       else
         setState({
           status: "failed",
@@ -162,9 +203,6 @@ function useMessagesReview(device?: MessagesDevice) {
 
   return { state, sign, cancel }
 }
-
-const signLabel = (label: AuthenticatorLabel) =>
-  label === "passkey" ? "Sign with passkey" : `Sign with ${label}`
 
 function ReviewRows({
   rows,
@@ -284,11 +322,17 @@ function MessagesReviewBody({
   const { rows, list } = state
   const waiting = state.status === "waiting"
   const signed = state.status === "signed"
+  const tap = state.strength === "tap"
+  const allowed = plural(allowedCount(rows), "conversation", "conversations")
   const subtitle = signed
-    ? "Signed. Allowed conversations updated."
-    : waiting
-      ? `Waiting for ${authenticatorCopy(label).waitingFor}…`
-      : `${plural(allowedCount(rows), "conversation", "conversations")} will be allowed · check the list, then sign.`
+    ? tap
+      ? "Allowed conversations updated."
+      : "Signed. Allowed conversations updated."
+    : tap
+      ? `${allowed} will stay allowed. Nothing is added, so no passkey is needed.`
+      : waiting
+        ? `Waiting for ${authenticatorCopy(label).waitingFor}…`
+        : `${allowed} will be allowed · check the list, then sign.`
   return (
     <>
       <p role="status" className="text-sm text-muted-foreground">
@@ -305,7 +349,9 @@ function MessagesReviewBody({
       <ReviewRows rows={rows} compact={compact} />
       {compact ? null : (
         <div className="flex flex-col gap-1">
-          <h3 className="text-sm font-semibold">What you sign</h3>
+          <h3 className="text-sm font-semibold">
+            {tap ? "What changes" : "What you sign"}
+          </h3>
           <p className="text-sm text-muted-foreground">
             The gate replaces the whole list. Conversations not listed here stop
             being readable.
@@ -313,12 +359,16 @@ function MessagesReviewBody({
         </div>
       )}
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <p className="text-sm">
-          <span className="text-muted-foreground">
-            {compact ? "Challenge " : "Challenge · "}
-          </span>
-          <span className="font-mono">{challengeCode(list.challenge)}</span>
-        </p>
+        {tap ? (
+          <span />
+        ) : (
+          <p className="text-sm">
+            <span className="text-muted-foreground">
+              {compact ? "Challenge " : "Challenge · "}
+            </span>
+            <span className="font-mono">{challengeCode(list.challenge)}</span>
+          </p>
+        )}
         <div className="flex flex-col-reverse gap-2 md:flex-row">
           {signed ? (
             <Button className="min-h-11" onClick={onDone}>
@@ -326,18 +376,22 @@ function MessagesReviewBody({
             </Button>
           ) : (
             <>
-              <Button variant="ghost" className="min-h-11" onClick={onCancel}>
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                disabled={tap && waiting}
+                onClick={onCancel}
+              >
                 Cancel
               </Button>
-              <Button
+              <ConfirmButton
+                strength={state.strength}
+                action={tap ? "Save" : "Sign"}
                 className="min-h-11"
-                disabled={waiting || !reachable}
-                aria-busy={waiting}
-                onClick={onSign}
-              >
-                <ScanFace aria-hidden />
-                {waiting ? `Waiting for ${label}…` : signLabel(label)}
-              </Button>
+                busy={waiting}
+                disabled={!reachable}
+                onConfirm={onSign}
+              />
             </>
           )}
         </div>

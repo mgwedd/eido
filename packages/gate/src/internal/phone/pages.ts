@@ -16,6 +16,7 @@ import { permissionTiers } from "../policy"
 import { listPasskeys } from "../credentials"
 import { readBackupStatus } from "../backup-status"
 import { describeIntent, describeTransition } from "../audit-description"
+import { UNDOABLE_KINDS } from "../decisions/places"
 import { isUnsafeInverse } from "../executor"
 import { sessionCredential, sessionToken } from "../sessions"
 import type { Clock } from "../sessions"
@@ -61,8 +62,12 @@ function undoAlwaysRefused(row: Record<string, unknown>): boolean {
 // to every retry), so a claimed attempt without a result is not offered again. A refusal the
 // executor makes before claiming (its `UNCLAIMED_UNDO_REFUSALS`) leaves no attempt row, so Undo
 // stays offered and a retry can succeed (#846).
+const UNDOABLE = UNDOABLE_KINDS.map((kind) => `'${kind}'`).join(", ")
 const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
-  EXISTS (
+  (EXISTS (
+    SELECT 1 FROM tap_approvals p JOIN intents i ON i.id = p.intent_id
+    WHERE p.intent_id = a.target AND p.payload_hash = i.payload_hash AND p.decided_at <= a.ts
+  ) OR EXISTS (
     SELECT 1 FROM approvals p
     JOIN approval_nonces n ON n.nonce = p.nonce AND n.intent_id = p.intent_id
     JOIN credentials c ON c.credential_id = p.credential_id
@@ -72,10 +77,10 @@ const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
       AND n.used_at IS NOT NULL
       AND (c.revoked_at IS NULL OR c.revoked_at >= p.decided_at)
       AND p.decided_at <= a.ts
-  ) AS approved,
+  )) AS approved,
   CASE WHEN u.intent_id IS NOT NULL THEN 'done'
        WHEN t.intent_id IS NOT NULL THEN 'none'
-       WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND (i.kind = 'file.delete' OR i.kind LIKE 'things.%'))) THEN 'available'
+       WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND i.kind IN (${UNDOABLE}))) THEN 'available'
        ELSE 'none' END AS undo,
   e.inverse_op AS inverse_op, i.payload_json AS payload_json,
   v.to_state AS to_state, v.reason AS reason,

@@ -2,7 +2,7 @@ import { validateIntent } from "@eido/schemas"
 import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
-import { signedCopy } from "../altered-approval"
+import { approvedCopy } from "../altered-approval"
 import { intentBindings } from "../connectors"
 import { ALTERED_DISCARDED } from "../intents"
 import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
@@ -31,16 +31,18 @@ const ATTEMPT =
   "a.actor = 'executor' AND (a.action = 'execute' OR a.action LIKE 'execute.%' OR a.action = 'alert.hash_mismatch')"
 
 /**
- * Signed approvals no executor audit row exists for: the gate stopped between the approval and
+ * Approvals, by passkey or by tap, no executor audit row exists for: the gate stopped between the approval and
  * the write, which a batch waiting its turn can meet. `claimed` says the write had been claimed,
  * so it may have been sent; without a claim nothing was.
  */
 const NEVER_RECORDED = `SELECT i.id, i.kind, i.payload_json, p.decided_at AS ts,
    EXISTS (SELECT 1 FROM execution_attempts e
            WHERE e.intent_id = i.id AND e.direction = 'execute') AS claimed
- FROM intents i JOIN approvals p ON p.intent_id = i.id
- WHERE i.tier = 'approval' AND i.state = 'approved'
-   AND p.decision = 'approved' AND p.signature IS NOT NULL
+ FROM intents i JOIN (
+   SELECT intent_id, decided_at FROM approvals WHERE decision = 'approved' AND signature IS NOT NULL
+   UNION ALL SELECT intent_id, decided_at FROM tap_approvals
+ ) p ON p.intent_id = i.id
+ WHERE i.tier = 'approval' AND i.state = 'approved' AND i.kind <> 'confirm.field'
    AND NOT EXISTS (
      SELECT 1 FROM audit_log a WHERE a.target = i.id AND ${ATTEMPT})
  ORDER BY p.decided_at DESC LIMIT ?`
@@ -86,7 +88,7 @@ function namedBy(
   row: Record<string, unknown>
 ): string {
   if (code !== "hash_mismatch") return String(row["payload_json"])
-  const copy = signedCopy(db, String(row["id"]))
+  const copy = approvedCopy(db, String(row["id"]))
   return copy.ok ? copy.json : ""
 }
 

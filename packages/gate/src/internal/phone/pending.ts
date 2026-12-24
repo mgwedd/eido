@@ -1,8 +1,8 @@
 import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
-import { BATCH_KINDS } from "../batch-kinds"
-import { isRemoteIntent, pendingIntents } from "../intents"
+import { plansKind } from "../batch-kinds"
+import { isRemoteIntent, pendingIntents, putUpAgain } from "../intents"
 
 type Summary = GatePendingIntentList["intents"][number]
 
@@ -19,14 +19,14 @@ function titleOf(args: Intent["args"]): string | undefined {
 
 /**
  * What a list may call one stored intent: the title in its payload and the to-do it is about, only
- * for the owner's own to-dos, reminders and events (`BATCH_KINDS`). None when the payload no longer
+ * for the owner's own to-dos, reminders and events (`plansKind`). None when the payload no longer
  * checks out.
  */
 export function displayOf(
   intentKind: string,
   payloadJson: string
 ): Pick<Summary, "title" | "thingsTodoId"> {
-  if (!BATCH_KINDS.has(intentKind)) return {}
+  if (!plansKind(intentKind)) return {}
   let checked: ReturnType<typeof validateIntent>
   try {
     checked = validateIntent(JSON.parse(payloadJson))
@@ -64,7 +64,7 @@ function eventOf(payloadJson: string): Pick<Summary, "event"> {
 
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
- * (`BATCH_KINDS`), the title in the payload and the id of the to-do it is about, so a list says
+ * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
  * what waits, when a new event would be, and for any kind that a remote assistant proposed it. Only
  * the phone listener adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
@@ -83,6 +83,7 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
       ...(isRemoteIntent(db, summary.id)
         ? { rationaleFrom: "gate" as const }
         : {}),
+      ...(putUpAgain(db, summary.id) ? { confirm: "passkey" as const } : {}),
       ...(payload === undefined
         ? {}
         : { ...displayOf(summary.kind, payload), ...eventOf(payload) }),
