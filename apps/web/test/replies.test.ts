@@ -395,6 +395,11 @@ describe("lib/replies", () => {
       ]
       expect(url).toBe("/api/core/obligations/7/resolve")
       expect(init.method).toBe("POST")
+      // Core answers 415 to a change that is not JSON and 422 to a body that is not {}.
+      expect(new Headers(init.headers).get("content-type")).toBe(
+        "application/json"
+      )
+      expect(init.body).toBe("{}")
     })
 
     it.each([

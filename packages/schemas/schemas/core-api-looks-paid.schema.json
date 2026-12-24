@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiLooksPaid",
+  "description": "A bank payment that seems to have paid an open bill: posted money out of exactly its amount and currency, near its due date, to a payee that shares a word with its party, when nothing else fits. Worked out by code when the bill is read, never stored, and it never changes the bill: only the owner marks it paid. Absent when anything is missing or ambiguous. `amountCents` is positive; `payee` is the bank's own description; `paidOn` is the day the bank posted it.",
+  "type": "object",
+  "properties": {
+    "amountCents": { "type": "integer", "minimum": 1 },
+    "currency": { "type": "string", "minLength": 1 },
+    "payee": { "type": "string", "minLength": 1 },
+    "paidOn": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    }
+  },
+  "required": ["amountCents", "currency", "payee", "paidOn"],
+  "additionalProperties": false
+}

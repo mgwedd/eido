@@ -94,11 +94,15 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - One brief is made a day, at the first minute past 07:00 in your timezone, from the ledger, with no model call.
 - After core starts, or the Mac was asleep for more than about 3 minutes, a brief that is due waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted, so it is not made from yesterday's data. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
 - `GET /brief/latest`, which Today shows, leaves out a line once its obligation is done or dismissed or its extraction is confirmed, and "3 more" counts only what is still open. When everything is settled the brief says so. The stored brief keeps every line, and `GET /brief/:date` serves it as it was made.
+- A bill that looks paid (below) keeps its line and its place in the brief, with "looks paid Oct 28" after it. It is not left out: the match is a hint, and a bill dropped from the brief by mistake would be a missed payment.
 
 ## Due soon and the Ledger
 
 - Due soon on Today shows the 5 rows due first (3 on a phone) and always everything due today and tomorrow. "14 more" opens the rest in the Ledger. The date on Today, "Today", "Tomorrow" and "2 days overdue" are counted in your profile's time zone, as the brief is, wherever the phone is. With no time zone in your profile, the phone's date counts.
 - The Ledger leaves out the version of a Things to-do that an edit replaced. A to-do you or Things dismissed is still listed.
+- **Looks paid.** When the bank shows the payment of an open bill, the bill says so in Due soon and in the Ledger: "Looks paid: $186.00 to RIVERSIDE ELEC on Oct 28", with "Mark as paid" and "Not paid". Eido never closes a bill by itself. "Mark as paid" is the ordinary change to done, recorded in the audit log, and "Undo" reopens it until you leave the page. "Not paid" hides the suggestion on that device and changes nothing else; a payment on another day is a new suggestion.
+- The match is worked out by code each time the list is read, from the stored bank transactions (`packages/core/src/ledger/looks-paid.ts`). It uses no model, stores nothing, and goes to no model, notification or assistant tool. A payment fits when it is posted money out of exactly the bill's amount and currency, from an account of the bill's entity, from 30 days before the due date to 7 days after it and not before the date of the bill, and the bank's description shares a word with the bill's party (words like "payment", "online" or "bank" do not count).
+- Eido says nothing when anything else could be the answer: a second payment of that amount in the window in any account, another bill of that amount (a done one too, or an unpaid one up to 60 days late), the same amount coming back in (a refund, a returned payment, a transfer between your own accounts), a bill with no amount, party or due date, or a pending payment. So a card payment is not matched when the card's own account is synced too, since the same amount arrives there.
 
 ## Ask panel
 
