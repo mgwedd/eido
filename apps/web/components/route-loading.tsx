@@ -1,4 +1,5 @@
 import {
+  AccessEditorSkeleton,
   ActivityRowsSkeleton,
   AdminConnectorsSkeleton,
   AdminDevSkeleton,
@@ -236,6 +237,19 @@ export function SignedSettingsLoading() {
         <Skeleton className="h-40 w-full" />
         <Skeleton className="h-40 w-full" />
       </div>
+    </RouteSkeleton>
+  )
+}
+
+/** The access editor: title, the dial, then the graph with its panel beside it. */
+export function AccessLoading() {
+  return (
+    <RouteSkeleton>
+      <div className="flex flex-col gap-1">
+        <Skeleton className="h-11 w-24" />
+        <PageHeaderSkeleton />
+      </div>
+      <AccessEditorSkeleton />
     </RouteSkeleton>
   )
 }

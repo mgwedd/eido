@@ -231,6 +231,20 @@ export const SETTINGS_SECTIONS = [
 ] as const satisfies readonly SettingsSection[]
 
 /** The signed-in SimpleFIN accounts rows. */
+/** The dial's strip, the graph and the panel, at the size the editor takes. */
+export function AccessEditorSkeleton() {
+  return (
+    <div className="flex flex-col gap-4 rounded-xl border p-4">
+      <Skeleton className="h-11 w-full" />
+      <Skeleton className="h-16 w-full" />
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_23rem]">
+        <Skeleton className="h-96 w-full" />
+        <Skeleton className="h-96 w-full" />
+      </div>
+    </div>
+  )
+}
+
 export function SimpleFinRowsSkeleton() {
   return <SkeletonRows count={2} className="h-11" />
 }

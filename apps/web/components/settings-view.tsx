@@ -65,7 +65,6 @@ import {
   type Passkey,
   type SectionLoad,
 } from "@/lib/settings"
-import { describeKind } from "@/lib/today"
 import {
   balanceLine,
   loadSimpleFinAccounts,

@@ -99,9 +99,7 @@ function stubRevoke(answer: () => Promise<Response>) {
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       expect(url).toBe("/api/gate/passkeys/revoke")
-      sent.push(
-        JSON.parse(typeof init?.body === "string" ? init.body : "")
-      )
+      sent.push(JSON.parse(typeof init?.body === "string" ? init.body : ""))
       return answer()
     })
   )

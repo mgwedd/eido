@@ -1,0 +1,547 @@
+"use client"
+
+import * as React from "react"
+import {
+  Asterisk,
+  Banknote,
+  Bot,
+  Building2,
+  Calendar,
+  CircleCheck,
+  FileText,
+  Hash,
+  Laptop,
+  List,
+  Mail,
+  MessageSquare,
+  User,
+  type LucideIcon,
+} from "lucide-react"
+
+import {
+  ACCESS_AREAS,
+  areaThing,
+  type AccessArea,
+  type AccessDecision,
+  type AccessParty,
+  type GateAccessRules,
+} from "@eido/schemas"
+import { cn } from "@eido/ui/lib/utils"
+import {
+  groupOf,
+  levelAt,
+  levelText,
+  nameOf,
+  placeOf,
+  sameLevel,
+  shownExtras,
+  type AccessPair,
+} from "@/lib/access/draft"
+import {
+  alongLine,
+  graphLayout,
+  lineEnds,
+  lineGaps,
+  linePath,
+  lineWidth,
+  type Box,
+} from "@/lib/access/graph"
+
+const AREA_ICONS: Readonly<Record<AccessArea, LucideIcon>> = {
+  email: Mail,
+  texts: MessageSquare,
+  money: Banknote,
+  docs: FileText,
+  calendar: Calendar,
+  todos: CircleCheck,
+}
+
+const GROUP_ICONS = { person: User, company: Building2, topic: Hash } as const
+
+function iconOf(rules: GateAccessRules, thing: string): LucideIcon {
+  const group = groupOf(rules, thing)
+  if (group !== undefined) return GROUP_ICONS[group.kind]
+  const place = placeOf(rules, thing, "email")
+  return place.item === undefined ? AREA_ICONS[place.area] : Asterisk
+}
+
+/** What is selected: a pair, and which end of it asks the question the lines answer. */
+export type AccessSelection = AccessPair & {
+  by: "thing" | "party"
+  area: AccessArea
+}
+
+/** The width drawn before the first measure, and where nothing can be measured. */
+const START_WIDTH = 760
+const ROOM = 5
+const DRAG_FROM_PX = 8
+
+function useWidth(ref: React.RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = React.useState(START_WIDTH)
+  React.useLayoutEffect(() => {
+    const element = ref.current
+    if (element === null) return
+    const measure = () => {
+      if (element.clientWidth > 0) setWidth(element.clientWidth)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}
+
+type Line = {
+  pair: AccessPair
+  level: AccessDecision
+  was: AccessDecision
+}
+
+/** One result as a line: thickness is how much gets through, gaps are what is hidden. */
+function GraphLine({
+  line: { level, was },
+  from,
+  to,
+  index,
+  count,
+  spread,
+  quiet,
+  small,
+  onSelect,
+}: {
+  line: Line
+  from: Box
+  to: Box
+  index: number
+  count: number
+  spread: "from" | "to"
+  quiet: boolean
+  small: boolean
+  onSelect: () => void
+}) {
+  const [a, b] = lineEnds(from, to, index, count, spread)
+  const path = linePath(a, b)
+  const changed = !sameLevel(level, was)
+  const [x, y] = alongLine(a, b, small ? 0.2 : 0.18)
+  return (
+    <g
+      data-line={level.see === 0 && level.act === 0 ? "closed" : "open"}
+      className={cn(
+        "cursor-pointer fill-none stroke-current",
+        changed ? "text-confirm-foreground" : "text-foreground/80",
+        quiet && !changed && "opacity-50"
+      )}
+      onClick={onSelect}
+    >
+      <path d={path} className="stroke-transparent" strokeWidth={20} />
+      {changed && was.see > 0 ? (
+        <path
+          d={path}
+          className="stroke-muted-foreground opacity-35"
+          strokeWidth={lineWidth(was.see)}
+        />
+      ) : null}
+      {level.see > 0 ? (
+        <path
+          d={path}
+          strokeDasharray={lineGaps(level.hide.length)}
+          style={{ strokeWidth: lineWidth(level.see) }}
+          className="transition-[stroke-width] duration-200 motion-reduce:transition-none"
+        />
+      ) : level.act > 0 ? (
+        <path d={path} strokeWidth={1.5} strokeDasharray="1 5" />
+      ) : (
+        <path
+          d={`M${String(a[0])} ${String(a[1])}h${small ? "10" : "20"}m0 -7v14`}
+          strokeWidth={3}
+        />
+      )}
+      {level.act > 0 ? (
+        // An arrow back: it may change something. The ring is the stop where it asks first.
+        <g data-arrow={level.act} className="stroke-background" strokeWidth={2}>
+          <path
+            d={`M${String(x + 7)} ${String(y - 8)}l-13 8l13 8z`}
+            className="fill-current"
+          />
+          {level.act === 1 ? (
+            <circle
+              cx={x + 17}
+              cy={y}
+              r={6}
+              className="fill-background stroke-current"
+            />
+          ) : null}
+        </g>
+      ) : null}
+    </g>
+  )
+}
+
+/** The dot at the end of a node, to drag a line from or to tap at both ends. */
+function Port({
+  at,
+  armed,
+  onPress,
+}: {
+  at: readonly [number, number]
+  armed: boolean
+  onPress: (event: React.PointerEvent) => void
+}) {
+  return (
+    <span
+      aria-hidden
+      data-port
+      onPointerDown={onPress}
+      style={{ left: at[0] - 22, top: at[1] - 22 }}
+      className={cn(
+        "absolute flex size-11 cursor-crosshair touch-none items-center justify-center",
+        "after:size-3 after:rounded-full after:border-2 after:border-muted-foreground after:bg-card",
+        "hover:after:border-confirm-foreground hover:after:bg-confirm-foreground",
+        armed && "after:border-confirm-foreground after:bg-confirm-foreground"
+      )}
+    />
+  )
+}
+
+type Drag = {
+  node: string
+  /** Where it began on the stage, and where the pointer is now once it has moved. */
+  from: readonly [number, number]
+  to?: readonly [number, number]
+}
+
+/**
+ * The graph: things on the left, parties on the right, and a line for each result. Selecting a
+ * party shows everything it can reach; selecting a thing shows everyone it can reach. Every node
+ * is a button and says its result, so the drawing itself is hidden from a screen reader.
+ */
+export function AccessGraph({
+  saved,
+  draft,
+  parties,
+  selection,
+  onSelect,
+  onConnect,
+  onClosePair,
+  onMore,
+}: {
+  saved: GateAccessRules
+  draft: GateAccessRules
+  parties: readonly AccessParty[]
+  selection: AccessSelection
+  onSelect: (pick: Pick<AccessSelection, "thing" | "party" | "by">) => void
+  /** Draws a line between the two, or opens the one that is there. */
+  onConnect: (pair: AccessPair) => void
+  onClosePair: (pair: AccessPair) => void
+  onMore: () => void
+}) {
+  const stage = React.useRef<HTMLDivElement>(null)
+  const width = useWidth(stage)
+  const [armed, setArmed] = React.useState<string | null>(null)
+  const [drag, setDrag] = React.useState<Drag | null>(null)
+  const { by, thing, party, area } = selection
+
+  const { shown, rest } = shownExtras(saved, draft, thing, ROOM)
+  const areas = ACCESS_AREAS.map(areaThing)
+  const things = [...areas, ...shown]
+  const layout = graphLayout({
+    width,
+    areas,
+    groups: rest > 0 ? [...shown, "more"] : shown,
+    parties,
+  })
+  const isParty = (node: string) => parties.some((one) => one.id === node)
+
+  const result = (pair: AccessPair): Line => {
+    const place = placeOf(draft, pair.thing, area)
+    return {
+      pair,
+      level: levelAt(draft, place, pair.party),
+      was: levelAt(saved, place, pair.party),
+    }
+  }
+  const lines =
+    by === "thing"
+      ? parties.map((one) => result({ thing, party: one.id }))
+      : things.map((one) => result({ thing: one, party }))
+  const lineAt = (node: string) =>
+    lines.find((line) =>
+      by === "thing" ? line.pair.party === node : line.pair.thing === node
+    )
+
+  /** Joins two ends when one is a thing and the other a party. */
+  function join(a: string, b: string): boolean {
+    if (isParty(a) === isParty(b)) return false
+    setArmed(null)
+    onConnect(isParty(a) ? { thing: b, party: a } : { thing: a, party: b })
+    return true
+  }
+
+  function pick(node: string) {
+    if (armed !== null && armed !== node && join(armed, node)) return
+    setArmed(null)
+    if (isParty(node))
+      // The second press on a party asks what it gets everywhere.
+      onSelect({
+        thing,
+        party: node,
+        by: by === "party" || node === party ? "party" : "thing",
+      })
+    else
+      onSelect({
+        thing: node,
+        party,
+        by: by === "thing" && node === thing ? "party" : "thing",
+      })
+  }
+
+  function keys(event: React.KeyboardEvent, node: string) {
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault()
+      onClosePair(
+        isParty(node) ? { thing, party: node } : { thing: node, party }
+      )
+      return
+    }
+    const column = isParty(node) ? "party" : "thing"
+    const nodes = (name: string) => [
+      ...(stage.current?.querySelectorAll<HTMLElement>(
+        `[data-column="${name}"]`
+      ) ?? []),
+    ]
+    const own = nodes(column)
+    const at = own.findIndex((element) => element === event.currentTarget)
+    const pressed = (name: string) =>
+      nodes(name).find(
+        (element) => element.getAttribute("aria-pressed") === "true"
+      ) ?? nodes(name)[0]
+    const next =
+      event.key === "ArrowDown"
+        ? own[at + 1]
+        : event.key === "ArrowUp"
+          ? own[at - 1]
+          : event.key === "ArrowRight" && column === "thing"
+            ? pressed("party")
+            : event.key === "ArrowLeft" && column === "party"
+              ? pressed("thing")
+              : undefined
+    if (!event.key.startsWith("Arrow")) return
+    event.preventDefault()
+    next?.focus()
+  }
+
+  const point = (event: React.PointerEvent): readonly [number, number] => {
+    const box = stage.current?.getBoundingClientRect()
+    return [event.clientX - (box?.left ?? 0), event.clientY - (box?.top ?? 0)]
+  }
+
+  function drop(event: React.PointerEvent) {
+    if (drag === null) return
+    setDrag(null)
+    if (drag.to === undefined) {
+      // A tap, not a drag: this end waits for the other.
+      if (armed === null || armed === drag.node || !join(armed, drag.node))
+        setArmed(armed === drag.node ? null : drag.node)
+      return
+    }
+    const under = document
+      .elementFromPoint(event.clientX, event.clientY)
+      ?.closest("[data-node]")
+      ?.getAttribute("data-node")
+    if (under !== null && under !== undefined) join(drag.node, under)
+  }
+
+  function node(
+    id: string,
+    box: Box,
+    options: { name: string; Icon: LucideIcon; column: "thing" | "party" }
+  ) {
+    const line = lineAt(id)
+    const known = parties.find((one) => one.id === line?.pair.party)
+    const text =
+      line === undefined || known === undefined
+        ? undefined
+        : levelText(known, line.level)
+    const on = id === thing || id === party
+    const changed = line !== undefined && !sameLevel(line.level, line.was)
+    const { name, Icon, column } = options
+    return (
+      <button
+        key={id}
+        type="button"
+        data-node={id}
+        data-column={column}
+        aria-pressed={on}
+        aria-label={[name, text, changed ? "changed" : undefined]
+          .filter((part) => part !== undefined)
+          .join(", ")}
+        title={name}
+        onClick={() => pick(id)}
+        onKeyDown={(event) => keys(event, id)}
+        style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+        className={cn(
+          "absolute grid content-center items-center gap-x-2.5 border bg-card px-3 text-left text-sm leading-tight font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+          layout.small
+            ? "grid-cols-[minmax(0,1fr)] px-2.5"
+            : "grid-cols-[1rem_minmax(0,1fr)]",
+          column === "party" ? "rounded-full px-4" : "rounded-xl",
+          on
+            ? "border-primary bg-primary text-primary-foreground"
+            : "hover:bg-muted"
+        )}
+      >
+        {layout.small ? null : (
+          <Icon
+            aria-hidden
+            className={cn(
+              "size-4",
+              text !== undefined && "row-span-2",
+              !on && "text-muted-foreground"
+            )}
+          />
+        )}
+        <span className="truncate">{name}</span>
+        {text === undefined ? null : (
+          <span
+            className={cn(
+              "truncate text-xs font-normal",
+              layout.small ? "" : "col-start-2",
+              on
+                ? "text-primary-foreground/80"
+                : changed
+                  ? "text-confirm-foreground"
+                  : "text-muted-foreground"
+            )}
+          >
+            {text}
+          </span>
+        )}
+      </button>
+    )
+  }
+
+  const boxOf = (id: string): Box =>
+    layout.boxes.get(id) ?? { x: 0, y: 0, w: 0, h: 0 }
+  const more = layout.boxes.get("more")
+
+  return (
+    <div
+      ref={stage}
+      role="group"
+      aria-label="Access graph"
+      style={{ height: layout.height }}
+      className="relative overflow-hidden bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[22px_22px]"
+      onPointerMove={(event) => {
+        if (drag === null) return
+        const to = point(event)
+        if (
+          drag.to !== undefined ||
+          Math.hypot(to[0] - drag.from[0], to[1] - drag.from[1]) > DRAG_FROM_PX
+        )
+          setDrag({ ...drag, to })
+      }}
+      onPointerUp={drop}
+      onPointerCancel={() => setDrag(null)}
+      onPointerLeave={() => setDrag(null)}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || armed === null) return
+        event.stopPropagation()
+        setArmed(null)
+      }}
+    >
+      <svg
+        aria-hidden
+        className="absolute inset-0 size-full"
+        strokeLinecap="butt"
+      >
+        {layout.fence === undefined ? null : (
+          <path
+            d={layout.fence}
+            className="fill-none stroke-muted-foreground"
+            strokeWidth={1.5}
+            strokeDasharray="1 6"
+            strokeLinecap="round"
+          />
+        )}
+        {lines.map((line, index) => (
+          <GraphLine
+            key={`${line.pair.thing} ${line.pair.party}`}
+            line={line}
+            from={boxOf(line.pair.thing)}
+            to={boxOf(line.pair.party)}
+            index={index}
+            count={lines.length}
+            spread={by === "thing" ? "from" : "to"}
+            quiet={line.pair.thing !== thing || line.pair.party !== party}
+            small={layout.small}
+            onSelect={() => onSelect({ ...line.pair, by })}
+          />
+        ))}
+        {drag?.to === undefined ? null : (
+          <path
+            d={`M${drag.from.join(" ")}L${drag.to.join(" ")}`}
+            className="fill-none stroke-confirm-foreground"
+            strokeWidth={4}
+          />
+        )}
+      </svg>
+      {layout.headings.map((heading) => (
+        <span
+          key={heading.text}
+          aria-hidden
+          style={{ left: heading.x, top: heading.y }}
+          className="absolute bg-background pr-1.5 text-xs leading-5 text-muted-foreground"
+        >
+          {heading.text}
+        </span>
+      ))}
+      {things.map((id) =>
+        node(id, boxOf(id), {
+          name: nameOf(draft, id),
+          Icon: iconOf(draft, id),
+          column: "thing",
+        })
+      )}
+      {more === undefined ? null : (
+        <button
+          type="button"
+          onClick={onMore}
+          style={{ left: more.x, top: more.y, width: more.w, height: more.h }}
+          className="absolute flex items-center gap-2.5 rounded-xl border border-dashed bg-card px-3 text-sm text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          {layout.small ? null : <List aria-hidden className="size-4" />}
+          {rest} more
+        </button>
+      )}
+      {parties.map((one) =>
+        node(one.id, boxOf(one.id), {
+          name: one.name,
+          Icon: one.zone === "mac" ? Laptop : Bot,
+          column: "party",
+        })
+      )}
+      {[...things, ...parties.map((one) => one.id)].map((id) => {
+        const box = boxOf(id)
+        const at = [
+          isParty(id) ? box.x : box.x + box.w,
+          box.y + box.h / 2,
+        ] as const
+        return (
+          <Port
+            key={id}
+            at={at}
+            armed={armed === id}
+            onPress={(event) => {
+              event.preventDefault()
+              setDrag({ node: id, from: at })
+            }}
+          />
+        )
+      })}
+      <p role="status" className="sr-only">
+        {armed === null ? "" : "Now pick the other end."}
+      </p>
+    </div>
+  )
+}
