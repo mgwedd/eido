@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Recovery with the owner's recovery key, reached from the enrolment screen. Starting it opens
 /// a 24-hour delay on the gate; after that, this iPhone enrols a new Secure Enclave key. Cancelling
-/// is done from another enrolled device or Recovery on the web.
+/// is done from another enrolled device or the web Admin page.
 struct RecoveryView: View {
     let model: AppModel
     @State private var server = ""
@@ -73,7 +73,7 @@ struct RecoveryView: View {
         } header: {
             Text("Recovery pending")
         } footer: {
-            Text("To cancel, use another enrolled device or Recovery on the web.")
+            Text("To cancel, use another enrolled device or the web Admin page.")
         }
         Section {
             Button(action: complete) {

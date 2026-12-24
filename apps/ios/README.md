@@ -55,7 +55,7 @@ For a lost or replaced iPhone when no other device is enrolled. Voice and a pass
 
 1. On the enrolment screen tap Recover with your recovery key, enter the server address and the recovery key, and tap Start recovery (`POST /api/gate/passkey/recover/start`). The gate starts a 24-hour delay and pushes a `recovery_started` alert to the enrolled devices.
 2. The screen shows when the recovery started, when it is ready and when it ends (`GET /api/gate/passkey/status`). If the app is closed, enter the same address and key again: a recovery already pending is picked up, not restarted.
-3. To cancel, use another enrolled device or Recovery on the web. This screen cannot cancel; when it next checks the status (Check status, or on returning to the app) it says the recovery is no longer pending.
+3. To cancel, use another enrolled device or the web Admin page. This screen cannot cancel; when it next checks the status (Check status, or on returning to the app) it says the recovery is no longer pending.
 4. After the delay and before the window ends, tap Complete recovery with Face ID. The app makes a new Secure Enclave key, signs an `eido.device.create` envelope over the challenge from `POST /api/gate/passkey/recover/options`, and posts it with the key to `POST /api/gate/passkey/recover/complete` as `deviceRegistration`. The gate consumes the recovery key, stores the device key, starts the session and returns a new recovery key in one transaction. The new key is shown once, as at first enrolment.
 
 The gate answers every refusal (wrong, used or replaced key, too early, too late, cancelled) with the same 403, and the app says so in one message. A Face ID cancel or a refusal deletes the key the app just made.
