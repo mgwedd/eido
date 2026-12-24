@@ -519,7 +519,7 @@ describe("POST /approvals/batch/decision", () => {
     ).toBe(0)
   })
 
-  it("goes on past a failed or throwing write", async () => {
+  it("goes on past a failed or throwing write, and sends one alert for them all", async () => {
     const items = three()
     const notify = vi.fn(() => Promise.resolve())
     state.push = {
@@ -541,7 +541,8 @@ describe("POST /approvals/batch/decision", () => {
         { execution: "executed" },
       ],
     })
-    expect(notify.mock.calls).toEqual([["refused"], ["unknown"]])
+    // The one that most needs the owner: it may have been sent.
+    expect(notify.mock.calls).toEqual([["unknown"]])
   })
 
   it("replies before slow writes finish, and nothing else can run them meanwhile", async () => {
@@ -597,6 +598,15 @@ describe("POST /approvals/batch/decision", () => {
       id: items[0]!.intentId,
       execution: "executed",
     })
+  })
+
+  it("sends no alert for a batch that ran", async () => {
+    const notify = vi.fn(() => Promise.resolve())
+    state.push = {
+      notifyExecution: notify,
+    } as unknown as PhoneState["push"]
+    await post(handler(ok), request(three()))
+    expect(notify).not.toHaveBeenCalled()
   })
 
   it("lists a claimed write with no recorded result as unknown", async () => {

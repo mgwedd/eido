@@ -87,6 +87,8 @@ export const OVERRIDES = [
   "EIDO_CORE_BASE_PATH",
   "EIDO_GATE_PHONE_ALLOWED_HOSTS",
   "EIDO_CORE_ALLOWED_HOSTS",
+  // `1`: doctor and the Admin page also ask GitHub for a newer version (update-check.ts).
+  "EIDO_UPDATE_CHECK",
 ] as const
 
 /**
@@ -403,6 +405,16 @@ export const logDirOf = (platform: Platform, env: Env, home: string) =>
 
 export const pidFilePath = (config: StackConfig, name: ProcessName): string =>
   pathsFor(config.platform).join(config.runDir, `${name}.pid`)
+
+/**
+ * What the stack remembers of its last start, in the run directory: the commit it runs, why the
+ * last start failed, what `heal` still owes (heal-state.ts), and GitHub's last answer (update-check.ts).
+ */
+export type RunFile =
+  "running-commit" | "start-failed" | "heal.json" | "update-check.json"
+
+export const runFilePath = (config: StackConfig, name: RunFile): string =>
+  pathsFor(config.platform).join(config.runDir, name)
 
 export const logFilePath = (config: StackConfig, name: ProcessName): string =>
   pathsFor(config.platform).join(config.logDir, `${name}.log`)

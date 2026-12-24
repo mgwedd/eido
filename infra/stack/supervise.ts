@@ -206,6 +206,13 @@ export async function stopRecord(
   return "killed"
 }
 
+/** Whether the record names a live process that still carries the stack's marker. */
+export const recordRuns = async (
+  record: PidRecord,
+  argsOf: StopDeps["argsOf"]
+): Promise<boolean> =>
+  (await argsOf(record.pid))?.includes(record.marker) === true
+
 /** Splits a stream into lines and writes each with `prefix`; `flush` writes a trailing partial line. */
 export function lineWriter(prefix: string, write: (line: string) => void) {
   let pending = ""

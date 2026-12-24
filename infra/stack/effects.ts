@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  statfsSync,
   writeFileSync,
 } from "node:fs"
 import { homedir, uptime } from "node:os"
@@ -26,6 +27,7 @@ import type { RunResult } from "./ports.ts"
 import { processControl } from "./process-control.ts"
 import { diskLogFile } from "./log-file.ts"
 import { stackLog } from "./log-lines.ts"
+import { publicRemote, remoteMainCommand } from "./update-check.ts"
 import { webBuild } from "./web-build.ts"
 import { stableNodePath } from "../node-path.ts"
 
@@ -126,6 +128,33 @@ const groupAlive = (pid: number) => {
   }
 }
 
+/** How long doctor waits for GitHub before it goes on without an answer. */
+const REMOTE_TIMEOUT_MS = 4_000
+
+const remoteMain: Deps["remoteMain"] = async () => {
+  const origin = await exec("git", [
+    "-C",
+    repoRoot,
+    "remote",
+    "get-url",
+    "origin",
+  ])
+  const url = origin.code === 0 ? publicRemote(origin.stdout) : undefined
+  if (url === undefined) return undefined
+  const { args, env } = remoteMainCommand(url)
+  return await new Promise((resolve) => {
+    execFile(
+      "git",
+      args,
+      { timeout: REMOTE_TIMEOUT_MS, env: { ...process.env, ...env } },
+      (error, stdout) =>
+        resolve(
+          error === null ? /^[0-9a-f]{40}(?=\s)/.exec(stdout)?.[0] : undefined
+        )
+    )
+  })
+}
+
 export function stackEffects(): Deps {
   const platform = platformOf(process.platform)
   const control = processControl(platform, exec)
@@ -173,6 +202,15 @@ export function stackEffects(): Deps {
       }
     },
     groupAlive,
+    freeBytes: (path) => {
+      try {
+        const { bavail, bsize } = statfsSync(path)
+        return bavail * bsize
+      } catch {
+        return undefined
+      }
+    },
+    remoteMain,
     files: {
       exists: (path) => existsSync(path),
       read: (path) =>

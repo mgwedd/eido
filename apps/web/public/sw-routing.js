@@ -56,6 +56,16 @@ var SIGN_IN_URL = "/unlock"
 var RECOVERY_TITLE = "Eido recovery started"
 var ACTIVITY_URL = "/activity"
 var EXECUTION_TITLE = "Eido"
+var CONNECTORS_URL = "/connectors"
+var CONNECTOR_TITLE = "Eido"
+var CONNECTOR_BODY = "A connector stopped and needs you. Tap to fix it."
+// One tag per type of push, so a new alert takes the place of the last one of its type. The app
+// closes the queue's by its tag (lib/queue/app-badge.ts names the same one).
+var QUEUE_TAG = "eido-queue"
+var RECOVERY_TAG = "eido-recovery"
+var EXECUTION_TAG = "eido-execution"
+var CONNECTOR_TAG = "eido-connector"
+var PROBE_TAG = "eido-probe"
 // The measurement probe (#40) is a push like any other: iOS may revoke a subscription whose
 // pushes show nothing, so it shows this fixed line and logs a receipt.
 var PROBE_TITLE = "Eido push check"
@@ -113,10 +123,12 @@ function isCacheableResponse(response) {
 
 /**
  * Return only generic notification content from a versioned push payload: the
- * pending-count shape {v:1,pending}, the recovery alert {v:1,recovery:"started"} or the
- * execution alert {v:1,execution:"refused"|"failed"|"unknown"}. Any other shape returns
- * null. The recovery alert has a fixed title, no body, and opens the sign-in page. The
- * execution alert has fixed copy per outcome and opens the activity page.
+ * pending-count shape {v:1,pending}, the recovery alert {v:1,recovery:"started"}, the
+ * execution alert {v:1,execution:"refused"|"failed"|"unknown"} or the stopped connector alert
+ * {v:1,connector:"stopped"}. Any other shape returns null. The recovery alert has a fixed
+ * title, no body, and opens the sign-in page. The execution alert has fixed copy per outcome
+ * and opens the activity page. The connector alert has fixed copy and opens the connectors
+ * page. Only the pending count sets `badge`, the number for the app's icon.
  */
 function notificationForPush(payload) {
   var message
@@ -127,7 +139,12 @@ function notificationForPush(payload) {
   }
 
   if (probeFromMessage(message)) {
-    return { title: PROBE_TITLE, body: undefined, url: APPROVAL_QUEUE_URL }
+    return {
+      title: PROBE_TITLE,
+      body: undefined,
+      url: APPROVAL_QUEUE_URL,
+      tag: PROBE_TAG,
+    }
   }
 
   if (!message || typeof message !== "object" || Array.isArray(message)) {
@@ -149,12 +166,28 @@ function notificationForPush(payload) {
       title: EXECUTION_TITLE,
       body: EXECUTION_BODIES[message.execution],
       url: ACTIVITY_URL,
+      tag: EXECUTION_TAG,
     }
   }
 
   if (keys.indexOf("recovery") !== -1) {
     if (message.recovery !== "started") return null
-    return { title: RECOVERY_TITLE, body: undefined, url: SIGN_IN_URL }
+    return {
+      title: RECOVERY_TITLE,
+      body: undefined,
+      url: SIGN_IN_URL,
+      tag: RECOVERY_TAG,
+    }
+  }
+
+  if (keys.indexOf("connector") !== -1) {
+    if (message.connector !== "stopped") return null
+    return {
+      title: CONNECTOR_TITLE,
+      body: CONNECTOR_BODY,
+      url: CONNECTORS_URL,
+      tag: CONNECTOR_TAG,
+    }
   }
 
   if (
@@ -173,6 +206,8 @@ function notificationForPush(payload) {
         ? " approval is waiting for your review."
         : " approvals are waiting for your review."),
     url: APPROVAL_QUEUE_URL,
+    tag: QUEUE_TAG,
+    badge: message.pending,
   }
 }
 
