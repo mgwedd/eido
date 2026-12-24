@@ -1,3 +1,4 @@
+import type { VaultKey } from "./vault/vault"
 import {
   createCipheriv,
   createECDH,
@@ -143,6 +144,18 @@ export function generateVapidPrivateKey(
   return Buffer.concat([Buffer.alloc(32 - scalar.length), scalar]).toString(
     "base64url"
   )
+}
+
+/** The gate vault's entry for the VAPID private key. */
+export const VAPID_KEY: VaultKey = {
+  connector: "eido-web-push",
+  kind: "api_key",
+  client: "write",
+}
+
+/** Throws when this key and subject could not sign a push: the check a gate makes at its start. */
+export function checkVapidKey(privateKey: string, subject: string): void {
+  vapidAuthorization("https://push.example.invalid/", privateKey, subject)
 }
 
 export function vapidPublicKey(privateKey: string): string {

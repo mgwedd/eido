@@ -17,3 +17,16 @@ export function atomically<T>(db: DatabaseSync, work: () => T): T {
     throw error
   }
 }
+
+/**
+ * Runs `work` in a write transaction and always rolls it back: what it would do is checked, and
+ * nothing of it is kept.
+ */
+export function rehearse<T>(db: DatabaseSync, work: () => T): T {
+  db.exec("BEGIN IMMEDIATE")
+  try {
+    return work()
+  } finally {
+    db.exec("ROLLBACK")
+  }
+}

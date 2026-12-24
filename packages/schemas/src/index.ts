@@ -375,4 +375,12 @@ export type {
   LoggerOptions,
   RecordOptions,
 } from "./log/record"
+export {
+  RUNNING_COMMIT_ENV,
+  TRIAL_ENV,
+  TRIAL_PATH,
+  trialCommit,
+  trialReply,
+  trialRequested,
+} from "./stack-trial"
 export * from "./setup/index"

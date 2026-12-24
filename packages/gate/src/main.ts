@@ -61,6 +61,7 @@ import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
 import { openControlDb } from "./internal/control-db"
 import { createExecutor, writerLookup } from "./internal/executor"
+import type { UpstreamWriter } from "./internal/executor"
 import {
   basePath,
   close,
@@ -90,12 +91,18 @@ import {
   type ExecutionNotRun,
 } from "./internal/push-notify"
 import {
+  checkVapidKey,
   generateVapidPrivateKey,
-  vapidAuthorization,
+  VAPID_KEY,
   vapidPublicKey,
 } from "./internal/push-crypto"
 import { APNS_KEY, createApnsSender, isApnsKey } from "./internal/push-apns"
-import { parseAssistantSetting } from "@eido/schemas"
+import {
+  errorFields,
+  parseAssistantSetting,
+  trialCommit,
+  trialRequested,
+} from "@eido/schemas"
 import type { ApnsEnvironment, AssistantSetting } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
@@ -117,7 +124,8 @@ import {
   OWNER_CONFIG_FILE,
   createStoredAttendeesReader,
 } from "./internal/policy"
-import type { StoredAttendees } from "./internal/policy"
+import type { PolicyOptions, StoredAttendees } from "./internal/policy"
+import { serveTrial, tryGate } from "./internal/trial"
 import {
   globalCalendarTracker,
   type CalendarTracker,
@@ -766,6 +774,100 @@ export type RunningGate = {
   close: () => Promise<void>
 }
 
+/** What the policy loads from, and the writers it asks for: the same for a live start and a trial. */
+function policySource(config: GateConfig): {
+  tracker: CalendarTracker
+  calendarOwner: string
+  writers: readonly UpstreamWriter[]
+  options: PolicyOptions
+} {
+  // Stored attendees are read from the calendar connector's sent record (#21, #290).
+  const tracker = config.calendarTracker ?? globalCalendarTracker
+  // A calendar invitation needs an address to go to: without one no Proton Calendar writer is
+  // registered, and policy refuses its kinds.
+  const calendarOwner = config.calendarOwnerAddress ?? ""
+  const writers = [
+    ...bridgeWriters(calendarOwner),
+    ...GMAIL_WRITERS,
+    ...THINGS_WRITERS,
+    ...APPLE_WRITERS,
+    MESSAGES_WRITER,
+  ]
+  return {
+    tracker,
+    calendarOwner,
+    writers,
+    options: {
+      dataDir: config.dataDir,
+      // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
+      ownerAddresses: [],
+      allowedRoots: [],
+      ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
+      storedAttendees:
+        config.storedAttendees ?? createStoredAttendeesReader(tracker),
+      hasWriter: writerLookup(writers),
+    },
+  }
+}
+
+/**
+ * The gate's trial start (ADR 0024, `EIDO_TRIAL=1`): checks what a live start needs, answers
+ * `GET /trial` on the phone port, and does nothing else. It throws only when there is no port to
+ * answer on.
+ */
+export async function runTrial(
+  env: Readonly<Record<string, string | undefined>>,
+  vaultFactory: (config: VaultConfig) => Pick<Vault, "get"> = createVault,
+  controlStoreFactory: (keychainPath: string) => Pick<ControlStore, "load"> = (
+    path
+  ) => new KeychainControlStore({ path }),
+  unlockKeychain: (keychainPath: string) => Promise<void> = (path) =>
+    unlockFromStdin(path, process.stdin)
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const port = env["EIDO_GATE_PHONE_PORT"] ?? ""
+  if (port === "") throw new Error("a trial needs EIDO_GATE_PHONE_PORT")
+  const phone = phoneConfig(env, port)
+  // The gate's own log is opened once the settings say where; until then the process's output is it.
+  let log: Log = (event, fields) => {
+    process.stderr.write(`${event} ${JSON.stringify(fields ?? {})}\n`)
+  }
+  const outcome = await tryGate(
+    () => {
+      const config = gateConfig(env)
+      assertOneKeychain(config)
+      mkdirSync(config.dataDir, { recursive: true, mode: 0o700 })
+      log = fileLog(join(config.dataDir, GATE_LOG_FILE))
+      const { vault, keychainUnlock, controlCheckpoint, push, fileHelper } =
+        config
+      return {
+        dbPath: join(config.dataDir, CONTROL_DB_FILE),
+        webAuthn: config.webAuthn,
+        policy: policySource(config).options,
+        ...(vault === undefined ? {} : { vault: () => vaultFactory(vault) }),
+        ...(keychainUnlock === undefined
+          ? {}
+          : { unlock: () => unlockKeychain(keychainUnlock.path) }),
+        ...(controlCheckpoint === undefined
+          ? {}
+          : {
+              checkpoint: {
+                store: () =>
+                  controlStoreFactory(controlCheckpoint.keychainPath),
+                lockPath: controlCheckpoint.lockPath,
+              },
+            }),
+        ...(push === undefined ? {} : { pushSubject: push.subject }),
+        ...(fileHelper === undefined
+          ? {}
+          : { fileHelper: { ...fileHelper, copyParent: config.dataDir } }),
+      }
+    },
+    (problem, error) => log("trial_failed", { problem, ...errorFields(error) })
+  )
+  log("trial", { ...outcome })
+  return serveTrial({ ...outcome, ...trialCommit(env) }, phone, log)
+}
+
 /**
  * Opens the control DB, loads the policy and listens on both sockets, and on the phone port
  * when configured. `now` is the session clock; tests move it.
@@ -848,47 +950,17 @@ export async function runGate(
   let drive: DriveReader | undefined
   let stopUpdateWatch: (() => void) | undefined
   try {
-    // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
-    // Stored attendees are read from the calendar connector's sent record (#21, #290).
-    const tracker = config.calendarTracker ?? globalCalendarTracker
-    const storedAttendees =
-      config.storedAttendees ?? createStoredAttendeesReader(tracker)
-    // A calendar invitation needs an address to go to: without one no Proton Calendar writer is
-    // registered, and policy refuses its kinds.
-    const calendarOwner = config.calendarOwnerAddress ?? ""
-    const writers = [
-      ...bridgeWriters(calendarOwner),
-      ...GMAIL_WRITERS,
-      ...THINGS_WRITERS,
-      ...APPLE_WRITERS,
-      MESSAGES_WRITER,
-    ]
-    const overlayErrors = startGate(
-      db,
-      {
-        dataDir: config.dataDir,
-        ownerAddresses: [],
-        allowedRoots: [],
-        ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
-        storedAttendees,
-        hasWriter: writerLookup(writers),
-      },
-      config.webAuthn
-    )
+    const { tracker, calendarOwner, writers, options } = policySource(config)
+    const overlayErrors = startGate(db, options, config.webAuthn)
     const push =
       config.push === undefined
         ? undefined
         : { ...config.push, keys: openVault(config.push.vault) }
-    const vapidKey = {
-      connector: "eido-web-push",
-      kind: "api_key",
-      client: "write",
-    } as const
     const readKey = async (vault: Vault): Promise<string> => {
-      let key = await vault.get(vapidKey)
+      let key = await vault.get(VAPID_KEY)
       if (key === undefined) {
         key = generateVapidPrivateKey()
-        await vault.set(vapidKey, key)
+        await vault.set(VAPID_KEY, key)
       }
       vapidPublicKey(key)
       return key
@@ -898,7 +970,7 @@ export async function runGate(
     const preparePush = async (): Promise<void> => {
       if (push === undefined) return
       const key = await readKey(push.keys)
-      vapidAuthorization("https://push.example.invalid/", key, push.subject)
+      checkVapidKey(key, push.subject)
       const apns =
         push.apns === undefined
           ? undefined
@@ -1457,7 +1529,9 @@ export function allProbes(probes: readonly ConnectorProbe[]): ConnectorProbe {
 }
 
 if (import.meta.main) {
-  const gate = await runGate(gateConfig(process.env))
+  const gate = trialRequested(process.env)
+    ? await runTrial(process.env)
+    : await runGate(gateConfig(process.env))
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.once(signal, () => {
       void gate.close().then(() => process.exit(0))

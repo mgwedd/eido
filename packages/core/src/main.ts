@@ -51,11 +51,13 @@ import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
 import type { FileRootsReader, InferenceRoutesReader } from "./mcp"
 import { coverageLabel } from "./ask/answer"
+import { errorFields, trialCommit, trialRequested } from "@eido/schemas"
 import type {
   AskFigure,
   CoreApiConnectorSyncStatus,
   Logger,
 } from "@eido/schemas"
+import { serveTrial, tryDataPlane } from "./trial"
 import type { KeyObject } from "node:crypto"
 import { createWebSessionKey, rolePublicKey } from "./api/caller-role"
 import { basePath, listenCoreApi, loopbackHost } from "./api/listen"
@@ -244,6 +246,10 @@ export const DATA_PLANE_ENV = [
   "EIDO_APPLE_CALENDARS",
   "EIDO_PARSER_SOCKET",
   "EIDO_ON_DEVICE_SOCKET",
+  // Set by the updater alone (ADR 0024). They are listed because core re-runs itself with only
+  // these names: a trial that lost its own would start live.
+  "EIDO_TRIAL",
+  "EIDO_RUNNING_COMMIT",
 ] as const
 
 /**
@@ -2077,6 +2083,41 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   }
 }
 
+/**
+ * Core's trial start (ADR 0024, `EIDO_TRIAL=1`): checks the settings, opens and migrates
+ * eido-data.db, answers `GET /trial` on core's own port, and starts nothing else.
+ */
+export async function runTrial(
+  env: Env
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const address = {
+    host: loopbackHost(env["EIDO_CORE_HOST"] || DEFAULT_CORE_HOST),
+    port: portOf(env["EIDO_CORE_PORT"] || String(DEFAULT_CORE_PORT)),
+  }
+  // Core's own log is opened once the settings say where; until then the process's output is it.
+  let log: Logger = (event, fields) => {
+    process.stderr.write(`${event} ${JSON.stringify(fields ?? {})}\n`)
+  }
+  const outcome = tryDataPlane(
+    () => {
+      const config = dataPlaneConfig(env)
+      secureDataDir(config.dataDir)
+      secureDataFiles([config.dbPath, config.logPath])
+      log = coreLog(config.logPath)
+      dataPlaneParser(
+        config.dataDir,
+        config.api.gmailProxyUrl,
+        process.platform,
+        env["EIDO_PARSER_SOCKET"]
+      )
+      return () => openDataPlaneDb(config.dbPath, log)
+    },
+    (problem, error) => log("trial_failed", { problem, ...errorFields(error) })
+  )
+  log("trial", { ...outcome })
+  return serveTrial({ ...outcome, ...trialCommit(env) }, address, log)
+}
+
 /** Starts core's API for `plane` and logs where it listens. */
 export async function serveDataPlane(
   plane: DataPlane,
@@ -2544,6 +2585,12 @@ if (import.meta.main) {
       stdio: "inherit",
     })
     forwardTo(child, process)
+  } else if (trialRequested(process.env)) {
+    const trial = await runTrial(process.env)
+    for (const signal of SIGNALS)
+      process.once(signal, () => {
+        void trial.close().then(() => process.exit(0))
+      })
   } else {
     const config = dataPlaneConfig(process.env)
     const plane = runDataPlane(config, process.env)

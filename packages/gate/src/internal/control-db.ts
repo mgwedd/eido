@@ -398,7 +398,11 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'drive.list', 'drive.read', 'things.read.items.not_found', 'egress_allowed');`,
 ]
 
-function userVersion(db: DatabaseSync): number {
+/** The schema version this code migrates the control database to. */
+export const CONTROL_SCHEMA_VERSION = MIGRATIONS.length
+
+/** The schema version the open database has. */
+export function userVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get()
   return Number(row?.["user_version"] ?? 0)
 }

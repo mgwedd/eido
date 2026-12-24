@@ -25,6 +25,15 @@ function ledgerVersion(db: DatabaseSync): number {
   )
 }
 
+/**
+ * One number for both schemas of eido-data.db: the index version times 1000, plus the ledger's.
+ * Either one changing changes it. A ledger that still waits for a default entity counts as 0.
+ */
+export function dataSchemaVersion(db: DatabaseSync): number {
+  const index = db.prepare("PRAGMA user_version").get()?.["user_version"]
+  return Number(index ?? 0) * 1000 + ledgerVersion(db)
+}
+
 /** Give every document stored without an entity the default entity, once, at migration time. */
 function backfillDocumentEntities(
   db: DatabaseSync,
