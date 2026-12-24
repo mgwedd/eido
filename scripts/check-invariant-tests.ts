@@ -271,6 +271,18 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a password or a code never goes: %s",
   ],
   [
+    "packages/gate/src/internal/inference/proxy.test.ts",
+    "invariant: %s goes to no vendor, whatever the owner signed",
+  ],
+  [
+    "packages/gate/src/internal/inference/proxy.test.ts",
+    "invariant: nor in the system text or the shape asked for",
+  ],
+  [
+    "packages/gate/src/internal/inference/proton-mail.test.ts",
+    "invariant: never reaches Lumo, masked or refused: %s",
+  ],
+  [
     "packages/gate/src/internal/inference/masking-before.test.ts",
     "invariant: masking never leaves readable what it hid before",
   ],
