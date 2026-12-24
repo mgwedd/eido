@@ -125,12 +125,13 @@ function figures(
 
 /**
  * Indexed documents inside the plan's date filters, whatever their text. With `collectionId`, only
- * the live members of that collection.
+ * the live members of that collection; with `sources`, only documents of those sources.
  */
 export function countSearched(
   db: DatabaseSync,
   plan: SearchPlan,
-  collectionId?: string
+  collectionId?: string,
+  sources?: readonly string[]
 ): number {
   const conditions: string[] = []
   const params: SQLInputValue[] = []
@@ -145,6 +146,10 @@ export function countSearched(
   if (collectionId !== undefined) {
     conditions.push(COLLECTION_MEMBER_CONDITION)
     params.push(collectionId)
+  }
+  if (sources !== undefined) {
+    conditions.push("d.source IN (SELECT value FROM json_each(?))")
+    params.push(JSON.stringify(sources))
   }
   const where =
     conditions.length === 0 ? "" : ` AND ${conditions.join(" AND ")}`
@@ -321,14 +326,15 @@ async function run(
   const { plan, truncated: truncatedPlan } = planned
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const cap = deps.budgetTokens
-  const { collectionId } = deps
+  const { collectionId, sources } = deps
   const query: SearchQuery = {
     text: plan.terms.join(" "),
     ...(plan.after === undefined ? {} : { after: plan.after }),
     ...(plan.before === undefined ? {} : { before: plan.before }),
     ...(collectionId === undefined ? {} : { collectionId }),
+    ...(sources === undefined ? {} : { sources }),
   }
-  const searched = countSearched(db, plan, collectionId)
+  const searched = countSearched(db, plan, collectionId, sources)
   const matchCount = countMatches(db, query)
 
   if (matchCount === 0) {
@@ -363,7 +369,11 @@ async function run(
   const historyParts = conversationParts(deps.conversation)
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
-  const focused = askScope(plan) === "focused" || collectionId !== undefined
+  // So does a turn limited to some sources.
+  const focused =
+    askScope(plan) === "focused" ||
+    collectionId !== undefined ||
+    sources !== undefined
   const zoomable = !focused && deps.digest !== undefined
   const contextHeaderParts: PromptPart[] = [
     `${factsText(
