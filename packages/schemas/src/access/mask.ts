@@ -56,6 +56,7 @@ export function sensitiveText(
   text: string,
   terms: MaskOptions["terms"]
 ): boolean {
+  const folded = foldText(text)
   return Object.values(terms).some((list) =>
     list.some(
       (term) =>
@@ -63,13 +64,13 @@ export function sensitiveText(
         new RegExp(
           `(?<![\\p{L}\\p{N}])${escape(term.trim())}(?![\\p{L}\\p{N}])`,
           "iu"
-        ).test(text)
+        ).test(folded)
     )
   )
 }
 
 const SECRET_WORD =
-  /\b(?:pass ?(?:word|code|phrase)|pwd|pin|cvv|cvc|otp|codes?|log(?:ging|ged)?[- ]?in|sign(?:ing|ed)?[- ]?in|one[- ]time|2fa|verif\w{1,12}|token|secret|api key|recovery key|seed phrase|combination|lock ?box|door code|gate code)\b/iu
+  /\b(?:pass ?(?:word|code|phrase)|pwd|pin|cvv|cvc|otp|codes?|log(?:ging|ged)?[- ]?in|sign(?:ing|ed)?[- ]?in|one[- ]time|2fa|verif\w{1,12}|token|secret|api key|(?:recovery|seed) (?:key|phrase|words?)|combination|lock ?box|door code|gate code)\b/iu
 /** A value a secret word points at: digits, spaced or not, or a word with a digit in it. */
 const SECRET_VALUE =
   /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,60}|\b\d(?:[ -]?\d){3,11}\b/gu
@@ -78,14 +79,14 @@ const SECRET_SAID =
 
 /** What stands after these is the secret whole, spaces and all. */
 const SECRET_REST: readonly RegExp[] = [
-  /\b(?:pass ?(?:word|phrase)|passwd|pwd|pw|recovery key)\b[^\n:=]{0,40}[:=][ \t]*([^\n]{3,80})/giu,
-  /\bpass[ \t]*[:=][ \t]*([^\n]{3,80})/giu,
+  /\b(?:pass ?(?:word|phrase)|passwd|pwd|pw|(?:recovery|seed) (?:key|phrase|words?))\b[^\n:=]{0,40}[:=][ \t]*([^\n]{3,300})/giu,
+  /\bpass[ \t]*[:=][ \t]*([^\n]{3,300})/giu,
   /\b(?:pass ?(?:word|code|phrase)|pwd|pin)\b[^\n"\u201C]{0,40}["\u201C]([^"\u201D\n]{3,80})/giu,
   // A code of letters alone, which only its capitals tell from a word.
   /\b[Cc](?:ode|ODE)s?\b[ \t]*(?:is|are|:|=|-)+\s*([A-Z0-9][A-Z0-9-]{3,30})\b/gu,
 ]
 const PASSWORD_WORD =
-  /\b(?:pass ?(?:word|code|phrase)s?|passwd|pwd|pin|recovery key|seed phrase|log[- ]?in|combination)\b/iu
+  /\b(?:pass ?(?:word|code|phrase)s?|passwd|pwd|pin|(?:recovery|seed) (?:key|phrase|words?)|log[- ]?in|combination)\b/iu
 
 const SECRETS: readonly RegExp[] = [
   /-----BEGIN [A-Z ]{3,40}-----[\s\S]{0,8000}?(?:-----END [A-Z ]{3,40}-----|$)/g,
@@ -229,10 +230,15 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
   const under = foldText(options.under ?? "")
   const titled = SECRET_WORD.test(under)
   const parts = sentences(text)
-  // Under a title such as "Wifi password", a word alone on its line is the password.
+  // Under a title such as "Wifi password", a word alone on its line is the password, and so is a
+  // row of plain words that is no sentence.
   if (PASSWORD_WORD.test(under))
     for (const part of parts)
-      if (/^\S{3,80}$/u.test(part.text.trim()))
+      if (
+        /^\S{3,80}$|^[\p{Ll}\d-]{2,20}(?:[ ,]{1,2}[\p{Ll}\d-]{2,20}){1,29}$/u.test(
+          part.text.trim()
+        )
+      )
         mark("secret", part.at, part.at + part.text.trimEnd().length)
   parts.forEach((part, index) => {
     // The value often stands on the next line.

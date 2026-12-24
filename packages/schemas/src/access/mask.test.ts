@@ -33,6 +33,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["the password is \u201Copen sesame\u201D, ok", "sesame"],
     ["pw = hunterhunter", "hunterhunter"],
     ["Code: XKQPWZ", "XKQPWZ"],
+    [`Recovery phrase: ${"apple river ".repeat(12)}stone`, "stone"],
     ["Finish signing in with\n\n4829", "4829"],
   ])("%s", (text, secret) => {
     const shown = mask(text)
@@ -44,11 +45,23 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["Your sign-in code", "Hi,\n\nUse this:\n\nsoon.\n\n4829\n", "4829"],
     ["Wifi password", "correcthorse", "correcthorse"],
     ["Lockbox", "4417#", "4417"],
+    [
+      "Recovery phrase",
+      "Written down:\ncorrect horse battery",
+      "horse battery",
+    ],
   ])("under the title %s", (under, text, secret) => {
     expect(mask(text)).toContain(secret)
     expect(
       maskedText(maskText(text, { hide: [], terms, under }))
     ).not.toContain(secret)
+  })
+
+  it("leaves a sentence under such a title", () => {
+    const text = "Ask Dana, who set it up. It is on the router."
+    expect(
+      maskedText(maskText(text, { hide: [], terms, under: "Wifi password" }))
+    ).toBe(text)
   })
 
   it("leaves an ordinary text alone", () => {

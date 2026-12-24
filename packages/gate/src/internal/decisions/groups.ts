@@ -42,7 +42,9 @@ function phoneDigits(text: string): string | undefined {
 }
 
 function matches(entry: string, mails: readonly string[], phones: string[]) {
-  const wanted = plain(entry)
+  // A domain may be written as `@example.com`.
+  const wanted = plain(entry).replace(/^@/, "")
+  if (wanted === "") return false
   if (wanted.includes("@")) return mails.includes(wanted)
   const phone = phoneDigits(wanted)
   if (phone !== undefined) return phones.includes(phone)

@@ -274,6 +274,10 @@ function todoShown(context: AssistantContext, item: GateThingsTodoItem) {
   })
 }
 
+/** What a to-do is filed under: in a project named "Passwords", its title may be one. */
+const filedUnder = (item: { project?: string | null; area?: string | null }) =>
+  `${item.project ?? ""}\n${item.area ?? ""}`
+
 const orNull = (shown: Shown, value: string | null): string | null =>
   value === null ? null : shown.text(value)
 
@@ -289,7 +293,7 @@ function todoView(
     deadline: shown.when(item.dueDate),
     ...(shown.about
       ? {
-          title: shown.text(item.name),
+          title: shown.text(item.name, filedUnder(item)),
           project: orNull(shown, item.project),
           area: orNull(shown, item.area),
           tags: item.tags.map((tag) => shown.text(tag)),
@@ -468,7 +472,7 @@ function eventView(
           place:
             event.location === null
               ? null
-              : shown.when(shown.text(event.location)),
+              : shown.when(shown.text(event.location, event.title)),
           calendar: shown.text(calendar.title),
         }
       : {}),
@@ -626,7 +630,8 @@ async function proposeEventUpdate(
     }
   if (
     (title !== undefined && !showsWhole(shown, event.title)) ||
-    (location !== undefined && !showsWhole(shown, event.location ?? ""))
+    (location !== undefined &&
+      !showsWhole(shown, event.location ?? "", event.title))
   )
     return NOT_SHOWN_WHOLE
   // What the assistant leaves out keeps its current value. The notes are never shown to the
@@ -726,7 +731,7 @@ async function remindersList(
                 listId: list.id,
                 ...(shown.about
                   ? {
-                      title: shown.text(reminder.title),
+                      title: shown.text(reminder.title, list.title),
                       list: shown.text(list.title),
                     }
                   : {}),
@@ -948,7 +953,7 @@ function projectView(
     todos: project.todoCount ?? null,
     ...(shown.about
       ? {
-          title: shown.text(project.name),
+          title: shown.text(project.name, filedUnder({ area: project.area })),
           area: orNull(shown, project.area ?? null),
         }
       : {}),
@@ -1062,7 +1067,7 @@ async function proposeThingsUpdate(
         "things_todo does not show this to-do's notes in full, so they cannot be replaced; leave notes out",
     }
   if (
-    (title !== undefined && !showsWhole(shown, item.name)) ||
+    (title !== undefined && !showsWhole(shown, item.name, filedUnder(item))) ||
     (changes.tags !== undefined &&
       !item.tags.every((tag) => showsWhole(shown, tag)))
   )

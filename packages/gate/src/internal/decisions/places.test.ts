@@ -1,0 +1,267 @@
+import {
+  ACCESS_AREAS,
+  ACCESS_DIAL,
+  confirmFor,
+  KIND_ACCESS,
+} from "@eido/schemas"
+import type { GateAccessLine, GateAccessRules, Intent } from "@eido/schemas"
+import { describe, expect, it } from "vitest"
+import { sample } from "../test-fixtures"
+import {
+  confirmStored,
+  decideItem,
+  decideRecipient,
+  decideStep,
+  EIDO,
+  REMOTE_ASSISTANT,
+  unaskedKind,
+  UNDOABLE_KINDS,
+} from "./places"
+
+const KINDS = Object.keys(KIND_ACCESS) as Intent["kind"][]
+const GROUPS: GateAccessRules["groups"] = [
+  {
+    id: "ada",
+    kind: "person",
+    name: "Ada",
+    match: ["ada@example.com", "5550101234"],
+    about: "",
+    areas: [],
+  },
+  {
+    id: "boats",
+    kind: "topic",
+    name: "Boats",
+    match: [],
+    about: "buying a boat",
+    areas: [...ACCESS_AREAS],
+  },
+]
+const rules = (
+  ...lines: Omit<GateAccessLine, "party">[]
+): GateAccessRules[] => [
+  {
+    dial: 0,
+    groups: GROUPS,
+    lines: lines.map((line) => ({ party: REMOTE_ASSISTANT, ...line })),
+  },
+]
+const mail = (...addresses: string[]) => ({ addresses, handles: [] })
+const step = (layers: GateAccessRules[], intent: Intent) =>
+  decideStep(layers, REMOTE_ASSISTANT, intent)
+
+describe("decideItem", () => {
+  it("finds the person on it by address", () => {
+    const layers = rules(
+      { thing: "area:email", see: 80, hide: [] },
+      { thing: "group:ada", see: 0, hide: [] }
+    )
+    const see = (address: string) =>
+      decideItem(layers, REMOTE_ASSISTANT, {
+        area: "email",
+        facts: mail(address),
+      }).see
+    expect(see("bea@example.com")).toBe(80)
+    expect(see("ada@example.com")).toBe(0)
+  })
+
+  it("holds name+tag@ to what closes name@, and lets it have nothing that only name@ was given", () => {
+    const at = (address: string, near: number, wide: number) =>
+      decideItem(
+        rules(
+          { thing: "area:email", see: wide, hide: [], act: wide === 0 ? 0 : 2 },
+          { thing: "group:ada", see: near, hide: [], act: near === 0 ? 0 : 2 }
+        ),
+        REMOTE_ASSISTANT,
+        { area: "email", facts: mail(address) }
+      )
+    expect(at("ada+news@example.com", 0, 80)).toMatchObject({
+      see: 0,
+      act: 0,
+      readFrom: "group:ada",
+      actFrom: "group:ada",
+    })
+    expect(at("ada+news@example.com", 80, 0)).toMatchObject({ see: 0, act: 0 })
+    expect(at("ada@example.com", 80, 0)).toMatchObject({ see: 80, act: 2 })
+  })
+})
+
+describe("decideStep", () => {
+  it("gives a step the least that anyone it goes to is allowed", () => {
+    const layers = rules(
+      { thing: "area:email", act: 2 },
+      { thing: "group:ada", act: 0 }
+    )
+    const send = (args: Record<string, unknown>) =>
+      step(layers, sample("email.send", { to: ["bea@example.com"], ...args }))
+    expect(send({}).act).toBe(2)
+    for (const field of ["to", "cc", "bcc"])
+      expect(
+        send({ [field]: ["cy@example.org", "Ada@example.com"] }),
+        field
+      ).toMatchObject({ act: 0, actFrom: "group:ada" })
+  })
+
+  it("finds who a text goes to and who an event invites", () => {
+    const layers = rules(
+      { thing: "area:texts", act: 1 },
+      { thing: "area:calendar", act: 2 },
+      { thing: "group:ada", act: 0 }
+    )
+    expect(
+      step(layers, sample("messages.send", { to: "+15550101234" })).act
+    ).toBe(0)
+    expect(
+      step(layers, sample("messages.send", { to: "+15550109999" })).act
+    ).toBe(1)
+    expect(
+      step(layers, sample("calendar.create", { guests: ["ada@example.com"] }))
+        .act
+    ).toBe(0)
+  })
+
+  it("gives a step on several messages the least that any one of them is allowed", () => {
+    const layers = rules(
+      { thing: "area:email", act: 2 },
+      { thing: "item:email:m2", act: 1 }
+    )
+    const label = (...messageIds: string[]) =>
+      step(layers, sample("email.archive", { messageIds })).act
+    expect(label("m1", "m3")).toBe(2)
+    expect(label("m1", "m2")).toBe(1)
+  })
+
+  it("lets a line for one to-do hold for a change to it", () => {
+    const layers = rules(
+      { thing: "area:todos", act: 0 },
+      { thing: "item:todos:t1", act: 2 }
+    )
+    const complete = (id: string) =>
+      step(layers, sample("things.complete_todo", { id })).act
+    expect(complete("t1")).toBe(2)
+    expect(complete("t2")).toBe(0)
+    expect(step(layers, sample("things.add_todo")).act).toBe(0)
+  })
+
+  it.each([0, 1, 2] as const)(
+    "makes a step wait where a topic's line at %s might be about it, and never refuses it for that",
+    (act) => {
+      const at = (area: 0 | 1 | 2) =>
+        step(
+          rules(
+            { thing: "area:todos", act: area },
+            { thing: "group:boats", act }
+          ),
+          sample("things.add_todo")
+        ).act
+      expect(at(0)).toBe(0)
+      expect(at(1)).toBe(1)
+      expect(at(2)).toBe(act === 2 ? 2 : 1)
+    }
+  )
+
+  it("invariant: no topic, however drawn, lets a step do more than the same rules without it", () => {
+    for (const kind of KINDS)
+      for (let dial = 0; dial < ACCESS_DIAL.length; dial++)
+        for (const area of [undefined, 0, 1, 2] as const)
+          for (const act of [0, 1, 2] as const) {
+            const lines = (topic: boolean): GateAccessRules[] => [
+              {
+                dial,
+                groups: GROUPS,
+                lines: [
+                  ...(area === undefined
+                    ? []
+                    : ACCESS_AREAS.map((name) => ({
+                        party: REMOTE_ASSISTANT,
+                        thing: `area:${name}`,
+                        act: area,
+                      }))),
+                  ...(topic
+                    ? [
+                        {
+                          party: REMOTE_ASSISTANT,
+                          thing: "group:boats",
+                          act,
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            ]
+            expect(
+              step(lines(true), sample(kind)).act,
+              `${kind} ${String([dial, area, act])}`
+            ).toBeLessThanOrEqual(step(lines(false), sample(kind)).act)
+          }
+  })
+
+  it("lets nothing be done by a party nobody knows, or with no rules at all", () => {
+    for (const kind of KINDS) {
+      for (let dial = 0; dial < ACCESS_DIAL.length; dial++)
+        expect(
+          decideStep([{ dial, groups: [], lines: [] }], "someone", sample(kind))
+            .act
+        ).toBe(0)
+      expect(decideStep([], EIDO, sample(kind)).act).toBe(0)
+    }
+  })
+
+  it("decides a recipient as it does the whole step", () => {
+    const layers = rules(
+      { thing: "area:email", act: 2 },
+      { thing: "group:ada", act: 1 }
+    )
+    expect(
+      decideRecipient(layers, REMOTE_ASSISTANT, "email", "ada@example.com")
+    ).toMatchObject({ act: 1, actFrom: "group:ada" })
+  })
+})
+
+describe("how a kind is confirmed and whether it can run unasked", () => {
+  it("reads both from the table of kinds, and nothing for a party it does not name", () => {
+    expect(unaskedKind("things.add_todo", REMOTE_ASSISTANT)).toBe("runs")
+    expect(unaskedKind("email.send", REMOTE_ASSISTANT)).toBe("rules")
+    expect(unaskedKind("email.send", EIDO)).toBeUndefined()
+    // Names every object has are no parties.
+    expect(unaskedKind("things.add_todo", "constructor")).toBeUndefined()
+  })
+
+  it("invariant: a tap is never enough for a kind that tells others or cannot be undone, for flagged material, or for a kind eido does not know", () => {
+    const passkey = KINDS.filter(
+      (kind) => confirmStored(kind, null) === "passkey"
+    )
+    expect(passkey).toEqual(
+      expect.arrayContaining([
+        "email.send",
+        "email.reply",
+        "email.forward",
+        "email.trash",
+        "messages.send",
+        "calendar.create",
+        "calendar.edit",
+        "calendar.delete",
+        "apple.event_create",
+        "apple.event_update",
+        "apple.reminder_create",
+        "apple.reminder_complete",
+        "file.delete",
+      ])
+    )
+    for (const kind of KINDS)
+      for (const flag of ["{}", '{"reasons":["fence-tag"]}', ""])
+        expect(confirmStored(kind, flag), kind).toBe("passkey")
+    expect(confirmStored("money.send", null)).toBe("passkey")
+    expect(confirmStored(undefined, null)).toBe("passkey")
+    expect(confirmFor("constructor", false)).toBe("passkey")
+  })
+
+  it("lists as undoable what a tap approves, and a file put in the trash", () => {
+    expect([...UNDOABLE_KINDS].sort()).toEqual(
+      [
+        ...KINDS.filter((kind) => confirmStored(kind, null) === "tap"),
+        "file.delete",
+      ].sort()
+    )
+  })
+})

@@ -276,7 +276,7 @@ describe("a tool that reads mail", () => {
   })
 
   it("is neither listed nor callable outside the ceiling, even with every area open", async () => {
-    const { server: s, db } = server(["status"], { work })
+    const { server: s } = server(["status"], { work })
     expect(await listed(s)).not.toContain("reply_tracking")
     expect(await call(s)).toMatchObject(unknown)
     expect(asked).toEqual([])
@@ -566,7 +566,7 @@ describe("refusals a client can act on", () => {
         used: USED,
       })
     )
-    const { server: s, db } = server(["answers"], { work, clock: () => at })
+    const { server: s } = server(["answers"], { work, clock: () => at })
     const ask = (id: number) =>
       s.handle(
         request(id, "tools/call", {

@@ -458,9 +458,13 @@ export type EmailAccess = {
   party: string
 }
 
+/** The people and companies whose lines count for email. One that names no area counts everywhere. */
 const people = (layers: EmailAccess["layers"]) =>
   layers.flatMap((layer) =>
-    layer.groups.filter((group) => group.kind !== "topic")
+    layer.groups.filter(
+      ({ kind, areas }) =>
+        kind !== "topic" && (areas.length === 0 || areas.includes("email"))
+    )
   )
 
 /**
