@@ -154,6 +154,12 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/texts\/clear$/,
     anyOf: ["obligation:resolve"],
   },
+  // A read of what people wrote to the owner, for the ones who may sort it.
+  {
+    methods: ["GET"],
+    path: /^\/texts\/waiting$/,
+    anyOf: ["obligation:resolve"],
+  },
   { methods: ["POST"], path: /^\/proposals$/, anyOf: ["ask:query"] },
   // Proposals from the document actions and from Ask answers; the gate still needs the owner's
   // passkey signature to run them.
