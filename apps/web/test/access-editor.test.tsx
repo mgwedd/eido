@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import {
+  ACCESS_AREAS,
   ACCESS_PARTIES,
   opensAccess,
   type GateAccessLine,
@@ -812,6 +813,7 @@ describe("the sentence", () => {
       "documents",
       "the calendar",
       "to-dos",
+      "memories",
     ])
     await pickIn("area", "documents")
     expect(sentence()).toContain("every word of documents that looks to be")
@@ -835,17 +837,18 @@ describe("the sentence", () => {
     render(undefined, { start: { thing: "group:garden", party: "claude" } })
     await pickIn("area", "anything")
     expect(sentence()).toMatch(/^Claude gets every word of anything/)
-    expect(changes()[0]).toBe("This opens 4 things.")
-    await click(button("See all 4"))
+    expect(changes()[0]).toBe("This opens 5 things.")
+    await click(button("See all 5"))
     expect(
       changes()
-        .slice(0, 4)
+        .slice(0, 5)
         .map((one) => one?.split(":")[0])
     ).toEqual([
       "Garden in texts for Claude",
       "Garden in money for Claude",
       "Garden in the calendar for Claude",
       "Garden in to-dos for Claude",
+      "Garden in memories for Claude",
     ])
   })
 
@@ -886,8 +889,10 @@ describe("the sentence", () => {
       "group:garden",
       "group:seedlings+kai-mercer",
     ])
-    // A new topic is looked for everywhere to start with.
-    expect(draft().groups.at(-1)?.areas).toHaveLength(6)
+    // A new topic is looked for everywhere to start with, but not in what the owner told eido.
+    expect(draft().groups.at(-1)?.areas).toEqual(
+      ACCESS_AREAS.filter((area) => area !== "memories")
+    )
   })
 
   test("where Eido knows nobody, no person or kind of sender is offered", async () => {
@@ -927,7 +932,8 @@ describe("groups", () => {
     expect(document.activeElement?.textContent).toBe("Add to the graph")
     await click(button("Topic"))
     type(field("Name"), "Seedlings")
-    // It starts with every area on.
+    // It starts with every area on but memories.
+    expect(choice("Memories").getAttribute("aria-pressed")).toBe("false")
     for (const area of [
       "Email",
       "Texts",
@@ -1170,7 +1176,7 @@ describe("joining by tapping", () => {
         rules: accessRules({ dial: 0, groups: [NEW], lines: [] }),
       })
     )
-    tap(port(6))
+    tap(port(ACCESS_AREAS.length))
     await click(node("claude"))
     expect(said()).toBe(
       "Claude can’t get more from Someone I’ve never written to than the area gives."
@@ -1238,6 +1244,7 @@ describe("the graph's question and its room", () => {
         ["Documents", "A short summary"],
         ["Calendar", "Most · asks"],
         ["To-dos", "Every word · some unasked"],
+        ["Memories", "Nothing"],
       ])
       expect(node("group:garden").textContent).toBe("GardenEvery word · asks")
       await click(node("area:texts"))

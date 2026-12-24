@@ -4,6 +4,7 @@ import {
   validateCoreApiMemory,
   validateCoreApiMemoryList,
   validateCoreApiMemoryRequest,
+  type AskRemembered,
   type CoreApiMemory,
   type CoreApiMemoryList,
 } from "@eido/schemas"
@@ -39,11 +40,13 @@ const readJson = (response: Response): Promise<unknown> =>
   response.json().catch(() => null)
 
 /** Every memory, newest first. */
-export async function loadMemories(signal: AbortSignal): Promise<MemoriesLoad> {
+export async function loadMemories(
+  signal?: AbortSignal
+): Promise<MemoriesLoad> {
   try {
     const response = await tracedFetch(MEMORIES_URL, {
       cache: "no-store",
-      signal,
+      ...(signal === undefined ? {} : { signal }),
     })
     if (response.status === 403) return { status: "forbidden" }
     if (!response.ok) return { status: "failed" }
@@ -111,6 +114,26 @@ export async function deleteMemory(
   } catch {
     return "failed"
   }
+}
+
+/**
+ * Takes back what a turn saved. One that is no longer there counts as taken back. `changed`: the
+ * owner changed the words again since, and those stay.
+ */
+export async function takeBack({
+  id,
+  text,
+  before,
+}: AskRemembered): Promise<"done" | "changed" | "failed"> {
+  const load = await loadMemories()
+  if (load.status !== "ready") return "failed"
+  const now = load.list.memories.find((memory) => memory.id === id)
+  if (now === undefined) return "done"
+  if (now.text !== text) return "changed"
+  if (before === undefined)
+    return (await deleteMemory(id)) === "failed" ? "failed" : "done"
+  const { status } = await changeMemory(id, before)
+  return status === "saved" || status === "gone" ? "done" : "failed"
 }
 
 /** "Saved Dec 24", or "Changed Dec 24" once the words were changed. Another year is named. */

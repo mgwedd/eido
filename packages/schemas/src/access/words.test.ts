@@ -22,6 +22,12 @@ const group = (
 const groups = [
   group("garden", "topic", "Garden", ["email", "docs"]),
   group("health", "topic", "Health", [...ACCESS_AREAS]),
+  group(
+    "seedlings",
+    "topic",
+    "Seedlings",
+    ACCESS_AREAS.filter((area) => area !== "memories")
+  ),
   group("known", "sender", "Any business I’ve written to"),
   group("nursery", "company", "Green Thumb Nursery"),
 ]
@@ -67,6 +73,16 @@ describe("ruleSentence", () => {
       "group:health",
       { act: 2 as const },
       "Claude gets a short summary of anything that looks to be about Health from anyone, with account numbers hidden, and makes some changes without asking, and asks for the rest.",
+    ],
+    [
+      "group:seedlings",
+      {},
+      "Claude gets a short summary of anything but memories that looks to be about Seedlings from anyone, with account numbers hidden, and asks before every change.",
+    ],
+    [
+      "area:memories",
+      { see: 25 },
+      "Claude gets the date and a few words of memories about any topic from anyone, with account numbers hidden.",
     ],
     [
       "area:texts",

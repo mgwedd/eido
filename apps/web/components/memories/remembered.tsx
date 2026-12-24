@@ -1,21 +1,16 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { Check, Undo2 } from "lucide-react"
 import type { AskRemembered } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { TraceIcon, TraceLine, TraceTitle } from "@eido/ui/components/trace"
 import { RuleLink } from "@/components/memories/rule-link"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
-import { changeMemory, deleteMemory } from "@/lib/memories"
+import { takeBack } from "@/lib/memories"
+import { thingHref } from "@/lib/things"
 import { nextUndoState } from "@/lib/undo"
-
-/** Takes back what a turn saved. One that is no longer there counts: it is not kept either way. */
-async function takeBack({ id, before }: AskRemembered): Promise<boolean> {
-  if (before === undefined) return (await deleteMemory(id)) !== "failed"
-  const { status } = await changeMemory(id, before)
-  return status === "saved" || status === "gone"
-}
 
 function RememberedLine({
   item,
@@ -25,6 +20,8 @@ function RememberedLine({
   onUndone: () => void
 }) {
   const [state, dispatch] = React.useReducer(nextUndoState, "idle")
+  /** The words were changed again since, so there is nothing of this turn to take back. */
+  const [stays, setStays] = React.useState(false)
   const line = React.useRef<HTMLLIElement>(null)
   /** The button had the keyboard when it went away, so the word that took its place gets it. */
   const held = React.useRef(false)
@@ -32,7 +29,9 @@ function RememberedLine({
   async function undo() {
     if (state === "undoing") return
     dispatch("start")
-    const done = await takeBack(item)
+    const outcome = await takeBack(item)
+    const done = outcome === "done"
+    setStays(outcome === "changed")
     held.current = line.current?.contains(document.activeElement) === true
     dispatch(done ? "confirmed" : "unconfirmed")
     if (done) onUndone()
@@ -82,7 +81,19 @@ function RememberedLine({
       </div>
       {state === "failed" && (
         <p role="alert" className="pb-2 pl-6 text-destructive">
-          Could not undo. Try again.
+          {stays ? (
+            <>
+              You changed it since, so it stays as it is now.{" "}
+              <Link
+                href={thingHref("memories")}
+                className="inline-flex min-h-11 items-center underline underline-offset-4"
+              >
+                Open Memories
+              </Link>
+            </>
+          ) : (
+            "Could not undo. Try again."
+          )}
         </p>
       )}
       {item.suggestsRule && (

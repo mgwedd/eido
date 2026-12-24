@@ -425,6 +425,16 @@ describe("under an answer", () => {
     expect(document.activeElement?.textContent).toBe("Undone")
   })
 
+  test("Undo leaves words that were changed again since, and says so", async () => {
+    const later = { ...windowSeat, text: "No trains at all." }
+    const core = memoriesCore([later])
+    await page.show(<Remembered items={[rememberedChange]} />)
+    await page.press(`Undo: ${windowSeat.text}`)
+    expect(core.sent()).toEqual([])
+    expect(core.memories).toEqual([later])
+    expect(lines()[0]).toContain("You changed it since, so it stays")
+  })
+
   test("Undo puts back what a changed one said before", async () => {
     const core = memoriesCore()
     await page.show(<Remembered items={[rememberedChange]} />)

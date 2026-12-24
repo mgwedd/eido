@@ -300,9 +300,9 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
 test("the way in from the memories opens their rule for Claude, which gets none of them", async () => {
   openGate(accessView())
   await show({ thing: "area:memories" })
-  expect(
-    container.querySelector('[aria-label="Selected line"] h2')?.textContent
-  ).toBe("Memories → Claude")
+  expect(container.querySelector('[aria-label="Rule"] h2')?.textContent).toBe(
+    "Memories for Claude"
+  )
   expect(sentence()).toBe(
     "Claude gets nothing from memories about any topic from anyone."
   )

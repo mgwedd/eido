@@ -10,7 +10,7 @@ import { AskScreenAt } from "./ask-screen"
 import { withAskThreads } from "./ask-threads-stub"
 import { answered, chatReply, noMatch, refused } from "./fixtures/ask"
 import { noMatchRental, rentalListed } from "./fixtures/ask-threads"
-import { rememberedNew } from "./fixtures/memories"
+import { memory, rememberedNew } from "./fixtures/memories"
 import { needsCalendarReply } from "./fixtures/proposals"
 
 ;(
@@ -37,6 +37,13 @@ beforeEach(() => {
         deleted.push(url)
         return Promise.resolve(new Response(null, { status: 204 }))
       }
+      if (url === "/api/core/memories")
+        return Promise.resolve(
+          Response.json({
+            memories: [memory(1, rememberedNew.text)],
+            most: 100,
+          })
+        )
       return Promise.resolve(
         url === "/api/core/ask"
           ? Response.json(answers.shift())

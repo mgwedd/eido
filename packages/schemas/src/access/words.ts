@@ -56,8 +56,8 @@ const ABOUT_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   docs: "who, when and the title",
   calendar: "who, when and the title",
   todos: "who, when and the title",
-  // The owner said it themselves, so there is only when.
-  memories: "when and a line Eido writes about it",
+  // The owner said it themselves, and the model on the Mac writes the words.
+  memories: "the date and a few words",
 }
 
 /** How much gets through, as a rule's sentence says it. Some areas have words of their own. */
@@ -201,10 +201,13 @@ const AREA_IN_WORDS: Readonly<Record<AccessArea, string>> = {
 }
 
 /** Every area, or the ones a rule counts in, by name: "email and documents". */
-export const areasInWords = (areas: readonly AccessArea[]): string =>
-  areas.length === ACCESS_AREAS.length
-    ? "anything"
-    : listInWords(areas.map((area) => AREA_IN_WORDS[area]))
+export function areasInWords(areas: readonly AccessArea[]): string {
+  if (areas.length === ACCESS_AREAS.length) return "anything"
+  // Where a new topic starts out.
+  if (areas.length === ACCESS_AREAS.length - 1 && !areas.includes("memories"))
+    return "anything but memories"
+  return listInWords(areas.map((area) => AREA_IN_WORDS[area]))
+}
 
 /** Where a rule that names no area counts: only where each of its groups does. */
 function areasNamed(

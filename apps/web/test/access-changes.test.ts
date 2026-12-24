@@ -413,5 +413,6 @@ test("every area has a name in a line", () => {
     "Documents for Claude",
     "Calendar for Claude",
     "To-dos for Claude",
+    "Memories for Claude",
   ])
 })
