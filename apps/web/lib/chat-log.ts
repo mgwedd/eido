@@ -200,6 +200,12 @@ export function chatLog(log: ChatLog, action: ChatAction): ChatLog {
     case "full":
       return {
         ...log,
+        // What a full-size card said had just happened has been read once it is left.
+        entries: log.entries.map((entry) =>
+          isCard(entry) && entry.id === log.full && entry.id !== action.id
+            ? { ...entry, params: lastingParams(entry.kind, entry.params) }
+            : entry
+        ),
         full: log.entries.some((entry) => entry.id === action.id)
           ? action.id
           : null,

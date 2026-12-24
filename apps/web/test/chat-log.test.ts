@@ -38,6 +38,17 @@ describe("what just happened is said once", () => {
     ])
   })
 
+  test("a full-size card that was left opens again without it", () => {
+    const log = after(
+      open("a", "messages", { saved: "1" }, true),
+      { type: "full", id: null },
+      { type: "full", id: "a" }
+    )
+    expect(log.full).toBe("a")
+    expect(log.entries).toMatchObject([{ params: {} }])
+    expect(JSON.stringify(log.entries)).not.toContain("saved")
+  })
+
   test("a card folded by a newer one of its kind opens again without it", () => {
     const log = after(
       open("a", "connections", { connector: "gmail", connected: "1" }),
