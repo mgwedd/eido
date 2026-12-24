@@ -89,6 +89,24 @@ unix("createAssistantWorkClient", () => {
     expect(await client.next()).toEqual([])
   }, 30_000)
 
+  test("carries a long answer of item texts through the socket", async () => {
+    const work = createAssistantWork({ pollWaitMs: 50 })
+    const client = createAssistantWorkClient({ socketPath: await gate(work) })
+    const asked = work.ask({
+      kind: "look_texts",
+      items: [{ id: "m1", part: "every", cap: 0 }],
+    })
+    const [job] = await client.next()
+    const texts = {
+      items: Array.from({ length: 20 }, (_, at) => ({
+        id: `m${String(at)}`,
+        text: "é".repeat(40_000),
+      })),
+    }
+    await client.answer(job?.id ?? "", texts)
+    await expect(asked).resolves.toEqual(texts)
+  }, 30_000)
+
   test("hands on the access rules a poll carries, and only those", async () => {
     const access = {
       layers: [{ edition: 1, dial: 3, groups: [], lines: [] }],

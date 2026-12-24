@@ -1,16 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { AccessAct, GateAssistantEmailRules } from "@eido/schemas"
+import type { AccessAct } from "@eido/schemas"
 import { passkeyApprover, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { propose } from "../intents"
 import { mailRules, openRules } from "./rules.test-support"
 import {
   holdsSecret,
-  isPersonalDomain,
   judgeEmail,
   looksWeighty,
   plainAddress,
-  plainDomain,
   recipientDomains,
 } from "./email-rules"
 
@@ -50,35 +48,6 @@ describe("plainAddress", () => {
   ])("refuses %j", (text) => {
     expect(plainAddress(text)).toBeUndefined()
   })
-})
-
-describe("isPersonalDomain", () => {
-  it.each([
-    "gmail.com",
-    "googlemail.com",
-    "mail.gmail.com",
-    "yahoo.co.uk",
-    "hotmail.fr",
-    "outlook.com.br",
-    "proton.me",
-    "icloud.com",
-    "seznam.cz",
-    "wp.pl",
-    "consultant.com",
-    "privaterelay.appleid.com",
-    "evil.onmicrosoft.com",
-    "xn--gmal-loa.com",
-    "corp.xn--80ak6aa92e.com",
-  ])("counts %s as personal", (domain) => {
-    expect(isPersonalDomain(domain)).toBe(true)
-  })
-
-  it.each(["example.com", "gmail.example.com", "live.example.org", "acme.co"])(
-    "counts %s as business",
-    (domain) => {
-      expect(isPersonalDomain(domain)).toBe(false)
-    }
-  )
 })
 
 describe("what a text looks to be about", () => {

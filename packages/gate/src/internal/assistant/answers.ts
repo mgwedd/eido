@@ -74,8 +74,7 @@ export function withholdReason(
   const folded = normalizeText(answer).replace(OTHER_BREAKS, "\n")
   if (MAIL_HEADER.test(folded)) return "mail_header"
   if (
-    isDeterministicSensitive(answer, sensitivity) ||
-    isDeterministicSensitive(folded, sensitivity)
+    [answer, folded].some((text) => isDeterministicSensitive(text, sensitivity))
   )
     return "sensitive"
   return null

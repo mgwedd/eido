@@ -11,7 +11,7 @@ import { INTERNAL_ERROR, TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 // `parseAssistantSetting` allows.
 //
 // Each time it connects, after the gate starts or after the relay was out of reach, and whenever
-// the tools on offer change (the owner signed a new access table, ADR 0019), it tells the relay
+// the tools on offer change (the owner's access rules changed, ADR 0023), it tells the relay
 // its tool list may have changed (`notifications/tools/list_changed`), so a gateway in front of
 // several agents, and the clients behind it, list eido's tools again. A change is seen at the
 // next poll, so within POLL_WAIT_SECONDS.

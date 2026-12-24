@@ -104,7 +104,7 @@ import { accessState } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
-import { createAssistantWork } from "./internal/assistant/work"
+import { createAssistantWork, workAccess } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -1242,7 +1242,16 @@ export async function runGate(
     })
     // The work channel core polls for the assistant's core-backed tools (#1337); off with the
     // assistant, so GET /assistant/work answers 404 and core's poller backs off.
-    if (config.assistant !== undefined) assistantWork = createAssistantWork()
+    if (config.assistant !== undefined)
+      assistantWork = createAssistantWork({
+        access: () => {
+          const { db: current, policy } = state()
+          return workAccess(
+            accessState(current).layers,
+            policy.sensitivity.terms
+          )
+        },
+      })
     const dataPlaneRoutes = dataPlaneHandler(
       state,
       mail,

@@ -192,10 +192,6 @@ export {
   validateGateProtonDriveSettings,
   validateGateProtonDriveView,
   validateGateAssistantAccess,
-  validateGateAssistantAccessCompletion,
-  validateGateAssistantAccessPrepared,
-  validateGateAssistantAccessSaved,
-  validateGateAssistantAccessView,
   validateGateSettingsView,
   validateGateToolCallAuditRequest,
   validateGateMessagesConversations,
@@ -431,6 +427,7 @@ export type {
   AccessPlace,
   AccessThing,
 } from "./access/decide"
+export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
 export { TOPIC_UNJUDGED, groupsOf, matchEntry } from "./access/groups"
 export type { AccessFacts } from "./access/groups"
 export {
@@ -447,6 +444,8 @@ export type {
   MaskOptions,
   PrivateStretch,
 } from "./access/mask"
+export { readsAsAddress } from "./access/exact"
+export type { PrivateLabel } from "./access/exact"
 export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {

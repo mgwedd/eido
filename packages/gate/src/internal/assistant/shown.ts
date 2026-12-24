@@ -1,10 +1,4 @@
-import {
-  foldText,
-  maskedText,
-  maskText,
-  seeZone,
-  sensitiveText,
-} from "@eido/schemas"
+import { maskedText, maskText, seeZone } from "@eido/schemas"
 import type {
   AccessArea,
   AccessDecision,
@@ -51,13 +45,7 @@ export const factsOf = (
 /** A value the owner's sensitivity rules flag. */
 export function flagged(access: Access, values: readonly string[]): boolean {
   const { sensitivity } = access.policy
-  return values.some((value) =>
-    [value, foldText(value)].some(
-      (text) =>
-        isDeterministicSensitive(text, sensitivity) ||
-        sensitiveText(text, sensitivity.terms)
-    )
-  )
+  return values.some((value) => isDeterministicSensitive(value, sensitivity))
 }
 
 /**

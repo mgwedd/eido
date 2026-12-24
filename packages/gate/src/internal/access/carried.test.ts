@@ -206,21 +206,24 @@ describe("when that ends", () => {
     ).toMatchObject({ tier: "auto" })
   })
 
-  it("invariant: ends once the owner has rules of their own, signed or taken from nothing on offer", () => {
-    const asks = { add: "approval", update: "approval" }
+  it("invariant: ends once the owner signs rules, and not because they took nothing on offer", () => {
     const signing = signed(MIXED)
     const first = accessLayers(signing.db)[0]
     if (first === undefined) throw new Error("no rules")
     signedAccess(signing.db, first)
-    expect(each(signing)).toMatchObject(asks)
+    expect(each(signing)).toMatchObject({
+      add: "approval",
+      update: "approval",
+    })
     expect(accessState(signing.db).carried).toBeUndefined()
     signing.cleanup()
     const answering = signed(MIXED)
+    const before = each(answering)
     close(answering, (rules) =>
       takeOffers(rules, false, ["eido", "claude"], new Set())
     )
     expect(accessState(answering.db).chosen).toBe(true)
-    expect(each(answering)).toMatchObject(asks)
+    expect(each(answering)).toEqual(before)
   })
 
   it("leaves each run in the log as one that asked nobody", () => {
