@@ -7,6 +7,9 @@ import { vi } from "vitest"
  */
 export type Answers = Record<string, unknown>
 
+const answersByAddress = (value: unknown): value is (address: URL) => unknown =>
+  typeof value === "function"
+
 /** Stubs `fetch` with `answers`, which the test may change as it goes, and records what was asked. */
 export function serveAnswers(answers: Answers) {
   const asked: { url: string; method: string }[] = []
@@ -17,8 +20,7 @@ export function serveAnswers(answers: Answers) {
       asked.push({ url, method: init?.method ?? "GET" })
       const address = new URL(url, "http://eido.invalid")
       const named = answers[address.pathname] ?? 404
-      const answer: unknown =
-        typeof named === "function" ? named(address) : named
+      const answer: unknown = answersByAddress(named) ? named(address) : named
       if (answer === "network") return Promise.reject(new TypeError("network"))
       return Promise.resolve(
         typeof answer === "number"
