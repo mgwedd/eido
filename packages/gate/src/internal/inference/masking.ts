@@ -75,7 +75,7 @@ const GAP = "[\\s.\\-\\u2010-\\u2015]{1,3}"
  * 0171 1234567. No account or card number is grouped like this, so none goes on into it.
  */
 const PHONE_AHEAD =
-  "(?:(?:0\\d|\\d{3})[ \\u00a0.-]\\d{3,4}[ \\u00a0.-]\\d{3,4}|(?:0\\d{3}|1[38]00)[ \\u00a0.-]\\d{3}[ \\u00a0.-]\\d{3,4}|0\\d(?:[ \\u00a0.-]\\d{2}){4}|\\d{3,4}[ \\u00a0.-]\\d{5,8})(?!\\d)"
+  "(?:(?:0\\d|\\d{3})[ \\u00a0.-]\\d{3,4}[ \\u00a0.-]\\d{3,4}|(?:0\\d{3}|1[38]00)[ \\u00a0.-]\\d{3}[ \\u00a0.-]\\d{3,4}|0\\d(?:[ \\u00a0.-]\\d{2}){4}|0\\d{2,3}[ \\u00a0.-]\\d{5,8})(?!\\d)"
 /** Between two groups of an IBAN. */
 const IBAN_GAP = `[\\s-](?!${PHONE_AHEAD})`
 
@@ -272,8 +272,8 @@ const joins = (text: string, index: number) =>
     at(text, index + 1, CODE_CHARACTER))
 
 const PHONE_NEXT = new RegExp(PHONE_AHEAD, "y")
-/** The last group of a number written with spaces, as before the slash in 0161 496 0999/2. */
-const SPACED_BEFORE = /\d\)?[ \u00a0]\d{2,4}$/
+/** The end of a phone number written with spaces, as before the slash in 0161 496 0999/2. */
+const PHONE_BEFORE = /\d{3}\)?[ \u00a0]\d{3,4}$|\d{2}(?:[ \u00a0]\d{2}){3}$/
 
 /** Whether another number starts at `index`, which the one before must not take a part of. */
 const phoneAt = (text: string, index: number) => {
@@ -296,7 +296,10 @@ function wholeRun(
     else if (
       start - 1 > from &&
       joins(text, start - 1) &&
-      !SPACED_BEFORE.test(text.slice(Math.max(from, start - 9), start - 1))
+      !(
+        at(text, start, DIGIT) &&
+        PHONE_BEFORE.test(text.slice(Math.max(from, start - 12), start - 1))
+      )
     )
       start -= 2
     else break

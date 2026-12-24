@@ -181,6 +181,20 @@ describe("account and card numbers", () => {
       expect(only(`Ref ${before}${phone} now`)).not.toMatch(/\d/)
   })
 
+  it.each([
+    "4111 1111 1111 1234 94105",
+    "4111 1111 1111 1234 567 94105",
+    "ES00 2100 0418 4502 0005 1332 12500",
+    "BE00 5390 0754 7034 12500",
+    "FR00 2004 1010 0505 0001 3M02 606 12500",
+  ])("leaves nothing of %s, whose last number is no phone", (number) => {
+    expect(only(`Pay ${number} now`)).not.toMatch(/\d/)
+  })
+
+  it("keeps a code whole after another number", () => {
+    expect(only("Order 5 1234-A303-6577")).toMatch(/^Order 5 [A-Z]+_[A-Z]{6}$/)
+  })
+
   it("leaves nothing of a phone number that a card number is joined to", () => {
     expect(only("Ref 0161 496 0999/5555555555554444 now")).not.toMatch(/\d/)
   })
