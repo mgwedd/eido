@@ -89,7 +89,6 @@ function world(
     answers?: ReaderReply[]
     stackCodes?: number[]
     uid?: number
-    loginAgent?: boolean
   } = {}
 ) {
   const home = temp()
@@ -102,14 +101,10 @@ function world(
       text,
     ])
   )
-  if (options.loginAgent === true)
-    files.set(
-      path.join(home, "Library/LaunchAgents/com.eido.stack.plist"),
-      "<string>/repo/infra/stack/supervisor-main.ts</string>"
-    )
   const commands: string[] = []
   const stack: string[] = []
   const out: string[] = []
+  const recorded: string[] = []
   const answers = [...(options.answers ?? [READY])]
   const codes = [...(options.stackCodes ?? [])]
   let now = 0
@@ -152,14 +147,15 @@ function world(
       stack.push(args.join(" "))
       return codes.shift() ?? 0
     },
+    record: (binary) => recorded.push(binary),
     out: (line) => out.push(line),
   }
-  return { deps, commands, stack, out, stackDir, built: () => built }
+  return { deps, commands, stack, out, recorded, stackDir, built: () => built }
 }
 
 describe("installMessagesReader", () => {
-  test("installs, loads, restarts the login agent's stack and connects, asking for nothing when access is there", async () => {
-    const w = world({ loginAgent: true })
+  test("installs, loads, has eido notice and connects, asking for nothing when access is there", async () => {
+    const w = world()
     expect(await installMessagesReader(w.deps)).toBe(0)
     expect(
       readFileSync(
@@ -169,7 +165,10 @@ describe("installMessagesReader", () => {
     ).toBe("a build")
     expect(w.commands.at(-1)).toContain("launchctl bootstrap gui/501")
     expect(w.commands.some((c) => c.startsWith("open"))).toBe(false)
-    expect(w.stack).toEqual(["restart", "gate connect messages"])
+    expect(w.stack).toEqual(["reload", "gate connect messages"])
+    expect(w.recorded).toEqual([
+      path.join(w.stackDir, "messages-reader/eido-messages-reader"),
+    ])
   })
 
   test("opens the Full Disk Access pane and restarts the reader until it can read", async () => {
@@ -181,17 +180,21 @@ describe("installMessagesReader", () => {
         c.startsWith("launchctl kickstart -k gui/501/com.eido.messages.reader")
       )
     ).toHaveLength(2)
-    // There is no login agent, so the restart is the owner's.
-    expect(w.stack).toEqual(["gate connect messages"])
+    expect(w.stack).toEqual(["reload", "gate connect messages"])
+  })
+
+  test("says so when eido did not start again, and still helps with the grant", async () => {
+    const w = world({ stackCodes: [1] })
+    expect(await installMessagesReader(w.deps)).toBe(0)
     expect(w.out).toContain(
-      "Run pnpm stack:update so the gate picks the reader up."
+      "eido did not start again. Run pnpm stack:doctor before going on."
     )
   })
 
   test("gives up after five minutes without the grant, and connects nothing", async () => {
     const w = world({ answers: [DENIED] })
     expect(await installMessagesReader(w.deps)).toBe(1)
-    expect(w.stack).toEqual([])
+    expect(w.stack).toEqual(["reload"])
     expect(w.out.at(-1)).toContain("No Full Disk Access yet")
   })
 
@@ -201,7 +204,7 @@ describe("installMessagesReader", () => {
     })
     expect(await installMessagesReader(w.deps)).toBe(1)
     expect(w.commands.some((c) => c.startsWith("open"))).toBe(false)
-    expect(w.stack).toEqual([])
+    expect(w.stack).toEqual(["reload"])
   })
 
   test("points at the reader's log when it never answers", async () => {
@@ -211,9 +214,9 @@ describe("installMessagesReader", () => {
   })
 
   test("names the connect command when the gate does not come up", async () => {
-    const w = world({ stackCodes: [1, 1, 1, 1, 1] })
+    const w = world({ stackCodes: [0, 1, 1, 1, 1, 1] })
     expect(await installMessagesReader(w.deps)).toBe(1)
-    expect(w.stack).toHaveLength(5)
+    expect(w.stack).toHaveLength(6)
     expect(w.out.at(-1)).toBe("Then run: pnpm stack:gate connect messages")
   })
 

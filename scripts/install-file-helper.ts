@@ -1,7 +1,8 @@
 // Builds the gate's confined file helper, installs it into a directory only the gate's user can
-// write, and prints the pin for the gate configuration (ADR 0006, "Provenance"; #463).
-// Usage: node scripts/install-file-helper.ts <absolute install directory>
-// Re-run it after every upgrade: the printed pin changes and the gate refuses the old one.
+// write, and pins it in the stack's settings (ADR 0006, "Provenance"; #463). Where no stack is set up,
+// or the plane split runs the gate, it prints the pin for the gate's configuration instead.
+// Usage: pnpm install:file-helper <absolute install directory>
+// Re-run it after every upgrade: the gate refuses a helper that is not the pinned one.
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
@@ -13,6 +14,14 @@ import {
   statSync,
 } from "node:fs"
 import path from "node:path"
+import { stackEffects } from "../infra/stack/effects.ts"
+import { recordHelperSource } from "../infra/stack/helper-source.ts"
+import {
+  pinHelper,
+  sourceRoot,
+  stackCommand,
+  type StackHere,
+} from "./helper-install.ts"
 
 export type FileHelperInstall = { path: string; sha256: string }
 
@@ -50,18 +59,40 @@ export function installFileHelper(
   return { path: target, sha256 }
 }
 
+export const pins = (install: FileHelperInstall): Record<string, string> => ({
+  EIDO_FILE_HELPER_PATH: install.path,
+  EIDO_FILE_HELPER_SHA256: install.sha256,
+})
+
 /** The environment lines the gate reads (see docs/local-files.md). */
-export function pinLines(install: FileHelperInstall): string {
-  return `EIDO_FILE_HELPER_PATH=${install.path}\nEIDO_FILE_HELPER_SHA256=${install.sha256}`
+export const pinLines = (install: FileHelperInstall): string =>
+  Object.entries(pins(install))
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n")
+
+/** Pins the installed helper and has the gate read it, or prints the lines. The exit code. */
+export function finish(
+  here: StackHere,
+  install: FileHelperInstall,
+  out: (line: string) => void
+): number {
+  if (!pinHelper(here, pins(install))) {
+    out(pinLines(install))
+    return 0
+  }
+  out("ok: the folder helper is installed. Starting eido again so it uses it.")
+  return here.stack(["reload"])
 }
 
-function main(): void {
+function main(): number {
   const installDir = process.argv[2]
   if (installDir === undefined || process.argv.length !== 3)
     throw new Error(
       "usage: install-file-helper.ts <absolute install directory>"
     )
-  const root = path.resolve(import.meta.dirname, "..")
+  const checkout = path.resolve(import.meta.dirname, "..")
+  const stack = stackEffects()
+  const root = sourceRoot(checkout, stack)
   const crate = path.join(root, "packages/gate/native/file-helper")
   const build = spawnSync(
     "cargo",
@@ -80,7 +111,11 @@ function main(): void {
     "target/release",
     helperFileName(process.platform)
   )
-  console.log(pinLines(installFileHelper(built, installDir)))
+  const install = installFileHelper(built, installDir)
+  recordHelperSource(install.path, root, "eido-file-helper")
+  return finish({ ...stack, stack: stackCommand(checkout) }, install, (line) =>
+    console.log(line)
+  )
 }
 
-if (import.meta.main) main()
+if (import.meta.main) process.exitCode = main()

@@ -3,8 +3,9 @@
 //   install    write the plist, then `launchctl bootstrap gui/<uid>` it
 //   uninstall  `launchctl bootout` the job and remove the plist
 //   status     launchd's view of the job (state, pid, runs, last exit)
+//   trust      remember the certificate of the Bridge on this Mac, for the gate (trust.ts)
 //   health     read the IMAP and SMTP greetings at EIDO_BRIDGE_HOST and the two ports; exit 1 on failure
-// Only the job com.eido.proton-bridge is touched. Effects are passed in, so tests never run launchctl.
+// Settings come from stack.env, and the environment wins. Only the job com.eido.proton-bridge is touched. Effects are passed in, so tests never run launchctl.
 import {
   bootoutArgs,
   bootstrapArgs,
@@ -14,6 +15,7 @@ import {
 } from "./launchctl.ts"
 import { endpointFromEnv, probe, type ReadGreeting } from "./health.ts"
 import { buildPlist, DEFAULT_BRIDGE_PATH, layout } from "./plist.ts"
+import { trust, type TrustDeps } from "./trust.ts"
 
 export type RunResult = { code: number; stdout: string; stderr: string }
 
@@ -27,6 +29,8 @@ export type Deps = {
     remove: (path: string) => void
   }
   env: Readonly<Record<string, string | undefined>>
+  /** What `trust` needs besides the rest. */
+  trust: Omit<TrustDeps, "env" | "out" | "err">
   home: string
   uid: number
   out: (line: string) => void
@@ -34,7 +38,7 @@ export type Deps = {
 }
 
 const USAGE =
-  "usage: bridge plan|install|uninstall|status|health [--bridge PATH]"
+  "usage: bridge plan|install|uninstall|status|trust|health [--bridge PATH]"
 
 function bridgePathFrom(args: readonly string[]): string | Error {
   const at = args.indexOf("--bridge")
@@ -53,6 +57,12 @@ async function install(deps: Deps, bridgePath: string): Promise<number> {
     return 1
   }
   const paths = layout(deps.home)
+  // Bridge's own start at login would run a second copy, and the two fight over the ports.
+  const own = `${deps.home}/Library/LaunchAgents/Proton Mail Bridge.plist`
+  if (deps.fs.exists(own))
+    deps.err(
+      `Bridge also starts itself at login (${own}). In Bridge's settings, turn that off, and quit it.`
+    )
   // Re-installing replaces the loaded job: bootstrap refuses a label that is already loaded.
   const loaded = await deps.launchctl(printArgs(deps.uid))
   if (loaded.code === 0) await deps.launchctl(bootoutArgs(deps.uid))
@@ -67,7 +77,6 @@ async function install(deps: Deps, bridgePath: string): Promise<number> {
     return 1
   }
   deps.out(`ok: ${target(deps.uid)} loaded from ${paths.plistPath}`)
-  deps.out("run `health` once Bridge has logged in and its ports are set")
   return 0
 }
 
@@ -147,6 +156,15 @@ export async function main(
       return uninstall(deps)
     case "status":
       return status(deps)
+    case "trust":
+      try {
+        return await trust({ ...deps.trust, ...deps })
+      } catch (error) {
+        deps.err(
+          `FAIL: ${error instanceof Error ? error.message : String(error)}`
+        )
+        return 1
+      }
     case "health":
       return health(deps)
     default:

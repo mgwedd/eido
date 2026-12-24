@@ -21,7 +21,6 @@ import { homedir, userInfo } from "node:os"
 import path from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { parseEnv } from "node:util"
-import { agentLayout } from "../infra/stack/agent.ts"
 import { loginReaderBinary, loginReaderSocket } from "../infra/stack/config.ts"
 import type { EventKitAgentDeps } from "../infra/stack/eventkit-helper-agent.ts"
 import {
@@ -34,6 +33,9 @@ import {
   queryReaderDoctor,
   type ReaderReply,
 } from "../infra/stack/messages-reader-client.ts"
+import { recordHelperSource } from "../infra/stack/helper-source.ts"
+import { stackEffects } from "../infra/stack/effects.ts"
+import { sourceRoot, stackCommand } from "./helper-install.ts"
 
 export const FULL_DISK_ACCESS_PANE =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
@@ -84,6 +86,8 @@ export type InstallDeps = {
   doctor: (socketPath: string) => Promise<ReaderReply>
   /** Runs `infra/stack/bin.ts` with these arguments and returns its exit code. */
   stack: (args: readonly string[]) => number
+  /** Records which sources the installed binary was built from (helper-source.ts). */
+  record: (binary: string) => void
   out: (line: string) => void
 }
 
@@ -127,16 +131,6 @@ async function grant(
   return access
 }
 
-/** Restarts the login agent's stack, so the gate learns of the reader (update/hand-over.ts). */
-function restartStack(deps: InstallDeps): void {
-  if (!deps.agent.files.exists(agentLayout(deps.agent.home).plistPath)) {
-    deps.out("Run pnpm stack:update so the gate picks the reader up.")
-    return
-  }
-  if (deps.stack(["restart"]) !== 0)
-    deps.out("The restart failed. Run pnpm stack:update before going on.")
-}
-
 async function connect(deps: InstallDeps): Promise<boolean> {
   for (let tries = 1; ; tries++) {
     if (deps.stack(["gate", "connect", "messages"]) === 0) return true
@@ -168,13 +162,16 @@ export async function installMessagesReader(
   agent.files.ensurePrivateDir(path.join(stackDir, "run", "messages-reader"))
   const binary = loginReaderBinary(stackDir)
   const result = installReaderBinary(source, binary)
+  deps.record(binary)
   out(`${result}: ${binary}`)
   if (result === "replaced")
     out(
       "The build changed, so macOS drops the old Full Disk Access grant. If the switch still shows on, remove the entry and add it again."
     )
   await loadMessagesReaderAgent(agent, stackDir)
-  restartStack(deps)
+  // The stack finds the reader by its place, so the gate only has to start again.
+  if (deps.stack(["reload"]) !== 0)
+    out("eido did not start again. Run pnpm stack:doctor before going on.")
 
   const socketPath = loginReaderSocket(path.join(stackDir, "run"))
   let access = await askReader(deps, socketPath)
@@ -203,7 +200,8 @@ export async function installMessagesReader(
   return 0
 }
 
-function installDeps(repoRoot: string): InstallDeps {
+function installDeps(checkout: string): InstallDeps {
+  const repoRoot = sourceRoot(checkout, stackEffects())
   const pkg = path.join(repoRoot, "apps/helper")
   return {
     agent: {
@@ -256,16 +254,9 @@ function installDeps(repoRoot: string): InstallDeps {
       return path.join(pkg, ".build/release/eido-messages-reader")
     },
     doctor: (socketPath) => queryReaderDoctor(socketPath),
-    stack: (args) =>
-      spawnSync(
-        process.execPath,
-        [
-          "--disable-warning=ExperimentalWarning",
-          path.join(repoRoot, "infra/stack/bin.ts"),
-          ...args,
-        ],
-        { cwd: repoRoot, stdio: "inherit" }
-      ).status ?? 1,
+    stack: stackCommand(checkout),
+    record: (binary) =>
+      recordHelperSource(binary, repoRoot, "eido-messages-reader"),
     out: (line) => console.log(line),
   }
 }

@@ -8,7 +8,9 @@ import {
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, test } from "vitest"
+import { stackHere } from "./helper-install.test-support.ts"
 import {
+  finish,
   helperFileName,
   installFileHelper,
   pinLines,
@@ -83,5 +85,38 @@ describe("install-file-helper", () => {
   test("names the Windows binary with .exe", () => {
     expect(helperFileName("win32")).toBe("eido-file-helper.exe")
     expect(helperFileName("darwin")).toBe("eido-file-helper")
+  })
+})
+
+describe("after the build", () => {
+  const install = { path: "/opt/f/eido-file-helper", sha256: ABC }
+
+  test("pins the helper in stack.env and has eido read it", () => {
+    const here = stackHere({ settings: "", codes: [3] })
+    const out: string[] = []
+    expect(finish(here.deps, install, (line) => out.push(line))).toBe(3)
+    expect(here.saved()).toEqual({
+      EIDO_FILE_HELPER_PATH: install.path,
+      EIDO_FILE_HELPER_SHA256: ABC,
+    })
+    expect(here.ran).toEqual(["reload"])
+    expect(out).toHaveLength(1)
+  })
+
+  test.each([
+    ["there is no stack", {}],
+    ["the plane has the gate", { settings: "EIDO_STACK_PLANE=split\n" }],
+    [
+      "the plane is chosen outside the file",
+      { settings: "", env: { EIDO_STACK_PLANE: "split" } },
+    ],
+  ])("prints the pin and changes nothing when %s", (_name, options) => {
+    const here = stackHere(options)
+    const before = here.saved()
+    const out: string[] = []
+    expect(finish(here.deps, install, (line) => out.push(line))).toBe(0)
+    expect(out).toEqual([pinLines(install)])
+    expect(here.saved()).toEqual(before)
+    expect(here.ran).toEqual([])
   })
 })
