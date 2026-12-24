@@ -8,36 +8,38 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { INTENT_KINDS, validateGateOwnerConfiguration } from "@eido/schemas"
+import {
+  INTENT_KINDS,
+  KIND_ACCESS,
+  validateGateOwnerConfiguration,
+} from "@eido/schemas"
 import type {
+  AccessAct,
   ConnectorOperation,
   ConnectorTier,
   GateOwnerConfiguration,
   GatePermissionList,
   Intent,
 } from "@eido/schemas"
+import { accessLayers } from "./access/layers"
 import { append } from "./audit"
-import { canonicalize, payloadHash } from "./canonical"
+import { payloadHash } from "./canonical"
 import { approvedFileRoot } from "./files/file-roots"
 import { approvedMessagesAllowlist } from "./messages/allowlist"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
-import { withControlView } from "./control-checkpoint"
-import type { ControlView } from "./control-checkpoint"
-import {
-  approvedControlValue,
-  prepareControlApproval,
-  withControlApproval,
-} from "./control-approvals"
-import type {
-  ControlAuthorization,
-  PreparedControlApproval,
-} from "./control-approvals"
 import {
   hasDisabledIntentBinding,
   getConnectorState,
   intentBindings,
   pinnedOperation,
 } from "./connectors"
+import {
+  decideItem,
+  decideRecipient,
+  decideStep,
+  EIDO,
+  unaskedKind,
+} from "./decisions/places"
 import {
   SENSITIVITY_DEFAULT_PATH,
   SENSITIVITY_OVERLAY_FILE,
@@ -51,9 +53,9 @@ import {
 } from "./sensitivity"
 import type { SensitivityConfig, SensitivityOverlay } from "./sensitivity"
 
-// The permission table. The gate ships a versioned default; a signed owner override
-// changes the tier of single kinds. Effective tier: overlay entry, else shipped entry,
-// else the pinned operation's defaultTier. Guards that no config can lift: auto needs an
+// What eido may do with one step before anyone is asked. The owner's access rules say what a party
+// may do (ADR 0023, `decisions/places.ts`), and KIND_ACCESS in @eido/schemas says which kinds may
+// ever run without asking. Guards in code that no rule can lift: running unasked needs an
 // operation the pinned manifest marks reversible, a kind with no pinned operation is forbidden,
 // guests other than the owner force approval, and a file root outside the allowed list is
 // forbidden. For an edit or a delete, the guests are the event's stored attendees together with
@@ -64,11 +66,6 @@ import type { SensitivityConfig, SensitivityOverlay } from "./sensitivity"
 
 export type IntentKind = Intent["kind"]
 export type Tier = ConnectorTier
-export type ConfigTier = "auto" | "approval"
-export type PermissionTable = {
-  version: number
-  tiers: Partial<Record<IntentKind, ConfigTier>>
-}
 
 /** An event's current attendees, or `ok: false` when they cannot be read. */
 export type AttendeeRead =
@@ -152,7 +149,7 @@ export function createStoredAttendeesReader(
 export type HasWriter = (kind: string, connector: string) => boolean
 
 export type PolicyOptions = {
-  /** The gate's data dir; the overlay is `permissions.json` in it. */
+  /** The gate's data dir; the sensitivity proposal is `sensitivity.json` in it. */
   dataDir: string
   /** The owner's own addresses; any other calendar guest forces approval. */
   ownerAddresses: readonly string[]
@@ -167,15 +164,11 @@ export type PolicyOptions = {
    * so the owner is never asked to sign what cannot run (#1409). Absent: every kind has one.
    */
   hasWriter?: HasWriter
-  /** The shipped default table; tests point this at a fixture. */
-  shippedPath?: string | URL
   /** The shipped sensitivity config; tests point this at a fixture. */
   sensitivityShippedPath?: string | URL
 }
 
 export type Policy = {
-  shipped: PermissionTable
-  overlay: PermissionTable | undefined
   ownerAddresses: readonly string[]
   allowedRoots: readonly string[]
   ownerConfigHash?: string
@@ -193,16 +186,13 @@ export type ForbiddenReason =
   | "connector_disabled"
   | "no_writer"
   | "event_not_found"
+  /** The owner's rules let this party only look. */
+  | "closed"
   | MessagesSendRefusalCode
 
 export type TierDecision =
-  { tier: ConfigTier } | { tier: "forbidden"; reason: ForbiddenReason }
+  { tier: "auto" | "approval" } | { tier: "forbidden"; reason: ForbiddenReason }
 
-export const SHIPPED_DEFAULT_PATH = new URL(
-  "../../config/permissions.default.json",
-  import.meta.url
-)
-export const OVERLAY_FILE = "permissions.json"
 export const OWNER_CONFIG_FILE = "owner-config.json"
 
 const KINDS: ReadonlySet<string> = new Set(INTENT_KINDS)
@@ -261,99 +251,71 @@ function lookupOperation(
     : { status: "ok", operation, connector: binding.connector }
 }
 
-/**
- * The only kinds the owner's `auto` approval mode for a remote assistant tool applies to (ADR
- * 0019). Listed here so that a mistake in the tool catalogue cannot widen the mode.
- */
-export const ASSISTANT_AUTO_KINDS: ReadonlySet<IntentKind> =
-  new Set<IntentKind>([
-    "things.add_todo",
-    "things.update_todo",
-    "things.schedule_todo",
-    "things.complete_todo",
-    "things.cancel_todo",
-    "things.add_project",
-  ])
+type KindGuard =
+  | { ok: true; reversible: boolean }
+  | { ok: false; reason: ForbiddenReason }
 
-/** Why `auto` mode does not cover a proposal. */
-export type AssistantAutoHold = "owner_rule" | "marked_sensitive"
-
-/**
- * What keeps a proposal waiting even though the owner let its tool run without asking: their
- * signed permissions set the kind to approval, or the intent carries core's `sensitivity` mark,
- * which no remote proposal does. The gate does not check the text itself: the owner let these
- * writes run whatever they say, an update that replaces the title, notes or tags among them
- * (ADR 0019, decision 4).
- */
-export function assistantAutoHold(
-  policy: Policy,
-  intent: Intent
-): AssistantAutoHold | undefined {
-  if (policy.overlay?.tiers[intent.kind] === "approval") return "owner_rule"
-  if ("sensitivity" in intent && intent.sensitivity === "sensitive")
-    return "marked_sensitive"
-  return undefined
-}
-
-/**
- * The tier of a kind before any payload rule. `assistantAuto` is the owner's `auto` approval
- * mode: it raises a listed kind's configured approval to auto, unless the signed overlay names
- * a tier for the kind. Every floor below still applies to the result.
- */
-export function kindTier(
+/** What the connectors allow of a kind, whatever the owner's rules say. */
+function kindGuard(
   db: DatabaseSync,
   policy: Policy,
-  kind: string,
-  connector?: string,
-  assistantAuto = false
-): TierDecision {
-  if (!isIntentKind(kind)) return forbidden("unknown_kind")
-  if (kind === "confirm.field") {
-    // Internal effect only: never auto, needs no connector.
-    return { tier: "approval" }
-  }
+  kind: IntentKind,
+  connector?: string
+): KindGuard {
+  // Internal effect only: it needs no connector, and nothing it does could be undone.
+  if (kind === "confirm.field") return { ok: true, reversible: false }
+  const refused = (reason: ForbiddenReason): KindGuard => ({
+    ok: false,
+    reason,
+  })
   const lookup = lookupOperation(db, kind, connector)
   switch (lookup.status) {
     case "none":
-      return forbidden("no_operation")
+      return refused("no_operation")
     case "ambiguous":
-      return forbidden("ambiguous_operation")
+      return refused("ambiguous_operation")
     case "disabled":
-      return forbidden("connector_disabled")
+      return refused("connector_disabled")
     case "ok":
       break
   }
   const { operation } = lookup
-  // resolveTier (#10) lets config override the manifest default; a manifest forbidden is final.
-  if (operation.defaultTier === "forbidden") {
-    return forbidden("manifest_forbidden")
-  }
+  // A manifest forbidden is final.
+  if (operation.defaultTier === "forbidden") return refused("manifest_forbidden")
   if (policy.hasWriter?.(kind, lookup.connector) === false)
-    return forbidden("no_writer")
-  // Trash restoration is a separate externally visible write, so it always needs fresh approval.
-  if (kind === "email.untrash") return { tier: "approval" }
-  const configured: ConfigTier =
-    policy.overlay?.tiers[kind] ??
-    (assistantAuto && ASSISTANT_AUTO_KINDS.has(kind)
-      ? "auto"
-      : (policy.shipped.tiers[kind] ?? operation.defaultTier))
-  // Apple writes always require a signature; neither local tier configuration nor an overlay can lower this floor.
-  if (kind.startsWith("apple.")) return { tier: "approval" }
-  // Moving a file to Trash always needs approval; a forbidden manifest was refused above.
-  if (kind === "file.delete") return { tier: "approval" }
-  // A sent message cannot be recalled, so it is signed every time (ADR 0017, decision 9).
-  if (kind === "messages.send") return { tier: "approval" }
-  // Nor can a sent email. Only the owner's signed email rules let one go (intents.ts `propose`).
-  if (
-    kind === "email.send" ||
-    kind === "email.reply" ||
-    kind === "email.forward"
-  )
-    return { tier: "approval" }
-  if (configured === "auto" && operation.reversibility !== "reversible") {
-    return { tier: "approval" }
-  }
-  return { tier: configured }
+    return refused("no_writer")
+  return { ok: true, reversible: operation.reversibility === "reversible" }
+}
+
+/** The tier of a kind for a party that the rules let do `act` of it. */
+function tierFor(
+  guard: KindGuard,
+  kind: IntentKind,
+  party: string,
+  act: AccessAct
+): TierDecision {
+  if (!guard.ok) return forbidden(guard.reason)
+  // Confirming what eido read in a document is the owner's own answer, not a step eido takes.
+  if (kind !== "confirm.field" && act === 0) return forbidden("closed")
+  return act === 2 && guard.reversible && unaskedKind(kind, party) === "runs"
+    ? { tier: "auto" }
+    : { tier: "approval" }
+}
+
+/** The tier of a kind before any payload rule, for one of eido's own proposals. */
+export function kindTier(
+  db: DatabaseSync,
+  policy: Policy,
+  kind: string,
+  connector?: string
+): TierDecision {
+  if (!isIntentKind(kind)) return forbidden("unknown_kind")
+  const guard = kindGuard(db, policy, kind, connector)
+  if (!guard.ok) return forbidden(guard.reason)
+  const { act } = decideItem(accessLayers(db), EIDO, {
+    area: KIND_ACCESS[kind].area,
+  })
+  return tierFor(guard, kind, EIDO, act)
 }
 
 function normalizeAddress(address: string): string {
@@ -371,6 +333,7 @@ function hasOtherGuest(
 /** Approval when the event's stored or proposed guests include anyone but the owner; forbidden if unknown. */
 function changesEventWithGuests(
   policy: Policy,
+  allowed: (attendee: string) => boolean,
   eventUid: string,
   proposed: readonly string[] | undefined,
   decision: TierDecision
@@ -386,6 +349,8 @@ function changesEventWithGuests(
     if (read.notFound) return forbidden("event_not_found")
     return { tier: "approval" }
   }
+  // Someone on the event the rules let nobody act on closes it, as naming them would.
+  if (!read.attendees.every(allowed)) return forbidden("closed")
   return hasOtherGuest(
     [...read.attendees, ...(proposed ?? [])],
     policy.ownerAddresses
@@ -403,23 +368,29 @@ function onMessagesAllowlist(db: DatabaseSync, guid: string): boolean {
   }
 }
 
-/** The tier of one validated intent: the kind's tier, then the payload rules in code. */
+/**
+ * The tier of one validated intent a party proposed: what the owner's rules let it do with
+ * everyone and everything the step touches, then the payload rules in code.
+ */
 export function intentTier(
   db: DatabaseSync,
   policy: Policy,
   intent: Intent,
-  options: { assistantAuto?: boolean } = {}
+  party: string = EIDO
 ): TierDecision {
-  const assistantAuto =
-    options.assistantAuto === true && ASSISTANT_AUTO_KINDS.has(intent.kind)
-  const decision = kindTier(
+  const guard = kindGuard(
     db,
     policy,
     intent.kind,
-    "connector" in intent ? intent.connector : undefined,
-    assistantAuto
+    "connector" in intent ? intent.connector : undefined
   )
+  if (!guard.ok) return forbidden(guard.reason)
+  const layers = accessLayers(db)
+  const { act } = decideStep(layers, party, intent)
+  const decision = tierFor(guard, intent.kind, party, act)
   if (decision.tier === "forbidden") return decision
+  const allowed = (attendee: string) =>
+    decideRecipient(layers, party, "calendar", attendee).act > 0
   let guarded: TierDecision = decision
   switch (intent.kind) {
     case "file.create":
@@ -444,6 +415,7 @@ export function intentTier(
     case "calendar.edit":
       guarded = changesEventWithGuests(
         policy,
+        allowed,
         intent.args.eventUid,
         intent.args.guests,
         decision
@@ -453,6 +425,7 @@ export function intentTier(
     case "calendar.delete":
       guarded = changesEventWithGuests(
         policy,
+        allowed,
         intent.args.eventUid,
         undefined,
         decision
@@ -462,17 +435,10 @@ export function intentTier(
     default:
       break
   }
-  // Sensitivity guard: auto-tier write kinds carrying free text (first: things.add_todo,
-  // or any auto write with free text). It can only raise auto to approval, never lower a tier.
-  // Under the owner's `auto` mode only `assistantAutoHold` applies, which does not read the text.
-  if (
-    guarded.tier === "auto" &&
-    (assistantAuto
-      ? assistantAutoHold(policy, intent) !== undefined
-      : isIntentSensitive(intent, policy.sensitivity))
-  ) {
+  // Sensitivity guard: a to-do whose text the owner's rules flag is theirs to read first. It can
+  // only raise auto to approval, never lower a tier.
+  if (guarded.tier === "auto" && isIntentSensitive(intent, policy.sensitivity))
     return { tier: "approval" }
-  }
   return guarded
 }
 
@@ -496,122 +462,6 @@ export function escalateInjected(
   injected: boolean
 ): TierDecision {
   return injected && decision.tier === "auto" ? { tier: "approval" } : decision
-}
-
-/**
- * An intent proposed from outside the Mac, through the remote assistant connector (#1186, ADR
- * 0018), is raised from auto to approval: nothing a remote client proposes runs without the
- * owner's signed approval. A tier is never lowered.
- */
-export function escalateRemote(
-  decision: TierDecision,
-  remote: boolean
-): TierDecision {
-  return remote && decision.tier === "auto" ? { tier: "approval" } : decision
-}
-
-type TableResult =
-  { ok: true; table: PermissionTable } | { ok: false; errors: string[] }
-
-/**
- * Validates a permission table. With `db`, an `auto` entry also needs an operation the pinned
- * manifest marks reversible (the overlay guard); the shipped default is checked without it.
- */
-function parseTable(
-  value: unknown,
-  source: string,
-  db?: DatabaseSync
-): TableResult {
-  if (!isRecord(value)) {
-    return {
-      ok: false,
-      errors: [`${source}: expected an object with version and tiers`],
-    }
-  }
-  const errors: string[] = []
-  for (const key of Object.keys(value)) {
-    if (key !== "version" && key !== "tiers") {
-      errors.push(`${source}: unknown key ${JSON.stringify(key)}`)
-    }
-  }
-  const { version, tiers } = value
-  const validVersion =
-    typeof version === "number" && Number.isInteger(version) && version >= 1
-  if (!validVersion) {
-    errors.push(`${source}: version must be a positive integer`)
-  }
-  if (!isRecord(tiers)) {
-    errors.push(`${source}: tiers must be an object`)
-    return { ok: false, errors }
-  }
-  const table: Partial<Record<IntentKind, ConfigTier>> = {}
-  for (const [kind, tier] of Object.entries(tiers)) {
-    const name = JSON.stringify(kind)
-    if (!isIntentKind(kind)) {
-      errors.push(`${source}: ${name}: unknown intent kind`)
-    } else if (tier !== "auto" && tier !== "approval") {
-      errors.push(
-        `${source}: ${name}: tier must be "auto" or "approval" (forbidden is not configurable)`
-      )
-    } else if (tier === "auto" && db !== undefined && !reversible(db, kind)) {
-      errors.push(
-        `${source}: ${name}: auto needs an operation the pinned manifest marks reversible`
-      )
-    } else {
-      table[kind] = tier
-    }
-  }
-  if (errors.length > 0 || typeof version !== "number") {
-    return { ok: false, errors }
-  }
-  return { ok: true, table: { version, tiers: table } }
-}
-
-function reversible(db: DatabaseSync, kind: IntentKind): boolean {
-  const lookup = lookupOperation(db, kind)
-  return (
-    lookup.status === "ok" && lookup.operation.reversibility === "reversible"
-  )
-}
-
-function readShipped(path: string | URL): PermissionTable {
-  const result = parseTable(
-    JSON.parse(readFileSync(path, "utf8")),
-    "permissions.default.json"
-  )
-  if (!result.ok) {
-    throw new Error(
-      `invalid shipped permission table: ${result.errors.join("; ")}`
-    )
-  }
-  return result.table
-}
-
-type OverlayRead =
-  | { status: "absent" }
-  | { status: "ok"; table: PermissionTable }
-  | { status: "rejected"; errors: string[]; fileHash: string }
-
-function isMissingFile(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT"
-}
-
-/** Why the overlay file may not be trusted, or undefined when it may. */
-export function ownershipError(
-  mode: number,
-  uid: number,
-  platform = process.platform,
-  gateUid: number | null = process.getuid?.() ?? null
-): string | undefined {
-  // Windows has no POSIX owner or mode bits; there the data dir's ACL is the control.
-  if (platform === "win32") return undefined
-  if ((mode & 0o022) !== 0) {
-    return `${OVERLAY_FILE}: writable by group or others; only the gate user may write it`
-  }
-  if (gateUid !== null && uid !== gateUid) {
-    return `${OVERLAY_FILE}: not owned by the gate user`
-  }
-  return undefined
 }
 
 export function ownerConfigOwnershipError(
@@ -685,192 +535,18 @@ function readOwnerConfig(path: string): OwnerConfigRead {
   return { ok: true, config: validation.value, hash }
 }
 
-function readOverlay(db: DatabaseSync, path: string): OverlayRead {
-  let fd: number
-  try {
-    fd = openSync(path, "r")
-  } catch (error) {
-    if (isMissingFile(error)) return { status: "absent" }
-    throw error
-  }
-  let raw: Buffer
-  let ownership: string | undefined
-  try {
-    const stat = fstatSync(fd)
-    ownership = ownershipError(stat.mode, stat.uid)
-    raw = readFileSync(fd)
-  } finally {
-    closeSync(fd)
-  }
-  const fileHash = createHash("sha256").update(raw).digest("hex")
-  if (ownership !== undefined) {
-    return { status: "rejected", errors: [ownership], fileHash }
-  }
-  let value: unknown
-  try {
-    value = JSON.parse(raw.toString("utf8"))
-  } catch {
-    return {
-      status: "rejected",
-      errors: [`${OVERLAY_FILE}: not valid JSON`],
-      fileHash,
-    }
-  }
-  const result = parseTable(value, OVERLAY_FILE, db)
-  return result.ok
-    ? { status: "ok", table: result.table }
-    : { status: "rejected", errors: result.errors, fileHash }
-}
-
-function configHash(
-  shipped: PermissionTable,
-  overlay: PermissionTable | undefined
-): string {
-  return payloadHash({ shipped, overlay: overlay ?? null })
-}
-
-function approvedOverlay(db: DatabaseSync): PermissionTable | undefined {
-  return withControlView(db, (view) => approvedOverlayIn(db, view))
-}
-
-function approvedOverlayIn(
-  db: DatabaseSync,
-  view: ControlView | undefined
-): PermissionTable | undefined {
-  const row = db
-    .prepare(
-      "SELECT payload_json, payload_hash, approval_id FROM approved_policy WHERE singleton = 1"
-    )
-    .get()
-  if (row === undefined) {
-    // Deleting the active pointer must not roll back a previously approved policy.
-    if (
-      db
-        .prepare(
-          "SELECT id FROM control_approvals WHERE purpose = 'policy.set' AND target = 'permissions' AND used_at IS NOT NULL LIMIT 1"
-        )
-        .get() !== undefined
-    )
-      throw new Error("approved policy is missing")
-    return undefined
-  }
-  // The signed approval must be one the protected checkpoint retains; a row the database alone
-  // vouches for is not authority.
-  if (view !== undefined && !view.approvalAnchored(String(row["approval_id"])))
-    throw new Error("approved policy is not anchored")
-  const parsed: unknown = JSON.parse(String(row["payload_json"]))
-  const result = parseTable(parsed, "approved policy")
-  if (!result.ok) throw new Error("invalid approved policy")
-  const hash = payloadHash(result.table)
-  if (
-    canonicalize(result.table) !== row["payload_json"] ||
-    hash !== row["payload_hash"] ||
-    !approvedControlValue(
-      db,
-      String(row["approval_id"]),
-      "policy.set",
-      "permissions",
-      hash,
-      "policy.changed",
-      (approvalRefHash) => payloadHash({ policyHash: hash, approvalRefHash })
-    )
-  )
-    throw new Error("approved policy does not match its signed approval")
-  // The latest accepted policy is authoritative: an old signed row is not a rollback token.
-  const latest = db
-    .prepare(
-      "SELECT id FROM control_approvals WHERE purpose = 'policy.set' AND target = 'permissions' AND used_at IS NOT NULL ORDER BY audit_seq DESC LIMIT 1"
-    )
-    .get()
-  if (latest?.["id"] !== row["approval_id"])
-    throw new Error("approved policy is stale")
-  return result.table
-}
-
-function validatedChange(db: DatabaseSync, value: unknown): PermissionTable {
-  const result = parseTable(value, OVERLAY_FILE, db)
-  if (!result.ok)
-    throw new Error(`invalid policy change: ${result.errors.join("; ")}`)
-  return result.table
-}
-
-/** Prepares a proposed override; preparation never changes effective permissions. */
-export function preparePolicyChange(
-  db: DatabaseSync,
-  value: unknown
-): PreparedControlApproval {
-  return prepareControlApproval(
-    db,
-    "policy.set",
-    "permissions",
-    validatedChange(db, value)
-  )
-}
-
-/** Applies the exact signed table; an empty tiers object is the signed reset operation. */
-export function setPolicyOverrides(
-  db: DatabaseSync,
-  value: unknown,
-  actor: string,
-  authorization?: ControlAuthorization
-): PermissionTable {
-  const table = validatedChange(db, value)
-  const hash = payloadHash(table)
-  return withControlApproval(
-    db,
-    "policy.set",
-    "permissions",
-    hash,
-    authorization,
-    (approvalRefHash, approvalId) => {
-      db.prepare(
-        "INSERT INTO approved_policy (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id"
-      ).run(canonicalize(table), hash, approvalId)
-      const audit = append(db, {
-        actor,
-        action: "policy.changed",
-        target: "permissions",
-        detailHash: payloadHash({ policyHash: hash, approvalRefHash }),
-      })
-      return { result: table, auditSeq: audit.seq }
-    }
-  )
-}
-
-/** Loads only approved DB overrides. The owner-only file is a proposal, never authorization. */
+/** Loads the owner's addresses, folders and signed sensitivity settings. */
 export function loadPolicy(
   db: DatabaseSync,
   options: PolicyOptions,
   previous?: Policy
 ): { policy: Policy; errors: string[] } {
-  const shipped = readShipped(options.shippedPath ?? SHIPPED_DEFAULT_PATH)
-  const overlay = approvedOverlay(db)
   let ownerAddresses =
     options.ownerConfigPath === undefined ? options.ownerAddresses : []
   let allowedRoots =
     options.ownerConfigPath === undefined ? options.allowedRoots : []
   let ownerConfigHash: string | undefined
-  const path = join(options.dataDir, OVERLAY_FILE)
-  const read = readOverlay(db, path)
-  const errors =
-    read.status === "rejected"
-      ? read.errors
-      : read.status === "ok" &&
-          payloadHash(read.table) !== payloadHash(overlay ?? null)
-        ? [`${OVERLAY_FILE}: a changed proposal requires a signed approval`]
-        : []
-  if (errors.length > 0) {
-    const fileHash =
-      read.status === "rejected"
-        ? read.fileHash
-        : payloadHash(read.status === "ok" ? read.table : null)
-    append(db, {
-      actor: "system",
-      action: "policy.rejected",
-      target: path,
-      detailHash: payloadHash({ file_hash: fileHash, errors }),
-    })
-  }
+  const errors: string[] = []
   if (options.ownerConfigPath !== undefined) {
     const result = readOwnerConfig(options.ownerConfigPath)
     const beforeHash = previous?.ownerConfigHash ?? payloadHash(null)
@@ -950,8 +626,6 @@ export function loadPolicy(
     approvedSensitivityOver
   )
   const policy: Policy = {
-    shipped,
-    overlay,
     ownerAddresses: [...ownerAddresses],
     allowedRoots: [...allowedRoots],
     ...(ownerConfigHash === undefined ? {} : { ownerConfigHash }),
@@ -965,16 +639,11 @@ export function loadPolicy(
     append(db, {
       actor: "system",
       action: "policy.loaded",
-      target: path,
-      detailHash: payloadHash({ after_hash: configHash(shipped, overlay) }),
+      target: options.dataDir,
+      detailHash: payloadHash({ after_hash: payloadHash(sensitivity) }),
     })
   return {
-    policy:
-      errors.length > 0 &&
-      previous !== undefined &&
-      payloadHash(previous.overlay ?? null) === payloadHash(overlay ?? null)
-        ? previous
-        : policy,
+    policy: errors.length > 0 && previous !== undefined ? previous : policy,
     errors,
   }
 }
@@ -988,7 +657,7 @@ export {
 export type { SensitivityConfig, SensitivityOverlay }
 
 /**
- * The kind-level tier table: shipped default, signed override and effective tier per intent kind.
+ * What eido itself may do with each kind of change: as shipped, and under the owner's rules now.
  * Content-free, so the data plane serves it to the settings toolkit too (ADR 0015).
  */
 export function permissionTiers(
@@ -997,11 +666,12 @@ export function permissionTiers(
 ): GatePermissionList {
   const tiers: GatePermissionList["tiers"] = INTENT_KINDS.map((kind) => {
     const decision = kindTier(db, policy, kind)
-    const override = policy.overlay?.tiers[kind]
     const configured = {
       kind,
-      default: policy.shipped.tiers[kind] ?? null,
-      ...(override === undefined ? {} : { override }),
+      default:
+        unaskedKind(kind, EIDO) === "runs"
+          ? ("auto" as const)
+          : ("approval" as const),
     }
     return decision.tier === "forbidden"
       ? { ...configured, tier: decision.tier, reason: decision.reason }

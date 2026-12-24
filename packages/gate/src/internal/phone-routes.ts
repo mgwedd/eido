@@ -80,6 +80,7 @@ import {
   decision,
   edit,
   discardDraft,
+  tap,
 } from "./phone/approvals"
 import { notRunList } from "./phone/not-run"
 import { batchDecision } from "./phone/batch"
@@ -210,6 +211,8 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/approvals/batch/decision", tier: "signed" },
   { method: "POST", path: "/approvals/:id/decision", tier: "signed" },
   { method: "POST", path: "/approvals/:id/edit", tier: "session" },
+  // A tap approves only what `confirmFor` says a tap is enough for; anything else is refused.
+  { method: "POST", path: "/intents/:id/tap", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
   { method: "POST", path: "/executions/:id/resolve", tier: "session" },
@@ -414,6 +417,8 @@ function route(
       return decision(state, request, matched.id, now, execute)
     case "/approvals/:id/edit":
       return edit(state, request, matched.id)
+    case "/intents/:id/tap":
+      return tap(state, request, matched.id, now, execute)
     case "/executions/:id/undo":
       return undo(state, request, matched.id, executeUndo)
     case "/executions/:id/retry":

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
+import { KIND_ACCESS } from "@eido/schemas"
 import type { GateAuditActor, Intent } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
@@ -256,13 +257,9 @@ export function isDeterministicSensitive(
   return false
 }
 
-export const SENSITIVE_FREE_TEXT_KINDS: ReadonlySet<string> = new Set([
-  "things.add_todo",
-  "reminder.create",
-])
-
+/** What a to-do or reminder says. Text of any other kind is not checked this way. */
 export function extractIntentFreeText(intent: Intent): string[] {
-  if (!SENSITIVE_FREE_TEXT_KINDS.has(intent.kind)) return []
+  if (KIND_ACCESS[intent.kind].area !== "todos") return []
   const texts: string[] = []
   if ("args" in intent && isRecord(intent.args)) {
     const args = intent.args as Record<string, unknown>

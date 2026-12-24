@@ -59,6 +59,27 @@ describe("viewItem along the scale", () => {
     expect(view).toMatchObject({ text: long.slice(0, 333) })
   })
 
+  it("measures a summary against the length of a text that is not here", () => {
+    const bare: AccessItem = { ...item, summary: "word ".repeat(100) }
+    delete bare.text
+    expect(viewItem({ ...bare, length: 3_000 }, { see: 30, hide: [] }, terms))
+      .toMatchObject({ text: [{ text: "word ".repeat(100) }] })
+    expect(viewItem({ ...bare, length: 900 }, { see: 30, hide: [] }, terms))
+      .toMatchObject({ text: [{ text: "word ".repeat(30) }] })
+  })
+
+  it("invariant: hides a code that only the subject calls one", () => {
+    expect(
+      shown(100, { about: "Your sign-in code", text: "Here it is.\nSoon.\n4829" })
+    ).toMatchObject({ text: "Here it is.\nSoon.\n[hidden]" })
+  })
+
+  it("invariant: cutting a summary never leaves a code without the words that hide it", () => {
+    const summary = `${"a ".repeat(37)}482913 is your sign-in code`
+    const view = shown(30, { text: summary, summary })
+    expect(JSON.stringify(view)).not.toContain("4829")
+  })
+
   it("hides names in every field", () => {
     expect(shown(96, {}, ["people"])).toEqual({
       id: "m1",

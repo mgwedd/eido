@@ -29,10 +29,26 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", "abc"],
     ["Y\u200Bour co\u200Bde is 4\u200B82913", "82913"],
     ["Your code is ４８２９１３", "482913"],
+    ["Password: correct horse battery", "horse battery"],
+    ["the password is \u201Copen sesame\u201D, ok", "sesame"],
+    ["pw = hunterhunter", "hunterhunter"],
+    ["Code: XKQPWZ", "XKQPWZ"],
+    ["Finish signing in with\n\n4829", "4829"],
   ])("%s", (text, secret) => {
     const shown = mask(text)
     expect(shown).not.toContain(secret)
     expect(shown).toContain("[hidden]")
+  })
+
+  it.each([
+    ["Your sign-in code", "Hi,\n\nUse this:\n\nsoon.\n\n4829\n", "4829"],
+    ["Wifi password", "correcthorse", "correcthorse"],
+    ["Lockbox", "4417#", "4417"],
+  ])("under the title %s", (under, text, secret) => {
+    expect(mask(text)).toContain(secret)
+    expect(
+      maskedText(maskText(text, { hide: [], terms, under }))
+    ).not.toContain(secret)
   })
 
   it("leaves an ordinary text alone", () => {

@@ -1,7 +1,7 @@
 import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
-import { BATCH_KINDS } from "../batch-kinds"
+import { plansKind } from "../batch-kinds"
 import { pendingIntents } from "../intents"
 
 type Summary = GatePendingIntentList["intents"][number]
@@ -19,14 +19,14 @@ function titleOf(args: Intent["args"]): string | undefined {
 
 /**
  * What a list may call one stored intent: the title in its payload and the to-do it is about, only
- * for the owner's own to-dos, reminders and events (`BATCH_KINDS`). None when the payload no longer
+ * for the owner's own to-dos, reminders and events (`plansKind`). None when the payload no longer
  * checks out.
  */
 export function displayOf(
   intentKind: string,
   payloadJson: string
 ): Pick<Summary, "title" | "thingsTodoId"> {
-  if (!BATCH_KINDS.has(intentKind)) return {}
+  if (!plansKind(intentKind)) return {}
   let checked: ReturnType<typeof validateIntent>
   try {
     checked = validateIntent(JSON.parse(payloadJson))
@@ -46,7 +46,7 @@ export function displayOf(
 
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
- * (`BATCH_KINDS`), the title in the payload and the id of the to-do it is about, so a list says
+ * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
  * what waits. Only the phone listener adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
