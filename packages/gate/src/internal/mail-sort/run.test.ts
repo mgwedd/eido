@@ -146,6 +146,12 @@ describe("running a batch", () => {
     expect(await sorts.execute(id)).toEqual(one)
     expect(w.box.calls.apply).toHaveLength(calls)
     expect(actions(w, id).at(-1)).toBe("execute.replayed")
+    // The recorded result is bound to its audit row, so another one is not passed on.
+    w.db.exec(`UPDATE executions SET result = '{"done":31}'`)
+    expect(await sorts.execute(id)).toEqual({
+      ok: false,
+      code: "record_mismatch",
+    })
   })
 
   it("holds no transaction while the mailbox works", async () => {
@@ -185,6 +191,12 @@ describe("what must hold before a batch starts", () => {
       ok: false,
       code: "missing_approval",
     })
+    // Nothing began, so nothing is recorded as begun.
+    expect(actions(w, waiting)).toEqual([
+      "execute.refused.invalid_state",
+      "execute.refused.missing_approval",
+    ])
+    expect(sorts.stop(waiting)).toBe(false)
     // Lowering the tier does not help either.
     w.db
       .prepare("UPDATE intents SET state='proposed', tier='auto' WHERE id=?")
@@ -322,6 +334,33 @@ describe("a gate that stops in the middle", () => {
     expect(auditRows(w.db)).toHaveLength(rows)
     expect(snapshot(w.box)).toBe(wanted)
     await third.close()
+  })
+
+  it("goes on in one process only when two of them have the run", async () => {
+    const wanted = await undisturbed(45, 10)
+    const w = open(45, 10)
+    const id = approved(w, twoGroups(45, 5))
+    const wake: (() => void)[] = []
+    let holdAt = 5
+    let step = 0
+    w.box.at = () =>
+      ++step === holdAt ? new Promise<void>((go) => wake.push(go)) : undefined
+    const first = w.gate().execute(id)
+    await settled()
+    // The second one takes the run over while the first still waits for its mailbox.
+    step = 0
+    holdAt = 7
+    const second = w.gate().execute(id)
+    await settled()
+    expect(wake).toHaveLength(2)
+    const calls = w.box.calls.apply.length
+    wake[0]?.()
+    expect(await first).toEqual({ ok: false, code: "outcome_unresolved" })
+    expect(w.box.calls.apply).toHaveLength(calls)
+    expect(intentState(w, id)).toBe("approved")
+    wake[1]?.()
+    expect(await second).toMatchObject({ result: { done: 40, skipped: {} } })
+    expect(snapshot(w.box)).toBe(wanted)
   })
 
   it("starts what was approved and never tried, but not what was refused", async () => {
@@ -1022,6 +1061,44 @@ describe("undo", () => {
     expect(w.waited).toEqual([5_000])
     expect(statusOf(sorts, id).skipped).toEqual([
       { reason: "refused", count: 1 },
+    ])
+  })
+
+  it("hands the sorter what it noted, and says which messages a try was cut off on", async () => {
+    const w = open(20, 10)
+    const seen: unknown[] = []
+    const apply = w.box.sorter.apply.bind(w.box.sorter)
+    const undo = w.box.sorter.undo.bind(w.box.sorter)
+    // Gmail also notes whether the folder's label was new to a message.
+    w.box.sorter.apply = (items, change, journal) =>
+      apply(items, change, (before) =>
+        journal(
+          new Map([...before].map(([id, b]) => [id, { ...b, filed: true }]))
+        )
+      )
+    w.box.sorter.undo = (items, change) => {
+      seen.push(items.map(({ before, claimed }) => [before.filed, claimed]))
+      return undo(items, change)
+    }
+    const sorts = w.gate()
+    const id = approved(w, [{ name: "A", ids: ids(1, 3), change: NEWS }])
+    await sorts.execute(id)
+    let tries = 0
+    w.box.at = (step) => {
+      if (step === "undo" && ++tries === 1) lost()
+    }
+    const undone = sorts.undo(id)
+    if (!undone.ok) throw new Error(undone.code)
+    await undone.done
+    expect(seen).toEqual([
+      [
+        [true, undefined],
+        [true, undefined],
+      ],
+      [
+        [true, true],
+        [true, true],
+      ],
     ])
   })
 

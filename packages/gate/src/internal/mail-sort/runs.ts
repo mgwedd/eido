@@ -60,7 +60,13 @@ const count = (value: unknown): number =>
   typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0
 
 function storedCounts(json: string): GroupCounts[] {
-  const value = parse(json)
+  let value: unknown
+  try {
+    value = parse(json)
+  } catch {
+    // Only the numbers of a batch long past are lost.
+    return []
+  }
   return (Array.isArray(value) ? value : []).filter(isRecord).map((group) => {
     const skipped = isRecord(group["skipped"]) ? group["skipped"] : {}
     return {

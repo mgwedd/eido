@@ -614,10 +614,14 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
 
   /** What the owner's Activity and the executor's callers are told of a run: counts only. */
   const resultOf = (id: string): ExecutionResult => {
-    const value = recorded(db, id, "execute")?.value
-    return value === undefined
-      ? errorOf("mailbox_refused")
-      : { ok: true, ...value }
+    try {
+      const value = recorded(db, id, "execute")?.value
+      return value === undefined
+        ? errorOf("invalid_state")
+        : { ok: true, ...value }
+    } catch {
+      return errorOf("record_mismatch")
+    }
   }
 
   /** Ends a run and records it. `code`: what ended it, when it was not the last message or the owner. */
@@ -703,10 +707,11 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
           : { from: state, to: state, reason: "undone" }
       )
       // The whole batch is undone, which Activity shows on its row.
-      if (undone > 0 && open === 0 && recorded(db, id, "execute") !== undefined)
+      if (undone > 0 && open === 0)
         db.prepare(
-          "INSERT OR IGNORE INTO execution_undos(intent_id,upstream_ref,result,audit_seq) VALUES (?,NULL,?,?)"
-        ).run(id, canonicalize(result), seq)
+          `INSERT OR IGNORE INTO execution_undos(intent_id,upstream_ref,result,audit_seq)
+           SELECT intent_id, NULL, ?, ? FROM executions WHERE intent_id = ?`
+        ).run(canonicalize(result), seq, id)
       return undone > 0
         ? { ok: true, upstreamRef: null, result }
         : errorOf("nothing_to_undo")
@@ -794,7 +799,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
     if (stored === undefined) return refuse(id, "execute", "not_found")
     if (run !== undefined && run.phase !== "run") {
       const before = resultOf(id)
-      if (!before.ok) return refuse(id, "execute", "invalid_state")
+      if (!before.ok) return refuse(id, "execute", before.code)
       auditEvent(db, id, "execute.replayed", {
         result_hash: payloadHash(before.result),
       })
@@ -944,6 +949,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
       if (
         running !== undefined &&
         !running.job.started &&
+        run.runner === runner &&
         !hasItems(db, id, "claimed")
       )
         finishRun(id, null)
