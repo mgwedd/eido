@@ -277,9 +277,10 @@ describe("the owner's access rules", () => {
     })
   })
 
-  it("invariant: no setting lets a kind run unasked that KIND_ACCESS does not", () => {
-    const s = fresh()
-    for (const dial of ACCESS_DIAL.keys()) {
+  it.each(ACCESS_DIAL.map(({ name }, dial) => ({ name, dial })))(
+    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not, at $name",
+    ({ dial }) => {
+      const s = fresh()
       signedAccess(s.db, {
         dial,
         lines: ["eido", "claude", "scout"].flatMap((party) =>
@@ -299,7 +300,7 @@ describe("the owner's access rules", () => {
             )
         }
     }
-  })
+  )
 
   it("hold a change to an event that someone closed is on", () => {
     const s = fresh(

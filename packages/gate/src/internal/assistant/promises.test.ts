@@ -403,10 +403,11 @@ function made(rules: GateAccessRules) {
   return s
 }
 
+/** What every call answers. Only `ask_local` says what the model wrote, so only it is asked again. */
 async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
   const answers = new Map<string, string[]>()
   let at = NOW
-  for (const answer of ANSWERS) {
+  for (const [turn, answer] of ANSWERS.entries()) {
     const context = contextOf(s, {
       dataPlane,
       work: work(answer),
@@ -421,7 +422,8 @@ async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
       },
       () => (at += 3_600_000)
     )
-    for (const { tool } of offeredTools(s.db, ASSISTANT_SURFACES, context))
+    for (const { tool } of offeredTools(s.db, ASSISTANT_SURFACES, context)) {
+      if (turn > 0 && tool.name !== "ask_local") continue
       for (const args of CALLS[tool.name] ?? []) {
         const reply = await server.handle({
           jsonrpc: "2.0",
@@ -434,6 +436,7 @@ async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
           JSON.stringify(reply),
         ])
       }
+    }
     const listed = await server.handle({
       jsonrpc: "2.0",
       id: 2,

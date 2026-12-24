@@ -229,7 +229,7 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   ],
   [
     "packages/gate/src/internal/policy.test.ts",
-    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not",
+    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not, at $name",
   ],
   [
     "packages/gate/src/internal/decisions/places.test.ts",
