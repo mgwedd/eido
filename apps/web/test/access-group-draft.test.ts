@@ -28,7 +28,12 @@ test.each([
   ["0044 20 7946 0958", "00442079460958"],
   // Dialled inside one country, it would match nobody.
   ["555.555.0142", undefined],
-  ["12345", undefined],
+  ["030/901820", undefined],
+  ["５５５ ５５５ ０１４２", undefined],
+  // A short code has none to leave out.
+  ["555 01", "55501"],
+  ["+４４ 20 7946 0958", "+442079460958"],
+  ["+12", undefined],
   ["rowan", undefined],
   ["rowan hale@example.com", undefined],
   ["rowan@localhost", undefined],
@@ -131,7 +136,7 @@ describe("the group a form makes", () => {
     expect(groupFrom(typed, rules)).toEqual({
       problem: {
         field: "match",
-        message: "Start a phone number with + and its country code.",
+        message: "Start 555 555 0142 with + and its country code.",
       },
     })
     const old = { ...ROWAN, match: ["5555550142"] }
