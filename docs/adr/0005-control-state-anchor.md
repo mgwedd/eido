@@ -61,7 +61,7 @@ Taking access away no longer needs a passkey. This relaxes "verify a fresh owner
 - **What ends it.** A new signature on the target deletes its row in the same transaction. A signature may drop only the row of the target it signs.
 - **Targets.** `access-rules`, `file-roots`, `messages-conversations`, `inference-routes`, `settings-tools`, `proton-drive` and `proton-pass`. A target takes part only when its code says what "less" means; every other one still needs a signature for any change.
 - **Approvals are apart.** A tap that approves one change to a to-do or a file is in `tap_approvals`. It is not control state and gives no authority over any other change.
-- **A newer database is refused.** An eido older than the database does not open it, because it would not know what was closed.
+- **A newer database is refused.** From here on, an eido older than the database does not open it, because it would not know what was closed. The eido from before this amendment has no such check. It reads a record that covers a closing or signed rules as one that does not match, and gives nobody anything.
 
 After an epoch recovery nothing signed or closed before it counts, so the access rules read as closed until the owner signs them again.
 

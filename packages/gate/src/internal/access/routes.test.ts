@@ -20,6 +20,7 @@ import type { Reply } from "../http"
 import { pinManifest, prepareManifestPin } from "../connectors"
 import { intentHistory, intentStatus, propose } from "../intents"
 import { messagesAllowlist } from "../messages/allowlist"
+import { ownerTable } from "../owner-table"
 import { PASS_TOKEN_KEY } from "../pass/pass-cli"
 import { passSettings } from "../pass/settings"
 import { phoneHandler } from "../phone-routes"
@@ -32,6 +33,7 @@ import { manifest, sample, THINGS_OPS, WEBAUTHN } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
 import type { Vault } from "../vault/vault"
 import { guardedGate } from "./guarded.test-support"
+import { OLD_ASSISTANT_ACCESS } from "./old-settings"
 import type { GuardedGate } from "./guarded.test-support"
 
 // The routes as the phone reaches them, with a session and no passkey unless a test signs.
@@ -350,6 +352,39 @@ describe("the newest defaults", () => {
     expect(kept).toMatchObject({ chosen: true, review: false })
     for (const area of ACCESS_AREAS)
       expect(at(kept.rules, area), area).toEqual(at(first.rules, area))
+  })
+
+  it("leave what ran from earlier settings on the screen until it ends", async () => {
+    gate.set(ownerTable(OLD_ASSISTANT_ACCESS), {
+      tools: [
+        { name: "propose_things_todo", enabled: true, approval: "each" },
+        { name: "propose_things_update", enabled: true, approval: "auto" },
+      ],
+    })
+    const carried = [{ kind: "things.update_todo", act: 2 }]
+    const first = await view()
+    expect(first).toMatchObject({ chosen: false, carried })
+    const kept = viewOf(
+      await call("POST", "/access/close", {
+        rules: takeOffers(first.rules, first.chosen, parties, new Set()),
+        replaces: first.hash,
+      })
+    )
+    expect(kept).toMatchObject({ chosen: true, carried })
+    const lowered = viewOf(
+      await call("POST", "/access/close", {
+        rules: {
+          ...kept.rules,
+          lines: kept.rules.lines.map((line) =>
+            line.party === "claude" && line.thing === "area:todos"
+              ? { ...line, act: 0 }
+              : line
+          ),
+        },
+        replaces: kept.hash,
+      })
+    )
+    expect(lowered.carried).toBeUndefined()
   })
 
   it("stay on offer when the owner only closes something first", async () => {

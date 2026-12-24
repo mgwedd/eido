@@ -148,7 +148,41 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/schemas/src/access/view.test.ts",
     "invariant: the assistant runs nothing unasked but to-dos and emails that pass the checks",
   ],
+  // What core counts as written by the owner, since that can open an agent's reading.
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: never makes its recipient someone the owner wrote to, known by %s",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: leaves unknown who was written to before the gate said which those are",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: leaves unknown who a mail went to that came in after the gate last said",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: could be any mail of that day when %s",
+  ],
+  // What a summary is written from.
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: takes out what is hidden from a reader before the model reads the item",
+  ],
+  [
+    "packages/core/src/access/ahead.test.ts",
+    "invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: drops what the model wrote when the owner hid more while it was writing",
+  ],
   // Then what the gate makes of it.
+  [
+    "packages/gate/src/internal/assistant/email.test.ts",
+    "invariant: names every email that went without the owner's passkey",
+  ],
   [
     "packages/gate/src/internal/access/layers.test.ts",
     "invariant: opening access takes the owner's passkey",
@@ -168,6 +202,14 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/access/first-rules.test.ts",
     "invariant: the update never lets anyone do or see what the owner had refused",
+  ],
+  [
+    "packages/gate/src/internal/access/migration.test.ts",
+    "invariant: the update opens nothing for anyone",
+  ],
+  [
+    "packages/gate/src/internal/access/carried.test.ts",
+    "invariant: %s once the owner says so, without a passkey, and no tap takes it back",
   ],
   [
     "packages/gate/src/internal/access/carried.test.ts",
@@ -218,6 +260,26 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: nothing a topic guess says lets a step run unasked",
   ],
   [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no route of the owner's session is a method or a tool of the remote assistant",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no route that changes something for the owner answers the data plane",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no settings tool may be named after the rules, a passkey, an approval or the control of eido",
+  ],
+  [
+    "packages/core/src/mcp/registry.test.ts",
+    "invariant: refuses %s, which the owner alone may do",
+  ],
+  [
+    "packages/core/src/mcp/server.test.ts",
+    "invariant: never hands on a proposal to sign at %s, whatever a tool answers",
+  ],
+  [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: closes what core could not tell, and opens nothing for it",
   ],
@@ -228,6 +290,18 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/inference/masking.test.ts",
     "invariant: a password or a code never goes: %s",
+  ],
+  [
+    "packages/gate/src/internal/inference/proxy.test.ts",
+    "invariant: %s goes to no vendor, whatever the owner signed",
+  ],
+  [
+    "packages/gate/src/internal/inference/proxy.test.ts",
+    "invariant: nor in the system text or the shape asked for",
+  ],
+  [
+    "packages/gate/src/internal/inference/proton-mail.test.ts",
+    "invariant: never reaches Lumo, masked or refused: %s",
   ],
   [
     "packages/gate/src/internal/inference/masking-before.test.ts",
@@ -301,9 +375,6 @@ export function findMissingTests(
 
 const GATE = "packages/gate/src/internal"
 
-/** The signed settings that decided access before the access rules did (ADR 0023). */
-const OLD_TABLES = /\bapproved_(?:policy|assistant_access)\b/
-
 /** What makes the old tables and seals them, and reads nothing from them. */
 const KEEPS_OLD_TABLES: readonly string[] = [
   `${GATE}/control-db.ts`,
@@ -311,8 +382,34 @@ const KEEPS_OLD_TABLES: readonly string[] = [
 ]
 
 /**
- * Whether anything could let a step or an answer go without asking the access rules: gate code
- * outside `access/` that reads the settings from before them. `files` is each source file's path,
+ * The settings that decided access before the access rules did (ADR 0023), by every name code could
+ * reach them under. `first-rules.ts` turns them into rules, and nothing else may go by them.
+ */
+const REPLACED: readonly { what: string; pattern: RegExp; gate?: true }[] = [
+  {
+    what: "a table the access rules replaced",
+    pattern:
+      /\bapproved_(?:policy|assistant_access)\b|["'`]assistant-access["'`]/,
+  },
+  {
+    what: "the assistant's old tool table or email rules",
+    pattern: /\b(?:validate)?GateAssistant(?:Access(?!\w)|EmailRules)/,
+  },
+  {
+    what: "the old settings through the code that derives the first rules",
+    pattern: /\bfrom\s+["'][^"']*\/(?:old-settings|first-rules)["']/,
+  },
+  {
+    // A connector's manifest still says which operations are forbidden. That is no access setting.
+    what: "a tier in place of the access rules",
+    pattern: /\bdefaultTier\b(?!\s*[!=]==\s*"forbidden")/,
+    gate: true,
+  },
+]
+
+/**
+ * Whether anything could let a step or an answer go without asking the access rules: code outside
+ * the gate's `access/` that reads the settings from before them. `files` is each source file's path,
  * with `/`, and its text.
  */
 export function findWaysAround(
@@ -320,11 +417,14 @@ export function findWaysAround(
 ): string[] {
   return files.flatMap(([path, text]) =>
     path.startsWith(`${GATE}/access/`) ||
-    /\.test(?:-support)?\.ts$|\/test-fixtures\.ts$/.test(path) ||
-    KEEPS_OLD_TABLES.includes(path) ||
-    !OLD_TABLES.test(text)
+    /\.test(?:-support)?\.tsx?$|\/test-fixtures\.ts$/.test(path) ||
+    KEEPS_OLD_TABLES.includes(path)
       ? []
-      : [`${path} reads a table the access rules replaced`]
+      : REPLACED.filter(
+          ({ pattern, gate }) =>
+            pattern.test(text) &&
+            (gate !== true || path.startsWith("packages/gate/"))
+        ).map(({ what }) => `${path} reads ${what}`)
   )
 }
 
@@ -344,9 +444,26 @@ export function findToolsWithoutArea(source: string): string[] {
   )
 }
 
+/** Where eido runs. `packages/schemas` only says what the old settings looked like. */
+const CAN_READ_SETTINGS = [
+  "packages/gate/src",
+  "packages/core/src",
+  "packages/ui/src",
+  "apps/web/app",
+  "apps/web/components",
+  "apps/web/lib",
+  "infra",
+]
+
 function sources(dir: string): [string, string][] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .filter((name) => name.endsWith(".ts"))
+    .filter(
+      (name) =>
+        /\.tsx?$/.test(name) &&
+        !/(?:^|[\\/])(?:node_modules|\.next[^\\/]*|dist|coverage|test)[\\/]/.test(
+          name
+        )
+    )
     .map((name) => {
       const path = join(dir, name)
       return [
@@ -358,7 +475,7 @@ function sources(dir: string): [string, string][] {
 
 function main(): void {
   const around = [
-    ...findWaysAround(sources("packages/gate/src")),
+    ...CAN_READ_SETTINGS.flatMap((dir) => findWaysAround(sources(dir))),
     ...findToolsWithoutArea(readFileSync(`${GATE}/assistant/tools.ts`, "utf8")),
   ]
   if (around.length > 0) {

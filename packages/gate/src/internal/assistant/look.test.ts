@@ -191,16 +191,26 @@ describe("look along the scale", () => {
   })
 
   it("asks core for no more of each item than it may give, and nothing where it only counts", async () => {
-    const parts = async (see: number) => {
-      const { jobs, context } = made(mail(see), [item("m1")])
+    const parts = async (see: number, hide: AccessHide[] = []) => {
+      const { jobs, context } = made(mail(see, hide), [item("m1")])
       await look({ area: "email" }, context)
       return jobs.flatMap((job) => (job.kind === "look_texts" ? job.items : []))
     }
     expect(await parts(10)).toEqual([])
-    expect(await parts(20)).toEqual([{ id: "m1", part: "who", cap: 0 }])
-    expect(await parts(29)).toEqual([{ id: "m1", part: "about", cap: 0 }])
-    expect(await parts(60)).toEqual([{ id: "m1", part: "summary", cap: 450 }])
-    expect(await parts(100)).toEqual([{ id: "m1", part: "every", cap: 0 }])
+    expect(await parts(20)).toEqual([
+      { id: "m1", part: "who", cap: 0, hide: [] },
+    ])
+    expect(await parts(29)).toEqual([
+      { id: "m1", part: "about", cap: 0, hide: [] },
+    ])
+    expect(await parts(60)).toEqual([
+      { id: "m1", part: "summary", cap: 450, hide: [] },
+    ])
+    // What core has to take out before the model reads it.
+    expect(await parts(60, ["amounts"])).toMatchObject([{ hide: ["amounts"] }])
+    expect(await parts(100)).toEqual([
+      { id: "m1", part: "every", cap: 0, hide: [] },
+    ])
   })
 
   it("says that a summary is still being written, and gives no text in its place", async () => {
@@ -367,6 +377,46 @@ describe("what the owner closed or hides", () => {
 })
 
 describe("looking for something", () => {
+  it("invariant: drops what the model wrote when the owner hid more while it was writing", async () => {
+    const hideMore = (area: "email" | "texts") => (s: Setup) => {
+      const { layers } = accessState(s.db)
+      const rules = layers.at(-1)
+      if (rules === undefined) throw new Error("no rules")
+      closeAccess(s.db, {
+        rules: {
+          ...rules,
+          lines: rules.lines.map((one) => ({
+            ...one,
+            hide: ["amounts" as const],
+          })),
+        },
+        replaces: accessHash(layers),
+      })
+      expect(accessState(s.db).layers, area).toHaveLength(2)
+    }
+    const words = { summary: "It is twelve hundred.", about: "The price" }
+    const email = made(mail(45), [item("m1", words)], hideMore("email"))
+    expect(
+      value(await look({ area: "email" }, email.context))["items"]
+    ).toEqual([
+      {
+        who: "Ada Byron",
+        when: "2026-12-20T10:00:00Z",
+        about: "The price",
+        summaryNotReady: true,
+      },
+    ])
+    // A conversation has no subject of its own: that line is the model's too.
+    const texts = made(
+      { lines: [line("area:texts", 25)] },
+      [item("t1", words)],
+      hideMore("texts")
+    )
+    expect(
+      value(await look({ area: "texts" }, texts.context))["items"]
+    ).toEqual([{ who: "Ada Byron", when: "2026-12-20T10:00:00Z" }])
+  })
+
   it("passes the words on, and answers only with items it may name", async () => {
     const { jobs, context } = made(mail(25), [item("m1")])
     expect(

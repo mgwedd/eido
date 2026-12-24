@@ -13,6 +13,9 @@ export const MAX_TEXT = 120_000
 export const withoutSecrets = (text: string): string =>
   maskedText(maskText(text.slice(0, MAX_TEXT), { hide: [], terms: {} }))
 
+/** What stands where something was taken out, as `maskedText` writes it. */
+export const HIDDEN = "[hidden]"
+
 /** At most `cap` characters of a text, ending with a whole word. */
 export function cutToWords(text: string, cap: number): string {
   const whole = text.trim()

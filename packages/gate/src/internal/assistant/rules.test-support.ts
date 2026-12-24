@@ -63,7 +63,7 @@ export function mailRules(
 
 /** What a call from the remote assistant gets on this gate, which has nothing to read. */
 export function contextOf(
-  s: Setup,
+  s: Pick<Setup, "db" | "policy">,
   extra: Partial<AssistantContext> = {}
 ): AssistantContext {
   return {

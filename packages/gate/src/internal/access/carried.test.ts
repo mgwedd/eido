@@ -3,6 +3,7 @@ import type { GateAccessRules, GateAssistantAccess } from "@eido/schemas"
 import { afterEach, describe, expect, it } from "vitest"
 import { offeredTools } from "../assistant/tools"
 import { propose } from "../intents"
+import { OpensAccess } from "../owner-table"
 import {
   auditRows,
   manifest,
@@ -186,6 +187,32 @@ describe("when that ends", () => {
     close(at, (rules) => without(rules, "area:todos"))
     expect(new Set(Object.values(each(at)))).toEqual(new Set(["closed"]))
   })
+
+  it.each([
+    ["asks from then on", MIXED, "approval"],
+    // With one tool off the to-do line lets nothing be done, so it cannot be turned down further.
+    [
+      "stops",
+      [tool("todo", undefined), tool("update", "auto"), tool("cancel", "each")],
+      "closed",
+    ],
+  ] as const)(
+    "invariant: %s once the owner says so, without a passkey, and no tap takes it back",
+    (_, tools, now) => {
+      const at = signed([...tools])
+      expect(did(at, KINDS.update)).toBe("auto")
+      const before = accessLayers(at.db)[0]
+      if (before === undefined) throw new Error("no rules")
+      close(at, (rules) => ({ ...rules, linesOnly: true }))
+      expect(new Set(Object.values(each(at)))).toEqual(new Set([now]))
+      expect(accessState(at.db).carried).toBeUndefined()
+      expect(() => {
+        close(at, () => before)
+      }).toThrow(OpensAccess)
+      close(at, (rules) => without(rules, "area:calendar"))
+      expect(new Set(Object.values(each(at)))).toEqual(new Set([now]))
+    }
+  )
 
   it("stops for the one to-do a line closes, and goes on for the others", () => {
     const at = signed(MIXED)

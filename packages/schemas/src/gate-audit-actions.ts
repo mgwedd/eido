@@ -54,8 +54,7 @@ const LABELS = {
     "An email from Claude was let go without asking: you have approved email to this address before",
   "intent.email_rule.business":
     "An email from Claude was let go without asking: it goes to a business address",
-  "intent.remote_policy_tier":
-    "A change from Claude followed your permission settings",
+  "intent.remote_policy_tier": "A change from Claude followed your rules",
   "intent.duplicate_proposal": "Suggested again, already waiting for you",
   "intent.tier_escalated": "Held for your approval",
   "intent.transition": "A suggested change moved on",

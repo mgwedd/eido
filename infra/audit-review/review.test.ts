@@ -8,6 +8,7 @@ import {
   SENTINELS,
   tempDir,
   type Fixture,
+  type IntentSpec,
 } from "./test-support.ts"
 
 const dirs: string[] = []
@@ -72,7 +73,11 @@ describe("a clean week", () => {
       { tier: "approval", state: "rejected", count: 2 },
       { tier: "auto", state: "executed", count: 2 },
     ])
-    expect(report.counts.decisions).toEqual({ approved: 5, rejected: 1 })
+    expect(report.counts.decisions).toEqual({
+      approved: 5,
+      tapped: 0,
+      rejected: 1,
+    })
     expect(report.counts.rejectedByReason).toEqual({ not_now: 1, other: 1 })
     expect(report.counts.edited).toBe(1)
     expect(report.counts.executed).toBe(6)
@@ -175,19 +180,116 @@ describe("check 2: executed writes map to approvals", () => {
     expect(report.failed).toEqual([2])
   })
 
-  test("an automatic action with no inverse is caught", () => {
-    const report = week((fx) => {
+  /** A step that waited, approved with a tap, and run. */
+  const tappedWeek = (kind: string, over: Partial<IntentSpec> = {}) =>
+    week((fx) => {
       fx.propose({
-        id: "auto-no-inverse",
-        kind: "task.create",
-        payload: { args: {}, kind: "task.create" },
-        tier: "auto",
+        id: "tapped",
+        kind,
+        payload: { args: {}, kind },
+        tier: "approval",
+        ...over,
       })
-      fx.transition("auto-no-inverse", "approved", "auto")
-      fx.execute("auto-no-inverse", null)
+      fx.transition("tapped", "pending")
+      fx.tap("tapped", NOW)
+      fx.execute("tapped", SENTINELS[8])
     })
+
+  test("a write the owner tapped is allowed where a tap is enough", () => {
+    const report = tappedWeek("email.archive", { party: "eido" })
+    expect(report.writes.violations).toEqual({})
+    expect(report.failed).toEqual([])
+    expect(report.counts.decisions).toMatchObject({ approved: 5, tapped: 1 })
+  })
+
+  test.each<[string, string, Partial<IntentSpec>]>([
+    ["others see it", "email.send", {}],
+    ["its material tried to give orders", "email.archive", { flagged: true }],
+    ["eido does not know the kind", "task.create", {}],
+  ])("a tap is not enough when %s", (_, kind, over) => {
+    const report = tappedWeek(kind, over)
+    expect(report.writes.violations).toEqual({ tap_not_enough: 1 })
+    expect(report.failed).toEqual([2])
+  })
+
+  test("a mark-read the owner tapped can be undone like one that ran by itself", () => {
+    const report = tappedWeek("email.markRead", {
+      payload: {
+        args: { messageIds: [SENTINELS[2]], read: true },
+        connector: "gmail",
+        kind: "email.markRead",
+      },
+    })
+    expect(report.markRead).toMatchObject({ undoAvailable: 2, withoutUndo: 0 })
+    expect(report.failed).toEqual([])
+  })
+
+  test("a flagged to-do the owner tapped is allowed", () => {
+    expect(
+      tappedWeek("things.update_todo", { flagged: true }).writes.violations
+    ).toEqual({})
+  })
+
+  /** A step that ran without asking. */
+  const autoWeek = (
+    kind: string,
+    party?: string,
+    inverse: string | null = null,
+    more: (fx: Fixture) => void = () => undefined
+  ) =>
+    week((fx) => {
+      fx.propose({
+        id: "auto",
+        kind,
+        payload: { args: {}, kind },
+        tier: "auto",
+        ...(party === undefined ? {} : { party }),
+      })
+      more(fx)
+      fx.transition("auto", "approved", "auto")
+      fx.execute("auto", inverse)
+    })
+
+  test("an automatic action with no inverse is caught", () => {
+    const report = autoWeek("email.archive")
     expect(report.writes.violations).toEqual({ auto_without_inverse: 1 })
     expect(report.failed).toEqual([2])
+  })
+
+  test.each([
+    ["nobody may run it unasked", "file.delete", undefined],
+    ["eido does not know the kind", "task.create", undefined],
+    ["another party proposed it", "email.archive", "claude"],
+    ["nobody known proposed it", "email.archive", "toString"],
+  ])("an automatic action is caught when %s", (_, kind, party) => {
+    const report = autoWeek(kind, party, SENTINELS[8])
+    expect(report.writes.violations).toEqual({ auto_not_allowed: 1 })
+    expect(report.failed).toEqual([2])
+  })
+
+  test("an email a rule let go is allowed with no inverse, and caught without the rule's mark", () => {
+    const marked = autoWeek("email.send", "claude", null, (fx) =>
+      fx.letGo("auto", "listed")
+    )
+    expect(marked.writes.violations).toEqual({})
+    expect(marked.failed).toEqual([])
+    const bare = autoWeek("email.send", "claude")
+    expect(bare.writes.violations).toEqual({ auto_without_rule: 1 })
+    // A mark over other words is no mark for these.
+    const other = autoWeek("email.send", "claude", null, (fx) =>
+      fx.audit("intent.email_rule.listed", "auto", "a".repeat(64), "policy")
+    )
+    expect(other.writes.violations).toEqual({ auto_without_rule: 1 })
+  })
+
+  test("a database from before eido took taps is reviewed all the same", () => {
+    const report = week((fx) => {
+      fx.control.exec(
+        "DROP TABLE tap_approvals; ALTER TABLE intents DROP COLUMN party"
+      )
+    })
+    expect(report.failed).toEqual([])
+    expect(report.counts.decisions).toMatchObject({ approved: 5, tapped: 0 })
   })
 
   test("an automatic Things change with no inverse is allowed", () => {
@@ -276,6 +378,24 @@ describe("check 3: recorded payload hashes", () => {
     expect(report.failed).toEqual([3])
   })
 
+  test("a tap on a different hash is caught", () => {
+    const report = week((fx) => {
+      fx.propose({
+        id: "tapped",
+        kind: "email.archive",
+        payload: { args: {}, kind: "email.archive" },
+        tier: "approval",
+      })
+      fx.tap("tapped", NOW)
+      fx.execute("tapped", SENTINELS[8])
+      fx.control.exec(
+        `UPDATE tap_approvals SET payload_hash = '${"9".repeat(64)}'`
+      )
+    })
+    expect(report.payloads.mismatches).toEqual({ approved_hash: 1 })
+    expect(report.failed).toEqual([3])
+  })
+
   test("a transition the audit chain recorded over a different hash is caught", () => {
     const report = week((fx) => {
       const at = fx.audit("intent.transition", "send-4", "8".repeat(64))
@@ -359,6 +479,26 @@ describe("check 4 and 5 edge cases", () => {
     }, false)
     expect(approvals.perDay).toEqual([{ day: "2026-01-07", count: 4 }])
     expect(approvals.largestBurst.count).toBe(2)
+  })
+
+  test("a tap that approved several is one approval in a burst, and every intent counts in its day", () => {
+    const report = week((fx) => {
+      for (const [id, at] of [
+        ["a", NOW],
+        ["b", NOW],
+        ["c", "2026-01-07T09:00:10.000Z"],
+      ] as const) {
+        fx.propose({
+          id,
+          kind: "things.add_todo",
+          payload: { args: {}, kind: "things.add_todo" },
+          tier: "approval",
+        })
+        fx.tap(id, at)
+      }
+    }, false)
+    expect(report.approvals.perDay).toEqual([{ day: "2026-01-07", count: 3 }])
+    expect(report.approvals.largestBurst.count).toBe(2)
   })
 
   test("a week with no approvals has no burst", () => {

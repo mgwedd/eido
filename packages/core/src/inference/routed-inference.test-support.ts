@@ -277,6 +277,7 @@ export type Owner = {
   /** Prepares a list and returns the gate's reply without signing it. */
   prepareRoutes: (buckets: readonly InferenceBucket[]) => Promise<ControlReply>
   setKey: (vendor: InferenceVendor, key: string) => Promise<ControlReply>
+  /** Taking a key away needs no signature. */
   removeKey: (vendor: InferenceVendor) => Promise<ControlReply>
 }
 
@@ -310,15 +311,12 @@ export function createOwner(gate: Gate): Owner {
     })
   }
 
-  async function keyCeremony(
-    vendor: InferenceVendor,
-    action: "set" | "remove"
-  ) {
+  async function keyCeremony(vendor: InferenceVendor) {
     const prepared = await controlRequest(
       gate,
       "POST",
       "/inference/keys/prepare",
-      { vendor, action }
+      { vendor, action: "set" }
     )
     const checked = validateGateControlPrepared(prepared.body)
     if (!checked.ok)
@@ -336,13 +334,10 @@ export function createOwner(gate: Gate): Owner {
       controlRequest(gate, "POST", "/inference/keys/set", {
         vendor,
         key,
-        authorization: await keyCeremony(vendor, "set"),
+        authorization: await keyCeremony(vendor),
       }),
-    removeKey: async (vendor) =>
-      controlRequest(gate, "POST", "/inference/keys/remove", {
-        vendor,
-        authorization: await keyCeremony(vendor, "remove"),
-      }),
+    removeKey: (vendor) =>
+      controlRequest(gate, "POST", "/inference/keys/remove", { vendor }),
   }
 }
 

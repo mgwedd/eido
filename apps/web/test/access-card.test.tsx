@@ -318,12 +318,48 @@ test("what still does as an earlier setting said is on the screen, with what end
   expect(container.textContent).toContain(
     "Claude can still ask to do these, from your earlier settings: Complete a to-do."
   )
-  expect(container.textContent).toContain("Either answer below ends this")
-  // Not "Keep things as they are": this answer ends what still runs from before.
-  expect(button("Open nothing").disabled).toBe(false)
+  expect(container.textContent).toContain(
+    "This ends if you open any of these. Then your to-do rule decides. It goes on if you keep things as they are."
+  )
+  expect(button("Keep things as they are").disabled).toBe(false)
   await press("See the rules first")
   expect(container.textContent).toContain(said)
   expect(container.textContent).toContain(
-    "This ends once you sign rules here or answer the new defaults."
+    "This goes on until you end it or sign rules here."
   )
+})
+
+test("keeping things as they are leaves what still runs on the screen", async () => {
+  const carried: GateAccessView["carried"] = [
+    { kind: "things.update_todo", act: 2 },
+  ]
+  stubOwnerGate({
+    "/access": json(200, { ...due, carried }),
+    "/access/close": json(200, { ...answered(take()), carried }),
+  })
+  await show()
+  await press("Keep things as they are")
+  await waitUntil(() => sentence() !== undefined, "the rules never showed")
+  expect(container.textContent).toContain(
+    "Claude still does these without asking, from your earlier settings: Change a to-do."
+  )
+})
+
+test("an answer that needs the passkey says that it ends what still runs", async () => {
+  stubOwnerGate({
+    "/access": json(200, {
+      ...due,
+      carried: [{ kind: "things.update_todo", act: 2 }],
+    }),
+    "/access/close": json(409, {
+      code: "opens_access",
+      message: "this opens something",
+    }),
+  })
+  await show()
+  await press("Keep things as they are")
+  expect(container.textContent).toContain(
+    "Either answer below takes your passkey and ends this. Then your to-do rule decides."
+  )
+  expect(button("Open nothing with passkey").disabled).toBe(false)
 })
