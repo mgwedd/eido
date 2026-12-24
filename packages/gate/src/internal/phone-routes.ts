@@ -81,6 +81,11 @@ import {
   edit,
   discardDraft,
 } from "./phone/approvals"
+import {
+  alteredView,
+  discardAlteredRoute,
+  resendAltered,
+} from "./phone/altered"
 import { notRunList } from "./phone/not-run"
 import { batchDecision } from "./phone/batch"
 import {
@@ -214,6 +219,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
   { method: "POST", path: "/executions/:id/resolve", tier: "session" },
   { method: "GET", path: "/executions/not-run", tier: "session" },
+  // A write stopped because it was altered after its approval (ADR 0023). `resend` only proposes:
+  // what it answers with is signed through "/approvals/:id/decision".
+  { method: "GET", path: "/executions/:id/altered", tier: "session" },
+  { method: "POST", path: "/executions/:id/altered/resend", tier: "session" },
+  { method: "POST", path: "/executions/:id/altered/discard", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
@@ -424,6 +434,12 @@ function route(
       return discardDraft(state, request, matched.id)
     case "/executions/not-run":
       return notRunList(state, now)
+    case "/executions/:id/altered":
+      return alteredView(state, matched.id)
+    case "/executions/:id/altered/resend":
+      return resendAltered(state, request, matched.id)
+    case "/executions/:id/altered/discard":
+      return discardAlteredRoute(state, request, matched.id)
     case "/push/key":
       return state.push === undefined
         ? apiError(503, "unavailable", "push is not configured")

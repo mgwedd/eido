@@ -48,6 +48,8 @@ export {
   validateGateResolveRequest,
   validateGateResolveResult,
   validateGateNotRunList,
+  validateGateAlteredApproval,
+  validateGateAlteredDiscarded,
   validateGateKeychainResult,
   validateGateFileHelperRequest,
   validateGateFileHelperResponse,

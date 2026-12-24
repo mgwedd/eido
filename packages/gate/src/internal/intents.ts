@@ -320,7 +320,8 @@ function record(db: DatabaseSync, event: EventInput): void {
   ).run(seq, event.intentId, event.from, event.to, event.reason)
 }
 
-function transitionDetail(
+/** The detail hash of a transition's audit row, which binds the payload hash to the audit chain. */
+export function transitionDetail(
   from: IntentState | null,
   to: IntentState,
   reason: string | null,
@@ -525,16 +526,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const REMOTE_MARK = "intent.remote_proposed"
 
 /**
- * Whether the remote assistant proposed this intent, or the intent the owner edited it from.
+ * Whether the remote assistant proposed this intent, or the intent it was made from: by the
+ * owner's edit, or from what they had approved of an altered one.
  */
 export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
   let id = intentId
   for (;;) {
     const row = db
-      .prepare("SELECT edited_from FROM intents WHERE id = ?")
+      .prepare(
+        `SELECT coalesce(i.edited_from, r.original_id) AS made_from FROM intents i
+         LEFT JOIN altered_resends r ON r.intent_id = i.id WHERE i.id = ?`
+      )
       .get(id)
     if (row === undefined) return false
-    const from = optionalText(row["edited_from"])
+    const from = optionalText(row["made_from"])
     if (from === null) break
     id = from
   }
@@ -550,7 +555,8 @@ export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
 
 /**
  * The state of an intent the remote assistant proposed, with a reason code; no payload, no text.
- * An intent the owner edited is followed to its replacement. Undefined for an unknown intent
+ * An intent the owner edited, or whose approved version they put up again, is followed to its
+ * replacement, so an assistant does not propose again what is on its way. Undefined for an unknown intent
  * and for one that was not proposed remotely, so the two read the same.
  */
 export function remoteIntentStatus(
@@ -562,11 +568,14 @@ export function remoteIntentStatus(
   let edited = false
   for (;;) {
     const next = db
-      .prepare("SELECT id FROM intents WHERE edited_from = ?")
-      .get(id)
+      .prepare(
+        `SELECT id, 1 AS edited FROM intents WHERE edited_from = ?
+         UNION ALL SELECT intent_id, 0 FROM altered_resends WHERE original_id = ?`
+      )
+      .get(id, id)
     if (next === undefined) break
     id = String(next["id"])
-    edited = true
+    edited ||= next["edited"] === 1
   }
   const intent = stored(db, id)
   if (intent === undefined) return undefined
@@ -1149,6 +1158,120 @@ export function editIntent(
   }
 }
 
+/** The reason on the history row the owner's discard of an altered intent leaves. */
+export const ALTERED_DISCARDED = "altered_discarded"
+
+/**
+ * Settles an intent that failed because it was altered, at the owner's word: an audit row and a
+ * history entry from failed to failed. The state does not change and nothing is sent.
+ */
+export function recordAlteredDiscarded(
+  db: DatabaseSync,
+  intentId: string
+): void {
+  atomically(db, () => {
+    const intent = stored(db, intentId)
+    if (intent?.state !== "failed")
+      throw new Error("only a failed intent can be discarded")
+    record(db, {
+      intentId,
+      from: "failed",
+      to: "failed",
+      actor: "approver",
+      reason: ALTERED_DISCARDED,
+      action: "altered.discarded",
+      detailHash: transitionDetail(
+        "failed",
+        "failed",
+        ALTERED_DISCARDED,
+        intent.payloadHash
+      ),
+    })
+  })
+}
+
+/**
+ * The live or finished intent that is the same proposal as `originalId` was when it was signed, and
+ * was stored after it: someone asked again. Proposing it once more would do it twice.
+ */
+export function proposedAgain(
+  db: DatabaseSync,
+  originalId: string,
+  signedJson: string
+): boolean {
+  const checked = check(JSON.parse(signedJson))
+  if (!checked.ok) return false
+  return db
+    .prepare(
+      `SELECT payload_json FROM intents
+       WHERE kind = ? AND state IN ('proposed', 'pending', 'approved', 'executed')
+         AND json_valid(payload_json)
+         AND rowid > (SELECT rowid FROM intents WHERE id = ?)`
+    )
+    .all(checked.intent.kind, originalId)
+    .some(isSameProposal(checked.intent))
+}
+
+/**
+ * Proposes what the owner had signed of an altered intent again, byte for byte, as a new pending
+ * intent. Policy re-runs on it as it stands now: forbidden is refused, and anything else waits for
+ * a passkey, whatever the kind's own tier says. The altered row's unsigned notes are left behind,
+ * since they may have been altered too; its injection warning is kept. The caller holds the
+ * transaction and has checked `signedJson` against the signature.
+ */
+export function proposeSignedAgain(
+  db: DatabaseSync,
+  policy: Policy,
+  originalId: string,
+  signedJson: string,
+  messagesRefusal?: MessagesSendRefusalCode
+):
+  | { ok: true; intentId: string }
+  | { ok: false; code: "invalid_payload" | "forbidden" } {
+  const original = stored(db, originalId)
+  if (original === undefined) throw new Error(`unknown intent ${originalId}`)
+  const checked = check(JSON.parse(signedJson))
+  if (
+    !checked.ok ||
+    checked.canonical !== signedJson ||
+    !injectionReadable(original.injectionJson)
+  )
+    return { ok: false, code: "invalid_payload" }
+  if (
+    messagesRefusal !== undefined ||
+    intentTier(db, policy, checked.intent).tier === "forbidden"
+  )
+    return { ok: false, code: "forbidden" }
+  const id = insert(db, {
+    checked,
+    tier: "approval",
+    origin: original.origin,
+    taskId: original.taskId,
+    contextPackId: null,
+    documentIdsJson: null,
+    rationale: null,
+    injectionJson: original.injectionJson,
+    editedFrom: null,
+  })
+  record(db, {
+    intentId: id,
+    from: null,
+    to: "proposed",
+    actor: "approver",
+    reason: "resent",
+    action: "intent.proposed",
+    detailHash: payloadHash({
+      from: null,
+      to: "proposed",
+      reason: "resent",
+      payload_hash: checked.hash,
+      resend_of: originalId,
+    }),
+  })
+  applyTier(db, id, { tier: "approval" })
+  return { ok: true, intentId: id }
+}
+
 /**
  * Records an undo by the executor (#12): an audit row and a history entry from executed to
  * executed with reason `undone`. The intent's state does not change. `detailHash` is the
@@ -1341,6 +1464,15 @@ function injectionOf(json: string | null): GateIntentInjection | null {
   const checked = validateGateIntentInjection(JSON.parse(json))
   if (!checked.ok) throw new Error("stored injection flag is not valid")
   return checked.value
+}
+
+function injectionReadable(json: string | null): boolean {
+  try {
+    injectionOf(json)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function documentIds(json: string | null): string[] {
