@@ -303,7 +303,7 @@ function GooglePanel({
       {full && readClient?.clientIdConfigured === true ? (
         <>
           <ThingRow
-            title="Read-only client"
+            title="Read-only sign-in"
             detail={
               (readClient.credentialStored ?? setUp)
                 ? "Signed in"

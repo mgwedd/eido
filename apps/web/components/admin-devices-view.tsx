@@ -129,7 +129,7 @@ function useEnrolmentCode(): {
     const outcome = await admin.signed(
       {
         action: "Issue enrollment code",
-        fields: [["Action", "Issue one enrollment code"]],
+        fields: [["Lets", "One new device sign in and approve"]],
         payloadHash: prepared.value.payloadHash,
       },
       () =>

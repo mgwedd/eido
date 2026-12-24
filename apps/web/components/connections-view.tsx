@@ -5,7 +5,7 @@ import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
-import { ElevatedChip, useAdmin } from "@/components/admin-step-up"
+import { useAdmin } from "@/components/admin-step-up"
 import { ConnectionGraph } from "@/components/connection-graph"
 import { ConnectionPanel } from "@/components/connection-panel"
 import {
@@ -13,6 +13,7 @@ import {
   type ConnectorActions,
   type Notice,
 } from "@/components/connector-sign-in"
+import { UnlockedFor } from "@/components/settings-parts"
 import { useOpenThing, type ThingSize } from "@/components/things/context"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
@@ -352,7 +353,7 @@ export function ConnectionsView({
   const [today] = React.useState(() => new Date())
   return (
     <>
-      {size === "full" ? <ElevatedChip /> : null}
+      {size === "full" ? <UnlockedFor /> : null}
       <ConnectionsBody
         state={state}
         notice={

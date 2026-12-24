@@ -114,7 +114,7 @@ test("prepares exactly the fixed payload, shows it for signing, then shows the c
   expect(admin.signed).toHaveBeenCalledWith(
     {
       action: "Issue enrollment code",
-      fields: [["Action", "Issue one enrollment code"]],
+      fields: [["Lets", "One new device sign in and approve"]],
       payloadHash: "a".repeat(64),
     },
     expect.any(Function)

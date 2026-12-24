@@ -1,11 +1,15 @@
 "use client"
 
 import * as React from "react"
-import { Lock, PenLine } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { usePathname, useRouter } from "next/navigation"
 
-import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@eido/ui/components/collapsible"
 import {
   Dialog,
   DialogContent,
@@ -24,10 +28,10 @@ import {
 } from "@eido/ui/components/sheet"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
-import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import type { SignedChange } from "@/lib/admin/connectors"
 import type { GateOutcome } from "@/lib/admin/gate"
-import { loadElevation, remaining, stepUp } from "@/lib/admin/elevation"
+import { loadElevation, stepUp } from "@/lib/admin/elevation"
 import type { SubmitOutcome } from "@/lib/admin/control"
 
 /** What the prompt shows: confirm a step-up, sign one change, or tap to close something. */
@@ -37,14 +41,7 @@ export type PromptState =
       action: string
       phase: "idle" | "waiting" | "expired" | "refused"
     }
-  | {
-      kind: "sign"
-      action: string
-      /** The change's fields as label and value, shown before signing. */
-      fields: readonly (readonly [string, string])[]
-      payloadHash: string
-      phase: "idle" | "waiting"
-    }
+  | (SignedChange & { kind: "sign"; phase: "idle" | "waiting" })
   | {
       kind: "tap"
       action: string
@@ -61,7 +58,7 @@ function lower(action: string): string {
 function titleOf(state: PromptState): string {
   if (state.kind === "sign") return "Sign this change"
   if (state.kind === "tap") return `${state.action}?`
-  if (state.phase === "expired") return "Step-up ended"
+  if (state.phase === "expired") return "Locked again"
   if (state.phase === "refused") return "Not confirmed"
   return "Confirm it's you"
 }
@@ -75,20 +72,39 @@ function messageOf(state: PromptState): string {
     return `Your 5 minutes ended. Nothing changed. Confirm again to ${lower(state.action)}.`
   if (state.phase === "refused")
     return "The passkey was not accepted. Nothing changed."
-  return "Admin changes stay unlocked for 5 minutes."
+  return "Changes like this stay unlocked for 5 minutes."
 }
 
-/** The tier chip every prompt carries: Elevated for a step-up, Signed for a per-change signature. */
-export function TierChip({ tier }: { tier: "elevated" | "signed" }) {
+type Row = readonly [label: string, value: string]
+
+function Rows({ rows }: { rows: readonly Row[] }) {
   return (
-    <Badge variant="outline" className="gap-1">
-      {tier === "elevated" ? (
-        <Lock aria-hidden className="size-3" />
-      ) : (
-        <PenLine aria-hidden className="size-3" />
-      )}
-      {tier === "elevated" ? "Elevated" : "Signed"}
-    </Badge>
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      {rows.map(([label, value]) => (
+        <React.Fragment key={label}>
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="break-all">{value}</dd>
+        </React.Fragment>
+      ))}
+    </dl>
+  )
+}
+
+/** The exact values, and the fingerprint that proves which change the passkey signs. */
+function ExactValues({ details = [], payloadHash }: SignedChange) {
+  return (
+    <Collapsible className="flex flex-col gap-1">
+      <CollapsibleTrigger className="group/exact flex min-h-11 items-center gap-1 self-start rounded-lg text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30">
+        Exact values
+        <ChevronRight
+          aria-hidden
+          className="size-4 transition-transform group-aria-expanded/exact:rotate-90 motion-reduce:transition-none"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <Rows rows={[...details, ["Fingerprint", payloadHash]]} />
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -121,36 +137,17 @@ export function StepUpPromptBody({
       }}
     >
       <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2">
-          <Title className="font-heading text-base font-medium">
-            {titleOf(state)}
-          </Title>
-          {refused || state.kind === "tap" ? null : (
-            <TierChip tier={state.kind === "sign" ? "signed" : "elevated"} />
-          )}
-        </div>
+        <Title className="font-heading text-base font-medium">
+          {titleOf(state)}
+        </Title>
         {state.kind === "tap" ? null : (
           <Description className="text-sm text-muted-foreground">
             {state.action}
           </Description>
         )}
       </div>
-      {state.kind !== "elevate" ? (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-          {state.fields.map(([label, value]) => (
-            <React.Fragment key={label}>
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="break-all">{value}</dd>
-            </React.Fragment>
-          ))}
-          {state.kind === "sign" ? (
-            <>
-              <dt className="text-muted-foreground">Payload hash</dt>
-              <dd className="font-mono">{shortHash(state.payloadHash)}</dd>
-            </>
-          ) : null}
-        </dl>
-      ) : null}
+      {state.kind === "elevate" ? null : <Rows rows={state.fields} />}
+      {state.kind === "sign" ? <ExactValues {...state} /> : null}
       <div
         role={refused ? "alert" : "status"}
         className="text-sm text-muted-foreground"
@@ -264,11 +261,7 @@ type AdminContextValue = {
    * posts). Resolves with what the gate answered, or `cancelled`.
    */
   signed: <T>(
-    change: {
-      action: string
-      fields: readonly (readonly [string, string])[]
-      payloadHash: string
-    },
+    change: SignedChange,
     send: () => Promise<SubmitOutcome<T>>
   ) => Promise<SubmitOutcome<T>>
   /** Sends the owner to sign in again after a 401. */
@@ -281,24 +274,6 @@ export function useAdmin(): AdminContextValue {
   const value = React.useContext(AdminContext)
   if (value === null) throw new Error("useAdmin needs an AdminProvider")
   return value
-}
-
-/** "Elevated · 4:12", counting down each second while the step-up lasts. */
-export function ElevatedChip() {
-  const { elevatedUntil } = useAdmin()
-  const [now, setNow] = React.useState(() => Date.now())
-  React.useEffect(() => {
-    if (elevatedUntil === null) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [elevatedUntil])
-  if (elevatedUntil === null) return null
-  return (
-    <Badge variant="secondary" className="gap-1 font-mono tabular-nums">
-      <Lock aria-hidden className="size-3" />
-      Elevated · {remaining(elevatedUntil, now)}
-    </Badge>
-  )
 }
 
 /** Holds the step-up for every card and renders the one prompt they share. */
