@@ -6,6 +6,7 @@ import { ChevronDown, ChevronRight, CircleAlert } from "lucide-react"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { goToUnlock } from "@/components/approval-parts"
+import { Exact } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import { ApprovalCard, type Decision } from "@/components/queue-approval"
@@ -29,7 +30,7 @@ import { queueBanner } from "@/lib/exec-outcome"
 import { whoAsked } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
 import { canBatch as enoughToBatch } from "@/lib/queue/batch"
-import { isKeyForCard } from "@/lib/card-keys"
+import { hasFocus, isKeyForCard } from "@/lib/card-keys"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import {
   describeKind,
@@ -169,10 +170,10 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
     <div data-decided={intent.id} className="flex flex-col gap-2 py-1.5">
       <ThingRow
         mark={<Dot mark={mark} />}
-        title={decision.title}
+        title={<Exact>{decision.title}</Exact>}
         detail={
           <span role={latest ? (alert ? "alert" : "status") : undefined}>
-            {text}
+            <Exact>{text}</Exact>
           </span>
         }
       >
@@ -233,11 +234,11 @@ function WaitingRow({
         <Dot mark="waits" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span data-row-title className="font-medium break-words">
-            {title}
+            <Exact>{title}</Exact>
           </span>
           {detail === "" ? null : (
             <span className="text-sm break-words text-muted-foreground">
-              {detail}
+              <Exact>{detail}</Exact>
             </span>
           )}
         </span>
@@ -338,6 +339,8 @@ export function QueueView({
     () => new Map()
   )
   const root = React.useRef<HTMLDivElement>(null)
+  /** The one shown next takes the focus, because the open one goes away with it. */
+  const refocus = React.useRef(false)
 
   const intents = state.status === "ready" ? state.intents : NONE
   const todos = useThingsTodos(intents, held)
@@ -383,6 +386,12 @@ export function QueueView({
               intents.length - 1,
               Math.max(0, intents.indexOf(selected) + step)
             )
+      if (intents[next] === selected) return
+      // The open one goes away with the focus that was in it.
+      refocus.current =
+        root.current
+          ?.querySelector("article")
+          ?.contains(document.activeElement) === true
       setSelectedId(intents[next]?.id)
     } else if (
       event.key === "Escape" &&
@@ -398,7 +407,6 @@ export function QueueView({
 
   // After a decision or a skip the open one is gone: move the focus to the next, or to the line
   // that says nothing waits, so a keyboard or screen-reader user keeps their place.
-  const refocus = React.useRef(false)
   const pendingRefocusId = React.useRef<string | null>(null)
   const clearMessage = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
@@ -414,7 +422,14 @@ export function QueueView({
       : clearMessage.current
     if (!target) return
     refocus.current = false
-    target.focus()
+    // The owner may have gone on to something else while the gate answered.
+    const { activeElement } = document
+    if (
+      activeElement === null ||
+      activeElement === document.body ||
+      (root.current !== null && hasFocus(root.current))
+    )
+      target.focus()
   }, [state, selected])
 
   /** The one after `id` in the list, then round to the first. Undefined when nothing else waits. */
@@ -537,6 +552,11 @@ export function QueueView({
           now={now}
           todos={todos}
           offline={offline}
+          onSettled={(approved) => {
+            for (const id of approved) remove(id)
+            if (approved.length === 0) refresh()
+            refreshCount()
+          }}
           onClose={closeBatch}
           onUnauthenticated={goToUnlock}
         />

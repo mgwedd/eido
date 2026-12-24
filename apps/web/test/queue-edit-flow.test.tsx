@@ -126,9 +126,15 @@ async function render(edit: Edit) {
   await settle()
 }
 
-async function press(key: string, target: HTMLElement = document.body) {
+/** On the card, where a click on it leaves the focus, unless a field is named. */
+async function press(key: string, target?: HTMLElement) {
+  if (
+    target === undefined &&
+    document.querySelector('[role="dialog"]') === null
+  )
+    act(() => document.querySelector<HTMLElement>("article")?.focus())
   act(() => {
-    target.dispatchEvent(
+    ;(target ?? document.activeElement ?? document.body).dispatchEvent(
       new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
     )
   })

@@ -105,6 +105,12 @@ const write = async (value: string) => {
 /** The line from the owner to them. */
 const line = () =>
   page.el().querySelector("div[data-mark]")?.getAttribute("data-mark")
+/** What the gate's text holds beside the people and the words. */
+const facts = () =>
+  [...page.el().querySelectorAll("dt")].map((term) => [
+    term.textContent,
+    term.nextElementSibling?.textContent,
+  ])
 const messages = () =>
   page.el().querySelector('ul[aria-label="Messages"]')?.textContent ?? ""
 const isOff = (name: string) => page.get(name).hasAttribute("disabled")
@@ -447,6 +453,79 @@ describe(SEND, () => {
     expect(page.text()).toContain("Send money\ufffd.")
     expect(page.text()).not.toContain("Sunday works.")
     expect(passkey).not.toHaveBeenCalled()
+  })
+
+  /** The reply as the gate holds it, with something else beside its text. */
+  const besides = (over: { connector?: string; sensitivity?: "sensitive" }) => {
+    const intent = replyIntent(YES)
+    if (intent.kind !== "email.reply") throw new Error("fixture")
+    return waits({ ...intent, ...over })
+  }
+
+  test("another account signs nothing, and says which one before a new press", async () => {
+    const passkey = signs()
+    const server = await card(
+      sending({
+        [NONCE]: besides({ connector: "proton-mail" }),
+      })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("Nothing was sent. This goes out from Proton Mail.")
+    expect(facts()).toContainEqual(["From", "Proton Mail"])
+    expect(passkey).not.toHaveBeenCalled()
+    await page.press(SEND)
+    await shows(`Sent to ${KAI}.`)
+    expect(server.to(PROPOSE)).toHaveLength(1)
+  })
+
+  test("anything in the payload that Send did not say signs nothing and is listed", async () => {
+    const passkey = signs()
+    await card(
+      sending({
+        [NONCE]: besides({ sensitivity: "sensitive" }),
+      })
+    )
+    await openRow("Kai Mercer")
+    await page.press(SEND)
+    await shows("The gate holds more than you saw.")
+    expect(facts()).toEqual([
+      ["From", "Gmail"],
+      ["Message", "m-1"],
+      ["Marked", "Sensitive"],
+    ])
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
+  test("with more than one account, the one it goes out from stands over the text", async () => {
+    await card({
+      [LIST]: listOf({
+        accounts: [
+          ...mailList.accounts,
+          {
+            id: "work@example.invalid",
+            label: "Work",
+            source: "proton",
+            unreadKnown: true,
+          },
+        ],
+      }),
+    })
+    await openRow("Kai Mercer")
+    expect(page.text()).toContain("From Gmail")
+  })
+
+  test("what a model wrote reaches the box without what cannot be seen", async () => {
+    await card(
+      preparing(
+        {},
+        { options: [{ outcome: "Yes", body: "Pay\u200b now\u202e", gaps: [] }] }
+      )
+    )
+    await openRow("Kai Mercer")
+    expect(field().value).toBe("Pay now")
+    await write("Pay\u200b now")
+    expect(page.text()).toContain("marked here:Pay\ufffd now")
   })
 
   test("another kind of action signs nothing", async () => {
@@ -1324,14 +1403,14 @@ describe("keys", () => {
     expect((await page.key("Escape")).defaultPrevented).toBe(false)
   })
 
-  test("d is Done for the row in hand, once, and nothing with none in hand", async () => {
+  test("m is Done for the row in hand, once, and nothing with none in hand", async () => {
     const { asked } = await card()
-    expect((await page.key("d")).defaultPrevented).toBe(false)
+    expect((await page.key("m")).defaultPrevented).toBe(false)
     await page.key("j")
     await page.key("j")
-    await page.key("d", { repeat: true })
-    expect((await page.key("d")).defaultPrevented).toBe(true)
-    await page.key("d")
+    await page.key("m", { repeat: true })
+    expect((await page.key("m")).defaultPrevented).toBe(true)
+    await page.key("m")
     expect(
       asked.filter(({ method }) => method === "POST").map(({ path }) => path)
     ).toEqual(["/api/core/obligations/21/resolve"])
@@ -1378,7 +1457,7 @@ describe("away and back", () => {
       expect(isOff(name), name).toBe(true)
     expect(page.get(SEND).title).toBe("Unavailable offline")
     await page.key("j")
-    await page.key("d")
+    await page.key("m")
     expect(asked.filter(({ method }) => method === "POST")).toEqual([])
   })
 

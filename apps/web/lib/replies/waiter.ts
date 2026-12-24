@@ -6,6 +6,7 @@ import type {
 } from "@eido/schemas"
 import { daysTo } from "@/lib/bill-line"
 import type { ObligationItem } from "@/lib/ledger"
+import { mailAccountLabel } from "@/lib/connectors"
 import { oneLine } from "@/lib/replies/plain"
 
 export type Channel = CoreApiMailRow["kind"]
@@ -51,6 +52,20 @@ export const partyName = ({
   name: string | null
   address: string | null
 }): string => oneLine(name ?? address, "Unknown sender")
+
+/** The gate's name for the connector of each source of mail. */
+const CONNECTORS = { gmail: "gmail", proton: "proton-mail" } as const
+
+/** The account an answer goes out from, as an approval names it; null when it is not known. */
+export function sendsFrom(
+  { channel, account }: Pick<Waiter, "channel" | "account">,
+  accounts: CoreApiMailList["accounts"]
+): string | null {
+  const found = accounts.find(({ id }) => id === account)
+  return channel !== "mail" || found === undefined
+    ? null
+    : mailAccountLabel(CONNECTORS[found.source], undefined)
+}
 
 /** `owed` are the open owed replies in the ledger, which know when each message came. */
 export function waiterOf(
