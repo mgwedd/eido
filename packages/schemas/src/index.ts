@@ -161,6 +161,7 @@ export {
   validateGatePassSaved,
   validateGatePassSettings,
   validateGatePassView,
+  validatePassManager,
   validateGateProtonDriveCompletion,
   validateGateProtonDriveContent,
   validateGateProtonDriveFolders,
@@ -291,6 +292,15 @@ export {
   parseHeadroomSetting,
 } from "./headroom-setting"
 export type { HeadroomLoopbackHost, HeadroomSetting } from "./headroom-setting"
+export {
+  BWS_SERVER_URL_ENV,
+  OP_ACCOUNT_HOST_ENV,
+  PASS_MANAGER_NAMES,
+  PASS_MANAGERS,
+  parseBitwardenServer,
+  parseOnePasswordHost,
+} from "./pass-managers"
+export type { BitwardenServer } from "./pass-managers"
 export {
   ASSISTANT_RELAY_URL_ENV,
   ASSISTANT_SURFACES,

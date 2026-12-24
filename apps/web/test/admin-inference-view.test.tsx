@@ -845,6 +845,7 @@ describe("vendor keys", () => {
     const typed = keyField()
     if (typed === null) throw new Error("no key field")
     expect(typed.type).toBe("password")
+    expect(typed.autocomplete).toBe("new-password")
     typeInto(typed, KEY)
     await act(async () => {
       button(card(), "Sign and save key").click()

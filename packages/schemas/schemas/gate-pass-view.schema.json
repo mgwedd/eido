@@ -1,12 +1,27 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GatePassView",
-  "description": "Response of GET /pass on the phone listener: whether the pinned pass-cli can run, whether a token is stored, the signed settings, and whether they still match their signature. Never the token or a key.",
+  "description": "Response of GET /pass on the phone listener: whether each manager's pinned command can run on the Mac, whether the signed manager's token is stored, the signed settings, and whether they still match their signature. Never the token or a key.",
   "type": "object",
   "properties": {
-    "cli": {
-      "type": "string",
-      "enum": ["ready", "not_set_up", "refused"]
+    "commands": {
+      "type": "object",
+      "properties": {
+        "proton_pass": {
+          "type": "string",
+          "enum": ["ready", "not_set_up", "refused"]
+        },
+        "onepassword": {
+          "type": "string",
+          "enum": ["ready", "not_set_up", "refused"]
+        },
+        "bitwarden": {
+          "type": "string",
+          "enum": ["ready", "not_set_up", "refused"]
+        }
+      },
+      "required": ["proton_pass", "onepassword", "bitwarden"],
+      "additionalProperties": false
     },
     "tokenSet": {
       "type": "boolean"
@@ -18,6 +33,6 @@
       "$ref": "gate-pass-settings.schema.json"
     }
   },
-  "required": ["cli", "tokenSet", "verified", "settings"],
+  "required": ["commands", "tokenSet", "verified", "settings"],
   "additionalProperties": false
 }

@@ -10,7 +10,10 @@ import {
   INFERENCE_VENDOR_HOSTS,
   WEB_PUSH_HOSTS,
   parseAssistantSetting,
+  parseBitwardenServer,
   parseHeadroomSetting,
+  parseOnePasswordHost,
+  PASS_MANAGERS,
   validateConnectorManifest,
   type ConnectorManifest,
 } from "@eido/schemas"
@@ -103,6 +106,24 @@ export function assistantLocal(
     : [{ host: setting.host, port: setting.port }]
 }
 
+/**
+ * The hosts of the password managers the owner set up beside Proton Pass (ADR 0021), from the same
+ * settings and readers (`@eido/schemas`) as the gate. A manager with no command set up adds none.
+ */
+export function passManagerHosts(
+  settings: Readonly<Record<string, string | undefined>>
+): string[] {
+  const setUp = (env: string) => (settings[env] ?? "") !== ""
+  return [
+    ...(setUp(PASS_MANAGERS.onepassword.pathEnv)
+      ? [parseOnePasswordHost(settings)]
+      : []),
+    ...(setUp(PASS_MANAGERS.bitwarden.pathEnv)
+      ? parseBitwardenServer(settings).hosts
+      : []),
+  ]
+}
+
 /** The only loopback addresses the gate dials (the Proton Bridge hosts, gate bridge/config.ts). */
 const LOOPBACK = new Set(["127.0.0.1", "::1"])
 
@@ -149,6 +170,8 @@ export function egressTargets(
   }
   for (const { host } of base) addHost(host, "the base list")
   try {
+    for (const host of passManagerHosts(settings))
+      addHost(host, "the password manager settings")
     for (const { host, port } of [
       ...headroomLocal(settings),
       ...assistantLocal(settings),

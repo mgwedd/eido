@@ -97,7 +97,7 @@ export async function getInferenceCapabilities(
   state: Pick<InferenceRouteState, "db" | "vault">
 ): Promise<Reply> {
   try {
-    // A vendor read from Proton Pass has a key when the owner signed where it is (ADR 0021).
+    // A vendor read from the password manager has a key when the owner signed where it is (ADR 0021).
     const fromPass = passVendors(state.db)
     const keys = await Promise.all(
       VENDORS.map(async (vendor) => ({
