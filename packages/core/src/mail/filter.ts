@@ -112,11 +112,18 @@ export const IS_MAIL =
 const IS_TEXT = `(d.source = '${MESSAGES_CONNECTOR}'
   AND EXISTS (SELECT 1 FROM message_facts f WHERE f.sha256 = t.sha256))`
 
+// CROSS JOIN keeps this order: without statistics SQLite would read the whole inbox per message.
 /** 1 when unread in a mailbox, 0 when read, NULL when the message is in no inbox core knows. */
 export const UNREAD = `(SELECT max(s.unread) FROM mail_message_mailboxes m
-  JOIN mail_inbox_state s
+  CROSS JOIN mail_inbox_state s
     ON s.source = d.source AND s.mailbox_id = m.mailbox_id AND s.source_ref = d.source_ref
   WHERE m.sha256 = t.sha256)`
+
+/** The same as `UNREAD = 1`, from the few that are unread rather than for every message. */
+const IS_UNREAD = `+t.sha256 IN (SELECT d.sha256 FROM mail_inbox_state s
+  CROSS JOIN documents d ON d.source_ref = s.source_ref AND d.source = s.source
+  CROSS JOIN mail_message_mailboxes m ON m.sha256 = d.sha256 AND m.mailbox_id = s.mailbox_id
+  WHERE s.unread = 1)`
 
 /** Known to have left the inbox: each of its mailboxes was read back to its day, and has it not. */
 export const LEFT_INBOX = `(${UNREAD} IS NULL
@@ -146,11 +153,11 @@ const holding = (values: readonly string[], words: readonly string[]) =>
     return words.every((word) => own.has(word))
   })
 
-/** One condition per word: it is in the subject, the body, the sender or an attachment's name. */
-function termConditions(db: DatabaseSync, terms: readonly string[]) {
+/** The rows with a word, one query per word: subject, body, sender or an attachment's name. */
+function termQueries(db: DatabaseSync, terms: readonly string[]) {
   const addresses = strings(
     db,
-    "SELECT DISTINCT lower(address) AS value FROM mail_addresses WHERE role = 'from'"
+    "SELECT DISTINCT lower(trim(address)) AS value FROM mail_addresses WHERE role = 'from'"
   )
   const names = strings(
     db,
@@ -171,19 +178,18 @@ function termConditions(db: DatabaseSync, terms: readonly string[]) {
       JSON.stringify(holding(values, [term]))
     return {
       // A term is letters and digits only, so quoting it makes a safe FTS5 phrase.
-      sql: `t.rowid IN (
-        SELECT rowid FROM document_fts WHERE document_fts MATCH ?
-        UNION SELECT rowid FROM document_text WHERE sha256 IN (
-          SELECT sha256 FROM mail_addresses WHERE lower(address) ${LISTED} AND role = 'from'
+      sql: `SELECT rowid AS id FROM document_fts WHERE document_fts MATCH ?
+        UNION ALL SELECT rowid FROM document_text WHERE sha256 IN (
+          SELECT sha256 FROM mail_addresses WHERE lower(trim(address)) ${LISTED} AND role = 'from'
           UNION ALL SELECT sha256 FROM name_keys WHERE role = 'from' AND name ${LISTED}
           UNION ALL SELECT sha256 FROM message_facts WHERE sender ${LISTED}
           UNION ALL SELECT f.sha256 FROM message_facts f, json_each(f.attachments_json) a
             WHERE f.attachments_json <> '[]' AND json_extract(a.value, '$.name') ${LISTED}
-          UNION ALL SELECT p.sha256 FROM document_text a
-            JOIN documents c ON c.sha256 = a.sha256
-            JOIN documents p ON p.source_ref = a.attachment_of AND p.source = c.source
+          UNION ALL SELECT p.sha256 FROM document_text a INDEXED BY document_text_attachment_of
+            CROSS JOIN documents c ON c.sha256 = a.sha256
+            CROSS JOIN documents p ON p.source_ref = a.attachment_of AND p.source = c.source
             WHERE a.attachment_of IS NOT NULL
-              AND a.rowid IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?)))`,
+              AND +a.rowid IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?))`,
       values: [
         `"${term}"`,
         among(addresses),
@@ -196,8 +202,8 @@ function termConditions(db: DatabaseSync, terms: readonly string[]) {
   })
 }
 
-/** Anyone on the mail, or in the text conversation, with this name, address or number. */
-function personCondition(db: DatabaseSync, person: string): Conditions {
+/** The rows with anyone of this name, address or number on the mail or in the conversation. */
+function personQuery(db: DatabaseSync, person: string): Conditions {
   const wanted = person.toLowerCase()
   const words = tokenize(person)
   const digits = /^[+\d\s().-]+$/u.test(person)
@@ -227,8 +233,8 @@ function personCondition(db: DatabaseSync, person: string): Conditions {
     })
     .map((row) => String(row["chat"]))
   return {
-    sql: `t.sha256 IN (
-      SELECT sha256 FROM mail_addresses WHERE lower(address) ${LISTED}
+    sql: `SELECT rowid AS id FROM document_text WHERE sha256 IN (
+      SELECT sha256 FROM mail_addresses WHERE lower(trim(address)) ${LISTED}
       UNION ALL SELECT sha256 FROM name_keys WHERE name ${LISTED}
       UNION ALL SELECT sha256 FROM message_facts WHERE chat ${LISTED})`,
     values: [
@@ -236,7 +242,7 @@ function personCondition(db: DatabaseSync, person: string): Conditions {
         find(
           strings(
             db,
-            "SELECT DISTINCT lower(address) AS value FROM mail_addresses"
+            "SELECT DISTINCT lower(trim(address)) AS value FROM mail_addresses"
           )
         )
       ),
@@ -245,6 +251,22 @@ function personCondition(db: DatabaseSync, person: string): Conditions {
       ),
       JSON.stringify(chats),
     ],
+  }
+}
+
+/** One condition for the rows that all of these find. They are looked up here, once per list. */
+function foundBy(db: DatabaseSync, queries: readonly Conditions[]): Conditions {
+  const rows = db
+    .prepare(
+      `SELECT json_group_array(id) AS ids FROM (${queries
+        .map(({ sql }) => `SELECT id FROM (${sql})`)
+        .join(" INTERSECT ")})`
+    )
+    .get(...queries.flatMap(({ values }) => values))
+  // The + keeps the caller's own order of reading: by date, or by thread.
+  return {
+    sql: `+t.rowid ${LISTED}`,
+    values: [String(rows?.["ids"])],
   }
 }
 
@@ -261,7 +283,7 @@ export function filterConditions(
     add("t.occurred_at >= ?", filter.after)
   if (filter.before !== null) add("t.occurred_at < ?", filter.before)
   if (filter.texts) add(IS_TEXT)
-  if (filter.unread) add(`${UNREAD} = 1`)
+  if (filter.unread) add(IS_UNREAD)
   if (filter.account !== null)
     add(
       `EXISTS (SELECT 1 FROM mail_message_mailboxes m
@@ -273,12 +295,13 @@ export function filterConditions(
       `(${HAS_ATTACHMENT} OR EXISTS (SELECT 1 FROM message_facts f
          WHERE f.sha256 = t.sha256 AND f.attachments_json <> '[]'))`
     )
-  if (filter.person !== null)
-    conditions.push(personCondition(db, filter.person))
-  if (filter.terms !== null) {
-    if (filter.terms.length === 0) add("0")
-    conditions.push(...termConditions(db, filter.terms))
-  }
+  const queries = [
+    ...(filter.person === null ? [] : [personQuery(db, filter.person)]),
+    ...(filter.terms === null ? [] : termQueries(db, filter.terms)),
+  ]
+  if (queries.length > 0) conditions.unshift(foundBy(db, queries))
+  // A search with no words in it finds nothing.
+  if (filter.terms?.length === 0) add("0")
   return conditions
 }
 

@@ -119,13 +119,15 @@ export function readThreads(
     })
   }
 
-  // SQLite takes the other columns from the row that has the max().
+  // At most two rows, theirs and the owner's: SQLite takes a group's other columns from the row that
+  // has its max().
   const conversation = db.prepare(
     `SELECT f.sha256, f.sender, f.from_me, max(t.occurred_at) AS occurred_at,
        count(*) AS messages, total(f.attachments_json <> '[]') AS attachments
      FROM message_facts f JOIN document_text t ON t.sha256 = f.sha256
      JOIN documents d ON d.sha256 = f.sha256
-     WHERE f.chat = ? AND d.entity_id IS ? AND f.from_me <= ?`
+     WHERE f.chat = ? AND d.entity_id IS ? GROUP BY f.from_me
+     ORDER BY occurred_at DESC, f.from_me DESC`
   )
   const toText = (row: Row): ThreadMessage => ({
     sha256: String(row["sha256"]),
@@ -135,21 +137,20 @@ export function readThreads(
   })
   for (const { ref, key } of places) {
     if (key?.source !== MESSAGES_CONNECTOR || threads.has(ref)) continue
-    const chat = chatOf(key)
-    const newest = conversation.get(chat, key.entityId, 1)
-    if (newest === undefined || newest["messages"] === 0) continue
-    const received = conversation.get(chat, key.entityId, 0)
+    const rows = conversation.all(chatOf(key), key.entityId)
+    const [newest] = rows
+    if (newest === undefined) continue
+    const received = rows.find((row) => row["from_me"] === 0)
+    const total = (column: string): number =>
+      rows.reduce((sum, row) => sum + Number(row[column]), 0)
     threads.set(ref, {
       kind: "text",
-      messages: Number(newest["messages"]),
+      messages: total("messages"),
       newest: toText(newest),
-      received:
-        received === undefined || received["messages"] === 0
-          ? null
-          : toText(received),
+      received: received === undefined ? null : toText(received),
       left: false,
       unread: null,
-      attachment: Number(newest["attachments"]) > 0,
+      attachment: total("attachments") > 0,
     })
   }
   return threads

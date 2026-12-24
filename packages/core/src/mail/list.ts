@@ -48,16 +48,21 @@ export interface MailListing {
   replyKeys: string[]
 }
 
+const ALL = "document_text t"
+/** Read by date, so that a list stops at its last row instead of sorting all that matches. */
+const BY_DATE = `${ALL} INDEXED BY document_text_by_date`
+
 /** The messages these conditions select, newest first. */
 function matches(
   db: DatabaseSync,
+  from: string,
   conditions: readonly Conditions[],
   limit: number
 ): (Place & { unread: number | null })[] {
   return db
     .prepare(
       `SELECT t.sha256, d.source, d.entity_id, t.thread_id, ${UNREAD} AS unread
-       FROM document_text t JOIN documents d ON d.sha256 = t.sha256
+       FROM ${from} CROSS JOIN documents d ON d.sha256 = t.sha256
        WHERE ${[...conditions.map(({ sql }) => sql), IS_MESSAGE].join("\n AND ")}
        ORDER BY t.occurred_at DESC, t.sha256 DESC LIMIT ?`
     )
@@ -121,10 +126,10 @@ function writtenBy(
 ): (address: string) => boolean {
   const written = db.prepare(
     `SELECT 1 FROM mail_addresses a
-     WHERE lower(a.address) = ? AND a.role IN ('to', 'cc', 'bcc')
+     WHERE lower(trim(a.address)) = ? AND a.role IN ('to', 'cc', 'bcc')
        AND EXISTS (SELECT 1 FROM mail_addresses f
          WHERE f.sha256 = a.sha256 AND f.role = 'from'
-           AND lower(f.address) IN (SELECT value FROM json_each(?))) LIMIT 1`
+           AND lower(trim(f.address)) IN (SELECT value FROM json_each(?))) LIMIT 1`
   )
   const owner = JSON.stringify([...own])
   return (address) => written.get(senderKey(address), owner) !== undefined
@@ -169,21 +174,25 @@ function personRule(
 }
 
 function accountsOf(db: DatabaseSync): CoreApiMailList["accounts"] {
+  const sourceOf = db.prepare(
+    `SELECT d.source, EXISTS (SELECT 1 FROM mail_inbox_reads r
+       WHERE r.source = d.source AND r.mailbox_id = m.mailbox_id) AS known
+     FROM mail_message_mailboxes m CROSS JOIN documents d ON d.sha256 = m.sha256
+     WHERE m.mailbox_id = ? LIMIT 1`
+  )
   return db
     .prepare(
-      `SELECT DISTINCT d.source, m.mailbox_id,
-         EXISTS (SELECT 1 FROM mail_inbox_reads r
-           WHERE r.source = d.source AND r.mailbox_id = m.mailbox_id) AS known
-       FROM mail_message_mailboxes m JOIN documents d ON d.sha256 = m.sha256
-       WHERE d.source IN ('gmail', 'proton') ORDER BY m.mailbox_id, d.source LIMIT 50`
+      "SELECT DISTINCT mailbox_id FROM mail_message_mailboxes ORDER BY mailbox_id LIMIT 50"
     )
     .all()
-    .map((row) => ({
-      id: String(row["mailbox_id"]),
-      label: String(row["mailbox_id"]),
-      source: row["source"] === "proton" ? "proton" : "gmail",
-      unreadKnown: row["known"] === 1,
-    }))
+    .flatMap(({ mailbox_id: mailbox }) => {
+      const id = String(mailbox)
+      const row = sourceOf.get(id)
+      const source = row?.["source"]
+      return source === "gmail" || source === "proton"
+        ? [{ id, label: id, source, unreadKnown: row?.["known"] === 1 }]
+        : []
+    })
 }
 
 const exists = (db: DatabaseSync, query: string): boolean =>
@@ -205,7 +214,9 @@ function selected(
       JSON.stringify(places.map(({ sha256 }) => sha256)),
     ],
   }
-  return new Set(matches(db, [within, ...conditions], -1).map(({ ref }) => ref))
+  return new Set(
+    matches(db, ALL, [within, ...conditions], -1).map(({ ref }) => ref)
+  )
 }
 
 /** The mail of a list by sender, newest first: whole threads, so none is in two rows. */
@@ -280,6 +291,7 @@ export function mailList(
 
   const found = matches(
     db,
+    BY_DATE,
     [...asked, ...defaultConditions(filter)],
     MAX_MATCHES + 1
   )

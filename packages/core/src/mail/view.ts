@@ -59,7 +59,8 @@ function mailMessages(
     key === null
       ? { sql: "t.sha256 = ?", values: [sha256] }
       : {
-          sql: "t.thread_id = ? AND d.source = ? AND d.entity_id IS ?",
+          // The + keeps SQLite off the entity index, which holds nearly every document.
+          sql: "t.thread_id = ? AND d.source = ? AND +d.entity_id IS ?",
           values: [key.threadId, key.source, key.entityId],
         }
   const from = `FROM document_text t JOIN documents d ON d.sha256 = t.sha256

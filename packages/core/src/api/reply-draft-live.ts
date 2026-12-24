@@ -107,7 +107,7 @@ export const liveIntent = (
 ): Promise<IntentStatus | null> => liveReader(db, gate, [threadKey])(threadKey)
 
 /** How long a list waits for the gate, for all of its threads together. */
-const LIVE_WAIT_MS = 500
+const LIVE_WAIT_MS = 200
 
 /**
  * The live intent of each thread that has one, asked of the gate in parallel. A thread the gate has

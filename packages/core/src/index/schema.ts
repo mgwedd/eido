@@ -509,7 +509,9 @@ CREATE TABLE mail_inbox_reads (
 `,
   // v27: the senders the owner marked as not important (#1425), in lower case, and what the mail
   // list reads: messages by date without their text (a date sits behind the body, and the body is
-  // long), the names on a message, and the mail of an address.
+  // long), the names on a message, and the mail of an address. That last index is on the trimmed
+  // address so that only queries written for it use it: context assembly compares lower(address),
+  // and would read all of a sender's mail once per candidate.
   `
 CREATE TABLE mail_sender_marks (
   address TEXT PRIMARY KEY CHECK (length(address) > 0),
@@ -517,7 +519,7 @@ CREATE TABLE mail_sender_marks (
 );
 CREATE INDEX document_text_by_date ON document_text(occurred_at, sha256);
 CREATE INDEX name_keys_sha256 ON name_keys(sha256);
-CREATE INDEX mail_addresses_address ON mail_addresses(lower(address), role);
+CREATE INDEX mail_addresses_address ON mail_addresses(lower(trim(address)), role);
 `,
 ]
 
