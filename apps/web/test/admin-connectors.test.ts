@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import type { ThingParams } from "../lib/things"
 import {
   changeBridgePin,
   checkGoogleApproval,
@@ -673,31 +674,31 @@ describe("removeConnector and removeCopy", () => {
 
 describe("the Google landing", () => {
   it.each([
-    ["?error=expired", { kind: "expired" }],
+    [{ error: "expired" }, { kind: "expired" }],
     [
-      "?google=gmail&connected=healthy",
+      { google: "gmail", connected: "healthy" },
       { kind: "connected", target: "gmail", health: "healthy" },
     ],
     [
-      "?google=drive&error=denied",
+      { google: "drive", error: "denied" },
       { kind: "failed", target: "drive", reason: "denied" },
     ],
     [
-      "?google=gmail-read&connected=unpinned",
+      { google: "gmail-read", connected: "unpinned" },
       { kind: "connected", target: "gmail-read", health: "unpinned" },
     ],
-  ])("reads %s", (search, landing) => {
-    expect(readGoogleLanding(search)).toEqual(landing)
+  ])("reads %j", (params, landing) => {
+    expect(readGoogleLanding(params)).toEqual(landing)
   })
 
-  it.each([
-    "",
-    "?other=1",
-    "?google=nope&connected=healthy",
-    "?google=gmail",
-    "?error=denied",
-  ])("ignores %j", (search) => {
-    expect(readGoogleLanding(search)).toBeNull()
+  it.each<ThingParams>([
+    {},
+    { connector: "gmail" },
+    { google: "nope", connected: "healthy" },
+    { google: "gmail" },
+    { error: "denied" },
+  ])("ignores %j", (params) => {
+    expect(readGoogleLanding(params)).toBeNull()
   })
 
   it("says what happened in a line", () => {
@@ -706,12 +707,15 @@ describe("the Google landing", () => {
     )
     expect(
       landingMessage({ kind: "connected", target: "gmail", health: "healthy" })
-    ).toBe("Gmail connected. Health: healthy.")
+    ).toBe("Gmail connected.")
     expect(
       landingMessage({ kind: "connected", target: "drive", health: "unpinned" })
     ).toBe(
       "Drive signed in, but the gate has no valid reviewed manifest to pin, so it stays off."
     )
+    expect(
+      landingMessage({ kind: "connected", target: "drive", health: "open" })
+    ).toBe("Drive signed in, but its first check did not work.")
     expect(
       landingMessage({ kind: "failed", target: "drive", reason: "denied" })
     ).toBe("Drive was not connected. Google sign-in was denied.")

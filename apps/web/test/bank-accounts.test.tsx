@@ -2,8 +2,8 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
-import { SimpleFinAccountsSection } from "../components/settings-view"
+import { BankAccounts } from "../components/bank-accounts"
+import { OpenThingProvider } from "../components/things/context"
 import {
   accountList,
   businessCard,
@@ -78,12 +78,18 @@ function core(options: {
   return fn
 }
 
-async function mount() {
+const openThing = vi.fn()
+const onMore = vi.fn()
+
+async function mount(limit?: number) {
   await act(async () => {
     root.render(
-      <TooltipProvider>
-        <SimpleFinAccountsSection />
-      </TooltipProvider>
+      <OpenThingProvider value={openThing}>
+        <BankAccounts
+          {...(limit === undefined ? {} : { limit })}
+          onMore={onMore}
+        />
+      </OpenThingProvider>
     )
     await flush()
   })
@@ -96,15 +102,10 @@ const alert = () =>
   container.querySelector('[role="alert"]')?.textContent?.trim()
 
 function picker(name: string): HTMLElement {
-  const label = [...container.querySelectorAll("span[id]")].find(
-    (span) => span.textContent === `Entity for ${name}`
+  const el = container.querySelector<HTMLElement>(
+    `[role="combobox"][aria-label="${name} counts as"]`
   )
-  const el = label
-    ? container.querySelector<HTMLElement>(
-        `[role="combobox"][aria-labelledby="${label.id}"]`
-      )
-    : null
-  if (!el) throw new Error(`No entity picker for ${name}`)
+  if (!el) throw new Error(`No picker for ${name}`)
   return el
 }
 
@@ -129,7 +130,19 @@ async function choose(name: string, entity: string) {
   })
 }
 
-describe("SimpleFIN accounts section", () => {
+async function press(name: string) {
+  const button = [...container.querySelectorAll("button")].find(
+    (b) => b.textContent === name
+  )
+  if (button === undefined) throw new Error(`No button ${name}`)
+  await act(async () => {
+    button.click()
+    await flush()
+    await flush()
+  })
+}
+
+describe("bank accounts", () => {
   test("shows each account's name, currency and balance, and never its id", async () => {
     core({ accounts: accountList(checking, savings, businessCard) })
     await mount()
@@ -143,7 +156,7 @@ describe("SimpleFIN accounts section", () => {
       expect(text()).toContain(line)
     expect(text()).not.toContain("ACT-")
     expect(shown("Checking")).toBe("Household")
-    expect(shown("Business card")).toBe("Choose entity")
+    expect(shown("Business card")).toBe("Choose")
   })
 
   test("marks only the account whose older transactions are still to be read", async () => {
@@ -174,7 +187,9 @@ describe("SimpleFIN accounts section", () => {
       }),
     })
     await mount()
-    expect(status()).toBe("2 accounts need an entity")
+    expect(status()).toBe(
+      "2 accounts need a choice. Until then their transactions are not kept."
+    )
   })
 
   test("saves a chosen entity at once and shows the stored result", async () => {
@@ -208,7 +223,7 @@ describe("SimpleFIN accounts section", () => {
       await flush()
     })
     expect(picker("Business card").hasAttribute("disabled")).toBe(false)
-    expect(status()).toBe("All accounts have an entity.")
+    expect(status()).toBeUndefined()
     expect(alert()).toBeUndefined()
     expect(container.querySelectorAll("li")[1]?.textContent).toContain(
       "Older transactions pending"
@@ -236,10 +251,12 @@ describe("SimpleFIN accounts section", () => {
       await mount()
       await choose("Business card", "Household")
       expect(alert()).toBe(
-        "Could not save the entity for Business card. Nothing was changed."
+        "Could not save what Business card counts as. Nothing was changed."
       )
-      expect(shown("Business card")).toBe("Choose entity")
-      expect(status()).toBe("1 account needs an entity")
+      expect(shown("Business card")).toBe("Choose")
+      expect(status()).toBe(
+        "1 account needs a choice. Until then its transactions are not kept."
+      )
       expect(picker("Business card").hasAttribute("disabled")).toBe(false)
     }
   )
@@ -260,7 +277,7 @@ describe("SimpleFIN accounts section", () => {
     await mount()
     await choose("Business card", "Household")
     expect(alert()).toBe(
-      "Could not save the entity for Business card. Nothing was changed."
+      "Could not save what Business card counts as. Nothing was changed."
     )
     fail = false
     await choose("Business card", "Household")
@@ -268,13 +285,12 @@ describe("SimpleFIN accounts section", () => {
     expect(shown("Business card")).toBe("Household")
   })
 
-  test("with no entities, hides the pickers and links to Profile", async () => {
+  test("with no entities, hides the pickers and leads to adding one", async () => {
     core({ accounts: accountList(businessCard), entities: [] })
     await mount()
     expect(container.querySelector('[role="combobox"]')).toBeNull()
-    expect(
-      container.querySelector('[role="status"] a')?.getAttribute("href")
-    ).toBe("/profile")
+    await press("Add a business")
+    expect(openThing).toHaveBeenCalledWith("you")
     expect(text()).toContain("Business card")
   })
 
@@ -292,7 +308,7 @@ describe("SimpleFIN accounts section", () => {
     )
     vi.stubGlobal("fetch", fn)
     await mount()
-    expect(alert()).toBe("Could not read SimpleFIN accounts from core.")
+    expect(alert()).toBe("Could not read the bank accounts.")
   })
 
   test("an unreachable entities read is reported as offline", async () => {
@@ -306,14 +322,14 @@ describe("SimpleFIN accounts section", () => {
     )
     await mount()
     expect(status()).toBe(
-      "Offline. SimpleFIN accounts are not stored on this device."
+      "Offline. Bank accounts are not stored on this device."
     )
   })
 
   test("an accounts answer that fails the schema is a failed read", async () => {
     core({ accounts: { accounts: [{ id: "x" }] } })
     await mount()
-    expect(alert()).toBe("Could not read SimpleFIN accounts from core.")
+    expect(alert()).toBe("Could not read the bank accounts.")
   })
   test("the Sync now control sits in the section and a synced run reads the accounts again", async () => {
     const fn = core({ accounts: accountList(checking) })
@@ -322,14 +338,30 @@ describe("SimpleFIN accounts section", () => {
       fn.mock.calls.filter(([url]) => url.endsWith("/simplefin/accounts"))
         .length
     expect(accountReads()).toBe(1)
-    const button = [...container.querySelectorAll("button")].find(
-      (b) => b.textContent === "Sync now"
-    )
-    await act(async () => {
-      button?.click()
-      await flush()
-      await flush()
-    })
+    await press("Sync now")
     expect(accountReads()).toBe(2)
+  })
+
+  test("a short list starts with what needs a choice, stays put once chosen, and leads to the rest", async () => {
+    core({
+      accounts: accountList(checking, savings, businessCard),
+      save: () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ ...businessCard, entityId: household.id })
+          )
+        ),
+    })
+    await mount(2)
+    const names = () =>
+      [...container.querySelectorAll("li")].map(
+        (li) => li.querySelector(".font-medium")?.textContent
+      )
+    expect(names()).toEqual(["Business card", "Checking"])
+    await choose("Business card", "Household")
+    expect(shown("Business card")).toBe("Household")
+    expect(names()).toEqual(["Business card", "Checking"])
+    await press("1 more")
+    expect(onMore).toHaveBeenCalledOnce()
   })
 })

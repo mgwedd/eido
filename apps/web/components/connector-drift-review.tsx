@@ -90,10 +90,10 @@ export function DriftReview({
 }) {
   return (
     <section
-      aria-label={`Manifest drift, ${displayName(connector.name)}`}
+      aria-label={`What changed, ${displayName(connector.name)}`}
       className="flex flex-col gap-1"
     >
-      <span className="text-xs text-muted-foreground">Manifest drift</span>
+      <span className="text-xs text-muted-foreground">What changed</span>
       <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
         {connector.drift.added.map((tool) => (
           <li key={`added-${tool}`}>
@@ -134,8 +134,7 @@ export function UpdateReview({
       className="flex flex-col gap-2 text-sm"
     >
       <p>
-        Eido has a new setup for {name}. Everything keeps working as it is, and
-        these changes start once you approve them.
+        {name} keeps working as it is. These changes start once you approve.
       </p>
       <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
         {added.map((tool) => (

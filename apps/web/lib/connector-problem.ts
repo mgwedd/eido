@@ -1,6 +1,5 @@
 import {
   CONNECTOR_CATALOG,
-  connectorAnchor,
   disabledByDrift,
   displayName,
   isSetUp,
@@ -8,6 +7,7 @@ import {
   type Connector,
 } from "@/lib/connectors"
 import { formatTime } from "@/lib/simplefin-sync"
+import { thingHref } from "@/lib/things"
 
 /** Why a connector is not working, in plain words, with the one step that fixes it. */
 export type ConnectorProblem = {
@@ -34,7 +34,7 @@ const SERVICES: Readonly<Record<string, string>> = {
 const serviceOf = (name: string) => SERVICES[name] ?? displayName(name)
 const isBridge = (name: string) => SERVICES[name] === "Proton Bridge"
 
-/** The connector's card on Admin, where it is signed in again; nothing for one set up on the Mac only. */
+/** Connections, opened where it is signed in again; nothing for one set up on the Mac only. */
 function reconnect(
   name: string,
   linkLabel: string
@@ -95,7 +95,7 @@ function changed(name: string, drift: NonNullable<Connector["drift"]>) {
       ? `An Eido update changed how it reads ${displayName(name)}.`
       : `What ${displayName(name)} can do changed since you approved it.`,
     step: "Review the change to turn it back on.",
-    href: `/connectors#${connectorAnchor(name)}`,
+    href: thingHref("connections", { connector: name }),
     linkLabel: "Review",
     needsOwner: true,
   }
@@ -200,7 +200,7 @@ function failing(connector: Connector, now: Date): ConnectorProblem {
 }
 
 /**
- * The one rule for what is wrong with a connector; Today, Connectors and Admin all show it. Null
+ * The one rule for what is wrong with a connector; Today and Connections both show it. Null
  * when it works, and when it is not connected at all: that is a choice, not a problem.
  */
 export function connectorProblem(
@@ -277,7 +277,7 @@ export function connectorNotice(
   })
   const first = waiting[0]
   if (first === undefined) return null
-  const all = { href: "/connectors", linkLabel: "Open connectors" }
+  const all = { href: thingHref("connections"), linkLabel: "Open connections" }
   const { why, step, href, linkLabel } = first.problem
   if (
     waiting.every(({ problem }) => problem.why === why && problem.href === href)

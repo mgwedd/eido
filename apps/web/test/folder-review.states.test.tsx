@@ -81,9 +81,15 @@ describeStates("Allowed folders review", [
   },
   {
     state: "no signed folders",
-    render: body({ status: "empty" }),
+    render: body({ status: "empty", edited: false }),
     role: "status",
     message: "No allowed folders are signed.",
+  },
+  {
+    state: "no edited list",
+    render: body({ status: "empty", edited: true }),
+    role: "status",
+    message: "There is no change to review.",
   },
   {
     state: "folder missing",
