@@ -15,6 +15,11 @@ describe("gateAuditActionLabel", () => {
     ["mail.read.flags", "Read the unread marks in Proton Mail"],
     ["egress_allowed", "Fetched data from a connected service"],
     ["audit.access.document_open", "Viewed document"],
+    ["update.approved", "You approved an update of eido"],
+    [
+      "update.went_back",
+      "An update of eido did not start, so eido went back to the version before it",
+    ],
   ])("says what %s means", (action, label) => {
     expect(gateAuditActionLabel(action)).toBe(label)
   })

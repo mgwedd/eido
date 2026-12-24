@@ -123,19 +123,27 @@ export function append<Actor extends string>(
   }
 }
 
-/** Walks the chain from seq 1. `expectedHead` is the rowHash `append` returned for the newest row. */
+/**
+ * Walks the chain from seq 1, or its `last` rows only, each against the row before it.
+ * `expectedHead` is the rowHash `append` returned for the newest row.
+ */
 export function verifyChain(
   db: DatabaseSync,
-  opts?: { expectedHead?: string }
+  opts?: { expectedHead?: string; last?: number }
 ): VerifyResult {
   let count = 0
-  let expectedPrev = GENESIS_HASH
-  let expectedSeq = 1
-  let lastHash = GENESIS_HASH
   let lastSeq = 0
+  if (opts?.last !== undefined) {
+    const head = db.prepare("SELECT max(seq) AS seq FROM audit_log").get()
+    lastSeq = Math.max(0, Number(head?.["seq"] ?? 0) - opts.last)
+  }
+  let lastHash =
+    lastSeq === 0 ? GENESIS_HASH : (auditRowHash(db, lastSeq) ?? GENESIS_HASH)
+  let expectedPrev = lastHash
+  let expectedSeq = lastSeq + 1
   for (const raw of db
-    .prepare("SELECT * FROM audit_log ORDER BY seq ASC")
-    .iterate()) {
+    .prepare("SELECT * FROM audit_log WHERE seq > ? ORDER BY seq ASC")
+    .iterate(lastSeq)) {
     const row = toRow(raw)
     if (row.seq !== expectedSeq)
       return { ok: false, brokenAtSeq: row.seq, reason: "seq_gap" }

@@ -32,6 +32,8 @@ var SENSITIVE_SEGMENTS = [
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
+  // What runs, what is offered and the signed update (ADR 0024).
+  "update",
   "push",
   "approve",
   "sign",
@@ -45,6 +47,8 @@ var SENSITIVE_SEGMENTS = [
   "enroll",
   "unlock",
   "admin",
+  // What the Mac, the gate and core say of themselves (ADR 0024).
+  "setup",
   // Google's sign-in redirect carries the authorization code (#662).
   "connect",
 ]

@@ -1,0 +1,173 @@
+import type { DatabaseSync } from "node:sqlite"
+import { errorFields, fact } from "@eido/schemas"
+import type { AssistantSurface, CheckCode, Fact } from "@eido/schemas"
+import { ControlStateError } from "../control-checkpoint"
+import { SIMPLEFIN_KEY } from "../connector-secrets"
+import type { ReviewedManifestReader } from "../connector-connect"
+import { FILES_CONNECTOR } from "../files/file-reads"
+import { vaultKey } from "../google-connect"
+import type { Log } from "../http"
+import type { Vault, VaultKey } from "../vault/vault"
+import { connectionFacts } from "./connections"
+import type { CoreFacts } from "./core-facts"
+import {
+  activityFacts,
+  alertFacts,
+  checkpointFacts,
+  passkeyFacts,
+} from "./safety"
+import type { Seen } from "./seen"
+import {
+  claudeFacts,
+  companyFacts,
+  conversationFacts,
+  driveFacts,
+  folderFacts,
+  passFacts,
+} from "./signed"
+import type { Stored } from "./stored"
+
+// What the gate knows about its own state, for the guided setup and the doctor (ADR 0024): ids and
+// codes from eido's own declarations. It reads what the gate already has (health rows, signed
+// values, what it met since it started) and whether the vault holds a secret; it calls nobody, so
+// opening the page changes nothing and works while the internet is away.
+
+export type HealthSources = {
+  db: DatabaseSync
+  seen: Seen
+  stored: Stored
+  vault: Vault | undefined
+  core: Pick<CoreFacts, "read">
+  reviewed: ReviewedManifestReader
+  /** What the Mac's settings turn on. */
+  configured: {
+    /** Gmail's two Google clients: one reads, one writes. */
+    gmail: { read: boolean; write: boolean }
+    drive: boolean
+    simplefin: boolean
+    fileHelper: boolean
+    pass: CheckCode<"proton-pass.command">
+    /** The key alerts are signed with; undefined without a contact address. */
+    alertKey: VaultKey | undefined
+    apns: boolean
+    /** Undefined while no relay is set. */
+    assistant: readonly AssistantSurface[] | undefined
+  }
+  log: Log
+  now: () => Date
+}
+
+/** Whether each Google client is set and signed in. */
+async function googleFacts(input: HealthSources): Promise<Fact[]> {
+  const { configured, stored, seen } = input
+  const { read, write } = configured.gmail
+  const facts: Fact[] = [
+    fact("gmail.client", read || write ? "set" : "off"),
+    fact("google-drive.client", configured.drive ? "set" : "off"),
+  ]
+  const [reads, writes] = await Promise.all([
+    read && stored.has(vaultKey("gmail-read", "refresh_token")),
+    write && stored.has(vaultKey("gmail", "refresh_token")),
+  ])
+  // A vault that cannot be read is no sign that a sign-in is missing.
+  if (reads !== undefined && writes !== undefined)
+    facts.push(
+      fact(
+        "gmail.sign-in",
+        reads && writes
+          ? "both"
+          : reads
+            ? "no-writing"
+            : writes
+              ? "no-reading"
+              : "none"
+      )
+    )
+  const gmail = ["gmail:read", "gmail:write"].flatMap(
+    (client) => seen.googleEnds.get(client) ?? []
+  )
+  if (gmail.length > 0)
+    facts.push(
+      fact("gmail.sign-in-lasts", gmail.includes(true) ? "one-week" : "lasts")
+    )
+  const drive = seen.googleEnds.get("drive:read")
+  if (drive !== undefined)
+    facts.push(fact("google-drive.sign-in-lasts", drive ? "one-week" : "lasts"))
+  return facts
+}
+
+async function simplefinFacts(input: HealthSources): Promise<Fact[]> {
+  if (input.configured.simplefin) return [fact("simplefin.setting", "on")]
+  return [
+    fact(
+      "simplefin.setting",
+      (await input.stored.has(SIMPLEFIN_KEY)) === true ? "token-only" : "off"
+    ),
+  ]
+}
+
+function coreFacts(core: HealthSources["core"]): readonly Fact[] {
+  const last = core.read()
+  if (last === "waiting") return []
+  return last === "silent" ? [fact("search.index", "not-reporting")] : last
+}
+
+/** The gate's facts, then core's. A later fact for the same check stands. */
+export async function healthFacts(input: HealthSources): Promise<Fact[]> {
+  const { db, seen, stored, vault, configured, now } = input
+  const at = now().getTime()
+  /** One area that cannot be read leaves out its own answers and no other's. */
+  const area = async (
+    name: string,
+    read: () => readonly Fact[] | Promise<readonly Fact[]>
+  ): Promise<readonly Fact[]> => {
+    try {
+      return await read()
+    } catch (error) {
+      // Denied control state: `vault.checkpoint` says so, and nothing else can be said.
+      if (!(error instanceof ControlStateError))
+        input.log("health_facts_failed", { area: name, ...errorFields(error) })
+      return []
+    }
+  }
+  const connections = await area("connections", () =>
+    connectionFacts({ db, reviewed: input.reviewed, seen, now: at })
+  )
+  const stands = (check: string, code: string) =>
+    connections.some((f) => f.check === check && f.code === code)
+  const areas = await Promise.all([
+    area("checkpoint", () => checkpointFacts(db)),
+    area("activity", () => activityFacts(seen)),
+    area("passkeys", () => passkeyFacts(db, now)),
+    area("alerts", () =>
+      alertFacts({
+        db,
+        seen,
+        stored,
+        key: configured.alertKey,
+        apns: configured.apns,
+      })
+    ),
+    area("google", () => googleFacts(input)),
+    area("simplefin", () => simplefinFacts(input)),
+    area("folders", () => folderFacts(db, seen, configured.fileHelper)),
+    area("conversations", () =>
+      conversationFacts(db, stands("messages.connection", "healthy"))
+    ),
+    area("drive", () => driveFacts(db, vault, seen)),
+    area("pass", () =>
+      passFacts({ db, command: configured.pass, stored, seen, now: at })
+    ),
+    area("companies", () => companyFacts(db, stored, seen)),
+    area("claude", () => claudeFacts(db, seen, configured.assistant)),
+  ])
+  return [
+    ...areas.flat(),
+    // The folders' own reads say more than a row that is well.
+    ...connections.filter(
+      ({ check, code }) =>
+        check !== `${FILES_CONNECTOR}.connection` || code !== "healthy"
+    ),
+    ...coreFacts(input.core),
+  ]
+}

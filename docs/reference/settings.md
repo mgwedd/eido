@@ -87,12 +87,21 @@ The directory under `apps/web` the web app is served from.
 
 ### `EIDO_RUNNING_COMMIT`
 
-The commit the running web app was started from, shown as Build in Settings, About. A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs.
+The commit the running web app was started from, shown as Build in Settings, About. A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs. During an update the gate and core get it too, and name it in their answer to `GET /trial` (ADR 0024).
 
 - Default: set by the stack, from the commit it records at each start.
 - Values: a git commit.
 - Change: set by the stack.
 - Risk: none; do not set it by hand.
+
+### `EIDO_TRIAL`
+
+`1` starts the gate or core as a trial of a new version (ADR 0024): it opens and migrates its database, checks its settings, answers `GET /trial` on its own loopback port with 503 to everything else, and does nothing more.
+
+- Default: unset, a live start.
+- Values: `1` or unset. Any other value stops the start, so a misspelled trial never goes live.
+- Change: set by the updater, for the length of one trial. `stack.env` refuses it.
+- Risk: a gate or core started with it serves nothing until it is started again without it.
 
 ### `EIDO_UPDATE_CHECK`
 

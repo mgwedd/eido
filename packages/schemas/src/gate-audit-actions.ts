@@ -122,6 +122,8 @@ const LABELS = {
   "settings.tool_call.refused": "Ask was refused a settings tool",
   "settings.tool_call.invalid": "Ask used a settings tool wrongly",
   "settings.tool_call.error": "A settings tool did not work for Ask",
+  "setup.setting.changed": "You changed a setting of eido",
+  "setup.repair": "You had eido repair itself",
   // Claude's access to eido.
   "assistant.access.changed": "You changed what Claude can do",
   "assistant.link_token.issued": "Made a new link for Claude",
@@ -153,6 +155,12 @@ const LABELS = {
   "control.epoch_established": "Signed settings were started afresh",
   "control.keychain_locked": "The Mac's keychain was locked",
   "control.keychain_lock_cleared": "The Mac's keychain was unlocked",
+  // Updates of eido itself.
+  "update.approved": "You approved an update of eido",
+  "update.refused": "An update of eido was not started",
+  "update.installed": "A new version of eido was installed",
+  "update.went_back":
+    "An update of eido did not start, so eido went back to the version before it",
   // Notifications.
   "push.registered": "Notifications were turned on for a device",
   "push.removed": "Notifications were turned off for a device",

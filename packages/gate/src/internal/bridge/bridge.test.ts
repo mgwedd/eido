@@ -188,6 +188,7 @@ describe("certificate pinning against an implicit-TLS fake Bridge", () => {
       implicitTls: { cert: cert.cert, key: cert.key },
     })
     opened.push(fake)
+    const trust: boolean[] = []
     const vault = new InMemoryVault()
     await vault.set(BRIDGE_PASSWORD_KEY, PASSWORD)
     const bridge = createProtonBridge({
@@ -202,8 +203,9 @@ describe("certificate pinning against an implicit-TLS fake Bridge", () => {
         searchFolders: ["INBOX"],
       },
       vault,
+      onCertificate: (trusted) => trust.push(trusted),
     })
-    return { fake, bridge }
+    return { fake, bridge, trust }
   }
 
   it("connects through the pinned certificate on IMAP and SMTP", async () => {
@@ -232,6 +234,18 @@ describe("certificate pinning against an implicit-TLS fake Bridge", () => {
     ).rejects.toMatchObject({ code: "handshake_failed" })
     expect(fake.imapLines.some((line) => line.includes("LOGIN"))).toBe(false)
     expect(fake.smtpLines.some((line) => line.startsWith("AUTH"))).toBe(false)
+  })
+
+  it("says whether Bridge still shows the pinned certificate", async () => {
+    const same = await bridgeFor(pinned)
+    await same.bridge.listFolders()
+    expect(same.trust).toEqual([true])
+    const changed = await bridgeFor(other)
+    await expect(changed.bridge.listFolders()).rejects.toThrow()
+    expect(changed.trust).toEqual([false])
+    const unpinned = await bridgeFor(pinned, other.sha256)
+    await expect(unpinned.bridge.listFolders()).rejects.toThrow()
+    expect(unpinned.trust).toEqual([false])
   })
 })
 

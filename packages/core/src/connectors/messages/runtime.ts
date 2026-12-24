@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { healthAwareSyncRunner } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 import type { IngestEntities } from "../ingest-entity"
+import type { SyncStatusRecorder } from "../sync-status"
 import { MESSAGES_CONNECTOR, sweepDeletedMessages, syncMessages } from "./sync"
 import type { MessagesClient } from "./sync"
 
@@ -21,6 +22,7 @@ export interface MessagesSyncRuntime {
   entities: Pick<IngestEntities, "getDefaultEntityId">
   /** Called after a run that stored or removed something, as the other syncs do. */
   onBatchCommitted?: () => void
+  syncStatus?: SyncStatusRecorder
   log: MessagesSyncLog
   presentIntervalMs?: number
   now?: () => number
@@ -35,7 +37,8 @@ export interface MessagesSyncRuntime {
 export function createMessagesSyncRuntime(
   input: MessagesSyncRuntime
 ): () => Promise<void> {
-  const { db, gate, client, entities, onBatchCommitted, log } = input
+  const { db, gate, client, entities, onBatchCommitted, syncStatus, log } =
+    input
   const interval = input.presentIntervalMs ?? MESSAGES_PRESENT_INTERVAL_MS
   const now = input.now ?? Date.now
   let lastSweep: number | undefined
@@ -55,7 +58,8 @@ export function createMessagesSyncRuntime(
             return { ...synced, swept: swept.removed }
           }
         )
-        if (run.status === "skipped") return
+        if (run.status === "skipped") return syncStatus?.idle(MESSAGES_CONNECTOR)
+        syncStatus?.synced(MESSAGES_CONNECTOR)
         const { ingested, removed, swept } = run.result
         if (ingested === 0 && removed === 0 && swept === 0) return
         log("messages_synced", {
@@ -63,7 +67,8 @@ export function createMessagesSyncRuntime(
           removed: String(removed + swept),
         })
         onBatchCommitted?.()
-      } catch {
+      } catch (error) {
+        syncStatus?.failed(MESSAGES_CONNECTOR, error)
         log("messages_sync_failed", { reason: "run_failed" })
       } finally {
         running = undefined

@@ -116,6 +116,113 @@ describe("createSupervisorClient", () => {
     ])
   })
 
+  test("reads, looks for, closes and starts an update by its fixed paths", async () => {
+    const update = { daily: false, looking: false }
+    const s = await supervisor({
+      "GET /update": { status: 200, body: update },
+      "POST /update/look": { status: 202, body: { ...update, looking: true } },
+      "POST /update/seen": { status: 200, body: update },
+      "POST /update/start": { status: 202, body: update },
+    })
+    const client = createSupervisorClient({ socketPath: s.socketPath })
+    expect(await client.update()).toEqual(update)
+    expect(await client.lookForUpdate()).toEqual({ ...update, looking: true })
+    expect(await client.updateSeen()).toEqual(update)
+    const start = {
+      payload: "{}",
+      approvalId: "approval-1",
+      nonce: "n".repeat(43),
+      assertion: {
+        credentialId: "AAAA",
+        authenticatorData: "AAAA",
+        clientDataJSON: "AAAA",
+        signature: "AAAA",
+      },
+    }
+    expect(await client.startUpdate(start)).toEqual(update)
+    expect(s.seen).toEqual([
+      "GET /update",
+      "POST /update/look {}",
+      "POST /update/seen {}",
+      `POST /update/start ${JSON.stringify(start)}`,
+    ])
+  })
+
+  test("waits longer for an update to start, since the supervisor asks GitHub again", async () => {
+    const s = await supervisor({
+      "GET /jobs": { status: 200, body: JOBS, delayMs: 300 },
+      "POST /update/start": {
+        status: 202,
+        body: { daily: false, looking: false },
+        delayMs: 300,
+      },
+    })
+    const client = createSupervisorClient({
+      socketPath: s.socketPath,
+      timeoutMs: 100,
+    })
+    await expect(client.jobs()).rejects.toBeInstanceOf(
+      SupervisorUnavailableError
+    )
+    await expect(
+      client.startUpdate({
+        payload: "{}",
+        approvalId: "approval-1",
+        nonce: "n".repeat(43),
+        assertion: {
+          credentialId: "AAAA",
+          authenticatorData: "AAAA",
+          clientDataJSON: "AAAA",
+          signature: "AAAA",
+        },
+      })
+    ).resolves.toEqual({ daily: false, looking: false })
+  })
+
+  test("asks for the setup and relays its three changes", async () => {
+    const setup = {
+      install: { platform: "darwin", plane: "single" },
+      facts: [{ check: "mac.disk", code: "enough" }],
+      records: [],
+      repaired: [],
+    }
+    const s = await supervisor({
+      "GET /setup": { status: 200, body: setup },
+      "POST /setup/records": { status: 200, body: setup },
+      "POST /setup/settings": { status: 202, body: setup },
+      "POST /setup/repairs": { status: 202, body: setup },
+    })
+    const client = createSupervisorClient({ socketPath: s.socketPath })
+    expect(await client.setup()).toEqual(setup)
+    expect(
+      await client.recordSetup({
+        step: "things/connect",
+        version: 1,
+        state: "skipped",
+      })
+    ).toEqual(setup)
+    expect(
+      await client.changeSettings({
+        set: [{ key: "EIDO_APPLE_CALENDARS", value: "*" }],
+      })
+    ).toEqual(setup)
+    expect(await client.repair({ repair: "start-core" })).toEqual(setup)
+    expect(s.seen).toEqual([
+      "GET /setup",
+      'POST /setup/records {"step":"things/connect","version":1,"state":"skipped"}',
+      'POST /setup/settings {"set":[{"key":"EIDO_APPLE_CALENDARS","value":"*"}]}',
+      'POST /setup/repairs {"repair":"start-core"}',
+    ])
+  })
+
+  test("takes no setup that does not fit its schema", async () => {
+    const s = await supervisor({
+      "GET /setup": { status: 200, body: { facts: [], records: [] } },
+    })
+    const client = createSupervisorClient({ socketPath: s.socketPath })
+    await expect(client.setup()).rejects.toMatchObject({ code: "bad_response" })
+  })
+
   test("reads and sets start at login, and raises unsupported off macOS (#664)", async () => {
     const s = await supervisor({
       "GET /login-item": { status: 200, body: { enabled: false } },

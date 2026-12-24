@@ -5,6 +5,7 @@ import type {
   CheckWords,
   Fact,
   SetupAction,
+  SetupCheck,
   SetupFeature,
   SetupFor,
   SetupStep,
@@ -37,7 +38,10 @@ export type FeatureView = {
   group: SetupFeature["group"]
   needed: boolean
   tip: string
-  /** on: every step that is not optional is done. part: some are. off: none is. */
+  /**
+   * on: every step that is not optional is done or was left for later. part: some still are to do.
+   * off: none is done.
+   */
   state: "on" | "part" | "off"
   /** The step to do now: the first changed one, else the first that is not done. */
   next?: string
@@ -66,30 +70,30 @@ const fits = (only: SetupFor | undefined, install: SetupInstall): boolean =>
   (only?.platform === undefined || only.platform === install.platform) &&
   (only?.plane === undefined || only.plane === install.plane)
 
-const proved = (step: SetupStep, facts: ReadonlyMap<string, Fact>): boolean => {
-  const code =
-    step.done === undefined ? undefined : facts.get(step.done.check)?.code
-  return code !== undefined && step.done?.codes.includes(code) === true
+/** Whether the step's check says yes or no. Undefined: nothing can prove it, or nobody answered. */
+function proofOf(
+  step: SetupStep,
+  facts: ReadonlyMap<string, Fact>
+): boolean | undefined {
+  if (step.done === undefined) return undefined
+  const code = facts.get(step.done.check)?.code
+  return code === undefined ? undefined : step.done.codes.includes(code)
 }
 
 function stateOf(
   step: SetupStep,
   record: StepRecord | undefined,
-  isProved: boolean
+  proof: boolean | undefined
 ): StepState {
   // An older record always brings the step back, even when its check passes: a version is raised
   // only when the person has to look again.
-  if (
-    record !== undefined &&
-    record.version < step.version &&
-    record.state === "done"
-  )
+  if (record?.state === "done" && record.version < step.version)
     return "changed"
-  if (isProved) return "done"
-  if (record === undefined || record.version < step.version) return "todo"
-  if (record.state === "skipped") return "skipped"
-  // Ticked by hand and nothing can prove it. A step with a check that fails now is not done.
-  return step.done === undefined ? "done" : "todo"
+  if (proof === true) return "done"
+  // Left for later stays left, whatever its version: it never was news to this person.
+  if (record?.state === "skipped") return "skipped"
+  // A check that did not answer takes nothing back; one that says no does.
+  return record !== undefined && proof === undefined ? "done" : "todo"
 }
 
 const byCheck = (facts: readonly Fact[]): Map<string, Fact> =>
@@ -107,11 +111,8 @@ export function featureViews(
     const steps = feature.steps
       .filter((step) => fits(step.only, install))
       .map((step): StepView => {
-        const state = stateOf(
-          step,
-          did.get(stepKey(feature.id, step.id)),
-          proved(step, known)
-        )
+        const record = did.get(stepKey(feature.id, step.id))
+        const state = stateOf(step, record, proofOf(step, known))
         return {
           id: step.id,
           version: step.version,
@@ -130,11 +131,13 @@ export function featureViews(
     if (steps.length === 0) return []
     const must = steps.filter((step) => !step.optional)
     const counted = must.length === 0 ? steps : must
-    const done = counted.filter(
-      (step) => step.state === "done" || step.state === "changed"
-    ).length
-    const state =
-      done === counted.length ? "on" : done === 0 ? "off" : ("part" as const)
+    const isDone = (step: StepView) =>
+      step.state === "done" || step.state === "changed"
+    const state = !counted.some(isDone)
+      ? "off"
+      : counted.some((step) => step.state === "todo")
+        ? "part"
+        : "on"
     const next =
       steps.find((step) => step.state === "changed") ??
       must.find((step) => step.state === "todo") ??
@@ -169,7 +172,9 @@ export function newlyProved(
   const did = new Map(records.map((record) => [record.step, record]))
   return features.flatMap((feature) =>
     feature.steps
-      .filter((step) => fits(step.only, install) && proved(step, known))
+      .filter(
+        (step) => fits(step.only, install) && proofOf(step, known) === true
+      )
       .flatMap((step): StepRecord[] => {
         const key = stepKey(feature.id, step.id)
         const record = did.get(key)
@@ -183,11 +188,18 @@ export function newlyProved(
   )
 }
 
-/** What the person has to look at after an update: changed steps, and new steps of features they use. */
-export function forYou(views: readonly FeatureView[]): {
-  feature: FeatureView
-  step: StepView
-}[] {
+/**
+ * What the person has to look at: changed steps, and steps never done of features they use or eido
+ * needs. The same list resumes a setup that was left halfway and shows what an update brought. A
+ * step done once whose check says no now is left out: that is a problem, or a choice they made.
+ */
+export function forYou(
+  views: readonly FeatureView[],
+  records: readonly StepRecord[]
+): { feature: FeatureView; step: StepView }[] {
+  const once = new Set(
+    records.filter(({ state }) => state === "done").map(({ step }) => step)
+  )
   return views.flatMap((feature) =>
     feature.steps
       .filter(
@@ -195,6 +207,7 @@ export function forYou(views: readonly FeatureView[]): {
           step.state === "changed" ||
           (step.state === "todo" &&
             !step.optional &&
+            !once.has(stepKey(feature.id, step.id)) &&
             (feature.needed || feature.state === "part"))
       )
       .map((step) => ({ feature, step }))
@@ -203,8 +216,15 @@ export function forYou(views: readonly FeatureView[]): {
 
 const LEVELS = { stop: 0, warn: 1, note: 2 } as const
 
-const fill = (text: string, detail: string | undefined): string =>
-  text.replaceAll("{detail}", detail ?? "unknown")
+/** The words with the detail in place. Without one, the sentences that need it are left out. */
+function fill(text: string, detail: string | undefined): string {
+  if (detail !== undefined) return text.replaceAll("{detail}", detail)
+  const rest = text
+    .split(/(?<=[.?!]) /)
+    .filter((sentence) => !sentence.includes("{detail}"))
+    .join(" ")
+  return rest === "" ? text.replaceAll("{detail}", "unknown") : rest
+}
 
 /** An answer from a newer or older part of eido, for which this version has no words. */
 const UNKNOWN: CheckWords = {
@@ -213,27 +233,76 @@ const UNKNOWN: CheckWords = {
   means: "Parts of eido may be on different versions.",
   fix: {
     kind: "terminal",
-    label: "Check in Terminal",
-    command: "pnpm stack:doctor",
+    label: "Bring them together",
+    command: "pnpm stack:update",
   },
 }
 
-/** The problems, the ones that block the person first; then what eido needs, then the list's order. */
+/** The words for what is so now, or undefined while nothing reported on this check. */
+function wordsFor(
+  check: SetupCheck,
+  known: ReadonlyMap<string, Fact>
+): CheckWords | undefined {
+  const code = known.get(check.id)?.code
+  if (code === undefined) return undefined
+  return Object.hasOwn(check.codes, code) ? check.codes[code] : UNKNOWN
+}
+
+/** The words for one fact, its detail filled in; undefined for a check or answer not known here. */
+export function wordsOf(
+  features: readonly SetupFeature[],
+  { check: id, code, detail }: Fact
+): CheckWords | undefined {
+  const check = features
+    .flatMap(({ checks }) => checks)
+    .find((known) => known.id === id)
+  const words =
+    check !== undefined && Object.hasOwn(check.codes, code)
+      ? check.codes[code]
+      : undefined
+  return words === undefined
+    ? undefined
+    : {
+        ...words,
+        says: fill(words.says, detail),
+        ...(words.means === undefined
+          ? {}
+          : { means: fill(words.means, detail) }),
+      }
+}
+
+/**
+ * The problems: what does not work before what will stop working and what is only worth knowing;
+ * then what eido needs, then the list's order. One whose cause is in the list is left out.
+ */
 export function problems(
   features: readonly SetupFeature[],
   facts: readonly Fact[]
 ): Problem[] {
   const known = byCheck(facts)
+  const levels = new Map(
+    features.flatMap((feature) =>
+      feature.checks.flatMap((check) => {
+        const level = wordsFor(check, known)?.level
+        return level === "stop" || level === "warn"
+          ? [[check.id, LEVELS[level]] as const]
+          : []
+      })
+    )
+  )
+  const explained = (check: SetupCheck, level: number): boolean =>
+    (check.after ?? []).some(
+      (cause) => (levels.get(cause) ?? Infinity) <= level
+    )
   const found: { rank: readonly number[]; problem: Problem }[] = []
   for (const [order, feature] of features.entries())
     for (const check of feature.checks) {
       const fact = known.get(check.id)
-      if (fact === undefined) continue
-      const words = Object.hasOwn(check.codes, fact.code)
-        ? (check.codes[fact.code] ?? UNKNOWN)
-        : UNKNOWN
+      const words = wordsFor(check, known)
+      if (fact === undefined || words === undefined) continue
       const { level } = words
       if (level === "ok" || level === "off") continue
+      if (explained(check, LEVELS[level])) continue
       found.push({
         rank: [LEVELS[level], feature.needed === true ? 0 : 1, order],
         problem: {

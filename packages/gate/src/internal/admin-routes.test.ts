@@ -3,6 +3,7 @@ import type {
   StackDoctorReport,
   StackJobStatus,
   StackModelList,
+  StackSetup,
 } from "@eido/schemas"
 import { adminRoute, supervisorFailure } from "./admin-routes"
 import type { GateRequest, Reply } from "./http"
@@ -17,6 +18,12 @@ const JOBS: StackJobStatus = {
   tasks: [],
 }
 const MODELS: StackModelList = { active: "small", profiles: [] }
+const SETUP: StackSetup = {
+  install: { platform: "darwin", plane: "single" },
+  facts: [],
+  records: [],
+  repaired: [],
+}
 const DOCTOR: StackDoctorReport = { checks: [] }
 
 const REQUEST: GateRequest = {
@@ -53,6 +60,14 @@ function fake(fail?: Error): { client: SupervisorClient; calls: Call[] } {
       writeSettings: answer("writeSettings", { sha256: null, settings: {} }),
       loginItem: answer("loginItem", { enabled: false }),
       setLoginItem: answer("setLoginItem", { enabled: true }),
+      update: answer("update", { daily: false, looking: false }),
+      lookForUpdate: answer("lookForUpdate", { daily: false, looking: false }),
+      updateSeen: answer("updateSeen", { daily: false, looking: false }),
+      startUpdate: answer("startUpdate", { daily: false, looking: false }),
+      setup: answer("setup", SETUP),
+      recordSetup: answer("recordSetup", SETUP),
+      changeSettings: answer("changeSettings", SETUP),
+      repair: answer("repair", SETUP),
     },
   }
 }
@@ -78,6 +93,12 @@ describe("supervisorFailure", () => {
       "invalid_request",
     ],
     [new SupervisorRequestError(409, "busy", "x"), 503, "busy"],
+    [
+      new SupervisorRequestError(409, "stale_settings", "x"),
+      409,
+      "invalid_request",
+    ],
+    [new SupervisorRequestError(409, "unavailable", "x"), 503, "unavailable"],
     [
       new SupervisorRequestError(409, "stack_not_running", "x"),
       409,

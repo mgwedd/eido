@@ -47,6 +47,7 @@ import type {
   GateAuditAction,
   GateIntentInjection,
   Intent,
+  StackSetup,
 } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"
@@ -4570,6 +4571,12 @@ describe("tierRefusal", () => {
 
 describe("phoneHandler: admin routes (#659)", () => {
   const JOBS = { processes: [], tasks: [] }
+  const SETUP: StackSetup = {
+    install: { platform: "darwin", plane: "single" },
+    facts: [],
+    records: [],
+    repaired: [],
+  }
   const seen: string[] = []
 
   beforeEach(() => {
@@ -4593,6 +4600,14 @@ describe("phoneHandler: admin routes (#659)", () => {
       writeSettings: answer("writeSettings", { sha256: null, settings: {} }),
       loginItem: answer("loginItem", { enabled: false }),
       setLoginItem: answer("setLoginItem", { enabled: true }),
+      update: answer("update", { daily: false, looking: false }),
+      lookForUpdate: answer("lookForUpdate", { daily: false, looking: false }),
+      updateSeen: answer("updateSeen", { daily: false, looking: false }),
+      startUpdate: answer("startUpdate", { daily: false, looking: false }),
+      setup: answer("setup", SETUP),
+      recordSetup: answer("recordSetup", SETUP),
+      changeSettings: answer("changeSettings", SETUP),
+      repair: answer("repair", SETUP),
     }
   })
 
@@ -4617,10 +4632,33 @@ describe("phoneHandler: admin routes (#659)", () => {
     ["POST", "/admin/models/small/use"],
     ["GET", "/admin/login-item"],
     ["POST", "/admin/login-item"],
+    ["GET", "/setup"],
+    ["POST", "/setup/records"],
+    ["POST", "/setup/settings"],
+    ["POST", "/setup/repairs"],
   ])("refuses %s %s without a session", async (method, path) => {
     const reply = await call(method, path, { body: { names: ["core"] } })
     expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
     expect(seen).toEqual([])
+  })
+
+  it("shows the setup and repairs with a session, and changes a setting only after a step-up", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    expect((await call("GET", "/setup", { cookie })).status).toBe(200)
+    const repaired = await call("POST", "/setup/repairs", {
+      cookie,
+      body: { repair: "start-core" },
+    })
+    expect(repaired.status).toBe(202)
+    const body = { set: [{ key: "EIDO_FILES_SYNC", value: "1" }] }
+    const refused = await call("POST", "/setup/settings", { cookie, body })
+    expect([refused.status, code(refused)]).toEqual([403, "step_up_required"])
+    expect(seen).toEqual(["setup []", 'repair [{"repair":"start-core"}]'])
+    await elevate(cookie)
+    const changed = await call("POST", "/setup/settings", { cookie, body })
+    expect(changed.status).toBe(202)
+    expect(seen.at(-1)).toBe(`changeSettings ${JSON.stringify([body])}`)
   })
 
   it("reads the stack, doctor and models with a session alone", async () => {

@@ -7,6 +7,7 @@ import type { GatePassSettings } from "@eido/schemas"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { canonicalize, payloadHash } from "../canonical"
+import { createSeen } from "../health/seen"
 import type { GateRequest, Reply } from "../http"
 import { getInferenceCapabilities } from "../inference/routes"
 import { vendorKeyEntry } from "../inference/vendor-key"
@@ -194,6 +195,22 @@ describe("the settings ceremony", () => {
       expect(dump).not.toContain(FAKE_TOKEN)
       expect(dump).not.toContain(payloadHash(SECRET))
       expect(dump).not.toContain(payloadHash(FAKE_TOKEN))
+    }
+  )
+
+  unixIt(
+    "keeps how the last read of each key went, until the settings change",
+    async () => {
+      const seen = createSeen()
+      state.seen = seen
+      await sign(SET, FAKE_TOKEN)
+      await vendorKey(state, "lumo")
+      expect([...seen.pass]).toEqual([["lumo", "ok"]])
+      fake.setFields({})
+      await vendorKey(state, "lumo").catch(() => undefined)
+      expect([...seen.pass]).toEqual([["lumo", "not_readable"]])
+      await sign({ token: "keep", keys: KEYS })
+      expect([...seen.pass]).toEqual([])
     }
   )
 

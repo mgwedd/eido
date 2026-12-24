@@ -10,7 +10,13 @@ import type { Vault, VaultKey } from "../vault/vault"
 import { PROTON_CONNECTOR } from "./config"
 import type { BridgeConfig } from "./config"
 import { sendOutcomeUnknown } from "../mail-send"
-import { BridgeError, imapError, smtpError, smtpRefused } from "./errors"
+import {
+  BridgeError,
+  certificateChanged,
+  imapError,
+  smtpError,
+  smtpRefused,
+} from "./errors"
 
 // The gate's Proton Bridge adapter (#195): IMAP through imapflow, SMTP through nodemailer, both
 // to the configured loopback host and ports only. It exposes exactly the operations below:
@@ -261,12 +267,15 @@ export type BridgeOptions = {
   vault: Vault
   /** Reads that may run at once; the rest fail with `busy`. Defaults to one. */
   maxConcurrentReads?: number
+  /** Told at each connection whether Bridge still shows the pinned certificate. */
+  onCertificate?: (trusted: boolean) => void
 }
 
 export function createProtonBridge({
   config,
   vault,
   maxConcurrentReads = DEFAULT_MAX_CONCURRENT_READS,
+  onCertificate,
 }: BridgeOptions): ProtonBridge {
   let activeReads = 0
 
@@ -325,8 +334,10 @@ export function createProtonBridge({
     client.on("error", () => undefined)
     try {
       await client.connect()
+      onCertificate?.(true)
     } catch (error) {
       client.close()
+      onCertificate?.(!certificateChanged(error))
       throw await remember(imapError(error), secret)
     }
     try {

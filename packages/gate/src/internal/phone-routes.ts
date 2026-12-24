@@ -10,9 +10,9 @@ import { adminRoute } from "./admin-routes"
 import { apiError, NOT_FOUND } from "./http"
 import type { GateRequest, Handler, Reply } from "./http"
 import type { ExecutionResult } from "./executor"
-import { verifyChain } from "./audit"
 import { controlStatusRoute } from "./control-status-route"
 import { prepareEnrolmentCodeIssue } from "./enrolment"
+import { checkedChain } from "./health/seen"
 import { allowAttempt } from "./rate-limit"
 import type { RateState } from "./rate-limit"
 import { prepareSimpleFin, removeConnectorSecrets } from "./connector-secrets"
@@ -135,6 +135,14 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import {
+  completeUpdateRoute,
+  lookForUpdateRoute,
+  prepareUpdateRoute,
+  updateRoute,
+  updateSeenRoute,
+} from "./phone/update"
+import { setupRoute } from "./phone/setup"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -143,7 +151,8 @@ import type { PhoneState } from "./phone/types"
 // 404 before any session check, so the control socket's routes (policy; #78) and the data
 // plane's routes do not exist here, signed in or not. Revoking a passkey here (#1229) is a signed
 // control change, and never revokes the last passkey: that stays on the control socket. The stack admin routes (`/admin/*`,
-// #659) relay the stack supervisor; see admin-routes.ts. Issuing an enrolment code from the web
+// #659) relay the stack supervisor; see admin-routes.ts. App updates (`/update/*`, ADR 0024) are offered and
+// installed by the supervisor, and only for the owner's signature. Issuing an enrolment code from the web
 // Admin page (`/admin/enrolment-codes`, #660) is a signed control change. The one
 // exception is the allowed-folder list (`GET /file-roots`, #574), served beside the signed
 // ceremony that changes it; file reads (`POST /files`) stay on the data plane. Credential
@@ -254,6 +263,10 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/proton-drive/prepare", tier: "session" },
   { method: "POST", path: "/proton-drive/complete", tier: "signed" },
   { method: "POST", path: "/proton-drive/look", tier: "elevated" },
+  { method: "GET", path: "/setup", tier: "session" },
+  { method: "POST", path: "/setup/records", tier: "session" },
+  { method: "POST", path: "/setup/settings", tier: "elevated" },
+  { method: "POST", path: "/setup/repairs", tier: "session" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -264,6 +277,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/admin/models/:id/fetch", tier: "elevated" },
   { method: "GET", path: "/admin/login-item", tier: "session" },
   { method: "POST", path: "/admin/login-item", tier: "elevated" },
+  { method: "GET", path: "/update", tier: "session" },
+  { method: "POST", path: "/update/look", tier: "session" },
+  { method: "POST", path: "/update/seen", tier: "session" },
+  { method: "POST", path: "/update/prepare", tier: "session" },
+  { method: "POST", path: "/update/complete", tier: "signed" },
   { method: "POST", path: "/admin/enrolment-codes/prepare", tier: "session" },
   { method: "POST", path: "/admin/enrolment-codes", tier: "signed" },
   { method: "POST", path: "/admin/secrets/bridge/prepare", tier: "session" },
@@ -385,7 +403,7 @@ function route(
     case "/audit":
       return auditPage(state, request)
     case "/audit/chain":
-      return { status: 200, body: verifyChain(state.db) }
+      return { status: 200, body: checkedChain(state.db, state.seen) }
     case "/audit/control":
       return controlStatusRoute(state.db)
     case "/connector-settings":
@@ -559,6 +577,11 @@ function route(
       return prepareMessagesConversationsRoute(request, state)
     case "/messages/conversations/complete":
       return completeMessagesConversationsRoute(request, state)
+    case "/setup":
+    case "/setup/records":
+    case "/setup/settings":
+    case "/setup/repairs":
+      return setupRoute(state, path, request)
     case "/admin/stack":
     case "/admin/doctor":
     case "/admin/stack/start":
@@ -569,6 +592,17 @@ function route(
     case "/admin/models/:id/fetch":
     case "/admin/login-item":
       return adminRoute(state.supervisor, path, matched.id, request, jsonBody)
+    // App updates (ADR 0024): the supervisor's offer, and one signature that installs it.
+    case "/update":
+      return updateRoute(state)
+    case "/update/look":
+      return lookForUpdateRoute(state)
+    case "/update/seen":
+      return updateSeenRoute(state)
+    case "/update/prepare":
+      return prepareUpdateRoute(state, request, now)
+    case "/update/complete":
+      return completeUpdateRoute(state, request, now)
   }
 }
 

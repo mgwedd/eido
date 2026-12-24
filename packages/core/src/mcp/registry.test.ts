@@ -65,6 +65,7 @@ describe("tool registry refusals", () => {
       "passkey_revoke",
       "permanent_delete",
       "permission_override_set",
+      "update_install",
     ])
   })
 

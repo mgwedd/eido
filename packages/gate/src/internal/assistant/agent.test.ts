@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { startAssistantAgent } from "./agent"
 import type { JsonRpcResponse } from "./mcp"
 
@@ -147,6 +147,42 @@ describe("startAssistantAgent", () => {
       "assistant.connected",
     ])
     expect(waits).toEqual([60_000, 1000])
+  })
+
+  it("says how the link stands and when the assistant last asked", async () => {
+    const fake = relay([
+      () => new Response(null, { status: 401 }),
+      () => new Response(null, { status: 204 }),
+      () => Response.json([{ jsonrpc: "2.0", id: "r1", method: "tools/call" }]),
+    ])
+    const seen: unknown[] = []
+    let clock = 5_000
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: async () => {
+        await settle()
+        seen.push(agent.status())
+        clock += 1_000
+        return "t"
+      },
+      handle: () => Promise.resolve(undefined),
+      log: () => undefined,
+      fetch: fake.fetchImpl,
+      sleep: noSleep,
+      lastCallAt: 1_000,
+      now: () => clock,
+    })
+    expect(agent.status()).toEqual({ state: "starting", lastCallAt: 1_000 })
+    await vi.waitFor(() => {
+      expect(fake.polls()).toBe(4)
+    })
+    await agent.stop()
+    expect(seen).toContainEqual({ state: "token_refused", lastCallAt: 1_000 })
+    // A poll that brings nothing is not the assistant asking for something.
+    expect(seen).toContainEqual({ state: "connected", lastCallAt: 1_000 })
+    const last = agent.status()
+    expect(last.state).toBe("connected")
+    expect(last.lastCallAt).toBeGreaterThan(5_000)
   })
 
   it("logs an unreadable token by its error code and a non-Error as unknown", async () => {
