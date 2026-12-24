@@ -234,41 +234,72 @@ function touchesTodos(
   return after.dial < before.dial || own(before) !== own(after)
 }
 
+function sentRules(value: unknown): GateAccessValue {
+  const parsed = validateGateAccessValue(value)
+  if (!parsed.ok)
+    throw new OwnerTableInvalid(
+      `invalid access rules: ${parsed.errors.slice(0, 3).join("; ")}`
+    )
+  return { ...parsed.value, rules: checkedRules(parsed.value.rules) }
+}
+
+const sameRules = (
+  sent: GateAccessRules,
+  { layers }: Pick<AccessState, "layers">
+): boolean => payloadHash(sent) === payloadHash(layers.at(-1))
+
+/** The rules a closing puts in force on top of these. Throws when they would open anything. */
+function closing(
+  now: Pick<AccessState, "layers" | "carried">,
+  { rules: sent, replaces }: GateAccessValue
+): GateAccessRules {
+  const { layers, carried } = now
+  if (replaces !== accessHash(layers)) throw new AccessStale()
+  const last = layers.at(-1)
+  // Any closing about to-dos ends what earlier settings let run there. So does sending the rules as
+  // they stand: a to-do line that allows nothing already has nothing left to turn down.
+  const ends =
+    carried !== undefined &&
+    (last === undefined || sameRules(sent, now) || touchesTodos(last, sent))
+  const rules: GateAccessRules = ends ? { ...sent, linesOnly: true } : sent
+  if (opensAccess(layers, [rules], partiesIn([...layers, rules])))
+    throw new OpensAccess("access rules")
+  return rules
+}
+
 /**
  * Puts rules in force that only take access away, with no signature. Refused when they would let
  * any party get or do more anywhere than the rules in force. They are kept beside the signed rules,
  * not in their place, so even one that got past this check could not let more through than those.
  */
 export function closeAccess(db: DatabaseSync, value: unknown): void {
-  const parsed = validateGateAccessValue(value)
-  if (!parsed.ok)
-    throw new OwnerTableInvalid(
-      `invalid access rules: ${parsed.errors.slice(0, 3).join("; ")}`
-    )
-  const sent = checkedRules(parsed.value.rules)
+  const sent = sentRules(value)
   const current = accessState(db)
-  const same = (layers: readonly GateAccessRules[]) =>
-    payloadHash(sent) === payloadHash(layers.at(-1))
   if (
-    parsed.value.replaces === accessHash(current.layers) &&
-    same(current.layers) &&
+    sent.replaces === accessHash(current.layers) &&
+    sameRules(sent.rules, current) &&
     current.carried === undefined
   )
     return
   refusedOpening(db, ACCESS_TARGET, () => {
     controlTransaction(db, "narrowing", () => {
-      const { layers, carried } = verifiedState(db)
-      if (parsed.value.replaces !== accessHash(layers)) throw new AccessStale()
-      const last = layers.at(-1)
-      // Any closing about to-dos ends what earlier settings let run there. So does sending the rules
-      // as they stand: a to-do line that allows nothing already has nothing left to turn down.
-      const ends =
-        carried !== undefined &&
-        (last === undefined || same(layers) || touchesTodos(last, sent))
-      const rules: GateAccessRules = ends ? { ...sent, linesOnly: true } : sent
-      if (opensAccess(layers, [rules], partiesIn([...layers, rules])))
-        throw new OpensAccess("access rules")
-      storeNarrowing(db, ACCESS_TARGET, rules)
+      storeNarrowing(db, ACCESS_TARGET, closing(verifiedState(db), sent))
     })
   })
+}
+
+/** What every step would be decided by after a closing, which is refused as `closeAccess` does. */
+export function afterClosing(
+  db: DatabaseSync,
+  value: unknown
+): Pick<AccessState, "layers" | "carried"> {
+  const { layers, carried } = accessState(db)
+  const rules = closing(
+    { layers, ...(carried && { carried }) },
+    sentRules(value)
+  )
+  return {
+    layers: [...layers.slice(0, 1), rules],
+    ...(carried === undefined || rules.linesOnly === true ? {} : { carried }),
+  }
 }

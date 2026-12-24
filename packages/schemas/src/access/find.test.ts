@@ -13,7 +13,7 @@ const item: AccessItem = {
   length: 34,
 }
 const viewed = (see: number, hide: Parameters<typeof viewItem>[1]["hide"]) => {
-  const view = viewItem(item, { see, hide }, [])
+  const view = viewItem(item, { see, hide }, {})
   if (view === undefined || view === "count") throw new Error("no view")
   return view
 }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import {
   appleEventDatesError,
+  KIND_ACCESS,
   validateGateIntentInjection,
   validateIntent,
 } from "@eido/schemas"
@@ -9,6 +10,7 @@ import type {
   AccessConfirm,
   ConfirmFieldIntent,
   FileDeleteIntent,
+  GateAccessWaiting,
   GateAuditAction,
   GateIntentInjection,
   GateIntentStatus,
@@ -980,6 +982,33 @@ export function expireClosed(
       }) !== undefined
     )
   })
+}
+
+/**
+ * How many steps wait for the owner's yes, by who asked and in which area: all that a closing can
+ * let go of, or, with the rules it would leave, only those they no longer let be asked for.
+ */
+export function waitingSteps(
+  db: DatabaseSync,
+  closed?: StepRules
+): GateAccessWaiting {
+  const found = new Map<string, GateAccessWaiting[number]>()
+  for (const row of db
+    .prepare("SELECT id FROM intents WHERE state = 'pending' ORDER BY id")
+    .all()) {
+    const id = String(row["id"])
+    const intent = storedPayload(db, id)
+    if (intent === undefined || intent.kind === "confirm.field") continue
+    const party = partyOf(db, id)
+    if (closed !== undefined && decideStep(closed, party, intent).act > 0)
+      continue
+    const { area } = KIND_ACCESS[intent.kind]
+    const key = `${party} ${area}`
+    const same = found.get(key)
+    if (same === undefined) found.set(key, { party, area, count: 1 })
+    else same.count++
+  }
+  return [...found.values()]
 }
 
 /** `expireClosed` for everything that waits: called whenever the owner's rules change. */
