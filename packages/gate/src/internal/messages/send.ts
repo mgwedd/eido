@@ -59,6 +59,12 @@ const TAIL_LIMIT = 20
 /** How long the read-back waits for chat.db to show the message, and how often it looks. */
 export const CONFIRM_TIMEOUT_MS = 20_000
 export const CONFIRM_POLL_MS = 500
+/**
+ * How much older than the start of the script this send's message may look. Both times come from the
+ * same Mac, but the gate's clock can be a virtual machine's, which drifts by seconds. A larger drift
+ * leaves the outcome unknown.
+ */
+export const SENT_AT_SKEW_MS = 5_000
 
 /**
  * The text as the reader reports it: it trims, and drops the object-replacement and replacement
@@ -134,8 +140,12 @@ export type MessagesTransportDeps = {
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
+/** A message chat.db shows for a send. `withheld`: its text is not there to compare. */
+type OwnCopy = { message: MessagesMessage; withheld: boolean }
+
 /**
- * The owner's own message past `baseline` that is this send, once chat.db says how it ended.
+ * The owner's own message past `baseline` that is this send, once chat.db says how it ended. One
+ * written before `since` is not: another device's old messages get new rows when they sync in.
  *
  * A text that holds a code never reads back: the reader withholds it. It is taken for this send
  * only when it is the one own message since the watermark, and only for an approved text that the
@@ -147,13 +157,15 @@ const delay = (ms: number): Promise<void> =>
 function ownCopy(
   messages: readonly MessagesMessage[],
   baseline: number,
+  since: number,
   text: string
-): MessagesMessage | undefined {
+): OwnCopy | undefined {
   const wanted = readBackText(text)
   const own = messages
     .filter((message) => message.fromMe && message.rowid > baseline)
     .sort((a, b) => a.rowid - b.rowid)
-  const same = own.filter(
+  const inTime = own.filter(({ sentAt }) => Date.parse(sentAt) >= since)
+  const same = inTime.filter(
     ({ content }) =>
       content.kind === "text" && readBackText(content.text) === wanted
   )
@@ -162,9 +174,11 @@ function ownCopy(
     own.length === 1 &&
     own[0]?.content.kind === "redacted" &&
     couldBeRedacted(text)
-  const copies = withheld ? own : same
-  return new Set(copies.map((message) => message.delivery)).size === 1
-    ? copies[0]
+  const copies = withheld ? inTime : same
+  const [message] = copies
+  return message !== undefined &&
+    new Set(copies.map(({ delivery }) => delivery)).size === 1
+    ? { message, withheld }
     : undefined
 }
 
@@ -268,6 +282,7 @@ export function createMessagesTransport(
     // The owner may have closed the conversation while the reader answered.
     refuseUnlessOpen(args, conversations)
 
+    const since = now() - SENT_AT_SKEW_MS
     await send({
       to: args.to,
       service: args.service,
@@ -276,14 +291,24 @@ export function createMessagesTransport(
     })
 
     const deadline = now() + confirmTimeoutMs
+    /** The withheld message that had ended as the only own one at the look before. */
+    let alone: string | undefined
     for (;;) {
       let found: MessagesMessage | undefined
       try {
-        found = ownCopy(
+        const copy = ownCopy(
           await reader.tail(args.conversation, TAIL_LIMIT),
           baseline,
+          since,
           args.text
         )
+        // Another withheld message can show before the real one, which is then there at a later look.
+        if (copy?.withheld !== true || copy.message.guid === alone)
+          found = copy?.message
+        alone =
+          copy?.withheld === true && copy.message.delivery !== undefined
+            ? copy.message.guid
+            : undefined
       } catch {
         // A reader that cannot be reached proves nothing; keep looking until the window ends.
         found = undefined

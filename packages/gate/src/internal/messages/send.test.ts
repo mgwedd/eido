@@ -24,9 +24,16 @@ import {
   fakeMessagesReader,
   writtenTo,
 } from "./fake-messages-reader.test-support"
-import { MESSAGES_WRITER, createMessagesTransport, readBackText } from "./send"
+import {
+  MESSAGES_WRITER,
+  SENT_AT_SKEW_MS,
+  createMessagesTransport,
+  readBackText,
+} from "./send"
 
 const TEXT = "On my way, back at six."
+/** When every send here starts. */
+const START = Date.parse("2026-11-30T09:05:00.000Z")
 const OK = { ok: true, result: { stdoutBase64: "" } }
 
 function intent(args: Record<string, unknown> = {}): Intent {
@@ -62,7 +69,7 @@ function own(
     chat: CHAT_A,
     service: "iMessage",
     fromMe: true,
-    sentAt: "2026-11-30T09:05:00.000Z",
+    sentAt: new Date(START).toISOString(),
     content: { kind: "text", text },
     attachments: [],
     ...(delivery === undefined ? {} : { delivery }),
@@ -71,7 +78,7 @@ function own(
 
 /** A clock that moves only when the transport sleeps, so a read-back window is deterministic. */
 function clock() {
-  let at = 0
+  let at = START
   return {
     now: () => at,
     sleep: (ms: number) => {
@@ -125,6 +132,7 @@ describe("the messages transport", () => {
       bridge,
       reader,
       allowlist: () => ({ conversations: [CHAT_A] }),
+      ...clock(),
     })
     await expect(transport(request())).resolves.toEqual({
       upstreamRef: "own-8",
@@ -149,6 +157,7 @@ describe("the messages transport", () => {
         tail: () => (++tails === 1 ? [] : [own(1, TEXT, "sent")]),
       }),
       allowlist: () => ({ conversations: [CHAT_A] }),
+      ...clock(),
     })
     const outcome = await transport(request())
     expect(JSON.stringify(outcome)).not.toContain(TEXT)
@@ -179,6 +188,7 @@ describe("the messages transport", () => {
         tail: () => (++tails === 1 ? [] : [own(2, TEXT, "failed")]),
       }),
       allowlist: () => ({ conversations: [CHAT_A] }),
+      ...clock(),
     })
     await expect(transport(request())).rejects.toMatchObject({
       name: "WriteRefusedError",
@@ -220,7 +230,7 @@ describe("the messages transport", () => {
     await expect(transport(request())).rejects.toBeInstanceOf(
       SessionBridgeOutcomeUnknownError
     )
-    expect(time.now()).toBeGreaterThanOrEqual(1000)
+    expect(time.now()).toBeGreaterThanOrEqual(START + 1000)
   })
 
   test("a reader that fails during the read-back is an unknown outcome, not a failure to send", async () => {
@@ -409,16 +419,20 @@ describe("the messages transport", () => {
     )
   })
 
-  /** A chat.db that shows `after(sent)` once the script ran, and nothing before. */
+  /**
+   * A chat.db that shows `after(sent, look)` once the script ran, and nothing before. `look` counts
+   * the read-backs from 1.
+   */
   function sending(
-    after: (sent: number) => MessagesMessage[],
+    after: (sent: number, look: number) => MessagesMessage[],
     answers: { allowlist?: () => GateMessagesAllowlist } = {}
   ) {
     let sent = 0
+    let looks = 0
     const time = clock()
     const texts: string[] = []
     const reader = fakeMessagesReader({
-      tail: () => (sent === 0 ? [] : after(sent)),
+      tail: () => (sent === 0 ? [] : after(sent, ++looks)),
       conversations: () => writtenTo(CHAT_A),
     })
     const transport = createMessagesTransport({
@@ -481,6 +495,77 @@ describe("the messages transport", () => {
       await expect(transport(request(intent({ text })))).rejects.toBeInstanceOf(
         SessionBridgeOutcomeUnknownError
       )
+    })
+  })
+
+  describe("a different message is never taken for the send", () => {
+    test.each(["sent", "failed"] as const)(
+      "another withheld message, %s, shows before the real one",
+      async (delivery) => {
+        const { transport } = sending((_sent, look) =>
+          look === 1
+            ? [redacted(9, delivery)]
+            : [redacted(10, "sent"), redacted(9, delivery)]
+        )
+        await expect(
+          transport(request(intent({ text: CODE })))
+        ).rejects.toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+      }
+    )
+
+    test("another withheld message is on its way before it is sent, and then the real one shows", async () => {
+      const { transport } = sending((_sent, look) =>
+        look < 3
+          ? [redacted(9, look === 1 ? undefined : "sent")]
+          : [redacted(10, "failed"), redacted(9, "sent")]
+      )
+      await expect(
+        transport(request(intent({ text: CODE })))
+      ).rejects.toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+    })
+
+    test("a withheld message seen only at the last look proves nothing", async () => {
+      const { transport } = sending((_sent, look) =>
+        look < 5 ? [] : [redacted(9, "sent")]
+      )
+      await expect(
+        transport(request(intent({ text: CODE })))
+      ).rejects.toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+    })
+
+    const before = (message: MessagesMessage, ms: number): MessagesMessage => ({
+      ...message,
+      sentAt: new Date(START - ms).toISOString(),
+    })
+
+    test.each<[string, string, MessagesMessage]>([
+      ["the same text", TEXT, own(9, TEXT, "sent")],
+      ["the same text that failed", TEXT, own(9, TEXT, "failed")],
+      ["a withheld one", CODE, redacted(9, "sent")],
+    ])("an old copy that syncs in now: %s", async (_name, text, copy) => {
+      const { transport } = sending(() => [before(copy, SENT_AT_SKEW_MS + 1)])
+      await expect(transport(request(intent({ text })))).rejects.toBeInstanceOf(
+        SessionBridgeOutcomeUnknownError
+      )
+    })
+
+    test("an old copy does not hide the real message, however it ended", async () => {
+      const { transport } = sending(() => [
+        own(10, TEXT, "sent"),
+        before(own(9, TEXT, "failed"), 60_000),
+      ])
+      await expect(transport(request())).resolves.toMatchObject({
+        upstreamRef: "own-10",
+      })
+    })
+
+    test("a clock a little behind the gate's still finds the message", async () => {
+      const { transport } = sending(() => [
+        before(own(9, TEXT, "sent"), SENT_AT_SKEW_MS),
+      ])
+      await expect(transport(request())).resolves.toMatchObject({
+        upstreamRef: "own-9",
+      })
     })
   })
 
