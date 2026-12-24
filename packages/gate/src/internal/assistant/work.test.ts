@@ -69,7 +69,7 @@ const ASK: WorkJob = {
   kind: "ask",
   question: "q",
   party: "claude",
-  layers: [{ dial: 0, groups: [], lines: [] }],
+  layers: [{ edition: 1, dial: 0, groups: [], lines: [] }],
 }
 
 describe("assistant work channel", () => {

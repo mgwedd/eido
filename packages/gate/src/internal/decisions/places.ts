@@ -1,15 +1,21 @@
-import { confirmFor, decide, joinReading, KIND_ACCESS } from "@eido/schemas"
+import {
+  areaThing,
+  confirmFor,
+  decide,
+  groupsOf,
+  joinReading,
+  KIND_ACCESS,
+} from "@eido/schemas"
 import type {
   AccessAct,
   AccessArea,
   AccessConfirm,
   AccessDecision,
+  AccessFacts,
   AccessTopicMatches,
   GateAccessRules,
   Intent,
 } from "@eido/schemas"
-import { groupsOf, NO_MATCHES } from "./groups"
-import type { PlaceFacts } from "./groups"
 
 // What the owner's access rules say of one item or one step (ADR 0023). `decide` from
 // @eido/schemas decides; this only tells it where the item or step is.
@@ -21,39 +27,58 @@ export const REMOTE_ASSISTANT = "claude"
 
 type Layers = readonly GateAccessRules[]
 
+/** To-do changes the owner signed one by one before there were rules, each with what it may do. */
+export type CarriedActs = ReadonlyMap<Intent["kind"], AccessAct>
+
+/** What a step is decided by. */
+export type StepRules = {
+  layers: Layers
+  carried?: CarriedActs | undefined
+  /**
+   * The kinds of sender an address is, from what the gate itself knows. Without it, a kind of
+   * sender counts as one nobody could tell, which only closes.
+   */
+  senderKinds?: (address: string) => readonly string[]
+}
+
 const lower = (a: AccessAct, b: AccessAct): AccessAct => (a < b ? a : b)
 
 /** `name+tag@` reaches the same mailbox as `name@`. */
 const withoutTag = (address: string): string => address.replace(/\+[^@]*@/, "@")
 
-/** What a party gets from one item. */
+/** Nobody sent it: it is the owner's own, so no rule about a sender speaks of it. */
+export const NOBODY: AccessFacts = { senderKinds: [] }
+
+/** What a party gets from one item. Nobody sends the owner a to-do; anything else says who did. */
 export function decideItem(
   layers: Layers,
   party: string,
   item: {
     area: AccessArea
     id?: string
-    facts?: PlaceFacts
+    facts?: AccessFacts
     matches?: AccessTopicMatches
   }
 ): AccessDecision {
-  const { area, id, facts = { addresses: [], handles: [] } } = item
-  const at = (place: PlaceFacts) =>
+  const { area, id } = item
+  const facts = item.facts ?? (area === "todos" ? NOBODY : {})
+  const at = (place: AccessFacts) =>
     decide(
       layers,
       {
         area,
-        groups: groupsOf(layers, place, item.matches ?? NO_MATCHES),
+        groups: groupsOf(layers, place, item.matches),
         ...(id === undefined ? {} : { item: id }),
       },
       party
     )
   const exact = at(facts)
-  const untagged = facts.addresses.map(withoutTag)
-  if (untagged.every((address, index) => address === facts.addresses[index]))
+  const addresses = facts.addresses ?? []
+  const untagged = addresses.map(withoutTag)
+  if (untagged.every((address, index) => address === addresses[index]))
     return exact
   // A line for the plain address holds for the tagged one, but only to take access away.
-  const plain = at({ ...facts, addresses: [...facts.addresses, ...untagged] })
+  const plain = at({ ...facts, addresses: [...addresses, ...untagged] })
   return {
     ...joinReading(exact, plain),
     act: lower(exact.act, plain.act),
@@ -72,23 +97,28 @@ const noTopic = (layers: Layers): AccessTopicMatches => ({
   unjudged: [],
 })
 
-type StepPlace = { id?: string; facts: PlaceFacts }
+type StepPlace = { id?: string; facts: AccessFacts }
 
 /** Each recipient, and each item, a step touches. The rules have to allow all of them. */
-function placesOf(intent: Intent): StepPlace[] {
-  const mail = (addresses: readonly string[]): PlaceFacts[] =>
-    addresses.map((address) => ({ addresses: [address], handles: [] }))
-  const none: PlaceFacts = { addresses: [], handles: [] }
-  const { args } = intent
-  const people: PlaceFacts[] =
-    intent.kind === "messages.send"
-      ? [{ addresses: [], handles: [intent.args.to] }]
+function placesOf(
+  { kind, args }: Intent,
+  senderKinds: StepRules["senderKinds"]
+): StepPlace[] {
+  const { area } = KIND_ACCESS[kind]
+  const mail = (addresses: readonly string[]): AccessFacts[] =>
+    addresses.map((address) => recipient(address, senderKinds))
+  const people: AccessFacts[] =
+    "conversation" in args
+      ? [{ handles: [args.to] }]
       : [
           ...mail("to" in args && Array.isArray(args.to) ? args.to : []),
           ...mail("cc" in args ? (args.cc ?? []) : []),
           ...mail("bcc" in args ? (args.bcc ?? []) : []),
           ...mail("guests" in args ? (args.guests ?? []) : []),
         ]
+  // An email or an event the step names by id may be anyone's. The rest is the owner's own.
+  const unknown =
+    area === "email" || area === "texts" || "eventUid" in args ? {} : NOBODY
   const ids =
     "messageIds" in args
       ? args.messageIds
@@ -99,9 +129,20 @@ function placesOf(intent: Intent): StepPlace[] {
           : "id" in args && args.id !== undefined
             ? [args.id]
             : []
-  return (people.length === 0 ? [none] : people).flatMap((facts) =>
+  return (people.length === 0 ? [unknown] : people).flatMap((facts) =>
     ids.length === 0 ? [{ facts }] : ids.map((id) => ({ id, facts }))
   )
+}
+
+function recipient(
+  address: string,
+  senderKinds: StepRules["senderKinds"]
+): AccessFacts {
+  const kinds = senderKinds?.(address)
+  return {
+    addresses: [address],
+    ...(kinds === undefined ? {} : { senderKinds: kinds }),
+  }
 }
 
 export type StepDecision = Pick<AccessDecision, "act" | "actFrom">
@@ -113,36 +154,75 @@ function decidePlace(
   place: StepPlace
 ): StepDecision {
   const item = { area, ...place }
-  const plain = decideItem(layers, party, { ...item, matches: noTopic(layers) })
+  const plain = decideItem(layers, party, {
+    ...item,
+    facts: { senderKinds: [], ...place.facts },
+    matches: noTopic(layers),
+  })
   const guessed = decideItem(layers, party, item)
-  // Nothing judges what a proposal is about, so a topic's line cannot refuse it: it makes it wait,
-  // and the owner, who reads it, decides.
+  // Nothing judges what a proposal is about, and eido may not know whose mail it touches. A line
+  // that only might speak of it cannot refuse it: it makes it wait, and the owner reads it.
   return guessed.act < plain.act
     ? { act: lower(plain.act, 1), actFrom: guessed.actFrom }
     : plain
 }
 
+const TODOS = areaThing("todos")
+
+const todosLine = (rules: GateAccessRules | undefined) =>
+  rules?.lines.find(
+    (line) => line.party === REMOTE_ASSISTANT && line.thing === TODOS
+  )
+
+/**
+ * The rules as they stand for one kind of step. One setting per tool came before one line for all
+ * to-dos, so a tool the owner had set apart keeps doing exactly what it did until they choose rules
+ * (`first-rules.ts`). It counts in the to-do line alone: whatever else the owner closes since, and
+ * that line itself once they lower it, holds for the tool as well.
+ */
+export function layersFor(
+  { layers, carried }: StepRules,
+  party: string,
+  kind: Intent["kind"]
+): Layers {
+  const act = party === REMOTE_ASSISTANT ? carried?.get(kind) : undefined
+  const signed = todosLine(layers[0])?.act
+  if (act === undefined || signed === undefined) return layers
+  return layers.map((layer) => {
+    const own = todosLine(layer)
+    return own?.act !== signed
+      ? layer
+      : {
+          ...layer,
+          lines: layer.lines.map((line) =>
+            line === own ? { ...own, act } : line
+          ),
+        }
+  })
+}
+
 /** What the rules let a party do with one recipient of a step in an area. */
 export function decideRecipient(
-  layers: Layers,
+  { layers, senderKinds }: StepRules,
   party: string,
   area: AccessArea,
   address: string
 ): StepDecision {
   return decidePlace(layers, party, area, {
-    facts: { addresses: [address], handles: [] },
+    facts: recipient(address, senderKinds),
   })
 }
 
 /** What the rules let a party do with this step: the least that any part of it is allowed. */
 export function decideStep(
-  layers: Layers,
+  rules: StepRules,
   party: string,
   intent: Intent
 ): StepDecision {
   const { area } = KIND_ACCESS[intent.kind]
+  const layers = layersFor(rules, party, intent.kind)
   let least: StepDecision | undefined
-  for (const place of placesOf(intent)) {
+  for (const place of placesOf(intent, rules.senderKinds)) {
     const found = decidePlace(layers, party, area, place)
     if (least === undefined || found.act < least.act) least = found
   }

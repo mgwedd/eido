@@ -13,11 +13,11 @@ import {
 import type { SupervisorClient } from "./supervisor-client"
 
 // The admin routes (#659, ADR 0009 Decisions 4 to 6): the phone listener relays the stack
-// supervisor's doctor, jobs and models over its owner-only socket. Reads need the session;
-// start, stop, restart, and choosing or fetching a model need a step-up (the route table in
-// phone-routes.ts gives each its tier). Start at login (#664) reads with the session and changes
-// with a step-up, on macOS only. The gate adds nothing to what the supervisor answers
-// and passes on no supervisor text it has not schema-checked.
+// supervisor's doctor, jobs and models over its owner-only socket. Reads and stopping need the
+// session; start, restart, and choosing or fetching a model need a step-up (the route table in
+// phone-routes.ts gives each its tier). Start at login (#664), on macOS only, is turned off with
+// the session and on with a step-up. The gate adds nothing to what the supervisor answers and
+// passes on no supervisor text it has not schema-checked.
 
 export type AdminPath =
   | "/admin/stack"
@@ -93,13 +93,17 @@ async function stackStatus(supervisor: SupervisorClient): Promise<Reply> {
   }
 }
 
-/** One admin route. `body` reads the request's JSON body (the phone listener's reader). */
+/**
+ * One admin route. `body` reads the request's JSON body (the phone listener's reader), and
+ * `needsStepUp` answers the refusal when the session has no fresh step-up.
+ */
 export async function adminRoute(
   supervisor: SupervisorClient | undefined,
   path: AdminPath,
   id: string,
   request: GateRequest,
-  body: (request: GateRequest) => Promise<Body>
+  body: (request: GateRequest) => Promise<Body>,
+  needsStepUp: () => Reply | undefined
 ): Promise<Reply> {
   if (supervisor === undefined) {
     // No socket configured: the gate runs outside the stack, so there is nothing to relay.
@@ -135,6 +139,8 @@ export async function adminRoute(
         return apiError(400, "invalid_request", "enabled must be true or false")
       }
       const { enabled } = checked.value
+      const refused = enabled ? needsStepUp() : undefined
+      if (refused !== undefined) return refused
       return relay(() => supervisor.setLoginItem(enabled), 200)
     }
     case "/admin/stack/start":

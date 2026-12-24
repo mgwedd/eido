@@ -45,6 +45,9 @@ export {
   validateGateBatchDecisionRequest,
   validateGateBatchDecisionResult,
   validateGateUndoResult,
+  validateGateUndoRunRequest,
+  validateGateUndoRunResult,
+  validateGateTapDecisionRequest,
   validateGateRetryResult,
   validateGateResolveRequest,
   validateGateResolveResult,
@@ -428,7 +431,8 @@ export type {
   AccessPlace,
   AccessThing,
 } from "./access/decide"
-export { TOPIC_UNJUDGED, groupsOf } from "./access/groups"
+export { TOPIC_UNJUDGED, groupsOf, matchEntry } from "./access/groups"
+export type { AccessFacts } from "./access/groups"
 export {
   findPrivate,
   foldText,

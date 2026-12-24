@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
-import { foldText, KIND_ACCESS } from "@eido/schemas"
-import type { GateAuditActor, Intent } from "@eido/schemas"
+import type { GateAuditActor } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { ControlStateError, withControlView } from "./control-checkpoint"
@@ -255,38 +254,6 @@ export function isDeterministicSensitive(
     }
   }
   return false
-}
-
-/** What a to-do or reminder says. Text of any other kind is not checked this way. */
-export function extractIntentFreeText(intent: Intent): string[] {
-  if (KIND_ACCESS[intent.kind].area !== "todos") return []
-  const texts: string[] = []
-  if ("args" in intent && isRecord(intent.args)) {
-    const args = intent.args as Record<string, unknown>
-    for (const key of ["title", "notes", "text", "body", "content"]) {
-      const val = args[key]
-      if (typeof val === "string" && val.trim()) texts.push(val)
-    }
-    for (const list of [args.checklist, args.tags])
-      if (Array.isArray(list))
-        for (const item of list)
-          if (typeof item === "string" && item.trim()) texts.push(item)
-  }
-  return texts
-}
-
-export function isIntentSensitive(
-  intent: Intent,
-  config: SensitivityConfig
-): boolean {
-  if ("sensitivity" in intent && intent.sensitivity === "sensitive") return true
-  const texts = extractIntentFreeText(intent)
-  // An invisible character inside a word would otherwise keep it from being found.
-  return texts.some((text) =>
-    [text, foldText(text)].some((read) =>
-      isDeterministicSensitive(read, config)
-    )
-  )
 }
 
 export function approvedSensitivityOverlay(

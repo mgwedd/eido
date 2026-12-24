@@ -44,7 +44,7 @@ const line = (
 const rules = (
   lines: GateAccessLine[],
   rest: Partial<GateAccessRules> = {}
-): GateAccessRules => ({ dial: 0, groups: [], lines, ...rest })
+): GateAccessRules => ({ edition: 1, dial: 0, groups: [], lines, ...rest })
 
 const OPEN = rules([
   line("area:email", { see: 80, hide: ["numbers"], act: 1 }),

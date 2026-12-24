@@ -13,7 +13,7 @@ import type { SensitivityConfig } from "../sensitivity"
 import { decideItem } from "../decisions/places"
 import { onlyKeys, requiredText } from "./args"
 import type { Args } from "./args"
-import { HIDDEN } from "./shown"
+import { factsOf, HIDDEN } from "./shown"
 import type { AssistantContext, WithheldReason } from "./types"
 import { WorkUnavailable } from "./work"
 
@@ -86,17 +86,17 @@ export function withholdReason(
  * no source cannot be checked, so it does not go either.
  */
 function sourcesProblem(
-  { party, layers }: AssistantContext,
+  { party, access }: AssistantContext,
   used: GateAssistantAskAnswer["used"]
-): WithheldReason | { hide: AccessHide[] } {
+): WithheldReason | { hide: AccessHide[]; names: string[] } {
   if (used.length === 0) return "not_open"
   const hidden = new Set<AccessHide>()
-  const now = layers()
-  for (const { area, id, addresses, matches, sensitive } of used) {
+  const now = access().layers
+  for (const { area, id, addresses, matches, sensitive, senderKinds } of used) {
     const level = decideItem(now, party, {
       area,
       id,
-      facts: { addresses, handles: addresses },
+      facts: factsOf(addresses, senderKinds),
       matches,
     })
     const zone = seeZone(level.see)
@@ -104,7 +104,10 @@ function sourcesProblem(
     if (sensitive && level.hide.includes("sensitive")) return "sensitive"
     for (const hide of level.hide) hidden.add(hide)
   }
-  return { hide: ACCESS_HIDES.filter((hide) => hidden.has(hide)) }
+  return {
+    hide: ACCESS_HIDES.filter((hide) => hidden.has(hide)),
+    names: [...new Set(used.flatMap((source) => source.names ?? []))],
+  }
 }
 
 export async function askLocal(
@@ -120,7 +123,7 @@ export async function askLocal(
     pattern: /\S/,
     hint: "a question",
   })
-  const layers = [...context.layers()]
+  const layers = [...context.access().layers]
   if (work === undefined || layers.length === 0)
     return { outcome: "failed", message: UNAVAILABLE }
   let body: unknown
@@ -152,7 +155,7 @@ export async function askLocal(
     return { outcome: "withheld", reason: sources }
   const answer = maskedText(
     maskText(parsed.value.answer, {
-      hide: sources.hide,
+      ...sources,
       terms: sensitivity.terms,
     })
   )

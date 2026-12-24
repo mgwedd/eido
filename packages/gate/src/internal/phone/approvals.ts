@@ -10,7 +10,6 @@ import type {
   GatePrepareApproval,
   GateResolveResult,
   GateRetryResult,
-  GateUndoResult,
 } from "@eido/schemas"
 import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { PreparedApproval, TapResult } from "../approvals"
@@ -394,8 +393,6 @@ export async function edit(
   return prepared(state, issueNonce(state.db, result.intentId))
 }
 
-const undoInFlight = new WeakMap<DatabaseSync, Set<string>>()
-
 export async function discardDraft(
   state: PhoneState,
   request: GateRequest,
@@ -424,87 +421,6 @@ export async function discardDraft(
     )
   state.push?.notifyPending()
   return { status: 201, body: proposed }
-}
-
-export async function undo(
-  state: PhoneState,
-  request: GateRequest,
-  id: string,
-  executeUndo?: (id: string) => Promise<ExecutionResult>
-): Promise<Reply> {
-  const body = await jsonBody(request)
-  if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  ) {
-    return invalid("an empty undo request", ["expected an empty object"])
-  }
-  if (id.length > 64) {
-    return apiError(400, "invalid_request", "the execution id is invalid")
-  }
-  if (executeUndo === undefined) {
-    return apiError(503, "unavailable", "undo is not configured")
-  }
-  const activeUndos = undoInFlight.get(state.db)
-  if (activeUndos?.has(id)) {
-    return apiError(
-      409,
-      "already_decided",
-      "this execution is already being undone"
-    )
-  }
-  if (
-    state.db
-      .prepare("SELECT 1 FROM execution_undos WHERE intent_id=?")
-      .get(id) !== undefined
-  ) {
-    return apiError(
-      409,
-      "already_decided",
-      "this execution has already been undone"
-    )
-  }
-  const undos = activeUndos ?? new Set<string>()
-  if (activeUndos === undefined) undoInFlight.set(state.db, undos)
-  undos.add(id)
-  try {
-    const result = await executeUndo(id)
-    if (result.ok) {
-      const response: GateUndoResult = { id, undone: true }
-      return { status: 200, body: response }
-    }
-    if (result.code === "not_found") {
-      return apiError(404, "not_found", "no such execution")
-    }
-    // The undo may have run: the same rule that reports an execute as `unknown` (#922). It is
-    // never "cannot be undone" (409), which tells the owner nothing moved; the claim is kept, so
-    // a retry answers the same and the attempt is never repeated.
-    if (notRunOutcome(result.code, null) === "unknown") {
-      return apiError(
-        503,
-        "unavailable",
-        "the undo may have run; its outcome is unknown"
-      )
-    }
-    if (
-      result.code === "upstream_error" ||
-      result.code === "session_unavailable" ||
-      result.code === "connector_unavailable" ||
-      result.code === "connector_misconfigured" ||
-      result.code === "unknown_writer"
-    ) {
-      return apiError(503, "unavailable", "undo could not be completed")
-    }
-    return apiError(409, "already_decided", "this execution cannot be undone")
-  } catch {
-    return apiError(503, "unavailable", "undo could not be completed")
-  } finally {
-    undos.delete(id)
-    if (undos.size === 0) undoInFlight.delete(state.db)
-  }
 }
 
 /**

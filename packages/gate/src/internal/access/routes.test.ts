@@ -1,9 +1,15 @@
 import {
+  ACCESS_AREAS,
+  ACCESS_PARTIES,
+  accessOffers,
+  decide,
+  takeOffers,
   validateGateAccessPrepared,
   validateGateAccessView,
   validateGateApiError,
 } from "@eido/schemas"
 import type {
+  AccessArea,
   GateAccessRules,
   GateAccessView,
   GateControlNarrow,
@@ -12,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { reject } from "../approvals"
 import type { Reply } from "../http"
 import { pinManifest, prepareManifestPin } from "../connectors"
-import { propose } from "../intents"
+import { intentHistory, intentStatus, propose } from "../intents"
 import { messagesAllowlist } from "../messages/allowlist"
 import { PASS_TOKEN_KEY } from "../pass/pass-cli"
 import { passSettings } from "../pass/settings"
@@ -89,6 +95,7 @@ function refused(reply: Reply): [number, string] {
 }
 
 const email = (see: number, act: 0 | 1 | 2 = 0): GateAccessRules => ({
+  edition: 1,
   dial: 0,
   groups: [],
   lines: [{ party: "claude", thing: "area:email", see, hide: [], act }],
@@ -274,27 +281,117 @@ describe("closing over the routes", () => {
   })
 })
 
+/** Pins Things, so that a change to a to-do has somewhere to go, and proposes one. */
+function proposesCancel(): (id: string) => string {
+  const things = manifest("things", THINGS_OPS)
+  pinManifest(gate.db, things, "owner", {
+    config: WEBAUTHN,
+    request: gate.sign(prepareManifestPin(gate.db, things)),
+  })
+  const { policy } = loadPolicy(gate.db, {
+    dataDir: "/nonexistent",
+    ownerAddresses: [],
+    allowedRoots: [],
+  })
+  return (id) => {
+    const result = propose(gate.db, policy, {
+      intent: sample("things.cancel_todo", { id }),
+      origin: "reactive",
+      party: "claude",
+    })
+    if (!result.ok) throw new Error(result.code)
+    return result.intentId
+  }
+}
+
+describe("the newest defaults", () => {
+  const parties = ACCESS_PARTIES.map(({ id }) => id)
+  const at = (rules: GateAccessRules, area: AccessArea) => {
+    const { see, act } = decide([rules], { area, groups: [] }, "claude")
+    return { see, act }
+  }
+
+  it("are offered until the owner answers, and open only what was picked and signed", async () => {
+    const first = await view()
+    expect(first.review).toBe(true)
+    const offers = accessOffers(first.rules, first.chosen, parties)
+    expect(offers.map(({ id }) => id)).toContain("claude email")
+    const taken = takeOffers(
+      first.rules,
+      first.chosen,
+      parties,
+      new Set(["claude email"])
+    )
+    // A session alone cannot take them up.
+    expect(
+      refused(
+        await call("POST", "/access/close", {
+          rules: taken,
+          replaces: first.hash,
+        })
+      )
+    ).toEqual([409, "opens_access"])
+    const saved = viewOf(await sign(taken, first.hash))
+    expect(saved).toMatchObject({ chosen: true, review: false, rules: taken })
+    expect(at(saved.rules, "email")).toEqual({ see: 45, act: 1 })
+    expect(at(saved.rules, "docs")).toEqual({ see: 0, act: 0 })
+    expect(at(saved.rules, "todos")).toEqual(at(first.rules, "todos"))
+  })
+
+  it("are answered by taking nothing, which opens nothing and needs no passkey", async () => {
+    const first = await view()
+    const nothing = takeOffers(first.rules, first.chosen, parties, new Set())
+    const kept = viewOf(
+      await call("POST", "/access/close", {
+        rules: nothing,
+        replaces: first.hash,
+      })
+    )
+    expect(kept).toMatchObject({ chosen: true, review: false })
+    for (const area of ACCESS_AREAS)
+      expect(at(kept.rules, area), area).toEqual(at(first.rules, area))
+  })
+
+  it("stay on offer when the owner only closes something first", async () => {
+    const first = await view()
+    const closed = viewOf(
+      await call("POST", "/access/close", {
+        rules: {
+          ...first.rules,
+          lines: first.rules.lines.map((line) =>
+            line.thing === "area:calendar" ? { ...line, act: 0 } : line
+          ),
+        },
+        replaces: first.hash,
+      })
+    )
+    expect(closed).toMatchObject({ chosen: false, review: true })
+  })
+})
+
+describe("what waits when the rules change", () => {
+  it.each(["close", "sign"] as const)(
+    "is let go at once by a %s that lets its proposer only look",
+    async (how) => {
+      const waiting = proposesCancel()("one")
+      const first = await view()
+      const rules = email(0)
+      viewOf(
+        how === "sign"
+          ? await sign(rules, first.hash)
+          : await call("POST", "/access/close", { rules, replaces: first.hash })
+      )
+      expect(intentStatus(gate.db, waiting)?.state).toBe("rejected")
+      expect(intentHistory(gate.db, waiting).at(-1)?.reason).toBe("closed")
+    }
+  )
+})
+
 describe("POST /access/suggestions/decline", () => {
   it("ends a suggestion that the owner was shown", async () => {
-    const things = manifest("things", THINGS_OPS)
-    pinManifest(gate.db, things, "owner", {
-      config: WEBAUTHN,
-      request: gate.sign(prepareManifestPin(gate.db, things)),
-    })
-    const { policy } = loadPolicy(gate.db, {
-      dataDir: "/nonexistent",
-      ownerAddresses: [],
-      allowedRoots: [],
-    })
-    for (const id of ["one", "two", "three", "four"]) {
-      const result = propose(gate.db, policy, {
-        intent: sample("things.cancel_todo", { id }),
-        origin: "task",
-        party: "claude",
-      })
-      if (!result.ok) throw new Error(result.code)
-      reject(gate.db, result.intentId)
-    }
+    const waiting = proposesCancel()
+    for (const id of ["one", "two", "three", "four"])
+      reject(gate.db, waiting(id))
     // The answers above carry the real time, so the routes have to as well.
     clock = () => new Date()
     const { token } = startSession(gate.db, gate.credentialId, clock())

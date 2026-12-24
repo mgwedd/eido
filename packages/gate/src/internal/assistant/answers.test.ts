@@ -60,6 +60,56 @@ const answered =
     used: used.length === 0 ? [mail()] : used,
   })
 
+describe("what an answer drew on", () => {
+  it("counts by the kind of sender core reports, and as closed where it reports none", async () => {
+    const rules = {
+      groups: [
+        {
+          id: "g",
+          kind: "sender" as const,
+          name: "Newsletters",
+          match: ["bulk"],
+          about: "",
+          areas: [],
+        },
+      ],
+      lines: [
+        { party: "claude", thing: "area:email", see: 100, hide: [] },
+        { party: "claude", thing: "group:g", see: 0, hide: [] },
+      ],
+    }
+    const ask = async (used: Used) =>
+      (
+        await askLocal(
+          { question: "q" },
+          asking(answering(answered("It is on Friday.", used)).work, rules)
+        )
+      ).outcome
+    expect(await ask(mail({ senderKinds: [] }))).toBe("ok")
+    expect(await ask(mail({ senderKinds: ["bulk"] }))).toBe("withheld")
+    expect(await ask(mail())).toBe("withheld")
+  })
+
+  it("hides the names on it where the owner hides people, however they are written", async () => {
+    const context = asking(
+      answering(
+        answered(
+          "you should call ada about it",
+          mail({ names: ["Ada Byron"], senderKinds: [] })
+        )
+      ).work,
+      {
+        lines: [
+          { party: "claude", thing: "area:email", see: 100, hide: ["people"] },
+        ],
+      }
+    )
+    expect(await askLocal({ question: "q" }, context)).toMatchObject({
+      value: { answer: "you should call [hidden] about it" },
+    })
+  })
+})
+
 describe("ask_local", () => {
   it("sends the question to core with the long timeout and returns only the answer", async () => {
     const { work, asked } = answering(

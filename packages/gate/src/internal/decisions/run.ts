@@ -1,10 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { Intent } from "@eido/schemas"
-import { accessLayers } from "../access/layers"
 import { ControlStateError, requireControlState } from "../control-checkpoint"
 import { letGoByEmailRule } from "../email-rule-mark"
 import { CLOSED_REASON, partyOf } from "../intents"
 import { confirmStored, decideStep, unaskedKind } from "./places"
+import { stepRules } from "./step-rules"
 
 // The last word before a write runs (ADR 0023). A step may have waited for minutes or days, so
 // what let it go is checked again against the rules in force now, and the owner's answer against
@@ -81,7 +81,7 @@ export function runProblem(
   let act: number
   try {
     requireControlState(db)
-    act = decideStep(accessLayers(db), party, intent).act
+    act = decideStep(stepRules(db), party, intent).act
   } catch (error) {
     // The rules cannot be read while the Keychain is locked. Nothing runs until they can, and what
     // waits is kept: rules that are only out of reach have not closed anything.

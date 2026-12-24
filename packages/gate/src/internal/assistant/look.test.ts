@@ -105,6 +105,36 @@ const looked = async (
   args: Record<string, unknown> = {}
 ) => value(await look({ area: "email", ...args }, made(rules, items).context))
 
+describe("a line for a kind of sender", () => {
+  const rules = (sender: string, area: number, see: number) => ({
+    groups: [group({ kind: "sender", match: [sender], areas: [] })],
+    lines: [line("area:email", area), line("group:email/g", see)],
+  })
+  const seen = async (
+    area: number,
+    see: number,
+    senderKinds?: string[],
+    kind = "bulk"
+  ) =>
+    (
+      await looked(rules(kind, area, see), [
+        item("m1", {}, senderKinds === undefined ? {} : { senderKinds }),
+      ])
+    )["items"]
+
+  it("goes by what core reports of whoever sent it", async () => {
+    expect(await seen(100, 0, ["bulk"])).toEqual([])
+    expect(await seen(100, 0, ["written"])).toHaveLength(1)
+  })
+
+  it("invariant: closes what core could not tell, and opens nothing for it", async () => {
+    expect(await seen(100, 0)).toEqual([])
+    expect(await seen(0, 100, undefined, "written")).toEqual([])
+    expect(await seen(0, 100, ["written"], "written")).toHaveLength(1)
+    expect(await seen(20, 100, ["bulk"])).toEqual(await seen(20, 20, []))
+  })
+})
+
 describe("look along the scale", () => {
   it("gives as much of an item as its place on the scale lets through, never its id", async () => {
     const who = { who: "Ada Byron", when: "2026-12-20T10:00:00Z" }

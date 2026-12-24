@@ -91,7 +91,7 @@ unix("createAssistantWorkClient", () => {
 
   test("hands on the access rules a poll carries, and only those", async () => {
     const access = {
-      layers: [{ dial: 3, groups: [], lines: [] }],
+      layers: [{ edition: 1, dial: 3, groups: [], lines: [] }],
       terms: [{ subject: "health", words: ["surgery"] }],
     }
     const polls: object[] = [{ jobs: [], access }, { jobs: [] }]

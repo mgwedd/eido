@@ -16,7 +16,7 @@ import {
 import type { ProposeInput } from "../intents"
 import { mailSenders } from "../mail-senders"
 import type { MailSender } from "../mail-senders"
-import { accessLayers } from "../access/layers"
+import { accessState } from "../access/layers"
 import { mailRules, openRules } from "./rules.test-support"
 import {
   auditRows,
@@ -106,7 +106,7 @@ async function made(
     signedAccess(s.db, mailRules(...rules))
   }
   sign(every, lists)
-  const access = { party: "claude", layers: () => accessLayers(s.db) }
+  const access = { party: "claude", access: () => accessState(s.db) }
   const state = {
     policy: s.policy,
     senders: [{ connector: "gmail", address: SENDER }] as MailSender[],
@@ -210,7 +210,7 @@ describe("propose_email", () => {
     const offered = () =>
       offeredTools(db, ["email"], {
         party: "claude",
-        layers: () => accessLayers(db),
+        access: () => accessState(db),
       }).map(({ tool, unasked }) => [tool.name, unasked])
     expect(offered()).toEqual([])
     openRules(db, 0)
