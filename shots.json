@@ -1,0 +1,74 @@
+[
+  {
+    "file": "setup.html",
+    "name": "setup",
+    "width": 452,
+    "height": 1700
+  },
+  {
+    "file": "picker.html",
+    "name": "picker",
+    "width": 1100,
+    "height": 1250
+  },
+  {
+    "file": "picker-rule.html",
+    "name": "picker-rule",
+    "width": 1100,
+    "height": 1300
+  },
+  {
+    "file": "review.html",
+    "name": "review",
+    "width": 1100,
+    "height": 1150
+  },
+  {
+    "file": "approval.html",
+    "name": "approval",
+    "width": 452,
+    "height": 900
+  },
+  {
+    "file": "approval-full.html",
+    "name": "approval-full",
+    "width": 1100,
+    "height": 900
+  },
+  {
+    "file": "replies.html",
+    "name": "replies",
+    "width": 1100,
+    "height": 1150
+  },
+  {
+    "file": "replies-select.html",
+    "name": "replies-select",
+    "width": 1100,
+    "height": 700
+  },
+  {
+    "file": "replies-group.html",
+    "name": "replies-group",
+    "width": 1100,
+    "height": 1150
+  },
+  {
+    "file": "replies-small.html",
+    "name": "replies-small",
+    "width": 452,
+    "height": 950
+  },
+  {
+    "file": "rules.html",
+    "name": "rules",
+    "width": 1100,
+    "height": 1800
+  },
+  {
+    "file": "rules-small.html",
+    "name": "rules-small",
+    "width": 452,
+    "height": 2700
+  }
+]

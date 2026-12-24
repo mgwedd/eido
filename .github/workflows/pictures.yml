@@ -1,0 +1,29 @@
+name: pictures
+on:
+  push:
+    branches: [wip/texts-pictures]
+permissions:
+  contents: write
+jobs:
+  shoot:
+    if: github.event.head_commit.message != 'pictures'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          mkdir pages out && tar xJf pages.txz -C pages
+          jq -r '.[] | [.file, .name, .width, .height] | @tsv' shots.json |
+          while IFS=$'\t' read -r file name width height; do
+            for mode in light dark; do
+              suffix=""; [ "$mode" = dark ] && suffix="#dark"
+              google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
+                --force-device-scale-factor=2 --window-size="$width,$height" --virtual-time-budget=5000 \
+                --screenshot="out/$name-$mode.png" "file://$PWD/pages/$file$suffix" 2>/dev/null </dev/null || true
+            done
+          done
+          ls -la out
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add out && git commit -qm pictures && git push
