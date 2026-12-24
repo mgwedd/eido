@@ -267,11 +267,10 @@ export function extractIntentFreeText(intent: Intent): string[] {
       const val = args[key]
       if (typeof val === "string" && val.trim()) texts.push(val)
     }
-    if (Array.isArray(args.checklist)) {
-      for (const item of args.checklist) {
-        if (typeof item === "string" && item.trim()) texts.push(item)
-      }
-    }
+    for (const list of [args.checklist, args.tags])
+      if (Array.isArray(list))
+        for (const item of list)
+          if (typeof item === "string" && item.trim()) texts.push(item)
   }
   return texts
 }

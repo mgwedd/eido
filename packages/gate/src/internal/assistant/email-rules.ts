@@ -463,11 +463,17 @@ const people = (layers: EmailAccess["layers"]) =>
     layer.groups.filter((group) => group.kind !== "topic")
   )
 
-/** Whether a line that lets this party go ahead names the address itself, not only its domain. */
-function namesAddress({ layers, party }: EmailAccess, address: string) {
+/**
+ * Whether a line that lets this party go ahead names exactly this address or domain. A line for a
+ * company covers its subdomains too, but the owner did not write those, so one is not let through
+ * on its own.
+ */
+function names({ layers, party }: EmailAccess, wanted: string) {
   return people(layers).some(
     (group) =>
-      group.match.some((entry) => entry.toLowerCase() === address) &&
+      group.match.some(
+        (entry) => entry.toLowerCase().replace(/^@/, "") === wanted
+      ) &&
       layers.some((layer) =>
         layer.lines.some(
           (line) =>
@@ -496,12 +502,12 @@ function judge(
   )
   const listed = actFrom.startsWith("group:")
   if (act < 2) return { hold: listed ? "listed_ask" : "asks" }
-  if (listed && namesAddress(access, address)) return { rule: "listed" }
+  if (listed && names(access, address)) return { rule: "listed" }
   const made = madeOf(confirmed, domain)
   // Anyone can have an address at a personal domain, so a line for the whole of one is not enough.
   if (isPersonalDomain(domain) || made === "personal")
     return { hold: "personal" }
-  if (listed) return { rule: "listed" }
+  if (listed && names(access, domain)) return { rule: "listed" }
   if (made === "business" && known.has(address))
     return { rule: "known_address" }
   const knownDomains = [
