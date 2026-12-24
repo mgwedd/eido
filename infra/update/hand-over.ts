@@ -49,9 +49,8 @@ export function isSplitPlane(
 ): boolean {
   const own = env["EIDO_STACK_PLANE"]
   return (
-    (own === undefined
-      ? parseEnv(stackEnv ?? "")["EIDO_STACK_PLANE"]
-      : own) === "split"
+    (own === undefined ? parseEnv(stackEnv ?? "")["EIDO_STACK_PLANE"] : own) ===
+    "split"
   )
 }
 

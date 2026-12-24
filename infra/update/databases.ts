@@ -13,6 +13,8 @@ import {
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
+import type { GateAuditAction } from "@eido/schemas"
+
 import { copyDatabase } from "../backup/copy-database.ts"
 import { syncPath } from "./files.ts"
 import type { DatabaseState } from "./journal.ts"
@@ -50,6 +52,47 @@ export function databaseState(path: string): DatabaseState {
             head: [row["seq"], row["detail_hash"], row["prev_hash"]].join(":"),
           }),
     }
+  } finally {
+    db.close()
+  }
+}
+
+/** What a start writes in the audit log by itself: that it read its rules, and how the keychain was. */
+const STARTING: readonly GateAuditAction[] = [
+  "policy.loaded",
+  "policy.rejected",
+  "policy.sensitivity.rejected",
+  "owner_config.loaded",
+  "owner_config.rejected",
+  "control.keychain_locked",
+  "control.keychain_lock_cleared",
+]
+
+/**
+ * Whether the audit log at `path` still holds `head`, with nothing after it but the rows a start
+ * writes by itself. Then nothing was approved, sent or signed since, and an older copy forgets nothing.
+ */
+export function startedOnly(path: string, head: string | undefined): boolean {
+  if (databaseState(path).head === head) return true
+  if (!existsSync(path)) return false
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5_000 })
+  try {
+    const [seq = "0", ...hashes] = (head ?? "").split(":")
+    if (head !== undefined) {
+      const row = db
+        .prepare("SELECT detail_hash, prev_hash FROM audit_log WHERE seq = ?")
+        .get(Number(seq))
+      if (
+        [row?.["detail_hash"], row?.["prev_hash"]].join(":") !==
+        hashes.join(":")
+      )
+        return false
+    }
+    const known: readonly string[] = STARTING
+    return db
+      .prepare("SELECT DISTINCT action FROM audit_log WHERE seq > ?")
+      .all(Number(seq))
+      .every(({ action }) => known.includes(String(action)))
   } finally {
     db.close()
   }
@@ -109,7 +152,10 @@ export const sameState = (a: DatabaseState, b: DatabaseState): boolean =>
  * file, so it is gone the moment the process is, however it ends: no lock of a dead runner is ever
  * left, and no process number has to be guessed about.
  */
-export function takeLock(path: string, waitMs = 5_000): (() => void) | undefined {
+export function takeLock(
+  path: string,
+  waitMs = 5_000
+): (() => void) | undefined {
   const db = new DatabaseSync(path, { timeout: waitMs })
   try {
     db.exec("BEGIN EXCLUSIVE")

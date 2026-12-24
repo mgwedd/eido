@@ -7,11 +7,7 @@ import {
 } from "@eido/schemas"
 
 import { ACTIONS_APP_ID } from "./checks.ts"
-import {
-  EMPTY_HISTORY,
-  type Found,
-  type History,
-} from "./history.ts"
+import { EMPTY_HISTORY, type Found, type History } from "./history.ts"
 import type { Journal } from "./journal.ts"
 import { offerPayload, type Credential } from "./offer.ts"
 import { createUpdateRoutes, type UpdateRouteDeps } from "./routes.ts"
@@ -208,9 +204,7 @@ describe("GET /update", () => {
     expect((await busy.view()).offer).toBeUndefined()
   })
 
-  it.each<
-    [StackUpdate["blocked"], Partial<UpdateRouteDeps>, Partial<Found>?]
-  >([
+  it.each<[StackUpdate["blocked"], Partial<UpdateRouteDeps>, Partial<Found>?]>([
     ["unsupported", { platform: "win32" }],
     ["split_plane", { plane: () => "split" }],
     ["no_login_agent", { agentLoaded: () => Promise.resolve(false) }],
@@ -408,9 +402,9 @@ describe("POST /update/start", () => {
     expect(
       (await revoked.call("POST", "/update/start", await revoked.sign())).status
     ).toBe(403)
-    expect(
-      (await s.call("POST", "/update/start", await s.sign())).status
-    ).toBe(202)
+    expect((await s.call("POST", "/update/start", await s.sign())).status).toBe(
+      202
+    )
   })
 
   it("refuses a body that is none, and a Mac that cannot update itself", async () => {
@@ -430,9 +424,9 @@ describe("POST /update/start", () => {
 
   it("says busy when the terminal's update got ahead", async () => {
     const s = setUp({ history, deps: { createJournal: () => false } })
-    expect(
-      (await s.call("POST", "/update/start", await s.sign())).status
-    ).toBe(409)
+    expect((await s.call("POST", "/update/start", await s.sign())).status).toBe(
+      409
+    )
     expect(s.events).toEqual(["history"])
   })
 })

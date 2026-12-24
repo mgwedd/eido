@@ -136,8 +136,8 @@ describe("whether app/ can be trusted", () => {
       ...good(),
       [path]: facts,
     }
-    expect(() =>
-      currentVersion(layout, (asked) => all[asked], 501)
-    ).toThrow(message)
+    expect(() => currentVersion(layout, (asked) => all[asked], 501)).toThrow(
+      message
+    )
   })
 })

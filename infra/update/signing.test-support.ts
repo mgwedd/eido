@@ -79,10 +79,14 @@ export function signUpdate(
       credentialId: CREDENTIAL_ID,
       authenticatorData: authenticator.toString("base64url"),
       clientDataJSON: client.toString("base64url"),
-      signature: sign("sha256", Buffer.concat([authenticator, sha256(client)]), {
-        key: device.privateKey,
-        dsaEncoding: "der",
-      }).toString("base64url"),
+      signature: sign(
+        "sha256",
+        Buffer.concat([authenticator, sha256(client)]),
+        {
+          key: device.privateKey,
+          dsaEncoding: "der",
+        }
+      ).toString("base64url"),
     },
   }
 }

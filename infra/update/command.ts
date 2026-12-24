@@ -37,11 +37,18 @@ export const createCommand =
         signalAll("SIGTERM")
         setTimeout(() => signalAll("SIGKILL"), GRACE_MS).unref()
       }
-      const clock = awakeClock({ now: Date.now, sleep: () => Promise.resolve() })
+      const clock = awakeClock({
+        now: Date.now,
+        sleep: () => Promise.resolve(),
+      })
       const started = clock.now()
-      const timer = setInterval(() => {
-        if (clock.now() - started >= options.timeoutMs) stop("it took too long")
-      }, Math.min(TICK_MS, options.timeoutMs))
+      const timer = setInterval(
+        () => {
+          if (clock.now() - started >= options.timeoutMs)
+            stop("it took too long")
+        },
+        Math.min(TICK_MS, options.timeoutMs)
+      )
       const aborted = () => stop("it was stopped")
       if (options.signal?.aborted === true) aborted()
       options.signal?.addEventListener("abort", aborted)

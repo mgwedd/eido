@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
   databaseState,
+  startedOnly,
   lockHeld,
   restoreDatabase,
   saveDatabase,
@@ -70,6 +71,30 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     expect(databaseState(path).schema).toBe("4.12")
     change("DELETE FROM audit_log")
     expect(databaseState(path)).toEqual({ there: true, schema: "4.12" })
+  })
+
+  it("knows a start from anything the owner or eido decided since", () => {
+    const log = (seq: number, action: string) =>
+      change(
+        `INSERT INTO audit_log (seq, action, detail_hash, prev_hash) VALUES (${String(seq)}, '${action}', 'c', 'd')`
+      )
+    expect(startedOnly(path, undefined)).toBe(true)
+    expect(startedOnly(path, "1:a:b")).toBe(false)
+    change(GATE)
+    change("ALTER TABLE audit_log ADD COLUMN action TEXT")
+    expect(startedOnly(path, "1:a:b")).toBe(true)
+    log(2, "policy.loaded")
+    log(3, "control.keychain_locked")
+    expect(startedOnly(path, "1:a:b")).toBe(true)
+    // The log it was compared with is not this one.
+    expect(startedOnly(path, "1:a:x")).toBe(false)
+    expect(startedOnly(path, "9:a:b")).toBe(false)
+    // The first row has no name that a start writes.
+    expect(startedOnly(path, undefined)).toBe(false)
+    log(4, "intent.approved")
+    log(5, "policy.loaded")
+    expect(startedOnly(path, "1:a:b")).toBe(false)
+    expect(startedOnly(path, "4:c:d")).toBe(true)
   })
 
   it("comes back as it was, whatever the new version did and left behind", () => {

@@ -16,10 +16,7 @@ export function repoint(
   ).exec(plist)?.[1]
   const after = escapeXml(root)
   if (before === undefined || before === after) return undefined
-  return plist.replaceAll(
-    `<string>${before}/infra/`,
-    `<string>${after}/infra/`
-  )
+  return plist.replaceAll(`<string>${before}/infra/`, `<string>${after}/infra/`)
 }
 
 /** The llama.cpp release a model.lock pins. */

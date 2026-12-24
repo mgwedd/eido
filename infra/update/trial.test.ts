@@ -48,10 +48,7 @@ function setUp(
     )
   }
   const run = (check = false, journal: Journal | undefined = trying) =>
-    trial(
-      { ...w.deps, fetch, repoRoot: ROOT, journal: () => journal },
-      check
-    )
+    trial({ ...w.deps, fetch, repoRoot: ROOT, journal: () => journal }, check)
   return { w, run }
 }
 
@@ -96,7 +93,11 @@ describe("a trial", () => {
       { gate: { ok: false, schema: 1, problem: "checkpoint" } },
       "did_not_start",
     ],
-    ["core, without a word", { core: { ok: false, schema: 1 } }, "did_not_start"],
+    [
+      "core, without a word",
+      { core: { ok: false, schema: 1 } },
+      "did_not_start",
+    ],
     ["an answer that is none", { core: { fine: true } }, "did_not_answer"],
     [
       "another version that answers",

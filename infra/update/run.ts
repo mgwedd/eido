@@ -71,6 +71,8 @@ export type Mac = {
   /** Who still listens on eido's ports. */
   portsInUse: () => Promise<string[]>
   databaseState: (name: DatabaseName) => DatabaseState
+  /** Whether the gate's audit log holds nothing after `head` but what a start writes by itself. */
+  startedOnly: (head: string | undefined) => boolean
   saveDatabase: (name: DatabaseName, id: string) => void
   restoreDatabase: (name: DatabaseName, id: string, was: DatabaseState) => void
   /** Runs the new version's trial to its end; what went wrong, or undefined. */
@@ -133,15 +135,17 @@ export type Outcome = UpdateLast["result"] | "waiting"
 /** The part after `trying` that decides over the databases, on its own so it can be read alone. */
 export function wayBackFromLive(
   copied: DatabaseStates,
-  tried: DatabaseStates,
-  now: DatabaseStates
+  now: DatabaseStates,
+  startedOnly: boolean
 ): "keep" | "restore" | "stay" {
-  const same = DATABASES.every((name) => copied[name].schema === now[name].schema)
+  const same = DATABASES.every(
+    (name) => copied[name].schema === now[name].schema
+  )
   // The version before can read them as they are, with all that was written since.
   if (same && DATABASES.every((name) => copied[name].there === now[name].there))
     return "keep"
   // Every approval, send and signed change is a row of the gate's audit log.
-  return now.gate.head === tried.gate.head ? "restore" : "stay"
+  return startedOnly ? "restore" : "stay"
 }
 
 export function createRun(mac: Mac) {
@@ -253,7 +257,10 @@ export function createRun(mac: Mac) {
         )
       }
       if (!(await mac.fetch(journal)))
-        throw new UpdateFailure("download_failed", "could not fetch the version")
+        throw new UpdateFailure(
+          "download_failed",
+          "could not fetch the version"
+        )
       if (!(await mac.updatable(journal.commit)))
         throw new UpdateFailure(
           "build_failed",
@@ -303,7 +310,10 @@ export function createRun(mac: Mac) {
       const failed = await mac.trial(journal.commit)
       await mac.stopStack()
       if (failed !== undefined)
-        throw new UpdateFailure(failed, "the new version did not pass its trial")
+        throw new UpdateFailure(
+          failed,
+          "the new version did not pass its trial"
+        )
       const tried = states()
       await stopEverything(true)
       journal = enter({ ...journal, tried, committed: true }, "starting")
@@ -338,7 +348,11 @@ export function createRun(mac: Mac) {
     try {
       await stopEverything(false)
       if (copied !== undefined && tried !== undefined)
-        way = wayBackFromLive(copied, tried, states())
+        way = wayBackFromLive(
+          copied,
+          states(),
+          mac.startedOnly(tried.gate.head)
+        )
     } catch (error) {
       mac.out(`update: ${messageOf(error)}`)
     }
@@ -370,7 +384,10 @@ export function createRun(mac: Mac) {
         for (const name of DATABASES) {
           mac.restoreDatabase(name, id, copied[name])
           const now = mac.databaseState(name)
-          if (now.schema !== copied[name].schema || now.head !== copied[name].head)
+          if (
+            now.schema !== copied[name].schema ||
+            now.head !== copied[name].head
+          )
             throw new UpdateFailure(
               "database_failed",
               `the ${name} database is not as it was copied`

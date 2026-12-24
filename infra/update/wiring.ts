@@ -133,11 +133,7 @@ const createJournal =
     return createWhole(layout.journal, formatJournal(journal))
   }
 
-const start = (
-  stack: Deps,
-  layout: AppLayout,
-  fresh: boolean
-): number =>
+const start = (stack: Deps, layout: AppLayout, fresh: boolean): number =>
   startRunner({
     repoRoot: stack.repoRoot,
     nodePath: stack.nodePath,
@@ -168,8 +164,7 @@ export function supervisorUpdates(options: {
     makeApp(layout)
     writeWhole(layout.history, formatHistory(history))
   }
-  const run = (isFresh: boolean) =>
-    void start(stack, layout, isFresh)
+  const run = (isFresh: boolean) => void start(stack, layout, isFresh)
   const checkout = checkoutOf(stack.repoRoot)
   return {
     routes: createUpdateRoutes({
@@ -201,7 +196,10 @@ export function supervisorUpdates(options: {
       stepsDone: () =>
         readStepsDone(
           readText(
-            join(stackDirOf(stack.platform, stack.env, stack.home), "setup.json")
+            join(
+              stackDirOf(stack.platform, stack.env, stack.home),
+              "setup.json"
+            )
           )
         ),
       webAuthn: async () => {
@@ -318,11 +316,7 @@ export const runInstalled = (
   new Promise((resolve) => {
     const child = spawn(
       stack.nodePath,
-      [
-        "--disable-warning=ExperimentalWarning",
-        installedBin(layout),
-        ...argv,
-      ],
+      ["--disable-warning=ExperimentalWarning", installedBin(layout), ...argv],
       { stdio: "inherit" }
     )
     child.once("exit", (code) => resolve(code ?? 1))

@@ -90,8 +90,7 @@ export function createUpdateRoutes(deps: UpdateRouteDeps) {
   async function view(): Promise<StackUpdate> {
     const { history, journal } = deps.state()
     const running = deps.running()
-    const found =
-      history.found?.from === running ? history.found : undefined
+    const found = history.found?.from === running ? history.found : undefined
     const block = await blocked(found?.node)
     const installed = history.installed
     return {
@@ -189,7 +188,8 @@ export function createUpdateRoutes(deps: UpdateRouteDeps) {
       return refuse(400, "invalid_body", "the body is not JSON")
     }
     const checked = validateStackUpdateStart(body)
-    if (!checked.ok) return refuse(400, "invalid_body", checked.errors.join("; "))
+    if (!checked.ok)
+      return refuse(400, "invalid_body", checked.errors.join("; "))
     const { history, journal } = deps.state()
     if (journal !== undefined || looking !== undefined)
       return refuse(409, "busy", "an update or a look for one is running")

@@ -182,7 +182,8 @@ posix("the supervisor's part", () => {
     const { offer } = await view()
     expect(offer?.commit).toBe(NEW)
     // The real key check, against a database that has no such key.
-    const { signUpdate, createDevice } = await import("./signing.test-support.ts")
+    const { signUpdate, createDevice } =
+      await import("./signing.test-support.ts")
     const { offerPayload } = await import("./offer.ts")
     if (offer === undefined) throw new Error("no offer")
     const refused = await updates.routes.handle(
@@ -276,8 +277,8 @@ posix("stack update and stack trial", () => {
     }
     expect(await updateMain(["update"], real)).toBe(0)
     expect(await runInstalled(layout, real, ["status"])).toBe(9)
-    expect(
-      await runInstalled(layout, { nodePath: "/no/such/node" }, [])
-    ).toBe(127)
+    expect(await runInstalled(layout, { nodePath: "/no/such/node" }, [])).toBe(
+      127
+    )
   })
 })

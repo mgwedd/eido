@@ -45,6 +45,8 @@ export type Version = {
 type Database = {
   schema: number
   rows: string[]
+  /** The gate's audit log: "start" is a row every live start writes. */
+  log: string[]
   /** Only half written: nothing may run on it. */
   torn: boolean
 }
@@ -77,7 +79,12 @@ export function createWorld(
   const layout = options.layout ?? "installed"
   const agentInstalled = options.agent ?? true
   const from = "from" in options ? options.from : OLD
-  const fresh = (rows: string[]): Database => ({ schema: 1, rows, torn: false })
+  const fresh = (rows: string[]): Database => ({
+    schema: 1,
+    rows,
+    log: [...rows],
+    torn: false,
+  })
   const disk = {
     journal: undefined as string | undefined,
     history: undefined as string | undefined,
@@ -136,6 +143,7 @@ export function createWorld(
   const clone = (database: Database): Database => ({
     ...database,
     rows: [...database.rows],
+    log: [...database.log],
   })
 
   /** Starts gate, core and web of a version on the databases as they are. */
@@ -154,6 +162,7 @@ export function createWorld(
       disk.databases[name] = {
         schema: Math.max(version.schema, database?.schema ?? 0),
         rows: database?.rows ?? [],
+        log: database?.log ?? [],
         torn: version.migrates !== undefined,
       }
       if (version.migrates === "fails") return "database_failed"
@@ -161,9 +170,11 @@ export function createWorld(
     }
     if (trial) memory.trial = commit
     else memory.stack = commit
+    if (!trial) disk.databases.gate?.log.push("start")
     if (!trial && version.live?.startsWith("records") === true) {
       const row = `approved in ${commit.slice(0, 1)}`
       disk.databases.gate?.rows.push(row)
+      disk.databases.gate?.log.push(row)
       promised.push(row)
     }
     return undefined
@@ -292,14 +303,11 @@ export function createWorld(
       return Promise.resolve()
     },
     stopStack: () => {
-      step(
-        "stop",
-        () => {
-          memory.stack = undefined
-          memory.trial = undefined
-          memory.half = false
-        }
-      )
+      step("stop", () => {
+        memory.stack = undefined
+        memory.trial = undefined
+        memory.half = false
+      })
       return Promise.resolve()
     },
     portsInUse: () =>
@@ -316,9 +324,13 @@ export function createWorld(
       return {
         there: true,
         schema: String(database.schema),
-        ...(name === "gate" ? { head: String(database.rows.length) } : {}),
+        ...(name === "gate" ? { head: String(database.log.length) } : {}),
       }
     },
+    startedOnly: (head) =>
+      (live("gate")?.log ?? [])
+        .slice(Number(head ?? 0))
+        .every((row) => row === "start"),
     saveDatabase: (name, id) =>
       step(
         `copy ${name}`,
@@ -326,8 +338,7 @@ export function createWorld(
           if (options.copyFails === "disk_full")
             throw Object.assign(new Error("full"), { code: "ENOSPC" })
           const database = live(name)
-          if (memory.stack !== undefined)
-            problems.push("copied while eido ran")
+          if (memory.stack !== undefined) problems.push("copied while eido ran")
           if (database !== undefined)
             disk.copies.set(`${id}/${name}`, clone(database))
         },
@@ -490,7 +501,11 @@ export function createWorld(
     },
     /** The supervisor's timer, or the parent of a runner that died: whoever sees it goes on. */
     settle: async (): Promise<void> => {
-      for (let tries = 0; turn() !== "go" || disk.journal !== undefined; tries++) {
+      for (
+        let tries = 0;
+        turn() !== "go" || disk.journal !== undefined;
+        tries++
+      ) {
         if (tries > 20) throw new Error("the update never ended")
         if (turn() === "recover" || tries > 0) await go(false)
         now += 31 * 60_000

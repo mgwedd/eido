@@ -25,17 +25,19 @@ export type TrialDeps = Deps & {
 }
 
 /** The last line of a trial that failed, which the runner reads. */
-export const TRIAL_LINE = /^trial: (did_not_start|database_failed|did_not_answer)$/m
+export const TRIAL_LINE =
+  /^trial: (did_not_start|database_failed|did_not_answer)$/m
 
 const trialUrl = (spec: ProcessSpec): string =>
-  spec.name === "web" ? spec.healthUrl : `http://${LOOPBACK}:${String(spec.port)}/trial`
+  spec.name === "web"
+    ? spec.healthUrl
+    : `http://${LOOPBACK}:${String(spec.port)}/trial`
 
-async function ask(
-  fetch: Fetch,
-  url: string
-): Promise<StackTrial | undefined> {
+async function ask(fetch: Fetch, url: string): Promise<StackTrial | undefined> {
   try {
-    const checked = validateStackTrial(JSON.parse(await (await fetch(url)).text()))
+    const checked = validateStackTrial(
+      JSON.parse(await (await fetch(url)).text())
+    )
     return checked.ok ? checked.value : undefined
   } catch {
     return undefined

@@ -294,9 +294,7 @@ if [ "$1" = install ]; then mkdir -p node_modules; else mkdir -p apps/web/.next;
   })
   const calls = () => {
     const path = join(dir, "calls")
-    return existsSync(path)
-      ? readFileSync(path, "utf8").trim().split("\n")
-      : []
+    return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n") : []
   }
   const journal = (change: Partial<Journal> = {}): Journal => ({
     format: 1,

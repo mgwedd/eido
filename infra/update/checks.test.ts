@@ -50,7 +50,10 @@ describe("GitHub's checks of a commit", () => {
     ["wait when there are none yet", [], { kind: "waiting" }],
     [
       "wait while one still runs",
-      [check(), check({ name: "mac", status: "in_progress", conclusion: null })],
+      [
+        check(),
+        check({ name: "mac", status: "in_progress", conclusion: null }),
+      ],
       { kind: "waiting" },
     ],
     [

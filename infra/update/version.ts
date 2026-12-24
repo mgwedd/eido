@@ -8,11 +8,9 @@ import { readText, writeWhole } from "./files.ts"
 import { versionOf } from "./layout.ts"
 
 /** Inside node_modules, which git ignores, so the directory still is exactly its commit. */
-const markOf = (dir: string): string =>
-  join(dir, "node_modules", ".eido-built")
+const markOf = (dir: string): string => join(dir, "node_modules", ".eido-built")
 
-const webEnvOf = (dir: string): string =>
-  join(dir, "apps", "web", ".env.local")
+const webEnvOf = (dir: string): string => join(dir, "apps", "web", ".env.local")
 
 /** The build bakes a few of these settings in, so a change to them needs a new one. */
 const digest = (webEnv: string): string =>

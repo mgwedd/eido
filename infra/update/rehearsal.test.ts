@@ -24,19 +24,27 @@ const view = async (): Promise<StackUpdate> => {
 
 /** The update that ran is over and the supervisor launchd runs answers again. */
 const over = (result: string) =>
-  until(`the end "${result}" (log: ${mac.log().slice(-1500)})`, 40_000, async () => {
-    try {
-      const { run, last } = await view()
-      return run === undefined && last?.result === result
-    } catch {
-      return false
+  until(
+    `the end "${result}" (log: ${mac.log().slice(-1500)})`,
+    40_000,
+    async () => {
+      try {
+        const { run, last } = await view()
+        return run === undefined && last?.result === result
+      } catch {
+        return false
+      }
     }
-  })
+  )
 
 /** Looks, signs the offer with the owner's key and starts it; the answer. */
 async function approve() {
   await mac.ask("POST", "/update/look")
-  await until("an offer", 15_000, async () => (await view()).offer !== undefined)
+  await until(
+    "an offer",
+    15_000,
+    async () => (await view()).offer !== undefined
+  )
   const { offer } = await view()
   if (offer === undefined) throw new Error("no offer")
   return {
@@ -58,7 +66,11 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     // Today's layout: the login agent runs the checkout.
     const installed = mac.stack("install")
     expect(installed, installed.text).toMatchObject({ code: 0 })
-    await until("the checkout's eido", 30_000, async () => (await mac.served()) === first)
+    await until(
+      "the checkout's eido",
+      30_000,
+      async () => (await mac.served()) === first
+    )
     mac.enrol(device)
   }, 60_000)
 
@@ -155,9 +167,7 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     mac.checks.set(good, "success")
     expect((await approve()).answer.status).toBe(202)
     const workers = () =>
-      mac
-        .processes()
-        .filter((pid) => mac.commandLine(pid).includes("--worker"))
+      mac.processes().filter((pid) => mac.commandLine(pid).includes("--worker"))
     await until("the runner", 15_000, () => workers().length > 0)
     for (const pid of workers()) process.kill(pid, "SIGKILL")
     // Its parent starts it again, and it says what it can vouch for.

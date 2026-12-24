@@ -32,6 +32,7 @@ import { ANSWER_MS, MAX_ANSWER_BYTES, type Ask } from "./checks.ts"
 import { createCommand } from "./command.ts"
 import {
   databaseState,
+  startedOnly,
   restoreDatabase,
   saveDatabase,
   takeLock,
@@ -57,11 +58,7 @@ import {
 import { MODEL_FILES } from "./notes.ts"
 import { stillGood } from "./offer.ts"
 import { UpdateFailure, type Mac } from "./run.ts"
-import {
-  createSource,
-  ENGINE_FILE,
-  type Source,
-} from "./source.ts"
+import { createSource, ENGINE_FILE, type Source } from "./source.ts"
 import { TRIAL_LINE } from "./trial.ts"
 import { adoptWebEnv, isBuilt, linkWebEnv, markBuilt } from "./version.ts"
 
@@ -218,7 +215,9 @@ export async function cleanVersions(
 }
 
 /** The gate's control socket, asked whether its checkpoint holds; undefined when it does not answer. */
-export const askCheckpoint = (socketPath: string): Promise<boolean | undefined> =>
+export const askCheckpoint = (
+  socketPath: string
+): Promise<boolean | undefined> =>
   new Promise((resolve) => {
     const nothing = () => resolve(undefined)
     const call = request(
@@ -347,7 +346,9 @@ export function realMac(options: MacOptions): Mac {
       )
       if (loaded.code === 0) return
     }
-    stack.out(`update: launchd did not take ${label} back; run its install again`)
+    stack.out(
+      `update: launchd did not take ${label} back; run its install again`
+    )
   }
 
   return {
@@ -402,10 +403,10 @@ export function realMac(options: MacOptions): Mac {
       if (kind === "app" && !(await source.has(commit))) return false
       if (checkout === undefined) return true
       adoptWebEnv(checkout, layout.webEnv)
-      return await source.fetchFromCheckout(
-        checkout,
-        [commit, ...(from === undefined ? [] : [from])]
-      )
+      return await source.fetchFromCheckout(checkout, [
+        commit,
+        ...(from === undefined ? [] : [from]),
+      ])
     },
     updatable: (commit) => source.updatable(commit),
     built: async (commit) =>
@@ -501,6 +502,7 @@ export function realMac(options: MacOptions): Mac {
     },
     portsInUse: () => busyPorts(stack.exec, portsOf(config()), stack.platform),
     databaseState: (name) => databaseState(paths[name]),
+    startedOnly: (head) => startedOnly(paths.gate, head),
     saveDatabase: (name, id) =>
       saveDatabase(paths[name], join(layout.backup, id, `${name}.db`)),
     restoreDatabase: (name, id, was) =>
@@ -528,11 +530,7 @@ export function realMac(options: MacOptions): Mac {
         (await installAgent({ ...stack, repoRoot: layout.current })) === 0
       )
         return
-      const run = await runStack(
-        versionDir(layout, commit),
-        ["boot"],
-        START_MS
-      )
+      const run = await runStack(versionDir(layout, commit), ["boot"], START_MS)
       if (run.code !== 0)
         throw new UpdateFailure("did_not_start", "eido did not start")
     },

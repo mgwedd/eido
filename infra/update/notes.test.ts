@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { FEATURES } from "@eido/schemas"
+import { FEATURES, stepNotes } from "@eido/schemas"
 
 import {
   describe as describeVersion,
@@ -14,7 +14,6 @@ import {
   newsBetween,
   nodeNeeded,
   parseSteps,
-  stepNotes,
 } from "./notes.ts"
 import { NEW, OLD } from "./test-support.ts"
 
@@ -60,8 +59,13 @@ describe("what the owner will be asked afterwards", () => {
           note("texts/new"),
           note("mail/split", 1, { plane: "split" }),
           note("mail/mac", 1, { platform: "darwin" }),
+          { ...note("mail/extra"), optional: true },
         ],
-        known: [note("mail/sign-in"), note("mail/known"), note("texts/skipped")],
+        known: [
+          note("mail/sign-in"),
+          note("mail/known"),
+          note("texts/skipped"),
+        ],
         done: [done("mail/sign-in"), done("texts/skipped", 1, "skipped")],
         install: MAC,
       })
@@ -84,13 +88,18 @@ describe("what the owner will be asked afterwards", () => {
       parseSteps(
         JSON.stringify([
           note("a/b", 1, { platform: "darwin", plane: "single" }),
+          { ...note("a/d"), optional: true },
           7,
           { step: "a/c", version: "1", title: "x" },
           { step: "a/c", version: 1, title: "\u0007" },
         ])
       )
-    ).toEqual([note("a/b", 1, { platform: "darwin", plane: "single" })])
-    for (const text of [undefined, "{", "{}"]) expect(parseSteps(text)).toEqual([])
+    ).toEqual([
+      note("a/b", 1, { platform: "darwin", plane: "single" }),
+      { ...note("a/d"), optional: true, only: {} },
+    ])
+    for (const text of [undefined, "{", "{}"])
+      expect(parseSteps(text)).toEqual([])
   })
 })
 

@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import {
-  installedBin,
-  isSplitPlane,
-  routeOf,
-  type Route,
-} from "./hand-over.ts"
+import { installedBin, isSplitPlane, routeOf, type Route } from "./hand-over.ts"
 import { appLayout } from "./layout.ts"
 import { NEW } from "./test-support.ts"
 

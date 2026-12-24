@@ -59,7 +59,9 @@ export function createOffers(now: () => number) {
     standing(payload: string): Offer | undefined {
       if (held === undefined) return undefined
       const left = held.until - now()
-      return left > 0 && left <= OFFER_MS && offerPayload(held.offer) === payload
+      return left > 0 &&
+        left <= OFFER_MS &&
+        offerPayload(held.offer) === payload
         ? held.offer
         : undefined
     },

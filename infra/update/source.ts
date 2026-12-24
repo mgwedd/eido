@@ -143,7 +143,8 @@ export function createSource(deps: SourceDeps) {
       "--template=",
       layout.repo,
     ])
-    if (made.code !== 0) throw new Error(`git init failed: ${made.stderr.trim()}`)
+    if (made.code !== 0)
+      throw new Error(`git init failed: ${made.stderr.trim()}`)
     deps.clearStaleLocks()
   }
 
@@ -227,9 +228,7 @@ export function createSource(deps: SourceDeps) {
 
     /** Whether `older` is in the history of `newer`; false when the mirror lacks either. */
     async isAncestor(older: string, newer: string): Promise<boolean> {
-      const run = await git(
-        inRepo("merge-base", "--is-ancestor", older, newer)
-      )
+      const run = await git(inRepo("merge-base", "--is-ancestor", older, newer))
       return run.code === 0
     },
 

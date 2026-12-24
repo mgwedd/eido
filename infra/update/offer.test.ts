@@ -67,7 +67,9 @@ describe("the offer", () => {
     // One at a time: the one before is gone with it.
     expect(made.standing(offerPayload(first))).toBeUndefined()
     expect(made.standing(offerPayload(second))).toBe(second)
-    expect(made.for({ ...found, commit: "c".repeat(40) }).id).not.toBe(second.id)
+    expect(made.for({ ...found, commit: "c".repeat(40) }).id).not.toBe(
+      second.id
+    )
   })
 
   it("stands for half an hour, for exactly its own text, and not after it was used", () => {
@@ -77,9 +79,7 @@ describe("the offer", () => {
     const payload = offerPayload(offer)
     expect(made.standing(payload)).toBe(offer)
     expect(made.standing(`${payload} `)).toBeUndefined()
-    expect(
-      made.standing(payload.replace(NEW, "c".repeat(40)))
-    ).toBeUndefined()
+    expect(made.standing(payload.replace(NEW, "c".repeat(40)))).toBeUndefined()
     pass(OFFER_MS - 1)
     expect(made.standing(payload)).toBe(offer)
     pass(1)
@@ -128,24 +128,14 @@ describe("the owner's signature", () => {
       key,
       "wrong_challenge",
     ],
-    [
-      "over another change",
-      { target: "policy:auto" },
-      key,
-      "wrong_challenge",
-    ],
+    ["over another change", { target: "policy:auto" }, key, "wrong_challenge"],
     [
       "from another page",
       { origin: "https://node.example.ts.net" },
       key,
       "wrong_origin",
     ],
-    [
-      "for another host",
-      { rpId: "evil.example.invalid" },
-      key,
-      "wrong_rp_id",
-    ],
+    ["for another host", { rpId: "evil.example.invalid" }, key, "wrong_rp_id"],
     ["without a person", { flags: 0x04 }, key, "user_not_present"],
     ["without Face ID or a code", { flags: 0x01 }, key, "user_not_verified"],
     ["of a new key", { type: "webauthn.create" }, key, "wrong_type"],
@@ -349,8 +339,18 @@ describe("looking for a newer version", () => {
       { [NEW]: "failure" },
       "checks_failed",
     ],
-    ["is tested again", line([OLD, NEW]), { [NEW]: "running" }, "checks_waiting"],
-    ["cannot be asked about", line([OLD, NEW]), { [NEW]: 500 }, "github_refused"],
+    [
+      "is tested again",
+      line([OLD, NEW]),
+      { [NEW]: "running" },
+      "checks_waiting",
+    ],
+    [
+      "cannot be asked about",
+      line([OLD, NEW]),
+      { [NEW]: 500 },
+      "github_refused",
+    ],
     ["lost the network", line([OLD, NEW]), { [NEW]: "offline" }, "offline"],
     ["has no network", line([OLD, NEW], false), {}, "offline"],
   ])(

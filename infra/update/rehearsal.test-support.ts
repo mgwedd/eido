@@ -84,6 +84,8 @@ const serve = (table: Record<string, unknown>) =>
     res.statusCode = body === undefined ? 503 : 200
     res.end(JSON.stringify(body ?? {}))
   })
+if (!trial)
+  db.exec("INSERT INTO audit_log (action, detail_hash, prev_hash) VALUES ('policy.loaded', 'x', 'y')")
 if (how === "hangs") setInterval(() => undefined, 1000)
 else {
   serve(routes).listen(Number(env["EIDO_GATE_PHONE_PORT"]), "127.0.0.1")
@@ -339,10 +341,7 @@ export async function createRehearsal() {
   // Its script only takes the branch without a stored passphrase here, which any shell runs.
   change("stack/keychain-unlock.ts", '"/bin/zsh"', '"/bin/bash"')
   change("stack/config.ts", "readyTimeoutMs: 30_000", "readyTimeoutMs: 8_000")
-  write(
-    join(checkout, ".gitignore"),
-    "node_modules\n.next\n.next-*\n.env*\n"
-  )
+  write(join(checkout, ".gitignore"), "node_modules\n.next\n.next-*\n.env*\n")
   write(
     join(checkout, "package.json"),
     JSON.stringify({ private: true, type: "module", engines: { node: ">=24" } })
@@ -482,10 +481,9 @@ export async function createRehearsal() {
     enrol: (device: Device) => {
       const db = new DatabaseSync(databases.gate, { timeout: 5_000 })
       try {
-        db.prepare("INSERT INTO credentials VALUES (?, ?, 'passkey', NULL)").run(
-          CREDENTIAL_ID,
-          device.publicKey
-        )
+        db.prepare(
+          "INSERT INTO credentials VALUES (?, ?, 'passkey', NULL)"
+        ).run(CREDENTIAL_ID, device.publicKey)
       } finally {
         db.close()
       }

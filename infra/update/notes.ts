@@ -2,8 +2,9 @@
 // new version is run for this: its files are read as data, checked and capped.
 import {
   FEATURES,
+  stepNotes,
   validateWhatsNew,
-  type SetupFeature,
+  type StepNote,
   type WhatsNew,
 } from "@eido/schemas"
 
@@ -11,7 +12,7 @@ import type { Found } from "./history.ts"
 import type { Source } from "./source.ts"
 
 export const WHATS_NEW = "whats-new"
-/** Every step of the guided setup with its version, written from `FEATURES` by `pnpm`'s check. */
+/** Every step of the guided setup with its version (`scripts/setup-steps.ts` writes it). */
 export const STEPS_FILE = "steps.json"
 /** The files that hold the databases' migrations. A change in one is taken for a new migration. */
 export const MIGRATION_FILES = [
@@ -44,30 +45,19 @@ export function detailOf(subject: string): string {
   return plain(text.charAt(0).toUpperCase() + text.slice(1), 200)
 }
 
-export type StepNote = {
-  /** `<feature>/<step>` */
-  step: string
-  version: number
-  title: string
+/** A step as a version's own file gives it: what it is limited to may be new to this code. */
+export type ReadStep = Pick<
+  StepNote,
+  "step" | "version" | "title" | "optional"
+> & {
   only?: { platform?: string; plane?: string }
 }
-
-/** What `whats-new/steps.json` holds for `features`. */
-export const stepNotes = (features: readonly SetupFeature[]): StepNote[] =>
-  features.flatMap((feature) =>
-    feature.steps.map((step) => ({
-      step: `${feature.id}/${step.id}`,
-      version: step.version,
-      title: step.title,
-      ...(step.only === undefined ? {} : { only: { ...step.only } }),
-    }))
-  )
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 /** The step notes in `text`; none when it is missing or not what this code knows. */
-export function parseSteps(text: string | undefined): StepNote[] {
+export function parseSteps(text: string | undefined): ReadStep[] {
   let value: unknown
   try {
     value = JSON.parse(text ?? "")
@@ -77,7 +67,7 @@ export function parseSteps(text: string | undefined): StepNote[] {
   if (!Array.isArray(value)) return []
   return (value as unknown[]).flatMap((entry) => {
     if (!isRecord(entry)) return []
-    const { step, version, title, only } = entry
+    const { step, version, title, optional, only } = entry
     if (
       typeof step !== "string" ||
       typeof version !== "number" ||
@@ -91,6 +81,7 @@ export function parseSteps(text: string | undefined): StepNote[] {
         step,
         version,
         title: plain(title, 200),
+        ...(optional === true ? { optional } : {}),
         only: {
           ...(typeof limits["platform"] === "string"
             ? { platform: limits["platform"] }
@@ -109,11 +100,11 @@ export type StepDone = { step: string; version: number; state: string }
 
 /**
  * What will be asked of the owner after the update: steps they did that have a newer version, and
- * new steps of features they set up. `known` is every step the running version has.
+ * new steps that features they set up cannot do without. `known` is every step the running version has.
  */
 export function macSteps(input: {
-  target: readonly StepNote[]
-  known: readonly StepNote[]
+  target: readonly ReadStep[]
+  known: readonly ReadStep[]
   done: readonly StepDone[]
   install: { platform: string; plane: string }
 }): string[] {
@@ -130,11 +121,13 @@ export function macSteps(input: {
         (only?.platform ?? input.install.platform) === input.install.platform &&
         (only?.plane ?? input.install.plane) === input.install.plane
     )
-    .filter(({ step, version }) => {
+    .filter(({ step, version, optional }) => {
       const record = did.get(step)
       if (record !== undefined)
         return record.state === "done" && record.version < version
-      return !known.has(step) && used.has(step.split("/")[0])
+      return (
+        optional !== true && !known.has(step) && used.has(step.split("/")[0])
+      )
     })
     .map(({ title }) => title)
     .slice(0, MAX_STEPS)
@@ -208,7 +201,9 @@ export async function describe(
 }
 
 /** `engines.node` of a package.json. */
-export function nodeNeeded(packageJson: string | undefined): string | undefined {
+export function nodeNeeded(
+  packageJson: string | undefined
+): string | undefined {
   try {
     const value: unknown = JSON.parse(packageJson ?? "")
     const engines = isRecord(value) ? value["engines"] : undefined

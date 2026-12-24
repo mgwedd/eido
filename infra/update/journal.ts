@@ -59,7 +59,7 @@ export type Journal = {
   news: WhatsNew[]
   /** The databases as they were copied, before the new version touched them. */
   copied?: DatabaseStates
-  /** The same after the trial: the live gate wrote nothing while its audit log still ends here. */
+  /** The same after the trial: what the live gate wrote comes after this end of its audit log. */
   tried?: DatabaseStates
   /** The trial passed and the new version may go live. */
   committed?: true

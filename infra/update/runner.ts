@@ -103,4 +103,6 @@ export async function work(
 
 /** The runner's own words for the terminal, from `offset` on. */
 export const logFrom = (path: string, offset: number): string =>
-  Buffer.from(readText(path) ?? "", "utf8").subarray(offset).toString("utf8")
+  Buffer.from(readText(path) ?? "", "utf8")
+    .subarray(offset)
+    .toString("utf8")
