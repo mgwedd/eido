@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { ValidationResult } from "@eido/schemas"
+import type { GateAuditAction, ValidationResult } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import { ControlStateError, withControlView } from "./control-checkpoint"
@@ -59,7 +59,7 @@ export function ownerTable<T>(options: {
   /** A fixed table name from `control-db.ts`, never input. */
   table: `approved_${string}`
   /** The audit row's action. */
-  action: string
+  action: GateAuditAction
   validate: (value: unknown) => ValidationResult<T>
   /** The rules the schema cannot say; returns what is wrong, or undefined. */
   problem?: (value: T) => string | undefined

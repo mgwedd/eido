@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
+import { gateAuditActionLabel } from "@eido/schemas"
 import { append, verifyChain } from "./audit"
 import { openControlDb } from "./control-db"
 
@@ -28,7 +29,7 @@ function add(db: DatabaseSync, n: number) {
   for (let i = 0; i < n; i++) {
     last = append(db, {
       actor: "system",
-      action: "test.event",
+      action: "things.read.lists",
       target: `id-${i + 1}`,
       detailHash: EMPTY,
     })
@@ -56,11 +57,46 @@ describe("audit chain", () => {
     expect(verifyChain(db)).toEqual({ ok: true, rows: 100 })
   })
 
+  it("takes only an action Activity has words for", () => {
+    const db = openControlDb(":memory:")
+    const entry = { actor: "system", target: "c", detailHash: EMPTY }
+    // The typecheck fails here when `append` accepts an action with no label, and at the caller
+    // when a new action is written without adding one to `gate-audit-actions.ts`.
+    // @ts-expect-error: a new read has no label yet
+    append(db, { ...entry, action: "things.read.trash" })
+    append(db, { ...entry, action: "things.read.lists.failed.timeout" })
+    expect(
+      db
+        .prepare("SELECT action FROM audit_log ORDER BY seq")
+        .all()
+        .map((row) => gateAuditActionLabel(String(row["action"])))
+    ).toEqual([undefined, "Couldn't read Things lists"])
+  })
+
+  it("takes only an actor Activity knows", () => {
+    const db = openControlDb(":memory:")
+    const entry = {
+      action: "connector.connected",
+      target: "mail",
+      detailHash: EMPTY,
+    } as const
+    // The typecheck fails here when `append` accepts an actor Activity does not know.
+    // @ts-expect-error: the owner at the Mac is `owner`
+    append(db, { ...entry, actor: "admin" })
+    append(db, { ...entry, actor: "owner" })
+    expect(
+      db
+        .prepare("SELECT actor FROM audit_log ORDER BY seq")
+        .all()
+        .map((row) => row["actor"])
+    ).toEqual(["admin", "owner"])
+  })
+
   it("uses the given ts", () => {
     const db = openControlDb(":memory:")
     append(db, {
-      actor: "a",
-      action: "b",
+      actor: "system",
+      action: "execute",
       target: "c",
       detailHash: EMPTY,
       ts: "2026-01-01T00:00:00.000Z",
@@ -182,7 +218,12 @@ describe("audit chain", () => {
       EMPTY + "0",
     ]) {
       expect(() =>
-        append(db, { actor: "a", action: "b", target: "c", detailHash: bad })
+        append(db, {
+          actor: "system",
+          action: "execute",
+          target: "c",
+          detailHash: bad,
+        })
       ).toThrow(/detailHash/)
     }
     expect(verifyChain(db)).toEqual({ ok: true, rows: 0 })

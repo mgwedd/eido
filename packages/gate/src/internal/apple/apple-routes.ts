@@ -17,7 +17,12 @@ import type { AppleReads } from "./apple-adapter"
 import { AppleError } from "./runner"
 
 export const APPLE_CONNECTOR = "apple-eventkit"
-const ROUTES: Readonly<Record<string, string>> = {
+const ROUTES: Readonly<
+  Record<
+    string,
+    "list_calendars" | "list_reminder_lists" | "list_events" | "list_reminders"
+  >
+> = {
   "/apple/calendars": "list_calendars",
   "/apple/reminder-lists": "list_reminder_lists",
   "/apple/events": "list_events",
@@ -59,16 +64,19 @@ export async function appleRoute(
   apple: AppleReads,
   now: () => number = Date.now
 ): Promise<Reply | undefined> {
-  if (request.method !== "GET" || ROUTES[request.path] === undefined)
-    return undefined
+  const operation = ROUTES[request.path]
+  if (request.method !== "GET" || operation === undefined) return undefined
   const parsed = readRequest(request, now())
   if (parsed === undefined)
     return apiError(400, "invalid_request", "Invalid Apple read parameters")
-  const action = `apple.read.${parsed.operation}`
-  const audit = (suffix: string, count = 0, skipped = 0) =>
+  const audit = (
+    suffix: "" | `.${"refused" | "failed"}.${string}`,
+    count = 0,
+    skipped = 0
+  ) =>
     append(db, {
       actor: "data-plane",
-      action: action + suffix,
+      action: `apple.read.${operation}${suffix}`,
       target: APPLE_CONNECTOR,
       detailHash: payloadHash({ items: count, skipped }),
     })

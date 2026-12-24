@@ -83,7 +83,7 @@ async function withFolder<T>(
     .approved(state.db)
     .folders.find((known) => known.id === id)
   if (folder === undefined) return undefined
-  let outcome: string = "ok"
+  let failure: string | undefined
   try {
     if (state.vault === undefined || state.drive === undefined)
       throw new DriveError("no_link")
@@ -91,14 +91,19 @@ async function withFolder<T>(
     if (link === undefined) throw new DriveError("no_link")
     return await work(state.drive, link)
   } catch (error) {
-    outcome = error instanceof DriveError ? error.code : "reader_failed"
+    failure = error instanceof DriveError ? error.code : "reader_failed"
     throw error
   } finally {
     append(state.db, {
       actor,
-      action: `drive.${op}`,
+      action:
+        failure === undefined ? `drive.${op}` : `drive.${op}.failed.${failure}`,
       target: id,
-      detailHash: payloadHash({ op, token: folder.token, outcome }),
+      detailHash: payloadHash({
+        op,
+        token: folder.token,
+        outcome: failure ?? "ok",
+      }),
     })
   }
 }

@@ -38,6 +38,20 @@ describeStates("Activity list", [
     state: "empty",
     render: list({ status: "ready", entries: [], cursor: null, more: "idle" }),
     role: "status",
+    message: "Nothing done yet. Turn on Show reads to see what eido looked at.",
+  },
+  {
+    state: "empty with reads shown",
+    render: () => (
+      <ActivityBody
+        state={{ status: "ready", entries: [], cursor: null, more: "idle" }}
+        view="all"
+        onRetry={noop}
+        onLoadMore={noop}
+        onUndoSettled={noop}
+      />
+    ),
+    role: "status",
     message: "No activity yet.",
   },
   {

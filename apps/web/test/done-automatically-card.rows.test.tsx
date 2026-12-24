@@ -30,9 +30,15 @@ const html = (description?: string) =>
 test("shows the gate's description in place of the raw action name", () => {
   const markup = html("Marked 4 messages read in Gmail")
   expect(markup).toContain("Marked 4 messages read in Gmail")
-  expect(markup).not.toContain(">execute<")
+  expect(markup).not.toContain("execute")
 })
 
-test("falls back to the action name when the row has no description", () => {
-  expect(html()).toContain(">execute<")
+test("falls back to the action in words when the row has no description", () => {
+  expect(html()).toContain(">Did what was approved or allowed<")
+})
+
+test("says the day with the time, and shows no id", () => {
+  const markup = html("Marked 4 messages read in Gmail")
+  expect(markup).toMatch(/<time[^>]*>[^<]*18[^<]*, [^<]*:04/)
+  expect(markup).not.toContain("credential-1")
 })

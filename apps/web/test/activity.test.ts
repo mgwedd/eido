@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
-  ACCESS_AUDIT_LABELS,
   chainBrokenMessage,
+  entryConnector,
+  entryTitle,
   formatAction,
+  formatDayTime,
   groupByDay,
   intentHref,
   intentIdOf,
@@ -13,7 +15,6 @@ import {
   mergeRefresh,
   nextCursor,
   rowKind,
-  shortHash,
 } from "../lib/activity"
 import { canAccess } from "../lib/auth/access"
 import {
@@ -37,10 +38,6 @@ const stub = (impl: () => Promise<Response>) => {
 }
 
 describe("row view-model", () => {
-  test("shortHash is the first 8 hex characters", () => {
-    expect(shortHash("c41a7e09" + "0".repeat(56))).toBe("c41a7e09")
-  })
-
   test("only UUID targets are intents", () => {
     expect(intentIdOf(intentRow)).toBe(INTENT_ID)
     expect(intentIdOf(autoRow)).toBeNull()
@@ -57,22 +54,40 @@ describe("row view-model", () => {
     ["audit.access.inference_use", "normal"],
   ])("%s is %s", (action, kind) => expect(rowKind(action)).toBe(kind))
 
-  test("formatAction maps audit.access.* actions to readable labels and passes others through", () => {
-    expect(ACCESS_AUDIT_LABELS["audit.access.document_open"]).toBe(
-      "Viewed document"
-    )
+  test("formatAction says what a gate action means, and reads out one it does not know", () => {
     expect(formatAction("audit.access.document_open")).toBe("Viewed document")
-    expect(formatAction("audit.access.inference_use")).toBe(
-      "Local inference used"
+    expect(formatAction("things.read.lists")).toBe("Read Things lists")
+    expect(formatAction("undo.refused.item_changed")).toBe(
+      "Not undone: the item changed in Things since eido changed it"
     )
-    expect(formatAction("audit.access.content_copy")).toBe("Copied text")
-    expect(formatAction("audit.access.instruction_change")).toBe(
-      "Updated assistant instructions"
+    expect(formatAction("some_new.thing_done")).toBe("Some new thing done")
+  })
+
+  test("entryTitle prefers the gate's sentence to the action's label", () => {
+    const row = entry(5, { action: "execute" })
+    expect(entryTitle(row)).toBe("Did what was approved or allowed")
+    expect(entryTitle({ ...row, description: "Sent an email" })).toBe(
+      "Sent an email"
     )
-    expect(formatAction("audit.profile.entity.create")).toBe(
-      "audit.profile.entity.create"
-    )
-    expect(formatAction("email.send")).toBe("email.send")
+  })
+
+  test("entryConnector names the connector only where the words leave it out", () => {
+    const of = (action: string, target: string) =>
+      entryConnector(entry(5, { action, target }))
+    expect(of("connector.disabled_auth_failed", "gmail")).toBe("Gmail")
+    expect(of("egress_allowed.failed.503", "simplefin")).toBe("SimpleFIN")
+    expect(of("things.read.lists", "things")).toBeNull()
+    expect(of("execute", INTENT_ID)).toBeNull()
+  })
+
+  test("formatDayTime says the day in words when it is near, and the year when it is another", () => {
+    const now = new Date(2026, 9, 18, 12, 0)
+    const at = (...parts: [number, number, number, number, number]) =>
+      formatDayTime(new Date(...parts).toISOString(), now)
+    expect(at(2026, 9, 18, 9, 4)).toMatch(/^Today, 0?9:04/)
+    expect(at(2026, 9, 17, 23, 59)).toMatch(/^Yesterday, /)
+    expect(at(2026, 9, 16, 9, 4)).toMatch(/^(?!.*2026).*16.*, 0?9:04/)
+    expect(at(2025, 9, 16, 9, 4)).toContain("2025")
   })
 
   test("groups by local day, newest first, with Today and Yesterday labels", () => {
@@ -150,13 +165,48 @@ describe("loaders", () => {
     const fetchMock = stub(() =>
       Promise.resolve(Response.json({ entries: [entry(5)], nextBefore: 5 }))
     )
-    const result = await loadAudit(signal(), 51)
+    const result = await loadAudit(signal(), { before: 51 })
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       "/api/gate/audit?limit=50&before=51"
     )
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ cache: "no-store" })
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBeUndefined()
     expect(result).toMatchObject({ status: "ready", nextBefore: 5 })
+  })
+
+  test("loadAudit asks for a view, and for every row when an older gate refuses it", async () => {
+    const asked: string[] = []
+    const gate = (knowsViews: boolean) =>
+      vi.stubGlobal("fetch", (url: string) => {
+        asked.push(url)
+        return Promise.resolve(
+          url.includes("view=") && !knowsViews
+            ? Response.json({ code: "invalid_request" }, { status: 400 })
+            : Response.json({ entries: [entry(5)] })
+        )
+      })
+    gate(true)
+    await loadAudit(signal(), { view: "actions", before: 51 })
+    expect(asked).toEqual(["/api/gate/audit?limit=50&before=51&view=actions"])
+
+    asked.length = 0
+    gate(false)
+    expect(await loadAudit(signal(), { view: "actions" })).toMatchObject({
+      status: "ready",
+      entries: [{ seq: 5 }],
+    })
+    expect(asked).toEqual([
+      "/api/gate/audit?limit=50&view=actions",
+      "/api/gate/audit?limit=50",
+    ])
+  })
+
+  test("loadAudit does not ask again when every row was refused", async () => {
+    const fetchMock = stub(() =>
+      Promise.resolve(new Response(null, { status: 400 }))
+    )
+    expect(await loadAudit(signal())).toEqual({ status: "error" })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   test("loadChain maps ok, broken, 401, 500, malformed and network failure", async () => {

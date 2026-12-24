@@ -1,12 +1,17 @@
-import type { AuditEntry } from "@/lib/activity"
+import { loadAudit, type AuditEntry, type AuditLoad } from "@/lib/activity"
 
 /** How many automatic actions the Today card shows. */
 const DONE_LIMIT = 3
 
+/** Reads the automatic changes that can be undone or were, however long ago they happened. */
+export function loadDoneAutomatically(signal: AbortSignal): Promise<AuditLoad> {
+  return loadAudit(signal, { view: "automatic" })
+}
+
 /**
  * The latest automatic actions that can be undone or already were. Entries come newest
- * first from the gate. Automatic rows with no undo (access events, for example) are not
- * "done for you", so they stay in the audit log only.
+ * first from the gate. A gate from before the `automatic` view sends every row, so the rows
+ * that are not "done for you" (access events, for example) are left out here too.
  */
 export function selectDoneAutomatically(
   entries: readonly AuditEntry[],

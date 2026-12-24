@@ -2,6 +2,7 @@ import { createHash, X509Certificate } from "node:crypto"
 import { readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
 import type {
+  GateAuditAction,
   GateConnectorHealth,
   GateConnectorRemoved,
   GateControlPrepared,
@@ -92,7 +93,7 @@ const CLIENTS: readonly VaultClient[] = ["read", "write", "none"]
 
 function audit(
   db: DatabaseSync,
-  action: string,
+  action: GateAuditAction,
   target: string,
   detail: Record<string, string>
 ): number {
@@ -123,7 +124,7 @@ function approve(
   target: string,
   payload: unknown,
   authorization: ControlAuthorization,
-  action: string,
+  action: GateAuditAction,
   connector: string
 ): void {
   withControlApproval(
