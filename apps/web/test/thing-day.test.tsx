@@ -256,7 +256,7 @@ test("full size has every part, each under its name", async () => {
 const due = () =>
   [...(sectionOf(container, "Due soon")?.querySelectorAll("li a") ?? [])]
     .map((a) => a.textContent)
-    .filter((text) => text !== "Source")
+    .filter((text) => text !== "")
 
 test("the business in the address is the one shown, and a pick is kept for next time", async () => {
   serveAnswers(full())
@@ -267,6 +267,13 @@ test("the business in the address is the one shown, and a pick is kept for next 
   act(() => root.unmount())
   root = createRoot(container)
   await show({}, "full")
+  expect(due()).toEqual(["Lorem fee"])
+})
+
+test("another business named while the card is up is the one shown", async () => {
+  serveAnswers(full())
+  await show({ entity: "e2" }, "full")
+  await show({ entity: "e1" }, "full")
   expect(due()).toEqual(["Lorem fee"])
 })
 
