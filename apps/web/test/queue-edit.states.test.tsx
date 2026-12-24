@@ -17,6 +17,7 @@ const form = (busy: boolean, refusal: EditRefusal | null) => () => (
   <QueueEditForm
     intentId="intent-a"
     payload={PAYLOAD}
+    strength="passkey"
     busy={busy}
     refusal={refusal}
     onSubmit={() => undefined}

@@ -13,14 +13,18 @@ import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
 import { Item, ItemContent, ItemTitle } from "@eido/ui/components/item"
 import { ModelNote, PayloadFields } from "@/components/approval-parts"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import {
   BATCH_MAX,
   BATCH_MIN,
   prepareBatch,
   signBatch,
+  tapBatch,
+  batchStrength,
 } from "@/lib/approval/batch"
 import { shortHash } from "@/lib/approval/challenge"
+import { TAP_EFFECT } from "@/lib/approval/sign"
 import {
   UNCONFIRMED_TEXT,
   aloneText,
@@ -47,6 +51,7 @@ type Phase =
       step: "done"
       items: Reviewed[]
       results: GateBatchDecisionResult["items"]
+      stopped?: { intentId: string; message: string }
     }
   | { step: "stopped"; message: string }
 
@@ -250,13 +255,19 @@ function QueueBatch({
   const approve = async (items: Reviewed[]) => {
     setPhase({ step: "signing", items })
     // Not tied to the abort signal above: once sent, the reply is what says what happened.
-    const outcome = await signBatch(items.map((item) => item.prepared))
+    const prepared = items.map((item) => item.prepared)
+    const outcome = await (batchStrength(prepared) === "tap"
+      ? tapBatch(prepared)
+      : signBatch(prepared))
     switch (outcome.status) {
       case "approved":
         return setPhase({
           step: "done",
           items,
           results: outcome.result.items,
+          ...(outcome.stopped === undefined
+            ? {}
+            : { stopped: outcome.stopped }),
         })
       case "cancelled":
         return setPhase({ step: "reviewing", items, cancelled: true })
@@ -305,6 +316,11 @@ function QueueBatch({
         >
           {summary.text}
         </OutcomeLine>
+        {phase.stopped === undefined ? null : (
+          <OutcomeLine role="alert">
+            {`Stopped at ${nameOf(phase.items, todos, phase.stopped.intentId) ?? "one"}: ${phase.stopped.message} The rest still wait.`}
+          </OutcomeLine>
+        )}
         <ul className="flex flex-col gap-2">
           {phase.results.map((result) => (
             <li
@@ -337,6 +353,7 @@ function QueueBatch({
   if (phase.step === "reviewing" || phase.step === "signing") {
     const busy = phase.step === "signing"
     const count = phase.items.length
+    const strength = batchStrength(phase.items.map((item) => item.prepared))
     return (
       <section aria-label="Batch approval" className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">Review {count} proposals</h2>
@@ -351,7 +368,16 @@ function QueueBatch({
             />
           ))}
         </ol>
-        {busy ? <RunningLine label="Waiting for your passkey" /> : null}
+        {strength === "tap" ? (
+          <p className="text-sm text-muted-foreground">{TAP_EFFECT}</p>
+        ) : null}
+        {busy ? (
+          <RunningLine
+            label={
+              strength === "tap" ? "Approving…" : "Waiting for your passkey"
+            }
+          />
+        ) : null}
         {phase.step === "reviewing" && phase.cancelled ? (
           <OutcomeLine role="status" icon={<CircleSlash />}>
             Signing cancelled · nothing was sent
@@ -367,14 +393,15 @@ function QueueBatch({
           >
             Back
           </Button>
-          <Button
+          <ConfirmButton
+            strength={strength}
+            action={`Approve ${String(count)}`}
             size="lg"
             className="min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
-            disabled={busy || offline}
-            onClick={() => void approve(phase.items)}
-          >
-            Approve {count} with passkey
-          </Button>
+            busy={busy}
+            disabled={offline}
+            onConfirm={() => approve(phase.items)}
+          />
         </div>
       </section>
     )

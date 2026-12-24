@@ -18,6 +18,7 @@ import {
 
 const admin = vi.hoisted(() => ({
   elevated: vi.fn(),
+  closing: vi.fn(),
   sessionEnded: vi.fn(),
 }))
 vi.mock("../components/admin-step-up", async (original) => ({
@@ -33,9 +34,8 @@ let container: HTMLElement
 let root: Root
 
 beforeEach(() => {
-  admin.elevated.mockImplementation((_action: string, run: () => unknown) =>
-    run()
-  )
+  for (const confirm of [admin.elevated, admin.closing])
+    confirm.mockImplementation((_action: string, run: () => unknown) => run())
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -47,6 +47,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   admin.elevated.mockReset()
+  admin.closing.mockReset()
   admin.sessionEnded.mockReset()
 })
 
@@ -158,7 +159,7 @@ test("the controls are disabled and the live region says what is happening while
 
 test("a cancelled step-up changes nothing and says nothing", async () => {
   gate(healthy())
-  admin.elevated.mockResolvedValue({ kind: "cancelled" })
+  admin.closing.mockResolvedValue({ kind: "cancelled" })
   await render()
   await click(button("Stop"))
   expect(alert()).toBeUndefined()
@@ -211,7 +212,7 @@ test("a job answer that does not match the schema is reported, not shown as succ
 
 test("losing the gate during a job shows the unreachable state", async () => {
   gate(healthy())
-  admin.elevated.mockResolvedValue({ kind: "unreachable" })
+  admin.closing.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click(button("Stop"))
   expect(alert()).toContain("Can't reach the gate on the host.")
@@ -273,7 +274,7 @@ test("an ended session sends the owner to sign in and shows no content", async (
   expect(status()).toBe("Loading the stack status…")
 })
 
-test("Start at login shows its state and turning it off is an elevated post", async () => {
+test("Start at login shows its state and turning it off asks for nothing first", async () => {
   const table = healthy(running, true)
   const fetchMock = gate(table)
   table["/admin/login-item"] = () => Response.json({ enabled: true })
@@ -283,7 +284,7 @@ test("Start at login shows its state and turning it off is an elevated post", as
   expect(container.textContent).toContain("Loaded")
   table["/admin/login-item"] = () => Response.json({ enabled: false })
   await click(toggle)
-  expect(admin.elevated).toHaveBeenCalledWith(
+  expect(admin.closing).toHaveBeenCalledWith(
     "Stop starting the stack at login",
     expect.any(Function)
   )
@@ -324,7 +325,7 @@ test("a refused login item change keeps the switch and says so", async () => {
 
 test("losing the gate while changing the login item shows the unreachable state", async () => {
   gate(healthy())
-  admin.elevated.mockResolvedValue({ kind: "unreachable" })
+  admin.closing.mockResolvedValue({ kind: "unreachable" })
   await render()
   await click(container.querySelector('[role="switch"]'))
   expect(alert()).toContain("Can't reach the gate on the host.")

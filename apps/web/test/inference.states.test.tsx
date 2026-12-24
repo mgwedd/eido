@@ -55,7 +55,7 @@ describeStates("Admin Inference page states", [
     state: "saved: the signed list is live",
     render: () => body(ready({ sign: { phase: "saved" } })),
     role: "status",
-    message: "Routing saved and signed. It applies to the next request.",
+    message: "Routing saved. It applies to the next request.",
   },
   {
     state: "saved is not claimed while the list is edited again",

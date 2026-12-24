@@ -214,6 +214,13 @@ describe("RecoveryKeyCard", () => {
     expect(onContinue).toHaveBeenCalledOnce()
   })
 
+  it("recommends a password manager, and names none", async () => {
+    await render(card())
+    expect(container.querySelector('[role="note"]')?.textContent).toBe(
+      "Shown once. Eido keeps no copy it can show again. A password manager is the best place for it, and for all your passwords."
+    )
+  })
+
   it("copies the key and says so", async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>(
       async () => undefined

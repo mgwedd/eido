@@ -143,6 +143,11 @@ const editButton = () =>
   document.querySelector<HTMLButtonElement>(
     'button[aria-label="Edit and approve"]'
   )
+/** The sheet's own approve button; the card behind it has one too. */
+const submitButton = () =>
+  document.querySelector<HTMLButtonElement>(
+    '[role="dialog"] button[type="submit"]'
+  )
 const dialog = () => document.querySelector('[role="dialog"]')
 
 async function type(label: string, value: string) {
@@ -165,7 +170,7 @@ async function type(label: string, value: string) {
 
 async function submit() {
   act(() => {
-    button("Sign and approve")?.click()
+    submitButton()?.click()
   })
   await settle()
 }
@@ -292,12 +297,12 @@ describe("Edit before approving", () => {
     expect(dialog()?.textContent).not.toContain("Why? You can skip this.")
   })
 
-  test("Sign and approve stays off until a value changes", async () => {
+  test("Approve stays off until a value changes", async () => {
     await render(OK)
     await press("e")
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(true)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(true)
     await type("Subject", "Quote 2")
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(false)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(false)
   })
 
   test("sends the whole edited intent to the gate, then signs the intent it returns", async () => {
@@ -345,7 +350,7 @@ describe("Edit before approving", () => {
       "This change moves the request to a different approval tier, so it was not saved. Reject it and ask again instead."
     )
     expect(fieldValue("To")).toBe("someone@other.invalid")
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(false)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(false)
   })
 
   test("a forbidden edit says so and locks the form", async () => {
@@ -360,7 +365,7 @@ describe("Edit before approving", () => {
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
       "You cannot edit this request."
     )
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(true)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(true)
     expect(
       [...(dialog()?.querySelectorAll("input, textarea") ?? [])].every((f) =>
         f.hasAttribute("disabled")
