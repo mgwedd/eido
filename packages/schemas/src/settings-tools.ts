@@ -38,6 +38,7 @@ const FORBIDDEN_WORDS: ReadonlySet<string> = new Set([
   "recover",
   "recovery",
   "sessions",
+  "setup",
   "stack",
   "tap",
   "update",
@@ -45,7 +46,7 @@ const FORBIDDEN_WORDS: ReadonlySet<string> = new Set([
 
 /**
  * Whether a tool may never be offered, by its name: one listed above, or one named after the
- * access rules, a passkey, a sign-in, an approval, or the control of eido itself. Core's registry
+ * access rules, a passkey, a sign-in, an approval, or the control, setup or update of eido itself. Core's registry
  * refuses such a tool, and the gate a signed tool-limit table that names one.
  */
 export function isForbiddenSettingsTool(name: string): boolean {
