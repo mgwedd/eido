@@ -21,6 +21,8 @@ export const SMALL_WIDTH = 560
 
 const TOP = 30
 const AREA_ROW = { h: 48, step: 54 }
+/** In a card every row is as low as a finger allows. */
+const CARD_ROW = { h: 44, step: 48 }
 const GROUP_ROW = { h: 44, step: 48 }
 const PARTY_ROW = { h: 50, step: 66 }
 
@@ -36,9 +38,12 @@ export function graphLayout(input: {
   areas: readonly string[]
   groups: readonly string[]
   parties: readonly { id: string; zone: AccessZone }[]
+  /** In a card, where the whole graph has to fit beside the rule it shows. */
+  compact?: boolean
 }): GraphLayout {
   const { width, areas, groups, parties } = input
   const small = width < SMALL_WIDTH
+  const areaRow = input.compact === true ? CARD_ROW : AREA_ROW
   const edge = small ? 10 : 20
   const left = small ? Math.round(width * 0.44) : Math.min(218, width * 0.28)
   const right = small ? Math.round(width * 0.4) : Math.min(230, width * 0.27)
@@ -46,12 +51,12 @@ export function graphLayout(input: {
   areas.forEach((id, i) =>
     boxes.set(id, {
       x: edge,
-      y: TOP + i * AREA_ROW.step,
+      y: TOP + i * areaRow.step,
       w: left,
-      h: AREA_ROW.h,
+      h: areaRow.h,
     })
   )
-  const groupsTop = TOP + areas.length * AREA_ROW.step + 26
+  const groupsTop = TOP + areas.length * areaRow.step + 26
   groups.forEach((id, i) =>
     boxes.set(id, {
       x: edge,

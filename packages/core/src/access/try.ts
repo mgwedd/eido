@@ -74,7 +74,13 @@ export async function tryAccess(
   const addresses = addressesIn(who, area)
   const { see, hide, act, readFrom, actFrom } = accessTo(
     layers,
-    { area, id: "", addresses, senderKinds: senders.ofTyped(area, addresses) },
+    {
+      area,
+      id: "",
+      addresses,
+      // A made-up sender is in no mail, so an example says which kind it stands for.
+      senderKinds: request.senderKinds ?? senders.ofTyped(area, addresses),
+    },
     matches,
     party
   )
