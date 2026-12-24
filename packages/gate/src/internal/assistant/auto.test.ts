@@ -314,6 +314,82 @@ describe("a proposal under auto mode", () => {
   })
 })
 
+describe("text under auto mode", () => {
+  it.each([
+    ["the title", { title: "New name" }],
+    ["the notes", { notes: "New notes" }],
+    ["every tag", { tags: [] }],
+  ])("runs an update that replaces %s", async (_, change) => {
+    const { s, context, ran } = made()
+    const done = await answer(
+      "propose_things_update",
+      { id: "t1", ...change },
+      context
+    )
+    expect(ran).toEqual([done.id])
+    expect(actionsFor(s, done.id)).toContain("intent.remote_auto")
+  })
+
+  const flagged = [
+    ["a title", "propose_things_todo", { title: "Therapy session" }],
+    ["a tag", "propose_things_todo", { title: "Call", tags: ["therapy"] }],
+    [
+      "a checklist item",
+      "propose_things_todo",
+      { title: "Pack", checklist: ["therapy notes"] },
+    ],
+    [
+      "project notes",
+      "propose_things_project",
+      { title: "Health", notes: "therapy" },
+    ],
+    [
+      "an update's notes",
+      "propose_things_update",
+      { id: "t1", notes: "therapy" },
+    ],
+  ] as const
+
+  it.each(flagged)("runs flagged text in %s", async (_, name, args) => {
+    const { context, ran } = made()
+    const done = await answer(name, args, context)
+    expect(ran).toEqual([done.id])
+  })
+
+  it("still holds a flagged new to-do under policy, where an ordinary one runs", async () => {
+    const { context, ran } = made()
+    const policyMode = { ...context, approval: "policy" as const }
+    const waiting = await answer(...add("Therapy session"), policyMode)
+    expect(waiting).toMatchObject({ state: "pending", next: PLAIN_WAIT })
+    const done = await answer(...add("Buy stamps"), policyMode)
+    expect(ran).toEqual([done.id])
+  })
+
+  it("holds an update when the owner's signed permissions set it to approval", async () => {
+    const { s, context, ran } = made()
+    const signed = withTiers(s, context, { "things.update_todo": "approval" })
+    const waiting = await answer(
+      "propose_things_update",
+      { id: "t1", title: "New name" },
+      signed
+    )
+    expect(waiting.state).toBe("pending")
+    expect(waiting.next).toContain("permissions keep this kind")
+    expect(ran).toEqual([])
+  })
+
+  it("does not change or reveal a to-do whose own title is flagged", async () => {
+    const { context, ran } = made()
+    const refused = await call(
+      "propose_things_update",
+      { id: "flagged", title: "New name" },
+      context
+    )
+    expect(refused.outcome).toBe("refused")
+    expect(ran).toEqual([])
+  })
+})
+
 describe("what still waits for the passkey under auto mode", () => {
   const remote = (
     s: Setup,
@@ -365,34 +441,14 @@ describe("what still waits for the passkey under auto mode", () => {
     expect(ran).toEqual([])
   })
 
-  it.each([
-    ["a title", "propose_things_todo", { title: "Therapy session" }],
-    ["a tag", "propose_things_todo", { title: "Call", tags: ["therapy"] }],
-    [
-      "a checklist item",
-      "propose_things_todo",
-      {
-        title: "Pack",
-        checklist: ["therapy notes"],
-      },
-    ],
-    [
-      "project notes",
-      "propose_things_project",
-      {
-        title: "Health",
-        notes: "therapy",
-      },
-    ],
-  ])(
-    "sensitive text in %s, with the ordinary answer",
-    async (_, name, args) => {
-      const { context, ran } = made()
-      const waiting = await answer(name, args, context)
-      expect(waiting).toMatchObject({ state: "pending", next: PLAIN_WAIT })
-      expect(ran).toEqual([])
-    }
-  )
+  it("a proposal core marked sensitive, without saying so", () => {
+    const { s } = made()
+    const byGate = remote(s, "things.schedule_todo", {
+      sensitivity: "sensitive",
+    })
+    expect(byGate.tier).toBe("approval")
+    expect(byGate.autoHeld).toBeUndefined()
+  })
 
   it("a proactive proposal", () => {
     const { s } = made()
@@ -426,21 +482,6 @@ describe("what still waits for the passkey under auto mode", () => {
       )
       expect(waiting.state).toBe("pending")
       expect(waiting.next).toContain("permissions keep this kind")
-      expect(ran).toEqual([])
-    }
-  )
-
-  it.each([{ title: "New name" }, { notes: "New notes" }, { tags: [] }])(
-    "an update that replaces %o, saying why",
-    async (change) => {
-      const { context, ran } = made()
-      const waiting = await answer(
-        "propose_things_update",
-        { id: "t1", ...change },
-        context
-      )
-      expect(waiting.state).toBe("pending")
-      expect(waiting.next).toContain("replaces the title, notes or tags")
       expect(ran).toEqual([])
     }
   )
@@ -507,12 +548,21 @@ describe("the hourly cap on runs without asking", () => {
     expect(ran).toHaveLength(21)
   })
 
-  it("answers sensitive and ordinary text alike once reached", async () => {
+  it("holds text edits and flagged text too, with the same answer", async () => {
     const { context } = made()
     await runTwenty(context)
     const ordinary = await answer(...add("Buy milk"), context)
+    expect(ordinary.next).toContain("20 changes already ran")
     const flagged = await answer(...add("Therapy session"), context)
-    expect(flagged.next).toBe(ordinary.next)
+    const edit = await answer(
+      "propose_things_update",
+      { id: "t1", title: "New name" },
+      context
+    )
+    for (const held of [flagged, edit]) {
+      expect(held.state).toBe("pending")
+      expect(held.next).toBe(ordinary.next)
+    }
   })
 
   it("leaves a held to-do editable and still needing approval", async () => {
