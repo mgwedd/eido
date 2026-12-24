@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import * as React from "react"
 import { ChevronRight, File as FileIcon } from "lucide-react"
 
@@ -15,12 +16,15 @@ import { Exact } from "@/components/exact"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { useOpenThing } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { ReadProblem } from "@/components/day-section"
+import { RunningLine } from "@/components/trace-lines"
+import { formatDayTime, formatTimestamp, intentHref } from "@/lib/activity"
+import { stepOf } from "@/lib/activity-steps"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { waitsBecause } from "@/lib/queue/acts"
 import { loadHistory } from "@/lib/queue/api"
-import { historyRows, type CardField, type CardFile } from "@/lib/queue/card"
+import type { CardField, CardFile } from "@/lib/queue/card"
 import type { ChoiceSource } from "@/lib/queue/edit"
 import { fileSize, foldList, foldText } from "@/lib/queue/fold"
 import { loadChoices, type ChoiceLoad } from "@/lib/queue/edit-choices"
@@ -375,12 +379,6 @@ export function PayloadFields({
   )
 }
 
-const localTime = (iso: string) =>
-  new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(iso))
-
 type HistoryState =
   | { status: "loading" }
   | { status: "error" }
@@ -415,40 +413,42 @@ function HistoryList({
     return <RunningLine label="Loading history…" />
   if (state.status === "error")
     return (
-      <div className="flex flex-col items-start gap-2">
-        <OutcomeLine role="alert">Couldn&apos;t load the history.</OutcomeLine>
-        <Button
-          variant="outline"
-          className="min-h-11 @md:pointer-fine:min-h-8"
-          onClick={() => {
-            setState({ status: "loading" })
-            setAttempt((n) => n + 1)
-          }}
-        >
-          Try again
-        </Button>
-      </div>
+      <ReadProblem
+        text="Couldn't load the history."
+        onRetry={() => {
+          setState({ status: "loading" })
+          setAttempt((n) => n + 1)
+        }}
+      />
     )
-  const rows = historyRows(state.history, localTime, editedFrom)
-  if (rows.length === 0) return "None"
+  const { entries } = state.history
+  if (entries.length === 0) return "None"
   return (
     <ol className="flex flex-col gap-1">
-      {rows.map((row) => (
-        <li key={row.key} className="flex flex-col">
-          <span>
-            <time dateTime={row.iso} title={row.iso}>
-              {row.time}
+      {entries.map((entry, index) => {
+        const { text, by, why } = stepOf(entry, index === entries.length - 1)
+        return (
+          <li key={`${entry.at}-${String(index)}`}>
+            {by === undefined ? text : `${text} by ${by}`}
+            {", "}
+            <time dateTime={entry.at} title={formatTimestamp(entry.at)}>
+              {formatDayTime(entry.at)}
             </time>
-            {" · "}
-            {row.change}
-            {" · "}
-            {row.actor}
-          </span>
-          {row.reason ? (
-            <span className="text-muted-foreground">{row.reason}</span>
-          ) : null}
-        </li>
-      ))}
+            {why === undefined ? null : `. ${why}`}
+            {index === 0 && editedFrom !== undefined ? (
+              <>
+                {". "}
+                <Link
+                  href={intentHref(editedFrom)}
+                  className="underline underline-offset-4"
+                >
+                  What it replaced
+                </Link>
+              </>
+            ) : null}
+          </li>
+        )
+      })}
     </ol>
   )
 }
@@ -472,7 +472,7 @@ export function AskedBy({
   summary,
   of,
 }: {
-  /** "Claude asked, Today, 9:12 AM". */
+  /** "Claude asked, 9:12 AM". */
   summary: string
   of: DetailsOf
 }) {
