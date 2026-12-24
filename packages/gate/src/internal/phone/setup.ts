@@ -2,6 +2,7 @@ import {
   composeSetup,
   FEATURES,
   newlyProved,
+  settingFields,
   validateSetupRecordRequest,
   validateSetupRepairRequest,
   validateSetupSettingsRequest,
@@ -23,11 +24,11 @@ import type { SupervisorClient } from "../supervisor-client"
 import { invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
 
-// The guided setup and the doctor on the phone listener (ADR 0025). The page is composed here from
+// The guided setup and the doctor on the phone listener (ADR 0025). The answer is composed here from
 // what the stack supervisor knows of the Mac, what the gate knows and what core told the gate. The
 // three changes are relayed to the supervisor, which checks them again: a ticked step, a setting
 // that one of eido's own declarations names, and a repair that is safe to run twice. A repair starts
-// parts of eido, as the Admin page's start does, so it takes a fresh passkey as that does.
+// parts of eido, as turning one on in the health card does, so it takes a fresh passkey as that does.
 
 export type SetupPath =
   "/setup" | "/setup/records" | "/setup/settings" | "/setup/repairs"
@@ -102,14 +103,7 @@ export function settingsRefusal(
   set: SetupSettingsRequest["set"],
   features: readonly SetupFeature[] = FEATURES
 ): string | undefined {
-  const fields = features
-    .flatMap((feature) => [
-      ...feature.steps.map(({ action }) => action),
-      ...feature.checks.flatMap(({ codes }) =>
-        Object.values(codes).map(({ fix }) => fix)
-      ),
-    ])
-    .flatMap((action) => (action?.kind === "setting" ? action.settings : []))
+  const fields = settingFields(features)
   if (new Set(set.map(({ key }) => key)).size !== set.length)
     return "a setting is listed twice"
   for (const { key, value } of set) {

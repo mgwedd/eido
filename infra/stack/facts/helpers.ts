@@ -27,7 +27,7 @@ import { setting, type Found, type HostProbe } from "./probe.ts"
  * Whether `binary` was built from other sources than this eido has. A helper installed before the
  * installers kept a record is judged by its age: it lags when its sources changed after it was built.
  */
-export async function lagsBehind(
+async function lagsBehind(
   probe: HostProbe,
   binary: string,
   helper: HelperName
@@ -127,7 +127,7 @@ export async function fileHelperFact(probe: HostProbe): Promise<Found> {
 }
 
 /** Where the plane, and the login stack, put the reader's socket: the owner's stack run dir (ADR 0017, decision 5). */
-export const messagesReaderSocket = (env: Env, home: string): string =>
+const messagesReaderSocket = (env: Env, home: string): string =>
   `${stackDirOf("darwin", env, home)}/run/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_SOCKET_NAME}`
 
 const MESSAGES_READER_INSTALLED_PATH = `${PLANE_ROOT}/${MESSAGES_READER_DIR_NAME}/${MESSAGES_READER_PRODUCT}`

@@ -167,7 +167,7 @@ export function settingsFact(
 
 const GB = 1024 ** 3
 /** Below this eido still runs, but its databases, its backups and the next build are close to failing. */
-export const LOW_DISK_BYTES = 5 * GB
+const LOW_DISK_BYTES = 5 * GB
 
 export function diskFact(probe: HostProbe, config: StackConfig): Found {
   const free = probe.freeBytes(nearestExisting(probe, config.stackDir))

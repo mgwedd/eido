@@ -9,6 +9,7 @@
 import {
   FEATURES,
   newlyProved,
+  settingFields,
   validateSetupRecordRequest,
   validateSetupRepairRequest,
   validateSetupSettingsRequest,
@@ -77,14 +78,7 @@ const REPLY_MS = 500
 const BUSY = refuse(409, "busy", "a part of eido is starting or stopping")
 
 const features: readonly SetupFeature[] = FEATURES
-const DECLARED = features
-  .flatMap(({ steps, checks }) => [
-    ...steps.map(({ action }) => action),
-    ...checks.flatMap(({ codes }) =>
-      Object.values(codes).map(({ fix }) => fix)
-    ),
-  ])
-  .flatMap((action) => (action?.kind === "setting" ? action.settings : []))
+const DECLARED = settingFields(features)
 
 /** Why the setup may not write `key`: only what a step or a fix declares, and a fixed value as it is. */
 function undeclared(key: string, value: string): string | undefined {

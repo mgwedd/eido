@@ -26,7 +26,7 @@ export type MacPane =
   | "storage"
 
 /** Repairs eido can make by itself: each is safe to run twice and can be undone (infra/stack/repairs.ts). */
-export const REPAIRS = [
+const REPAIRS = [
   "start-again",
   "start-core",
   "restart-core",

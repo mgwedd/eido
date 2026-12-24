@@ -70,7 +70,7 @@ export type Found = {
 }
 
 /** How long one command may take before its check goes on without it. */
-export const COMMAND_LIMIT_MS = 4_000
+const COMMAND_LIMIT_MS = 4_000
 
 /** What a command that was cut off answers, as `timeout(1)` does. */
 export const TIMED_OUT = 124

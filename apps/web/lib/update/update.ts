@@ -29,7 +29,7 @@ export const markSeen = (): Promise<GateOutcome<unknown>> =>
 /** The control ceremony that approves one install (ADR 0025). */
 export const UPDATE_TARGET = "stack_update:install"
 
-export const isExpired = (offer: UpdateOffer, now: number): boolean =>
+const isExpired = (offer: UpdateOffer, now: number): boolean =>
   Date.parse(offer.expiresAt) <= now
 
 /**

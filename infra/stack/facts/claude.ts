@@ -1,15 +1,13 @@
 // The relay that connects Claude, asked on its loopback port. Its own state inside the VM is
 // mac-mcp-relay's to report (relay-status.sh); here it answers or it does not.
-import { fact, FEATURES, type SetupFeature } from "@eido/schemas"
+import { fact, FEATURES, settingFields } from "@eido/schemas"
 
 import { setting, type Found, type HostProbe } from "./probe.ts"
 
 /** The address the setup step gives the gate, tried before the step is done, so an installed relay is noticed. */
-const features: readonly SetupFeature[] = FEATURES
-const DECLARED = features
-  .flatMap(({ steps }) => steps)
-  .flatMap(({ action }) => (action.kind === "setting" ? action.settings : []))
-  .find(({ key }) => key === "EIDO_ASSISTANT_RELAY_URL")?.value
+const DECLARED = settingFields(FEATURES).find(
+  ({ key }) => key === "EIDO_ASSISTANT_RELAY_URL"
+)?.value
 
 export async function relayFact(probe: HostProbe): Promise<Found> {
   const configured = setting(probe.env, "EIDO_ASSISTANT_RELAY_URL")

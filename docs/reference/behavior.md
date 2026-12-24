@@ -119,7 +119,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - Gmail, Proton Mail and SimpleFIN come back by themselves. When a read did not get past the Mac, because it has no internet or Proton Mail Bridge is closed, Core does not wait for the next check in the table: it tries again after half a minute, then every minute. While the Mac cannot reach two services, My day and Connections say once that it is offline. A service that was reached and failed is left alone for longer, up to 5 minutes for each try.
 - Reply drafts and proposals are each limited to 30 per hour, and at most 5 proposal intents are kept per request.
 - A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).
-- My day and Connections say why a connector is not working and the one step that fixes it, from the same rule (`apps/web/lib/connector-problem.ts`). My day names one that needs you in a line above the day; the rest of the connectors are at the end of the page.
+- My day and Connections say why a connector is not working and the one step that fixes it, in the words of the doctor (`apps/web/lib/connector-trouble.ts`). My day names one that needs you in a line above the day; the rest of the connectors are at the end of the page.
 - A connector the gate has not pinned is skipped, not queued.
 - Core logs `connector_health_changed` to its log when a connector's health differs from the last projection it read from the gate: one record with `connector`, `from`, `to` (`healthy`, `degraded`, `open`, `unavailable` or `unknown`) and `reason` (the gate's last error code through the log redactor, or `recovered`; warn level, info on recovery). A poll that changes nothing logs nothing. A connector first seen healthy logs nothing; one first seen unhealthy logs `from: unknown`.
 - Reply tracking is described in `docs/reply-tracking.md`; mobile push in `docs/push-reliability.md`.
@@ -167,7 +167,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 ## Setup and the doctor
 
-- One list of declarations (`packages/schemas/src/setup/`, ADR 0025) says what each feature needs, how eido can tell that a step is done, and what is wrong and how to fix it. The Setup and Health pages, `pnpm stack:doctor`, `stack:gate connect` and Claude's `connector_health` all take their words from it.
+- One list of declarations (`packages/schemas/src/setup/`, ADR 0025) says what each feature needs, how eido can tell that a step is done, and what is wrong and how to fix it. The setup and health cards, `pnpm stack:doctor`, `stack:gate connect` and Claude's `connector_health` all take their words from it.
 - Three parts of eido answer its checks: the stack supervisor (the Mac, its programs and the network), the gate (sign-ins, signatures, keys, alerts) and Core (whether what was read went in). The answers are fixed codes with at most a count, a day or a company's name, never an address, a subject, a file or a folder.
 - Looking changes nothing and asks no outside service. The gate says how its last call to each one went, so after a restart it says nothing about a service until the first call.
 - One failed read is not reported. Three in a row are, and so is a sync that has not finished for more than twice its usual pace and an hour while the Mac was awake. When one cause explains several problems, only the cause is shown.
@@ -177,7 +177,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 | ---------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `GET /setup`           | Phone listener      | Session. It also answers while the supervisor is down. Steps the gate and Core prove are noted on the Mac, once.      |
 | `POST /setup/records`  | Phone listener      | Session. Marks a step done or left for later.                                                                         |
-| `POST /setup/repairs`  | Phone listener      | A passkey step-up, as for start and stop in Admin. Runs one of a fixed list of repairs that are safe to run twice.    |
+| `POST /setup/repairs`  | Phone listener      | A passkey step-up, as for turning a part of eido on. Runs one of a fixed list of repairs that are safe to run twice.  |
 | `POST /setup/settings` | Phone listener      | A passkey step-up. Only a setting that a declared step or fix names, checked by the gate and again by the supervisor. |
 | `GET /health/facts`    | Gate control socket | The gate's user on the Mac. For the doctor in Terminal; it also answers while signed control state is denied.         |
 | `POST /health/facts`   | Data-plane socket   | Core.                                                                                                                 |

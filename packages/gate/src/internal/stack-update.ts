@@ -155,9 +155,9 @@ export function recordUpdateEnd(
   append(db, { actor: "system", action, target: last.commit, detailHash })
 }
 
-export const UPDATE_END_POLL_MS = 5_000
+const UPDATE_END_POLL_MS = 5_000
 /** An update that has not ended by then is stuck, which the owner sees on the update card. */
-export const UPDATE_END_GIVE_UP_MS = 30 * 60_000
+const UPDATE_END_GIVE_UP_MS = 30 * 60_000
 
 /**
  * Asks the supervisor how the update that started this gate ended, until it has: the supervisor

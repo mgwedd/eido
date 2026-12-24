@@ -12,7 +12,7 @@ import { DATABASES } from "./databases.ts"
 import type { Found } from "./history.ts"
 import type { Source } from "./source.ts"
 
-export const WHATS_NEW = "whats-new"
+const WHATS_NEW = "whats-new"
 /** Every step of the guided setup with its version (`scripts/setup-steps.ts` writes it). */
 export const STEPS_FILE = "steps.json"
 /** What a change to means the model's server has to start again. */

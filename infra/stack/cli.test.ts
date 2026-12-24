@@ -651,7 +651,7 @@ describe("heal", () => {
     const w = world()
     expect(await main(["heal"], w.deps)).toBe(0)
     await main(["prod", "--background"], w.deps)
-    // Stop core on the Admin page (supervisor.ts).
+    // Core turned off in the health card (supervisor.ts).
     await stopAll(w.deps, configFor(w.deps, "dev", "localhost"), ["core"])
     w.out.length = 0
     expect(await main(["heal"], w.deps)).toBe(0)

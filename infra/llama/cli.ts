@@ -5,7 +5,7 @@
 //   fetch [--model ID] [--build-only]
 //                          download the pinned build and a profile's model (default: the active
 //                          one) from the lock's URLs, verify them, and install them; with
-//                          --build-only, the build alone (the model comes from the Admin page)
+//                          --build-only, the build alone (the model comes from the AI model card)
 //   list                   each profile: on disk or not, verified or not, added, default, active
 //   add REPO FILE [--revision SHA] [--id ID] [--marker TEXT] [--kwargs JSON]
 //                          add a Hugging Face GGUF as a profile in the user's own profiles file,

@@ -9,7 +9,7 @@ import { pathsFor } from "../config.ts"
 import { setting, type Found, type HostProbe } from "./probe.ts"
 
 /** The keys apps/web reads from .env.local at start. */
-export const WEB_ENV_KEYS = [
+const WEB_ENV_KEYS = [
   "AUTH0_DOMAIN",
   "AUTH0_CLIENT_ID",
   "AUTH0_CLIENT_SECRET",

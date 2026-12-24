@@ -13,7 +13,7 @@ import {
 import { pathsFor, stackDirOf, type Env, type Platform } from "./config.ts"
 import type { FileStat } from "./settings.ts"
 
-export const SETUP_FILE = "setup.json"
+const SETUP_FILE = "setup.json"
 
 /** How many repairs are remembered; the reply's schema holds no more. */
 export const MAX_REPAIRED = 20

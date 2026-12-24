@@ -1,5 +1,5 @@
-import { FEATURES, validateGateSetup } from "@eido/schemas"
-import type { Fact, GateSetup, SetupFeature, StackSetup } from "@eido/schemas"
+import { FEATURES, settingFields, validateGateSetup } from "@eido/schemas"
+import type { Fact, GateSetup, StackSetup } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { GateRequest, Reply } from "../http"
 import {
@@ -335,15 +335,7 @@ describe("settingsRefusal", () => {
   const one = (key: string, value: string) => settingsRefusal([{ key, value }])
 
   it("lets through exactly the settings that a step or a fix names", () => {
-    const features: readonly SetupFeature[] = FEATURES
-    const fields = features
-      .flatMap(({ steps, checks }) => [
-        ...steps.map(({ action }) => action),
-        ...checks.flatMap(({ codes }) =>
-          Object.values(codes).map(({ fix }) => fix)
-        ),
-      ])
-      .flatMap((action) => (action?.kind === "setting" ? action.settings : []))
+    const fields = settingFields(FEATURES)
     expect(fields.length).toBeGreaterThan(5)
     for (const { key, value } of fields)
       expect(one(key, value ?? "anything")).toBeUndefined()

@@ -6,7 +6,7 @@ name: windows-stack
 # unchanged. What a runner cannot show is listed in infra/README.md ("Windows and Linux").
 #
 # The runner has no Tailscale, so the stack starts with `--no-serve` (backends only, no serve routes),
-# and no model, so inference stays off, which a start allows (the Admin page downloads a model). The
+# and no model, so inference stays off, which a start allows (the AI model card downloads one). The
 # pinned llama-server build is the real one, fetched and verified against infra/model.lock. The gate
 # runs on the development file vault `stack:setup` writes, the documented setting off macOS. No
 # boundary is relaxed: the stack, the gate and core are the repo's own code and settings.
@@ -93,7 +93,7 @@ jobs:
             || { echo "setup did not write the development vault settings"; exit 1; }
 
       # Informational: with no model and no running llama-server the doctor reports failures
-      # that a start allows (the Admin page downloads a model). Start runs the blocking subset.
+      # that a start allows (the AI model card downloads one). Start runs the blocking subset.
       - name: Doctor (no serve)
         run: pnpm stack:doctor --no-serve || echo "doctor exited $? (see the checks above)"
 
