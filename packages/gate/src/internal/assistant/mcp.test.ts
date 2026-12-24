@@ -6,7 +6,6 @@ import { grantedTools } from "./access"
 import {
   auditRows,
   CALENDAR_OPS,
-  controlAuthorization,
   loggedText,
   manifest,
   setup,

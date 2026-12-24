@@ -35,6 +35,7 @@ export type GuardedGate = {
   dbPath: string
   readonly db: DatabaseSync
   store: MemoryControlStore
+  credentialId: string
   /** The passkey's answer to a prepared control change. */
   sign: (prepared: Prepared) => {
     id: string
@@ -57,8 +58,8 @@ export function guardedGate(): GuardedGate {
   const dbPath = join(dir, "eido-control.db")
   const store = new MemoryControlStore()
   const owner = testAuthenticator()
-  let db: DatabaseSync
-  let guard: ControlCheckpoint
+  let db = openControlDb(dbPath)
+  let guard: ControlCheckpoint = attachControlCheckpoint(db, { store })
   const start = () => {
     db = openControlDb(dbPath)
     guard = attachControlCheckpoint(db, { store })
@@ -67,12 +68,11 @@ export function guardedGate(): GuardedGate {
     guard.close()
     if (db.isOpen) db.close()
   }
-  start()
-  const begun = beginRegistration(db!, "admin")
+  const begun = beginRegistration(db, "admin")
   if (!begun.ok) throw new Error("enrolment refused")
   if (
     !registerCredential(
-      db!,
+      db,
       WEBAUTHN,
       "admin",
       registration(owner, begun.challenge)
@@ -85,6 +85,7 @@ export function guardedGate(): GuardedGate {
       return db
     },
     store,
+    credentialId: owner.credentialId,
     sign: ({ id, purpose, target, payloadHash, nonce }) => ({
       id,
       nonce,
