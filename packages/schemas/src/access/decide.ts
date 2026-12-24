@@ -215,6 +215,40 @@ const prepare = (
     lines: drawnIn(rules, area, party),
   }))
 
+/**
+ * The same rules for each of many places, with only the lines that can bear on it. The owner's
+ * screen compares every place while they drag a dial, and most of hundreds of lines are about
+ * someone else.
+ */
+function nearby(
+  layers: readonly Prepared[]
+): (place: AccessPlace) => Prepared[] {
+  const sorted = layers.map(({ start, lines }) => {
+    const by = new Map<string, Drawn[]>()
+    for (const line of lines) {
+      const key =
+        line.item === undefined
+          ? (line.topic ?? line.who ?? "")
+          : line.line.thing
+      const found = by.get(key)
+      if (found === undefined) by.set(key, [line])
+      else found.push(line)
+    }
+    return { start, by }
+  })
+  return (place) => {
+    const keys = [
+      "",
+      ...place.groups.map((group) => group.id),
+      ...(place.item === undefined ? [] : [itemThing(place.area, place.item)]),
+    ]
+    return sorted.map(({ start, by }) => ({
+      start,
+      lines: keys.flatMap((key) => by.get(key) ?? []),
+    }))
+  }
+}
+
 function decideOne({ start, lines }: Prepared, place: AccessPlace) {
   const found = matched(lines, place)
   const item = found.find(({ drawn }) => drawn.item !== undefined)?.drawn.line
@@ -545,11 +579,11 @@ export function accessChanges(
     const found: AccessChange[] = []
     for (const area of ACCESS_AREAS) {
       const opens = opened(from, to, area, party)
-      const old = prepare(before, area, party)
-      const now = prepare(after, area, party)
+      const old = nearby(prepare(before, area, party))
+      const now = nearby(prepare(after, area, party))
       const at = (thing: string, place: AccessPlace): AccessChange => {
-        const was = decideAll(old, place)
-        const is = decideAll(now, place)
+        const was = decideAll(old(place), place)
+        const is = decideAll(now(place), place)
         return {
           party,
           thing,
