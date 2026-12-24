@@ -18,6 +18,7 @@ import {
 } from "../conversation/index"
 import {
   CONVERSATION_COLLECTION_SQL,
+  CONVERSATION_LEFT_OUT_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
   CONVERSATION_SCHEMA_SQL,
 } from "../conversation/schema"
@@ -141,6 +142,7 @@ describe("POST /ask", () => {
     db.exec(CONVERSATION_SCHEMA_SQL)
     db.exec(CONVERSATION_COLLECTION_SQL)
     db.exec(CONVERSATION_TURN_ROUTE_SQL)
+    db.exec(CONVERSATION_LEFT_OUT_SQL)
     const conversations = createConversationStore({
       db,
       index: openConversationIndex(":memory:"),
@@ -171,6 +173,7 @@ describe("POST /ask", () => {
       db.exec(CONVERSATION_SCHEMA_SQL)
       db.exec(CONVERSATION_COLLECTION_SQL)
       db.exec(CONVERSATION_TURN_ROUTE_SQL)
+      db.exec(CONVERSATION_LEFT_OUT_SQL)
       const conversations = createConversationStore({
         db,
         index: openConversationIndex(":memory:"),

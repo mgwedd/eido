@@ -11,21 +11,25 @@ export type CompactCommandContext = CompactDeps & {
 }
 
 /**
- * Load the conversation and compact it for the model. The summary is kept for the next question;
+ * Load the conversation's turns for the model and compact them. The summary is kept for the next question;
  * nothing is written back over the raw turns.
  */
 export function runCompactCommand(
   conversationId: string,
   ctx: CompactCommandContext
 ): Promise<CompactResult> {
-  return compactConversation(ctx.store.getTurns(conversationId), ctx.options, {
-    ...ctx,
-    stored: storedSummary(
-      ctx.store,
-      conversationId,
-      ctx.now ?? (() => new Date())
-    ),
-  })
+  return compactConversation(
+    ctx.store.turnsForModel(conversationId),
+    ctx.options,
+    {
+      ...ctx,
+      stored: storedSummary(
+        ctx.store,
+        conversationId,
+        ctx.now ?? (() => new Date())
+      ),
+    }
+  )
 }
 
 export type CommandOutcome =

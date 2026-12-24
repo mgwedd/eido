@@ -23,8 +23,8 @@ export type DigestSweepResult = {
 
 /**
  * The old digest's summary when it covers a leading run of `turns` unchanged, so a resumed
- * conversation's rebuild sends only the turns added since. Raw turns are append-only, so this
- * holds unless the stored digest came from other turns.
+ * conversation's rebuild sends only the turns added since. Turns are only ever added or left out,
+ * and leaving one out deletes the digest, so this holds unless the digest came from other turns.
  */
 function resumable(
   store: ConversationStore,
@@ -42,7 +42,8 @@ function resumable(
 }
 
 /**
- * The conversation's digest as the summary its next question starts from (`compactConversation`).
+ * The conversation's digest as the summary its next question starts from (`compactConversation`),
+ * over the turns `turnsForModel` gives.
  * A summary made for a question covers the older turns only; the idle job later folds the rest
  * in, since its fingerprint is not that of the whole transcript.
  */
@@ -66,10 +67,11 @@ export function storedSummary(
 }
 
 /**
- * The idle job: every conversation idle past the TTL with no digest of its current raw
- * transcript gets its final compaction through the background lane, stored as its one digest
+ * The idle job: every conversation idle past the TTL with no digest of its current turns for
+ * the model gets its final compaction through the background lane, stored as its one digest
  * (superseding an older one). A digest is stamped with the fingerprint of the turns it
- * summarized, so a turn that arrives mid-build leaves it stale rather than wrong. A rebuild
+ * summarized, so a turn that arrives mid-build leaves it stale rather than wrong. One left out
+ * mid-build has the digest refused, and the next run builds it from what remains. A rebuild
  * folds only the turns added since into the old digest's summary, which may be one that a
  * question in a long conversation left behind (`storedSummary`).
  */
@@ -81,7 +83,7 @@ export async function runDigestSweep(
     deps.config?.digestIdleTtlMinutes ?? DEFAULT_DIGEST_IDLE_TTL_MINUTES
   const result: DigestSweepResult = { built: [], failed: [] }
   for (const conversationId of store.dueForDigest(deps.now(), ttl)) {
-    const turns = store.getTurns(conversationId)
+    const turns = store.turnsForModel(conversationId)
     const summarized = await summarizeTurns(
       turns,
       { queue: deps.queue, lane: "background" },
@@ -92,14 +94,14 @@ export async function runDigestSweep(
       result.failed.push({ conversationId, error: summarized.error })
       continue
     }
-    await store.putDigest(
+    const stored = await store.putDigest(
       conversationId,
       summarized.text,
       fingerprintTurns(turns),
       deps.now().toISOString(),
       { summary: summarized.summary, coveredTurns: turns.length }
     )
-    result.built.push(conversationId)
+    if (stored !== undefined) result.built.push(conversationId)
   }
   return result
 }

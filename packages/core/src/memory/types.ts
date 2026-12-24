@@ -38,8 +38,16 @@ export interface MemoryStore {
   ) => Promise<MemorySaved | undefined>
   /** False when there was none. */
   remove: (id: string) => Promise<boolean>
-  /** Notes which memories a stored turn was written with, so forgetting one reaches it too. */
-  used: (turn: string, memories: readonly string[]) => Promise<void>
+  /**
+   * Notes which memories a turn was written with, so forgetting one reaches it too. Best called
+   * just before the turn is stored, so it is never there without its links. A memory that is gone
+   * by then has the turn left out at once, and so has one given with its words that says something
+   * else by now. An id alone cannot tell that it was changed.
+   */
+  used: (
+    turn: string,
+    memories: readonly (string | Pick<Memory, "id" | "text">)[]
+  ) => Promise<void>
   /** The memories any of these turns was written with, or came from. */
   usedBy: (turns: readonly string[]) => string[]
 }

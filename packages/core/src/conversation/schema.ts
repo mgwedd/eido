@@ -78,3 +78,17 @@ CREATE TABLE ask_leanings_reset (
   reset_at TEXT NOT NULL
 );
 `
+
+// Turns that said a memory the owner has since deleted or changed, or were written with it (ADR
+// 0026). The transcript keeps them, since it is the owner's own record; no prompt, digest or chat
+// search uses one again. There is no foreign key: a memory can go while the answer written with it
+// is still on its way to the transcript, and that answer must be left out from its first moment.
+export const CONVERSATION_LEFT_OUT_SQL = `
+CREATE TABLE conversation_turns_left_out (
+  turn_id TEXT PRIMARY KEY CHECK (length(turn_id) > 0)
+);
+CREATE TRIGGER conversation_turns_left_out_no_update BEFORE UPDATE ON conversation_turns_left_out
+BEGIN SELECT RAISE(ABORT, 'a turn that was left out stays left out'); END;
+CREATE TRIGGER conversation_turns_left_out_no_delete BEFORE DELETE ON conversation_turns_left_out
+BEGIN SELECT RAISE(ABORT, 'a turn that was left out stays left out'); END;
+`
