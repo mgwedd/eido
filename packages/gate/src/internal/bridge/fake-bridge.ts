@@ -20,6 +20,8 @@ export type FakeMessage = {
   uid: number
   raw: Buffer
   flags: string[]
+  /** The day it was received, for SEARCH SINCE; without it the message is always recent. */
+  received?: string
   /** Override RFC822.SIZE to emulate a Bridge that underreports the actual bytes. */
   reportedSize?: number
 }
@@ -303,7 +305,14 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
         parts.push(`RFC822.SIZE ${message.reportedSize ?? message.raw.length}`)
       if (items.includes("ENVELOPE"))
         parts.push(`ENVELOPE ${envelope(message.raw)}`)
-      if (items.includes("BODY.PEEK[]")) {
+      if (items.includes("BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]")) {
+        const id = header(message.raw, "message-id")
+        const block = `${id === undefined ? "" : `Message-ID: ${id}${CRLF}`}${CRLF}`
+        write(
+          session,
+          `* ${seq} FETCH (${parts.join(" ")} BODY[HEADER.FIELDS (MESSAGE-ID)] {${Buffer.byteLength(block)}}${CRLF}${block})`
+        )
+      } else if (items.includes("BODY.PEEK[]")) {
         session.socket.write(
           `* ${seq} FETCH (${parts.join(" ")} BODY[] {${message.raw.length}}${CRLF}`
         )
@@ -318,6 +327,16 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
 
   function search(session: Session, tag: string, args: string[]) {
     const box = fake.mailboxes.get(session.selected?.path ?? "")
+    if (box !== undefined && args[0]?.toUpperCase() === "SINCE") {
+      const since = Date.parse(`${args[1] ?? ""} UTC`)
+      const recent = box.messages.filter(
+        (message) =>
+          message.received === undefined ||
+          Date.parse(message.received) >= since
+      )
+      write(session, `* SEARCH${recent.map(({ uid }) => ` ${uid}`).join("")}`)
+      return write(session, `${tag} OK UID SEARCH completed`)
+    }
     const at = args.findIndex((arg) => arg.toUpperCase() === "HEADER")
     if (box === undefined || at === -1)
       return write(session, `${tag} BAD unsupported search`)

@@ -12,11 +12,13 @@ import {
   markSentComplete,
   recordSentSenders,
 } from "../mail/sent"
+import { refreshInboxState } from "../mail/inbox-state"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
 import type { GmailClient, RawMessage } from "./client"
 import type { GmailConfig } from "./config"
 import { GmailError } from "./errors"
+import { readGmailInboxState } from "./inbox-state"
 import { asObject, optionalString } from "./json"
 import { GMAIL_CONNECTOR, GMAIL_SOURCE } from "./routes"
 import { healthAwareSyncRunner } from "../health-aware-sync"
@@ -379,6 +381,9 @@ export async function syncGmailLabel(
  * Syncs every configured label in order. The first failure stops the run: a revoked grant
  * (`grant_revoked`) or an unreachable gate is not retried per label or in a loop. Health (#24)
  * decides when to try again.
+ *
+ * Afterwards it reads which mail is unread and still in the inbox (#1424); that read failing does
+ * not fail the sync.
  */
 export async function syncGmail(
   db: DatabaseSync,
@@ -396,6 +401,9 @@ export async function syncGmail(
     if (label === GMAIL_SENT_LABEL)
       await writeQueueFor(db).run(() => markSentComplete(db, GMAIL_CONNECTOR))
   }
+  await refreshInboxState(db, GMAIL_SOURCE, account.accountRef, (now) =>
+    readGmailInboxState(client, now)
+  )
   return results
 }
 

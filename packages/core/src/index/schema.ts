@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 25
+export const SCHEMA_VERSION = 26
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -486,6 +486,26 @@ CREATE INDEX document_text_attachment_of ON document_text(attachment_of)
   WHERE attachment_of IS NOT NULL;
 CREATE INDEX document_text_thread_id ON document_text(thread_id) WHERE thread_id IS NOT NULL;
 CREATE INDEX documents_source_ref ON documents(source_ref);
+`,
+  // v26: which mail is still in the inbox, and which of it is unread (#1424). Unlike the documents
+  // this is mutable: each read replaces the account's rows, so a message archived or deleted loses
+  // its row. `mailbox_id` has the form it has in `mail_message_mailboxes`. An account with no
+  // `mail_inbox_reads` row has an unknown state, which is not the same as read.
+  `
+CREATE TABLE mail_inbox_state (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  source_ref TEXT NOT NULL,          -- documents.source_ref: Gmail id, Proton Message-ID
+  unread INTEGER NOT NULL CHECK (unread IN (0, 1)),
+  PRIMARY KEY (source, mailbox_id, source_ref)
+);
+CREATE TABLE mail_inbox_reads (
+  source TEXT NOT NULL,
+  mailbox_id TEXT NOT NULL,
+  since TEXT NOT NULL,               -- first day the state covers
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (source, mailbox_id)
+);
 `,
 ]
 
