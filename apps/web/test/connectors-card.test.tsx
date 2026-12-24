@@ -3,7 +3,10 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test } from "vitest"
 
-import { ConnectorsCard } from "../components/connectors-card"
+import {
+  ConnectorNoticeLine,
+  ConnectorsCard,
+} from "../components/connectors-card"
 import { gmail, thingsUnavailable } from "./fixtures/connectors"
 import { NOW } from "./fixtures/today"
 
@@ -73,5 +76,42 @@ test("a reported connector shows the gate's state and no Connect link", () => {
   render({ status: "ready", connectors: [gmail, thingsUnavailable] })
   expect(rows()[0]!.textContent).toBe("GmailHealthySynced 32 min ago")
   expect(links(rows()[0]!)).toEqual([])
-  expect(rows()[6]!.textContent).toBe("ThingsUnavailableSigned out on the Mac")
+  expect(rows()[6]!.textContent).toBe(
+    "ThingsUnavailableYour Mac is signed out. Sign in on the Mac."
+  )
+})
+
+test("a connector turned off by a refused sign-in links to the sign-in", () => {
+  render({
+    status: "ready",
+    connectors: [
+      { ...gmail, enabled: false, health: "open", lastError: "auth_failed" },
+    ],
+  })
+  expect(rows()[0]!.textContent).toBe(
+    "GmailDisabledGoogle refused Eido's access. Sign in again.Reconnect"
+  )
+  expect(links(rows()[0]!)).toEqual([
+    ["Reconnect", "/admin/connectors#connector-gmail"],
+  ])
+})
+
+test("the phone line names what needs the owner with its link, and is absent otherwise", () => {
+  const line = (connectors: (typeof gmail)[]) => {
+    act(() => {
+      root.render(
+        <ConnectorNoticeLine
+          state={{ status: "ready", connectors }}
+          now={NOW}
+        />
+      )
+    })
+    return container
+  }
+  expect(line([gmail]).textContent).toBe("")
+  const shown = line([gmail, thingsUnavailable])
+  expect(shown.querySelector('[role="status"]')?.textContent).toBe(
+    "Your Mac is signed out. Sign in on the Mac."
+  )
+  expect(links(shown)).toEqual([["Open connectors", "/connectors"]])
 })

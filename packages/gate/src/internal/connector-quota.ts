@@ -82,6 +82,21 @@ export function takeDailyRequest(
   return Number(result.changes) === 1
 }
 
+/**
+ * Gives back one request `takeDailyRequest` took at `takenAt`, for a call that never reached the
+ * upstream. Nothing changes once the day has turned: that day's count is already gone.
+ */
+export function returnDailyRequest(
+  db: DatabaseSync,
+  connector: string,
+  takenAt: number
+): void {
+  db.prepare(
+    `UPDATE connectors SET quota_requests = quota_requests - 1
+     WHERE name = ? AND quota_day = ? AND quota_requests > 0`
+  ).run(connector, localDay(takenAt))
+}
+
 /** Requests the gate sent today for a connector, from the stored day and count. */
 export function requestsToday(
   row: { quota_day: unknown; quota_requests: unknown },
