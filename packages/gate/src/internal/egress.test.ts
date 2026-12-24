@@ -253,6 +253,17 @@ describe("read egress proxy", () => {
     expect(auditText).not.toContain("private=query")
     expect(verifyChain(db)).toEqual({ ok: true, rows: 2 })
   })
+  test.each([404, 429, 503])(
+    "records an answer with status %i as one that failed, not as a read",
+    async (status) => {
+      const { request, upstream, db } = await setup()
+      upstream.mockResolvedValueOnce(new Response("no", { status }))
+      expect((await request()).status).toBe(status)
+      expect(audits(db).map((row) => row["action"])).toEqual([
+        `egress_allowed.failed.${status}`,
+      ])
+    }
+  )
   test.each([
     [0, "healthy", 423],
     [1, "open", 503],

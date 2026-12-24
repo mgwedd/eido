@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAuditAction } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { atomically } from "./transaction"
@@ -18,7 +19,7 @@ export type ApnsRemoval =
 function auditToken(
   db: DatabaseSync,
   actor: "approver" | "system",
-  action: string,
+  action: GateAuditAction,
   id: string,
   detail: Record<string, string>
 ): void {

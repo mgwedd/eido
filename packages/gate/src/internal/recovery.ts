@@ -5,7 +5,7 @@ import {
   timingSafeEqual,
 } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { GateRecoveryWindow } from "@eido/schemas"
+import type { GateAuditAction, GateRecoveryWindow } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import {
@@ -106,7 +106,7 @@ const slowHash = (raw: string, salt: Buffer): Buffer =>
 function audit(
   db: DatabaseSync,
   actor: "gate" | "approver",
-  action: string,
+  action: GateAuditAction,
   detail: Record<string, string>
 ): number {
   return append(db, {

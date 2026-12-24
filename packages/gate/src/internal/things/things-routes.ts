@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateReadOutcome } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { apiError } from "../http"
@@ -27,12 +28,15 @@ type ThingsReadAction = "lists" | "items" | "projects" | "areas" | "tags"
 function audit(
   db: DatabaseSync,
   action: ThingsReadAction,
-  outcome: string | undefined,
+  outcome: GateReadOutcome | undefined,
   counts: Readonly<Record<string, number>>
 ): void {
   append(db, {
     actor: "data-plane",
-    action: `things.read.${action}${outcome === undefined ? "" : `.${outcome}`}`,
+    action:
+      outcome === undefined
+        ? `things.read.${action}`
+        : `things.read.${action}.${outcome}`,
     target: THINGS_CONNECTOR,
     detailHash: payloadHash(counts),
   })

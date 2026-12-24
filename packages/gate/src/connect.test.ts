@@ -1399,7 +1399,7 @@ describe("connect things and apple-eventkit", () => {
         .map((r) => [r.actor, r.action])
     ).toEqual([
       ["gate", "connector.pinned"],
-      ["admin", "connector.connected"],
+      ["owner", "connector.connected"],
     ])
     const row = s.db
       .prepare("SELECT enabled FROM connectors WHERE name = 'things'")
@@ -1700,7 +1700,7 @@ describe("connect refusals", () => {
         .map((r) => [r.actor, r.action])
     ).toEqual([
       ["gate", "connector.pinned"],
-      ["admin", "connector.connected"],
+      ["owner", "connector.connected"],
     ])
   })
 

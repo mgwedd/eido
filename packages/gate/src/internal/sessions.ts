@@ -1,6 +1,6 @@
 import { requireControlState } from "./control-checkpoint"
 import type { DatabaseSync } from "node:sqlite"
-import type { GateWebAuthnAssertion } from "@eido/schemas"
+import type { GateAuditAction, GateWebAuthnAssertion } from "@eido/schemas"
 import { decodeAssertion, signCountAccepted } from "./approvals"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
@@ -217,7 +217,7 @@ function consumeChecked(
 
 function auditLogin(
   db: DatabaseSync,
-  action: string,
+  action: GateAuditAction,
   outcome: string,
   credentialId: string
 ): void {

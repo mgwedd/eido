@@ -1,4 +1,5 @@
 import {
+  GATE_AUDIT_READ_ACTIONS,
   gateAuditDisplayActor,
   validateGateAuditPageRequest,
   validateIntent,
@@ -14,12 +15,17 @@ import type { GateRequest, Reply } from "../http"
 import { permissionTiers } from "../policy"
 import { listPasskeys } from "../credentials"
 import { readBackupStatus } from "../backup-status"
-import { describeIntent } from "../audit-description"
+import { describeIntent, describeTransition } from "../audit-description"
 import { isUnsafeInverse } from "../executor"
 import { sessionCredential, sessionToken } from "../sessions"
 import type { Clock } from "../sessions"
 import type { PhoneState } from "./types"
 
+/**
+ * The actor of a stored row. The log is append-only, so a row keeps whatever actor it was written
+ * with: `admin` is the owner at the Mac, which `connector.connected` rows carried before they said
+ * `owner`. Any other unknown actor reads as the gate, so one row never fails the page.
+ */
 function auditActor(value: string): GateAuditActor {
   switch (value) {
     case "data-plane":
@@ -30,8 +36,10 @@ function auditActor(value: string): GateAuditActor {
     case "owner":
     case "gate":
       return value
+    case "admin":
+      return "owner"
     default:
-      throw new Error("stored audit actor is not recognized")
+      return "gate"
   }
 }
 
@@ -48,93 +56,127 @@ function undoAlwaysRefused(row: Record<string, unknown>): boolean {
   return !original.ok || isUnsafeInverse(original.value, JSON.parse(inverse))
 }
 
+// An Undo attempt is claimed once and never repeated (the executor answers `outcome_unresolved`
+// to every retry), so a claimed attempt without a result is not offered again. A refusal the
+// executor makes before claiming (its `UNCLAIMED_UNDO_REFUSALS`) leaves no attempt row, so Undo
+// stays offered and a retry can succeed (#846).
+const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
+  EXISTS (
+    SELECT 1 FROM approvals p
+    JOIN approval_nonces n ON n.nonce = p.nonce AND n.intent_id = p.intent_id
+    JOIN credentials c ON c.credential_id = p.credential_id
+    JOIN intents i ON i.id = p.intent_id
+    WHERE p.intent_id = a.target AND p.decision = 'approved'
+      AND p.signature IS NOT NULL AND p.bundle_hash = i.payload_hash
+      AND n.used_at IS NOT NULL
+      AND (c.revoked_at IS NULL OR c.revoked_at >= p.decided_at)
+      AND p.decided_at <= a.ts
+  ) AS approved,
+  CASE WHEN u.intent_id IS NOT NULL THEN 'done'
+       WHEN t.intent_id IS NOT NULL THEN 'none'
+       WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND (i.kind = 'file.delete' OR i.kind LIKE 'things.%'))) THEN 'available'
+       ELSE 'none' END AS undo,
+  e.inverse_op AS inverse_op, i.payload_json AS payload_json,
+  v.to_state AS to_state, v.reason AS reason`
+
+/** The records of an execution (`e`) and of an intent's state change that a row (`a`) belongs to. */
+const RECORDS = `LEFT JOIN execution_undos u ON u.intent_id = e.intent_id
+  LEFT JOIN execution_attempts t ON t.intent_id = e.intent_id AND t.direction = 'undo'
+  LEFT JOIN intents i ON i.id = e.intent_id
+  LEFT JOIN intent_events v ON v.audit_seq = a.seq`
+
+const LOG = `audit_log a LEFT JOIN executions e ON e.audit_seq = a.seq ${RECORDS}`
+
+/**
+ * The rows of each view, and the column they are paged by. Neither view scans the reads it leaves
+ * out, however many there are: `actions` repeats the condition of the partial index
+ * `audit_log_actions` word for word, and `automatic` starts from the executions (the CROSS JOIN
+ * keeps that order).
+ */
+const VIEWS = {
+  all: { from: LOG, where: "TRUE", seq: "a.seq" },
+  actions: {
+    from: LOG,
+    where: `a.action NOT IN (${GATE_AUDIT_READ_ACTIONS.map((action) => `'${action}'`).join(", ")})`,
+    seq: "a.seq",
+  },
+  automatic: {
+    from: `executions e CROSS JOIN audit_log a ON a.seq = e.audit_seq ${RECORDS}`,
+    where: `i.tier = 'auto' AND (u.intent_id IS NOT NULL
+      OR (e.inverse_op IS NOT NULL AND t.intent_id IS NULL))`,
+    seq: "e.audit_seq",
+  },
+} as const
+
+/** The query for one page of a view; its last parameter is the `before` cursor when `paged`. */
+export function auditPageSql(view: keyof typeof VIEWS, paged: boolean): string {
+  const { from, where, seq } = VIEWS[view]
+  return `SELECT ${COLUMNS} FROM ${from}
+    WHERE ${where}${paged ? ` AND ${seq} < ?` : ""} ORDER BY ${seq} DESC`
+}
+
+function auditEntry(
+  row: Record<string, unknown>
+): GateAuditPage["entries"][number] {
+  const actor = auditActor(String(row["actor"]))
+  const action = String(row["action"])
+  const state = row["undo"]
+  if (state !== "available" && state !== "done" && state !== "none") {
+    throw new Error("stored undo state is not recognized")
+  }
+  const payload = row["payload_json"]
+  const toState = row["to_state"]
+  const description =
+    typeof payload === "string"
+      ? describeIntent(payload)
+      : action === "intent.transition" && typeof toState === "string"
+        ? describeTransition(toState, actor, row["reason"])
+        : undefined
+  return {
+    seq: Number(row["seq"]),
+    ts: String(row["ts"]),
+    actor,
+    displayActor: gateAuditDisplayActor(actor, Number(row["approved"]) === 1),
+    action,
+    target: String(row["target"]),
+    detailHash: String(row["detail_hash"]),
+    undo: state === "available" && undoAlwaysRefused(row) ? "none" : state,
+    ...(description === undefined ? {} : { description }),
+  }
+}
+
 export function auditPage(state: PhoneState, request: GateRequest): Reply {
+  const invalid = (message = "invalid audit page query") =>
+    apiError(400, "invalid_request", message)
   const raw: Record<string, unknown> = {}
   for (const key of new Set([...request.query.keys()])) {
-    if (
-      (key !== "before" && key !== "limit") ||
-      request.query.getAll(key).length !== 1
-    ) {
-      return apiError(400, "invalid_request", "invalid audit page query")
-    }
     const value = request.query.get(key)
-    if (value === null || !/^\d+$/.test(value)) {
-      return apiError(400, "invalid_request", "invalid audit page query")
-    }
-    raw[key] = Number(value)
+    if (value === null || request.query.getAll(key).length !== 1)
+      return invalid()
+    if (key === "view") raw[key] = value
+    else if ((key === "before" || key === "limit") && /^\d+$/.test(value))
+      raw[key] = Number(value)
+    else return invalid()
   }
   const checked = validateGateAuditPageRequest(raw)
-  if (!checked.ok) {
-    return apiError(
-      400,
-      "invalid_request",
-      checked.errors[0] ?? "invalid audit page query"
-    )
+  if (!checked.ok) return invalid(checked.errors[0])
+  const { before, limit = 50, view = "all" } = checked.value
+  const statement = state.db.prepare(auditPageSql(view, before !== undefined))
+  const entries: GateAuditPage["entries"] = []
+  let hasMore = false
+  // One row past the page says whether there is another page. Rows are read one at a time because
+  // an undo the executor always refuses is only found here, and `automatic` leaves it out.
+  for (const row of before === undefined
+    ? statement.iterate()
+    : statement.iterate(before)) {
+    const entry = auditEntry(row)
+    if (view === "automatic" && entry.undo === "none") continue
+    if (entries.length === limit) {
+      hasMore = true
+      break
+    }
+    entries.push(entry)
   }
-  const { before, limit = 50 } = checked.value
-  // An Undo attempt is claimed once and never repeated (the executor answers `outcome_unresolved`
-  // to every retry), so a claimed attempt without a result is not offered again. A refusal the
-  // executor makes before claiming (its `UNCLAIMED_UNDO_REFUSALS`) leaves no attempt row, so Undo
-  // stays offered and a retry can succeed (#846).
-  const columns = `SELECT a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
-      EXISTS (
-        SELECT 1 FROM approvals p
-        JOIN approval_nonces n ON n.nonce = p.nonce AND n.intent_id = p.intent_id
-        JOIN credentials c ON c.credential_id = p.credential_id
-        JOIN intents i ON i.id = p.intent_id
-        WHERE p.intent_id = a.target AND p.decision = 'approved'
-          AND p.signature IS NOT NULL AND p.bundle_hash = i.payload_hash
-          AND n.used_at IS NOT NULL
-          AND (c.revoked_at IS NULL OR c.revoked_at >= p.decided_at)
-          AND p.decided_at <= a.ts
-      ) AS approved,
-      CASE WHEN e.audit_seq = a.seq THEN
-        CASE WHEN u.intent_id IS NOT NULL THEN 'done'
-             WHEN t.intent_id IS NOT NULL THEN 'none'
-             WHEN e.inverse_op IS NOT NULL AND (i.tier = 'auto' OR (i.tier = 'approval' AND (i.kind = 'file.delete' OR i.kind LIKE 'things.%'))) THEN 'available'
-             ELSE 'none' END
-      ELSE 'none' END AS undo,
-      CASE WHEN e.audit_seq = a.seq AND i.tier = 'auto' THEN i.payload_json END AS intent_json,
-      e.inverse_op AS inverse_op, i.payload_json AS payload_json
-    FROM audit_log a
-    LEFT JOIN executions e ON e.audit_seq = a.seq
-    LEFT JOIN execution_undos u ON u.intent_id = e.intent_id
-    LEFT JOIN execution_attempts t ON t.intent_id = e.intent_id AND t.direction = 'undo'
-    LEFT JOIN intents i ON i.id = e.intent_id`
-  const selected =
-    before === undefined
-      ? state.db
-          .prepare(`${columns} ORDER BY a.seq DESC LIMIT ?`)
-          .all(limit + 1)
-      : state.db
-          .prepare(`${columns} WHERE a.seq < ? ORDER BY a.seq DESC LIMIT ?`)
-          .all(before, limit + 1)
-  const hasMore = selected.length > limit
-  const pageRows = selected.slice(0, limit)
-  const entries: GateAuditPage["entries"] = pageRows.map((row) => {
-    const actor = auditActor(String(row["actor"]))
-    const approved = Number(row["approved"]) === 1
-    const state = row["undo"]
-    if (state !== "available" && state !== "done" && state !== "none") {
-      throw new Error("stored undo state is not recognized")
-    }
-    const undo =
-      state === "available" && undoAlwaysRefused(row) ? "none" : state
-    const intentJson = row["intent_json"]
-    const description =
-      typeof intentJson === "string" ? describeIntent(intentJson) : undefined
-    return {
-      seq: Number(row["seq"]),
-      ts: String(row["ts"]),
-      actor,
-      displayActor: gateAuditDisplayActor(actor, approved),
-      action: String(row["action"]),
-      target: String(row["target"]),
-      detailHash: String(row["detail_hash"]),
-      undo,
-      ...(description === undefined ? {} : { description }),
-    }
-  })
   const lastEntry = entries.at(-1)
   const body: GateAuditPage = {
     entries,

@@ -11,6 +11,7 @@ import type {
   GateMessagesConversations,
   GateMessagesPresent,
   GateMessagesSyncPage,
+  GateReadOutcome,
   MessagesMessage,
   MessagesSyncCursor,
 } from "@eido/schemas"
@@ -63,12 +64,15 @@ type Action = "sync" | "present" | "conversations"
 function audit(
   db: DatabaseSync,
   action: Action,
-  outcome: string | undefined,
+  outcome: GateReadOutcome | undefined,
   counts: Readonly<Record<string, number>>
 ): void {
   append(db, {
     actor: "data-plane",
-    action: `messages.read.${action}${outcome === undefined ? "" : `.${outcome}`}`,
+    action:
+      outcome === undefined
+        ? `messages.read.${action}`
+        : `messages.read.${action}.${outcome}`,
     target: MESSAGES_CONNECTOR,
     detailHash: payloadHash(counts),
   })

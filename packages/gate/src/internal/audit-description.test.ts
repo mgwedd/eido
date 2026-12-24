@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { describeIntent } from "./audit-description"
+import { describeIntent, describeTransition } from "./audit-description"
 import { sample } from "./test-fixtures"
 
 const json = (value: unknown) => JSON.stringify(value)
@@ -62,16 +62,66 @@ describe("describeIntent", () => {
     ["things.schedule_todo", "Scheduled a to-do in Things"],
     ["things.add_project", "Added a project in Things"],
     ["reminder.create", "Added a reminder"],
+    ["email.draft", "Saved an email draft"],
+    ["email.send", "Sent an email"],
+    ["email.reply", "Replied to an email"],
+    ["email.forward", "Forwarded an email"],
+    ["calendar.create", "Sent a calendar invitation"],
+    ["calendar.edit", "Changed a calendar event"],
+    ["calendar.delete", "Cancelled a calendar event"],
+    ["apple.event_create", "Added an event in Apple Calendar"],
+    ["apple.event_update", "Changed an event in Apple Calendar"],
+    ["apple.reminder_create", "Added a reminder in Apple Reminders"],
+    ["apple.reminder_complete", "Completed a reminder in Apple Reminders"],
+    ["messages.send", "Sent a text message"],
+    ["file.create", "Created a file"],
+    ["file.rename", "Renamed a file"],
+    ["file.move", "Moved a file"],
+    ["file.delete", "Moved a file to eido's trash"],
+    ["confirm.field", "Confirmed a detail from a document"],
   ] as const)("describes %s", (kind, sentence) => {
     expect(describeIntent(json(sample(kind)))).toBe(sentence)
-  })
-
-  it("returns undefined for a kind with no sentence", () => {
-    expect(describeIntent(json(sample("file.delete")))).toBeUndefined()
   })
 
   it("returns undefined for text that is not an intent", () => {
     expect(describeIntent("not json")).toBeUndefined()
     expect(describeIntent(json({ kind: "email.archive" }))).toBeUndefined()
+  })
+})
+
+describe("describeTransition", () => {
+  it.each([
+    ["pending", "policy", null, "Asked for your approval"],
+    ["approved", "approver", null, "You approved it"],
+    ["approved", "policy", null, "Allowed by your permission settings"],
+    ["rejected", "approver", "wrong_content", "You rejected it"],
+    ["rejected", "approver", "edited", "Replaced by your edit"],
+    ["rejected", "policy", "no_writer", "Not allowed by eido's rules"],
+    [
+      "rejected",
+      "system",
+      "approval_mismatch",
+      "Stopped, because it no longer matched what was shown",
+    ],
+    [
+      "executed",
+      "approver",
+      "owner_resolved_happened",
+      "You said that it went through",
+    ],
+    [
+      "failed",
+      "approver",
+      "owner_resolved_not_happened",
+      "You said that it did not go through",
+    ],
+  ] as const)("says who moved a change to %s (%s, %s)", (to, by, why, text) => {
+    expect(describeTransition(to, by, why)).toBe(text)
+  })
+
+  it("leaves a move it has no sentence for to the action's label", () => {
+    expect(describeTransition("executed", "executor", null)).toBeUndefined()
+    expect(describeTransition("failed", "executor", "gone")).toBeUndefined()
+    expect(describeTransition("proposed", "data-plane", null)).toBeUndefined()
   })
 })
