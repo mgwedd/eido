@@ -290,7 +290,7 @@ describe("POST /access/suggestions/decline", () => {
       const result = propose(gate.db, policy, {
         intent: sample("things.cancel_todo", { id }),
         origin: "task",
-        remote: true,
+        party: "claude",
       })
       if (!result.ok) throw new Error(result.code)
       reject(gate.db, result.intentId)

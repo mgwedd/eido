@@ -54,7 +54,7 @@ function answer(
   kind: Intent["kind"] = "things.schedule_todo",
   options: {
     args?: Record<string, unknown>
-    remote?: boolean
+    party?: string
     origin?: "task" | "proactive"
     flagged?: boolean
   } = {}
@@ -68,7 +68,7 @@ function answer(
   const result = propose(s.db, s.policy, {
     intent: sample(kind, { ...args, ...options.args }),
     origin: options.origin ?? "task",
-    remote: options.remote ?? true,
+    party: options.party ?? "claude",
     ...(options.flagged === true
       ? { injection: { reasons: ["fence-tag"] } }
       : {}),
@@ -168,7 +168,7 @@ describe("asking less", () => {
   it("does not count a change that waits whatever the rules say", () => {
     const eido = rules([line("area:todos", 1, "eido")])
     times(9, () =>
-      answer("read", "things.add_todo", { remote: false, origin: "proactive" })
+      answer("read", "things.add_todo", { party: "eido", origin: "proactive" })
     )
     expect(offered(eido)).toEqual([])
     times(9, () => answer("read", "things.schedule_todo", { flagged: true }))

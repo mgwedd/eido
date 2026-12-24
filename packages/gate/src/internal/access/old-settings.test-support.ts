@@ -50,7 +50,7 @@ export function wroteTo(s: Setup, addresses: readonly string[]): void {
         recipientDomains: recipientDomains(s.db, email.args),
       },
       origin: "task",
-      remote: true,
+      party: "claude",
     })
     if (!result.ok) throw new Error(result.code)
     approve(result.intentId)
