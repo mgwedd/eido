@@ -47,6 +47,8 @@ import { createTestCertificate } from "./internal/bridge/test-certificate"
 import type { FakeBridge } from "./internal/bridge/fake-bridge"
 import {
   GateRequestError,
+  call,
+  createHealthClient,
   createIntentClient,
   createAuditClient,
   createProtonMailClient,
@@ -77,7 +79,7 @@ import {
   WEBAUTHN,
 } from "./internal/test-fixtures"
 import { reloadPolicy } from "./internal/runtime"
-import { validateGatePrepareApproval } from "@eido/schemas"
+import { validateGatePrepareApproval, validateSetupFacts } from "@eido/schemas"
 import { FileVault } from "./internal/vault/file-vault"
 import { InMemoryVault } from "./internal/vault/vault"
 import { vapidPublicKey } from "./internal/push-crypto"
@@ -877,6 +879,36 @@ describe("runGate", () => {
     expect(broken[0]).toContain('"brokenAtSeq":3')
     expect(logged).not.toContain("evil")
   })
+
+  it("tells the doctor on its control socket what it and core know", async () => {
+    const c = config()
+    await runGate(c)
+    const doctor = async () => {
+      const answer = await call(
+        { socketPath: c.controlSocketPath, timeoutMs: 5_000 },
+        "GET",
+        "/health/facts"
+      )
+      const checked = validateSetupFacts(answer.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value.facts
+    }
+    const before = await doctor()
+    expect(before).toEqual(
+      expect.arrayContaining([
+        { check: "activity.chain", code: "whole" },
+        { check: "passkeys.count", code: "none" },
+        { check: "claude.link", code: "off" },
+        { check: "alerts.sender", code: "off" },
+        { check: "gmail.client", code: "off" },
+        { check: "proton-pass.command", code: "missing" },
+      ])
+    )
+    const fact = { check: "gmail.sync", code: "failing" }
+    expect(before).not.toContainEqual(fact)
+    await createHealthClient({ socketPath: c.socketPath }).report([fact])
+    expect(await doctor()).toContainEqual(fact)
+  }, 60_000)
 
   // These rows start real gates: see the note on the ADR 0004 row above (#898).
   it("opens the control DB, serves both sockets, logs to its own file and stops cleanly", async () => {
