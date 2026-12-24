@@ -53,14 +53,16 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 | Gmail, Proton Mail, Apple Calendar | 5 minutes  |
 | Things, Messages                   | 60 seconds |
 | Drive                              | 24 hours   |
+| SimpleFIN check                    | 15 minutes |
 | Conversation digest sweep          | 60 seconds |
 | Triage tick                        | 15 minutes |
 | Extraction backfill tick           | 5 minutes  |
 
 - Drive is asked what changed once a day (`EIDO_DRIVE_CHECK_HOURS`), and when you put a question to Ask and the last check is over 15 minutes old. Files whose content changed are then downloaded, newest first, at most 20 a minute and never with the last fifth of the daily request budget, so a first read of a large Drive takes days. A file waiting its turn is not in the index yet (ADR 0014 Google).
-- SimpleFIN syncs on the same 5-minute timer, or once a day at `EIDO_SIMPLEFIN_SYNC_TIME` when that is set, within SimpleFIN's 24 requests a day.
+- SimpleFIN is checked every 15 minutes and synced when its last sync is 6 hours old, or once a day at `EIDO_SIMPLEFIN_SYNC_TIME` when that is set, within SimpleFIN's 24 requests a day. A read that never connected (no network, or the name did not resolve) does not count against the 24; a timeout or a dropped connection does.
 - Reply drafts and proposals are each limited to 30 per hour, and at most 5 proposal intents are kept per request.
 - A failed read backs off; the gate opens the connector after repeated failures and closes it again by itself (`connector_open`).
+- Today, Connectors and Admin say why a connector is not working and the one step that fixes it, from the same rule (`apps/web/lib/connector-problem.ts`). On a phone, Today names one that needs you in a line above the day; the rest of the connectors are at the end of the page.
 - A connector the gate has not pinned is skipped, not queued.
 - Core logs `connector_health_changed` to its log when a connector's health differs from the last projection it read from the gate: one record with `connector`, `from`, `to` (`healthy`, `degraded`, `open`, `unavailable` or `unknown`) and `reason` (the gate's last error code through the log redactor, or `recovered`; warn level, info on recovery). A poll that changes nothing logs nothing. A connector first seen healthy logs nothing; one first seen unhealthy logs `from: unknown`.
 - Reply tracking is described in `docs/reply-tracking.md`; mobile push in `docs/push-reliability.md`.

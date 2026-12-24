@@ -213,14 +213,23 @@ export function recordConnectorReadSuccess(
   }
 }
 
+/** Why a read failed; the connector's `lastError` while it backs off. */
+export type ReadFailureCode =
+  | "handshake_failed"
+  | "timeout"
+  | "unavailable"
+  | "rate_limited"
+  /** The upstream answered 402: SimpleFIN Bridge reads nothing until it is paid. */
+  | "payment_required"
+
 /**
- * Record a network/handshake failure, or a rate limit, using the manifest's breaker and backoff
- * policy. An upstream `Retry-After` (already capped by the caller) sets the floor of the wait.
+ * Record a network/handshake failure, a rate limit or a payment due, using the manifest's breaker
+ * and backoff policy. An upstream `Retry-After` (already capped by the caller) sets the floor of the wait.
  */
 export function recordConnectorReadFailure(
   db: DatabaseSync,
   name: string,
-  errorCode: "handshake_failed" | "timeout" | "unavailable" | "rate_limited",
+  errorCode: ReadFailureCode,
   attempt: ReadAttempt,
   now = Date.now(),
   random = Math.random,

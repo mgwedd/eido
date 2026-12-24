@@ -37,6 +37,7 @@ import { AdminProvider } from "@/components/admin-step-up"
 import { InfoTip } from "@/components/info-tip"
 import { PasskeyManager } from "@/components/passkey-manager"
 import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
+import { failureWhy } from "@/lib/connector-problem"
 import { formatDateTime } from "@/lib/connectors"
 import { formatMaturesIn, recoveryPhase } from "@/lib/recovery"
 import {
@@ -808,7 +809,9 @@ function SimpleFinSyncRow({ onSynced }: { onSynced?: () => void }) {
           <AlertDescription>
             {SYNC_FAILED_MESSAGE}
             {lastError === undefined ? null : (
-              <span className="block text-xs">{lastError}</span>
+              <span className="block text-xs">
+                {failureWhy("simplefin", lastError)}
+              </span>
             )}
           </AlertDescription>
         </Alert>

@@ -1,6 +1,6 @@
 "use client"
 
-import { TriangleAlert, WifiOff } from "lucide-react"
+import { ChevronRight, TriangleAlert, WifiOff } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
@@ -8,10 +8,16 @@ import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@eido/ui/components/collapsible"
 import { DriftReview } from "@/components/connector-drift-review"
 import { EntityQuestion } from "@/components/connector-entity-question"
 import { ConnectorCardsSkeleton } from "@/components/skeletons"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { connectorProblem } from "@/lib/connector-problem"
 import {
   catalogRows,
   bridgeNotice,
@@ -22,10 +28,12 @@ import {
   formatDateTime,
   healthLabel,
   invitationsWait,
+  isSetUp,
   loadConnectors,
   loadSyncStatus,
   sessionNotice,
   sessionUnavailable,
+  statusTime,
   syncFailureMessage,
   type CatalogRow,
   type Connector,
@@ -102,7 +110,7 @@ function SetupLink({ href, label }: { href: string; label: string }) {
   )
 }
 
-/** A catalog connector the gate has no row for: its status and the way to set it up, if the web app has one. */
+/** A catalog connector that is not connected: its status and the way to set it up, if the web app has one. */
 function NotConnectedCard({ row }: { row: CatalogRow }) {
   const headingId = `connector-${row.id}`
   return (
@@ -142,72 +150,43 @@ function SyncFailure({
   )
 }
 
-function ConnectorCard({
+/** What the gate keeps about a connector, for whoever debugs it: closed until asked for. */
+function ConnectorDetails({
   connector,
-  setup,
   sync,
-  onRepinned,
 }: {
   connector: Connector
-  setup: CatalogRow["setup"]
   sync: SyncOutcome | undefined
-  onRepinned: () => void
 }) {
-  const unavailable = sessionUnavailable(connector)
-  const open = !unavailable && connector.enabled && connector.health === "open"
-  const headingId = `connector-${connector.name}`
   return (
-    <Card role="group" aria-labelledby={headingId}>
-      <CardHeader>
-        <div className="flex items-start justify-between gap-3">
-          <h2 id={headingId} className="text-base font-semibold">
-            {displayName(connector.name)}
-          </h2>
-          <Badge
-            variant={!connector.enabled || open ? "destructive" : "outline"}
-          >
-            {healthLabel(connector)}
-          </Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {disabledByDrift(connector) ? (
-          <p className="text-sm">
-            Disabled: the tool manifest changed since it was pinned.
-          </p>
-        ) : !connector.enabled ? (
-          <p className="text-sm">
-            Disabled: the gate refuses reads from this connector until it is
-            pinned again.
-          </p>
-        ) : null}
-        {unavailable ? <p className="text-sm">Signed out on the Mac</p> : null}
-        {invitationsWait(connector) ? (
-          <p className="text-sm">
-            Invitations wait while Bridge is paused. They are sent when it
-            recovers.
-          </p>
-        ) : null}
-        {sync?.outcome === "failed" ? <SyncFailure outcome={sync} /> : null}
+    <Collapsible>
+      <CollapsibleTrigger
+        render={
+          <Button
+            variant="ghost"
+            className="group/details min-h-11 self-start px-0"
+          />
+        }
+      >
+        <ChevronRight
+          aria-hidden
+          className="transition-transform group-data-panel-open/details:rotate-90"
+        />
+        Details
+      </CollapsibleTrigger>
+      <CollapsibleContent className="flex flex-col gap-3 pt-1">
         {connector.lastError ? (
           <p className="text-sm break-words" data-testid="last-error">
             Last error: {connector.lastError}
           </p>
         ) : null}
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-          {connector.lastSuccessAt ? (
-            <Fact label="Last sync">
-              <time dateTime={connector.lastSuccessAt}>
-                {formatDateTime(connector.lastSuccessAt)}
-              </time>
-            </Fact>
-          ) : null}
           {sync ? (
             <Fact label="Last core sync">
               <time dateTime={sync.at}>{formatDateTime(sync.at)}</time>
             </Fact>
           ) : null}
-          {unavailable ? null : (
+          {sessionUnavailable(connector) ? null : (
             <Fact label="Failures">{connector.consecutiveFailures}</Fact>
           )}
           <Fact label="Breaker">{breakerLabel(connector.health)}</Fact>
@@ -234,9 +213,6 @@ function ConnectorCard({
             </code>
           </div>
         ) : null}
-        {disabledByDrift(connector) ? (
-          <DriftReview connector={connector} onRepinned={onRepinned} />
-        ) : null}
         {connector.scopes.length > 0 ? (
           <div className="flex flex-col gap-0.5">
             <span className="text-xs text-muted-foreground">Scopes</span>
@@ -247,9 +223,70 @@ function ConnectorCard({
             </ul>
           </div>
         ) : null}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+function ConnectorCard({
+  connector,
+  setup,
+  sync,
+  now,
+  onRepinned,
+}: {
+  connector: Connector
+  setup: CatalogRow["setup"]
+  sync: SyncOutcome | undefined
+  now: Date
+  onRepinned: () => void
+}) {
+  const problem = connectorProblem(connector, now)
+  const headingId = `connector-${connector.name}`
+  return (
+    <Card role="group" aria-labelledby={headingId}>
+      <CardHeader>
+        <div className="flex items-start justify-between gap-3">
+          <h2 id={headingId} className="text-base font-semibold">
+            {displayName(connector.name)}
+          </h2>
+          <Badge variant={problem?.needsOwner ? "destructive" : "outline"}>
+            {healthLabel(connector)}
+          </Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {problem ? (
+          <p className="text-sm" data-slot="connector-problem">
+            {problem.why} {problem.step}
+          </p>
+        ) : null}
+        {invitationsWait(connector) ? (
+          <p className="text-sm">
+            Invitations wait while Bridge is paused. They are sent when it
+            recovers.
+          </p>
+        ) : null}
+        {/* A failed run says nothing more than the connector's own problem does. */}
+        {sync?.outcome === "failed" &&
+        (sync.reason !== "run_failed" || problem === null) ? (
+          <SyncFailure outcome={sync} />
+        ) : null}
+        {connector.lastSuccessAt ? (
+          <p className="text-xs text-muted-foreground">
+            Last sync{" "}
+            <time dateTime={connector.lastSuccessAt}>
+              {formatDateTime(connector.lastSuccessAt)}
+            </time>
+          </p>
+        ) : null}
+        {disabledByDrift(connector) ? (
+          <DriftReview connector={connector} onRepinned={onRepinned} />
+        ) : null}
         {setup === null ? null : (
           <SetupLink href={setup.href} label={setup.connectedLabel} />
         )}
+        <ConnectorDetails connector={connector} sync={sync} />
       </CardContent>
     </Card>
   )
@@ -258,19 +295,26 @@ function ConnectorCard({
 function ConnectorList({
   connectors,
   syncStatus,
+  now,
   onRepinned,
 }: {
   connectors: readonly Connector[]
   syncStatus: SyncStatus
+  now: Date
   onRepinned: () => void
 }) {
   const rows = catalogRows(connectors)
   const notice = bridgeNotice(connectors)
   const session = sessionNotice(connectors)
+  // The cards render after the load, so the browser cannot scroll to a `#connector-…` link itself.
+  React.useEffect(() => {
+    const target = decodeURIComponent(window.location.hash.slice(1))
+    if (target !== "") document.getElementById(target)?.scrollIntoView()
+  }, [])
   return (
     <>
       <p role="status" className="sr-only" data-slot="count">
-        {`${connectors.length} of ${rows.length} connectors pinned`}
+        {`${rows.filter((row) => isSetUp(row.connector)).length} of ${rows.length} connected`}
       </p>
       {notice ? (
         <Alert role={undefined}>
@@ -289,13 +333,14 @@ function ConnectorList({
       ) : null}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,380px),1fr))] items-start gap-4">
         {rows.map((row) =>
-          row.connector === undefined ? (
+          !isSetUp(row.connector) ? (
             <NotConnectedCard key={row.id} row={row} />
           ) : (
             <ConnectorCard
               key={row.id}
               connector={row.connector}
               setup={row.setup}
+              now={now}
               sync={syncStatus.find((s) => s.name === row.connector?.name)}
               onRepinned={onRepinned}
             />
@@ -350,6 +395,7 @@ function ConnectorsBody({
     <ConnectorList
       connectors={state.connectors}
       syncStatus={state.syncStatus ?? []}
+      now={statusTime(state.asOf)}
       onRepinned={onRetry}
     />
   )

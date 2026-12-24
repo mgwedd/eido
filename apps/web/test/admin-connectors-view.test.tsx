@@ -578,7 +578,9 @@ describe("connected or not (#1393)", () => {
   it("keeps the field away for a stored credential whose reads fail", async () => {
     stubGate([simplefinDegraded])
     await render()
-    expect(card("SimpleFIN").textContent).toContain("Degraded")
+    expect(card("SimpleFIN").textContent).toContain(
+      "SimpleFIN did not answer. Eido tries again by itself."
+    )
     expect(passwords(card("SimpleFIN"))).toBe(0)
   })
 
@@ -940,7 +942,7 @@ describe("Things and Apple Calendar & Reminders (#1248)", () => {
       card("Apple Calendar & Reminders").querySelector('[role="alert"]')
         ?.textContent
     ).toBe(
-      "Apple Calendar & Reminders is on, but its check failed: unavailable. Health: degraded."
+      "Apple Calendar & Reminders did not pass its check. Apple Calendar & Reminders is not working right now."
     )
     expect(countOf(gate, "/connector-settings")).toBe(2)
   })
@@ -978,6 +980,43 @@ describe("Things and Apple Calendar & Reminders (#1248)", () => {
       "Not connected: the Messages reader has no Full Disk Access on the Mac."
     )
     expect(messages.querySelectorAll("button")).toHaveLength(0)
+  })
+
+  it("says how to turn Messages on again once the gate turned it off", async () => {
+    stubGate([], {
+      "GET /connector-settings": () =>
+        json(200, {
+          connectors: [
+            {
+              ...things,
+              name: "messages",
+              enabled: false,
+              health: "open",
+              lastError: "auth_failed",
+            },
+          ],
+          messagesReader: "ready",
+        }),
+    })
+    await render()
+    expect(card("Messages").textContent).toContain(
+      "Allow the Messages reader Full Disk Access on the Mac, then run “pnpm stack:gate connect messages” there."
+    )
+  })
+
+  it("leads a changed Local folders to its review, which this page has no card for", async () => {
+    stubGate([
+      {
+        ...things,
+        name: "files",
+        enabled: false,
+        drift: { added: ["files.x"], removed: [] },
+      },
+    ])
+    await render()
+    expect(
+      card("Local folders").querySelector('a[href^="/connectors"]')?.outerHTML
+    ).toContain('href="/connectors#connector-files"')
   })
 
   it("shows Needs access and Missing when the reader lacks Full Disk Access", async () => {

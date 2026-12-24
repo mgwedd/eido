@@ -37,6 +37,7 @@ export type ProbeOutcome =
   | "handshake_failed"
   | "timeout"
   | "unavailable"
+  | "payment_required"
   | "session_unavailable"
 export type ConnectorProbe = () => Promise<ProbeOutcome>
 export type ConnectorProbes = Readonly<Record<string, ConnectorProbe>>
@@ -172,6 +173,7 @@ export async function checkConnector(
   // send the owner to the signed re-pin. A connector that still works keeps its pin.
   if (
     (outcome === "unavailable" ||
+      outcome === "payment_required" ||
       outcome === "handshake_failed" ||
       outcome === "timeout") &&
     disableOutdatedPin(db, name, reviewed?.(name))
