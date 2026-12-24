@@ -1,7 +1,5 @@
 "use client"
 
-import { ArrowLeft } from "lucide-react"
-import Link from "next/link"
 import * as React from "react"
 
 import { Badge } from "@eido/ui/components/badge"
@@ -188,9 +186,9 @@ function AssistantAccessScreen({
         return (
           <Card key={group} role="group" aria-labelledby={headingId}>
             <CardHeader>
-              <h2 id={headingId} className="text-base font-semibold">
+              <h3 id={headingId} className="text-base font-semibold">
                 {title}
-              </h2>
+              </h3>
             </CardHeader>
             <CardContent>
               <ul className="flex flex-col divide-y divide-border">
@@ -305,21 +303,9 @@ function useAssistantAccess() {
 function AssistantAccessView() {
   const state = useAssistantAccess()
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href="/settings"
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Settings
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Claude access</h1>
-      </header>
-      <div className="flex max-w-2xl flex-col gap-4">
-        <AssistantAccessScreen {...state} />
-      </div>
-    </>
+    <div className="flex max-w-2xl flex-col gap-4">
+      <AssistantAccessScreen {...state} />
+    </div>
   )
 }
 
