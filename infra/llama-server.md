@@ -154,7 +154,7 @@ pnpm --filter @eido/infra llama status          # launchd's view, who listens on
 `launch` does these steps in order:
 
 1. Refuses an unverified profile, then verifies the binary and the model; on any failure it exits 1 and does not start the server.
-2. Starts `llama-server -m <model> --jinja --host 127.0.0.1 --port <port> -c 8192 -fa on --cache-type-k q8_0 --cache-type-v q8_0 -ngl 99 -b 2048 -ub 2048 -t 8 --swa-full`, then `--chat-template-kwargs <json>` when the profile has kwargs, then the profile's `flags`. These are the flags measured in #69, `--swa-full` (#732, below), plus the fixed loopback bind. Gemma 4's `flags: --reasoning off` keeps it out of thinking mode: with the default (`auto`) the template injects `<|think|>` into the system turn and a schema-constrained completion comes back with empty content.
+2. Starts `llama-server -m <model> --jinja --host 127.0.0.1 --port <port> -c 8192 -fa on --cache-type-k q8_0 --cache-type-v q8_0 -ngl 99 -b 2048 -ub 2048 -t 8 --swa-full --cache-ram 1024`, then `--chat-template-kwargs <json>` when the profile has kwargs, then the profile's `flags`. These are the flags measured in #69, `--swa-full` (#732, below), `--cache-ram 1024` (#1461, below), plus the fixed loopback bind. Gemma 4's `flags: --reasoning off` keeps it out of thinking mode: with the default (`auto`) the template injects `<|think|>` into the system turn and a schema-constrained completion comes back with empty content.
 3. Waits up to 180 s for `/health`.
 4. Checks that `/props` reports a chat template containing the profile's `chat_template_marker` (or any template, for a profile without one). If not, it stops the server and exits 1.
 5. Stays in the foreground. It exits non-zero if the server dies, and on SIGTERM it stops the server and exits 0.
@@ -221,6 +221,27 @@ Same Mac, build b11149, committed `serverArgs` with `--reasoning off`, plus one 
 - **Not measured:** Qwen3.6 and gpt-oss with `--swa-full` (#731). `serverArgs` is shared by every profile, so the flag applies to all three. Its effect on models without sliding-window layers was not checked here.
 
 Decision: `--swa-full` is added to `serverArgs` (`infra/llama/server.ts`, with `infra/llama/server.test.ts` covering the list). Core does not need a longer stable prefix on this profile once the server runs with it: the 380-token `ANSWER_SYSTEM` is reused. A server started before this change keeps the old behaviour until it restarts.
+
+### Prompt cache size (#1461)
+
+llama-server keeps the state of earlier prompts in memory so it can restore a prefix later. The pinned build's `--help` gives `--cache-ram` a default of 8,192 MiB. On the owner's Mac a server up for 16 days had a 12 GB footprint, 11 GB of it private memory, and its log showed it evicting cache entries (mostly 17 to 32 MiB) to make room, so it had reached that limit.
+
+Each row is a fresh server on its own port, build b11149 with Gemma 4 E4B, given the same synthetic mix of background jobs and Ask questions. Tokens are the total reprocessed; times are medians per request. The Mac was busy (load average 46 to 93), so read the times as rough.
+
+| Configuration                        | Background tokens | Background prompt ms | Ask tokens | Ask prompt ms |
+| ------------------------------------ | ----------------: | -------------------: | ---------: | ------------: |
+| defaults (4 slots, 8,192 MiB), run 1 |             5,278 |                  292 |        560 |           200 |
+| defaults (4 slots, 8,192 MiB), run 2 |             5,278 |                  479 |        560 |           323 |
+| 4 slots, `--cache-ram 1024`          |             5,278 |                  464 |        560 |           300 |
+| `-np 1 --cache-ram 1024`             |             5,278 |                  325 |        560 |           211 |
+| `-np 1 --cache-ram 256`              |             5,278 |                  506 |        560 |           365 |
+| `-np 1 --cache-ram 0`                |            10,712 |                  477 |      4,586 |         2,816 |
+
+- **A smaller cache reused the same prefixes; no cache did not.** With it off, a question reprocessed its whole prompt and waited about 2.5 s longer.
+- **One slot was no better than four**, so the slot count stays at the default.
+- **Not measured:** a cache under pressure. No run was long enough to evict anything. At about 25 MiB an entry, 1,024 MiB holds around 40 prompts, so a question asked after more background jobs than that may pay the reprocessing once. The memory saved on a long-running server, about 7 GB, is the difference between the two limits, not a measurement.
+
+Decision: `--cache-ram 1024` for every profile. A profile can set its own value in `flags`, which come later. A running server keeps the old limit until it restarts.
 
 ### Recorded results (2026-12-07, Gemma 4 E4B QAT Q4_0, same Mac)
 

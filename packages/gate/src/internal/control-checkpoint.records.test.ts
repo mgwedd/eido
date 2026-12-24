@@ -36,6 +36,12 @@ import {
   testAuthenticator,
 } from "./test-fixtures"
 import type { TestAuthenticator } from "./test-fixtures"
+import {
+  cancelRecovery,
+  issueRecoveryKey,
+  prepareRecoveryCancel,
+  startRecovery,
+} from "./recovery"
 
 // Record parsing, transaction nesting and the refusals of the checkpoint protocol itself, one
 // behaviour per case. The record under test comes from a real signed change, then is damaged.
@@ -462,5 +468,46 @@ describe("the single-instance lock", () => {
     } finally {
       other.close()
     }
+  })
+})
+
+describe("cancelling a recovery with the checkpoint attached", () => {
+  const now = () => new Date("2026-01-05T09:00:00Z")
+
+  function pendingCancel() {
+    const begun = beginRegistration(db, "admin")
+    if (!begun.ok) throw new Error("enrolment challenge refused")
+    registerCredential(
+      db,
+      WEBAUTHN,
+      "admin",
+      registration(owner, begun.challenge)
+    )
+    const key = issueRecoveryKey(db, now)
+    expect(startRecovery(db, key, now).ok).toBe(true)
+    const prepared = prepareRecoveryCancel(db, now)
+    if (prepared === undefined) throw new Error("no recovery is pending")
+    return { key, prepared }
+  }
+
+  it("cancels it, replaces the recovery key and keeps the control state verified", () => {
+    const { key, prepared } = pendingCancel()
+    const replacement = cancelRecovery(db, signed(prepared), now)
+    expect(replacement).not.toBe(key)
+    expect(prepareRecoveryCancel(db, now)).toBeUndefined()
+    expect(startRecovery(db, key, now).ok).toBe(false)
+    expect(controlStatus(db)).toEqual({ enforced: true, denied: undefined })
+  })
+
+  it("leaves it pending when the signature is over something else", () => {
+    const { prepared } = pendingCancel()
+    expect(() =>
+      cancelRecovery(
+        db,
+        signed({ ...prepared, payloadHash: "0".repeat(64) }),
+        now
+      )
+    ).toThrow("control approval refused")
+    expect(prepareRecoveryCancel(db, now)).toBeDefined()
   })
 })
