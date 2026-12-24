@@ -129,7 +129,7 @@ export const THINGS = [
     icon: FileText,
     phrases: ["documents", "my documents", "show my documents", "files"],
     words: "files search upload lease",
-    params: ["entity", "source"],
+    params: ["entity", "source", "q"],
     full: true,
     key: "d",
   },

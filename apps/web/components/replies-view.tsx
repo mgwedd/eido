@@ -2,845 +2,407 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
-import { Badge } from "@eido/ui/components/badge"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@eido/ui/components/card"
-import { RepliesSkeleton } from "@/components/skeletons"
+  BusinessFilter,
+  CardFoot,
+  LinkRow,
+  ListNote,
+  LoadFailed,
+  LoadingRows,
+  OpenButton,
+  RowActions,
+  RowLink,
+} from "@/components/list-parts"
+import { useReachability } from "@/components/reachability"
+import { useThingTitle, type ThingSize } from "@/components/things/context"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { useBusinesses } from "@/hooks/use-businesses"
+import { useCardKeys } from "@/hooks/use-card-keys"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@eido/ui/components/table"
-import { cn } from "@eido/ui/lib/utils"
-import { DraftReplyAction } from "@/components/draft-reply-action"
-import { ResolveAction } from "@/components/resolve-action"
-import { useKeydown } from "@/hooks/use-keydown"
+  useObligationMarks,
+  type ObligationMarks,
+} from "@/hooks/use-obligation-marks"
+import { usePages } from "@/hooks/use-pages"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { loadConnectors, type Connector } from "@/lib/connectors"
 import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
 import {
+  draftFailureMessage,
   getPartialCoverageNotice,
-  getRepliesUrl,
   getReplySubject,
   moveRowFocus,
-  partitionReplies,
   requestDraftReply,
-  requestResolveObligation,
+  resolveFailureMessage,
   sortReplies,
+  waitedText,
   type DraftReplyState,
-  type ResolveState,
 } from "@/lib/replies"
-import { isInteractiveTarget, isShortcutEvent } from "@/lib/shortcuts"
-import {
-  formatDueText,
-  loadEntities,
-  type FilterEntity,
-} from "@/lib/today-due-soon"
-import { buildViewerUrl } from "@/lib/viewer-url"
+import { thingHref } from "@/lib/things"
+import { documentParams, intentParams } from "@/lib/viewer-url"
+
+const CARD_ROWS = 5
+/** The most core sends at once. */
+const MOST_ROWS = 200
+
+/** The mail connectors, for the line that says whose threads are missing. */
+function useMailConnectors(): readonly Connector[] {
+  const [connectors, setConnectors] = React.useState<readonly Connector[]>([])
+  const [attempt, setAttempt] = React.useState(0)
+  React.useEffect(() => {
+    const controller = new AbortController()
+    void loadConnectors(controller.signal).then(
+      (result) => {
+        if (result.status === "ready" && !controller.signal.aborted)
+          setConnectors(result.connectors)
+      },
+      () => undefined
+    )
+    return () => controller.abort()
+  }, [attempt])
+  useRefreshOnReturn(() => setAttempt((n) => n + 1))
+  return connectors
+}
+
+/** The drafts asked for here, by obligation. */
+function useDrafts() {
+  const [drafts, setDrafts] = React.useState<
+    ReadonlyMap<number, DraftReplyState>
+  >(new Map())
+  // A ref, so a second press in the same tick finds the request in flight.
+  const inFlight = React.useRef(new Set<number>())
+  const draft = (row: ObligationItem) => {
+    if (
+      row.hasDraftIntent ||
+      drafts.get(row.id)?.status === "saved" ||
+      inFlight.current.has(row.id)
+    )
+      return
+    inFlight.current.add(row.id)
+    const set = (state: DraftReplyState) =>
+      setDrafts((current) => new Map(current).set(row.id, state))
+    set({ status: "pending" })
+    void requestDraftReply(row.id).then((outcome) => {
+      inFlight.current.delete(row.id)
+      set(
+        outcome.status === "saved"
+          ? { status: "saved", activityHref: outcome.activityHref }
+          : { status: "failed", reason: outcome.reason }
+      )
+    })
+  }
+  return { drafts, draft }
+}
+
+/** Draft, then the way to the draft it wrote. */
+function DraftButton({
+  row,
+  state,
+  offline,
+  onDraft,
+}: {
+  row: ObligationItem
+  state: DraftReplyState | undefined
+  offline: boolean
+  onDraft: () => void
+}) {
+  const saved = state?.status === "saved" || row.hasDraftIntent === true
+  const pending = state?.status === "pending"
+  return (
+    <>
+      {saved ? (
+        <Link
+          href={thingHref(
+            "done",
+            state?.status === "saved" ? intentParams(state.activityHref) : {}
+          )}
+          className={buttonVariants({
+            variant: "ghost",
+            className: "min-h-11",
+          })}
+        >
+          <span role="status">Draft saved</span>
+        </Link>
+      ) : (
+        <Button
+          variant="outline"
+          className="min-h-11"
+          disabled={offline || pending}
+          aria-busy={pending}
+          aria-label={`Draft a reply to ${row.party ?? "Unknown"}`}
+          title={offline ? "Unavailable offline" : undefined}
+          onClick={onDraft}
+        >
+          {pending ? "Drafting…" : "Draft"}
+        </Button>
+      )}
+      {pending ? (
+        <span role="status" className="sr-only">
+          Drafting reply…
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+function ReplyRow({
+  row,
+  now,
+  marks,
+  offline,
+  drafting,
+}: {
+  row: ObligationItem
+  now: Date
+  marks: ObligationMarks
+  offline: boolean
+  /** Only a reply the owner owes can be drafted. */
+  drafting?: { state: DraftReplyState | undefined; onDraft: () => void }
+}) {
+  const { status, saving, failed, changed } = marks.stateOf(row)
+  const open = status === "open"
+  const waited =
+    row.source.occurredAt === undefined
+      ? null
+      : waitedText(row.source.occurredAt, now)
+  const who = row.party ?? "Unknown"
+  const draftFailed =
+    drafting?.state?.status === "failed" ? drafting.state.reason : undefined
+  return (
+    <LinkRow data-owed-row={drafting === undefined ? undefined : row.id}>
+      <ThingRow
+        mark={
+          <span className="flex w-3.5 shrink-0 justify-center">
+            <Dot
+              mark={!open ? "so" : drafting === undefined ? "past" : "waits"}
+            />
+          </span>
+        }
+        title={
+          <RowLink
+            href={thingHref(
+              "document",
+              documentParams(row.source.documentId, row.source.span)
+            )}
+          >
+            {who}
+          </RowLink>
+        }
+        detail={
+          <>
+            {getReplySubject(row)}
+            {open ? (
+              waited === null ? null : (
+                `, ${waited}`
+              )
+            ) : (
+              <>
+                {", "}
+                <span role={changed ? "status" : undefined}>done</span>
+              </>
+            )}
+          </>
+        }
+      >
+        <RowActions>
+          {open && drafting !== undefined ? (
+            <DraftButton
+              row={row}
+              state={drafting.state}
+              offline={offline}
+              onDraft={drafting.onDraft}
+            />
+          ) : null}
+          <Button
+            variant="ghost"
+            className="min-h-11"
+            disabled={offline || saving}
+            aria-busy={saving}
+            aria-label={`${open ? "Done" : "Undo"}: ${who}`}
+            title={offline ? "Unavailable offline" : undefined}
+            onClick={() => (open ? marks.finish(row) : marks.reopen(row))}
+          >
+            {open ? "Done" : "Undo"}
+          </Button>
+        </RowActions>
+      </ThingRow>
+      {failed === undefined ? null : (
+        <p role="alert" className="pb-2 pl-6.5 text-sm text-destructive">
+          {resolveFailureMessage(failed)}
+        </p>
+      )}
+      {draftFailed === undefined ? null : (
+        <p
+          role="alert"
+          className="relative z-1 pb-2 pl-6.5 text-sm text-destructive"
+        >
+          {draftFailureMessage(draftFailed)}
+          {draftFailed === "connector_paused" ? (
+            <>
+              {" "}
+              <Link
+                href={thingHref("connections")}
+                className="font-medium underline underline-offset-4"
+              >
+                Open Connections
+              </Link>
+            </>
+          ) : null}
+        </p>
+      )}
+    </LinkRow>
+  )
+}
 
 export interface RepliesViewProps {
   initialEntity?: string
+  size?: ThingSize
   now?: Date
-  initialConnectors?: readonly Connector[]
-  isOffline?: boolean
 }
 
-function EntityFilter({
-  entities = [],
-  activeEntity,
-  onSelectEntity,
-  className,
-}: {
-  entities?: readonly FilterEntity[]
-  activeEntity: string
-  onSelectEntity: (entityId: string) => void
-  className?: string
-}) {
-  return (
-    <div
-      role="group"
-      aria-label="Filter by entity"
-      className={cn(
-        "inline-flex h-[34px] items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs text-muted-foreground",
-        className
-      )}
-    >
-      <button
-        type="button"
-        aria-pressed={activeEntity === "all"}
-        onClick={() => onSelectEntity("all")}
-        className={cn(
-          "inline-flex h-full min-h-[30px] items-center justify-center rounded-md px-2.5 font-medium transition-all",
-          activeEntity === "all"
-            ? "bg-background text-foreground shadow-xs"
-            : "hover:text-foreground"
-        )}
-      >
-        All
-      </button>
-      {entities.map((entity) => (
-        <button
-          key={entity.id}
-          type="button"
-          aria-pressed={activeEntity === entity.id}
-          onClick={() => onSelectEntity(entity.id)}
-          className={cn(
-            "inline-flex h-full min-h-[30px] items-center justify-center rounded-md px-2.5 font-medium whitespace-nowrap transition-all",
-            activeEntity === entity.id
-              ? "bg-background text-foreground shadow-xs"
-              : "hover:text-foreground"
-          )}
-        >
-          {entity.name}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-function EntityBadge({ entity }: { entity: ObligationItem["entity"] }) {
-  return (
-    <Badge
-      variant="outline"
-      className="border-border/60 bg-muted/40 px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground"
-    >
-      {entity.name}
-    </Badge>
-  )
-}
-
-function subscribeOnline(onChange: () => void): () => void {
-  window.addEventListener("online", onChange)
-  window.addEventListener("offline", onChange)
-  return () => {
-    window.removeEventListener("online", onChange)
-    window.removeEventListener("offline", onChange)
-  }
-}
-
+/** Who waits for the owner, and full size also whom the owner waits for. */
 export function RepliesView({
   initialEntity = "all",
+  size = "full",
   now = new Date(),
-  initialConnectors,
-  isOffline: initialIsOffline,
 }: RepliesViewProps) {
-  const [activeEntity, setActiveEntity] = React.useState<string>(initialEntity)
-  const [entities, setEntities] = React.useState<FilterEntity[]>([])
-  const [obligations, setObligations] = React.useState<ObligationItem[]>([])
-  const [connectors, setConnectors] = React.useState<readonly Connector[]>(
-    initialConnectors ?? []
-  )
-  const [loading, setLoading] = React.useState<boolean>(true)
-  const [error, setError] = React.useState<string | null>(null)
-  const [reloadToken, setReloadToken] = React.useState<number>(0)
-
-  const browserOffline = React.useSyncExternalStore(
-    subscribeOnline,
-    () => !navigator.onLine,
-    () => false
-  )
-  const isOffline = initialIsOffline ?? browserOffline
-
-  const [drafts, setDrafts] = React.useState<Record<number, DraftReplyState>>(
-    {}
-  )
-  const [resolves, setResolves] = React.useState<Record<number, ResolveState>>(
-    {}
-  )
-  const resolving = React.useRef<Set<number>>(new Set())
-
-  const router = useRouter()
-  const [focusedId, setFocusedId] = React.useState<number | null>(null)
-  // Rows with a request in flight. A ref, so a second click in the same tick finds it.
-  const inFlight = React.useRef<Set<number>>(new Set())
-
-  // Load connectors
-  React.useEffect(() => {
-    if (initialConnectors !== undefined) return
-    const controller = new AbortController()
-    void (async () => {
-      const res = await loadConnectors(controller.signal)
-      if (res.status === "ready") {
-        setConnectors(res.connectors)
-      }
-    })()
-    return () => controller.abort()
-  }, [initialConnectors])
-
-  // Load entities
-  React.useEffect(() => {
-    const controller = new AbortController()
-    void (async () => {
-      const res = await loadEntities(controller.signal)
-      if (res.status === "ok") {
-        setEntities(res.entities)
-      }
-    })()
-    return () => controller.abort()
-  }, [])
-
-  // Load obligations
-  React.useEffect(() => {
-    const controller = new AbortController()
-
-    void (async () => {
-      setLoading(true)
-      setError(null)
-      // Reply rows only, asked per direction, so other obligations never fill the page.
-      const [owedRes, waitingRes] = await Promise.all(
-        (["owed", "waiting"] as const).map((direction) =>
-          loadLedgerObligations(controller.signal, {
-            entity: activeEntity,
-            status: "open",
-            direction,
-            order: "newest",
-            limit: 100,
-          })
-        )
-      )
-
-      if (controller.signal.aborted || !owedRes || !waitingRes) return
-
-      if (owedRes.status === "ok" && waitingRes.status === "ok") {
-        setObligations([
-          ...owedRes.data.obligations,
-          ...waitingRes.data.obligations,
-        ])
-      } else {
-        const failed = owedRes.status === "ok" ? waitingRes : owedRes
-        setError(
-          failed.status === "unauthenticated"
-            ? "Sign in required to view replies."
-            : (failed.status === "error" && failed.message) ||
-                "Failed to load replies."
-        )
-      }
-      setLoading(false)
-    })()
-
-    return () => controller.abort()
-  }, [activeEntity, reloadToken])
-
-  const handleSelectEntity = React.useCallback((entityId: string) => {
-    setActiveEntity(entityId)
-    const newUrl = getRepliesUrl(entityId)
-    if (typeof window !== "undefined") {
-      window.history.pushState(null, "", newUrl)
-    }
-  }, [])
-
-  const handleRetry = React.useCallback(() => {
-    setReloadToken((prev) => prev + 1)
-  }, [])
-
-  const handleDraftReply = React.useCallback(
-    async (row: ObligationItem) => {
-      if (
-        isOffline ||
-        row.hasDraftIntent ||
-        drafts[row.id]?.status === "saved" ||
-        inFlight.current.has(row.id)
-      ) {
-        return
-      }
-      inFlight.current.add(row.id)
-      setDrafts((prev) => ({ ...prev, [row.id]: { status: "pending" } }))
-      const outcome = await requestDraftReply(row.id)
-      inFlight.current.delete(row.id)
-      setDrafts((prev) => ({
-        ...prev,
-        [row.id]:
-          outcome.status === "saved"
-            ? { status: "saved", activityHref: outcome.activityHref }
-            : { status: "failed", reason: outcome.reason },
-      }))
-    },
-    [isOffline, drafts]
-  )
-
-  const handleResolve = React.useCallback(
-    async (row: ObligationItem) => {
-      if (isOffline || resolving.current.has(row.id)) return
-      resolving.current.add(row.id)
-      setResolves((prev) => ({ ...prev, [row.id]: { status: "pending" } }))
-      const outcome = await requestResolveObligation(row.id)
-      resolving.current.delete(row.id)
-      if (outcome.status === "resolved") {
-        setObligations((prev) => prev.filter((o) => o.id !== row.id))
-        setResolves((prev) => {
-          const rest = { ...prev }
-          delete rest[row.id]
-          return rest
+  const full = size === "full"
+  const [entity, setEntity] = React.useState(initialEntity)
+  const businesses = useBusinesses()
+  const offline = useReachability() !== "reachable"
+  const notice = getPartialCoverageNotice(useMailConnectors())
+  const { state, retry } = usePages<ObligationItem, readonly ObligationItem[]>(
+    entity,
+    async (_offset, signal) => {
+      // Asked per direction, so other obligations never fill the page.
+      const load = (direction: "owed" | "waiting") =>
+        loadLedgerObligations(signal, {
+          entity,
+          status: "open",
+          direction,
+          order: "newest",
+          limit: MOST_ROWS,
         })
-      } else {
-        setResolves((prev) => ({
-          ...prev,
-          [row.id]: { status: "failed", reason: outcome.reason },
-        }))
+      const [owed, waiting] = await Promise.all([load("owed"), load("waiting")])
+      if (owed.status !== "ok") return owed
+      if (waiting.status !== "ok") return waiting
+      return {
+        status: "ok",
+        page: {
+          rows: sortReplies(owed.data.obligations),
+          nextOffset: null,
+          extra: sortReplies(waiting.data.obligations),
+        },
       }
-    },
-    [isOffline]
+    }
+  )
+  const marks = useObligationMarks("resolve")
+  const { drafts, draft } = useDrafts()
+
+  const ready = state.status === "ready" ? state.page : null
+  const owed = ready === null ? [] : ready.rows
+  const waiting = ready === null ? [] : ready.extra
+  const shown = full ? owed : owed.slice(0, CARD_ROWS)
+  const hidden = owed.length - shown.length
+  useThingTitle(
+    ready !== null && owed.length === 0 ? "You owe no replies" : null
   )
 
-  const partialCoverageNotice = React.useMemo(() => {
-    return getPartialCoverageNotice(connectors)
-  }, [connectors])
-
-  const currentRepliesUrl = getRepliesUrl(activeEntity)
-  const isFiltered = activeEntity !== "all"
-
-  // Partition and sort replies
-  const { owed, waiting } = React.useMemo(() => {
-    const partitioned = partitionReplies(obligations)
-    return {
-      owed: sortReplies(partitioned.owed),
-      waiting: sortReplies(partitioned.waiting),
-    }
-  }, [obligations])
-
-  // The focused row only counts while it is still listed (the entity filter can remove it).
-  const focusedRow = owed.find((row) => row.id === focusedId) ?? null
-
-  useKeydown((event) => {
-    if (loading || error !== null || !isShortcutEvent(event)) return
+  const root = React.useRef<HTMLDivElement>(null)
+  const keys = useCardKeys(root, (event) => {
+    const focused = document.activeElement
+      ?.closest("[data-owed-row]")
+      ?.getAttribute("data-owed-row")
+    const current = shown.find((row) => String(row.id) === focused)
     if (event.key === "j" || event.key === "k") {
-      event.preventDefault()
-      setFocusedId(
-        moveRowFocus(
-          owed.map((row) => row.id),
-          focusedRow?.id ?? null,
-          event.key === "j" ? "next" : "previous"
-        )
+      const next = moveRowFocus(
+        shown.map((row) => row.id),
+        current?.id ?? null,
+        event.key === "j" ? "next" : "previous"
       )
-    } else if (event.repeat || focusedRow === null) {
-      return
-    } else if (event.key === "d") {
+      if (next === null) return
       event.preventDefault()
-      void handleDraftReply(focusedRow)
-    } else if (event.key === "Enter" && !isInteractiveTarget(event.target)) {
+      // The row's link takes the focus, so Enter opens the thread by itself.
+      root.current
+        ?.querySelector<HTMLElement>(`[data-owed-row="${String(next)}"] a`)
+        ?.focus()
+    } else if (event.key === "d" && !event.repeat && current !== undefined) {
       event.preventDefault()
-      router.push(
-        buildViewerUrl(
-          focusedRow.source.documentId,
-          focusedRow.source.span,
-          currentRepliesUrl
-        )
-      )
+      if (!offline && marks.stateOf(current).status === "open") draft(current)
     }
   })
 
-  // Keep the focused row on screen. Both the table and phone list rows carry the id; the
-  // hidden one is a no-op.
-  React.useEffect(() => {
-    if (focusedId === null) return
-    for (const el of document.querySelectorAll(
-      `[data-owed-row="${focusedId}"]`
-    )) {
-      el.scrollIntoView?.({ block: "nearest" })
-    }
-  }, [focusedId])
+  const rowsOf = (rows: readonly ObligationItem[], owedRows: boolean) =>
+    rows.map((row) => (
+      <ReplyRow
+        key={row.id}
+        row={row}
+        now={now}
+        marks={marks}
+        offline={offline}
+        {...(owedRows
+          ? {
+              drafting: {
+                state: drafts.get(row.id),
+                onDraft: () => draft(row),
+              },
+            }
+          : {})}
+      />
+    ))
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Header */}
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
-              Replies owed
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Threads waiting on you, and threads you are waiting on.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/ledger"
-              className={cn(
-                buttonVariants({ variant: "outline", size: "sm" }),
-                "min-h-[44px] px-3 font-medium"
-              )}
-            >
-              Obligations
-            </Link>
-            <Link
-              href="/documents"
-              className={cn(
-                buttonVariants({ variant: "outline", size: "sm" }),
-                "min-h-[44px] px-3 font-medium md:hidden"
-              )}
-            >
-              Documents
-            </Link>
-          </div>
-        </div>
-
-        {/* Sub-nav */}
-        <div
-          className="flex items-center gap-1.5"
-          role="navigation"
-          aria-label="Ledger views"
-        >
-          <Link
-            href="/ledger"
-            className={cn(
-              buttonVariants({ variant: "ghost", size: "sm" }),
-              "h-8 px-3 text-xs"
-            )}
-          >
-            Obligations
-          </Link>
-          <Link
-            href="/ledger/replies"
-            aria-current="page"
-            className={cn(
-              buttonVariants({ variant: "secondary", size: "sm" }),
-              "h-8 px-3 text-xs"
-            )}
-          >
-            Replies owed
-          </Link>
-          <Link
-            href="/ledger/transactions"
-            className={cn(
-              buttonVariants({ variant: "ghost", size: "sm" }),
-              "h-8 px-3 text-xs"
-            )}
-          >
-            Transactions
-          </Link>
-          <Link
-            href="/documents"
-            className={cn(
-              buttonVariants({ variant: "ghost", size: "sm" }),
-              "h-8 px-3 text-xs md:hidden"
-            )}
-          >
-            Documents
-          </Link>
-        </div>
-      </div>
-
-      {/* Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <EntityFilter
-          entities={entities}
-          activeEntity={activeEntity}
-          onSelectEntity={handleSelectEntity}
+    <div ref={root} {...keys} className="@container flex flex-col gap-3">
+      {full ? (
+        <BusinessFilter
+          businesses={businesses}
+          value={entity}
+          onChange={setEntity}
         />
-      </div>
-
-      {/* States: Loading, Error, Content */}
-      {loading ? (
-        <div className="flex flex-col gap-6">
-          <div className="sr-only" role="status" aria-live="polite">
-            Loading replies owed…
-          </div>
-          <RepliesSkeleton />
-        </div>
-      ) : error ? (
-        <Card className="border-destructive/40 bg-destructive/5" role="alert">
-          <CardContent className="flex flex-col items-start gap-3 p-6">
-            <div>
-              <p className="font-semibold text-destructive">
-                Couldn&apos;t load replies owed.
-              </p>
-              <p className="text-sm text-muted-foreground">{error}</p>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleRetry}
-              className="min-h-[44px]"
-            >
-              Retry
-            </Button>
-          </CardContent>
-        </Card>
+      ) : null}
+      {state.status === "loading" ? (
+        <LoadingRows label="Loading replies…" rows={full ? 6 : 3} />
+      ) : state.status !== "ready" ? (
+        <LoadFailed message="Couldn't load your replies." onRetry={retry} />
       ) : (
-        <div className="flex flex-col gap-6">
-          {/* Partial coverage notice */}
-          {partialCoverageNotice ? (
-            <Alert role="status" className="border-border/60 bg-muted/40">
-              <AlertDescription>{partialCoverageNotice}</AlertDescription>
-            </Alert>
-          ) : null}
-
-          {/* Two groups: side-by-side on desktop, stacking under lg (900px) and on phone */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Owed: You must reply */}
-            <Card className="flex flex-col">
-              <CardHeader className="border-b border-border/50 px-4 py-3">
-                <CardTitle className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  Replies owed · you have not answered
-                  {owed.length > 0 && ` (${owed.length})`}
-                </CardTitle>
-              </CardHeader>
-
-              {owed.length === 0 ? (
-                <CardContent className="p-6 text-sm text-muted-foreground">
-                  {isFiltered
-                    ? "No replies owed for this entity."
-                    : "No replies owed."}
-                </CardContent>
-              ) : (
-                <>
-                  {/* Desktop Table (scoped headers) */}
-                  <div className="hidden overflow-x-auto md:block">
-                    <Table aria-label="Replies owed">
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-xs"
-                          >
-                            From
-                          </TableHead>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-xs"
-                          >
-                            About
-                          </TableHead>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-xs"
-                          >
-                            Entity
-                          </TableHead>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-xs"
-                          >
-                            Waiting
-                          </TableHead>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-right text-xs"
-                          >
-                            <span className="sr-only">Action</span>
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {owed.map((row) => {
-                          const subject = getReplySubject(row)
-                          const dueInfo = row.dueAt
-                            ? formatDueText(row.dueAt, now, "long")
-                            : { text: "No due date", isOverdue: false }
-                          const sourceViewerUrl = buildViewerUrl(
-                            row.source.documentId,
-                            row.source.span,
-                            currentRepliesUrl
-                          )
-
-                          return (
-                            <TableRow
-                              key={row.id}
-                              data-owed-row={row.id}
-                              aria-current={
-                                row.id === focusedRow?.id ? "true" : undefined
-                              }
-                              className={cn(
-                                row.id === focusedRow?.id &&
-                                  "bg-muted/60 ring-2 ring-ring ring-inset"
-                              )}
-                            >
-                              <TableCell className="px-4 py-3 text-sm font-medium text-foreground">
-                                {row.party ?? "Unknown"}
-                              </TableCell>
-                              <TableCell className="max-w-[240px] px-4 py-3 text-sm">
-                                <Link
-                                  href={sourceViewerUrl}
-                                  className="text-foreground hover:underline"
-                                >
-                                  {subject}
-                                </Link>
-                              </TableCell>
-                              <TableCell className="px-4 py-3 text-xs">
-                                <EntityBadge entity={row.entity} />
-                              </TableCell>
-                              <TableCell
-                                className={cn(
-                                  "px-4 py-3 font-mono text-xs whitespace-nowrap tabular-nums",
-                                  dueInfo.isOverdue
-                                    ? "font-semibold text-status-error"
-                                    : "text-muted-foreground"
-                                )}
-                              >
-                                {dueInfo.text}
-                              </TableCell>
-                              <TableCell className="px-4 py-3 text-right">
-                                <DraftReplyAction
-                                  state={drafts[row.id]}
-                                  hasDraftIntent={row.hasDraftIntent === true}
-                                  isOffline={isOffline}
-                                  size="desktop"
-                                  onDraft={() => void handleDraftReply(row)}
-                                />
-                              </TableCell>
-                            </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
-                  </div>
-
-                  {/* Phone List (two-line rows, 44px min targets) */}
-                  <ul
-                    className="divide-y divide-border/40 md:hidden"
-                    role="list"
-                  >
-                    {owed.map((row) => {
-                      const subject = getReplySubject(row)
-                      const dueInfo = row.dueAt
-                        ? formatDueText(row.dueAt, now, "short")
-                        : { text: "No due date", isOverdue: false }
-                      const sourceViewerUrl = buildViewerUrl(
-                        row.source.documentId,
-                        row.source.span,
-                        currentRepliesUrl
-                      )
-
-                      return (
-                        <li
-                          key={row.id}
-                          data-owed-row={row.id}
-                          aria-current={
-                            row.id === focusedRow?.id ? "true" : undefined
-                          }
-                          className={cn(
-                            "min-h-[44px] px-4 py-3",
-                            row.id === focusedRow?.id &&
-                              "bg-muted/60 ring-2 ring-ring ring-inset"
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-3">
-                            <Link
-                              href={sourceViewerUrl}
-                              className="flex min-h-[44px] flex-1 flex-col justify-center gap-1 text-foreground"
-                            >
-                              <span className="text-sm font-semibold">
-                                {row.party ?? "Unknown"}
-                              </span>
-                              <span className="line-clamp-2 text-sm text-foreground/90">
-                                {subject}
-                              </span>
-                              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                <span>{row.entity.name}</span>
-                                <span>·</span>
-                                <span
-                                  className={cn(
-                                    "tabular-nums",
-                                    dueInfo.isOverdue &&
-                                      "font-semibold text-status-error"
-                                  )}
-                                >
-                                  waiting {dueInfo.text}
-                                </span>
-                              </div>
-                            </Link>
-                            <div className="flex shrink-0 items-center">
-                              <DraftReplyAction
-                                state={drafts[row.id]}
-                                hasDraftIntent={row.hasDraftIntent === true}
-                                isOffline={isOffline}
-                                size="phone"
-                                onDraft={() => void handleDraftReply(row)}
-                              />
-                            </div>
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </>
-              )}
-            </Card>
-
-            {/* Waiting: You are waiting on someone */}
-            <Card className="flex flex-col">
-              <CardHeader className="border-b border-border/50 px-4 py-3">
-                <CardTitle className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  Waiting on · they have not answered
-                  {waiting.length > 0 && ` (${waiting.length})`}
-                </CardTitle>
-              </CardHeader>
-
+        <>
+          {notice === null ? null : <ListNote>{notice}</ListNote>}
+          {owed.length === 0 ? (
+            <ListNote>Nobody is waiting to hear from you.</ListNote>
+          ) : (
+            <ThingRows aria-label="Waiting for you">
+              {rowsOf(shown, true)}
+            </ThingRows>
+          )}
+          {full ? (
+            <section aria-labelledby="replies-waiting">
+              <h3 id="replies-waiting" className="pt-3 font-medium">
+                You are waiting for
+              </h3>
               {waiting.length === 0 ? (
-                <CardContent className="p-6 text-sm text-muted-foreground">
-                  {isFiltered
-                    ? "Nothing waiting on others for this entity."
-                    : "Nothing waiting on others."}
-                </CardContent>
+                <ListNote>Nobody owes you a reply.</ListNote>
               ) : (
-                <>
-                  {/* Desktop Table (scoped headers) */}
-                  <div className="hidden overflow-x-auto md:block">
-                    <Table aria-label="Waiting on">
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-xs"
-                          >
-                            Who
-                          </TableHead>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-xs"
-                          >
-                            About
-                          </TableHead>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-xs"
-                          >
-                            Entity
-                          </TableHead>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-xs"
-                          >
-                            Since
-                          </TableHead>
-                          <TableHead
-                            scope="col"
-                            className="px-4 py-2.5 text-right text-xs"
-                          >
-                            <span className="sr-only">Action</span>
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {waiting.map((row) => {
-                          const subject = getReplySubject(row)
-                          const dueInfo = row.dueAt
-                            ? formatDueText(row.dueAt, now, "long")
-                            : { text: "No due date", isOverdue: false }
-                          const sourceViewerUrl = buildViewerUrl(
-                            row.source.documentId,
-                            row.source.span,
-                            currentRepliesUrl
-                          )
-
-                          return (
-                            <TableRow key={row.id}>
-                              <TableCell className="px-4 py-3 text-sm font-medium text-foreground">
-                                {row.party ?? "Unknown"}
-                              </TableCell>
-                              <TableCell className="max-w-[240px] px-4 py-3 text-sm">
-                                <Link
-                                  href={sourceViewerUrl}
-                                  className="text-foreground hover:underline"
-                                >
-                                  {subject}
-                                </Link>
-                              </TableCell>
-                              <TableCell className="px-4 py-3 text-xs">
-                                <EntityBadge entity={row.entity} />
-                              </TableCell>
-                              <TableCell
-                                className={cn(
-                                  "px-4 py-3 font-mono text-xs whitespace-nowrap tabular-nums",
-                                  dueInfo.isOverdue
-                                    ? "font-semibold text-status-error"
-                                    : "text-muted-foreground"
-                                )}
-                              >
-                                {dueInfo.text}
-                              </TableCell>
-                              <TableCell className="px-4 py-3 text-right">
-                                <ResolveAction
-                                  state={resolves[row.id]}
-                                  isOffline={isOffline}
-                                  size="desktop"
-                                  onResolve={() => void handleResolve(row)}
-                                />
-                              </TableCell>
-                            </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
-                  </div>
-
-                  {/* Phone List (two-line rows, 44px min targets) */}
-                  <ul
-                    className="divide-y divide-border/40 md:hidden"
-                    role="list"
-                  >
-                    {waiting.map((row) => {
-                      const subject = getReplySubject(row)
-                      const dueInfo = row.dueAt
-                        ? formatDueText(row.dueAt, now, "short")
-                        : { text: "No due date", isOverdue: false }
-                      const sourceViewerUrl = buildViewerUrl(
-                        row.source.documentId,
-                        row.source.span,
-                        currentRepliesUrl
-                      )
-
-                      return (
-                        <li key={row.id} className="min-h-[44px] px-4 py-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <Link
-                              href={sourceViewerUrl}
-                              className="flex min-h-[44px] flex-1 flex-col justify-center gap-1 text-foreground"
-                            >
-                              <span className="text-sm font-semibold">
-                                {row.party ?? "Unknown"}
-                              </span>
-                              <span className="line-clamp-2 text-sm text-foreground/90">
-                                {subject}
-                              </span>
-                              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                <span>{row.entity.name}</span>
-                                <span>·</span>
-                                <span
-                                  className={cn(
-                                    "tabular-nums",
-                                    dueInfo.isOverdue &&
-                                      "font-semibold text-status-error"
-                                  )}
-                                >
-                                  asked {dueInfo.text}
-                                </span>
-                              </div>
-                            </Link>
-                            <div className="flex shrink-0 flex-col items-end gap-1">
-                              <Badge
-                                variant="outline"
-                                className="border-confirm-border bg-confirm text-xs font-medium text-confirm-foreground"
-                              >
-                                Waiting
-                              </Badge>
-                              <ResolveAction
-                                state={resolves[row.id]}
-                                isOffline={isOffline}
-                                size="phone"
-                                onResolve={() => void handleResolve(row)}
-                              />
-                            </div>
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </>
+                <ThingRows aria-labelledby="replies-waiting">
+                  {rowsOf(waiting, false)}
+                </ThingRows>
               )}
-            </Card>
-          </div>
-        </div>
+            </section>
+          ) : hidden > 0 || waiting.length > 0 ? (
+            <CardFoot>
+              <OpenButton
+                kind="replies"
+                params={entity === "all" ? {} : { entity }}
+              >
+                {[
+                  ...(hidden > 0 ? [`${String(hidden)} more`] : []),
+                  ...(waiting.length > 0
+                    ? [`${String(waiting.length)} owed to you`]
+                    : []),
+                ].join(", ")}
+              </OpenButton>
+            </CardFoot>
+          ) : null}
+        </>
       )}
     </div>
   )

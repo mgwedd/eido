@@ -1,13 +1,16 @@
 "use client"
 
-import { TransactionsView } from "@/components/transactions-view"
 import type { ThingProps } from "@/components/things/context"
+import { TransactionsView } from "@/components/transactions-view"
 
-export default function MoneyCard({ params }: ThingProps) {
+export default function MoneyCard({ params, size }: ThingProps) {
+  const { entity, account } = params
   return (
     <TransactionsView
-      initialEntity={params["entity"]}
-      initialAccount={params["account"]}
+      key={JSON.stringify([entity, account])}
+      initialEntity={entity}
+      initialAccount={account}
+      size={size}
     />
   )
 }
