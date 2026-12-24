@@ -19,6 +19,7 @@ const READS = {
   "mail.read.folders": "Proton Mail folders",
   "mail.read.state": "Proton Mail for new mail",
   "mail.read.messages": "Proton Mail messages",
+  "mail.read.flags": "the unread marks in Proton Mail",
   "apple.read.list_calendars": "Apple calendars",
   "apple.read.list_events": "Apple Calendar events",
   "apple.read.list_reminder_lists": "Apple reminder lists",

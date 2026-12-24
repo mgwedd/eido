@@ -1990,6 +1990,10 @@ describe("runGate with Bridge", () => {
       expect(Buffer.from(page.messages[0]?.raw ?? []).equals(message)).toBe(
         true
       )
+      expect(await mail.listFlags("INBOX", "2026-10-01")).toMatchObject({
+        messages: [{ seen: false }],
+        truncated: false,
+      })
       await expect(mail.folderState("Nope")).rejects.toMatchObject({
         status: 404,
         code: "not_found",
