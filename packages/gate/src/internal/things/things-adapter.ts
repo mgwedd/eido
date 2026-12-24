@@ -10,6 +10,7 @@ import type { ConnectorProbe } from "../connector-connect"
 import type { ThingsScriptRunner } from "./runner"
 import {
   ThingsError,
+  isWholeTodoRow,
   parseAreaList,
   parseProjectList,
   parseProjectRow,
@@ -30,8 +31,10 @@ export interface ThingsReads {
   listTags(): Promise<GateThingsTagList>
 }
 
+/** `onTodo` hears each to-do Things was asked for by id, when its row is whole. */
 export function createThingsReads(
-  runner: ThingsScriptRunner = runThingsScript
+  runner: ThingsScriptRunner = runThingsScript,
+  onTodo?: (todo: GateThingsTodoItem) => void
 ): ThingsReads {
   return {
     listTodos: async (listName: string): Promise<GateThingsTodoList> => {
@@ -48,7 +51,10 @@ export function createThingsReads(
       const todoRaw = (await runner("get-todo", [id])).trim()
       if (todoRaw.length > 0) {
         const item = parseTodoRow(todoRaw)
-        if (item.id === id) return item
+        if (item.id === id) {
+          if (isWholeTodoRow(todoRaw)) onTodo?.(item)
+          return item
+        }
       }
       const projectRaw = (await runner("get-project", [id])).trim()
       if (projectRaw.length > 0) {

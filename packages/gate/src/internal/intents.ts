@@ -29,6 +29,7 @@ import {
 import { intentBindings } from "./connectors"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
+import { isSettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
 // Intents: the only door through which the data plane can cause an external write. The gate
@@ -548,7 +549,9 @@ export function remoteIntentStatus(
       "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
     )
     .get(id)
-  const reason = optionalText(last?.["reason"])
+  const stated = optionalText(last?.["reason"])
+  // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds.
+  const reason = isSettledReason(stated) ? null : stated
   return {
     state: intent.state,
     // Only a code leaves the gate: anything that is not one is dropped.

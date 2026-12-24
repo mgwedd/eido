@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { GateReadOutcome } from "@eido/schemas"
+import type { GateAuditActor, GateReadOutcome } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { apiError } from "../http"
@@ -27,12 +27,13 @@ type ThingsReadAction = "lists" | "items" | "projects" | "areas" | "tags"
 
 function audit(
   db: DatabaseSync,
+  actor: GateAuditActor,
   action: ThingsReadAction,
   outcome: GateReadOutcome | undefined,
   counts: Readonly<Record<string, number>>
 ): void {
   append(db, {
-    actor: "data-plane",
+    actor,
     action:
       outcome === undefined
         ? `things.read.${action}`
@@ -44,6 +45,7 @@ function audit(
 
 function handleFailure(
   db: DatabaseSync,
+  actor: GateAuditActor,
   action: ThingsReadAction,
   error: unknown
 ): Reply {
@@ -54,14 +56,16 @@ function handleFailure(
       : code === "session_unavailable"
         ? "The owner's session is unavailable"
         : "Things is unavailable"
-  audit(db, action, `failed.${code}`, {})
+  audit(db, actor, action, `failed.${code}`, {})
   return apiError(502, code, message)
 }
 
+/** `actor` is who asked: core and the assistant, or the gate itself for a waiting proposal. */
 export async function thingsRoute(
   request: GateRequest,
   db: DatabaseSync,
-  things: ThingsReads
+  things: ThingsReads,
+  actor: GateAuditActor = "data-plane"
 ): Promise<Reply | undefined> {
   if (request.method !== "GET") return undefined
 
@@ -85,7 +89,7 @@ export async function thingsRoute(
               daysParam ? Math.max(0, parseInt(daysParam, 10) || 7) : 7
             )
           : await things.listTodos(listName)
-      audit(db, "lists", undefined, { items: result.items.length })
+      audit(db, actor, "lists", undefined, { items: result.items.length })
       return { status: 200, body: result }
     }
   } else if (ITEM_ROUTE.exec(request.path)) {
@@ -96,10 +100,10 @@ export async function thingsRoute(
     runOp = async () => {
       const item = await things.getItem(id)
       if (!item) {
-        audit(db, "items", "not_found", {})
+        audit(db, actor, "items", "not_found", {})
         return apiError(404, "not_found", "no such item")
       }
-      audit(db, "items", undefined, { items: 1 })
+      audit(db, actor, "items", undefined, { items: 1 })
       return { status: 200, body: item }
     }
   } else if (request.path === PROJECTS_PATH) {
@@ -111,21 +115,23 @@ export async function thingsRoute(
       )
       const area = url.searchParams.get("area") ?? undefined
       const result = await things.listProjects(area)
-      audit(db, "projects", undefined, { projects: result.projects.length })
+      audit(db, actor, "projects", undefined, {
+        projects: result.projects.length,
+      })
       return { status: 200, body: result }
     }
   } else if (request.path === AREAS_PATH) {
     action = "areas"
     runOp = async () => {
       const result = await things.listAreas()
-      audit(db, "areas", undefined, { areas: result.areas.length })
+      audit(db, actor, "areas", undefined, { areas: result.areas.length })
       return { status: 200, body: result }
     }
   } else if (request.path === TAGS_PATH) {
     action = "tags"
     runOp = async () => {
       const result = await things.listTags()
-      audit(db, "tags", undefined, { tags: result.tags.length })
+      audit(db, actor, "tags", undefined, { tags: result.tags.length })
       return { status: 200, body: result }
     }
   }
@@ -135,7 +141,7 @@ export async function thingsRoute(
   const attempt = beginConnectorRead(db, THINGS_CONNECTOR)
   if (!attempt.allowed) {
     const reason = attempt.reason ?? "connector_open"
-    audit(db, action, `refused.${reason}`, {})
+    audit(db, actor, action, `refused.${reason}`, {})
     return apiError(
       503,
       "unavailable",
@@ -152,7 +158,7 @@ export async function thingsRoute(
     }
     return reply
   } catch (err) {
-    const reply = handleFailure(db, action, err)
+    const reply = handleFailure(db, actor, action, err)
     const code =
       typeof reply.body === "object" &&
       reply.body !== null &&
