@@ -315,6 +315,31 @@ function run(
 /** What the launched program sees: its pid, arguments, environment and standard input. */
 const REPORT = `let s="";process.stdin.on("data",c=>s+=c).on("end",()=>console.log(JSON.stringify({pid:process.pid,argv:process.argv,env:process.env,stdin:s})))`
 
+// zsh is only on a Mac, and a script that zsh cannot read stops every first setup. This part of the
+// two scripts means the same in bash, so it is held everywhere there is one.
+describe.skipIf(!existsSync("/bin/bash"))("the scripts' quoting", () => {
+  it.each([
+    ["store", STORE_SCRIPT],
+    ["create", CREATE_SCRIPT],
+  ])(
+    "%s: escapes what security would split a line at",
+    async (_name, script) => {
+      const line = script.split("\n").find((text) => text.startsWith("quote()"))
+      const result = await run("/bin/bash", [
+        "-c",
+        `${(line ?? "").replace(/ \}$/, "; }")}\nquote "$1"; printf %s "$REPLY"`,
+        "eido-keychain",
+        String.raw`a "b" \c $d`,
+      ])
+      expect(result).toEqual({
+        code: 0,
+        out: String.raw`"a \"b\" \\c $d"`,
+        err: "",
+      })
+    }
+  )
+})
+
 describe.skipIf(!existsSync("/bin/zsh"))("the scripts under zsh", () => {
   let dir: string
   let security: string

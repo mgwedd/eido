@@ -86,7 +86,7 @@ const SCRIPT_START = [
   "security=$1 keychain=$2 login=$3 service=$4",
   'fail() { print -u2 -r -- "stack:keychain: $1"; exit 1 }',
   // A backslash or a double quote is escaped for `security -i`'s own line splitter.
-  'quote() { REPLY=${1//\\/\\\\}; REPLY="\"${REPLY//\"/\\\"}\"" }',
+  'quote() { REPLY=${1//\\\\/\\\\\\\\}; REPLY="\\"${REPLY//\\"/\\\\\\"}\\"" }',
   'run() { print -r -- "$1" | "$security" -i >/dev/null }',
 ]
 
