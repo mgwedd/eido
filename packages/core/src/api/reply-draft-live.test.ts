@@ -4,6 +4,7 @@ import type { IntentStatus } from "@eido/gate"
 import { describe, expect, test } from "vitest"
 import {
   liveDraftStatus,
+  liveIntents,
   storedDraftIntentIds,
   threadsWithLiveDraft,
 } from "./reply-draft-live"
@@ -125,17 +126,42 @@ describe("threadsWithLiveDraft", () => {
     ).toEqual(new Set(["live", "down"]))
   })
 
-  test.each<[string, string, IntentStatus["state"], boolean]>([
-    ["sent, and the text it answered is closed", "messages", "executed", false],
-    ["still waiting for approval", "messages", "pending", true],
-    ["a mail draft, whose reply is closed", "gmail", "executed", true],
-  ])("%s", async (_name, source, state, live) => {
+  test.each<[string, string, string, IntentStatus["state"], boolean]>([
+    [
+      "a sent text whose question is closed",
+      "messages",
+      "messages.send",
+      "executed",
+      false,
+    ],
+    [
+      "a text still waiting for approval",
+      "messages",
+      "messages.send",
+      "pending",
+      true,
+    ],
+    [
+      "a sent mail whose question is closed",
+      "gmail",
+      "email.reply",
+      "executed",
+      false,
+    ],
+    [
+      "a saved mail draft whose reply is closed",
+      "gmail",
+      "email.draft",
+      "executed",
+      true,
+    ],
+  ])("%s", async (_name, source, kind, state, live) => {
     const db = draftsDb([["t", "int_1"]])
     db.prepare("INSERT INTO documents VALUES ('doc', ?)").run(source)
     db.exec("INSERT INTO obligations VALUES (1, 'doc', 'done')")
-    expect((await threadsWithLiveDraft(db, gate({ state }), ["t"])).size).toBe(
-      live ? 1 : 0
-    )
+    expect(
+      (await threadsWithLiveDraft(db, gate({ kind, state }), ["t"])).size
+    ).toBe(live ? 1 : 0)
   })
 
   test("a sent text holds its thread while the reply is still open", async () => {
@@ -145,5 +171,51 @@ describe("threadsWithLiveDraft", () => {
     expect(
       await threadsWithLiveDraft(db, gate({ state: "executed" }), ["t"])
     ).toEqual(new Set(["t"]))
+  })
+})
+
+describe("liveIntents", () => {
+  const drafts = (): DatabaseSync =>
+    draftsDb([
+      ["quick", "int_quick"],
+      ["stuck", "int_stuck"],
+      ["down", "int_down"],
+      ["gone", "int_gone"],
+    ])
+
+  test("gives what the gate answers within the wait, and leaves out the rest", async () => {
+    const asked: string[] = []
+    const status = (id: string): Promise<IntentStatus> => {
+      asked.push(id)
+      if (id === "int_stuck") return new Promise(() => undefined)
+      if (id === "int_down")
+        return Promise.reject(new GateUnavailableError("down"))
+      return gate({
+        state: id === "int_gone" ? "rejected" : "pending",
+      }).status(id)
+    }
+    const live = await liveIntents(
+      drafts(),
+      { status },
+      ["stuck", "quick", "down", "gone", "never drafted"],
+      20
+    )
+    expect([...live].map(([key, { id }]) => [key, id])).toEqual([
+      ["quick", "int_quick"],
+    ])
+    expect([...asked].sort()).toEqual([
+      "int_down",
+      "int_gone",
+      "int_quick",
+      "int_stuck",
+    ])
+  }, 30_000)
+
+  test("does not ask the gate when no thread has a draft", async () => {
+    const status = (): Promise<IntentStatus> =>
+      Promise.reject(new Error("asked"))
+    expect(await liveIntents(drafts(), { status }, ["other"])).toEqual(
+      new Map()
+    )
   })
 })

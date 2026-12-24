@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest"
+import { validateGateApiError } from "@eido/schemas"
 import type {
   GateThingsAreaList,
   GateThingsProjectItem,
@@ -212,6 +213,63 @@ describe("Things gate routes", () => {
     })
   })
 
+  test.each([
+    ["timeout", "Things did not answer in time"],
+    ["not_open", "Things is not open on the Mac"],
+  ] as const)(
+    "a read that failed with %s says so, to the caller and in the connector's health",
+    async (reason, words) => {
+      s = setup()
+      const things = makeStubThings({
+        listTodos: () =>
+          Promise.reject(
+            new ThingsError("things_unavailable", "Lorem ipsum", { reason })
+          ),
+      })
+      const reply = await thingsRoute(
+        req("GET", "/things/lists/Today"),
+        s.db,
+        things
+      )
+      expect(reply?.status).toBe(502)
+      const checked = validateGateApiError(reply?.body)
+      expect(checked.ok && checked.value.message).toContain(words)
+      expect(
+        getConnectorHealth(s.db).find((c) => c.name === THINGS_CONNECTOR)
+      ).toMatchObject({
+        health: "degraded",
+        consecutiveFailures: 1,
+        lastError: reason,
+      })
+    }
+  )
+
+  test("a read that never got its turn does not count against Things", async () => {
+    s = setup()
+    const things = makeStubThings({
+      listTodos: () =>
+        Promise.reject(
+          new ThingsError("things_unavailable", "busy", { reason: "busy" })
+        ),
+    })
+    const reply = await thingsRoute(
+      req("GET", "/things/lists/Today"),
+      s.db,
+      things
+    )
+    expect(reply?.status).toBe(502)
+    expect(reply?.body).toMatchObject({
+      message: expect.stringContaining("Try again in a minute") as unknown,
+    })
+    expect(
+      getConnectorHealth(s.db).find((c) => c.name === THINGS_CONNECTOR)
+    ).toEqual({
+      name: THINGS_CONNECTOR,
+      health: "healthy",
+      consecutiveFailures: 0,
+    })
+  })
+
   test("AC 7: automation_denied gives named 502 with code automation_denied and no retry", async () => {
     s = setup()
     const things = makeStubThings({
@@ -374,6 +432,10 @@ describe("Things gate routes", () => {
       things
     )
     expect(openReply?.status).toBe(503)
+    expect(openReply?.body).toMatchObject({
+      message:
+        "Things did not answer earlier, so Eido waits before it asks again. Try again in a few minutes",
+    })
   })
 
   test("ignores non-GET requests or unrelated paths", async () => {

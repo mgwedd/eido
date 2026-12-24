@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailSender",
+  "description": "Mail from one sender, in the last groups of the Mail list (#1425).",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": ["mail", "text"]
+    },
+    "name": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320,
+      "description": "What PUT /mail/senders and POST /mail/archive take. For a text sender, the handle. The word unknown for mail that names no sender."
+    },
+    "own": {
+      "type": "boolean",
+      "description": "The owner's own address: sent mail, listed only when a search or date asks for it. It cannot be marked or archived."
+    },
+    "messages": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How many listed messages the sender's threads have, without the owner's own. A thread belongs to the sender of its newest listed message."
+    },
+    "unread": {
+      "description": "How many of them are unread, or null when that is not known for all of them.",
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "newest": {
+      "title": "CoreApiMailSenderNewest",
+      "type": "object",
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The doc of GET /mail/thread."
+        },
+        "date": {
+          "description": "When it was sent.",
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "account": {
+          "description": "The id of the mailbox in accounts, or null for a text conversation and for mail whose mailbox is not known.",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["documentId", "date", "subject", "account"],
+      "additionalProperties": false
+    },
+    "archivable": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many messages of this sender are in the Gmail inbox, of any age and whatever the filter: what POST /mail/archive works through, 50 at a time. Zero for Proton Mail and texts, and while the inbox state is not known."
+    }
+  },
+  "required": [
+    "kind",
+    "name",
+    "address",
+    "own",
+    "messages",
+    "unread",
+    "newest",
+    "archivable"
+  ],
+  "additionalProperties": false
+}

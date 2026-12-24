@@ -93,6 +93,7 @@ import type { InferenceGate } from "./inference/index"
 import { LedgerError } from "./ledger/errors"
 import { createObligationStateStore } from "./ledger/obligation-state"
 import type { ObligationStateStore } from "./ledger/obligation-state"
+import type { MailOwner } from "./mail/list"
 import { createConversationStore } from "./conversation/store"
 import type { ConversationStore } from "./conversation/store"
 import { openConversationIndex } from "./conversation/search-index"
@@ -291,6 +292,14 @@ export const THINGS_FRESH_MS = 2 * 60_000
 export const THINGS_ASK_WAIT_MS = 3000
 /** How long the morning brief waits for that read. */
 export const THINGS_BRIEF_WAIT_MS = 30_000
+/**
+ * After a run that failed, Things is left alone for this many times as long as the run took, and at
+ * most until the next read would be due. A failure that came at once is tried again at the next tick;
+ * one that kept Things busy until a time limit is not repeated every minute.
+ */
+export const THINGS_REST_FACTOR = 5
+/** The gate and its client end every read before this, so a run that took longer met a sleep. */
+const THINGS_RUN_MAX_MS = 5 * 60_000
 /** A longer gap between two ticks means the Mac slept, so Things is read at once. */
 const THINGS_WAKE_GAP_MS = 3 * 60_000
 export const MESSAGES_SYNC_INTERVAL_MS = 60_000
@@ -731,6 +740,8 @@ export type DataPlane = {
   simplefinAccounts?: SimpleFinAccountsDeps
   /** Accounts the configured connectors have reported: Proton's at startup, Gmail's per run. */
   connectorAccounts: () => readonly KnownAccount[]
+  /** Who the owner is in mail, and which senders never count as people (#1425). */
+  mailOwner: () => MailOwner
   /** Each connector's last sync outcome since core started (#1249). */
   connectorSyncStatus: () => CoreApiConnectorSyncStatus["connectors"]
   /**
@@ -999,8 +1010,8 @@ async function waitAtMost(work: Promise<void>, waitMs: number): Promise<void> {
  * One Things to-do sync run at a time. The gate's connector health decides whether a run may read
  * Things: while the connector is open, disabled or waiting for its probe (the session bridge is
  * down, Automation was denied), the run is skipped without a request. A failure logs a fixed
- * reason, never the error text. Only a finished read counts as one, so after a skipped or failed run
- * the next tick tries again.
+ * reason, never the error text. Only a finished read counts as one, so after a skipped run the next
+ * tick tries again, and so it does after a failed one once Things had its rest (`THINGS_REST_FACTOR`).
  */
 export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
   const { gate, log, onBatchCommitted, syncStatus, readEveryMs, ...options } =
@@ -1009,8 +1020,13 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
   let running: Promise<void> | undefined
   let readAt: number | undefined
   let tickAt: number | undefined
-  const olderThan = (ms: number): boolean =>
-    readAt === undefined || now() - readAt >= ms
+  let restUntil = 0
+  const due = (ms: number): boolean =>
+    now() >= restUntil && (readAt === undefined || now() - readAt >= ms)
+  const restAfter = (took: number): void => {
+    if (took <= THINGS_RUN_MAX_MS)
+      restUntil = now() + Math.min(took * THINGS_REST_FACTOR, readEveryMs)
+  }
   const read = (): Promise<void> => {
     running ??= (async () => {
       const startedAt = now()
@@ -1032,6 +1048,9 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
         })
         onBatchCommitted?.()
       } catch (error) {
+        // Without an entity every list was read; the owner's pick is what the next run waits for.
+        if (syncFailureReason(error) !== "entity_required")
+          restAfter(now() - startedAt)
         syncStatus?.failed(THINGS_CONNECTOR, error)
         log("things_sync_failed", { reason: syncFailureReason(error) })
       } finally {
@@ -1042,13 +1061,15 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
   }
   return {
     tick: async () => {
-      if (tickAt !== undefined && now() - tickAt > THINGS_WAKE_GAP_MS)
+      if (tickAt !== undefined && now() - tickAt > THINGS_WAKE_GAP_MS) {
         readAt = undefined
+        restUntil = 0
+      }
       tickAt = now()
-      if (olderThan(readEveryMs)) await read()
+      if (due(readEveryMs)) await read()
     },
     freshen: async (waitMs) => {
-      if (olderThan(THINGS_FRESH_MS)) await waitAtMost(read(), waitMs)
+      if (due(THINGS_FRESH_MS)) await waitAtMost(read(), waitMs)
     },
     idle: async () => {
       await running
@@ -1268,7 +1289,6 @@ function createModelQueueProvider(
                 : {
                     apple: createAppleOnDeviceClient({
                       socketPath: onDeviceSocket,
-                      local: client,
                       onFallback: (reason) =>
                         log("inference.apple_fallback", { reason }),
                     }),
@@ -1276,7 +1296,8 @@ function createModelQueueProvider(
               routes: inference.routes,
               remoteTimeoutMs: INFERENCE_PROVIDER_TIMEOUT_MS,
               log,
-            })
+            }),
+            { log }
           )
           return { queue, local: client }
         } catch (error) {
@@ -1457,6 +1478,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   /** The owner's addresses: the replies override, else the configured mail accounts. */
   const ownAccounts = (): readonly string[] =>
     (config.api.replies ?? derivedRepliesConfig(accounts.list()))?.me ?? []
+  const mailOwner = (): MailOwner => ({
+    addresses: ownAccounts(),
+    excludeSenders: config.api.replies?.excludeSenders ?? [],
+  })
   let replyScheduling = Promise.resolve()
   const scheduleReplies = (): void => {
     // The env is an override; otherwise the owner's addresses are the configured mail accounts.
@@ -1997,6 +2022,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           simplefinAccounts: { db, backfill: simplefin.backfill },
         }),
     connectorAccounts: accounts.list,
+    mailOwner,
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
     getDigestService,
@@ -2311,6 +2337,7 @@ export async function serveDataPlane(
     ...(ask === undefined ? {} : { ask }),
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),
+    mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
     ...(proposeFromText === undefined
       ? {}
       : {
@@ -2384,8 +2411,9 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
 
 /**
  * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call, and a
- * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a bucket,
- * so the router never takes over a request the owner assigned. Failing to read the buckets counts
+ * search route still runs the plan step whenever a signed assignment sends `ask.plan` to a vendor,
+ * so the router never takes over a request the owner assigned. Under an assignment to a model on
+ * this Mac the router's own plan stands: a second local step would only add a wait. Failing to read the buckets counts
  * as no assignment: the router's plan is local. An owner's propose route goes to the proposer behind
  * POST /proposals (#1295), which only queues intents for approval.
  * `history` (recent raw turns and the stored digest) goes to the router only (#1293); the plan
@@ -2407,9 +2435,9 @@ function askRouting(
     chat: (question, _topic, client) => runChat(question, chat, client),
     ...(propose === undefined ? {} : { propose: (text) => propose(text) }),
     planAssigned: async () =>
-      (await inference.routes()).buckets.some((bucket) =>
+      typeof (await inference.routes()).buckets.find((bucket) =>
         bucket.kinds.includes("ask.plan")
-      ),
+      )?.provider === "object",
   }
 }
 

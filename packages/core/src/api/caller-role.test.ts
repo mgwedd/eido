@@ -179,6 +179,8 @@ describe("permissionsFor", () => {
     ["POST", "/ask/leanings/reset", ["ask:query"]],
     ["POST", "/voice/turn", ["ask:query"]],
     ["POST", "/replies/draft", ["draft:create"]],
+    ["POST", "/mail/archive", ["draft:create"]],
+    ["PUT", "/mail/senders", ["obligation:resolve"]],
     ["POST", "/proposals", ["ask:query"]],
     ["POST", "/intents", ["document:update", "ask:query"]],
     ["POST", "/obligations/o1/resolve", ["obligation:resolve"]],

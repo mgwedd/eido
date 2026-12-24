@@ -8,26 +8,7 @@
       "type": "array",
       "maxItems": 100,
       "items": {
-        "title": "CoreApiMailSignal",
-        "type": "object",
-        "properties": {
-          "kind": {
-            "enum": [
-              "spf_fail",
-              "dkim_fail",
-              "dmarc_fail",
-              "display_name_address",
-              "reply_to_domain",
-              "punycode_domain",
-              "mixed_script_domain",
-              "lookalike_domain",
-              "link_mismatch"
-            ]
-          },
-          "detail": { "type": "string", "minLength": 1, "maxLength": 300 }
-        },
-        "required": ["kind"],
-        "additionalProperties": false
+        "$ref": "core-api-mail-signal.schema.json"
       }
     }
   },

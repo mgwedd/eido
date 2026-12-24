@@ -28,18 +28,62 @@ export const RECORD_SEPARATOR = "\u001E"
 export const FIELD_SEPARATOR = "\u001F"
 export const MAX_OUTPUT_BYTES = 5 * 1024 * 1024 // 5 MiB
 export const SCRIPT_TIMEOUT_MS = 10_000 // 10 seconds
+/** The longest a stopped read is waited for to be gone, before its failure is reported anyway. */
+export const STOP_WAIT_MS = 1_000
 
 export type ThingsErrorCode =
   "things_unavailable" | "automation_denied" | "session_unavailable"
 
+/**
+ * Why Things is `things_unavailable`, when that is known. `timeout`: the script ran into its limit.
+ * `not_open`: macOS had no running Things to ask. `busy`: other reads were still going, so this one
+ * never started and says nothing about Things.
+ */
+export type ThingsFailure = "timeout" | "not_open" | "busy"
+
 export class ThingsError extends Error {
   readonly code: ThingsErrorCode
+  readonly reason: ThingsFailure | undefined
 
-  constructor(code: ThingsErrorCode, message: string, options?: ErrorOptions) {
+  constructor(
+    code: ThingsErrorCode,
+    message: string,
+    options?: ErrorOptions & { reason?: ThingsFailure | undefined }
+  ) {
     super(message, options)
     this.name = "ThingsError"
     this.code = code
+    this.reason = options?.reason
   }
+}
+
+/**
+ * What osascript's error says about a script that failed. It ends with the error's number, which
+ * no language setting changes. -1743 is a refused Automation permission; -600 "Application isn't
+ * running" and -609 "Connection is invalid" are a Things that could not be started or quit while
+ * it was asked; -1712 is an Apple event Things did not answer.
+ */
+function failedScript(code: number | null, stderr: string): ThingsError {
+  if (
+    stderr.includes("-1743") ||
+    stderr.includes("Not authorized to send Apple events")
+  )
+    return new ThingsError(
+      "automation_denied",
+      "macOS Automation permission denied for Things"
+    )
+  const number = /\((-\d+)\)\s*$/.exec(stderr)?.[1]
+  const reason =
+    number === "-600" || number === "-609"
+      ? "not_open"
+      : number === "-1712"
+        ? "timeout"
+        : undefined
+  return new ThingsError(
+    "things_unavailable",
+    `Things error (exit code ${code}): ${stderr.trim()}`,
+    { reason }
+  )
 }
 
 /**
@@ -75,9 +119,10 @@ function overflowError(scriptName: string): ThingsError {
 /**
  * The key of the write being run (#911). Through the session bridge a write script carries it,
  * and a second request with the same key is answered from the bridge's journal instead of
- * running again. A read script, and the direct osascript runner, ignore it.
+ * running again. A read script, and the direct osascript runner, ignore it. `timeoutMs` replaces
+ * `SCRIPT_TIMEOUT_MS` in the direct runner only: the bridge holds every script to its own 10 s.
  */
-export type ThingsCallOptions = { idempotencyKey?: string }
+export type ThingsCallOptions = { idempotencyKey?: string; timeoutMs?: number }
 export type ThingsScriptRunner = (
   scriptName: string,
   argv?: readonly string[],
@@ -87,10 +132,14 @@ export type ThingsScriptRunner = (
 /**
  * Executes a fixed AppleScript by file name from `SCRIPTS_DIR` with `argv` passed to `on run argv`.
  * Values are NEVER interpolated into script source.
+ *
+ * A read stopped at a limit fails once its process is gone (or after `STOP_WAIT_MS`), so whoever
+ * waits for its turn does not ask Things while it may still be asking.
  */
 export async function runThingsScript(
   scriptName: string,
-  argv: readonly string[] = []
+  argv: readonly string[] = [],
+  { timeoutMs = SCRIPT_TIMEOUT_MS }: ThingsCallOptions = {}
 ): Promise<string> {
   const scriptPath = join(SCRIPTS_DIR, `${scriptName}.applescript`)
   return new Promise((resolve, reject) => {
@@ -103,28 +152,36 @@ export async function runThingsScript(
       env: { PATH: "/usr/bin:/bin" },
     })
 
-    const timer = setTimeout(() => {
+    const stop = (error: ThingsError) => {
       killed = true
+      clearTimeout(timer)
       child.kill("SIGKILL")
+      if (THINGS_WRITE_SCRIPTS.has(scriptName)) return reject(error)
+      const giveUp = setTimeout(() => reject(error), STOP_WAIT_MS)
+      child.once("close", () => {
+        clearTimeout(giveUp)
+        reject(error)
+      })
+    }
+
+    const timer = setTimeout(() => {
       // A script killed at its limit may already have changed Things (#926), so a write whose
       // script timed out is an unknown outcome, never a clean failure.
-      reject(
+      stop(
         new ThingsError("things_unavailable", "osascript execution timed out", {
+          reason: "timeout",
           cause: new SessionBridgeOutcomeUnknownError(
             "osascript timed out after it was started"
           ),
         })
       )
-    }, SCRIPT_TIMEOUT_MS)
+    }, timeoutMs)
 
     child.stdout.on("data", (chunk: Buffer) => {
+      if (killed) return
       stdout += chunk.toString("utf8")
-      if (Buffer.byteLength(stdout, "utf8") > MAX_OUTPUT_BYTES) {
-        killed = true
-        clearTimeout(timer)
-        child.kill("SIGKILL")
-        reject(overflowError(scriptName))
-      }
+      if (Buffer.byteLength(stdout, "utf8") > MAX_OUTPUT_BYTES)
+        stop(overflowError(scriptName))
     })
 
     child.stderr.on("data", (chunk: Buffer) => {
@@ -140,28 +197,8 @@ export async function runThingsScript(
     child.on("close", (code) => {
       clearTimeout(timer)
       if (killed) return
-      if (code === 0) {
-        resolve(stdout)
-      } else {
-        if (
-          stderr.includes("-1743") ||
-          stderr.includes("Not authorized to send Apple events")
-        ) {
-          reject(
-            new ThingsError(
-              "automation_denied",
-              "macOS Automation permission denied for Things"
-            )
-          )
-        } else {
-          reject(
-            new ThingsError(
-              "things_unavailable",
-              `Things error (exit code ${code}): ${stderr.trim()}`
-            )
-          )
-        }
-      }
+      if (code === 0) resolve(stdout)
+      else reject(failedScript(code, stderr))
     })
   })
 }
@@ -242,6 +279,7 @@ export function bridgeThingsRunner(bridge: SessionBridge): ThingsScriptRunner {
           "things_unavailable",
           "Things was stopped at a limit through the session bridge",
           {
+            reason: "timeout",
             cause: new SessionBridgeOutcomeUnknownError(
               "the session bridge stopped the Things script at a limit"
             ),

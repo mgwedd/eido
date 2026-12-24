@@ -426,8 +426,9 @@ export interface ThingsClient {
 
 /**
  * A client for the Things read routes on the gate's data-plane listener at `socketPath`. The default
- * call limit is above the gate's wait on the script (BRIDGE_SCRIPT_TIMEOUT_MS), so a long list the
- * gate is still reading is not reported failed (#914).
+ * call limit is above the gate's wait on the script (BRIDGE_SCRIPT_TIMEOUT_MS) and above a list
+ * read with its wait for a turn (LIST_BUDGET_MS), so a long list the gate is still reading is not
+ * reported failed (#914).
  */
 export function createThingsClient(options: IntentClientOptions): ThingsClient {
   const resolved = {

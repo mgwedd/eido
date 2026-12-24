@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailSignal",
+  "description": "One stored phishing signal of a mail message. `detail` is untrusted text from the message: render it as escaped plain text, never as a link or HTML.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "enum": [
+        "spf_fail",
+        "dkim_fail",
+        "dmarc_fail",
+        "display_name_address",
+        "reply_to_domain",
+        "punycode_domain",
+        "mixed_script_domain",
+        "lookalike_domain",
+        "link_mismatch"
+      ]
+    },
+    "detail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    }
+  },
+  "required": ["kind"],
+  "additionalProperties": false
+}

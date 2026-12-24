@@ -7,7 +7,7 @@ const MINUTE_MS = 60_000
  * The local date never decreases as time advances, so a bisection finds it, and it stays right on
  * a day that has 23 or 25 hours.
  */
-function firstInstantOf(date: string, timezone: string): number {
+export function firstInstantOf(date: string, timezone: string): number {
   const [year, month, day] = date.split("-").map(Number)
   const guess = Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1)
   // A zone's offset is within +-14 h, so the instant lies within 15 h of the UTC midnight.

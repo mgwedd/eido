@@ -16,8 +16,9 @@ import type {
 // to the gate and never to a network host, and the helper uses the on-device model only, never
 // Private Cloud Compute.
 //
-// It is a `ModelClient` that serves the cases the on-device model suits and hands every other
-// case to the local llama.cpp client, which stays the fallback:
+// It is a `ModelClient` that serves the cases the on-device model suits and declines every other
+// one with `AppleDeclinedError`, on which the routed client (router.ts) runs the request on the
+// local llama.cpp client:
 // - a request with a fenced block (#281), a tool, token probabilities or a seed, which the helper's
 //   plain-prompt protocol cannot carry or honour;
 // - a request that does not fit the model's 8,192-token context (macOS 27.2; macOS 26 has 4,096 and
@@ -56,8 +57,6 @@ export type AppleFallbackReason =
 export interface AppleOnDeviceConfig {
   /** The helper's inference socket: an absolute path. */
   socketPath: string
-  /** Where a request goes when the on-device model cannot take it: the llama.cpp client. */
-  local: ModelClient
   /** Default `APPLE_CONTEXT_TOKENS`. */
   contextTokens?: number
   /** Default `APPLE_DEFAULT_REPLY_TOKENS`. */
@@ -80,6 +79,19 @@ const DEFAULT_RESPOND_TIMEOUT_MS = 75_000
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000
 // The helper refuses a reply over 262,144 bytes of text; JSON escaping can make each byte six.
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+/**
+ * The on-device model did not take the request, which has to run on the local model. The routed
+ * client runs it there, outside this provider's time limit.
+ */
+export class AppleDeclinedError extends Error {
+  readonly code: AppleFallbackReason
+  constructor(reason: AppleFallbackReason) {
+    super(`the on-device model did not take the request: ${reason}`)
+    this.name = "AppleDeclinedError"
+    this.code = reason
+  }
+}
 
 class HelperFailure extends Error {
   constructor(message: string) {
@@ -223,8 +235,8 @@ function promptFor(messages: readonly ChatMessage[]): string {
 }
 
 /**
- * A `ModelClient` for the on-device model. It answers from Apple's model when it can and from
- * `config.local` when it cannot; the caller's schema parses the reply either way.
+ * A `ModelClient` for the on-device model. It answers from Apple's model when it can and
+ * rejects with `AppleDeclinedError` when it cannot; the caller's schema parses the reply.
  */
 export function createAppleOnDeviceClient(
   config: AppleOnDeviceConfig
@@ -234,13 +246,9 @@ export function createAppleOnDeviceClient(
   const respondTimeoutMs = config.respondTimeoutMs ?? DEFAULT_RESPOND_TIMEOUT_MS
   const probeTimeoutMs = config.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS
 
-  const fallBack = (
-    reason: AppleFallbackReason,
-    req: InferenceRequest,
-    opts: CompleteOptions | undefined
-  ): Promise<InferenceResult> => {
+  const decline = (reason: AppleFallbackReason): AppleDeclinedError => {
     config.onFallback?.(reason)
-    return config.local.complete(req, opts)
+    return new AppleDeclinedError(reason)
   }
 
   /** The on-device answer, or the reason the model could not give one. Throws on a bad helper. */
@@ -305,10 +313,10 @@ export function createAppleOnDeviceClient(
         req.includeTokenProbabilities === true ||
         req.seed !== undefined
       ) {
-        return fallBack("unsupported_request", req, opts)
+        throw decline("unsupported_request")
       }
       if (hasFencedBlock(req.messages)) {
-        return fallBack("fenced_input", req, opts)
+        throw decline("fenced_input")
       }
 
       const instructions = instructionsFor(req)
@@ -321,7 +329,7 @@ export function createAppleOnDeviceClient(
         requiredTokens(estimatedPromptTokens, replyTokens, config.marginRatio) >
         contextTokens
       ) {
-        return fallBack("over_context", req, opts)
+        throw decline("over_context")
       }
 
       let answered: InferenceResult | AppleFallbackReason
@@ -339,10 +347,8 @@ export function createAppleOnDeviceClient(
         answered =
           error instanceof HelperCode ? "model_failed" : "helper_failed"
       }
-      // The local call is outside the try: its own failure is the caller's, not a reason to retry.
-      return typeof answered === "string"
-        ? fallBack(answered, req, opts)
-        : answered
+      if (typeof answered === "string") throw decline(answered)
+      return answered
     },
   }
 }

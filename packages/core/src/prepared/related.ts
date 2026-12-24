@@ -301,7 +301,7 @@ export function findRelated(
     const texts = db
       .prepare(
         `SELECT f.sender, f.sha256 FROM message_facts f
-         JOIN document_text t ON t.sha256 = f.sha256
+         CROSS JOIN document_text t ON t.sha256 = f.sha256
          WHERE f.sender IN (SELECT value FROM json_each(?)) AND f.chat <> ?
          ORDER BY t.occurred_at DESC, f.sha256 LIMIT ?`
       )

@@ -36,7 +36,8 @@ export interface TextTarget {
 export const isConversation = (key: ThreadKey): boolean =>
   key.source === MESSAGES_CONNECTOR
 
-const chatOf = (key: ThreadKey): string =>
+/** The chat a conversation's thread id names. */
+export const chatOf = (key: ThreadKey): string =>
   key.threadId.slice(MESSAGES_CONNECTOR.length + 1)
 
 /** The newest texts of a conversation, oldest first. A removed text has no facts, so it is left out. */

@@ -158,7 +158,6 @@ describe("routed inference through the real gate", () => {
       remote: createRemoteClient(gate.inference),
       apple: createAppleOnDeviceClient({
         socketPath: helper.socketPath,
-        local,
         onFallback: (reason) => fallbacks.push(reason),
       }),
       routes: () => gate.inference.routes(),

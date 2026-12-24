@@ -1022,16 +1022,19 @@ describe("runDataPlane", () => {
       })
       releaseHolder()
       await Promise.all([holder, ask])
-      await vi.waitFor(() =>
-        expect(events().map((e) => field(e, "event"))).toContain(
-          "document_extracted"
-        )
+      // Background work starts a moment after the last foreground job.
+      await vi.waitFor(
+        () =>
+          expect(events().map((e) => field(e, "event"))).toContain(
+            "document_extracted"
+          ),
+        { timeout: 10_000 }
       )
       await stop()
 
       expect(completionsWhenAskRan).toBe(0)
       expect(model.completions()).toHaveLength(2)
-    })
+    }, 30_000)
 
     it("does not extract a stored, never-extracted bill unless the backfill is turned on", async () => {
       const { model, events, stop, config } = await startPlane([
@@ -2200,7 +2203,6 @@ describe("serveDataPlane", () => {
             }),
           ],
         },
-        { deltas: [JSON.stringify({ route: "chat", topic: "thanks" })] },
         { deltas: ["You're welcome."] },
       ],
     })
@@ -2337,7 +2339,8 @@ describe("serveDataPlane", () => {
         route: "chat",
         answer: "You're welcome.",
       })
-      expect(model.completions()).toHaveLength(5)
+      // Thanks needs no routing call: the reply is the turn's one model call.
+      expect(model.completions()).toHaveLength(4)
       expect(plane.conversation?.getTurns(String(conversationId))).toHaveLength(
         4
       )
@@ -3490,6 +3493,73 @@ describe("createThingsSyncRuntime", () => {
       expect(state.reads).toBe(3)
       await minutes(5)
       expect(state.reads).toBe(3)
+      db.close()
+    })
+
+    it("leaves Things alone for five times as long as a run that failed slowly", async () => {
+      let answer = () => Promise.reject<GateThingsTodoItem[]>(new Error("slow"))
+      const { db, state, sync, minutes } = scheduled(() => {
+        state.at += 45_000
+        return answer()
+      })
+      await sync.tick()
+      expect(state.reads).toBe(1)
+      await minutes(3)
+      await sync.freshen(5000)
+      expect(state.reads).toBe(1)
+      answer = () => Promise.resolve([])
+      await minutes(1)
+      expect(state.reads).toBe(2)
+      db.close()
+    })
+
+    it("rests no longer than until the next read is due, and not across a sleep", async () => {
+      let took = 4 * 60_000
+      const { db, state, sync, minutes } = scheduled(() => {
+        state.at += took
+        return Promise.reject(new Error("slow"))
+      })
+      await sync.tick()
+      took = 60_000
+      state.at += 60_000
+      await sync.tick()
+      // The gap since the last tick is a sleep, so the rest is over.
+      expect(state.reads).toBe(2)
+      await minutes(4)
+      expect(state.reads).toBe(2)
+      took = 8 * 3_600_000
+      await minutes(1)
+      expect(state.reads).toBe(3)
+      took = 0
+      await minutes(1)
+      expect(state.reads).toBe(4)
+      db.close()
+    })
+
+    it("does not rest when only the owner's pick was missing", async () => {
+      const db = openDataDb(":memory:")
+      let at = 0
+      let reads = 0
+      const sync = createThingsSyncRuntime({
+        db,
+        gate: { getConnectorHealth: () => Promise.resolve(ALL_PINNED) },
+        client: clientOf(() => {
+          reads += 1
+          at += 20_000
+          return Promise.resolve([thingsTodo("t-1")])
+        }),
+        entities: {
+          entityForAccount: () => Promise.resolve(null),
+          getDefaultEntityId: () => Promise.resolve(null),
+        },
+        readEveryMs: EVERY,
+        log: () => undefined,
+        now: () => at,
+      })
+      await sync.tick()
+      at += 60_000
+      await sync.tick()
+      expect(reads).toBe(10)
       db.close()
     })
 

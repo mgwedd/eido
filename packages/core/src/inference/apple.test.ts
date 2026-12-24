@@ -76,6 +76,36 @@ const request = (
   ...overrides,
 })
 
+type AppleOptions = Parameters<typeof createAppleOnDeviceClient>[0]
+
+/** The Apple client in the routed client's slot, every kind assigned to it, over `local`. */
+function appleOver(local: ModelClient, options: AppleOptions): ModelClient {
+  return createRoutedClient({
+    local,
+    remote: createRemoteClient({
+      remote: () => Promise.reject(new Error("remote must not run")),
+    }),
+    apple: createAppleOnDeviceClient(options),
+    routes: () =>
+      Promise.resolve({
+        buckets: [
+          {
+            name: "device",
+            kinds: [
+              "ask.answer",
+              "ask.plan",
+              "digest.summarize",
+              "propose.sensitivity",
+              "propose.intents",
+              "extraction.document_type",
+            ],
+            provider: "apple-on-device",
+          },
+        ],
+      }),
+  })
+}
+
 describe("createAppleOnDeviceClient", () => {
   let helper: FakeHelper | null = null
   afterEach(async () => {
@@ -85,14 +115,13 @@ describe("createAppleOnDeviceClient", () => {
 
   async function setup(
     answer: (request: FakeHelperRequest) => FakeHelperAnswer,
-    options: Partial<Parameters<typeof createAppleOnDeviceClient>[0]> = {}
+    options: Partial<AppleOptions> = {}
   ) {
     helper = await startFakeHelper(answer)
     const local = fakeLocal()
     const fallbacks: AppleFallbackReason[] = []
-    const client = createAppleOnDeviceClient({
+    const client = appleOver(local, {
       socketPath: helper.socketPath,
-      local,
       onFallback: (reason) => fallbacks.push(reason),
       ...options,
     })
@@ -368,9 +397,8 @@ describe("createAppleOnDeviceClient", () => {
     it("when no helper is listening", async () => {
       const local = fakeLocal()
       const fallbacks: AppleFallbackReason[] = []
-      const client = createAppleOnDeviceClient({
+      const client = appleOver(local, {
         socketPath: "/tmp/eido-no-such-helper.sock",
-        local,
         onFallback: (reason) => fallbacks.push(reason),
       })
       const result = await client.complete(request())
@@ -404,9 +432,8 @@ describe("createAppleOnDeviceClient", () => {
         helperThat(() => ({ json: { ok: false, code: "failed" } }))
       )
       let calls = 0
-      const client = createAppleOnDeviceClient({
-        socketPath: helper.socketPath,
-        local: {
+      const client = appleOver(
+        {
           complete: () => {
             calls += 1
             return Promise.reject(
@@ -414,7 +441,8 @@ describe("createAppleOnDeviceClient", () => {
             )
           },
         },
-      })
+        { socketPath: helper.socketPath }
+      )
       await expect(client.complete(request())).rejects.toMatchObject({
         name: "InferenceError",
         kind: "unreachable",
@@ -463,15 +491,15 @@ describe("createAppleOnDeviceClient", () => {
     it("hands the signal to the local client when it falls back", async () => {
       helper = await startFakeHelper(helperThat(() => reply("never")))
       const signals: (AbortSignal | undefined)[] = []
-      const client = createAppleOnDeviceClient({
-        socketPath: helper.socketPath,
-        local: {
+      const client = appleOver(
+        {
           complete: (_req, opts) => {
             signals.push(opts?.signal)
             return Promise.resolve(localResult(LOCAL_TEXT))
           },
         },
-      })
+        { socketPath: helper.socketPath }
+      )
       const controller = new AbortController()
       await client.complete(request({ seed: 1 }), { signal: controller.signal })
       expect(signals).toEqual([controller.signal])
@@ -525,7 +553,6 @@ describe("the apple slot of the routed client", () => {
       }),
       apple: createAppleOnDeviceClient({
         socketPath: helper.socketPath,
-        local,
       }),
       routes: () =>
         Promise.resolve({

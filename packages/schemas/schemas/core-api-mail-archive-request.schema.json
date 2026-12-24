@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMailArchiveRequest",
+  "description": "Request body for POST /mail/archive (#1425): propose one email.archive for the sender's newest messages in the Gmail inbox.",
+  "type": "object",
+  "properties": {
+    "address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320,
+      "description": "The address of a sender in GET /mail with archivable above zero."
+    }
+  },
+  "required": ["address"],
+  "additionalProperties": false
+}

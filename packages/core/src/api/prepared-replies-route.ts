@@ -1,10 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiPreparedReplies } from "@eido/schemas"
 import { validateCoreApiPreparedReplies } from "@eido/schemas"
-import { currentFingerprint } from "../prepared/conversation"
-import { readPreparation } from "../prepared/store"
+import { preparedState } from "../prepared/state"
 import { owedThreads } from "../prepared/thread"
-import type { OwedThread } from "../prepared/thread"
 import { MAX_LIMIT, param } from "./obligations-route"
 
 // GET /replies/prepared?ids=1,2 (#1417): the prepared reply of each open owed reply, as stored. It
@@ -24,26 +22,6 @@ export type PreparedRepliesResult =
     }
 
 const ID_LIST = /^[1-9][0-9]{0,14}(?:,[1-9][0-9]{0,14})*$/
-
-function stateOf(
-  db: DatabaseSync,
-  thread: OwedThread
-): Omit<PreparedReply, "obligationId"> {
-  const fingerprint = currentFingerprint(db, thread)
-  const { stored, failure } = readPreparation(db, thread.ref)
-  if (stored?.fingerprint === fingerprint)
-    return { state: "ready", failure: null, preparation: stored.preparation }
-  // The one from before the newest mail stays readable until it is replaced.
-  const preparation =
-    stored === undefined ? null : { ...stored.preparation, outOfDate: true }
-  if (failure?.fingerprint === fingerprint)
-    return {
-      state: "failed",
-      failure: { reason: failure.reason, willRetry: failure.retryAt !== null },
-      preparation,
-    }
-  return { state: "preparing", failure: null, preparation }
-}
 
 /**
  * One entry per open owed reply, most urgent and newest first, or only those named in `ids`. An id
@@ -78,7 +56,7 @@ export function preparedRepliesRoute(
       (id) => ids === undefined || ids.includes(id)
     )
     if (wanted.length === 0) continue
-    const state = stateOf(db, thread)
+    const state = preparedState(db, thread)
     replies.push(
       ...wanted
         .slice(0, MAX_LIMIT - replies.length)

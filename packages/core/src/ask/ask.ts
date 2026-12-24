@@ -50,7 +50,8 @@ import type {
   AskRoutingDeps,
   SearchPlan,
 } from "./types"
-import { askSettings, isSettingsQuestion } from "./settings"
+import { askSettings, isSettingsQuestion, secretTurn } from "./settings"
+import { smallTalkTopic } from "./small-talk"
 import { proposeTurn } from "./propose"
 import { readArea, readTurn } from "./read"
 import { createProvisionalStream } from "./stream"
@@ -589,8 +590,8 @@ async function run(
  * (`routedTurn`). Code computes every count, checks every citation tag against the
  * pack and builds the coverage label. It returns validated proposal candidates and never executes
  * anything; an owner's propose route only queues intents for the owner's approval through
- * `routing.propose`. The whole ask is one foreground job, so background work waits behind it and
- * it waits at most for one running job.
+ * `routing.propose`. The whole ask is one foreground job: background work waits behind it, and a
+ * background job already running is stopped if the ask has waited the queue's grace period for it.
  */
 export function ask(question: string, deps: AskDeps): Promise<AskResult> {
   // A remote assistant's question is always a search: no notes lookup, settings or routing. It
@@ -602,10 +603,14 @@ export function ask(question: string, deps: AskDeps): Promise<AskResult> {
     return directNoteLookup(question, deps)
   }
   const settings = deps.settings
-  if (settings !== undefined && isSettingsQuestion(question))
+  if (settings !== undefined && isSettingsQuestion(question)) {
+    // Answered by code, so it neither waits for the model nor stops a job that uses it.
+    const secret = secretTurn(question)
+    if (secret !== null) return Promise.resolve(secret)
     return deps.queue.run("foreground", (client) =>
       askSettings(question, settings, client)
     )
+  }
   const routing = deps.routing
   if (routing === undefined)
     return deps.queue.run("foreground", (client) => run(question, deps, client))
@@ -613,7 +618,8 @@ export function ask(question: string, deps: AskDeps): Promise<AskResult> {
 }
 
 /**
- * A routed turn. A propose route leaves the foreground job before the proposer runs: the proposer
+ * A routed turn. Small talk (`smallTalkTopic`) needs no routing call: its one model call is the
+ * reply. A propose route leaves the foreground job before the proposer runs: the proposer
  * queues jobs of its own, which would wait forever behind the job that called it.
  */
 async function routedAsk(
@@ -621,13 +627,20 @@ async function routedAsk(
   deps: AskDeps,
   routing: AskRoutingDeps
 ): Promise<AskResult> {
+  const { chat } = routing
+  const topic = chat === undefined ? null : smallTalkTopic(question)
+  if (chat !== undefined && topic !== null)
+    return deps.queue.run("foreground", async (client) => ({
+      ...(await chat(question, topic, client)),
+      route: "chat",
+    }))
   const routed = await deps.queue.run("foreground", (client) =>
     routedTurn(question, deps, routing, client)
   )
   return "propose" in routed ? proposeTurn(question, routed.propose) : routed
 }
 
-/** Whether a signed assignment sends `ask.plan` to a bucket; a check that fails counts as not. */
+/** Whether a signed assignment sends `ask.plan` to a vendor; a check that fails counts as not. */
 async function planAssigned(routing: AskRoutingDeps): Promise<boolean> {
   if (routing.planAssigned === undefined) return false
   try {
@@ -650,7 +663,7 @@ const searchRoute = (result: AskResult): AskResult => ({
  * returns `routing.propose` for `ask` to run once this job ends. A reply that does not parse, an
  * overridden chat, a read route for mail or files, a propose route from the assistant role or with
  * no proposer, and a chat route with no handler run the search with its own plan step, and so does
- * a search route while `ask.plan` is assigned to a bucket: the assigned model still writes the
+ * a search route while `ask.plan` is assigned to a vendor: the assigned model still writes the
  * plan, and the router only picked the route. A model that is unavailable throws, as the plan step
  * does.
  */
