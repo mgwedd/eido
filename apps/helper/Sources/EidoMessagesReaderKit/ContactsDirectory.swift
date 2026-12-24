@@ -19,7 +19,8 @@ public protocol ContactsSource: Sendable {
 }
 
 /// Answers `names` and `ask_contacts`. The names are read once and kept until Contacts changes or a
-/// few minutes pass, since a change notice can be missed while the Mac sleeps.
+/// few minutes pass, since a change notice can be missed while the Mac sleeps. They are then
+/// forgotten, asked for again or not.
 public final class ContactsDirectory: @unchecked Sendable {
   /// How long `ask` waits for the owner: the gate gives a call 30 seconds.
   public static let askSeconds: TimeInterval = 20
@@ -28,6 +29,7 @@ public final class ContactsDirectory: @unchecked Sendable {
   private let source: ContactsSource
   private let region: @Sendable () -> String?
   private let now: @Sendable () -> Date
+  private let after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
   /// Guards every variable below. No call to `source` is made while it is held.
   private let state = NSCondition()
   private var kept: (names: ContactNames, until: Date)?
@@ -38,11 +40,17 @@ public final class ContactsDirectory: @unchecked Sendable {
   public init(
     source: ContactsSource,
     region: @escaping @Sendable () -> String? = { Locale.current.region?.identifier },
-    now: @escaping @Sendable () -> Date = { Date() }
+    now: @escaping @Sendable () -> Date = { Date() },
+    // By the wall clock, which goes on while the Mac sleeps.
+    after: @escaping @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void = {
+      seconds, work in
+      DispatchQueue.global().asyncAfter(wallDeadline: .now() + seconds) { work() }
+    }
   ) {
     self.source = source
     self.region = region
     self.now = now
+    self.after = after
     source.observeChanges { [weak self] in self?.forget() }
   }
 
@@ -102,8 +110,18 @@ public final class ContactsDirectory: @unchecked Sendable {
     let names = ContactNames(
       cards: try source.cards(), callingCode: CallingCodes.code(for: region()))
     state.lock()
-    if changes == before { kept = (names, time.addingTimeInterval(Self.keepSeconds)) }
+    let keeps = changes == before
+    if keeps { kept = (names, time.addingTimeInterval(Self.keepSeconds)) }
     state.unlock()
+    if keeps { after(Self.keepSeconds) { [weak self] in self?.expire() } }
     return names
+  }
+
+  /// Drops what is kept, which may be a newer copy than the one whose time is up: that costs one
+  /// more read of Contacts, and no copy outlives its own time.
+  private func expire() {
+    state.lock()
+    kept = nil
+    state.unlock()
   }
 }

@@ -101,6 +101,8 @@ final class ContactNamesTests: XCTestCase {
     XCTAssertEqual(savedName("1 555 555 0101", handle: "+15555550101", callingCode: "1"), "Sam")
     XCTAssertEqual(savedName("0155 5550101", handle: "+491555550101", callingCode: "49"), "Sam")
     XCTAssertEqual(savedName("0155 5550101", handle: "+3901555550101", callingCode: "39"), "Sam")
+    XCTAssertNil(
+      savedName("0555-555-0101", handle: "+15555550101", callingCode: "1"), "no trunk 0 in +1")
     XCTAssertNil(savedName("(555) 555-0101", handle: "+15555550101", callingCode: "49"))
     XCTAssertNil(savedName("(555) 555-0101", handle: "+15555550101", callingCode: nil))
     XCTAssertNil(savedName("555-0101", handle: "+15555550101", callingCode: "1"), "a bare suffix")
@@ -136,6 +138,16 @@ final class ContactNamesTests: XCTestCase {
       cards: [card("Sam", ["+15555550101"]), card(" Sam\u{200B}", ["555-555-0101"])],
       callingCode: "1")
     XCTAssertEqual(twice.name(for: "+15555550101"), "Sam")
+  }
+
+  func testANameThatMayNotBeShownStillSharesItsNumber() {
+    let refused = card("sam@example.org", ["+15555550101"], emails: ["sam@example.org"])
+    let names = ContactNames(
+      cards: [card("Alex", ["+15555550101"]), refused, card("", ["+15555550102"]),
+        card("Kim", ["+15555550102"])], callingCode: "1")
+    XCTAssertNil(names.name(for: "+15555550101"))
+    XCTAssertNil(names.name(for: "sam@example.org"))
+    XCTAssertEqual(names.name(for: "+15555550102"), "Kim", "a card without a name says nothing")
   }
 
   func testMatchesKeepTheAskedOrderAndHandleText() {
@@ -227,6 +239,34 @@ final class ContactsDirectoryTests: XCTestCase {
     XCTAssertEqual(try names.names(of: [handle]).1.map(\.name), ["Alex"])
   }
 
+  func testNamesAreForgottenWhenTheirTimeIsUpWithoutAnotherCall() throws {
+    let contacts = FakeContacts(.granted, cards: [sam])
+    let timer = TestTimer()
+    // The clock stands still, so only the timer can end the keeping.
+    let names = ContactsDirectory(
+      source: contacts, region: { "US" }, now: { Date(timeIntervalSince1970: 0) },
+      after: { timer.start($0, $1) })
+    _ = try names.names(of: [handle])
+    _ = try names.names(of: [handle])
+    XCTAssertEqual(timer.started, [ContactsDirectory.keepSeconds])
+    XCTAssertEqual(contacts.reads, 1)
+    timer.fire()
+    _ = try names.names(of: [handle])
+    XCTAssertEqual(contacts.reads, 2)
+  }
+
+  func testAWaitingTimerDoesNotKeepTheDirectory() throws {
+    let timer = TestTimer()
+    var names: ContactsDirectory? = ContactsDirectory(
+      source: FakeContacts(.granted, cards: [sam]), region: { "US" },
+      after: { timer.start($0, $1) })
+    _ = try names?.names(of: [handle])
+    weak var left = names
+    names = nil
+    XCTAssertNil(left)
+    timer.fire()
+  }
+
   func testAskingAnswersWhatTheOwnerChose() {
     XCTAssertEqual(directory(FakeContacts(answer: .granted)).ask(within: 5), .granted)
     XCTAssertEqual(directory(FakeContacts(answer: .denied)).ask(within: 5), .denied)
@@ -262,4 +302,26 @@ private final class TestClock: @unchecked Sendable {
   private var current = Date(timeIntervalSince1970: 0)
   var time: Date { lock.withLock { current } }
   func advance(_ seconds: TimeInterval) { lock.withLock { current.addTimeInterval(seconds) } }
+}
+
+/// A timer that ends when the test says so.
+private final class TestTimer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var waits: [TimeInterval] = []
+  private var work: [@Sendable () -> Void] = []
+  var started: [TimeInterval] { lock.withLock { waits } }
+  func start(_ seconds: TimeInterval, _ then: @escaping @Sendable () -> Void) {
+    lock.withLock {
+      waits.append(seconds)
+      work.append(then)
+    }
+  }
+  func fire() {
+    let due: [@Sendable () -> Void] = lock.withLock {
+      let due = work
+      work = []
+      return due
+    }
+    for then in due { then() }
+  }
 }

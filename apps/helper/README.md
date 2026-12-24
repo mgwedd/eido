@@ -940,7 +940,9 @@ Replies are `{"ok":true,"result":...}` or `{"ok":false,"code":...}` with code
   that are new since `cursor.rowid` or edited or unsent since `cursor.changedAt`
   (Apple nanoseconds as a decimal string). A null cursor starts from the
   beginning. The reply's `nextCursor` resumes the sync and `more` says another
-  page is waiting.
+  page is waiting. A last page with room to spare also repeats the edits and unsends of
+  the ten minutes before `cursor.changedAt`, since one can reach the Mac late with an
+  earlier time; repeats never move the cursor.
 - `present`: which of the given message guids are still linked to the named
   chats, so core can drop messages deleted on the Mac.
 - `tail`: the newest `limit` (1 to 50) messages of the one named chat, newest
@@ -954,17 +956,20 @@ Replies are `{"ok":true,"result":...}` or `{"ok":false,"code":...}` with code
 
 The reader takes the given name, family name, nickname, organization, phone numbers
 and email addresses from Contacts, and no other field; only `handle` and `name` leave
-it. It keeps them in memory until Contacts changes or five minutes pass.
+it. It keeps them in memory until Contacts changes or five minutes pass, and then forgets
+them.
 
 - An email address matches without regard to case.
 - A number saved with a `+` matches only a handle with the same digits.
 - A number saved without a country code matches in the country of the Mac's region
   (System Settings, Language & Region), less a leading 0, or an equal handle that has no
-  country code either. The end of a longer number never matches.
+  country code either. The +1 countries dial no leading 0, so there it is kept and such a
+  number matches no +1 handle. The end of a longer number never matches.
 - A number under seven digits, or with letters or an extension, matches nothing.
 - Two contacts with different names on one number give no name.
 - A name loses control, invisible and direction characters and is cut to 100
-  characters. One that holds an address or a phone number is not used.
+  characters. One that holds an address or a phone number is not shown, but its number still
+  counts as shared.
 
 ### What it reads
 
@@ -976,9 +981,13 @@ are not returned.
 A message's content is its `text`, or the text decoded from its
 `attributedBody` typedstream when `text` holds nothing to show. An edited message
 carries its current text and `editedAt`. Content is `unsent` when the sender
-retracted it, `redacted` when it holds a one-time code or a sign-in link, and `none`
-for an attachment-only message. The rule for codes is written at the top of
+retracted it, `redacted` when it holds a one-time code, a password or a sign-in link, and
+`none` for an attachment-only message. When `text` holds nothing and Messages lists unsent
+parts, the message is `unsent` and `attributedBody` is not read, since it can still hold
+the old text. The rule for codes is written at the top of
 `Redaction.swift`; its cases are in `fixtures/messages/one-time-codes.json`.
+A code sent alone in a message of its own, with no word around it, is not caught: it
+reads like any other number.
 Tapbacks, system rows and empty rows are dropped. Attachments are
 `{name, mime, bytes}` only, with stickers and hidden attachments left out. Dates
 are ISO 8601 UTC.

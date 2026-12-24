@@ -328,13 +328,33 @@ final class OneTimeCodeTests: XCTestCase {
     XCTAssertTrue(OneTimeCode.contains("Gate AB12CD. \(gap) Gate 7KQ2XZ, your code"))
   }
 
+  func testANumberToKeepToOneselfCountsOnlyNearTheRequest() {
+    let gap = String(repeating: "lorem ", count: 14)
+    XCTAssertFalse(OneTimeCode.contains("Do not share this. \(gap) See you 1930"))
+    XCTAssertTrue(OneTimeCode.contains("Do not share this. \(gap) 4829, never share it"))
+  }
+
+  func testATextOfCapitalsIsNotTakenForACode() {
+    XCTAssertFalse(OneTimeCode.contains("THE CODE IS BROKEN, CALL ME"))
+    XCTAssertTrue(OneTimeCode.contains("YOUR CODE: ABCDEF"))
+  }
+
+  func testALongListOfLinksIsReadQuickly() {
+    let start = Date()
+    let link = "https://photos.example.org/a1b2c3d4e5f6a7b8 "
+    XCTAssertFalse(OneTimeCode.contains(String(repeating: link, count: 1_000)))
+    XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+  }
+
   /// The sender writes the text, so no text may make a pattern slow.
   func testLongHostileTextIsReadQuickly() {
     let start = Date()
-    for unit in ["code ", "a1b2 ", "a-", "1 ", "a.b/", "https://a.b/a1-", "code a-"] {
+    for unit in ["code ", "a1b2 ", "a-", "1 ", "a.b/", "https://a.b/a1-", "code a-",
+      "password for a ", "code is 1 ", "https://a.b/Ab"]
+    {
       _ = OneTimeCode.contains("code " + String(repeating: unit, count: 100_000 / unit.count))
     }
-    XCTAssertLessThan(Date().timeIntervalSince(start), 20)
+    XCTAssertLessThan(Date().timeIntervalSince(start), 40)
   }
 }
 
