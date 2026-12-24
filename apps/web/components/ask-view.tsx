@@ -492,6 +492,25 @@ function fullSizeIn(state: unknown): string | null {
     : null
 }
 
+/** Takes the query and the hash off the address. */
+function cleanAddress() {
+  window.history.replaceState(
+    window.history.state,
+    "",
+    window.location.pathname
+  )
+  // The router hears of an address only once it is mounted, and only from a state that is not its
+  // own. Without this it would take the same address asked for again as no change.
+  queueMicrotask(() => {
+    const full = fullSizeIn(window.history.state)
+    window.history.replaceState(
+      full === null ? null : { eidoFull: full },
+      "",
+      window.location.pathname
+    )
+  })
+}
+
 /** What the service worker posts when a tapped alert finds the chat already open (public/sw.js). */
 function alertKind(data: unknown): ThingKind | null {
   return typeof data === "object" &&
@@ -652,11 +671,7 @@ export function AskView() {
         open("day", {}, { unasked: true })
     }
     if (window.location.search !== "" || window.location.hash !== "")
-      window.history.replaceState(
-        window.history.state,
-        "",
-        window.location.pathname
-      )
+      cleanAddress()
     if (wanted !== null) openThread(wanted)
     if (thing !== null) open(thing.kind, thing.params, { full: thing.full })
   })

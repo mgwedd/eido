@@ -388,6 +388,22 @@ describe("the address", () => {
     expect(window.location.hash).toBe("")
   })
 
+  test("the router is told the address is clean, so the same one opens again later", async () => {
+    // The router keeps its own mark in the state, and ignores a change that carries it.
+    const heardByRouter: unknown[] = []
+    const replace = window.history.replaceState.bind(window.history)
+    vi.spyOn(window.history, "replaceState").mockImplementation(
+      (state: unknown, unused, url) => {
+        const own = typeof state === "object" && state && "__NA" in state
+        if (!own && url !== undefined) heardByRouter.push(url)
+        replace(state, unused, url)
+      }
+    )
+    window.history.replaceState({ __NA: true }, "", "/?open=bills")
+    await settle(() => root.render(<AskView />))
+    expect(heardByRouter).toEqual(["/"])
+  })
+
   test("something that is no thing opens the chat as usual", async () => {
     await mount("/?open=nonsense")
     expect(cards()).toEqual(["day"])
