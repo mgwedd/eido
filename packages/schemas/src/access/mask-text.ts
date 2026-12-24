@@ -68,13 +68,14 @@ export function foldKeepingPlace(raw: string): Folded {
   }
   return {
     text,
+    // Past the last character is the end of the other text, and before the first one its start.
     fold: ({ start, end }) => ({
       start: textStart[start] ?? text.length,
-      end: textEnd[end - 1] ?? text.length,
+      end: textEnd[end - 1] ?? 0,
     }),
     unfold: ({ start, end }) => ({
       start: rawStart[start] ?? raw.length,
-      end: rawEnd[end - 1] ?? raw.length,
+      end: rawEnd[end - 1] ?? 0,
     }),
   }
 }

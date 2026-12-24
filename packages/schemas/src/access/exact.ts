@@ -189,8 +189,9 @@ export const nameWords = (name: string): string[] =>
 export const mayHold = (folded: string, words: readonly string[]): boolean =>
   words.every((word) => !PLAIN.test(word) || folded.includes(foldCase(word)))
 
+/** The body as words of their own. In the name of a file "_" stands between words, as a space does. */
 const whole = (body: string, flags: string) =>
-  new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, flags)
+  new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, flags)
 
 /**
  * The patterns that find one person's name: the full name in any case, then each part of it where
@@ -202,7 +203,7 @@ function namePatterns(name: string, text: string, folded: string): RegExp[] {
   const parts = nameWords(name)
   if (parts.length === 0) return []
   const full = mayHold(folded, parts)
-    ? [whole(parts.map(escapeRegex).join("[\\s,.]+"), "giu")]
+    ? [whole(parts.map(escapeRegex).join("[\\s,._-]+"), "giu")]
     : []
   const single = parts
     .filter((part) => !COMMON.has(part.toLowerCase()))

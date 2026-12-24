@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { ACCESS_HIDES } from "./model"
 import {
   findPrivate,
+  flaggedText,
   foldText,
   holdsPassword,
   maskText,
@@ -204,6 +205,95 @@ describe("maskText hides what the owner chose, and only that", () => {
     expect(mask(text, [kind])).toBe(shown)
   })
 
+  it.each([
+    // Sums with no sign, beside what says that they are one.
+    ["amounts", "Our offer is 450k", "Our offer is [hidden]"],
+    ["amounts", "The price is 450,000", "The price is [hidden]"],
+    ["amounts", "an asking price of 1.2m", "an asking price of [hidden]"],
+    ["amounts", "450k is the last offer", "[hidden] is the last offer"],
+    ["amounts", "Rent: 2400", "Rent: [hidden]"],
+    ["amounts", "The job pays 12k a month", "The job pays [hidden] a month"],
+    ["amounts", "It is 2,400/month", "It is [hidden]/month"],
+    ["amounts", "That is kr 4500", "That is [hidden]"],
+    ["amounts", "That is 4500 kr", "That is [hidden]"],
+    // The end of a card or account number.
+    ["numbers", "Paid with VISA *4471", "Paid with VISA [hidden]"],
+    ["numbers", "Paid with visa 4471", "Paid with [hidden]"],
+    [
+      "numbers",
+      "from ...4471 to \u2022\u2022\u2022\u20222290",
+      "from [hidden] to [hidden]",
+    ],
+    ["numbers", "from xx-4471", "from [hidden]"],
+    // Someone online.
+    ["contact", "Ask @dana_w about it", "Ask [hidden] about it"],
+    ["people", "Ask @dana_w.", "Ask [hidden]."],
+    // The name of a file.
+    ["people", "see Dana_Whitlock_lease.pdf", "see [hidden]_lease.pdf"],
+    ["people", "See 2027_Dana_Whitlock.pdf", "See 2027_[hidden].pdf"],
+    ["people", "see lease-Dana-Whitlock.pdf", "see lease-[hidden].pdf"],
+    // A letter signed in lower case.
+    [
+      "people",
+      "See you there.\nthanks,\ndana",
+      "See you there.\nthanks,\n[hidden]",
+    ],
+    ["people", "It is done, thanks dana", "It is done, thanks [hidden]"],
+    [
+      "people",
+      "it is done.\nbest\ndana whitlock",
+      "it is done.\nbest\n[hidden]",
+    ],
+    ["people", "all the best, dana", "all the best, [hidden]"],
+    ["people", "kind regards,\n\ndana\n555", "kind regards,\n\n[hidden]\n555"],
+  ] as const)("%s without a sign or a capital: %j", (kind, text, shown) => {
+    expect(mask(text, [kind])).toBe(shown)
+  })
+
+  it.each([
+    ["see dana_whitlock-lease.pdf", "see [hidden]-lease.pdf"],
+    ["see DANA-WHITLOCK.pdf", "see [hidden].pdf"],
+    ["see danawhitlock_2027.pdf", "see [hidden]_2027.pdf"],
+    ["see 2027_whitlock.pdf", "see 2027_[hidden].pdf"],
+  ])("hides a name eido knows in the name of a file: %s", (text, shown) => {
+    expect(mask(text, ["people"], ["Dana Whitlock"])).toBe(shown)
+  })
+
+  it.each(["numbers", "contact", "amounts", "people"] as const)(
+    "leaves a page of ordinary sentences whole with %s hidden",
+    (kind) => {
+      const page = [
+        "The inspection is on the first floor, next to the stairs.",
+        "Bring 3 coats of paint and 12 screws.",
+        "We ran a 10k run and then a 5k race, and I still watch it on a 4k screen.",
+        "My 401k form is in the blue folder.",
+        "The shed is 3m wide and the hose is 20m long.",
+        "There were 1,200 people at the fair and 300 seats.",
+        "It took 45 minutes and 200 steps.",
+        "Thanks for that, it was great.",
+        "Thanks, sounds good.",
+        "It worked, thanks again.",
+        "Is it done? Then thank you all.",
+        "That one is the best option, and the best of the lot.",
+        "I would love to come along.",
+        "Best to call first.",
+        "Meet at the gate @ noon, or @home if it rains.",
+        "Wait... 3 more to go... then we are done.",
+        "The recipe needs 250 g of flour, 2 eggs and 1.5 litres of milk.",
+        "Turn left after 400 m, at the 2x4 stacked by the road.",
+        "Chapter 12 starts on page 204, and the seat is 14 in row 6.",
+        "Look in notes-from-today.txt and in packing_list.txt.",
+        "What does the paint cost?",
+        "The price list is on the fridge, and the rent is due soon.",
+        "We paid for the tickets already, and 24 of 30 are in.",
+        "It is worth a look, and it pays to ask.",
+        "The bus runs 3 times an hour, and twice a day at weekends.",
+        "The offer stands until 2031, and they paid in 2029.",
+      ].join("\n")
+      expect(mask(page, [kind]).split("\n")).toEqual(page.split("\n"))
+    }
+  )
+
   it("hides a name eido knows in any case and with an 's", () => {
     expect(
       mask("ask robin about Robin's keys", ["people"], ["Robin Vale"])
@@ -388,6 +478,23 @@ describe("sensitiveText", () => {
     expect(mask("Plot day. My surgery\u00adsoon! Bye", ["sensitive"])).toBe(
       "Plot day. [hidden] Bye"
     )
+  })
+})
+
+describe("flaggedText", () => {
+  const by = { terms, patterns: ["\\d{12,}", "(", "[a-z]+@[a-z]+"] }
+
+  it.each([
+    ["Surgery at noon", true],
+    [
+      "Pay \uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19\uFF10\uFF11\uFF12",
+      true,
+    ],
+    ["Write to DANA@EXAMPLE", true],
+    ["Water the plot", false],
+    ["", false],
+  ])("goes by the owner's words and patterns: %s", (text, flagged) => {
+    expect(flaggedText(text, by)).toBe(flagged)
   })
 })
 
