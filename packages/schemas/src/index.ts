@@ -99,6 +99,7 @@ export {
   validateGateMailSortList,
   validateMailSortChange,
   validateGateMailSortListSaved,
+  validateGateMailSortSenders,
   validateGateMailSortStatus,
   validateGateMailSortUndoRequest,
   validateGateMailFolderList,

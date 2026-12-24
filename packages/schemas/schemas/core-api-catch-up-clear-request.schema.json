@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiCatchUpClearRequest",
-  "description": "Body of POST /catch-up/clear: propose the groups that are on. `count` and `change` are what the owner saw; when a group differs now, nothing is proposed and the answer is 409 changed.",
+  "description": "Body of POST /catch-up/clear: propose the groups that are on. `count`, `change` and `digest` are what the owner saw; when a group differs now, nothing is proposed and the answer is 409 changed.",
   "type": "object",
   "properties": {
     "groups": {
@@ -23,9 +23,13 @@
           },
           "change": {
             "$ref": "mail-sort-change.schema.json"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         },
-        "required": ["id", "count", "change"],
+        "required": ["id", "count", "change", "digest"],
         "additionalProperties": false
       }
     }

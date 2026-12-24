@@ -82,6 +82,11 @@
       "items": {
         "$ref": "core-api-catch-up-example.schema.json"
       }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of which messages are in the group. Clear sends it back, so what is proposed is what was shown."
     }
   },
   "required": [
@@ -95,7 +100,8 @@
     "guessed",
     "senders",
     "senderCount",
-    "examples"
+    "examples",
+    "digest"
   ],
   "additionalProperties": false
 }

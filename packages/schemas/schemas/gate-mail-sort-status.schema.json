@@ -131,6 +131,12 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 20000
+          },
+          "starred": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000,
+            "description": "How many were starred when the list was made; clearing takes them too."
           }
         },
         "required": [
@@ -140,7 +146,8 @@
           "done",
           "undone",
           "senders",
-          "senderCount"
+          "senderCount",
+          "starred"
         ],
         "additionalProperties": false
       }
