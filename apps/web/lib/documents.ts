@@ -23,6 +23,7 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   "apple-eventkit": "Apple Calendar",
   things: "Things",
   messages: "Messages",
+  upload: "Uploads",
 }
 
 export function formatSourceLabel(source: string): string {
@@ -36,6 +37,7 @@ const TYPE_LABELS: Readonly<Record<string, string>> = {
   "application/x-eido-message": "Text message",
   "application/x-eido-proton-skipped": "Email, not read",
   "message/rfc822": "Email",
+  "application/pdf": "PDF",
 }
 
 /** The type column: what the document was read as or set to, else what kind of file it is. */

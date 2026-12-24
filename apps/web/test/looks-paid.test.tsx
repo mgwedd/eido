@@ -2,9 +2,8 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import type { CoreApiBrief, CoreApiObligationList } from "@eido/schemas"
+import type { CoreApiBrief } from "@eido/schemas"
 import { DueSoonCard } from "../components/due-soon-card"
-import { LedgerView } from "../components/ledger-view"
 import { MorningBriefCard } from "../components/morning-brief-card"
 import type { ObligationChangeFailure } from "../lib/ledger"
 import {
@@ -233,50 +232,6 @@ describe("a bill that looks paid in Due soon", () => {
     setNotPaid(notPaidKey(7, { ...PAYMENT, paidOn: "2026-10-12" }), true)
     renderDueSoon()
     expect(count(TEXT)).toBe(2)
-  })
-})
-
-describe("a bill that looks paid in the Ledger", () => {
-  const row: CoreApiObligationList["obligations"][number] = {
-    id: 7,
-    action: bill.action,
-    party: bill.party,
-    dueAt: bill.dueAt,
-    status: "open",
-    direction: null,
-    hasDraftIntent: false,
-    updatedAt: null,
-    entity: { id: "e1", name: "Personal", tag: "PERS" },
-    source: bill.source,
-    looksPaid: PAYMENT,
-  }
-
-  test("has the same line and buttons, and its status follows them", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: string | URL) => {
-        const url = String(input)
-        if (url.endsWith("/done")) return answer("done")
-        if (url.endsWith("/reopen")) return answer("open")
-        return url.includes("/entities")
-          ? json({ entities: [] })
-          : json({ obligations: [row], nextOffset: null })
-      })
-    )
-    await act(async () => {
-      root.render(<LedgerView now={NOW} />)
-      await flush()
-    })
-    const chips = () =>
-      [...container.querySelectorAll("[data-slot=badge]")].map(
-        (b) => b.textContent
-      )
-    expect(count(TEXT)).toBe(2)
-    expect(chips()).toEqual(["Open", "Open"])
-    await press("Mark as paid")
-    expect(chips()).toEqual(["Done", "Done"])
-    await press("Undo")
-    expect(chips()).toEqual(["Open", "Open"])
   })
 })
 

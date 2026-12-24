@@ -34,7 +34,7 @@ export function daysTo(date: string, today: Date): number {
 }
 
 function dayLabel(dueAt: string, days: number, today: Date): string {
-  if (days < 0) return "Overdue"
+  if (days < 0) return "Late"
   if (days === 0) return "Today"
   const date = new Date(dueAt)
   const format = (options: Intl.DateTimeFormatOptions) =>
@@ -113,7 +113,7 @@ export function billLine(
   }))
 }
 
-/** What the line shows, in words: "Overdue: Slip fee. Fri: Survey deposit, paid." */
+/** What the line shows, in words: "Late: Slip fee. Fri: Survey deposit, paid." */
 export function billLineText(points: readonly LinePoint[]): string {
   return points
     .map(

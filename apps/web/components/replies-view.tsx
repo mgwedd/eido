@@ -309,7 +309,7 @@ export function RepliesView({
   )
 
   const root = React.useRef<HTMLDivElement>(null)
-  const keys = useCardKeys(root, (event) => {
+  const keys = useCardKeys(root, "j k d", (event) => {
     const focused = document.activeElement
       ?.closest("[data-owed-row]")
       ?.getAttribute("data-owed-row")

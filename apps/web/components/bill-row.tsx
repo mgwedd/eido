@@ -76,7 +76,11 @@ export function BillStatus({
       : formatDueText(row.dueAt, now, "long")
   return (
     <span role={changed ? "status" : undefined}>
-      <span className={cn(due.isOverdue && "text-destructive")}>
+      <span
+        className={cn(
+          due.isOverdue && row.direction !== "waiting" && "text-destructive"
+        )}
+      >
         {due.text}
       </span>
       {chip.variant === "open" ? null : ` · ${chip.label}`}

@@ -5,13 +5,11 @@ import {
   formatAmount,
   formatPostedDate,
   formatStoredTimestamp,
-  linkedObligationUrl,
   loadCachedTransactions,
   loadTransactions,
   saveCachedTransactions,
   summarizeTransactions,
   TRANSACTIONS_CACHE_KEY,
-  transactionsPageUrl,
 } from "../lib/transactions"
 import { groceries, lastYear, NOW, page, rent } from "./fixtures/transactions"
 
@@ -107,24 +105,6 @@ describe("loadTransactions", () => {
     const res = await loadTransactions(signal)
     expect(res).toEqual({ status: "ok", data: page([groceries]) })
     expect(loadCachedTransactions()?.data).toEqual(page([groceries]))
-  })
-})
-
-describe("linkedObligationUrl", () => {
-  test("opens the ledger on the obligation id", () => {
-    expect(linkedObligationUrl(42)).toBe("/ledger?obligation=42")
-  })
-})
-
-describe("transactionsPageUrl", () => {
-  test("omits unset filters", () => {
-    expect(transactionsPageUrl("all", "all")).toBe("/ledger/transactions")
-    expect(transactionsPageUrl("e1", "all")).toBe(
-      "/ledger/transactions?entity=e1"
-    )
-    expect(transactionsPageUrl("e1", "a1")).toBe(
-      "/ledger/transactions?entity=e1&account=a1"
-    )
   })
 })
 

@@ -90,6 +90,7 @@ function UploadRow({
         </Button>
       ) : (
         <span
+          data-slot="upload-state"
           className={cn(
             "shrink-0 text-sm text-muted-foreground",
             display.chip.tone === "warn" && "text-wait",

@@ -4,7 +4,7 @@ import type * as React from "react"
 import { useKeydown } from "@/hooks/use-keydown"
 import { isTypingTarget } from "@/lib/shortcuts"
 
-/** On the root of a card that acts on bare keys. */
+/** On the root of a card, with the bare keys it takes. */
 const KEYS = "data-card-keys"
 
 /**
@@ -15,20 +15,26 @@ function takesKey(card: HTMLElement, event: KeyboardEvent): boolean {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey)
     return false
   if (isTypingTarget(event.target)) return false
-  const dialogs = [...document.querySelectorAll('[role="dialog"]')]
+  const dialogs = [
+    ...document.querySelectorAll('[role="dialog"], [role="alertdialog"]'),
+  ]
   if (dialogs.some((dialog) => !dialog.contains(card))) return false
   const focused = document.activeElement?.closest(`[${KEYS}]`)
   if (focused) return focused === card
   return [...document.querySelectorAll(`[${KEYS}]`)].at(-1) === card
 }
 
-/** Calls `handler` for the bare keys that are for this card. Spread what it returns on its root. */
+/**
+ * Calls `handler` for the bare keys that are for this card, of which it takes `keys`, such as
+ * "j k". Spread what it returns on its root.
+ */
 export function useCardKeys(
   root: React.RefObject<HTMLElement | null>,
+  keys: string,
   handler: (event: KeyboardEvent) => void
-): { "data-card-keys": "" } {
+): { "data-card-keys": string } {
   useKeydown((event) => {
     if (root.current !== null && takesKey(root.current, event)) handler(event)
   })
-  return { [KEYS]: "" }
+  return { [KEYS]: keys }
 }
