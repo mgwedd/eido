@@ -101,6 +101,14 @@ afterEach(async () => {
       /EXPUNGE|\bCLOSE\b|\\Deleted|\bDELETE\b|Trash|Spam/i
     )
     expect(harness.fake.takenOutFirst).toEqual([])
+    // The only flag it changes is the read mark.
+    expect(
+      harness.fake.imapCommands.filter(
+        (command) =>
+          command.startsWith("UID STORE") &&
+          !/ [+-]FLAGS\.SILENT \(\\Seen\)$/.test(command)
+      )
+    ).toEqual([])
   }
 })
 
