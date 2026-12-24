@@ -7,15 +7,20 @@ import type { ApnsResponse, ApnsSend, ApnsSender } from "./push-apns"
 import { createPushNotifier } from "./push-notify"
 import { auditRows, loggedText, sample, setup } from "./test-fixtures"
 
-type Call = { token: string; payload: string; expiresAt: number }
+type Call = {
+  token: string
+  payload: string
+  expiresAt: number
+  collapseId: string
+}
 
 /** An APNs sender that records each send and answers from a script; the HTTP side is push-apns.test.ts. */
 function scripted(answer: (call: Call) => ApnsSend) {
   const calls: Call[] = []
   let closed = 0
   const sender: ApnsSender = {
-    send: (token, payload, expiresAt) => {
-      const call = { token, payload, expiresAt }
+    send: (token, payload, expiresAt, collapseId) => {
+      const call = { token, payload, expiresAt, collapseId }
       calls.push(call)
       return Promise.resolve(answer(call))
     },
@@ -118,8 +123,10 @@ describe("APNs fan-out of the push events", () => {
           "v",
         ])
         expect(payload["category"]).toBe("approval_waiting")
-        // 60 seconds from the send, as Web Push's ttl.
-        expect(call.expiresAt).toBe(61 + 60)
+        // 12 hours from the send, as Web Push's ttl.
+        expect(call.expiresAt).toBe(61 + 43_200)
+        // A newer one takes its place while the phone is out of reach.
+        expect(call.collapseId).toBe("approval_waiting")
       }
       const rows = auditRows(s.db).filter((row) =>
         row.action.startsWith("push.apns_")
@@ -240,6 +247,35 @@ describe("APNs fan-out of the push events", () => {
         "push.apns_execution_sent.200",
         "push.apns_execution_sent.200",
       ])
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("sends a stopped connector as its own category, naming no connector", async () => {
+    const s = setup()
+    registerApnsToken(s.db, device(s.db, "dev-a"), newToken())
+    const apns = scripted(() => answered(200))
+    const notifier = notifierFor(s, apns.sender, { time: 5_000 })
+    try {
+      await notifier.notifyConnectorStopped()
+      expect(apns.calls).toHaveLength(1)
+      const [call] = apns.calls
+      const { id, ...rest } = parsed(call?.payload ?? "")
+      expect(id).toMatch(/^[0-9a-f-]{36}$/)
+      expect(rest).toEqual({
+        aps: {
+          alert: { "loc-key": "connector_stopped" },
+          category: "connector_stopped",
+          "mutable-content": 1,
+        },
+        v: 1,
+        category: "connector_stopped",
+      })
+      expect(auditRows(s.db).at(-1)?.action).toBe(
+        "push.apns_connector_sent.200"
+      )
     } finally {
       notifier.close()
       s.cleanup()

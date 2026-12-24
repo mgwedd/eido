@@ -25,7 +25,10 @@ export const APNS_KEY = {
 
 /** What a push says, and nothing else: the app opens and asks the gate what is waiting. */
 export type ApnsCategory =
-  "approval_waiting" | "recovery_started" | "execution_not_run"
+  | "approval_waiting"
+  | "recovery_started"
+  | "execution_not_run"
+  | "connector_stopped"
 
 /**
  * The only wire payload. `aps` carries a localisation key the app resolves to its own text, so
@@ -79,8 +82,16 @@ export type ApnsSend =
   | { kind: "failed" }
 
 export type ApnsSender = {
-  /** Sends one payload to one device token. Never throws. */
-  send: (token: string, payload: string, expiresAt: number) => Promise<ApnsSend>
+  /**
+   * Sends one payload to one device token. Never throws. APNs keeps, and the phone shows, only
+   * the newest push with the same `collapseId`.
+   */
+  send: (
+    token: string,
+    payload: string,
+    expiresAt: number,
+    collapseId: ApnsCategory
+  ) => Promise<ApnsSend>
   close: () => void
 }
 
@@ -173,7 +184,8 @@ export function createApnsSender(options: ApnsSenderOptions): ApnsSender {
     authorization: string,
     token: string,
     payload: string,
-    expiresAt: number
+    expiresAt: number,
+    collapseId: ApnsCategory
   ): Promise<ApnsResponse> {
     return new Promise((resolve, reject) => {
       const stream = connection().request({
@@ -184,6 +196,7 @@ export function createApnsSender(options: ApnsSenderOptions): ApnsSender {
         "apns-push-type": "alert",
         "apns-priority": "10",
         "apns-expiration": String(expiresAt),
+        "apns-collapse-id": collapseId,
         "apns-id": randomUUID(),
         "content-type": "application/json",
       })
@@ -210,11 +223,17 @@ export function createApnsSender(options: ApnsSenderOptions): ApnsSender {
   }
 
   return {
-    async send(token, payload, expiresAt) {
+    async send(token, payload, expiresAt, collapseId) {
       try {
         const authorization = await bearer()
         if (authorization === undefined) return { kind: "unavailable" }
-        const response = await request(authorization, token, payload, expiresAt)
+        const response = await request(
+          authorization,
+          token,
+          payload,
+          expiresAt,
+          collapseId
+        )
         // An expired provider token is minted again on the next send, never retried here.
         if (
           response.status === 403 &&

@@ -169,6 +169,7 @@ final class PushCoordinator {
         switch event.category {
         case .recoveryStarted: show(origin, "/settings/recovery")
         case .executionNotRun: show(origin, "/activity")
+        case .connectorStopped: show(origin, "/connectors")
         case .approvalWaiting: await openApproval(event, origin: origin)
         }
     }
