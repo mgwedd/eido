@@ -12,6 +12,7 @@ describe("gateAuditActionLabel", () => {
     ["connector.disabled_auth_failed", "Turned off: sign-in stopped working"],
     ["things.read.lists", "Read Things lists"],
     ["mail.read.state", "Checked Proton Mail for new mail"],
+    ["mail.read.flags", "Read the unread marks in Proton Mail"],
     ["egress_allowed", "Fetched data from a connected service"],
     ["audit.access.document_open", "Viewed document"],
   ])("says what %s means", (action, label) => {
