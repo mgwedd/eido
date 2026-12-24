@@ -122,6 +122,10 @@ export function CleanShare({
       </>
     )
 
+  const hide = async (wanted: string) => {
+    if (!(await cleaner.addWord(wanted)))
+      setSaid(`“${wanted}” isn’t in your text, or is hidden already.`)
+  }
   const copy = async () => {
     const result = await cleaner.copy(days)
     if (result.status === "failed") {
@@ -152,7 +156,7 @@ export function CleanShare({
           const tapped = wordAt(text.text, at)
           if (tapped !== undefined)
             moving(() => {
-              void cleaner.addWord(tapped)
+              void hide(tapped)
             })
         }}
       />
@@ -184,13 +188,9 @@ export function CleanShare({
           event.preventDefault()
           const wanted = word.trim()
           if (wanted === "") return
-          if (!text.text.toLowerCase().includes(wanted.toLowerCase())) {
-            setSaid("That isn’t in your text.")
-            return
-          }
           setWord("")
           moving(() => {
-            void cleaner.addWord(wanted)
+            void hide(wanted)
           })
         }}
       >
@@ -209,7 +209,7 @@ export function CleanShare({
       </form>
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          disabled={text.look === "looking"}
+          disabled={text.look === "looking" || cleaner.finding}
           onClick={() => {
             void copy()
           }}

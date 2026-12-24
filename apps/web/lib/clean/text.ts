@@ -108,5 +108,7 @@ export function dayOf(iso: string, now: Date): string {
 
 export const titleOf = (preview: readonly string[], count: number): string =>
   preview.length === 0
-    ? "A private sentence"
+    ? count === 0
+      ? "A saved text"
+      : "A private sentence"
     : preview.join(", ") + (count > preview.length ? " and more" : "")

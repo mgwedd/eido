@@ -45,6 +45,26 @@ async function writeWhenReady(ready: Promise<string>): Promise<void> {
 
 class Refused extends Error {}
 
+/** A tapped detail keeps its tap by where it stands: a better look can give it another number. */
+function carried(
+  taps: ReadonlyMap<number, boolean>,
+  before: readonly GateCleanDetail[],
+  after: readonly GateCleanDetail[]
+): ReadonlyMap<number, boolean> {
+  const kept = new Map<number, boolean>()
+  for (const [n, hidden] of taps) {
+    const [span] = before.find((detail) => detail.n === n)?.spans ?? []
+    if (span === undefined) continue
+    for (const detail of after)
+      if (
+        detail.kind !== "secret" &&
+        detail.spans.some((one) => one.from < span.to && one.to > span.from)
+      )
+        kept.set(detail.n, hidden)
+  }
+  return kept
+}
+
 /**
  * One text being cleaned. The patterns answer at once; the names come after, from the Mac's index
  * and local model, and only add to what was found. The text lives here and nowhere else: closing
@@ -52,101 +72,112 @@ class Refused extends Error {}
  */
 export function useCleaner() {
   const [text, show] = React.useState<Text | undefined>(undefined)
-  // The text as it is now, for a search that ends after the owner changed something.
-  const latest = React.useRef<Text | undefined>(undefined)
-  const setText = (next: Text | undefined) => {
-    latest.current = next
-    show(next)
-  }
-  const [finding, setFinding] = React.useState(false)
+  const [searches, setSearches] = React.useState(0)
   const [error, setError] = React.useState<string | undefined>(undefined)
   const [dial, setDial] = React.useState(0)
   const [taps, setTaps] = React.useState<ReadonlyMap<number, boolean>>(
     new Map()
   )
-  const running = React.useRef<AbortController | undefined>(undefined)
-  React.useEffect(() => () => running.current?.abort(), [])
+  /** The text as the last search left it; every search starts from here and ends here. */
+  const latest = React.useRef<Text | undefined>(undefined)
+  const line = React.useRef<Promise<unknown>>(Promise.resolve())
+  const looking = React.useRef<AbortController | undefined>(undefined)
+  React.useEffect(() => () => looking.current?.abort(), [])
 
   const hides = React.useMemo(() => hidesAt(dial, taps), [dial, taps])
 
-  /** Finds again with what is known, keeping the letters and numbers the text has. */
-  const refind = async (
-    known: Text,
-    signal?: AbortSignal
-  ): Promise<Text | undefined> => {
-    const found = await findDetails(
-      {
-        text: known.text,
-        ...(known.letters === "" ? {} : { letters: known.letters }),
-        names: known.names,
-        words: known.words,
-        numbered: itemsOf(known.details),
-      },
-      signal
-    )
-    if (found.kind !== "ok") {
-      setError(problem(found))
-      return undefined
+  /**
+   * Searches again with `edit` made to the text. Searches run one after another, so a slow answer
+   * never undoes a later one, and one that fails changes nothing. Answers with the text as it now
+   * is, or undefined when it did not change.
+   */
+  const search = (edit: (held: Text) => Text): Promise<Text | undefined> => {
+    const run = async () => {
+      const held = latest.current
+      if (held === undefined) return undefined
+      const wanted = edit(held)
+      const found = await findDetails({
+        text: wanted.text,
+        ...(wanted.letters === "" ? {} : { letters: wanted.letters }),
+        names: wanted.names,
+        words: wanted.words,
+        numbered: itemsOf(wanted.details),
+      })
+      // A new text took this one's place meanwhile.
+      if (latest.current !== held) return undefined
+      if (found.kind !== "ok") {
+        setError(problem(found))
+        return undefined
+      }
+      const next = { ...wanted, ...found.value }
+      latest.current = next
+      setError(undefined)
+      setTaps((known) => carried(known, held.details, next.details))
+      show(next)
+      return next
     }
-    setError(undefined)
-    return { ...known, ...found.value }
+    setSearches((n) => n + 1)
+    const result = line.current.then(run).finally(() => {
+      setSearches((n) => n - 1)
+    })
+    line.current = result.catch(() => undefined)
+    return result
   }
 
   const start = async (raw: string) => {
-    running.current?.abort()
-    const controller = new AbortController()
-    running.current = controller
-    const { signal } = controller
-    setFinding(true)
-    try {
-      const first = await refind(
-        {
-          text: raw,
-          letters: "",
-          details: [],
-          names: [],
-          words: [],
-          look: "looking",
-        },
-        signal
-      )
-      if (first === undefined) return
-      setText(first)
-      setTaps(new Map())
-      setFinding(false)
-      const names = await findNames(raw, signal)
-      if (signal.aborted) return
-      const look = names?.complete === true ? "done" : "missed"
-      // The owner may have added a word meanwhile, so this builds on the text as it is now.
-      const now = latest.current
-      if (now === undefined) return
-      const full =
-        names === undefined || names.names.length === 0
-          ? now
-          : await refind({ ...now, names: names.names }, signal)
-      setText({ ...(full ?? now), look: full === undefined ? "missed" : look })
-    } catch {
-      // Only a newer text or a closed card stops this one.
-    } finally {
-      if (!signal.aborted) setFinding(false)
+    looking.current?.abort()
+    const { signal } = (looking.current = new AbortController())
+    latest.current = {
+      text: raw,
+      letters: "",
+      details: [],
+      names: [],
+      words: [],
+      look: "looking",
+    }
+    setTaps(new Map())
+    if ((await search((held) => held)) === undefined || signal.aborted) return
+    const names = await findNames(raw, signal)
+    if (signal.aborted) return
+    const look = names?.complete === true ? "done" : "missed"
+    const full = await search((held) => ({
+      ...held,
+      names: names?.names ?? [],
+      look,
+    }))
+    const held = latest.current
+    if (full === undefined && !signal.aborted) {
+      latest.current = { ...held, look: "missed" }
+      show(latest.current)
     }
   }
 
-  const setWords = async (words: string[]) => {
-    if (text === undefined) return
-    const next = await refind({ ...text, words })
-    const held = latest.current
-    if (next !== undefined && held?.text === next.text)
-      setText({ ...next, look: held.look })
+  const removeWord = (word: string) =>
+    search((held) => ({
+      ...held,
+      words: held.words.filter(
+        (one) => one.toLowerCase() !== word.toLowerCase()
+      ),
+    }))
+
+  /** False when the word hid nothing more. */
+  const addWord = async (word: string): Promise<boolean> => {
+    let before = 0
+    const own = (one: Text) =>
+      one.details
+        .filter((detail) => detail.kind === "own")
+        .reduce((sum, detail) => sum + detail.spans.length, 0)
+    const next = await search((held) => {
+      before = own(held)
+      return { ...held, words: [...held.words, word] }
+    })
+    return next === undefined || own(next) > before
   }
 
   const tap = (detail: GateCleanDetail) => {
     if (detail.kind === "secret") return
     if (detail.kind === "own") {
-      const gone = detail.value.toLowerCase()
-      void setWords(
-        text?.words.filter((word) => word.toLowerCase() !== gone) ?? []
-      )
+      void removeWord(detail.value)
       return
     }
     setTaps((held) => {
@@ -171,10 +202,9 @@ export function useCleaner() {
       if (days !== 0 && items.length > 0) {
         let saved = await saveClean({ letters, days, items })
         if (saved.kind === "refused" && saved.code === "clean_letters_taken") {
-          const fresh = await refind({ ...text, letters: "" })
+          const fresh = await search((held) => ({ ...held, letters: "" }))
           if (fresh === undefined) throw new Refused()
           letters = fresh.letters
-          setText(fresh)
           saved = await saveClean({ letters, days, items })
         }
         if (saved.kind !== "ok") throw new Refused(problem(saved))
@@ -220,7 +250,7 @@ export function useCleaner() {
 
   return {
     text,
-    finding,
+    finding: searches > 0,
     error,
     dial,
     hides,
@@ -229,8 +259,9 @@ export function useCleaner() {
     setDial,
     start,
     clear: () => {
-      running.current?.abort()
-      setText(undefined)
+      looking.current?.abort()
+      latest.current = undefined
+      show(undefined)
       setError(undefined)
       setTaps(new Map())
     },
@@ -238,7 +269,7 @@ export function useCleaner() {
     untap: () => {
       setTaps(new Map())
     },
-    addWord: (word: string) => setWords([...(text?.words ?? []), word]),
+    addWord,
     copy,
   }
 }

@@ -16,16 +16,22 @@ import {
   ItemTitle,
 } from "@eido/ui/components/item"
 import { Textarea } from "@eido/ui/components/textarea"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@eido/ui/components/tooltip"
 import { deleteSaved, problem, restoreAnswer } from "@/lib/clean/api"
 import { dayOf, titleOf } from "@/lib/clean/text"
 
 const WAIT_MS = 300
 
 const WHY = {
-  unknown: "Not from you: the other AI made it up",
-  link: "Left alone: a real detail in a link would go to that site",
-  gone: "That saved text is gone",
-  figure: "New figure: it wasn’t in what you shared",
+  unknown: "The other AI made this up.",
+  link: "A real detail in a link would go to whoever owns it.",
+  gone: "That saved text was deleted.",
+  figure: "This figure wasn’t in what you shared.",
+  other: "This names another text you saved.",
 } as const satisfies Record<NonNullable<GateCleanPiece["why"]>, string>
 
 function Piece({
@@ -58,12 +64,21 @@ function Piece({
       )
     case "left":
       return (
-        <span
-          title={piece.why === undefined ? undefined : WHY[piece.why]}
-          className="underline decoration-destructive decoration-wavy underline-offset-4"
-        >
-          {piece.raw}
-        </span>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                className="rounded-md text-left underline decoration-destructive decoration-wavy underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              />
+            }
+          >
+            {piece.raw}
+          </TooltipTrigger>
+          <TooltipContent>
+            {piece.why === undefined ? piece.raw : WHY[piece.why]}
+          </TooltipContent>
+        </Tooltip>
       )
   }
 }
@@ -76,7 +91,7 @@ export const plainAnswer = (pieces: readonly GateCleanPiece[]): string =>
 
 function Notes({ restored }: { restored: GateCleanRestored }) {
   const now = new Date()
-  const why = new Set(restored.pieces.flatMap(({ why }) => why ?? []))
+  const left = restored.pieces.filter(({ kind }) => kind === "left").length
   const lines = [
     ...restored.found.map(
       ({ back, savedAt, preview }) =>
@@ -90,7 +105,7 @@ function Notes({ restored }: { restored: GateCleanRestored }) {
       ({ savedAt, deletedAt }) =>
         `The text you shared ${dayOf(savedAt, now)} was deleted ${dayOf(deletedAt, now)}`
     ),
-    ...[...why].filter((one) => one !== "gone").map((one) => WHY[one]),
+    ...(left === 0 ? [] : [`${String(left)} left as they came`]),
   ]
   return (
     <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
@@ -113,9 +128,11 @@ export function CleanAnswer({
 }) {
   const [answer, setAnswer] = React.useState("")
   const [picked, setPicked] = React.useState<string | undefined>(undefined)
-  const [restored, setRestored] = React.useState<GateCleanRestored | undefined>(
-    undefined
-  )
+  const [also, setAlso] = React.useState<readonly string[]>([])
+  // Kept with the answer it is for: an older one is never shown or copied under a newer answer.
+  const [restored, setRestored] = React.useState<
+    { answer: string; value: GateCleanRestored } | undefined
+  >(undefined)
   const [said, setSaid] = React.useState("")
 
   React.useEffect(() => {
@@ -126,6 +143,7 @@ export function CleanAnswer({
         {
           text: answer,
           ...(picked === undefined ? {} : { picked }),
+          ...(also.length === 0 ? {} : { also: [...also] }),
           ...(open === undefined ? {} : { open }),
         },
         controller.signal
@@ -133,7 +151,7 @@ export function CleanAnswer({
         (outcome) => {
           if (controller.signal.aborted) return
           if (outcome.kind === "ok") {
-            setRestored(outcome.value)
+            setRestored({ answer, value: outcome.value })
             setSaid("")
           } else setSaid(problem(outcome))
         },
@@ -145,10 +163,10 @@ export function CleanAnswer({
       controller.abort()
     }
     // A saved text that was deleted no longer comes back, so the list counts too.
-  }, [answer, picked, open, shares])
+  }, [answer, picked, also, open, shares])
 
   const now = new Date()
-  const current = answer.trim() === "" ? undefined : restored
+  const current = restored?.answer === answer ? restored.value : undefined
   const remove = async (letters: string) => {
     const outcome = await deleteSaved(letters)
     if (outcome.kind === "ok") onShares(outcome.value.shares)
@@ -166,6 +184,7 @@ export function CleanAnswer({
         onChange={(event) => {
           setAnswer(event.target.value)
           setPicked(undefined)
+          setAlso([])
         }}
       />
       {current !== undefined && (
@@ -178,14 +197,30 @@ export function CleanAnswer({
               <Piece
                 key={index}
                 piece={piece}
-                onYes={({ raw, standIn }) => {
-                  if (standIn !== undefined)
-                    setAnswer((held) => held.replace(raw, () => standIn))
+                onYes={({ standIn }) => {
+                  setAnswer(
+                    current.pieces
+                      .map(({ raw }, i) => (i === index ? standIn : raw))
+                      .join("")
+                  )
                 }}
               />
             ))}
           </div>
           <Notes restored={current} />
+          {current.others.map((share) => (
+            <Button
+              key={share.letters}
+              variant="outline"
+              className="h-auto self-start text-left whitespace-normal"
+              onClick={() => {
+                setAlso((held) => [...held, share.letters])
+              }}
+            >
+              Put back {titleOf(share.preview, share.count)} too, shared{" "}
+              {dayOf(share.savedAt, now)}
+            </Button>
+          ))}
           {current.found.length > 0 && (
             <Button
               className="self-start"

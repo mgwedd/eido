@@ -46,7 +46,9 @@ afterEach(() => {
 })
 
 const all = <T extends Element>(selector: string, kind: new () => T): T[] =>
-  [...container.querySelectorAll(selector)].filter((one) => one instanceof kind)
+  [...container.querySelectorAll(selector)].filter(
+    (one): one is T => one instanceof kind
+  )
 const button = (name: string) => {
   const found = all("button, [role=tab]", HTMLElement).find(
     (one) =>
@@ -181,7 +183,38 @@ describe("cleaning a text", () => {
       expect(hidden()).toEqual(["boat"])
       await type("Hide another word", "canoe")
       await press("Hide")
-      expect(says("That isn’t in your text.")).toBe(true)
+      expect(says("“canoe” isn’t in your text")).toBe(true)
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "keeps a word and a tap that came while the names were looked for",
+    async () => {
+      stub.names = undefined
+      await type("Text to clean", "I owe $20 to dana for the boat")
+      await press("Find the details")
+      await waitUntil(
+        () =>
+          container.querySelector('[aria-label="Hide another word"]') !== null,
+        "no words field"
+      )
+      await press("$20. Hide it")
+      await type("Hide another word", "boat")
+      await press("Hide")
+      expect(hidden()).toEqual(["$20", "boat"])
+      await act(async () => {
+        stub.answerNames({
+          names: [{ type: "Person", value: "Dana" }],
+          complete: true,
+        })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      await until("Copy clean text")
+      expect(hidden()).toEqual(["$20", "boat"])
+      expect(says("dana")).toBe(true)
+      await arrow("End")
+      expect(hidden()).toContain("dana")
     },
     WAITING_TEST_TIMEOUT_MS
   )
@@ -287,7 +320,7 @@ describe("bringing an answer back", () => {
       await paste("Hi [Person KBN1], pay at https://a.example/?q=[Person KBN1]")
       expect(says("Hi Dana Whitlock, pay")).toBe(true)
       expect(says("1 put back")).toBe(true)
-      expect(says("Left alone: a real detail in a link")).toBe(true)
+      expect(says("1 left as they came")).toBe(true)
       await press("Copy the answer")
       expect(copied).toEqual([
         "Hi Dana Whitlock, pay at https://a.example/?q=[Person KBN1]",
@@ -306,6 +339,56 @@ describe("bringing an answer back", () => {
       ).toBe(true)
       await press("[Persn KBN1]: is it Dana Whitlock?")
       await until("Hi Dana Whitlock and")
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "says yes to the one that was asked about, not to its twin in a link",
+    async () => {
+      stub.saved.set("KBN", { ...DANA, items: [...DANA.items] })
+      await paste("https://a.example/[Persn KBN1] and [Persn KBN1]")
+      await press("[Persn KBN1]: is it Dana Whitlock?")
+      await until("and Dana Whitlock")
+      await press("Copy the answer")
+      expect(copied).toEqual([
+        "https://a.example/[Persn KBN1] and Dana Whitlock",
+      ])
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "puts another text's details back only when the owner says so",
+    async () => {
+      stub.saved.set("KBN", { ...DANA, items: [...DANA.items] })
+      stub.saved.set("WXV", {
+        letters: "WXV",
+        days: 7,
+        items: [{ n: 1, type: "Person", value: "Robin Vale" }],
+      })
+      await paste("[Person KBN1], [Person KBN1] and [Person WXV1]")
+      expect(says("Dana Whitlock, Dana Whitlock and [Person WXV1]")).toBe(true)
+      const other = all("button", HTMLElement).find((one) =>
+        one.textContent.startsWith("Put back Robin Vale too")
+      )
+      await act(async () => {
+        other?.click()
+        await Promise.resolve()
+      })
+      await until("Dana Whitlock, Dana Whitlock and Robin Vale")
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "never offers an older answer to copy under a newer one",
+    async () => {
+      stub.saved.set("KBN", { ...DANA, items: [...DANA.items] })
+      await paste("Hi [Person KBN1]")
+      stub.instead.set("/clean/restore", "unreachable")
+      await type("Answer", "Bye [Person KBN1]")
+      expect(says("Hi Dana Whitlock")).toBe(false)
     },
     WAITING_TEST_TIMEOUT_MS
   )
@@ -343,7 +426,7 @@ describe("bringing an answer back", () => {
       await arrow("End")
       await paste("[Person WXV1] owes $99")
       expect(says("the text you have open")).toBe(true)
-      expect(says("New figure")).toBe(true)
+      expect(says("1 left as they came")).toBe(true)
     },
     WAITING_TEST_TIMEOUT_MS
   )

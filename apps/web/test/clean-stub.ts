@@ -27,10 +27,16 @@ export type CleanStub = {
   instead: Map<string, Answer | "unreachable">
   /** What core answers for the names; undefined leaves the request waiting. */
   names: CoreApiCleanNames | undefined
+  /** Answers the names requests that are still waiting. */
+  answerNames: (names: CoreApiCleanNames) => void
 }
 
 export function cleanStub(names?: CoreApiCleanNames): CleanStub {
+  const waiting: ((names: CoreApiCleanNames) => void)[] = []
   const stub: CleanStub = {
+    answerNames: (found) => {
+      for (const reply of waiting.splice(0)) reply(found)
+    },
     saved: new Map(),
     calls: [],
     instead: new Map(),
@@ -46,7 +52,10 @@ export function cleanStub(names?: CoreApiCleanNames): CleanStub {
         return Promise.reject(new TypeError("network"))
       const reply = instead ?? answer(path, body)
       if (reply === undefined)
-        return new Promise((_, reject) => {
+        return new Promise((resolve, reject) => {
+          waiting.push((found) => {
+            resolve(Response.json(found))
+          })
           init?.signal?.addEventListener("abort", () => {
             reject(new DOMException("aborted", "AbortError"))
           })
@@ -108,14 +117,18 @@ export function cleanStub(names?: CoreApiCleanNames): CleanStub {
       case "/clean/restore": {
         const request = validateGateCleanRestoreRequest(body)
         if (!request.ok) return { status: 400, body: request }
-        const { text, picked, open } = request.value
+        const { text, picked, also, open } = request.value
         const tables = [
           ...[...stub.saved.values()].filter(
             (one) => one.letters !== open?.letters
           ),
           ...(open === undefined ? [] : [open]),
         ]
-        const restored = restoreText(text, tables, ["ZZZ"], { picked, open })
+        const restored = restoreText(text, tables, ["ZZZ"], {
+          picked,
+          also,
+          open,
+        })
         return {
           status: 200,
           body: {
@@ -125,6 +138,16 @@ export function cleanStub(names?: CoreApiCleanNames): CleanStub {
               preview: ["Dana Whitlock"],
               ...(one.letters === open?.letters ? {} : { savedAt: NOW }),
             })),
+            others: restored.others.map((letters): GateCleanShare => {
+              const items = stub.saved.get(letters)?.items ?? []
+              return {
+                letters,
+                savedAt: NOW,
+                expiresAt: LATER,
+                count: items.length,
+                preview: items.map((item) => item.value),
+              }
+            }),
             gone: restored.gone.map((letters) => ({
               letters,
               savedAt: "2026-12-10T15:00:00.000Z",
