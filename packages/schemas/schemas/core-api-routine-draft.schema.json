@@ -6,6 +6,29 @@
   "properties": {
     "routine": {
       "$ref": "gate-routine.schema.json"
+    },
+    "needs": {
+      "type": "array",
+      "maxItems": 12,
+      "description": "What the card still has to ask, because the sentence does not say it and eido does not make up people or dates. The routine holds the owner's own words in that place, which are no address, so it cannot be turned on as it is.",
+      "items": {
+        "title": "CoreApiRoutineNeed",
+        "type": "object",
+        "properties": {
+          "what": {
+            "type": "string",
+            "enum": ["to", "account", "when", "ends"],
+            "description": "`to` and `account` belong to the email of `step`. `when` is whose mail starts it or on which day it runs, `ends` whose mail or which date ends it."
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          }
+        },
+        "required": ["what"],
+        "additionalProperties": false
+      }
     }
   },
   "required": [],

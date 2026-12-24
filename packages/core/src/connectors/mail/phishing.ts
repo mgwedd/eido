@@ -163,8 +163,9 @@ function senderDomainSignals(
   return signals
 }
 
-function authSignals(
-  headers: string[],
+/** The checks of the sender's address that failed, going by the header of a trusted host. */
+export function authSignals(
+  headers: readonly string[],
   trusted: readonly string[] | undefined
 ): MailSignal[] {
   const results = trustedAuthResults(headers, trusted)

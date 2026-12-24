@@ -118,7 +118,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 | Triage tick                        | 15 minutes |
 | Extraction backfill tick           | 5 minutes  |
 
-- Things is read every 10 minutes (`EIDO_THINGS_SYNC_MINUTES`), and sooner when it matters: before the morning brief, when you ask Ask, speak a voice turn or use the request box and the last read is over 2 minutes old, and when the Mac wakes. The read starts with the question, beside the first model call. Only an answer that needs it waits, up to 3 seconds from the start: a search, a question about one to-do, and a request for a change. Small talk, general questions, calendar items, notes and settings never wait. A change Eido made in Things itself reaches Core on the next of these reads. After a read that failed slowly, Things is left alone for five times as long as that read took (at most until the next one is due), so a Things that is busy is not asked again every minute.
+- Things is read every 10 minutes (`EIDO_THINGS_SYNC_MINUTES`), and sooner when it matters: before a routine reads it, the morning brief among them, when you ask Ask, speak a voice turn or use the request box and the last read is over 2 minutes old, and when the Mac wakes. The read starts with the question, beside the first model call. Only an answer that needs it waits, up to 3 seconds from the start: a search, a question about one to-do, and a request for a change. Small talk, general questions, calendar items, notes and settings never wait. A change Eido made in Things itself reaches Core on the next of these reads. After a read that failed slowly, Things is left alone for five times as long as that read took (at most until the next one is due), so a Things that is busy is not asked again every minute.
 - The gate reads one Things list at a time and gives each up to 45 seconds. When Things does not answer in time, is not open, or macOS does not let Eido use it, Connections says which, and Claude is told the same by `connector_health` (`timeout`, `app_not_open`, `access_refused`).
 - Local files, when you turn them on (`EIDO_FILES_SYNC`), are read every 30 minutes, and a newly approved folder within a minute. A folder that could not be read is tried again after a minute, then after five. An unchanged file is not sent to the model again.
 - An Apple Calendar run that finds nothing new starts no other work. Replies and due dates are still looked at every 15 minutes, on the triage tick.
@@ -136,10 +136,28 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 
 ## Morning brief
 
-- One brief is made a day, at the first minute past 07:00 in your timezone, from the ledger, with no model call.
-- After core starts, or the Mac was asleep for more than about 3 minutes, a brief that is due waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted, so it is not made from yesterday's data. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
+- The brief is the first of the routines (below), and the one there is before you change anything: every day at 07:00 in your timezone, from the ledger, with no model call. Change its time, pause it or delete it like any other routine. It is made at that time also while the gate is down.
+- One brief is made a day. A brief that was there when routines arrived counts as that day's.
 - `GET /brief/latest`, which My day shows, leaves out a line once its obligation is done or dismissed or its extraction is confirmed, and "3 more" counts only what is still open. When everything is settled the brief says so. The stored brief keeps every line, and `GET /brief/:date` serves it as it was made.
 - A bill that looks paid (below) keeps its line and its place in the brief, with "looks paid Oct 28" after it. It is not left out: the match is a hint, and a bill dropped from the brief by mistake would be a missed payment.
+
+## When a routine runs
+
+Core keeps the clock of the routines you signed (`packages/core/src/routines/`, `docs/adr/0025-routines.md`). It looks every minute, and asks the gate for each change.
+
+- **Times** are in your timezone, also when it changes. A time that the clocks skip in spring runs right after the gap, and one that comes twice in autumn runs once. Day 31 is the last day of a shorter month.
+- **Once for each day, mail or bill.** The run is written down before its first step, and each step before the next, so a restart goes on where it stopped and does nothing twice.
+- **Missed while the Mac slept or was off:** the routine says whether it runs once when the Mac is back, however many times it missed, or skips it. A run that comes more than 15 minutes after its time is shown as late. A daily brief missed on an earlier day is not made up for: today's takes its place.
+- **What it reads is fresh.** After a start or a sleep of more than about 3 minutes, a run that reads your mail or files waits until Gmail, Proton Mail and Things have each been read to the end once and what they brought in has been extracted. It waits 10 minutes at most. A connector that is not pinned, or is held back until its next retry, is not waited for.
+- **Mail starts one** only when it came in after you turned the routine on, and only from a sender eido can vouch for. Mail that failed the sender's own checks (SPF, DKIM or DMARC), that names two senders, or that was already in a mailbox when eido first read it, starts and ends nothing. An automatic reply is no answer. A mail that answers you is told from the thread of a mail you sent.
+- **A bill** starts one the days before it is due that you chose, or as soon as eido learns of it when that is later. Dated to-dos of Things are no bills.
+- Mail and bills start a routine at most 20 times a day. What comes after that is written down as not run.
+- **Looking something up** and **writing something new** use the model on the Mac and nothing else, whatever you allow other models. What it reads has passwords taken out. An answer is text: nothing in a mail, a text message or a file can make, change or start a routine.
+- **When a step cannot run,** the reason is written down and you are told, and the next steps still run. While the gate is down a run waits for it, until the next one is due. A step that fails for another reason is tried once a minute, 10 times.
+- **Changing** when a routine runs or what it does stops a run that is under way and starts its count again. A new name does not.
+- While the gate cannot be reached, core goes on with the list it last read.
+- **Try it** does each step for real except the changes: the gate says what would become of each. **A sentence in the chat** such as "every month on the 1st email Rowan that the rent goes out on the 5th" comes back as a filled-in card. Neither saves anything. The model only fills in the form: an address has to be in your sentence or belong to the one person of that name you have written to, and a date has to be in the sentence. What is missing the card asks for.
+- `GET /routines` on core's API says when each runs next and what its last runs came to. `POST /routines/try` and `POST /routines/draft` are the two above. All three are for the owner alone.
 
 ## Due soon and Bills and dates
 
@@ -162,6 +180,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - When a request comes back with nothing, because the model is down, found no action or could not use the words, or the hour's requests are used up, the chat offers "Add it to Things as written". That needs no model: the first line becomes the title of a new to-do and any other lines its notes. It always waits for your approval, and Waiting for you opens on it.
 - After a request, the chat says what each change was called and what became of it, asks which mail account, calendar or list to use when more than one fits, and opens Waiting for you on the first one that waits.
 - Text typed in the question box, and which cards are open, stay in the browser tab through a reload. What a card shows is not kept. Signing out, locking and an ended session clear it with the rest of the kept data.
+- A sentence that asks for something again and again is answered with a filled-in routine card, whose words are not the model's. It begins when you turn it on there.
 - It can draft a proposal, which becomes an intent waiting for your approval like any other. It cannot execute a write and cannot change settings.
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
 - A proposed settings change shows as a card with its from and to values. A tool-limit card is confirmed in place: with a tap when it only tightens something, with your passkey otherwise. A connector re-pin card opens Connections. Nothing changes until you confirm.

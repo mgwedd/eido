@@ -15,6 +15,7 @@ import {
   createThingsClient,
   createMessagesClient,
   createSettingsClient,
+  GateUnavailableError,
 } from "@eido/gate"
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
 import { AHEAD_TICK_INTERVAL_MS, createAhead } from "./access/ahead"
@@ -81,11 +82,9 @@ import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
 import { emailConnectorChoices } from "./propose/email-connectors"
 import { createProposalLimiter } from "./propose/limiter"
 import { openIndex } from "./index/schema"
-import {
-  DEFAULT_BRIEF_CONFIG,
-  briefInputsReady,
-  scheduleBrief,
-} from "./brief/index"
+import { briefInputsReady } from "./brief/index"
+import { createRoutines } from "./routines/index"
+import type { RoutineGate, Routines } from "./routines/index"
 import { openDataDb } from "./ledger/db"
 import {
   connectModelClient,
@@ -296,12 +295,12 @@ export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
 export const THINGS_TICK_INTERVAL_MS = 60_000
 /** How often Things is read, unless `EIDO_THINGS_SYNC_MINUTES` says otherwise. */
 export const DEFAULT_THINGS_SYNC_MINUTES = 10
-/** A question, a request or the morning brief reads Things first when the last read is older than this. */
+/** A question, a request or a routine that reads, reads Things first when the last read is older than this. */
 export const THINGS_FRESH_MS = 2 * 60_000
 /** How long a question or a request waits for that read. It goes on after the answer has started. */
 export const THINGS_ASK_WAIT_MS = 3000
-/** How long the morning brief waits for that read. */
-export const THINGS_BRIEF_WAIT_MS = 30_000
+/** How long a routine that reads, such as the morning brief, waits for that read. */
+export const THINGS_ROUTINE_WAIT_MS = 30_000
 /**
  * After a run that failed, Things is left alone for this many times as long as the run took, and at
  * most until the next read would be due. A failure that came at once is tried again at the next tick;
@@ -426,6 +425,8 @@ export type DataPlaneConfig = {
    * router's Apple slot empty, so a bucket naming `apple-on-device` runs on the local model.
    */
   onDeviceSocket?: string
+  /** The gate's side of the owner's routines (ADR 0025). */
+  routineGate?: RoutineGate
 }
 
 /** The helper's inference socket from `EIDO_ON_DEVICE_SOCKET`: absent when unset, else an absolute path. */
@@ -763,6 +764,8 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
+  /** The owner's routines (ADR 0025); absent while the ledger waits for a default entity. */
+  routines?: Routines
   /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
   tryAccess?: NonNullable<ApiDeps["tryAccess"]>
   /** The model-backed digest service; Ask reads thread digests through it. */
@@ -1991,31 +1994,60 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   // Replies run first on every tick so an `afterDays` threshold is crossed without a new sync.
   const triageTimer = setInterval(onBatchCommitted, TRIAGE_TICK_INTERVAL_MS)
   triageTimer.unref()
-  const brief = scheduleBrief(
-    db,
-    async () => ({
-      ...DEFAULT_BRIEF_CONFIG,
-      timezone: (await profile.getProfile())?.timezone ?? "Etc/UTC",
-    }),
-    {
-      beforeBrief: () => things.freshen(THINGS_BRIEF_WAIT_MS),
-      // Calendar events are not in a brief, so their sync is not waited for.
-      inputsReady: briefInputsReady({
-        connectors: [
-          ...(gmailTimer === undefined ? [] : [GMAIL_CONNECTOR]),
-          ...(protonTimer === undefined ? [] : [PROTON_HEALTH_NAME]),
-          THINGS_CONNECTOR,
-        ],
-        gate: syncGate,
-        syncStatus: syncStatus.list,
-        work: () => [extractionScheduling, replyScheduling, triageScheduling],
-      }),
-      onError: (error) =>
-        log("brief_failed", {
-          reason: error instanceof Error ? error.message : "unknown error",
+  const connectorHealth =
+    simplefin === undefined
+      ? gate.getConnectorHealth
+      : withSimpleFinStatus(gate.getConnectorHealth, simplefin)
+  const hasRoutines =
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'routine_runs'"
+      )
+      .get() !== undefined
+  // The one clock of everything that eido does by itself at a time, the morning brief included.
+  const routines = !hasRoutines
+    ? undefined
+    : createRoutines(db, {
+        gate: config.routineGate ?? NO_ROUTINE_GATE,
+        timezone: async () =>
+          (await profile.getProfile())?.timezone ?? "Etc/UTC",
+        ownerName: async () => (await profile.getProfile())?.displayName ?? "",
+        own: () => ownerAddresses(db, ownAccounts()),
+        // The model on the Mac whatever routes are signed: what a routine reads never leaves it.
+        ...(config.api.modelBaseUrl === undefined
+          ? {}
+          : {
+              model: async () => {
+                const queue = await model.getLocalQueue()
+                return {
+                  queue,
+                  budgetTokens: askBudget(model.getContextTokens()),
+                }
+              },
+            }),
+        targets: {
+          emailConnectors: async () =>
+            emailConnectorChoices(accounts.list(), await connectorHealth()),
+          things: thingsClient,
+          ...(apple === undefined ? {} : { apple }),
+        },
+        beforeReading: () => things.freshen(THINGS_ROUTINE_WAIT_MS),
+        // Calendar events are not in a brief, so their sync is not waited for.
+        inputsReady: briefInputsReady({
+          connectors: [
+            ...(gmailTimer === undefined ? [] : [GMAIL_CONNECTOR]),
+            ...(protonTimer === undefined ? [] : [PROTON_HEALTH_NAME]),
+            THINGS_CONNECTOR,
+          ],
+          gate: syncGate,
+          syncStatus: syncStatus.list,
+          work: () => [extractionScheduling, replyScheduling, triageScheduling],
         }),
-    }
-  )
+        onError: (error) =>
+          log("routine_failed", {
+            reason: error instanceof Error ? error.message : "unknown error",
+          }),
+      })
   // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
   const assistantWork = startAssistantWork({
     client: createAssistantWorkClient({
@@ -2050,13 +2082,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
               model: local,
               wanted: ahead.want,
               queue: local.queue,
-              budgetTokens: Math.max(
-                1,
-                Math.min(
-                  ASK_CONTEXT_BUDGET_TOKENS,
-                  Math.floor(model.getContextTokens() / 2)
-                )
-              ),
+              budgetTokens: askBudget(model.getContextTokens()),
             },
             { signal }
           )
@@ -2094,10 +2120,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         things.freshen(THINGS_ASK_WAIT_MS),
       ])
     },
-    connectorHealth:
-      simplefin === undefined
-        ? gate.getConnectorHealth
-        : withSimpleFinStatus(gate.getConnectorHealth, simplefin),
+    connectorHealth,
+    ...(routines === undefined ? {} : { routines }),
     ...(simplefin === undefined
       ? {}
       : {
@@ -2147,11 +2171,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       passwordAbort.abort()
       extractionAbort.abort()
       await replyPreparer?.stop()
-      brief.stop()
+      routines?.stop()
       await assistantWork.stop()
       await ahead.stop()
       await passwordScan
-      await brief.whenIdle()
+      await routines?.whenIdle()
       await firstEntityTimer.inFlight()
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()
@@ -2175,6 +2199,23 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     },
   }
 }
+
+/** Without the gate's side of them, no routine but the first one runs, and it can propose nothing. */
+const noRoutineGate = (): Promise<never> =>
+  Promise.reject(new GateUnavailableError("the gate has no routines"))
+const NO_ROUTINE_GATE: RoutineGate = {
+  list: noRoutineGate,
+  check: noRoutineGate,
+  propose: noRoutineGate,
+  alert: noRoutineGate,
+}
+
+/** What one request of Ask may read, in estimated tokens: half of what the model holds at most. */
+const askBudget = (contextTokens: number): number =>
+  Math.max(
+    1,
+    Math.min(ASK_CONTEXT_BUDGET_TOKENS, Math.floor(contextTokens / 2))
+  )
 
 /** Starts core's API for `plane` and logs where it listens. */
 export async function serveDataPlane(
@@ -2235,7 +2276,8 @@ export async function serveDataPlane(
                   budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
                   ...onText,
                 },
-                proposeFromText
+                proposeFromText,
+                plane.routines?.draft
               ),
               ...turn,
             })
@@ -2244,13 +2286,7 @@ export async function serveDataPlane(
           const { conversationId } = caller
           const collectionId =
             conversation.getConversation(conversationId)?.collectionId ?? null
-          const askBudgetTokens = Math.max(
-            1,
-            Math.min(
-              ASK_CONTEXT_BUDGET_TOKENS,
-              Math.floor(plane.getModelContextTokens() / 2)
-            )
-          )
+          const askBudgetTokens = askBudget(plane.getModelContextTokens())
           const compactOptions = {
             thresholdTokens: Math.max(1, Math.floor(askBudgetTokens / 2)),
             keepRecentTokens: Math.max(1, Math.floor(askBudgetTokens / 4)),
@@ -2309,6 +2345,7 @@ export async function serveDataPlane(
                 ...onText,
               },
               proposeFromText,
+              plane.routines?.draft,
               {
                 turns: priorTurns,
                 ...(digest === undefined ? {} : { digest: digest.text }),
@@ -2342,13 +2379,7 @@ export async function serveDataPlane(
             freshened,
             db: plane.db,
             queue: await getQueue(),
-            budgetTokens: Math.max(
-              1,
-              Math.min(
-                ASK_CONTEXT_BUDGET_TOKENS,
-                Math.floor(plane.getModelContextTokens() / 2)
-              )
-            ),
+            budgetTokens: askBudget(plane.getModelContextTokens()),
             digest: await getDigestService(),
             settings: {
               role: caller.role,
@@ -2372,14 +2403,7 @@ export async function serveDataPlane(
           limiter: createProposalLimiter({
             maxProposalsPerHour: DRAFT_PROPOSALS_PER_HOUR,
           }),
-          budgetTokens: () =>
-            Math.max(
-              1,
-              Math.min(
-                ASK_CONTEXT_BUDGET_TOKENS,
-                Math.floor(plane.getModelContextTokens() / 2)
-              )
-            ),
+          budgetTokens: () => askBudget(plane.getModelContextTokens()),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
         })
   const proposeFromText =
@@ -2392,14 +2416,7 @@ export async function serveDataPlane(
           limiter: createProposalLimiter({
             maxProposalsPerHour: PROPOSALS_PER_HOUR,
           }),
-          budgetTokens: () =>
-            Math.max(
-              1,
-              Math.min(
-                ASK_CONTEXT_BUDGET_TOKENS,
-                Math.floor(plane.getModelContextTokens() / 2)
-              )
-            ),
+          budgetTokens: () => askBudget(plane.getModelContextTokens()),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
           maxIntentsPerRequest: PROPOSAL_INTENTS_PER_REQUEST,
           emailConnectors: async () =>
@@ -2466,6 +2483,9 @@ export async function serveDataPlane(
     ...(draftReply === undefined ? {} : { draftReply }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),
+    ...(plane.routines === undefined
+      ? {}
+      : { routines: plane.routines.routes }),
     ...(proposeFromText === undefined
       ? {}
       : {
@@ -2571,6 +2591,7 @@ function askRouting(
     onText?: (delta: string) => void
   },
   propose: Proposer | undefined,
+  routine: AskRoutingDeps["routine"],
   history?: RouteHistory
 ): AskRoutingDeps {
   return {
@@ -2579,6 +2600,7 @@ function askRouting(
     ...(propose === undefined
       ? {}
       : { propose: (text, signal) => propose(text, undefined, signal) }),
+    ...(routine === undefined ? {} : { routine }),
     planAssigned: async () =>
       typeof (await inference.routes()).buckets.find((bucket) =>
         bucket.kinds.includes("ask.plan")

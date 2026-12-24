@@ -92,6 +92,16 @@ function wordsOf(step: GateRoutineStep): readonly string[] {
   }
 }
 
+/** An email goes to whole addresses: a name says too little about who would get it. */
+function recipientProblem(step: GateRoutineStep): string | undefined {
+  if (step.do !== "email") return undefined
+  const other = [...step.to, ...(step.cc ?? [])].find((text) => {
+    const entry = matchEntry(text)
+    return entry === undefined || !("address" in entry)
+  })
+  return other === undefined ? undefined : `${other} is no mail address`
+}
+
 /** What is wrong with a routine that its schema cannot say, or undefined. */
 export function routineProblem(routine: GateRoutine): string | undefined {
   const { when, steps } = routine
@@ -101,6 +111,7 @@ export function routineProblem(routine: GateRoutine): string | undefined {
   return (
     whenProblem(routine) ??
     endsProblem(routine) ??
+    steps.map(recipientProblem).find((problem) => problem !== undefined) ??
     steps
       .flatMap(wordsOf)
       .map((text) => blanksProblem(text, when.type === "bill"))
