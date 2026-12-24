@@ -61,7 +61,7 @@ export function BillDetail({
     return <LoadingRows label="Loading…" rows={2} />
   if (state.status !== "ready")
     return <LoadFailed message="Couldn't load this bill." onRetry={retry} />
-  if (row === undefined) return <ListNote>This one is not there.</ListNote>
+  if (row === undefined) return <ListNote>This bill is gone.</ListNote>
 
   const amount = amountOf(row)
   return (

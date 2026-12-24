@@ -6,6 +6,7 @@ import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
+import { ReadProblem } from "@/components/day-section"
 import { useOpenThing } from "@/components/things/context"
 import type { ThingKind, ThingParams } from "@/lib/things"
 import type { FilterEntity } from "@/lib/today-due-soon"
@@ -94,16 +95,7 @@ export function LoadFailed({
   message: string
   onRetry: () => void
 }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p role="alert" className="text-sm text-destructive">
-        {message}
-      </p>
-      <Button variant="outline" className="min-h-11" onClick={onRetry}>
-        Retry
-      </Button>
-    </div>
-  )
+  return <ReadProblem text={message} onRetry={onRetry} />
 }
 
 /** A list with nothing in it, or a line about what the list leaves out. */
@@ -158,7 +150,7 @@ export function LoadMore({
     <>
       {more === "error" ? (
         <p role="alert" className="text-sm text-destructive">
-          Could not load more.
+          Couldn&apos;t load more.
         </p>
       ) : null}
       {hasNext ? (

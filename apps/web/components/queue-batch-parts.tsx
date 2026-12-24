@@ -20,10 +20,9 @@ import {
   UndoManyResult,
   useUndoMany,
 } from "@/components/undo-many"
-import { formatDayTime } from "@/lib/activity"
 import { changesText } from "@/lib/activity-runs"
 import { strengthOf } from "@/lib/approval/sign"
-import { whoAsked } from "@/lib/queue/acts"
+import { askedText, whoAsked } from "@/lib/queue/acts"
 import {
   aloneText,
   apartText,
@@ -173,7 +172,7 @@ export function ReviewedItem({
           summary={
             intent === undefined
               ? whoAsked(prepared)
-              : `${whoAsked(prepared)}, ${formatDayTime(intent.createdAt, now)}`
+              : askedText({ ...prepared, createdAt: intent.createdAt }, now)
           }
           of={prepared}
         />

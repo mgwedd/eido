@@ -296,7 +296,7 @@ describe("a form with no picker", () => {
   })
 })
 
-describe("how Eido counts a domain", () => {
+describe("how eido counts a domain", () => {
   test("offers Business or Personal for it, and submits the one picked", async () => {
     serve({})
     const payload = JSON.stringify({

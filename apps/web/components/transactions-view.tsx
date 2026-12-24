@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Banknote } from "lucide-react"
 import { Button } from "@eido/ui/components/button"
 import {
   Select,
@@ -98,12 +97,6 @@ function TransactionRow({
   return (
     <li>
       <ThingRow
-        mark={
-          <Banknote
-            aria-hidden
-            className="size-4 shrink-0 text-muted-foreground"
-          />
-        }
         title={row.description}
         detail={
           full ? (
@@ -197,7 +190,7 @@ export function TransactionsBody({
     <>
       {extra.storedAt === undefined ? null : (
         <ListNote>
-          Offline. Kept {formatStoredTimestamp(extra.storedAt)}.
+          Offline. This is from {formatStoredTimestamp(extra.storedAt)}.
         </ListNote>
       )}
       <ThingRows aria-label="Transactions">

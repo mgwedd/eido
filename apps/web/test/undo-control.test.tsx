@@ -125,7 +125,7 @@ test("an unconfirmed response shows the error with Retry, never Undone, and Retr
     button("Undo")?.click()
     await tick()
   })
-  expect(region("alert")).toBe("Could not undo.")
+  expect(region("alert")).toBe("Couldn't undo.")
   expect(region("status")).toBeNull()
   expect(onSettled).toHaveBeenCalledTimes(1)
   expect(fetchMock).toHaveBeenCalledTimes(1)

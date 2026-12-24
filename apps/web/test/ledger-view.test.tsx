@@ -56,7 +56,7 @@ describe("the ledger, full size", () => {
       "FuelHarbor Marina, Paid · Property · Slip statement$412.80Undo",
       "Renew the permitDismissed · Personal · Source",
       "Reply to Kai Mercer: Dinner on SundayKai Mercer, 2 days overdue · Draft ready · Property · Dinner on SundayDone",
-      "Reply to Kai Mercer: Dinner on SundayKai Mercer, Oct 30 · in 8 days · Tracking · Property · Dinner on SundayDone",
+      "Reply to Kai Mercer: Dinner on SundayKai Mercer, Oct 30 · in 8 days · Waiting on them · Property · Dinner on SundayDone",
     ])
     expect(
       [...page.el().querySelectorAll("li [data-mark]")].map((dot) =>
@@ -114,7 +114,7 @@ describe("the ledger, full size", () => {
     await page.show(<LedgerView now={NOW} />)
     up = false
     await page.press("Load more")
-    expect(page.alert()).toBe("Could not load more.")
+    expect(page.alert()).toBe("Couldn't load more.")
     expect(rows()).toHaveLength(1)
     up = true
     await page.press("Load more")
@@ -189,6 +189,16 @@ describeStates("ledger states", [
     render: () => {
       empty()
       return <LedgerView now={NOW} />
+    },
+    settle,
+    role: "status",
+    message: "No open bills or dates.",
+  },
+  {
+    state: "nothing done",
+    render: () => {
+      empty()
+      return <LedgerView now={NOW} initialStatus="done" />
     },
     settle,
     role: "status",

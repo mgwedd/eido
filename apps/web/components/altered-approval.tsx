@@ -6,11 +6,12 @@ import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { Folds, NotShown, PayloadFields } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, FlowLine } from "@/components/things/marks"
 import { useRefreshOnReturn, keepShown } from "@/hooks/use-refresh-on-return"
-import { formatDayTime } from "@/lib/activity"
+import { dayTimeWithin, formatDayTime } from "@/lib/activity"
 import {
   alteredView,
   decidedAgain,
@@ -166,21 +167,14 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
   if (load.status === "settled") return <Outcome {...settledNotice()} />
   if (load.status !== "ready")
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p role="alert">
-          {load.status === "offline"
+      <ReadProblem
+        text={
+          load.status === "offline"
             ? "Can't reach eido."
-            : "eido could not show what changed."}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11"
-          onClick={again}
-        >
-          Try again
-        </Button>
-      </div>
+            : "Couldn't load what changed."
+        }
+        onRetry={again}
+      />
     )
 
   const { altered } = load
@@ -257,7 +251,7 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
         {view.same.length > 0 && <PayloadFields fields={view.same} />}
         <p className="text-sm text-muted-foreground">
           {[
-            `Stopped ${formatDayTime(altered.stoppedAt)}.`,
+            `Stopped ${dayTimeWithin(altered.stoppedAt)}.`,
             altered.resend === "may_have_run" ? undefined : view.nothing,
             view.hidden
               ? "What changed is a detail that is not shown here."

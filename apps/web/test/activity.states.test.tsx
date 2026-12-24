@@ -85,7 +85,7 @@ describeStates("What eido did: the record", [
     state: "load more failed",
     render: list(ready("error")),
     role: "alert",
-    message: "Could not load more entries.",
+    message: "Couldn't load more.",
   },
   {
     state: "error",
@@ -119,7 +119,7 @@ describeStates("What eido did: checking the record", [
     render: chain({ status: "ready", chain: chainBroken }),
     role: "alert",
     message:
-      "Audit chain broken at entry 1207. Log entries after this point cannot be trusted.",
+      "The record is broken at entry 1207. What comes after it can't be trusted.",
   },
   {
     state: "unavailable",

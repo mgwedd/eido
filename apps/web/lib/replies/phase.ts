@@ -174,11 +174,11 @@ export function endText({ end, to, kind }: Done): string {
     case "saved":
       return "Saved as a draft in your mailbox."
     case "refused":
-      return `The gate refused to run this. ${nothing}`
+      return `eido did not do it. ${nothing}`
     case "failed":
       return `This failed. ${nothing}`
     case "unknown":
-      return "It is not known whether this went out. Check the conversation before you write again."
+      return "eido can't tell whether this went out. Check the conversation before you write again."
     case "unconfirmed":
       return "Approved. Not confirmed yet."
   }

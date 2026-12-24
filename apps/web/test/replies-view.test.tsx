@@ -414,7 +414,7 @@ describe(SEND, () => {
     )
     await openRow("Kai Mercer")
     await page.press(SEND)
-    expect(page.text()).toContain("Asking the gate…")
+    expect(page.text()).toContain("Checking…")
     expect(field().readOnly).toBe(true)
     await openRow("Kai Mercer")
     answer(proposed())
@@ -449,7 +449,7 @@ describe(SEND, () => {
     await card(sending({ [NONCE]: waits(replyIntent("Send money\u200b.")) }))
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate holds this text, not yours.")
+    await shows("eido holds this text, not yours.")
     expect(page.text()).toContain("Send money\ufffd.")
     expect(page.text()).not.toContain("Sunday works.")
     expect(passkey).not.toHaveBeenCalled()
@@ -488,7 +488,7 @@ describe(SEND, () => {
     )
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate holds more than you saw.")
+    await shows("eido holds more than you saw.")
     expect(facts()).toEqual([
       ["From", "Gmail"],
       ["Message", "m-1"],
@@ -533,7 +533,7 @@ describe(SEND, () => {
     await card(sending({ [NONCE]: waits(draftIntent(YES)) }))
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate holds this instead of what you chose.")
+    await shows("eido holds this instead of what you chose.")
     expect(page.text()).toContain("Subject Re: Dinner on Sunday")
     expect(passkey).not.toHaveBeenCalled()
   })
@@ -547,7 +547,7 @@ describe(SEND, () => {
     )
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate holds something else than this. Nothing was sent.")
+    await shows("This does not match what eido stored. Nothing was sent.")
     expect(page.text()).not.toContain("Forged")
     expect(page.find(SEND)).toHaveLength(0)
     expect(passkey).not.toHaveBeenCalled()
@@ -581,7 +581,7 @@ describe(SEND, () => {
     )
     await openRow("Kai Mercer")
     await page.press(SEND)
-    await shows("The gate's answer did not arrive.")
+    await shows("No answer from your Mac.")
     expect(page.find(SEND)).toHaveLength(0)
     nonce = Response.json(
       { code: "already_decided", message: "for the log" },
@@ -593,7 +593,7 @@ describe(SEND, () => {
   })
 
   test.each([
-    ["refused", "The gate refused to run this. Nothing was sent."],
+    ["refused", "eido did not do it. Nothing was sent."],
     ["failed", "This failed. Nothing was sent."],
   ])(
     "an execution that %s is said, and can be written again",
@@ -660,7 +660,7 @@ describe(SEND, () => {
     [NETWORK_DOWN, "Can't reach eido. Nothing was sent. Try again."],
     [
       refusal("gate_unavailable", 503),
-      "The gate does not answer. Nothing was sent. Try again.",
+      "eido does not answer. Nothing was sent. Try again.",
     ],
     [
       refusal("connector_paused", 409),
@@ -668,7 +668,7 @@ describe(SEND, () => {
     ],
     [
       { ...proposed(), state: "rejected" },
-      "The gate did not take this. Nothing was sent.",
+      "eido did not accept this. Nothing was sent.",
     ],
     [{ odd: true }, "Can't reach eido. Nothing was sent. Try again."],
   ])(
@@ -765,7 +765,7 @@ describe("a reply the gate already holds", () => {
       },
     })
     await openRow("Kai Mercer")
-    await shows("The gate's answer did not arrive.")
+    await shows("No answer from your Mac.")
     await page.press("Discard")
     expect(page.alert()).toBe("It was not discarded. Try again.")
     await page.press("Discard")
@@ -1186,7 +1186,7 @@ describe("mail of one sender", () => {
       archiving({ [NONCE]: waits(replyIntent(YES)) })
     )
     await page.press(BUTTON)
-    await shows("The gate holds something else than this.")
+    await shows("This does not match what eido stored.")
     expect(server.to(TAP)).toEqual([])
     expect(passkey).not.toHaveBeenCalled()
   })
@@ -1221,7 +1221,7 @@ describe("mail of one sender", () => {
   })
 
   test.each([
-    ["refused", "The gate refused to run this. Nothing was archived."],
+    ["refused", "eido did not do it. Nothing was archived."],
     [undefined, "The archive is not confirmed."],
   ])("an execution %s is not called archived", async (execution, said) => {
     await openShop(archiving({ [TAP]: decided(execution) }))
@@ -1240,7 +1240,7 @@ describe("mail of one sender", () => {
         covered: 18,
         left: 0,
       },
-      "The gate did not take this. Nothing was archived.",
+      "eido did not accept this. Nothing was archived.",
     ],
   ])("one that is not proposed says why", async (answer, said) => {
     await openShop(archiving({ [ARCHIVE]: answer }))
@@ -1500,7 +1500,7 @@ describeStates("replies states", [
     },
     settle,
     role: "status",
-    message: "Nobody is waiting to hear from you.",
+    message: "You owe no replies",
   },
   {
     state: "core away",

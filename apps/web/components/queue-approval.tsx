@@ -25,6 +25,7 @@ import {
   RoomProvider,
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { Exact, UnseenNote } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
@@ -265,7 +266,7 @@ export function ApprovalCard({
 }: {
   intent: PendingIntent
   now: Date
-  /** "Claude asked, Today, 9:12 AM". */
+  /** "Claude asked, 9:12 AM". */
   asked: string
   /** What Things calls the to-dos proposals name by id; shown beside the payload, never in it. */
   todos: ThingsTodos
@@ -591,19 +592,12 @@ export function ApprovalCard({
         </>
       ) : null}
       {card.status === "failed" || (prepared && !readable) ? (
-        <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">
-            Couldn&apos;t read what it would do.
-          </OutcomeLine>
-          <Button variant="outline" className="min-h-11" onClick={reload}>
-            Try again
-          </Button>
-        </div>
+        <ReadProblem text="Couldn't read what it would do." onRetry={reload} />
       ) : null}
       {card.status === "mismatch" ? (
         <div className="flex flex-col items-start gap-2">
           <OutcomeLine role="alert">
-            This does not match what Eido stored. Nothing was done.
+            This does not match what eido stored. Nothing was done.
           </OutcomeLine>
           <Button variant="outline" className="min-h-11" onClick={reload}>
             Read it again
@@ -655,7 +649,7 @@ export function ApprovalCard({
               isConfirm
                 ? "Confirming…"
                 : strength === "tap"
-                  ? "Working…"
+                  ? "Approving…"
                   : "Waiting for your passkey"
             }
           />

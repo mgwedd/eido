@@ -139,6 +139,12 @@ export function formatDayTime(iso: string, now: Date = new Date()): string {
   return `${day}, ${time}`
 }
 
+/** The same inside a line: "today, 9:04 AM". */
+export const dayTimeWithin = (iso: string, now?: Date): string =>
+  formatDayTime(iso, now).replace(/^(?:Today|Yesterday)/, (day) =>
+    day.toLowerCase()
+  )
+
 export type DayGroup = { key: string; label: string; entries: AuditEntry[] }
 
 function localDayKey(date: Date): string {
@@ -244,8 +250,8 @@ export function chainBrokenMessage(
   status: Extract<GateAuditChainStatus, { ok: false }>
 ): string {
   return status.brokenAtSeq >= 1
-    ? `Audit chain broken at entry ${status.brokenAtSeq}. Log entries after this point cannot be trusted.`
-    : "Audit chain failed verification."
+    ? `The record is broken at entry ${status.brokenAtSeq}. What comes after it can't be trusted.`
+    : "The record failed its check, so it can't be trusted."
 }
 
 export type Failure =

@@ -95,7 +95,7 @@ export function MailSignalsBody({
         <p role="alert" className="text-sm text-muted-foreground">
           {MAIL_SIGNALS_FAILED}
         </p>
-        <Button variant="outline" size="sm" onClick={onRetry}>
+        <Button variant="outline" className="min-h-11" onClick={onRetry}>
           Retry
         </Button>
       </div>
@@ -111,7 +111,7 @@ export function MailSignalsBody({
       <span role="status" className="inline-flex">
         <Badge
           variant="outline"
-          className={WARN}
+          className={`${WARN} relative overflow-visible after:absolute after:-inset-x-2 after:-inset-y-3`}
           render={
             <button
               type="button"

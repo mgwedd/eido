@@ -24,10 +24,11 @@ import {
   ExecOutcomeSection,
   useNotRun,
 } from "@/components/exec-outcome-section"
+import { LoadMore } from "@/components/list-parts"
 import { ActivityRowsSkeleton } from "@/components/skeletons"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
 import { useQueueChange } from "@/hooks/use-queue-change"
 import { signedOut, useRead } from "@/hooks/use-read"
@@ -40,6 +41,7 @@ import {
   ACTOR_LABEL,
   ROW_KIND_LABEL,
   chainBrokenMessage,
+  dayTimeWithin,
   entryConnector,
   entryName,
   entryTitle,
@@ -470,23 +472,11 @@ function ActivityBody({
         runs={state.runs}
         onUndoSettled={onUndoSettled}
       />
-      {state.more === "error" ? (
-        <OutcomeLine role="alert">Could not load more entries.</OutcomeLine>
-      ) : null}
-      {state.cursor !== null ? (
-        <Button
-          variant="outline"
-          onClick={onLoadMore}
-          disabled={state.more === "loading"}
-          className="min-h-11 self-center"
-        >
-          {state.more === "loading"
-            ? "Loading more…"
-            : state.more === "error"
-              ? "Retry loading more"
-              : "Load more"}
-        </Button>
-      ) : null}
+      <LoadMore
+        more={state.more}
+        hasNext={state.cursor !== null}
+        onLoadMore={onLoadMore}
+      />
     </>
   )
 }
@@ -567,11 +557,7 @@ function OpenEnds({
               <OpenRow
                 href={thingHref("waiting")}
                 mark="waits"
-                title={
-                  ends.waiting === 1
-                    ? "1 waits for you"
-                    : `${String(ends.waiting)} wait for you`
-                }
+                title={`${String(ends.waiting)} waiting for you`}
               />
             </li>
           ) : null}
@@ -635,7 +621,7 @@ function LatestDeeds({
             title={`eido did ${String(count)} on its own`}
             detail={
               hasMore && oldest !== undefined
-                ? `Since ${formatDayTime(oldest.ts)}`
+                ? `Since ${dayTimeWithin(oldest.ts)}`
                 : undefined
             }
           />
@@ -656,7 +642,7 @@ function LatestDeeds({
           href={thingHref("done", {}, { full: true })}
           className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"
         >
-          Every step
+          Full record
         </Link>
       ) : null}
     </>

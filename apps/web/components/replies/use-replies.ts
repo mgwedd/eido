@@ -155,9 +155,7 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
     setPhase(waiter, {
       step: "working",
       label:
-        seen?.strength === "tap"
-          ? "Asking the gate…"
-          : "Waiting for your passkey…",
+        seen?.strength === "tap" ? "Checking…" : "Waiting for your passkey…",
       held: seen,
     })
     const outcome = await signMessage(intentId, shown)
@@ -282,7 +280,7 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
       once(waiter, async () => {
         setPhase(waiter, {
           step: "working",
-          label: "Asking the gate…",
+          label: "Checking…",
           held: null,
         })
         const intent = await propose(waiter, { body: text, send: true }, "sent")

@@ -419,7 +419,7 @@ describe("the line that is left", () => {
       "refused",
       "email.send",
       false,
-      "Approved, but Eido did not do it. Nothing was sent.",
+      "Approved, but eido did not do it. Nothing was sent.",
     ],
   ] as const)("after %s", (execution, kind, ok, line) => {
     expect(resendNotice(execution, kind)).toEqual({ ok, text: line })

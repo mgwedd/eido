@@ -79,7 +79,7 @@ export function BillsCard({
         )}
       />
       {rows.length === 0 ? (
-        <ListNote>Nothing to pay.</ListNote>
+        <ListNote>No open bills or dates.</ListNote>
       ) : (
         <ThingRows aria-label="Next bills and dates">
           {rows.map((row) => (

@@ -329,8 +329,8 @@ describe("a change altered after it was approved", slow, () => {
 
   test("tries again after an error", async () => {
     gate({ [GET]: [{ status: 500, body: {} }, ready()] })
-    await render("eido could not show what changed.")
-    press("Try again")
+    await render("Couldn't load what changed.")
+    press("Retry")
     await shows("It changed after you approved it")
   })
 
@@ -412,8 +412,8 @@ describeStates("AlteredApproval states", [
   {
     state: "error",
     render: row({ status: 500, body: {} }),
-    settle: until("could not"),
+    settle: until("Couldn't load"),
     role: "alert",
-    message: "eido could not show what changed.",
+    message: "Couldn't load what changed.",
   },
 ])

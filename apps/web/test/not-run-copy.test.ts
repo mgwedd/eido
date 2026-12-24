@@ -51,7 +51,7 @@ describe("notRunCopy", () => {
 
   test("a code with no words of its own still gives a step, and is not printed", () => {
     expect(refused("some_new_code").text).toBe(
-      "Eido would not run it. Nothing was sent. Retry, or ask for it again."
+      "eido would not run it. Nothing was sent. Retry, or ask for it again."
     )
     expect(
       notRunCopy({
@@ -72,7 +72,7 @@ describe("notRunCopy", () => {
     for (const code of ["outcome_unknown", "outcome_unresolved"])
       expect(unknown(code)).toEqual({
         label: "May not have gone through",
-        text: "Eido can't tell whether this went through. Check the app it was for, then say which. Eido won't send it again.",
+        text: "eido can't tell whether this went through. Check the app it was for, then say which. eido won't send it again.",
         canSettle: true,
       })
     expect(unknown("changed_during_execution").canSettle).toBe(false)
@@ -90,7 +90,7 @@ describe("notRunCopy", () => {
         })
       ).toEqual({
         label: "May not have gone through",
-        text: "Eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. Eido won't send it again.",
+        text: "eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. eido won't send it again.",
         canSettle: true,
       })
     }
@@ -105,7 +105,7 @@ describe("notRunCopy", () => {
         code: "changed_during_execution",
       }).text
     ).toBe(
-      "This may have gone through, but Eido could not record it. Check Sent in Gmail. Eido won't send it again."
+      "This may have gone through, but eido could not record it. Check Sent in Gmail. eido won't send it again."
     )
   })
 

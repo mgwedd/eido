@@ -178,7 +178,9 @@ export function LedgerView({
         <ListNote>
           {entity === "all" && status === "all"
             ? "No bills or dates yet."
-            : "Nothing here with these filters."}
+            : entity === "all" && status === "open"
+              ? "No open bills or dates."
+              : "Nothing here with these filters."}
         </ListNote>
       ) : (
         <>

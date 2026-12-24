@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, CircleAlert } from "lucide-react"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { goToUnlock } from "@/components/approval-parts"
+import { ReadProblem } from "@/components/day-section"
 import { Exact } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
@@ -27,20 +28,15 @@ import { useCardKeys } from "@/hooks/use-card-keys"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
-import { formatDayTime, loadAudit } from "@/lib/activity"
+import { loadAudit } from "@/lib/activity"
 import { queueBanner } from "@/lib/exec-outcome"
-import { whoAsked } from "@/lib/queue/acts"
+import { askedText } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
 import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import type { Waiting } from "@/lib/queue/batch-stop"
 import { isKeyForCard, mayTakeFocus } from "@/lib/card-keys"
-import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
-import {
-  describeKind,
-  kindAction,
-  pendingLabel,
-  type PendingIntent,
-} from "@/lib/today"
+import type { ThingsTodos } from "@/lib/queue/todos"
+import { kindAction, pendingWords, type PendingIntent } from "@/lib/today"
 
 type ListState =
   | { status: "loading" }
@@ -298,44 +294,27 @@ const CARD_ROWS = 5
 /** How many of the latest decisions stay in the list, so it does not grow with the work done. */
 const DECIDED_ROWS = 3
 
-/** Kinds whose title from the payload says what is done, not only to what: "Rename a.pdf". */
-const SAYS_ACTION = /^(?:email|file|messages|confirm)\./
-
-/** "9:12 AM" today, "Yesterday, 9:12 AM" before. */
-const askedAt = (iso: string, now: Date) =>
-  formatDayTime(iso, now).replace(/^Today, /, "")
-
-/** The gate's title, or the name Things has, or once it is open what its payload calls it. */
+/**
+ * Its title, and under it the rest with who asked and when. Once it is open, the approval under it
+ * says who asked and shows the address whole.
+ */
 function rowWords(
   intent: PendingIntent,
   now: Date,
   todos: ThingsTodos,
   read: ReadonlyMap<string, string>,
-  /** It stands open, and says there who asked. */
   open = false
 ): { title: string; detail: string; asked: string } {
-  const action = describeKind(intent.kind)
-  const listed = pendingLabel(intent, now, todos).title
-  const title = listed === action ? (read.get(intent.id) ?? listed) : listed
-  const asked = `${whoAsked(intent)}, ${askedAt(intent.createdAt, now)}`
-  const todo =
-    intent.thingsTodoId === undefined
-      ? undefined
-      : todos.get(intent.thingsTodoId)
-  return {
-    title,
-    asked,
-    detail: [
-      intent.subtitle ??
-        (title === action || SAYS_ACTION.test(intent.kind)
-          ? undefined
-          : action),
-      settledNote(todo),
-      open ? undefined : asked,
-    ]
-      .filter((part) => part !== undefined)
-      .join(" · "),
-  }
+  const { title, address, about } = pendingWords(
+    intent,
+    todos,
+    read.get(intent.id)
+  )
+  const asked = askedText(intent, now)
+  const detail = open
+    ? about
+    : [...(address === undefined ? [] : [address]), ...about, asked]
+  return { title, asked, detail: detail.join(" · ") }
 }
 
 const NONE: readonly PendingIntent[] = []
@@ -542,14 +521,10 @@ export function QueueView({
         </>
       ) : null}
       {state.status === "unreachable" ? (
-        <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">
-            Couldn&apos;t load what waits for you.
-          </OutcomeLine>
-          <Button variant="outline" className="min-h-11" onClick={reload}>
-            Try again
-          </Button>
-        </div>
+        <ReadProblem
+          text="Couldn't load what waits for you."
+          onRetry={reload}
+        />
       ) : null}
       {notice !== null ? (
         <OutcomeLine role="status" icon={<CircleAlert />}>

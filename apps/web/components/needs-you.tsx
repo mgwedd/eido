@@ -98,11 +98,11 @@ function Chip({
       href={href}
       className={cn(
         buttonVariants({ variant: "outline" }),
-        "h-auto min-h-11 max-w-full shrink rounded-full px-3.5 [&_svg]:text-muted-foreground"
+        "h-auto min-h-11 max-w-full shrink rounded-3xl px-3.5 py-1.5 text-left whitespace-normal [&_svg]:text-muted-foreground"
       )}
     >
       {icon}
-      <span className="min-w-0 truncate">{children}</span>
+      <span className="line-clamp-2 min-w-0 break-words">{children}</span>
     </Link>
   )
 }

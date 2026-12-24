@@ -92,7 +92,7 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
   test("a proposal the gate did not mark cannot be ticked", async () => {
     await step(() => tick(container, "mail-3"))
     await step(() => tick(container, "todo-1"))
-    expect(ready(container, "Review 1 selected")).toBe(false)
+    expect(ready(container, "Review")).toBe(false)
     expect(container.textContent).toContain(
       "One at a time: goes to another person"
     )
@@ -100,9 +100,9 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
 
   test("Select none unticks what Select all ticked", async () => {
     await step(() => press(container, "Select all"))
-    expect(ready(container, "Review 2 selected")).toBe(true)
+    expect(ready(container, "Review 2")).toBe(true)
     await step(() => press(container, "Select none"))
-    expect(container.textContent).toContain("Review 0 selected")
+    expect(ready(container, "Review")).toBe(false)
   })
 
   test("the review shows every field of every proposal before signing", async () => {
@@ -211,7 +211,7 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       )
     ).toEqual([
       "Call the plumberDone.",
-      "Buy stampsApproved and still running. If it does not finish, What eido did lists it.",
+      "Buy stampsStill running. What eido did says how it ends.",
     ])
     await step(() => press(container, "What eido did"))
     expect(opened).toHaveBeenCalledWith("done")

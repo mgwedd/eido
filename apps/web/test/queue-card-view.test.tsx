@@ -270,7 +270,7 @@ describe("Queue card", () => {
       `${HASH.slice(0, 4)} ${HASH.slice(4, 8)}`
     )
     expect(view.querySelector("time")?.getAttribute("title")).toBe(
-      "2026-10-17T10:00:00.000Z"
+      "Oct 17, 2026, 10:00:00 AM"
     )
   })
 
@@ -392,7 +392,7 @@ describe("Queue card", () => {
     const view = await render()
     await click("Send")
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "This does not match what Eido stored. Nothing was done."
+      "This does not match what eido stored. Nothing was done."
     )
     expect(button("Send")?.disabled).toBe(true)
   })
@@ -401,12 +401,12 @@ describe("Queue card", () => {
     routed({ hash: "0".repeat(64) })
     const view = await render()
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "This does not match what Eido stored. Nothing was done."
+      "This does not match what eido stored. Nothing was done."
     )
     expect(button("Send")?.disabled).toBe(true)
   })
 
-  test("history failure shows an alert and Try again reloads it", async () => {
+  test("history failure shows an alert and Retry reloads it", async () => {
     routed({ history: "fail" })
     const view = await render()
     await unfold()
@@ -414,8 +414,8 @@ describe("Queue card", () => {
       "Couldn't load the history."
     )
     routed({ history: "ok" })
-    await click("Try again")
-    expect(fact(view, "History")?.textContent).toContain("proposed")
+    await click("Retry")
+    expect(fact(view, "History")?.textContent).toContain("Asked for by eido")
   })
 
   test("the history is read only once the fold opens", async () => {
@@ -509,11 +509,11 @@ describe("Queue card", () => {
   })
 
   test.each([
-    ["refused", "Approved, but Eido did not do it. Nothing was sent."],
+    ["refused", "Approved, but eido did not do it. Nothing was sent."],
     ["failed", "Approved, but it did not go through."],
     [
       "unknown",
-      "Approved, but Eido can't tell whether the email was sent. Look in Sent before you try again.",
+      "Approved, but eido can't tell whether the email was sent. Look in Sent before you try again.",
     ],
   ] as const)(
     "approving an intent whose write is %s says so in an alert, stops the line and opens what eido did",
@@ -548,7 +548,7 @@ describe("Queue card", () => {
     await click("Send")
     expect(
       view.querySelector('[data-decided] [role="status"]')?.textContent
-    ).toMatch(/^Sent to x@example\.invalid, \d/)
+    ).toMatch(/^Sent, \d/)
     expect(
       view
         .querySelector("[data-decided] div[data-mark]")
@@ -632,7 +632,7 @@ describe("Queue card", () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-10-18T08:01:30.000Z"))
     const view = await render()
-    expect(view.textContent.match(/You asked, Yesterday, \d/g)).toHaveLength(1)
+    expect(view.textContent.match(/You asked, yesterday, \d/g)).toHaveLength(1)
     expect(view.textContent).not.toMatch(/expir/i)
   })
 
@@ -703,10 +703,10 @@ describe("Queue card", () => {
       })
     )
     expect(rows).toEqual([
-      { iso: "2026-10-17T10:00:00.000Z", text: " · proposed · Agent" },
+      { iso: "2026-10-17T10:00:00.000Z", text: "Asked for by eido, " },
       {
         iso: "2026-10-17T10:01:00.000Z",
-        text: " · proposed to pending · Policy",
+        text: "Waits for you by your rules, ",
       },
     ])
   })
@@ -720,13 +720,16 @@ describe("Queue card", () => {
     expect(history?.textContent).not.toContain("x@example.invalid")
   })
 
-  test("an edited intent's history names the intent it replaced", async () => {
+  test("an edited intent's history opens the intent it replaced", async () => {
     routed({ history: "edited", editedFrom: "intent-orig" })
     const view = await render()
     await unfold()
     const first = fact(view, "History")?.querySelector("li")
-    expect(first?.textContent).toContain("edited from intent-orig")
-    expect(first?.textContent).not.toContain("edited from intent-orig edited")
+    expect(first?.textContent).toMatch(/^Made by your edit, /)
+    expect(first?.querySelector("a")?.textContent).toBe("What it replaced")
+    expect(first?.querySelector("a")?.getAttribute("href")).toBe(
+      "/?open=done&intent=intent-orig"
+    )
   })
 
   test("a failing history call leaves a card with a good payload approvable", async () => {

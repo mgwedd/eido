@@ -534,13 +534,14 @@ export function RepliesView({
               {detailOf({ group: "doc", doc: loose })}
             </OpenPane>
           )}
-          {listed.length === 0 ? (
-            <ListNote>
-              {filtered
-                ? "No reply you owe matches."
-                : "Nobody is waiting to hear from you."}
-            </ListNote>
-          ) : null}
+          {listed.length > 0 ? null : filtered ? (
+            <ListNote>No reply you owe matches.</ListNote>
+          ) : (
+            // The title says it.
+            <p role="status" className="sr-only">
+              {waitingTitle([])}
+            </p>
+          )}
           <div
             {...(full ? { "data-full": "" } : {})}
             className="flex flex-col @3xl:data-full:grid @3xl:data-full:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] @3xl:data-full:gap-x-6"
@@ -577,13 +578,13 @@ export function RepliesView({
               Only the newest messages are listed. Search for older ones.
             </ListNote>
           ) : null}
-          {!full && (hidden > 0 || owing > 0) ? (
+          {!full && (hidden > 0 || owing > 0 || listed.length === 0) ? (
             <CardFoot>
               <OpenButton kind="replies" params={business ? { entity } : {}}>
                 {[
                   ...(hidden > 0 ? [`${String(hidden)} more`] : []),
                   ...(owing > 0 ? [`${String(owing)} owed to you`] : []),
-                ].join(", ")}
+                ].join(", ") || "All conversations"}
               </OpenButton>
             </CardFoot>
           ) : null}

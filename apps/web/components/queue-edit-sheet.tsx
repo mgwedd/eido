@@ -140,7 +140,11 @@ export function QueueEditForm({
           </Button>
         ) : null}
         {busy ? (
-          <p role="status" className="text-sm">
+          // The button says that it waits for the passkey; this is for a screen reader then.
+          <p
+            role="status"
+            className={strength === "tap" ? "text-sm" : "sr-only"}
+          >
             {strength === "tap" ? "Approving…" : "Waiting for your passkey"}
           </p>
         ) : null}

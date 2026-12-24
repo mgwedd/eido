@@ -58,7 +58,7 @@ export function InjectionFlag({
   const triggerClass =
     variant === "chip"
       ? cn(
-          "inline-flex h-6 items-center rounded-full border border-destructive/40 px-2.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          "relative inline-flex h-6 items-center rounded-full border border-destructive/40 px-2.5 text-xs font-medium text-destructive transition-colors after:absolute after:-inset-x-2 after:-inset-y-2.5 hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           className
         )
       : cn(

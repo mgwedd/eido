@@ -123,7 +123,7 @@ export function SenderActions({
           }
         : execution === "refused"
           ? {
-              text: `The gate refused to run this. ${NOTHING}`,
+              text: `eido did not do it. ${NOTHING}`,
               alert: true,
               intentId,
             }

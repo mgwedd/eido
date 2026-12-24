@@ -86,7 +86,7 @@ test("first what stopped or waits, then what the owner did, then what eido did o
   const order = [
     "Did not go through",
     "Your Mac is signed out.",
-    "2 wait for you",
+    "2 waiting for you",
     "Moved the dentist",
     "eido did 2 on its own",
   ].map((text) => words.indexOf(text))
@@ -94,7 +94,7 @@ test("first what stopped or waits, then what the owner did, then what eido did o
   expect(order).toEqual([...order].sort((a, b) => a - b))
   expect(linksOf(container).slice(0, 2)).toEqual([
     ["ThingsYour Mac is signed out.", "/?open=connections&connector=things"],
-    ["2 wait for you", "/?open=waiting"],
+    ["2 waiting for you", "/?open=waiting"],
   ])
   expect(words).not.toContain("Archived 12 messages")
   await settled(() => buttonOf(container, "eido did 2 on its own")?.click())
@@ -104,10 +104,10 @@ test("first what stopped or waits, then what the owner did, then what eido did o
   ])
 })
 
-test("one that waits says so in the singular", async () => {
+test("what waits is counted though nothing is done yet", async () => {
   serveAnswers({ ...calm(), [APPROVALS]: { intents: [pendingIntents[0]] } })
   await show()
-  expect(linksOf(container)).toEqual([["1 waits for you", "/?open=waiting"]])
+  expect(linksOf(container)).toEqual([["1 waiting for you", "/?open=waiting"]])
   expect(container.textContent).toContain("Nothing done yet.")
 })
 
@@ -140,7 +140,7 @@ test("the card keeps to three, and the rest is at full size", async () => {
   })
   await show()
   expect(list("What you did")).toHaveLength(3)
-  expect(linksOf(container)).toEqual([["Every step", "/?open=done&full=1"]])
+  expect(linksOf(container)).toEqual([["Full record", "/?open=done&full=1"]])
 })
 
 test("how far back the count goes is said while the record goes on", async () => {
@@ -192,7 +192,7 @@ test.each(["card", "full"] as const)(
     await settled(() => retry?.click())
     expect(alerts()).toEqual([])
     expect(container.textContent).toContain("Moved the dentist")
-    expect(container.textContent).toContain("2 wait for you")
+    expect(container.textContent).toContain("2 waiting for you")
   }
 )
 

@@ -140,7 +140,7 @@ describe("the bills card", () => {
     finish(refusal("invalid_transition", 409))
     await page.settle()
     expect(page.alert()).toBe(
-      "This bill was already changed somewhere else. Reload the page."
+      "This bill was changed somewhere else. Open it again."
     )
     expect(marks()).toEqual(["waits"])
   })
@@ -276,7 +276,7 @@ describe("one bill, opened from a row or an address", () => {
       ledger(() => [bill(7)])
       await page.show(<BillsThing params={{ obligation: id }} size="card" />)
       expect(page.el().querySelector("[role=status]")?.textContent).toBe(
-        "This one is not there."
+        "This bill is gone."
       )
       expect(page.title()).toBeNull()
     }
@@ -306,7 +306,7 @@ describe("one bill, opened from a row or an address", () => {
   test("the card itself without one", async () => {
     ledger(() => [])
     await page.show(<BillsThing params={{}} size="card" />)
-    expect(page.text()).toContain("Nothing to pay.")
+    expect(page.text()).toContain("No open bills or dates.")
   })
 })
 
@@ -330,7 +330,7 @@ describeStates("bills card states", [
     render: () => core(() => ({ obligations: [], nextOffset: null })),
     settle: settled,
     role: "status",
-    message: "Nothing to pay.",
+    message: "No open bills or dates.",
   },
   {
     state: "core unreachable",

@@ -445,7 +445,7 @@ describe("Edit before approving", () => {
     expect(signApproval).not.toHaveBeenCalled()
     const alert = dialog()?.querySelector('[role="alert"]')
     expect(alert?.querySelector('[data-slot="alert-title"]')?.textContent).toBe(
-      "Eido could not accept this edit."
+      "eido could not accept this edit."
     )
     expect(
       alert?.querySelector('[data-slot="alert-description"]')?.textContent
