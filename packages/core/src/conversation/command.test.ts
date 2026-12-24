@@ -53,18 +53,25 @@ describe("/compact", () => {
     expect(direct.compacted).toBe(true)
   })
 
-  it("writes nothing back over the raw turns", async () => {
+  it("keeps the summary for the next question and writes nothing over the raw turns", async () => {
     await seed(6, 10)
     const before = fixture.store.getTurns("c1")
-    await runCompactCommand("c1", {
-      store: fixture.store,
-      queue: summarizingModel("S").queue,
-      options,
-    })
+    const now = () => new Date("2025-10-20T11:00:00.000Z")
+    const first = summarizingModel("S")
+    const ctx = { store: fixture.store, options, now }
+    await runCompactCommand("c1", { ...ctx, queue: first.queue })
     expect(fixture.store.getTurns("c1")).toEqual(before)
-    expect(
-      fixture.db.prepare("SELECT count(*) AS n FROM conversation_digests").get()
-    ).toEqual({ n: 0 })
+    expect(fixture.store.digestStart("c1")).toEqual({
+      summary: "S",
+      coveredTurns: 5,
+    })
+    expect(fixture.store.getConversationDigest("c1")?.createdAt).toBe(
+      "2025-10-20T11:00:00.000Z"
+    )
+    const again = summarizingModel("other")
+    const result = await runCompactCommand("c1", { ...ctx, queue: again.queue })
+    expect(again.requests).toEqual([])
+    expect(result.turns[0]?.text).toBe("S")
   })
 
   it("answers in the singular for one turn", () => {

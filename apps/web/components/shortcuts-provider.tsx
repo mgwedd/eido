@@ -1,6 +1,5 @@
 "use client"
 
-import { useRouter, usePathname } from "next/navigation"
 import * as React from "react"
 
 import {
@@ -13,13 +12,12 @@ import {
 import { Kbd, KbdGroup } from "@eido/ui/components/kbd"
 import { useKeydown } from "@/hooks/use-keydown"
 import {
-  ASK_INPUT_ID,
+  GO_KEYS,
   GO_TIMEOUT_MS,
-  goShortcuts,
   isShortcutEvent,
   legendGroups,
-  requestAskFocus,
 } from "@/lib/shortcuts"
+import type { ThingKind } from "@/lib/things"
 
 const LegendContext = React.createContext<() => void>(() => undefined)
 
@@ -81,10 +79,19 @@ function ShortcutsLegend({
   )
 }
 
-/** Global shortcuts for the shell: go-to sequences, focus Ask, and the legend. */
-function ShortcutsProvider({ children }: { children: React.ReactNode }) {
-  const router = useRouter()
-  const pathname = usePathname()
+/** The keys that work anywhere in the chat: open a thing, Everything, the question box, the legend. */
+function ShortcutsProvider({
+  onOpen,
+  onEverything,
+  onFocusBox,
+  children,
+}: {
+  onOpen: (kind: ThingKind) => void
+  /** Opens Everything, or closes it when it is what is open. */
+  onEverything: () => void
+  onFocusBox: () => void
+  children: React.ReactNode
+}) {
   const [legendOpen, setLegendOpen] = React.useState(false)
   const pendingGo = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const openLegend = React.useCallback(() => setLegendOpen(true), [])
@@ -96,13 +103,18 @@ function ShortcutsProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => clearGo, [])
 
   useKeydown((event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault()
+      onEverything()
+      return
+    }
     if (!isShortcutEvent(event)) return
     if (pendingGo.current !== null) {
       clearGo()
-      const target = goShortcuts().find((go) => go.key === event.key)
+      const target = GO_KEYS.find((go) => go.key === event.key)
       if (target) {
         event.preventDefault()
-        router.push(target.href)
+        onOpen(target.kind)
       }
       return
     }
@@ -110,12 +122,7 @@ function ShortcutsProvider({ children }: { children: React.ReactNode }) {
       pendingGo.current = setTimeout(clearGo, GO_TIMEOUT_MS)
     } else if (event.key === "/") {
       event.preventDefault()
-      const field = document.getElementById(ASK_INPUT_ID)
-      if (pathname === "/ask" && field) field.focus()
-      else {
-        requestAskFocus()
-        router.push("/ask")
-      }
+      onFocusBox()
     } else if (event.key === "?") {
       event.preventDefault()
       openLegend()

@@ -1,0 +1,204 @@
+import { describe, expect, it } from "vitest"
+import { confirmFor, KIND_ACCESS, mostAct } from "./model"
+import { plainView, summaryCap, viewItem } from "./view"
+import type { AccessItem } from "./view"
+import { hideWords, levelWords, seeWords } from "./words"
+
+const item: AccessItem = {
+  id: "m1",
+  who: "Harbor Yachts",
+  names: ["Dana Whitlock"],
+  when: "2027-01-05T10:00:00Z",
+  about: "Survey for Dana",
+  text: "The survey is on Tuesday. Dana will meet you.",
+  summary: "The survey is on Tuesday and Dana will be there.",
+}
+const terms = { health: ["surgery"] }
+const shown = (
+  see: number,
+  change: Partial<AccessItem> = {},
+  hide: Parameters<typeof viewItem>[1]["hide"] = []
+) => {
+  const view = viewItem({ ...item, ...change }, { see, hide }, terms)
+  return view === undefined || view === "count" ? view : plainView(view)
+}
+
+describe("viewItem along the scale", () => {
+  it("gives nothing, then only that it is there", () => {
+    expect(shown(0)).toBeUndefined()
+    expect(shown(10)).toBe("count")
+  })
+
+  it("gives who and when, then what about, then a summary, then every word", () => {
+    const who = { id: "m1", who: "Harbor Yachts", when: "2027-01-05T10:00:00Z" }
+    expect(shown(20)).toEqual(who)
+    expect(shown(29)).toEqual({ ...who, about: "Survey for Dana" })
+    expect(shown(95)).toEqual({
+      ...who,
+      about: "Survey for Dana",
+      text: item.summary,
+      summarized: true,
+    })
+    expect(shown(96)).toEqual({
+      ...who,
+      about: "Survey for Dana",
+      text: item.text,
+    })
+  })
+
+  it("invariant: never gives the text itself in place of a summary that is missing", () => {
+    const bare: AccessItem = { ...item }
+    delete bare.summary
+    const view = viewItem(bare, { see: 60, hide: [] }, terms)
+    expect(JSON.stringify(view)).not.toContain("meet you")
+  })
+
+  it("cuts a summary that is longer than this point on the scale allows", () => {
+    const long = "word ".repeat(400)
+    const view = shown(30, { text: long, summary: long })
+    expect(view).toMatchObject({ text: long.slice(0, 333) })
+  })
+
+  it("measures a summary against the length of a text that is not here", () => {
+    const bare: AccessItem = { ...item, summary: "word ".repeat(100) }
+    delete bare.text
+    expect(
+      viewItem({ ...bare, length: 3_000 }, { see: 30, hide: [] }, terms)
+    ).toMatchObject({ text: [{ text: "word ".repeat(100) }] })
+    expect(
+      viewItem({ ...bare, length: 900 }, { see: 30, hide: [] }, terms)
+    ).toMatchObject({ text: [{ text: "word ".repeat(30) }] })
+  })
+
+  it("invariant: hides a code that only the subject calls one", () => {
+    expect(
+      shown(100, {
+        about: "Your sign-in code",
+        text: "Here it is.\nSoon.\n4829",
+      })
+    ).toMatchObject({ text: "Here it is.\nSoon.\n[hidden]" })
+  })
+
+  it("invariant: cutting a summary never leaves a code without the words that hide it", () => {
+    const summary = `${"a ".repeat(37)}482913 is your sign-in code`
+    const view = shown(30, { text: summary, summary })
+    expect(JSON.stringify(view)).not.toContain("4829")
+  })
+
+  it("hides names in every field", () => {
+    expect(shown(96, {}, ["people"])).toEqual({
+      id: "m1",
+      who: "[hidden]",
+      when: "2027-01-05T10:00:00Z",
+      about: "Survey for [hidden]",
+      text: "The survey is on Tuesday. [hidden] will meet you.",
+    })
+  })
+
+  it.each([
+    ["the model marked it", { sensitive: true }],
+    [
+      "invisible characters break the word up",
+      { about: "Notes on sur\u200Bgery" },
+    ],
+    ["its subject names one", { about: "After the surgery" }],
+  ])("withholds a sensitive item whole when %s", (_, change) => {
+    expect(shown(100, change, ["sensitive"])).toEqual({
+      id: "m1",
+      withheld: true,
+    })
+    expect(shown(100, change)).toHaveProperty("text")
+  })
+})
+
+describe("summaryCap", () => {
+  it("grows without steps along the summary part of the scale", () => {
+    const caps = Array.from({ length: 66 }, (_, i) => summaryCap(30 + i, 2_000))
+    expect(caps.every((cap, i) => i === 0 || cap > (caps[i - 1] ?? 0))).toBe(
+      true
+    )
+    expect([caps[0], caps.at(-1)]).toEqual([333, 1778])
+  })
+
+  it("is nothing outside it", () => {
+    expect([summaryCap(29, 2_000), summaryCap(96, 2_000)]).toEqual([0, 0])
+  })
+})
+
+describe("how a step is confirmed", () => {
+  it("invariant: everything others see, or that cannot be undone, is signed", () => {
+    for (const kind of [
+      "email.send",
+      "email.reply",
+      "email.forward",
+      "email.trash",
+      "messages.send",
+      "calendar.create",
+      "calendar.edit",
+      "calendar.delete",
+      "apple.event_create",
+      "file.delete",
+    ])
+      expect(confirmFor(kind, false), kind).toBe("passkey")
+  })
+
+  it("takes a tap for a to-do, unless the material tried to give orders", () => {
+    expect(confirmFor("things.complete_todo", false)).toBe("tap")
+    expect(confirmFor("things.complete_todo", true)).toBe("passkey")
+  })
+
+  it("signs a kind it does not know", () => {
+    expect(confirmFor("bank.transfer", false)).toBe("passkey")
+  })
+
+  it("invariant: the assistant runs nothing unasked but to-dos and emails that pass the checks", () => {
+    expect(
+      Object.entries(KIND_ACCESS).flatMap(([kind, access]) =>
+        access.unasked["claude"] === undefined
+          ? []
+          : [[kind, access.unasked["claude"]]]
+      )
+    ).toEqual([
+      ["email.send", "rules"],
+      ["things.add_todo", "runs"],
+      ["things.update_todo", "runs"],
+      ["things.schedule_todo", "runs"],
+      ["things.complete_todo", "runs"],
+      ["things.cancel_todo", "runs"],
+      ["things.add_project", "runs"],
+    ])
+  })
+
+  it("knows the most each party can be allowed", () => {
+    expect(mostAct("claude", "calendar")).toBe(1)
+    expect(mostAct("claude", "money")).toBe(0)
+    expect(mostAct("claude", "docs")).toBe(0)
+    expect(mostAct("claude", "todos")).toBe(2)
+    expect(mostAct("eido", "texts")).toBe(1)
+    expect(mostAct("eido", "calendar")).toBe(2)
+  })
+})
+
+describe("words", () => {
+  it.each([
+    [0, "Nothing"],
+    [5, "Only that something’s there"],
+    [20, "Who and when"],
+    [29, "What it’s about"],
+    [54, "A short summary"],
+    [79, "A summary"],
+    [95, "Most of it"],
+    [96, "Every word"],
+  ])("says %s as %s", (see, words) => {
+    expect(seeWords(see)).toBe(words)
+  })
+
+  it("says a level and what is hidden in a few words", () => {
+    expect(levelWords({ see: 45, act: 1 })).toBe("Summary · asks")
+    expect(levelWords({ see: 0, act: 2 })).toBe("asks if it matters")
+    expect(levelWords({ see: 0, act: 0 })).toBe("Nothing")
+    expect(hideWords([])).toBe("Nothing")
+    expect(hideWords(["numbers"])).toBe("Numbers")
+    expect(hideWords(["numbers", "people"])).toBe("2 kinds")
+  })
+})

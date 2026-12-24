@@ -134,7 +134,7 @@ describe("confirm-card resolver", () => {
         intentId: "int_1",
         field: "amount",
         created: true,
-        queueHref: "/queue?intent=int_1",
+        queueHref: "/?open=waiting&intent=int_1",
       },
     })
     expect(gate.proposals).toHaveLength(1)
@@ -392,7 +392,7 @@ describe("POST /extractions/confirm-card", () => {
       intentId: "int_1",
       field: "amount",
       created: true,
-      queueHref: "/queue?intent=int_1",
+      queueHref: "/?open=waiting&intent=int_1",
     })
   })
 

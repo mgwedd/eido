@@ -13,7 +13,8 @@ export type Kind = string | undefined
 export type Phase =
   /** The owner's to write. `over` is an intent that is finished with, which core may still name. */
   | { step: "write"; note: string | null; over?: string }
-  | { step: "working"; label: string }
+  /** Something is on its way; `held` is what it is about, when that is on screen. */
+  | { step: "working"; label: string; held: Held | null }
   /** The gate holds a reply; `held` is what it says, once read. */
   | {
       step: "held"

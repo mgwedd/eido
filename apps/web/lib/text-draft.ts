@@ -1,9 +1,9 @@
 import * as React from "react"
 
-/** The text boxes whose words are kept: the Ask question and the Queue's request. */
-export type TextDraft = "ask" | "request"
+/** The text boxes whose words are kept: the question box. */
+export type TextDraft = "ask"
 
-const DRAFTS: readonly TextDraft[] = ["ask", "request"]
+const DRAFTS: readonly TextDraft[] = ["ask"]
 const key = (name: TextDraft) => `eido.${name}.draft`
 
 // The page-lifetime copies: a switch of tabs in the app keeps them when storage is blocked, and a
@@ -37,15 +37,10 @@ export function clearTextDrafts(): void {
 
 const subscribeNever = () => () => {}
 
-/**
- * A text box's words, kept in this tab until they are sent. `sent` forgets the kept copy and
- * leaves the box as it is; `keep` keeps the box's words again, for a request that failed.
- */
+/** A text box's words, kept in this tab until they are sent. */
 export function useTextDraft(name: TextDraft): {
   text: string
   setText: (text: string) => void
-  sent: () => void
-  keep: () => void
 } {
   // The server renders an empty box, so the kept words come in after hydration.
   const opened = React.useSyncExternalStore(
@@ -54,17 +49,11 @@ export function useTextDraft(name: TextDraft): {
     () => ""
   )
   const [edited, setEdited] = React.useState<string>()
-  const text = edited ?? opened
   return {
-    text,
+    text: edited ?? opened,
     setText: (next) => {
       setEdited(next)
       saveTextDraft(name, next)
     },
-    sent: () => {
-      setEdited(text)
-      saveTextDraft(name, "")
-    },
-    keep: () => saveTextDraft(name, text),
   }
 }

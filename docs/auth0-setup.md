@@ -263,7 +263,7 @@ The app refuses to start (`instrumentation.ts`) if `EIDO_OWNER_EMAIL` is missing
 
 `apps/web/lib/auth/roles.ts` turns the session's email into a role. The email must be verified. It is trimmed, lowercased and compared with the two lists: the owner's address gives `owner`, an assistant's gives `assistant`, anything else gives no role.
 
-`apps/web/lib/auth/access.ts` maps pages to roles. It is default-deny, so a page not on the map is the owner's only. The owner may open every page. Today, Queue and Unlock show or sign approvals, so all three are the owner's; the assistant has no pages yet (their workspace is #382). Anyone signed in without access gets a 403 page with a sign-out button.
+`apps/web/lib/auth/access.ts` maps pages to roles. It is default-deny, so a page not on the map is the owner's only. The owner may open every page. The chat and Unlock show or sign approvals, so both are the owner's; the assistant has no pages yet (their workspace is #382). Anyone signed in without access gets a 403 page with a sign-out button.
 
 `apps/web/proxy.ts` enforces this on every request except `/healthz`, `/auth/*`, `/_next/static`, `/_next/image`, the favicon, the PWA manifest and icons, and the service worker files.
 
@@ -329,13 +329,13 @@ A permission never replaces the owner's passkey signature: every gate write stil
 
 ## 9. Check it by hand
 
-1. Signed out, open `/queue`. You land on Universal Login, with no sign-up link. `curl -i http://localhost:3000/healthz` answers `204` without a session.
-2. Sign in as the owner with the emailed code. You come back to `/queue`, and every page opens.
+1. Signed out, open `/?open=waiting`. You land on Universal Login, with no sign-up link. `curl -i http://localhost:3000/healthz` answers `204` without a session.
+2. Sign in as the owner with the emailed code. You come back to the chat with Waiting for you open, and every card opens.
 3. Unlock with the passkey, then approve an item. Without Unlock, the gate answers `401`.
 4. Sign in as an assistant. Every page answers `403` with a sign-out button, and the server log shows no email address.
 5. Sign in with an address that isn't invited. Universal Login refuses it and offers no sign-up, because the connection has sign-ups off. To check the second line on its own, open Actions → `invite-only-signup` → Test in the dashboard and run it with an event whose `user.app_metadata` is empty: it returns a deny. Run step 4's binding check too.
 6. With the key pair set, sign in as the owner and look in the browser's storage for the `eido_core_role` cookie on `/api/core`; ask Eido a question and it works. Delete the cookie and ask again: the call still works, because the web app fetches a new one and retries. Sign out and the cookie is gone. (Core's refusal of a call with no assertion, and of an assistant's call without the permission, is covered by `packages/core/src/api/caller-role.test.ts`.)
-7. Sign out from the sidebar or the 403 page. You return to Universal Login, and the next page load asks you to sign in again.
+7. Sign out from the Everything list, the You card or the 403 page. You return to Universal Login, and the next page load asks you to sign in again.
 
 ### What the tests prove, and what stays live (#1096)
 

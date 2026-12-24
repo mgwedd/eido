@@ -2,10 +2,10 @@
 
 import * as React from "react"
 import Link from "next/link"
-import type { CoreApiReplyPreparation } from "@eido/schemas"
+import { confirmFor, type CoreApiReplyPreparation } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Textarea } from "@eido/ui/components/textarea"
-import { AuthenticatorIcon } from "@/components/authenticator-icon"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InjectionFlag } from "@/components/injection-flag"
 import {
   FilterPills,
@@ -18,6 +18,7 @@ import { Note, Said } from "@/components/replies/parts"
 import { usePrepared } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
 import { FlowLine, ThingRow, ThingRows } from "@/components/things/marks"
+import { TAP_EFFECT } from "@/lib/approval/sign"
 import { enrolUrl } from "@/lib/enrol"
 import { recipients, type Held } from "@/lib/replies/approve"
 import type { PreparedReply } from "@/lib/replies/core"
@@ -37,41 +38,48 @@ export interface Signing {
   enrolled: boolean | undefined
 }
 
-/** Asks for the passkey, or sends a device without one to make it. */
-function SignButton({
+/** The one button that approves, or for a device without a passkey the way to make one. */
+export function ApproveButton({
   signing: { offline, enrolled },
-  doc,
+  strength,
+  returnTo,
   disabled = false,
-  onSign,
-  children,
-}: {
+  ...props
+}: Omit<React.ComponentProps<typeof ConfirmButton>, "title"> & {
   signing: Signing
-  doc: string
-  disabled?: boolean
-  onSign: () => void
-  children: string
+  /** Where enrolling comes back to. */
+  returnTo: string
 }) {
-  if (enrolled === false)
+  const id = React.useId()
+  if (strength === "passkey" && enrolled === false)
     return (
       <Link
-        href={enrolUrl(thingHref("replies", { doc }))}
+        href={enrolUrl(returnTo)}
         className={buttonVariants({ className: ACTION })}
       >
         Enroll this device
       </Link>
     )
   return (
-    <Button
-      className={ACTION}
-      disabled={disabled || offline}
-      title={offline ? "Unavailable offline" : undefined}
-      onClick={onSign}
-    >
-      <AuthenticatorIcon />
-      {children}
-    </Button>
+    <>
+      <ConfirmButton
+        className={ACTION}
+        strength={strength}
+        disabled={disabled || offline}
+        title={offline ? "Unavailable offline" : undefined}
+        aria-describedby={strength === "tap" ? id : undefined}
+        {...props}
+      />
+      {strength === "tap" ? (
+        <span id={id} className="text-sm text-muted-foreground">
+          {TAP_EFFECT}
+        </span>
+      ) : null}
+    </>
   )
 }
+
+const returnTo = ({ doc }: Waiter) => thingHref("replies", { doc })
 
 /** Who it goes to, always the address and not only a name. */
 function To({ children }: { children: string }) {
@@ -232,16 +240,19 @@ function WriteReply({
         {copyOnly !== null ? (
           <CopyButton key={text} text={text} disabled={notReady} />
         ) : (
-          <SignButton
+          <ApproveButton
+            action="Send"
+            strength={confirmFor(
+              waiter.channel === "mail" ? "email.reply" : "messages.send",
+              preparation?.injectionSuspected === true
+            )}
             signing={signing}
-            doc={waiter.doc}
+            returnTo={returnTo(waiter)}
             disabled={notReady || to === null}
-            onSign={() => {
+            onConfirm={() => {
               if (to !== null) replies.send(waiter, to, text)
             }}
-          >
-            Send
-          </SignButton>
+          />
         )}
         {full && waiter.channel === "mail" ? (
           <Button
@@ -272,19 +283,21 @@ function WriteReply({
 /** A reply the gate holds, exactly as a signature would cover it. */
 function HeldReply({
   waiter,
-  replies,
-  intentId,
-  held: { message, injection },
+  held,
   note,
   signing,
+  onApprove,
+  onDiscard,
 }: {
   waiter: Waiter
-  replies: Replies
-  intentId: string
   held: Held
-  note: string | null
+  note: React.ReactNode
   signing: Signing
+  /** Both absent while one of them is on its way. */
+  onApprove?: () => void
+  onDiscard?: () => void
 }) {
+  const { message, injection } = held
   return (
     <>
       <InjectionFlag injection={injection} />
@@ -305,23 +318,22 @@ function HeldReply({
             : "Not sent yet: it waits for you."}
         </Note>
       ) : (
-        <Note alert>{note}</Note>
+        note
       )}
-      <div className="flex flex-wrap gap-2">
-        <SignButton
+      <div className="flex flex-wrap items-center gap-2">
+        <ApproveButton
+          action={message.kind === "email.draft" ? "Save as draft" : "Send"}
+          strength={held.strength}
           signing={signing}
-          doc={waiter.doc}
-          onSign={() => replies.approve(waiter, intentId, message)}
-        >
-          {message.kind === "email.draft" ? "Save as draft" : "Send"}
-        </SignButton>
+          returnTo={returnTo(waiter)}
+          disabled={onApprove === undefined}
+          onConfirm={onApprove}
+        />
         <Button
           variant="outline"
           className={ACTION}
-          disabled={signing.offline}
-          onClick={() =>
-            replies.discard(waiter, { intentId, kind: message.kind })
-          }
+          disabled={signing.offline || onDiscard === undefined}
+          onClick={onDiscard}
         >
           Discard
         </Button>
@@ -498,7 +510,14 @@ export function ReplyBox({
         aria-label="Your reply"
         className="flex flex-col gap-3 outline-none"
       >
-        {phase.step === "write" || phase.step === "working" ? (
+        {phase.step === "working" && phase.held !== null ? (
+          <HeldReply
+            waiter={waiter}
+            held={phase.held}
+            note={<Note>{phase.label}</Note>}
+            signing={signing}
+          />
+        ) : phase.step === "write" || phase.step === "working" ? (
           prepared.status === "loading" ? (
             <LoadingRows label="Loading the prepared reply…" rows={2} />
           ) : (
@@ -529,11 +548,16 @@ export function ReplyBox({
           ) : (
             <HeldReply
               waiter={waiter}
-              replies={replies}
-              intentId={phase.intentId}
               held={phase.held}
-              note={phase.note}
+              note={
+                phase.note === null ? null : <Note alert>{phase.note}</Note>
+              }
               signing={signing}
+              onApprove={() => {
+                if (phase.held !== null)
+                  replies.approve(waiter, phase.intentId, phase.held)
+              }}
+              onDiscard={() => replies.discard(waiter, phase)}
             />
           )
         ) : phase.step === "unread" ? (

@@ -130,7 +130,8 @@ function BucketCard({
           <div className="flex shrink-0 flex-col gap-1">
             <Button
               type="button"
-              size="icon-sm"
+              size="icon"
+              className="size-11"
               variant="ghost"
               aria-label={`Move ${bucket.name} up`}
               disabled={index === 0}
@@ -140,7 +141,8 @@ function BucketCard({
             </Button>
             <Button
               type="button"
-              size="icon-sm"
+              size="icon"
+              className="size-11"
               variant="ghost"
               aria-label={`Move ${bucket.name} down`}
               disabled={index === count - 1}
@@ -178,13 +180,13 @@ function BucketList({
   return (
     <section aria-label="Buckets" className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium text-muted-foreground">
+        <h3 className="text-sm font-medium text-muted-foreground">
           Buckets · first match wins
-        </h2>
+        </h3>
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          className="min-h-11"
           disabled={!canAdd}
           title={addReason}
           onClick={onAdd}

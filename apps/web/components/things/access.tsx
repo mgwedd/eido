@@ -1,7 +1,7 @@
 "use client"
 
-import { AssistantAccessView } from "@/components/assistant-access-view"
+import { AccessView } from "@/components/access/access-view"
 
 export default function AccessCard() {
-  return <AssistantAccessView />
+  return <AccessView />
 }

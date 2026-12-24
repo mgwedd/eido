@@ -102,7 +102,7 @@ It is not telemetry. It goes only to the repository eido comes from, over https,
 
 - Default: unset, which is off.
 - Values: `1` (ask) or `0`.
-- Change: `stack.env`; the next doctor or Admin page reads it.
+- Change: `stack.env`; the next doctor run or the "Is eido healthy" card reads it.
 - Risk: with `1`, GitHub can see that a git client at your IP address asks about eido, at most once a day. Without it you learn of a new version only by looking.
 
 ### `EIDO_CORE_PORT`
@@ -502,7 +502,7 @@ The daily request budget the SimpleFIN manifest declares. SimpleFIN allows 24 re
 
 - Default: 24.
 - Values: an integer from 1 to 100000.
-- Change: shell environment of the manifest build (`connector-manifest simplefin`), then pin the new manifest on the Admin connectors page (see `infra/connectors.md`).
+- Change: shell environment of the manifest build (`connector-manifest simplefin`), then pin the new manifest on the Connections card (see `infra/connectors.md`).
 - Risk: low. Too high risks the provider's own limit.
 
 ### `EIDO_BRIDGE_HOST`
@@ -809,7 +809,7 @@ The id of the model profile the llama server runs.
 
 - Default: set by `llama use <id>`.
 - Values: a profile id from `infra/llama-server.md`.
-- Change: `llama use <id>` (Admin, Model, Use), which writes it to `stack.env`; restart the llama server.
+- Change: `llama use <id>` ("Use" on the AI model card), which writes it to `stack.env`; restart the llama server.
 - Risk: medium. A model that fails the chat template check gives poor or unsafe extractions.
 
 ### `EIDO_MODEL_DIR`
@@ -1119,9 +1119,9 @@ The candidates file that lists the llama-server profiles to compare (see `docs/e
 - Change: shell environment.
 - Risk: none; do not start local model runs without need.
 
-## Settings screen in the app
+## Settings in the app
 
-These are the settings on the Settings page (`/settings`). Anything not listed here has no page in the app.
+These are the settings on the cards of the chat, which Everything (Cmd-K) lists. Anything not listed here has no place in the app.
 
 ### Appearance
 
@@ -1141,7 +1141,7 @@ What Eido may do by itself. First the way to Claude access, where you choose wha
 
 ### Data
 
-Shows the last backup time (No backup yet, a time, or a time marked Stale after 36 hours; see `EIDO_BACKUP_STAMP_FILE`) and the allowed folder list for file sync. Folders are edited and reviewed on `settings/folders/edit` and `settings/folders/review`, and recovery is on `settings/recovery`.
+Shows the last backup time (No backup yet, a time, or a time marked Stale after 36 hours; see `EIDO_BACKUP_STAMP_FILE`) and the allowed folder list for file sync. Folders are edited and reviewed on the Folders cards (`/?open=folders`, `/?open=folders-review`), and recovery is on the Recovery card (`/?open=recovery`).
 
 ### SimpleFIN accounts
 

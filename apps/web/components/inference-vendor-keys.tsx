@@ -128,7 +128,7 @@ function VendorKeys({
   return (
     <Card aria-label="Vendor keys">
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">Vendor keys</h2>
+        <h3 className="font-medium">Vendor keys</h3>
         <Badge variant="outline">
           <PenLine aria-hidden />
           Signed
@@ -162,7 +162,7 @@ function VendorKeys({
                     <>
                       <Button
                         type="button"
-                        size="sm"
+                        className="min-h-11"
                         variant="outline"
                         disabled={busy}
                         aria-label={`Replace ${VENDOR_LABELS[vendor]} key`}
@@ -172,7 +172,7 @@ function VendorKeys({
                       </Button>
                       <Button
                         type="button"
-                        size="sm"
+                        className="min-h-11"
                         variant="outline"
                         disabled={busy}
                         aria-label={`Remove ${VENDOR_LABELS[vendor]} key`}
@@ -184,7 +184,7 @@ function VendorKeys({
                   ) : (
                     <Button
                       type="button"
-                      size="sm"
+                      className="min-h-11"
                       variant="outline"
                       disabled={busy}
                       aria-label={`Set ${VENDOR_LABELS[vendor]} key`}

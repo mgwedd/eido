@@ -268,7 +268,7 @@ describe("where a reply stands", () => {
     expect(steps(sent, null)).toBe(sent)
     const discarded: Phase = { ...WRITE, over: "i-1" }
     expect(steps(discarded, live("pending"))).toBe(discarded)
-    const working: Phase = { step: "working", label: "…" }
+    const working: Phase = { step: "working", label: "…", held: null }
     expect(steps(working, live("executed"))).toBe(working)
   })
   test("but says how one ended that was not confirmed, or was decided elsewhere", () => {
@@ -342,9 +342,6 @@ describe("what is said of a reply", () => {
     )
     expect(approvalText("payload_changed", nothing)).toBe(
       "The gate holds something else than this. Nothing was sent."
-    )
-    expect(approvalText("verification_failed", nothing)).toBe(
-      "The gate refused the signature. Nothing was sent."
     )
     expect(approvalText("not_found", nothing)).toBe(
       "The gate did not accept this. Nothing was sent."

@@ -1,0 +1,209 @@
+import type { DatabaseSync } from "node:sqlite"
+import {
+  validateGateAccessCompletion,
+  validateGateAccessSuggestionAnswer,
+  validateGateAccessValue,
+  validateGateControlNarrow,
+} from "@eido/schemas"
+import type {
+  GateAccessPrepared,
+  GateAccessView,
+  GateControlNarrow,
+} from "@eido/schemas"
+import { fileRoots } from "../files/file-roots"
+import { apiError } from "../http"
+import type { GateRequest, Reply } from "../http"
+import { inferenceRoutes } from "../inference/assignments"
+import { messagesAllowlist } from "../messages/allowlist"
+import { OpensAccess, OwnerTableInvalid } from "../owner-table"
+import { settleToken } from "../pass/routes"
+import type { PassRouteState } from "../pass/routes"
+import { passSettings } from "../pass/settings"
+import { invalid, jsonBody } from "../phone/shared"
+import { settleLinks } from "../proton-drive/routes"
+import type { DriveRouteState } from "../proton-drive/routes"
+import { driveSettings } from "../proton-drive/settings"
+import type { Clock } from "../sessions"
+import { settingsTools } from "../settings-tools"
+import type { WebAuthnConfig } from "../webauthn"
+import {
+  accessHash,
+  accessState,
+  accessTable,
+  AccessStale,
+  closeAccess,
+} from "./layers"
+import { accessSuggestions, declineSuggestion } from "./suggestions"
+
+// The phone listener's side of the access rules (ADR 0023). Opening anything is a signed policy.set
+// ceremony over the whole new rules and the hash of the ones they replace. Closing needs only the
+// session, here and for the other signed settings, so taking access away never waits for a passkey.
+
+type AccessRouteState = {
+  db: DatabaseSync
+  webAuthn?: WebAuthnConfig
+}
+
+function accessView(db: DatabaseSync, now: number): GateAccessView {
+  const { verified, chosen, layers } = accessState(db)
+  const [signed, closed] = layers
+  const rules = closed ?? signed
+  if (rules === undefined) throw new Error("no access rules")
+  return {
+    verified,
+    chosen,
+    rules,
+    hash: accessHash(layers),
+    suggestions: verified ? accessSuggestions(db, layers, now) : [],
+  }
+}
+
+const viewed = (db: DatabaseSync, now: Clock): Reply => ({
+  status: 200,
+  body: accessView(db, now().getTime()),
+})
+
+/** What a refused change answers. Anything the owner cannot act on is only "unavailable". */
+function refusal(error: unknown): Reply {
+  if (error instanceof OwnerTableInvalid)
+    return apiError(400, "invalid_request", error.message.slice(0, 300))
+  if (error instanceof AccessStale) return apiError(409, "stale", error.message)
+  if (error instanceof OpensAccess)
+    return apiError(409, "opens_access", error.message)
+  return apiError(503, "unavailable", "the stored settings cannot be verified")
+}
+
+/** `GET /access`: the rules in force, and what eido suggests. */
+export function getAccess(state: AccessRouteState, now: Clock): Reply {
+  return viewed(state.db, now)
+}
+
+/** `POST /access/prepare`: the ceremony over exactly these rules and what they replace. */
+export async function prepareAccessRoute(
+  request: GateRequest,
+  state: AccessRouteState
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  const checked = validateGateAccessValue(parsed.value)
+  if (!checked.ok) return invalid("access rules", checked.errors)
+  try {
+    if (checked.value.replaces !== accessHash(accessState(state.db).layers))
+      throw new AccessStale()
+    const prepared = accessTable.prepare(state.db, checked.value)
+    const body: GateAccessPrepared = {
+      id: prepared.id,
+      purpose: "policy.set",
+      target: "access-rules",
+      payloadHash: prepared.payloadHash,
+      nonce: prepared.nonce,
+      challenge: prepared.challenge,
+      value: checked.value,
+    }
+    return { status: 200, body }
+  } catch (error) {
+    return refusal(error)
+  }
+}
+
+/**
+ * `POST /access/complete`: stores the rules only inside a verified, single-use passkey assertion
+ * over exactly them, and only while they still replace the rules in force.
+ */
+export async function completeAccessRoute(
+  request: GateRequest,
+  state: AccessRouteState,
+  now: Clock
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  const checked = validateGateAccessCompletion(parsed.value)
+  if (!checked.ok) return invalid("signed access rules", checked.errors)
+  if (state.webAuthn === undefined)
+    return apiError(503, "unavailable", "WebAuthn is unavailable")
+  try {
+    accessTable.set(state.db, checked.value.value, {
+      config: state.webAuthn,
+      request: checked.value.authorization,
+    })
+  } catch (error) {
+    return error instanceof OwnerTableInvalid || error instanceof AccessStale
+      ? refusal(error)
+      : apiError(409, "already_decided", "the access rules were refused")
+  }
+  return viewed(state.db, now)
+}
+
+/** `POST /access/close`: puts rules in force that only take access away. No passkey. */
+export async function closeAccessRoute(
+  request: GateRequest,
+  state: AccessRouteState,
+  now: Clock
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  try {
+    closeAccess(state.db, parsed.value)
+  } catch (error) {
+    return refusal(error)
+  }
+  return viewed(state.db, now)
+}
+
+/** `POST /access/suggestions/decline`: the suggestion is not offered again. */
+export async function declineSuggestionRoute(
+  request: GateRequest,
+  state: AccessRouteState,
+  now: Clock
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  const checked = validateGateAccessSuggestionAnswer(parsed.value)
+  if (!checked.ok) return invalid("a suggestion", checked.errors)
+  const { layers } = accessState(state.db)
+  if (!declineSuggestion(state.db, layers, checked.value.id, now().getTime()))
+    return apiError(404, "not_found", "eido does not suggest that now")
+  return viewed(state.db, now)
+}
+
+function narrow(db: DatabaseSync, { target, value }: GateControlNarrow): void {
+  switch (target) {
+    case "file-roots":
+      return void fileRoots.narrow(db, value)
+    case "messages-conversations":
+      return void messagesAllowlist.narrow(db, value)
+    case "inference-routes":
+      return void inferenceRoutes.narrow(db, value)
+    case "settings-tools":
+      return void settingsTools.narrow(db, value)
+    case "proton-drive":
+      return void driveSettings.narrow(db, value)
+    case "proton-pass":
+      return void passSettings.narrow(db, value)
+  }
+}
+
+/** `POST /control/narrow`: takes something away from another signed setting. No passkey. */
+export async function narrowRoute(
+  request: GateRequest,
+  state: AccessRouteState & DriveRouteState & PassRouteState
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  const checked = validateGateControlNarrow(parsed.value)
+  if (!checked.ok) return invalid("a smaller setting", checked.errors)
+  const change = checked.value
+  try {
+    narrow(state.db, change)
+  } catch (error) {
+    return refusal(error)
+  }
+  // The setting is closed from here on. What it no longer needs leaves the vault as well.
+  try {
+    if (change.target === "proton-drive") await settleLinks(state, change.value)
+    if (change.target === "proton-pass") await settleToken(state, change.value)
+  } catch {
+    return apiError(503, "unavailable", "the vault did not take the change")
+  }
+  return { status: 200, body: change }
+}

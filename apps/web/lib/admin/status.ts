@@ -4,16 +4,36 @@ import {
   validateStackLoginItem,
   validateStackJobStatus,
 } from "@eido/schemas"
-import type { StackDoctorReport, StackJobStatus } from "@eido/schemas"
+import type {
+  StackDoctorReport,
+  StackJobRequest,
+  StackJobStatus,
+} from "@eido/schemas"
 import { callGate } from "@/lib/admin/gate"
 import type { GateOutcome } from "@/lib/admin/gate"
+import type { BackupStatus, ChainStatus } from "@/lib/settings"
 
 export type StackProcess = StackJobStatus["processes"][number]
 export type StackCheck = StackDoctorReport["checks"][number]
 
-/** The names Start, Stop and Restart act on: the only two the supervisor controls. */
-const CONTROLLED = ["core", "llama"] as const
+/** The parts Start, Stop and Restart can act on: the only two the supervisor controls. */
+export type ControlledPart = StackJobRequest["names"][number]
 export type StackVerb = "start" | "stop" | "restart"
+
+/** What the owner calls each part. */
+export const PART_NAMES: Readonly<Record<StackProcess["name"], string>> = {
+  core: "Core",
+  gate: "Gate",
+  llama: "AI model",
+  web: "App",
+}
+
+const isControlled = (name: StackProcess["name"]): name is ControlledPart =>
+  name === "core" || name === "llama"
+
+/** "Core and AI model" */
+export const partList = (names: readonly StackProcess["name"][]): string =>
+  names.map((name) => PART_NAMES[name]).join(" and ")
 
 export type ChecksState =
   { kind: "ready"; checks: readonly StackCheck[] } | { kind: "failed" }
@@ -88,11 +108,12 @@ export async function loadProcesses(
 
 export function requestJob(
   verb: StackVerb,
+  names: readonly ControlledPart[],
   signal?: AbortSignal
 ): Promise<GateOutcome<StackJobStatus>> {
   return callGate(`/admin/stack/${verb}`, validateStackJobStatus, {
     method: "POST",
-    body: { names: [...CONTROLLED] },
+    body: { names: [...names] },
     signal,
   })
 }
@@ -110,50 +131,48 @@ const PARTICIPLE: Record<StackVerb, string> = {
   restart: "Restarting",
 }
 
-/** "Restarting core and llama…" */
-export function actingMessage(verb: StackVerb): string {
-  return `${PARTICIPLE[verb]} ${CONTROLLED.join(" and ")}…`
+/** "Restarting Core and AI model…" */
+export function actingMessage(
+  verb: StackVerb,
+  names: readonly ControlledPart[]
+): string {
+  return `${PARTICIPLE[verb]} ${partList(names)}…`
 }
 
-export function controlled(
+/** The parts a verb can act on now: a running one can stop, a stopped one can start. */
+export function actable(
+  verb: StackVerb,
   processes: readonly StackProcess[]
-): readonly StackProcess[] {
-  return processes.filter((p) => p.name === "core" || p.name === "llama")
+): ControlledPart[] {
+  const from = verb === "start" ? "stopped" : "running"
+  return processes.flatMap(({ name, state, controllable }) =>
+    controllable && state === from && isControlled(name) ? [name] : []
+  )
 }
 
-/** "Starting core and llama…" while the supervisor reports processes on their way, else undefined. */
+/** "Starting Core and AI model…" while the supervisor reports parts on their way, else undefined. */
 export function transitMessage(
   processes: readonly StackProcess[]
 ): string | undefined {
   const parts = (["starting", "stopping"] as const).flatMap((state) => {
-    const names = controlled(processes)
-      .filter((p) => p.state === state)
-      .map((p) => p.name)
+    const names = processes.filter((p) => p.state === state).map((p) => p.name)
     if (names.length === 0) return []
     return [
-      `${state === "starting" ? "Starting" : "Stopping"} ${names.join(" and ")}…`,
+      `${state === "starting" ? "Starting" : "Stopping"} ${partList(names)}…`,
     ]
   })
   return parts.length === 0 ? undefined : parts.join(" ")
 }
 
-export const isStopped = (processes: readonly StackProcess[]) => {
-  const own = controlled(processes)
-  return own.length > 0 && own.every((p) => p.state === "stopped")
-}
-
-/** "core running, llama running." for the live region when nothing is in transit or stopped. */
-export function runningSummary(processes: readonly StackProcess[]): string {
-  return `${controlled(processes)
-    .map((p) => `${p.name} ${p.state}`)
-    .join(", ")}.`
-}
+/** Core and the model are both off: nothing is answered, read or sent until they are on. */
+export const isStopped = (processes: readonly StackProcess[]) =>
+  actable("start", processes).length === 2
 
 export const STATE_LABEL: Record<StackProcess["state"], string> = {
   running: "Running",
   starting: "Starting",
   stopping: "Stopping",
-  stopped: "Stopped",
+  stopped: "Off",
   unavailable: "Unavailable",
 }
 
@@ -187,10 +206,29 @@ export function splitChecks(checks: readonly StackCheck[]): {
 }
 
 /** The message for a Start, Stop or Restart the gate refused. */
-export function jobRefusal(verb: StackVerb, code: string): string {
-  if (code === "busy") return "Another stack job is running."
-  if (code === "stack_not_running") return "Core and llama are not running."
+export function jobRefusal(
+  verb: StackVerb,
+  names: readonly ControlledPart[],
+  code: string
+): string {
+  if (code === "busy") return "Something else is starting or stopping."
+  if (code === "stack_not_running") return "The Gate is not running."
   if (code === "supervisor_unavailable")
-    return "The stack supervisor is not answering."
-  return `Could not ${verb} core and llama.`
+    return "eido cannot start or stop its parts right now."
+  return `Could not ${verb} ${partList(names)}.`
+}
+
+/** The card's title: everything runs and checks out, a part is off, or something needs a look. */
+export function healthTitle(
+  status: Extract<StatusState, { status: "ready" }>,
+  record: { backup?: BackupStatus; chain?: ChainStatus }
+): string {
+  if (status.processes.some((p) => p.state !== "running"))
+    return "Part of eido is off"
+  const wrong =
+    status.checks.kind === "failed" ||
+    status.checks.checks.some((check) => check.status === "fail") ||
+    (record.backup !== undefined && record.backup.status !== "fresh") ||
+    record.chain?.ok === false
+  return wrong ? "eido needs a look" : "eido is healthy"
 }

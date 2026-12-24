@@ -43,7 +43,7 @@ describeStates("Recovery cancel states", [
     state: "empty: no recovery pending",
     render: card({ status: "none" }),
     role: "status",
-    message: "No recovery is pending.",
+    message: "No one is trying to recover this eido",
   },
   {
     state: "pending: shown with Cancel",

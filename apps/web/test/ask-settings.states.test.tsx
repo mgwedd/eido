@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { AskScreen } from "../components/ask-view"
 import type { SettingsProposalState } from "@/lib/ask-settings"
+import { AskScreenAt } from "./ask-screen"
 import { settingsAnswered } from "./fixtures/ask"
 import { describeStates } from "./render-states"
 
@@ -8,25 +8,18 @@ const CARDS = '[aria-label="Settings proposals"]'
 
 function render(settings: Record<number, SettingsProposalState> = {}) {
   return (
-    <AskScreen
-      state={{
-        status: "ready",
-        question: "Turn off the settings_read tool",
-        result: settingsAnswered,
+    <AskScreenAt
+      turns={[
+        {
+          status: "ready",
+          question: "Turn off the settings_read tool",
+          result: settingsAnswered,
+        },
+      ]}
+      actions={{
+        settings,
+        busy: Object.values(settings).some((s) => s.status === "signing"),
       }}
-      proposals={{}}
-      settings={settings}
-      input=""
-      busy={Object.values(settings).some((s) => s.status === "signing")}
-      onInput={() => {}}
-      onSubmit={() => {}}
-      onRetry={() => {}}
-      onCheck={() => {}}
-      onCancel={() => {}}
-      onPropose={() => {}}
-      onSign={() => {}}
-      onOpenSearch={() => {}}
-      onOpenLeanings={() => {}}
     />
   )
 }

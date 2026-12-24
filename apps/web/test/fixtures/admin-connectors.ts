@@ -27,7 +27,7 @@ export const drive: Connector = {
   name: "drive",
   scopes: ["https://scopes.example.invalid/drive.readonly"],
 }
-export const protonMail: Connector = {
+const protonMail: Connector = {
   ...base,
   name: "proton-mail",
   scopes: [],
@@ -61,12 +61,6 @@ export const simplefinDrifted: Connector = {
   enabled: false,
   drift: { added: ["simplefin.listAccounts"], removed: [] },
 }
-export const gmailDegraded: Connector = {
-  ...gmail,
-  health: "degraded",
-  consecutiveFailures: 2,
-}
-export const driveDisabled: Connector = { ...drive, enabled: false }
 
 /** A 64-hex certificate pin, and a second one for a change. */
 export const PIN = "ab12".repeat(16)

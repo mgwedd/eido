@@ -38,10 +38,10 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 - Symptom: a Google or SimpleFIN connector shows an error carrying a code such as `connector_open` or `daily_limit` in its last error or in core's log.
 - Cause: the gate's read proxy refused the request. The codes and what they mean:
-  - `connector_unknown`: not pinned; connect it on `/connectors`, and the gate pins it.
-  - `connector_disabled`: the gate turned it off, usually after a manifest change; review and re-pin it on `/connectors`.
+  - `connector_unknown`: not pinned; connect it on the Connections card (`/?open=connections`), and the gate pins it.
+  - `connector_disabled`: the gate turned it off, usually after a manifest change; review and re-pin it on the Connections card.
   - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff, and also when you approve or retry a write once the backoff is over. `connector_backoff` is the wait after one failure.
-  - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect the connector in Admin, Connectors (check the network first for `token_refresh_failed`).
+  - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect it on the Connections card (check the network first for `token_refresh_failed`).
   - `control_state_unverified`: the control checkpoint does not verify, so nothing is routed; see `infra/control-checkpoint.md`.
   - `global_host_denied`, `connector_host_denied`, `connector_route_denied`, `operation_route_denied`: the host, method or path is outside the allowlist or the pinned manifest; re-pin after a manifest change. When SimpleFIN is refused this way and Eido's reviewed manifest is newer than the pin and covers the read, the gate turns the connector off as Needs review, and Review and re-pin on `/connectors` fixes it.
   - `write_operation_denied`: the request matches a write; the egress proxy serves reads only.
@@ -53,7 +53,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 - Symptom: starting llama from Admin answers "com.eido.llama-server is not installed; run pnpm --filter @eido/infra llama install", or "llama-server runs under launchd, on macOS only so far (#629)" on another platform.
 - Cause: the `com.eido.llama-server` LaunchAgent was never installed, or you are not on a Mac. Until a model is downloaded and the agent installed, inference is off and the stack starts without it.
-- Fix: run `pnpm --filter @eido/infra llama install`, then `pnpm --filter @eido/infra llama status`. Download and switch models from Admin, Model (or `llama fetch` and `llama use <id>`); the steps are in `infra/llama-server.md`. A model that has not passed the chat template check is refused.
+- Fix: run `pnpm --filter @eido/infra llama install`, then `pnpm --filter @eido/infra llama status`. Download and switch models on the AI model card (or `llama fetch` and `llama use <id>`); the steps are in `infra/llama-server.md`. A model that has not passed the chat template check is refused.
 
 ## Things does not answer
 

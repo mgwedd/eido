@@ -48,7 +48,7 @@ export const proposed = (over: object = {}) => ({
   intentId: "i-1",
   tier: "approval",
   state: "pending",
-  activityHref: "/activity?intent=i-1",
+  activityHref: "/?open=done&intent=i-1",
   created: true,
   kind: "email.reply",
   ...over,
@@ -76,6 +76,7 @@ export const PREPARED = "GET /api/core/replies/prepared"
 export const PROPOSE = "POST /api/core/replies/draft"
 export const NONCE = "POST /api/gate/approvals/i-1/nonce"
 export const DECIDE = "POST /api/gate/approvals/i-1/decision"
+export const TAP = "POST /api/gate/intents/i-1/tap"
 export const HISTORY = "GET /api/gate/approvals/i-1/history"
 export const ARCHIVE = "POST /api/core/mail/archive"
 export const SENDERS = "PUT /api/core/mail/senders"

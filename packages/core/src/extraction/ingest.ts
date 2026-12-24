@@ -1,5 +1,5 @@
 import type { IndexedDocument } from "../index/ingest"
-import type { InferenceQueue } from "../inference/queue"
+import type { InferenceQueue, Lane } from "../inference/queue"
 import type { ModelClient } from "../inference/types"
 import type { Extractor } from "./pipeline"
 import type { ExtractionResult } from "./types"
@@ -20,15 +20,18 @@ export function isExtractableMime(mime: string): boolean {
 }
 
 /**
- * A model client whose every call waits its turn on the queue's background lane, so a foreground
- * Ask runs before the next extraction call and is delayed by at most the call already running.
- * An aborted signal drops a call that is still queued.
+ * A model client whose every call waits its turn on one of the queue's lanes, the background one
+ * unless named, so a foreground Ask runs before the next extraction call and is delayed by at most
+ * the call already running. An aborted signal drops a call that is still queued.
  */
-export function queuedModelClient(queue: InferenceQueue): ModelClient {
+export function queuedModelClient(
+  queue: InferenceQueue,
+  lane: Lane = "background"
+): ModelClient {
   return {
     complete: (request, opts) =>
       queue.run(
-        "background",
+        lane,
         (client) =>
           client.complete(
             request,

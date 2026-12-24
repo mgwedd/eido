@@ -396,16 +396,84 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'mail.read.flags', 'apple.read.list_calendars', 'apple.read.list_events',
      'apple.read.list_reminder_lists', 'apple.read.list_reminders', 'files.list', 'files.read',
      'drive.list', 'drive.read', 'things.read.items.not_found', 'egress_allowed');`,
+  // The owner-signed access rules (ADR 0023): who gets what, for every area. Read only after their
+  // policy.set approval on target access-rules, its audit row and the chain verify, and only if it
+  // is the latest.
+  `CREATE TABLE approved_access_rules (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     payload_json TEXT NOT NULL,
+     payload_hash TEXT NOT NULL,
+     approval_id TEXT NOT NULL REFERENCES control_approvals(id)
+   ) STRICT;`,
+  // What the owner closed since they last signed a setting (ADR 0023), one row per target. It needs
+  // no signature because it can only take away; the control checkpoint covers it, so a row the gate
+  // did not write, change or remove itself denies every authority read. base_approval_id is the
+  // signature it narrows, NULL where nothing was signed yet.
+  `CREATE TABLE control_narrowed (
+     target           TEXT PRIMARY KEY,
+     payload_json     TEXT NOT NULL,
+     payload_hash     TEXT NOT NULL,
+     base_approval_id TEXT REFERENCES control_approvals(id),
+     audit_seq        INTEGER NOT NULL UNIQUE REFERENCES audit_log(seq)
+   ) STRICT;
+   CREATE TABLE access_suggestions_declined (
+     id          TEXT PRIMARY KEY,
+     declined_at TEXT NOT NULL
+   ) STRICT;`,
+  // A waiting step the owner approved with a tap (ADR 0023). It is its own table, so a tap can
+  // never be read as a signature: the executor takes one only for a kind that needs no more.
+  // `party` is who proposed an intent through a connector; NULL before this and for eido's own.
+  `CREATE TABLE tap_approvals (
+     intent_id    TEXT PRIMARY KEY REFERENCES intents (id),
+     payload_hash TEXT NOT NULL,
+     decided_at   TEXT NOT NULL
+   ) STRICT;
+   ALTER TABLE intents ADD COLUMN party TEXT;`,
+  // What the owner approved, kept with the approval (ADR 0024), so a stored intent that is altered
+  // before it runs can be compared with it and proposed again. The copy is never changed, and goes
+  // when the write is done, when the owner discards it, or with its intent. altered_resends holds
+  // the one proposal made from an altered intent's copy; its key is what makes that once only.
+  `CREATE TABLE approved_payloads (
+     intent_id    TEXT PRIMARY KEY REFERENCES intents (id) ON DELETE CASCADE,
+     payload_json TEXT NOT NULL
+   ) STRICT;
+   CREATE TRIGGER approved_payloads_no_update BEFORE UPDATE ON approved_payloads BEGIN SELECT RAISE(ABORT, 'approved_payloads is written once'); END;
+   CREATE TRIGGER approved_payloads_done AFTER UPDATE OF state ON intents WHEN NEW.state = 'executed' BEGIN DELETE FROM approved_payloads WHERE intent_id = NEW.id; END;
+   CREATE TABLE altered_resends (
+     original_id TEXT PRIMARY KEY REFERENCES intents (id),
+     intent_id   TEXT NOT NULL UNIQUE REFERENCES intents (id)
+   ) STRICT;
+   CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
+   CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
 ]
+
+/** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */
+export class ControlDbTooNew extends Error {
+  constructor(found: number) {
+    super(
+      `the control database is from a newer eido (version ${String(found)}, this one knows ${String(MIGRATIONS.length)}): update eido, or restore the backup from before the update`
+    )
+    this.name = "ControlDbTooNew"
+  }
+}
 
 function userVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get()
   return Number(row?.["user_version"] ?? 0)
 }
 
-/** Opens (creating if needed) the gate's control database and applies pending migrations. */
+/**
+ * Opens (creating if needed) the gate's control database and applies pending migrations. Refuses
+ * one from a newer eido before writing to it: an older gate would not read the settings that
+ * replaced the ones it knows, so it could serve access the owner has since closed.
+ */
 export function openControlDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
+  const found = userVersion(db)
+  if (found > MIGRATIONS.length) {
+    db.close()
+    throw new ControlDbTooNew(found)
+  }
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA journal_mode = WAL")
   for (let v = userVersion(db); v < MIGRATIONS.length; v++) {

@@ -302,7 +302,7 @@ describe("finishLockedStart (#870)", () => {
   it("logs a failed load and leaves push alone", () => {
     const s = steps(true)
     s.resume.mockImplementation(() => {
-      throw new Error("permissions.default.json is invalid")
+      throw new Error("sensitivity.default.json is invalid")
     })
     finishLockedStart(s)
     expect(s.prepare).not.toHaveBeenCalled()

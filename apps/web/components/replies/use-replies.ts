@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { goToUnlock } from "@/components/replies/parts"
+import { goToUnlock } from "@/components/approval-parts"
 import {
   approvalText,
   differenceText,
@@ -9,6 +9,7 @@ import {
   readHeld,
   recipients,
   signMessage,
+  type Held,
   type Message,
 } from "@/lib/replies/approve"
 import { refusalText, replySource } from "@/lib/replies/core"
@@ -53,7 +54,7 @@ export interface Replies {
   /** Keeps the text as a draft in the mailbox; without one, eido writes it. */
   save: (waiter: Waiter, text?: string) => void
   /** Signs the reply the gate holds, as it is on screen. */
-  approve: (waiter: Waiter, intentId: string, message: Message) => void
+  approve: (waiter: Waiter, intentId: string, held: Held) => void
   /** Reads what the gate holds. */
   read: (waiter: Waiter, intent: Intent) => void
   discard: (waiter: Waiter, intent: Intent) => void
@@ -143,9 +144,22 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
   }
 
   /** Signs what `shown` says and nothing else. */
-  const sign = async (waiter: Waiter, intentId: string, shown: Message) => {
+  const sign = async (
+    waiter: Waiter,
+    intentId: string,
+    shown: Message,
+    /** What is on screen, when that is the gate's own text. */
+    seen: Held | null
+  ) => {
     const { kind } = shown
-    setPhase(waiter, { step: "working", label: "Waiting for your passkey…" })
+    setPhase(waiter, {
+      step: "working",
+      label:
+        seen?.strength === "tap"
+          ? "Asking the gate…"
+          : "Waiting for your passkey…",
+      held: seen,
+    })
     const outcome = await signMessage(intentId, shown)
     if (outcome.status === "approved")
       return setPhase(waiter, {
@@ -266,18 +280,27 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
       })),
     send: (waiter, to, text) =>
       once(waiter, async () => {
-        setPhase(waiter, { step: "working", label: "Asking the gate…" })
+        setPhase(waiter, {
+          step: "working",
+          label: "Asking the gate…",
+          held: null,
+        })
         const intent = await propose(waiter, { body: text, send: true }, "sent")
         if (intent !== null)
           await sign(
             waiter,
             intent.intentId,
-            messageOnScreen(waiter.channel, to, text)
+            messageOnScreen(waiter.channel, to, text),
+            null
           )
       }),
     save: (waiter, text) =>
       once(waiter, async () => {
-        setPhase(waiter, { step: "working", label: "Saving the draft…" })
+        setPhase(waiter, {
+          step: "working",
+          label: "Saving the draft…",
+          held: null,
+        })
         const intent = await propose(
           waiter,
           text === undefined ? {} : { body: text, send: false },
@@ -286,15 +309,19 @@ export function useReplies(waiters: readonly Waiter[]): Replies {
         // The gate wants the owner to see this one first.
         if (intent !== null) await readInto(waiter, intent, null)
       }),
-    approve: (waiter, intentId, message) =>
-      once(waiter, () => sign(waiter, intentId, message)),
+    approve: (waiter, intentId, held) =>
+      once(waiter, () => sign(waiter, intentId, held.message, held)),
     read: (waiter, intent) =>
       once(waiter, () => readInto(waiter, intent, null)),
     discard: (waiter, intent) =>
       once(waiter, async () => {
         const { intentId, kind } = intent
         const before = phaseOf(waiter)
-        setPhase(waiter, { step: "working", label: "Discarding…" })
+        setPhase(waiter, {
+          step: "working",
+          label: "Discarding…",
+          held: before.step === "held" ? before.held : null,
+        })
         const result = await rejectIntent(intentId)
         if (result.ok) return setPhase(waiter, { ...WRITE, over: intentId })
         if (result.error.code === "unauthenticated") return goToUnlock()

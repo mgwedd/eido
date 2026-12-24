@@ -4,15 +4,18 @@
 import {
   validateGateApiError,
   validateGateBatchDecisionResult,
+  type AccessConfirm,
   type GateApiError,
   type GateBatchDecisionRequest,
   type GateBatchDecisionResult,
   type GatePrepareApproval,
 } from "@eido/schemas"
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { getEnrolledPasskey } from "@/lib/auth/passkey"
 import { buildBatchChallenge } from "@/lib/approval/challenge"
 import {
   prepareApproval,
+  strengthOf,
+  tapApproval,
   toAssertion,
   verifyPayload,
   type ApprovalFailure,
@@ -60,7 +63,12 @@ export async function prepareBatch(
 }
 
 export type BatchOutcome =
-  | { status: "approved"; result: GateBatchDecisionResult }
+  | {
+      status: "approved"
+      result: Pick<GateBatchDecisionResult, "items">
+      /** A tapped batch that stopped part way: this one and those after it still wait. */
+      stopped?: { intentId: string; message: string }
+    }
   /** The gate said no: nothing in the batch was approved. */
   | { status: "refused"; reason?: BatchReason; intentId?: string }
   /** The device did not send an approval. */
@@ -148,4 +156,46 @@ export async function signBatch(
   } catch {
     return { status: "unconfirmed" }
   }
+}
+
+/** One signature covers the batch unless every step in it needs only a tap. */
+export const batchStrength = (
+  items: readonly GatePrepareApproval[]
+): AccessConfirm =>
+  items.every((item) => strengthOf(item) === "tap") ? "tap" : "passkey"
+
+/**
+ * Approves steps that each need only a tap, one after another in the order shown. It stops at the
+ * first one the gate does not take, so nothing runs past a refusal the owner has not seen.
+ */
+export async function tapBatch(
+  items: readonly GatePrepareApproval[]
+): Promise<BatchOutcome> {
+  const done: GateBatchDecisionResult["items"] = []
+  for (const item of items) {
+    const result = await tapApproval(item)
+    if (result.ok) {
+      const { execution } = result.value
+      done.push({
+        intentId: item.intentId,
+        ...(execution === undefined ? {} : { execution }),
+      })
+      continue
+    }
+    const { code, message } = result.error
+    if (code === "unauthenticated") return { status: "unauthenticated" }
+    if (done.length > 0)
+      return {
+        status: "approved",
+        result: { items: done },
+        stopped: { intentId: item.intentId, message },
+      }
+    if (code === "payload_changed")
+      return { status: "payload_changed", intentId: item.intentId }
+    // No answer came back: the step may have run.
+    return code === "network" || code === "invalid_response"
+      ? { status: "unconfirmed" }
+      : { status: "refused", intentId: item.intentId }
+  }
+  return { status: "approved", result: { items: done } }
 }

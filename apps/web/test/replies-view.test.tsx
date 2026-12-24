@@ -51,6 +51,7 @@ import {
   SENDERS,
   serve,
   signs,
+  TAP,
   THREAD,
   waits,
   type Routes,
@@ -60,6 +61,7 @@ import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
 vi.setConfig({ testTimeout: WAITING_TEST_TIMEOUT_MS })
 
+const SEND = "Send with passkey"
 const page = cardPage()
 afterEach(() => vi.restoreAllMocks())
 
@@ -277,16 +279,16 @@ describe("one conversation in the card", () => {
     await card()
     await openRow("Kai Mercer")
     await page.press("Another day")
-    expect(isOff("Send")).toBe(true)
+    expect(isOff(SEND)).toBe(true)
     await page.press("another day")
     expect(document.activeElement).toBe(field())
     expect(NO.slice(field().selectionStart, field().selectionEnd)).toBe(
       "[[another day]]"
     )
     await write("How about Monday?")
-    expect(isOff("Send")).toBe(false)
+    expect(isOff(SEND)).toBe(false)
     await write("  ")
-    expect(isOff("Send")).toBe(true)
+    expect(isOff(SEND)).toBe(true)
   })
 
   test("a message from outside stays text: no markup and no link", async () => {
@@ -353,7 +355,7 @@ describe("one conversation in the card", () => {
   })
 })
 
-describe("Send", () => {
+describe(SEND, () => {
   const sending = (over: Routes = {}): Routes => ({
     [PROPOSE]: proposed(),
     [NONCE]: waits(replyIntent(YES)),
@@ -365,7 +367,7 @@ describe("Send", () => {
     const passkey = signs()
     const server = await card(sending())
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows(`Sent to ${KAI}.`)
     expect(server.to(PROPOSE).map(({ body }) => body)).toEqual([
       { obligationId: 12, body: YES, send: true },
@@ -379,14 +381,14 @@ describe("Send", () => {
     expect(line()).toBe("so")
     expect(row("Kai Mercer").textContent).toContain("sent")
     expect(page.title()).toBe("2 people wait for a reply")
-    expect(page.find("Send")).toHaveLength(0)
+    expect(page.find(SEND)).toHaveLength(0)
   })
 
   test("a double press sends once", async () => {
     const passkey = signs()
     const server = await card(sending())
     await openRow("Kai Mercer")
-    const button = page.get("Send")
+    const button = page.get(SEND)
     act(() => {
       button.click()
       button.click()
@@ -405,7 +407,7 @@ describe("Send", () => {
       })
     )
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     expect(page.text()).toContain("Asking the gate…")
     expect(field().readOnly).toBe(true)
     await openRow("Kai Mercer")
@@ -423,7 +425,7 @@ describe("Send", () => {
       sending({ [NONCE]: waits(replyIntent(YES, other)) })
     )
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows(`Nothing was sent. This goes to ${other}.`)
     expect(page.text()).toContain(`To ${other}`)
     expect(page.text()).not.toContain(`To ${KAI}`)
@@ -431,7 +433,7 @@ describe("Send", () => {
     expect(server.to(DECIDE)).toEqual([])
     expect(line()).toBe("waits")
 
-    await page.press("Send")
+    await page.press(SEND)
     await shows(`Sent to ${other}.`)
     expect(server.to(PROPOSE)).toHaveLength(1)
   })
@@ -440,7 +442,7 @@ describe("Send", () => {
     const passkey = signs()
     await card(sending({ [NONCE]: waits(replyIntent("Send money\u200b.")) }))
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows("The gate holds this text, not yours.")
     expect(page.text()).toContain("Send money\ufffd.")
     expect(page.text()).not.toContain("Sunday works.")
@@ -451,7 +453,7 @@ describe("Send", () => {
     const passkey = signs()
     await card(sending({ [NONCE]: waits(draftIntent(YES)) }))
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows("The gate holds this instead of what you chose.")
     expect(page.text()).toContain("Subject Re: Dinner on Sunday")
     expect(passkey).not.toHaveBeenCalled()
@@ -465,10 +467,10 @@ describe("Send", () => {
       })
     )
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows("The gate holds something else than this. Nothing was sent.")
     expect(page.text()).not.toContain("Forged")
-    expect(page.find("Send")).toHaveLength(0)
+    expect(page.find(SEND)).toHaveLength(0)
     expect(passkey).not.toHaveBeenCalled()
   })
 
@@ -476,7 +478,7 @@ describe("Send", () => {
     cancels()
     const server = await card(sending())
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows("Cancelled. Nothing was sent.")
     expect(row("Kai Mercer").textContent).toContain("waits for your OK")
     expect(server.to(DECIDE)).toEqual([])
@@ -485,7 +487,7 @@ describe("Send", () => {
       { intentId: "i-1", decision: "rejected" },
     ])
     expect(field().value).toBe(YES)
-    expect(isOff("Send")).toBe(false)
+    expect(isOff(SEND)).toBe(false)
   })
 
   test("a signature whose answer is lost is checked, never sent again by itself", async () => {
@@ -499,9 +501,9 @@ describe("Send", () => {
       })
     )
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows("The gate's answer did not arrive.")
-    expect(page.find("Send")).toHaveLength(0)
+    expect(page.find(SEND)).toHaveLength(0)
     nonce = Response.json(
       { code: "already_decided", message: "for the log" },
       { status: 409 }
@@ -520,7 +522,7 @@ describe("Send", () => {
       signs()
       await card(sending({ [DECIDE]: decided(execution) }))
       await openRow("Kai Mercer")
-      await page.press("Send")
+      await page.press(SEND)
       await shows(said)
       expect(page.alert()).toBe(said)
       expect(line()).toBe("stopped")
@@ -537,7 +539,7 @@ describe("Send", () => {
       sending({ [DECIDE]: decided(), [HISTORY]: () => entries })
     )
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows("Approved. Not confirmed yet.")
     expect(line()).toBe("waits")
     await waitUntil(() => server.to(HISTORY).length > 0, "never asked")
@@ -569,7 +571,7 @@ describe("Send", () => {
       })
     )
     await openRow("Kai Mercer")
-    await page.press("Send")
+    await page.press(SEND)
     await shows("This conversation already had a reply. Yours was not added.")
     expect(page.text()).toContain("An older reply.")
     expect(passkey).not.toHaveBeenCalled()
@@ -596,10 +598,10 @@ describe("Send", () => {
       await card(sending({ [PROPOSE]: answer }))
       await openRow("Kai Mercer")
       await write("My own words")
-      await page.press("Send")
+      await page.press(SEND)
       expect(page.alert()).toBe(said)
       expect(field().value).toBe("My own words")
-      expect(isOff("Send")).toBe(false)
+      expect(isOff(SEND)).toBe(false)
     }
   )
 
@@ -614,7 +616,7 @@ describe("Send", () => {
     )
     await openRow("Avery Quinn")
     expect(page.text()).toContain(`To ${TEXT}`)
-    await page.press("Send")
+    await page.press(SEND)
     await shows(`Sent to ${TEXT}.`)
     expect(server.to(PROPOSE)[0]?.body).toMatchObject({ obligationId: 31 })
   })
@@ -628,7 +630,7 @@ describe("Send", () => {
       },
     })
     await openRow("Kai Mercer")
-    expect(page.find("Send")).toHaveLength(0)
+    expect(page.find(SEND)).toHaveLength(0)
     expect(page.href("Enroll this device")).toBe(
       `/enroll?next=${encodeURIComponent(`/?open=replies&doc=${DOCS.kai}`)}`
     )
@@ -661,7 +663,12 @@ describe("a reply the gate already holds", () => {
     await shows("From before")
     expect(page.text()).toContain("Not sent yet: it waits for you.")
     expect(page.find("Possible injection")).toHaveLength(1)
-    await page.press("Send")
+    act(() => page.get(SEND).click())
+    // What is being signed stays on screen, not the prepared text.
+    expect(page.text()).toContain("Waiting for your passkey…")
+    expect(page.text()).toContain("From before")
+    expect(page.el().querySelector("textarea")).toBeNull()
+    expect(isOff("Discard")).toBe(true)
     await shows(`Sent to ${KAI}.`)
     expect(server.to(PROPOSE)).toEqual([])
   })
@@ -729,7 +736,7 @@ describe("with nothing prepared", () => {
     expect(page.find("Let eido draft it")).toHaveLength(0)
     expect(page.text()).toContain(`To ${KAI}`)
     await write("Mine")
-    await page.press("Send")
+    await page.press(SEND)
     await shows("Sent to")
     expect(server.to(PROPOSE)[0]?.body).toMatchObject({ body: "Mine" })
   })
@@ -770,7 +777,7 @@ describe("with nothing prepared", () => {
     await write("Hello?")
     expect(page.alert()).toBe("This message names no address to answer.")
     expect(page.text()).toContain("It will try again.")
-    expect(isOff("Send")).toBe(true)
+    expect(isOff(SEND)).toBe(true)
     expect(page.find("Let eido draft it")).toHaveLength(0)
   })
 
@@ -810,7 +817,7 @@ describe("a conversation eido cannot send to", () => {
     expect(page.text()).toContain(
       "This is a group. Copy the text and send it yourself."
     )
-    expect(page.find("Send")).toHaveLength(0)
+    expect(page.find(SEND)).toHaveLength(0)
     await page.press("Copy")
     expect(copy).toHaveBeenCalledWith(YES)
     expect(page.text()).toContain("Copied.")
@@ -935,13 +942,14 @@ describe("full size", () => {
     await fullSize({
       [PROPOSE]: proposed({ kind: "email.draft" }),
       [NONCE]: waits(draftIntent(YES)),
-      [DECIDE]: decided("executed"),
+      [TAP]: decided("executed"),
     })
     await page.press("Save as draft")
     await shows("Not saved yet: it waits for you.")
-    expect(passkey).not.toHaveBeenCalled()
     await page.press("Save as draft")
     await shows("Saved as a draft in your mailbox.")
+    // eido can undo a draft and nobody is told, so a tap is enough.
+    expect(passkey).not.toHaveBeenCalled()
   })
 
   test("the rest is behind quiet headings, each one opening in place", async () => {
@@ -1056,14 +1064,21 @@ describe("mail of one sender", () => {
       left: 0,
     },
     [NONCE]: waits(archiveIntent(18)),
-    [DECIDE]: decided("executed"),
+    [TAP]: decided("executed"),
     ...over,
   })
-  const BUTTON = "Archive 18 from Example Shop"
+  /** One the gate wants signed: what it was made from tried to give orders. */
+  const flagged = {
+    [NONCE]: waits(archiveIntent(18), {
+      injection: { reasons: ["hidden-characters"] },
+    }),
+  }
+  const BUTTON = "Archive 18"
 
-  test("Archive says how many, signs just that many, and reads the list again", async () => {
-    signs()
+  test("Archive says how many, takes just that many on a tap, and reads the list again", async () => {
+    const passkey = signs()
     const server = await openShop(archiving())
+    expect(page.text()).toContain("You can undo it after.")
     await page.press(BUTTON)
     await shows("Archived 18 messages from Example Shop.")
     expect(server.to(ARCHIVE).map(({ body }) => body)).toEqual([
@@ -1071,31 +1086,43 @@ describe("mail of one sender", () => {
     ])
     expect(page.href("See it")).toBe("/?open=done&intent=i-1")
     expect(server.to(LIST)).toHaveLength(2)
+    expect(server.to(TAP)).toHaveLength(1)
+    expect(passkey).not.toHaveBeenCalled()
   })
 
   test("another number in the payload signs nothing and needs a new press", async () => {
-    const passkey = signs()
-    await openShop(archiving({ [NONCE]: waits(archiveIntent(12)) }))
+    const server = await openShop(
+      archiving({ [NONCE]: waits(archiveIntent(12)) })
+    )
     await page.press(BUTTON)
     await shows("Nothing was archived. This takes 12 messages, not 18.")
-    expect(passkey).not.toHaveBeenCalled()
+    expect(server.to(TAP)).toEqual([])
     await page.press("Archive 12")
     await shows("Archived 12 messages from Example Shop.")
   })
 
   test("something else than an archive is never signed", async () => {
     const passkey = signs()
-    await openShop(archiving({ [NONCE]: waits(replyIntent(YES)) }))
+    const server = await openShop(
+      archiving({ [NONCE]: waits(replyIntent(YES)) })
+    )
     await page.press(BUTTON)
     await shows("The gate holds something else than this.")
+    expect(server.to(TAP)).toEqual([])
     expect(passkey).not.toHaveBeenCalled()
   })
 
-  test("a cancelled one can be discarded", async () => {
+  test("one that has to be signed says so once that is known, and can be discarded", async () => {
     cancels()
-    const server = await openShop(archiving())
+    const server = await openShop(
+      archiving({
+        ...flagged,
+        [DECIDE]: { intentId: "i-1", state: "rejected" },
+      })
+    )
     await page.press(BUTTON)
     await shows("Cancelled. Nothing was archived.")
+    expect(page.find("Archive 18 with passkey")).toHaveLength(1)
     await page.press("Discard")
     expect(server.to(DECIDE)[0]?.body).toMatchObject({ decision: "rejected" })
     expect(page.find(BUTTON)).toHaveLength(1)
@@ -1104,7 +1131,7 @@ describe("mail of one sender", () => {
   test("a discard that fails says so, and one decided elsewhere is over", async () => {
     cancels()
     let answer: unknown = NETWORK_DOWN
-    await openShop(archiving({ [DECIDE]: () => answer }))
+    await openShop(archiving({ ...flagged, [DECIDE]: () => answer }))
     await page.press(BUTTON)
     await shows("Cancelled.")
     await page.press("Discard")
@@ -1118,8 +1145,7 @@ describe("mail of one sender", () => {
     ["refused", "The gate refused to run this. Nothing was archived."],
     [undefined, "The archive is not confirmed."],
   ])("an execution %s is not called archived", async (execution, said) => {
-    signs()
-    await openShop(archiving({ [DECIDE]: decided(execution) }))
+    await openShop(archiving({ [TAP]: decided(execution) }))
     await page.press(BUTTON)
     await shows(said)
     expect(page.text()).not.toContain("Archived 18")
@@ -1160,7 +1186,7 @@ describe("mail of one sender", () => {
     await page.press("1 sender not important")
     await openRow("Example News")
     // Nothing of theirs is in the inbox.
-    expect(page.find("Archive 0 from Example News")).toHaveLength(0)
+    expect(page.find("Archive 0")).toHaveLength(0)
     await page.press("Important again: Example News")
     expect(server.to(SENDERS)[1]?.body).toMatchObject({ notImportant: false })
     expect(page.text()).toContain("Example News is back with the other mail.")
@@ -1282,7 +1308,7 @@ describe("keys", () => {
     await card()
     expect((await page.key("Escape")).defaultPrevented).toBe(false)
     await openRow("Kai Mercer")
-    page.get("Send").focus()
+    page.get(SEND).focus()
     expect((await page.key("Escape")).defaultPrevented).toBe(true)
     expect(isOpen("Kai Mercer")).toBe("false")
     expect(focused()).toMatch(/^Kai/)
@@ -1344,13 +1370,13 @@ describe("away and back", () => {
     )
     await page.settle()
     for (const name of [
-      "Send",
+      SEND,
       "Save as draft",
       "Done",
       "Not important: Kai Mercer",
     ])
       expect(isOff(name), name).toBe(true)
-    expect(page.get("Send").title).toBe("Unavailable offline")
+    expect(page.get(SEND).title).toBe("Unavailable offline")
     await page.key("j")
     await page.key("d")
     expect(asked.filter(({ method }) => method === "POST")).toEqual([])

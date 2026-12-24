@@ -32,11 +32,11 @@ test("posts the extraction id as JSON to core's confirm-card route", async () =>
   expect(JSON.parse(bodyOf(init))).toEqual({ extractionId: 17 })
 })
 
-test("a new card (201) opens at the queue link core returned", async () => {
+test("a new card (201) names the intent whose card waits", async () => {
   stub(() => Response.json(confirmCardResponse, { status: 201 }))
   expect(await requestConfirmCard(17)).toEqual({
     status: "opened",
-    queueHref: "/queue?intent=intent-extraction-fixture",
+    intentId: "intent-extraction-fixture",
   })
 })
 
@@ -46,7 +46,7 @@ test("an existing card (200) opens the same way", async () => {
   )
   expect(await requestConfirmCard(17)).toEqual({
     status: "opened",
-    queueHref: "/queue?intent=intent-extraction-fixture",
+    intentId: "intent-extraction-fixture",
   })
 })
 
@@ -55,18 +55,15 @@ test("a 401 reports an expired session", async () => {
   expect(await requestConfirmCard(17)).toEqual({ status: "unauthenticated" })
 })
 
-test.each([422, 503])(
-  "a %i error fails without a queue link",
-  async (status) => {
-    stub(() =>
-      Response.json(
-        { error: { code: "gate_unavailable", message: "Lorem ipsum" } },
-        { status }
-      )
+test.each([422, 503])("a %i error fails without an intent", async (status) => {
+  stub(() =>
+    Response.json(
+      { error: { code: "gate_unavailable", message: "Lorem ipsum" } },
+      { status }
     )
-    expect(await requestConfirmCard(17)).toEqual({ status: "failed" })
-  }
-)
+  )
+  expect(await requestConfirmCard(17)).toEqual({ status: "failed" })
+})
 
 test("a 404 says there is nothing left to confirm", async () => {
   stub(() =>

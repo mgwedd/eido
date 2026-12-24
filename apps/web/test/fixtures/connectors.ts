@@ -115,10 +115,6 @@ const gmailNoEntity: SyncOutcome = {
   reason: "entity_required",
 }
 
-const driveNoEntity: SyncOutcome = { ...gmailNoEntity, name: "drive" }
-
-const protonNoEntity: SyncOutcome = { ...gmailNoEntity, name: "proton-mail" }
-
 const thingsRunFailed: SyncOutcome = {
   name: "things",
   outcome: "failed",
@@ -136,14 +132,12 @@ export {
   driveDisabled,
   driveDrifted,
   filesUnavailable,
-  driveNoEntity,
   gmail,
   gmailNoEntity,
   gmailSynced,
   protonCalendarOpen,
   macOfflineConnectors,
   protonMailOpen,
-  protonNoEntity,
   sharedBridgeOpen,
   thingsRunFailed,
   thingsUnavailable,

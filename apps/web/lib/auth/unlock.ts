@@ -8,6 +8,8 @@ import {
 } from "@eido/schemas"
 import { allowedCredentials, fromBase64url } from "@/lib/approval/challenge"
 import { toAssertion } from "@/lib/approval/sign"
+import { getPasskey } from "@/lib/auth/passkey"
+import { openCardHref } from "@/lib/open-cards"
 
 const GATE_URL = "/api/gate"
 const SAFE_NEXT_ORIGIN = "http://eido.invalid"
@@ -26,7 +28,7 @@ export function checkEnvironment(
 
 /**
  * The page to return to after unlocking. Only a path on this origin is followed: anything
- * else (another host, a protocol-relative URL, the unlock page itself) falls back to Today.
+ * else (another host, a protocol-relative URL, the unlock page itself) falls back to the chat.
  */
 export function safeNext(next: string | undefined): string {
   if (next === undefined || !next.startsWith("/")) return "/"
@@ -44,9 +46,13 @@ export function safeNext(next: string | undefined): string {
   return url.pathname + url.search + url.hash
 }
 
-/** The unlock page for a session that ended on `from` (a path and query on this origin). */
+/**
+ * The unlock page for a session that ended on `from` (a path and query on this origin). The chat
+ * keeps its address clean, so its newest open card is what to come back to.
+ */
 export function expiredUnlockUrl(from: string): string {
-  return `/unlock?next=${encodeURIComponent(safeNext(from))}&expired=1`
+  const next = from === "/" ? openCardHref() : safeNext(from)
+  return `/unlock?next=${encodeURIComponent(next)}&expired=1`
 }
 
 export type StatusResult =
@@ -136,7 +142,7 @@ export async function unlock(): Promise<UnlockResult> {
 
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.get({
+    credential = await getPasskey({
       publicKey: {
         challenge: fromBase64url(options.challenge).buffer as ArrayBuffer,
         rpId: options.rpId,

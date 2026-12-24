@@ -182,12 +182,12 @@ describe("proposedMessage", () => {
         kind: "things.add_todo",
         tier: "auto" as const,
         state,
-        activityHref: "/activity?intent=i",
+        activityHref: "/?open=done&intent=i",
       }))
     expect(proposedMessage(states("executed"))).toBe("1 done")
     expect(
       proposedMessage(states("pending", "executed", "pending", "failed"))
-    ).toBe("1 done · 2 sent to the Queue · 1 did not go through")
+    ).toBe("1 done · 2 sent for your approval · 1 did not go through")
     expect(proposedMessage(states("rejected"))).toBe("1 not allowed")
   })
 })

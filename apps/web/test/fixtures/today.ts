@@ -62,7 +62,7 @@ const confirmCardResponse = {
   intentId: "intent-extraction-fixture",
   field: "amount",
   created: true,
-  queueHref: "/queue?intent=intent-extraction-fixture",
+  queueHref: "/?open=waiting&intent=intent-extraction-fixture",
 } as const satisfies CoreApiConfirmCardResponse
 
 export { NOW, pendingIntents, briefWith, confirmCardResponse }

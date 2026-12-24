@@ -90,7 +90,7 @@ export function itemText(execution: ItemExecution): string {
   if (execution === undefined) return "Approved."
   if (execution === "executed") return "Done."
   if (execution === "running")
-    return "Approved and still running. If it does not finish, Activity lists it under Did not run."
+    return "Approved and still running. If it does not finish, What eido did lists it."
   return OUTCOME_TEXT[execution]
 }
 
@@ -132,4 +132,4 @@ export function refusalText(reason?: BatchReason, title?: string): string {
 }
 
 export const UNCONFIRMED_TEXT =
-  "The gate's answer did not arrive, so the proposals may or may not be approved. Check the queue and Activity before trying again. Nothing runs twice."
+  "The gate's answer did not arrive, so the proposals may or may not be approved. Look at the list and What eido did before trying again. Nothing runs twice."

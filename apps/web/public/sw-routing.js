@@ -24,14 +24,19 @@ var SENSITIVE_SEGMENTS = [
   "inference",
   // Messages conversation metadata reaches the phone the same way (#1147).
   "messages",
+  // Approving a step with a tap (ADR 0023).
+  "tap",
   "backup",
   "permissions",
-  // The assistant connector's signed access table (ADR 0019).
-  "assistant",
+  // Who gets what, and the names, addresses and topics in it (ADR 0023).
+  "access",
+  "control",
   // The Proton Pass settings and item titles (ADR 0021).
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
+  // Which items hold a password someone wrote down (ADR 0023).
+  "password-notice",
   "push",
   "approve",
   "sign",
@@ -50,15 +55,23 @@ var SENSITIVE_SEGMENTS = [
 ]
 
 var NETWORK_ONLY_PATHS = ["/healthz", "/sw.js", "/sw-routing.js"]
-var APPROVAL_QUEUE_URL = "/queue"
+// Each alert opens one card of the chat, or the sign-in page. The kinds are named in lib/things.ts.
+var APPROVAL_QUEUE_URL = "/?open=waiting"
 var PUSH_TITLE = "Eido approval queue"
 var SIGN_IN_URL = "/unlock"
 var RECOVERY_TITLE = "Eido recovery started"
-var ACTIVITY_URL = "/activity"
+var ACTIVITY_URL = "/?open=done"
 var EXECUTION_TITLE = "Eido"
-var CONNECTORS_URL = "/connectors"
+var CONNECTORS_URL = "/?open=connections"
 var CONNECTOR_TITLE = "Eido"
 var CONNECTOR_BODY = "A connector stopped and needs you. Tap to fix it."
+// The only addresses a tapped alert may open, and for those in the chat the card each one names.
+var ALERT_KINDS = {
+  "/?open=waiting": "waiting",
+  "/?open=done": "done",
+  "/?open=connections": "connections",
+  "/unlock": null,
+}
 // One tag per type of push, so a new alert takes the place of the last one of its type. The app
 // closes the queue's by its tag (lib/queue/app-badge.ts names the same one).
 var QUEUE_TAG = "eido-queue"
@@ -115,6 +128,24 @@ function classifyRequest(request) {
   return "network-only"
 }
 
+/**
+ * The key a page load is kept under. The chat is one page whatever its address asks it to open, so
+ * it is kept once, under "/", and no address with what the owner looked at is stored.
+ */
+function pageCacheKey(url) {
+  var parsed = new URL(url)
+  return parsed.pathname === "/" ? "/" : url
+}
+
+/** What a tapped alert does: the address to open, and the card a chat already open shows. */
+function alertTarget(url) {
+  var known =
+    typeof url === "string" &&
+    Object.prototype.hasOwnProperty.call(ALERT_KINDS, url)
+  var path = known ? url : APPROVAL_QUEUE_URL
+  return { path: path, kind: ALERT_KINDS[path] }
+}
+
 /** Only complete, same-origin, cacheable responses are stored. */
 function isCacheableResponse(response) {
   if (response.status !== 200 || response.type !== "basic") return false
@@ -127,8 +158,8 @@ function isCacheableResponse(response) {
  * execution alert {v:1,execution:"refused"|"failed"|"unknown"} or the stopped connector alert
  * {v:1,connector:"stopped"}. Any other shape returns null. The recovery alert has a fixed
  * title, no body, and opens the sign-in page. The execution alert has fixed copy per outcome
- * and opens the activity page. The connector alert has fixed copy and opens the connectors
- * page. Only the pending count sets `badge`, the number for the app's icon.
+ * and opens what eido did. The connector alert has fixed copy and opens the connections.
+ * Only the pending count sets `badge`, the number for the app's icon.
  */
 function notificationForPush(payload) {
   var message

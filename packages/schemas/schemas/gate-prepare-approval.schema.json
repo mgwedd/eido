@@ -70,6 +70,10 @@
       "description": "`gate` when the gate wrote the rationale itself, as it does for everything a remote assistant proposes. Absent when the model wrote it.",
       "const": "gate"
     },
+    "confirm": {
+      "description": "`passkey` when this one is always signed, whatever its kind: it is what the owner had approved of an altered change (ADR 0024).",
+      "const": "passkey"
+    },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
     }

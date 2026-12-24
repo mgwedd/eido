@@ -89,6 +89,35 @@ unix("createAssistantWorkClient", () => {
     expect(await client.next()).toEqual([])
   }, 30_000)
 
+  test("hands on the access rules a poll carries, and only those", async () => {
+    const access = {
+      layers: [{ dial: 3, groups: [], lines: [] }],
+      terms: [{ subject: "health", words: ["surgery"] }],
+    }
+    const polls: object[] = [{ jobs: [], access }, { jobs: [] }]
+    const dir = mkdtempSync(join(tmpdir(), "work-client-"))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const socketPath = socketAddress(dir, "gate.sock")
+    const server = createGateServer(
+      "test",
+      () => ({ status: 200, body: polls.shift() }),
+      () => undefined
+    )
+    await listen(server, socketPath, 0o600)
+    cleanups.push(async () => {
+      server.closeAllConnections()
+      await close(server)
+    })
+    const heard: unknown[] = []
+    const client = createAssistantWorkClient({
+      socketPath,
+      onAccess: (given) => heard.push(given),
+    })
+    await client.next()
+    await client.next()
+    expect(heard).toEqual([access])
+  }, 30_000)
+
   test("rejects with 404 when the gate runs without the assistant, or the job is gone", async () => {
     const client = createAssistantWorkClient({
       socketPath: await gate(undefined),

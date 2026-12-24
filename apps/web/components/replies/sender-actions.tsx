@@ -1,18 +1,25 @@
 "use client"
 
 import * as React from "react"
-import type { CoreApiMailSender } from "@eido/schemas"
+import {
+  confirmFor,
+  type AccessConfirm,
+  type CoreApiMailSender,
+} from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { AuthenticatorIcon } from "@/components/authenticator-icon"
-import { goToUnlock, Note } from "@/components/replies/parts"
-import type { Signing } from "@/components/replies/reply-box"
+import { goToUnlock } from "@/components/approval-parts"
+import { Note } from "@/components/replies/parts"
+import { ApproveButton, type Signing } from "@/components/replies/reply-box"
 import { approvalText, signArchive } from "@/lib/replies/approve"
 import { markSender, proposeArchive, refusalText } from "@/lib/replies/core"
 import { phaseOfIntent } from "@/lib/replies/phase"
 import { archiveCount, archiveLabel, count } from "@/lib/replies/waiter"
 import { rejectIntent } from "@/lib/queue/api"
+import { thingHref } from "@/lib/things"
 
 const QUIET = "min-h-11 px-3 text-muted-foreground"
+/** What the button says it takes, before the gate has the archive. */
+const ARCHIVE = confirmFor("email.archive", false)
 const NOTHING = "Nothing was archived."
 
 /** Said above the list, since what it is about may have left the list. */
@@ -27,7 +34,13 @@ type Archive =
   | { step: "idle"; note: string | null }
   | { step: "working" }
   /** The gate holds an archive of `count` messages, and nothing is signed. */
-  | { step: "held"; intentId: string; count: number; note: string }
+  | {
+      step: "held"
+      intentId: string
+      count: number
+      strength: AccessConfirm
+      note: string
+    }
 
 /** What can be done about everything one sender sends. */
 export function SenderActions({
@@ -74,13 +87,18 @@ export function SenderActions({
     onSaid({ text: "This was already decided.", alert: true, intentId })
   }
 
-  const sign = async (intentId: string, shown: number) => {
+  const approve = async (
+    intentId: string,
+    shown: number,
+    strength: AccessConfirm
+  ) => {
     const outcome = await signArchive(intentId, shown)
     if (outcome.status === "different")
       return setArchive({
         step: "held",
         intentId,
         count: outcome.count,
+        strength: outcome.strength,
         note: `${NOTHING} This takes ${count(outcome.count, "message")}, not ${String(shown)}. Press again if that is right.`,
       })
     if (outcome.status === "failed") {
@@ -90,6 +108,7 @@ export function SenderActions({
         step: "held",
         intentId,
         count: shown,
+        strength: outcome.strength ?? strength,
         note: approvalText(outcome.code, NOTHING),
       })
     }
@@ -125,7 +144,7 @@ export function SenderActions({
       }
       const { intentId, state } = answer.value
       const { step } = phaseOfIntent({ intentId, state })
-      if (step === "held") return sign(intentId, archiveCount(from))
+      if (step === "held") return approve(intentId, archiveCount(from), ARCHIVE)
       if (step === "done") return decided(intentId)
       setArchive({
         step: "idle",
@@ -172,45 +191,46 @@ export function SenderActions({
     archive.step === "working"
       ? null
       : (archive.note ?? (marking.step === "failed" ? marking.note : null))
-  const off = signing.offline || archive.step === "working"
+  const returnTo = thingHref("replies", {})
   return (
     <div className="flex flex-col gap-2">
       <div className="-mx-3 flex flex-wrap items-center">
         {canArchive ? (
           archive.step === "held" ? (
             <>
-              <Button
+              <ApproveButton
                 variant="ghost"
                 className={QUIET}
-                disabled={off}
-                onClick={() =>
-                  once(() => sign(archive.intentId, archive.count))
+                action={`Archive ${String(archive.count)}`}
+                strength={archive.strength}
+                signing={signing}
+                returnTo={returnTo}
+                onConfirm={() =>
+                  once(() =>
+                    approve(archive.intentId, archive.count, archive.strength)
+                  )
                 }
-              >
-                <AuthenticatorIcon />
-                Archive {archive.count}
-              </Button>
+              />
               <Button
                 variant="ghost"
                 className={QUIET}
-                disabled={off}
+                disabled={signing.offline}
                 onClick={() => discard(archive)}
               >
                 Discard
               </Button>
             </>
           ) : (
-            <Button
+            <ApproveButton
               variant="ghost"
               className={QUIET}
-              disabled={off || signing.enrolled === false}
-              aria-busy={archive.step === "working"}
-              aria-label={`${archiveLabel(sender)} from ${name}`}
-              onClick={() => start(sender)}
-            >
-              <AuthenticatorIcon />
-              {archiveLabel(sender)}
-            </Button>
+              action={archiveLabel(sender)}
+              strength={ARCHIVE}
+              signing={signing}
+              returnTo={returnTo}
+              busy={archive.step === "working"}
+              onConfirm={() => start(sender)}
+            />
           )
         ) : null}
         {marking.step === "sure" ? null : (

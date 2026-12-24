@@ -39,7 +39,7 @@ Open Settings, Proton Pass.
 3. For each vendor, pick the item and the field, then sign.
 4. Press "Test". It reads each key once and says whether it worked.
 
-A vendor with no item keeps using the key typed on Admin, Inference, if there is one. A vendor with an item never does: if Pass cannot be read, the request runs on the local model.
+A vendor with no item keeps using the key typed on the AI model card, if there is one. A vendor with an item never does: if Pass cannot be read, the request runs on the local model.
 
 ## Turning it off
 

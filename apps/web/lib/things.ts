@@ -200,6 +200,7 @@ export const THINGS = [
       "claude access",
     ],
     words: "access permissions rules claude privacy dial",
+    params: ["review"],
     full: true,
   },
   {
@@ -222,12 +223,14 @@ export const THINGS = [
     kind: "folders-review",
     title: "Review folders",
     icon: FolderOpen,
+    params: ["list"],
     full: true,
   },
   {
     kind: "messages",
     title: "Messages",
     icon: MessageSquare,
+    params: ["saved"],
     full: true,
   },
   {
@@ -285,7 +288,15 @@ export const THINGS = [
     words: "admin status backups restart logs version start stop",
     full: true,
   },
-  { kind: "dev", title: "Developer", icon: Terminal, full: true },
+  {
+    kind: "dev",
+    title: "Developer",
+    group: "settings",
+    icon: Terminal,
+    phrases: ["developer", "troubleshooting"],
+    words: "dev diagnostics logs traces",
+    full: true,
+  },
   {
     kind: "recovery",
     title: "Recovery",
@@ -308,6 +319,8 @@ export const GROUP_TITLES: Readonly<Record<ThingGroup, string>> = {
   change: "Change",
   settings: "Settings",
 }
+
+const GROUPS: readonly ThingGroup[] = ["now", "find", "change", "settings"]
 
 const BY_KIND: ReadonlyMap<string, Thing> = new Map(
   THINGS.map((thing): [string, Thing] => [thing.kind, thing])
@@ -337,17 +350,36 @@ export function thingHref(
 
 export type OpenThing = { kind: ThingKind; params: ThingParams; full: boolean }
 
-/** The thing an address opens, with only the parameters its row lists. */
-export function openedThing(search: string): OpenThing | null {
-  const query = new URLSearchParams(search)
-  const kind = query.get("open")
-  if (kind === null || !isThingKind(kind)) return null
+/** Only the parameters the thing's row lists, from an address's query. */
+export function paramsOf(kind: ThingKind, query: URLSearchParams): ThingParams {
   const params: Record<string, string> = {}
   for (const name of thingOf(kind).params ?? []) {
     const value = query.get(name)
     if (value !== null) params[name] = value
   }
-  return { kind, params, full: query.get("full") === "1" }
+  return params
+}
+
+/** The thing an address opens, with only the parameters its row lists. */
+export function openedThing(search: string): OpenThing | null {
+  const query = new URLSearchParams(search)
+  const kind = query.get("open")
+  if (kind === null || !isThingKind(kind)) return null
+  return {
+    kind,
+    params: paramsOf(kind, query),
+    full: query.get("full") === "1",
+  }
+}
+
+/** The address of one conversation in the chat; the main one has none of its own. */
+export function threadHref(id: string): string {
+  return `/?${new URLSearchParams({ thread: id }).toString()}`
+}
+
+/** Two cards show the same thing when this is the same: one card of each kind, one per document. */
+export function thingKey(kind: ThingKind, params: ThingParams): string {
+  return kind === "document" ? `document ${params["id"] ?? ""}` : kind
 }
 
 /** A message as phrases are compared: case, punctuation, courtesy and eido's name do not count. */
@@ -372,4 +404,35 @@ const PHRASES: ReadonlyMap<string, ThingKind> = new Map(
 /** The thing a whole message asks for, or null when it is a question for the assistant. */
 export function thingAskedFor(message: string): ThingKind | null {
   return PHRASES.get(plain(message)) ?? null
+}
+
+/** The things this build can open. The developer panel is in some builds only. */
+export function canOpen(kind: ThingKind, devPanel: boolean): boolean {
+  return kind !== "dev" || devPanel
+}
+
+const FOUND_BY: ReadonlyMap<ThingKind, string> = new Map(
+  THINGS.map((thing: Thing): [ThingKind, string] => [
+    thing.kind,
+    plain([thing.title, ...(thing.phrases ?? []), thing.words].join(" ")),
+  ])
+)
+
+/** The Everything list for what is typed: every word has to be in the title, a phrase or the words. */
+export function findThings(
+  query: string,
+  devPanel: boolean
+): { group: ThingGroup; things: Thing[] }[] {
+  const words = plain(query)
+    .split(" ")
+    .filter((word) => word !== "")
+  const matches = THINGS.filter(
+    (thing: Thing) =>
+      canOpen(thing.kind, devPanel) &&
+      words.every((word) => FOUND_BY.get(thing.kind)?.includes(word))
+  )
+  return GROUPS.map((group) => ({
+    group,
+    things: matches.filter((thing: Thing) => thing.group === group),
+  })).filter(({ things }) => things.length > 0)
 }

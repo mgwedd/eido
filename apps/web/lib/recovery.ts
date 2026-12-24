@@ -1,4 +1,4 @@
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { createPasskey, getEnrolledPasskey } from "@/lib/auth/passkey"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateEnrolOptions,
@@ -189,7 +189,7 @@ export async function completeRecovery(
 
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.create(
+    credential = await createPasskey(
       creationOptions(
         options.value,
         rpId,

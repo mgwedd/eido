@@ -1,12 +1,14 @@
 import {
   validateIntent,
+  type AccessConfirm,
   type GateDecisionResult,
   type GatePrepareApproval,
   type Intent,
 } from "@eido/schemas"
+import { confirmStep } from "@/lib/approval/confirm"
 import {
   prepareApproval,
-  signApproval,
+  strengthOf,
   type ApprovalFailure,
 } from "@/lib/approval/sign"
 import { exact } from "@/lib/replies/plain"
@@ -133,6 +135,8 @@ export type Execution = GateDecisionResult["execution"]
 export interface Held {
   message: Message
   injection: GatePrepareApproval["injection"]
+  /** Whether the gate wants a signature for it or takes a tap. */
+  strength: AccessConfirm
 }
 
 type HeldLoad =
@@ -149,7 +153,15 @@ export async function readHeld(
   const message = messageIn(prepared)
   return message === null || prepared.intentId !== intentId
     ? { ok: false, code: "unreadable" }
-    : { ok: true, held: { message, injection: prepared.injection }, prepared }
+    : {
+        ok: true,
+        held: {
+          message,
+          injection: prepared.injection,
+          strength: strengthOf(prepared),
+        },
+        prepared,
+      }
 }
 
 export type SignOutcome =
@@ -160,8 +172,8 @@ export type SignOutcome =
 
 /**
  * Signs a waiting reply, and only when it is the message on screen: same kind, same person, no
- * copies, same text. `signApproval` hashes that same payload again before the passkey, so what was
- * compared here is what is signed.
+ * copies, same text. `confirmStep` hashes that same payload again first, so what was compared here
+ * is what is approved.
  */
 export async function signMessage(
   intentId: string,
@@ -172,7 +184,7 @@ export async function signMessage(
   const { held, prepared } = load
   const difference = differenceOf(shown, held.message)
   if (difference !== null) return { status: "different", difference, held }
-  const signed = await signApproval(prepared)
+  const signed = await confirmStep(prepared)
   return signed.ok
     ? { status: "approved", execution: signed.value.execution }
     : { status: "failed", code: signed.error.code, held }
@@ -181,8 +193,9 @@ export async function signMessage(
 export type ArchiveOutcome =
   | { status: "approved"; execution: Execution }
   /** It would archive another number of messages than the button said. Nothing was signed. */
-  | { status: "different"; count: number }
-  | { status: "failed"; code: ApprovalCode }
+  | { status: "different"; count: number; strength: AccessConfirm }
+  /** `strength` once the gate's text was read. */
+  | { status: "failed"; code: ApprovalCode; strength?: AccessConfirm }
 
 /** Signs a waiting archive, and only when it is one and takes as many messages as the button said. */
 export async function signArchive(
@@ -194,12 +207,13 @@ export async function signArchive(
   const intent = intentIn(answer.value)
   if (intent?.kind !== "email.archive" || answer.value.intentId !== intentId)
     return { status: "failed", code: "unreadable" }
+  const strength = strengthOf(answer.value)
   const count = new Set(intent.args.messageIds).size
-  if (count !== shownCount) return { status: "different", count }
-  const signed = await signApproval(answer.value)
+  if (count !== shownCount) return { status: "different", count, strength }
+  const signed = await confirmStep(answer.value)
   return signed.ok
     ? { status: "approved", execution: signed.value.execution }
-    : { status: "failed", code: signed.error.code }
+    : { status: "failed", code: signed.error.code, strength }
 }
 
 /** The line for a signature that was not given or not taken. `nothing` says what did not happen. */
@@ -212,9 +226,7 @@ export function approvalText(code: ApprovalCode, nothing: string): string {
       return `The gate holds something else than this. ${nothing}`
     case "network":
     case "invalid_response":
-      return "The gate's answer did not arrive. Check again to see where it stands."
-    case "verification_failed":
-      return `The gate refused the signature. ${nothing}`
+      return "The gate's answer did not arrive. Try again to see where it stands."
     default:
       return `The gate did not accept this. ${nothing}`
   }

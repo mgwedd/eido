@@ -1,8 +1,8 @@
 import { DEFAULT_SUMMARY_CHUNK_TOKENS, summarizeTurns } from "./compact"
-import type { CompactDeps, SummaryStart } from "./compact"
+import type { CompactDeps, StoredSummary, SummaryStart } from "./compact"
 import { fingerprintTurns } from "./fingerprint"
 import type { ConversationStore } from "./store"
-import type { CompactError, RawTurn } from "./types"
+import type { CompactError, Turn } from "./types"
 
 /** `conversation.digestIdleTtlMinutes`: how long a conversation is idle before its digest is built. */
 export const DEFAULT_DIGEST_IDLE_TTL_MINUTES = 60
@@ -29,7 +29,7 @@ export type DigestSweepResult = {
 function resumable(
   store: ConversationStore,
   conversationId: string,
-  turns: readonly RawTurn[]
+  turns: readonly Turn[]
 ): SummaryStart | undefined {
   const start = store.digestStart(conversationId)
   const digest = store.getConversationDigest(conversationId)
@@ -42,12 +42,36 @@ function resumable(
 }
 
 /**
+ * The conversation's digest as the summary its next question starts from (`compactConversation`).
+ * A summary made for a question covers the older turns only; the idle job later folds the rest
+ * in, since its fingerprint is not that of the whole transcript.
+ */
+export function storedSummary(
+  store: ConversationStore,
+  conversationId: string,
+  now: () => Date
+): StoredSummary {
+  return {
+    load: (turns) => resumable(store, conversationId, turns),
+    save: async (covered, { text, summary }) => {
+      await store.putDigest(
+        conversationId,
+        text,
+        fingerprintTurns(covered),
+        now().toISOString(),
+        { summary, coveredTurns: covered.length }
+      )
+    },
+  }
+}
+
+/**
  * The idle job: every conversation idle past the TTL with no digest of its current raw
  * transcript gets its final compaction through the background lane, stored as its one digest
  * (superseding an older one). A digest is stamped with the fingerprint of the turns it
- * summarized, so a turn that arrives mid-build leaves it stale rather than wrong. Rolling
- * in-flight compactions are never stored. A rebuild after a resume folds only the new turns
- * into the old digest's summary.
+ * summarized, so a turn that arrives mid-build leaves it stale rather than wrong. A rebuild
+ * folds only the turns added since into the old digest's summary, which may be one that a
+ * question in a long conversation left behind (`storedSummary`).
  */
 export async function runDigestSweep(
   store: ConversationStore,

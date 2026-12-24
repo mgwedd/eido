@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GatePrepareApproval } from "@eido/schemas"
 import { QueueView } from "../components/queue-view"
+import { OpenThingProvider } from "../components/things/context"
 import { hashOf, press, ready, stubBatchGate, tick } from "./batch-gate-stub"
 import { batchQueue } from "./fixtures/queue-batch"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
@@ -81,7 +82,7 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     stubBatchGate({ intents: batchQueue.slice(1) })
     act(() => root.render(<QueueView key="one-eligible" />))
     await waitUntil(
-      () => container.querySelector("article h2") !== null,
+      () => container.querySelector("article dl") !== null,
       "the queue never loaded"
     )
     expect(container.textContent).not.toContain("Approve several")
@@ -105,17 +106,20 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
 
   test("the review shows every field of every proposal before signing", async () => {
     await review()
-    const cards = [...container.querySelectorAll("ol article")].map((card) =>
-      [...card.querySelectorAll("dt, dd")].map((node) => node.textContent)
-    )
+    const cards = [...container.querySelectorAll("ol article")].map((card) => [
+      ...[...card.querySelectorAll("dt, dd")].map((node) => node.textContent),
+      ...[...card.querySelectorAll("section")].map((block) => [
+        block.getAttribute("aria-label"),
+        block.querySelector("[data-slot=long-text]")?.textContent,
+      ]),
+    ])
     expect(cards).toEqual([
       [
         "Title",
         "Call the plumber",
-        "Notes",
-        "Ask about the deposit.",
         "Tags",
         "home",
+        ["Notes", "Ask about the deposit."],
       ],
       ["Title", "Buy stamps", "List", "Errands"],
     ])
@@ -148,5 +152,69 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
       "/api/gate/approvals/todo-1/nonce",
       "/api/gate/approvals/reminder-2/nonce",
     ])
+  })
+
+  test("a long text folded in the review is said beside the button", async () => {
+    const notes = Array.from({ length: 14 }, (_, n) => `Step ${String(n)}`)
+    await step(() => press(container, "Cancel"))
+    act(() => root.unmount())
+    root = createRoot(container)
+    stubBatchGate({
+      payloads: {
+        "todo-1": JSON.stringify({
+          args: { notes: notes.join("\n"), title: "Call the plumber" },
+          kind: "things.add_todo",
+        }),
+      },
+    })
+    act(() => root.render(<QueueView />))
+    await until("Approve several")
+    await step(() => press(container, "Approve several"))
+    await review()
+    expect(container.querySelector("[data-slot=not-shown]")?.textContent).toBe(
+      "Not shown above: Notes, 6 more lines"
+    )
+    expect(container.textContent).not.toContain("Full size")
+    await step(() => press(container, "6 more lines"))
+    expect(container.querySelector("[data-slot=not-shown]")).toBeNull()
+    expect(container.textContent).toContain("Step 13")
+  })
+
+  test("the results say what each one did, and go back to the list or to what eido did", async () => {
+    const opened = vi.fn()
+    signBatch.mockResolvedValue({
+      status: "approved",
+      result: {
+        state: "approved",
+        nudge: false,
+        items: [
+          { intentId: "todo-1", execution: "executed" },
+          { intentId: "reminder-2", execution: "running" },
+        ],
+      },
+    })
+    act(() =>
+      root.render(
+        <OpenThingProvider value={opened}>
+          <QueueView key="results" />
+        </OpenThingProvider>
+      )
+    )
+    await until("Approve several")
+    await step(() => press(container, "Approve several"))
+    await review()
+    await step(() => press(container, "Approve 2 with passkey"))
+    expect(
+      [...container.querySelectorAll("[data-execution]")].map(
+        (row) => row.textContent
+      )
+    ).toEqual([
+      "Call the plumberDone.",
+      "Buy stampsApproved and still running. If it does not finish, What eido did lists it.",
+    ])
+    await step(() => press(container, "What eido did"))
+    expect(opened).toHaveBeenCalledWith("done")
+    await step(() => press(container, "Back to the list"))
+    await until("Approve several")
   })
 })

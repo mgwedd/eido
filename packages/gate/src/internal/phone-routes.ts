@@ -1,8 +1,11 @@
 import {
-  completeAssistantAccessRoute,
-  getAssistantAccess,
-  prepareAssistantAccessRoute,
-} from "./assistant/access-routes"
+  closeAccessRoute,
+  completeAccessRoute,
+  declineSuggestionRoute,
+  getAccess,
+  narrowRoute,
+  prepareAccessRoute,
+} from "./access/routes"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
 import { issueNonce } from "./approvals"
@@ -80,7 +83,13 @@ import {
   decision,
   edit,
   discardDraft,
+  tap,
 } from "./phone/approvals"
+import {
+  alteredView,
+  discardAlteredRoute,
+  resendAltered,
+} from "./phone/altered"
 import { notRunList } from "./phone/not-run"
 import { batchDecision } from "./phone/batch"
 import {
@@ -210,10 +219,17 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/approvals/batch/decision", tier: "signed" },
   { method: "POST", path: "/approvals/:id/decision", tier: "signed" },
   { method: "POST", path: "/approvals/:id/edit", tier: "session" },
+  // A tap approves only what `confirmFor` says a tap is enough for; anything else is refused.
+  { method: "POST", path: "/intents/:id/tap", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
   { method: "POST", path: "/executions/:id/resolve", tier: "session" },
   { method: "GET", path: "/executions/not-run", tier: "session" },
+  // A write stopped because it was altered after its approval (ADR 0024). `resend` only proposes:
+  // what it answers with is signed through "/approvals/:id/decision".
+  { method: "GET", path: "/executions/:id/altered", tier: "session" },
+  { method: "POST", path: "/executions/:id/altered/resend", tier: "session" },
+  { method: "POST", path: "/executions/:id/altered/discard", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
@@ -242,9 +258,12 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/permissions/tools", tier: "session" },
   { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
-  { method: "GET", path: "/assistant/access", tier: "session" },
-  { method: "POST", path: "/assistant/access/prepare", tier: "session" },
-  { method: "POST", path: "/assistant/access/complete", tier: "signed" },
+  { method: "GET", path: "/access", tier: "session" },
+  { method: "POST", path: "/access/prepare", tier: "session" },
+  { method: "POST", path: "/access/complete", tier: "signed" },
+  { method: "POST", path: "/access/close", tier: "session" },
+  { method: "POST", path: "/access/suggestions/decline", tier: "session" },
+  { method: "POST", path: "/control/narrow", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
   { method: "POST", path: "/pass/prepare", tier: "session" },
   { method: "POST", path: "/pass/complete", tier: "signed" },
@@ -414,6 +433,8 @@ function route(
       return decision(state, request, matched.id, now, execute)
     case "/approvals/:id/edit":
       return edit(state, request, matched.id)
+    case "/intents/:id/tap":
+      return tap(state, request, matched.id, now, execute)
     case "/executions/:id/undo":
       return undo(state, request, matched.id, executeUndo)
     case "/executions/:id/retry":
@@ -424,6 +445,12 @@ function route(
       return discardDraft(state, request, matched.id)
     case "/executions/not-run":
       return notRunList(state, now)
+    case "/executions/:id/altered":
+      return alteredView(state, matched.id)
+    case "/executions/:id/altered/resend":
+      return resendAltered(state, request, matched.id)
+    case "/executions/:id/altered/discard":
+      return discardAlteredRoute(state, request, matched.id)
     case "/push/key":
       return state.push === undefined
         ? apiError(503, "unavailable", "push is not configured")
@@ -515,14 +542,20 @@ function route(
       return prepareSettingsToolsRoute(request, state)
     case "/permissions/tools/complete":
       return completeSettingsToolsRoute(request, state)
-    // The assistant connector's access table (ADR 0019): which tools a remote assistant sees and
-    // whether a proposal may keep its own tier. The same signed policy.set ceremony.
-    case "/assistant/access":
-      return getAssistantAccess(state)
-    case "/assistant/access/prepare":
-      return prepareAssistantAccessRoute(request, state)
-    case "/assistant/access/complete":
-      return completeAssistantAccessRoute(request, state)
+    // Who gets what (ADR 0023). Opening is the signed policy.set ceremony over the whole rules;
+    // closing, here and on the other signed settings, needs the session only.
+    case "/access":
+      return getAccess(state, now)
+    case "/access/prepare":
+      return prepareAccessRoute(request, state)
+    case "/access/complete":
+      return completeAccessRoute(request, state, now)
+    case "/access/close":
+      return closeAccessRoute(request, state, now)
+    case "/access/suggestions/decline":
+      return declineSuggestionRoute(request, state, now)
+    case "/control/narrow":
+      return narrowRoute(request, state)
     // Proton Pass (ADR 0021): the signed list of vendor keys read from Pass and the access token.
     // Listing titles and testing a read reach Proton, so both ask for a fresh passkey step-up.
     case "/pass":

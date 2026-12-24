@@ -14,11 +14,6 @@ const MOST_TITLE = 200
 /** Names tried before giving up; each one taken is another document, or an archived collection. */
 const MOST_NAMES = 9
 
-/** The address of one conversation in the chat. */
-export function threadHref(id: string): string {
-  return `/?${new URLSearchParams({ thread: id }).toString()}`
-}
-
 /** The nth name for a document called `name`: "Lease.pdf", then "Lease.pdf 2". */
 function nthName(name: string, n: number): string {
   const end = n === 1 ? "" : ` ${String(n)}`

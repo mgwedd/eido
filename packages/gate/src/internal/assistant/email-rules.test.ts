@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { GateAssistantEmailRules } from "@eido/schemas"
+import type { AccessAct, GateAssistantEmailRules } from "@eido/schemas"
 import { passkeyApprover, setup } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { propose } from "../intents"
+import { mailRules, openRules } from "./rules.test-support"
 import {
   SUGGESTED_EMAIL_RULES,
   checkedEmailRules,
@@ -124,8 +125,10 @@ describe("what a text looks to be about", () => {
 })
 
 describe("judgeEmail", () => {
+  /** The owner's rules: what holds for every email, and a line for some people or companies. */
+  type Rules = { every?: AccessAct; allow?: string[]; ask?: string[] }
   const judge = (
-    rules: Partial<GateAssistantEmailRules>,
+    { every = 2, ...lists }: Rules,
     args: Partial<{
       to: string[]
       cc: string[]
@@ -138,7 +141,7 @@ describe("judgeEmail", () => {
     current ??= setup()
     return judgeEmail(
       current.db,
-      { ...SUGGESTED_EMAIL_RULES, ...rules },
+      { party: "claude", layers: [mailRules(every, lists)] },
       {
         kind: "email.send",
         args: {
@@ -151,11 +154,11 @@ describe("judgeEmail", () => {
       current.policy.sensitivity
     )
   }
-  const any = { business: "any" } as const
   /** The owner signs an email that shows example.com as a business; it is not sent. */
   const confirm = () => {
     current ??= setup()
     const { db, policy } = current
+    openRules(db, 1)
     const args = { to: ["cy@example.com"], subject: "Hi", body: "Hello" }
     const stored = propose(db, policy, {
       intent: {
@@ -164,7 +167,7 @@ describe("judgeEmail", () => {
         args,
       },
       origin: "reactive",
-      remote: true,
+      party: "claude",
     })
     if (!stored.ok) throw new Error(stored.code)
     passkeyApprover(db)(stored.intentId)
@@ -172,17 +175,24 @@ describe("judgeEmail", () => {
 
   it("holds a domain the owner was not shown, then a first email to an address there", () => {
     expect(judge({})).toEqual({ go: false, hold: "first_domain" })
-    expect(judge(any)).toEqual({ go: false, hold: "first_domain" })
     confirm()
     expect(judge({})).toEqual({ go: false, hold: "first_email" })
   })
 
-  it("lets a business address go when the owner asked for any", () => {
+  it("asks about every email where emails ask, and lets a confirmed company's line go", () => {
     confirm()
-    expect(judge(any)).toEqual({ go: true, rule: "business" })
-    expect(judge({ business: "ask" })).toEqual({
+    expect(judge({ every: 1 })).toEqual({ go: false, hold: "asks" })
+    expect(judge({ every: 1, allow: ["example.com"] })).toEqual({
+      go: true,
+      rule: "listed",
+    })
+  })
+
+  it("does not let a line for a whole mail provider vouch for everyone there", () => {
+    const rules = { allow: ["gmail.com"] }
+    expect(judge(rules, { to: ["eve@gmail.com"] })).toEqual({
       go: false,
-      hold: "business_ask",
+      hold: "personal",
     })
   })
 
@@ -191,17 +201,20 @@ describe("judgeEmail", () => {
     (field) => {
       confirm()
       expect(
-        judge(any, {
-          [field]: ["ada@example.com", "eve@gmail.com"].slice(
-            field === "to" ? 0 : 1
-          ),
-        })
+        judge(
+          { allow: ["example.com"] },
+          {
+            [field]: ["ada@example.com", "eve@gmail.com"].slice(
+              field === "to" ? 0 : 1
+            ),
+          }
+        )
       ).toEqual({ go: false, hold: "personal" })
     }
   )
 
   it("holds an address it cannot read", () => {
-    expect(judge(any, { to: ["Ada <ada@example.com>"] })).toEqual({
+    expect(judge({}, { to: ["Ada <ada@example.com>"] })).toEqual({
       go: false,
       hold: "personal",
     })
@@ -263,7 +276,7 @@ describe("judgeEmail", () => {
   })
 
   it("lets the ask list win, over a subdomain and over the allow list", () => {
-    const rules = { ...any, ask: ["example.com"], allow: ["ada@example.com"] }
+    const rules = { ask: ["example.com"], allow: ["ada@example.com"] }
     expect(judge(rules)).toEqual({ go: false, hold: "listed_ask" })
     expect(judge(rules, { to: ["ada@mail.example.com"] })).toEqual({
       go: false,
@@ -277,54 +290,44 @@ describe("judgeEmail", () => {
     ["gmaill.com", "lookalike"],
     ["outlook-mail.com", "personal"],
   ])("never takes %s for a business", (domain, hold) => {
-    expect(judge(any, { to: [`ada@${domain}`] })).toEqual({ go: false, hold })
+    expect(judge({}, { to: [`ada@${domain}`] })).toEqual({ go: false, hold })
   })
 
   it("holds a domain that looks like a listed one", () => {
     expect(
-      judge(
-        { ...any, allow: ["harborline.com"] },
-        { to: ["ada@harbor1ine.com"] }
-      )
+      judge({ allow: ["harborline.com"] }, { to: ["ada@harbor1ine.com"] })
     ).toEqual({ go: false, hold: "lookalike" })
   })
 
-  it("holds text about money and a link, unless the owner turned that off", () => {
-    const listed = { allow: ["example.com"] }
-    for (const [body, hold] of [
-      ["The invoice is attached", "sensitive_text"],
-      ["See https://example.com/x", "link"],
-    ] as const) {
-      expect(judge(listed, { body })).toEqual({ go: false, hold })
-      expect(judge({ ...listed, holdSensitive: false }, { body })).toEqual({
-        go: true,
-        rule: "listed",
-      })
-    }
-    expect(judge(listed, { subject: "Invoice 12" })).toEqual({
+  it.each([
+    ["money", { body: "The invoice is attached" }, "sensitive_text"],
+    ["money in the subject", { subject: "Invoice 12" }, "sensitive_text"],
+    ["a link", { body: "See https://example.com/x" }, "link"],
+    [
+      "money in wide letters",
+      { body: "\uff29\uff4e\uff56\uff4f\uff49\uff43\uff45" },
+      "sensitive_text",
+    ],
+    ["a password", { body: "The password is hunter2" }, "secret"],
+  ] as const)("holds %s, even to someone on the list", (_, args, hold) => {
+    expect(judge({ allow: ["ada@example.com"] }, args)).toEqual({
       go: false,
-      hold: "sensitive_text",
+      hold,
     })
-  })
-
-  it("holds a password even when the owner turned the other text checks off", () => {
-    expect(
-      judge(
-        { allow: ["example.com"], holdSensitive: false },
-        { body: "The password is hunter2" }
-      )
-    ).toEqual({ go: false, hold: "secret" })
   })
 
   it("holds an email to more than five people, and one from a saved draft", () => {
-    confirm()
+    const allow = ["example.com"]
     const to = Array.from({ length: 6 }, (_, i) => `p${String(i)}@example.com`)
-    expect(judge(any, { to })).toEqual({ go: false, hold: "many_recipients" })
-    expect(judge(any, { to: to.slice(1) })).toEqual({
-      go: true,
-      rule: "business",
+    expect(judge({ allow }, { to })).toEqual({
+      go: false,
+      hold: "many_recipients",
     })
-    expect(judge(any, { draftId: "draft-1" }).go).toBe(false)
+    expect(judge({ allow }, { to: to.slice(1) })).toEqual({
+      go: true,
+      rule: "listed",
+    })
+    expect(judge({ allow }, { draftId: "draft-1" }).go).toBe(false)
   })
 })
 

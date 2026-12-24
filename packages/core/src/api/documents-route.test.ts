@@ -383,7 +383,7 @@ describe("GET /documents", () => {
     expect(doc?.keyFacts).toEqual([
       {
         text: "1 field to confirm",
-        href: "/queue?intent=intent-abc-123",
+        href: "/?open=waiting&intent=intent-abc-123",
         isConfirm: true,
       },
     ])

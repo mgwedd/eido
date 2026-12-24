@@ -1,14 +1,13 @@
 "use client"
 
-import { ArrowLeft, CircleAlert, Plus, WifiOff, X } from "lucide-react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { CircleAlert, Plus, WifiOff, X } from "lucide-react"
 import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import { useOpenThing } from "@/components/things/context"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { FILE_ROOTS_MESSAGES } from "@/lib/file-roots"
 import {
@@ -21,7 +20,6 @@ import {
   FOLDERS_READ_FAILED,
   invalidKey,
   readDraft,
-  REVIEW_EDITED_URL,
   saveDraft,
   type DraftField,
   type DraftFolder,
@@ -40,10 +38,11 @@ const toUnlock = () =>
 
 /** Starts from the list kept for review, else the signed list; checks and hands it to review. */
 function useFolderEditor() {
-  const router = useRouter()
+  const open = useOpenThing()
   const [state, setState] = React.useState<FolderEditorState>({
     status: "loading",
   })
+  const [attempt, setAttempt] = React.useState(0)
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -84,7 +83,7 @@ function useFolderEditor() {
       if (next !== undefined && !controller.signal.aborted) setState(next)
     })
     return () => controller.abort()
-  }, [])
+  }, [attempt])
 
   const edit = React.useCallback(
     (change: (folders: readonly DraftFolder[]) => readonly DraftFolder[]) =>
@@ -109,10 +108,16 @@ function useFolderEditor() {
         edit((folders) => folders.filter((folder) => folder.key !== key)),
       cancel: () => {
         clearDraft()
-        router.push("/settings")
+        // This card stays in the chat, so it goes back to the signed list.
+        setAttempt((n) => n + 1)
+        open("connections", { connector: "files" })
+      },
+      retry: () => {
+        setState({ status: "loading" })
+        setAttempt((n) => n + 1)
       },
     }),
-    [edit, router]
+    [edit, open]
   )
 
   const review = React.useCallback(() => {
@@ -123,8 +128,8 @@ function useFolderEditor() {
       return
     }
     saveDraft(check.request)
-    router.push(REVIEW_EDITED_URL)
-  }, [state, router])
+    open("folders-review", { list: "edited" }, { full: true })
+  }, [state, open])
 
   return { state, ...actions, review }
 }
@@ -163,7 +168,7 @@ function FolderField({
         autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}
-        className="min-h-10 font-mono md:min-h-9"
+        className="min-h-11 font-mono"
         onChange={(event) => onChange(folder.key, field, event.target.value)}
       />
     </Field>
@@ -177,6 +182,7 @@ function FolderEditorBody({
   onRemove,
   onReview,
   onCancel,
+  onRetry,
 }: {
   state: FolderEditorState
   onChange: (key: string, field: DraftField, value: string) => void
@@ -184,6 +190,7 @@ function FolderEditorBody({
   onRemove: (key: string) => void
   onReview: () => void
   onCancel: () => void
+  onRetry: () => void
 }) {
   switch (state.status) {
     case "loading":
@@ -194,12 +201,21 @@ function FolderEditorBody({
       )
     case "failed":
       return (
-        <p role="alert" className="flex items-center gap-2 text-sm">
-          {state.unreachable ? (
-            <WifiOff aria-hidden className="size-4 shrink-0" />
-          ) : null}
-          {state.message}
-        </p>
+        <>
+          <p role="alert" className="flex items-center gap-2 text-sm">
+            {state.unreachable ? (
+              <WifiOff aria-hidden className="size-4 shrink-0" />
+            ) : null}
+            {state.message}
+          </p>
+          <Button
+            variant="outline"
+            className="min-h-11 self-start"
+            onClick={onRetry}
+          >
+            Try again
+          </Button>
+        </>
       )
     case "editing": {
       const { folders } = state
@@ -224,13 +240,13 @@ function FolderEditorBody({
               </AlertDescription>
             </Alert>
           ) : null}
-          <div className="flex flex-col gap-3 md:gap-4 md:rounded-xl md:border md:bg-card md:p-4">
+          <div className="flex flex-col gap-3">
             {folders.length > 0 ? (
               <ul aria-label="Folders" className="flex flex-col gap-3">
                 {folders.map((folder) => (
                   <li
                     key={folder.key}
-                    className="flex flex-col gap-3 rounded-xl border bg-card p-4 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)_minmax(0,1fr)_auto] md:items-end md:rounded-none md:border-0 md:bg-transparent md:p-0"
+                    className="flex flex-col gap-3 border-t pt-4 @2xl:grid @2xl:grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)_minmax(0,1fr)_auto] @2xl:items-end @2xl:border-t-0 @2xl:pt-0"
                   >
                     {(["id", "path", "trashDir"] as const).map((field) => (
                       <FolderField
@@ -246,12 +262,12 @@ function FolderEditorBody({
                     ))}
                     <Button
                       variant="ghost"
-                      className="min-h-11 self-start md:min-h-9 md:self-end"
+                      className="min-h-11 self-start @2xl:self-end"
                       aria-label={`Remove ${folder.id || "this folder"}`}
                       onClick={() => onRemove(folder.key)}
                     >
                       <X aria-hidden />
-                      <span className="md:hidden">Remove</span>
+                      <span className="@2xl:hidden">Remove</span>
                     </Button>
                   </li>
                 ))}
@@ -259,25 +275,18 @@ function FolderEditorBody({
             ) : null}
             <Button
               variant="outline"
-              className="min-h-11 md:min-h-9 md:self-start"
+              className="min-h-11 @2xl:self-start"
               onClick={onAdd}
             >
               <Plus aria-hidden />
               Add folder
             </Button>
           </div>
-          <div className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
-            <Button
-              variant="ghost"
-              className="min-h-11 md:min-h-9"
-              onClick={onCancel}
-            >
+          <div className="flex flex-col-reverse gap-2 @md:flex-row @md:justify-end">
+            <Button variant="ghost" className="min-h-11" onClick={onCancel}>
               Cancel
             </Button>
-            <Button
-              className="h-12 rounded-xl text-base md:h-9 md:rounded-lg md:text-sm"
-              onClick={onReview}
-            >
+            <Button className="min-h-11" onClick={onReview}>
               Review
             </Button>
           </div>
@@ -287,34 +296,22 @@ function FolderEditorBody({
   }
 }
 
+/** The folders eido may read, as the owner edits them before the review that signs them. */
 function FolderEditorView() {
-  const { state, change, add, remove, review, cancel } = useFolderEditor()
+  const { state, change, add, remove, review, cancel, retry } =
+    useFolderEditor()
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href="/settings"
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Settings
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">
-          <span className="md:hidden">Allowed folders</span>
-          <span className="hidden md:inline">Edit allowed folders</span>
-        </h1>
-      </header>
-      <div className="flex max-w-5xl flex-col gap-4">
-        <FolderEditorBody
-          state={state}
-          onChange={change}
-          onAdd={add}
-          onRemove={remove}
-          onReview={review}
-          onCancel={cancel}
-        />
-      </div>
-    </>
+    <div className="@container flex flex-col gap-4">
+      <FolderEditorBody
+        state={state}
+        onChange={change}
+        onAdd={add}
+        onRemove={remove}
+        onReview={review}
+        onCancel={cancel}
+        onRetry={retry}
+      />
+    </div>
   )
 }
 

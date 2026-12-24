@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import type { CoreApiMailThread } from "@eido/schemas"
-import { goToUnlock } from "@/components/replies/parts"
+import { goToUnlock } from "@/components/approval-parts"
 import {
   replySource,
   type Answer,

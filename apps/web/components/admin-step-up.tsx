@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { KeyRound, Lock, PenLine } from "lucide-react"
+import { Lock, PenLine } from "lucide-react"
 import { usePathname, useRouter } from "next/navigation"
 
 import { Badge } from "@eido/ui/components/badge"
@@ -23,13 +23,14 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import type { GateOutcome } from "@/lib/admin/gate"
-import { loadElevation, stepUp } from "@/lib/admin/elevation"
+import { loadElevation, remaining, stepUp } from "@/lib/admin/elevation"
 import type { SubmitOutcome } from "@/lib/admin/control"
 
-/** What the prompt shows: confirm a step-up for an elevated action, or sign one change. */
+/** What the prompt shows: confirm a step-up, sign one change, or tap to close something. */
 export type PromptState =
   | {
       kind: "elevate"
@@ -44,6 +45,13 @@ export type PromptState =
       payloadHash: string
       phase: "idle" | "waiting"
     }
+  | {
+      kind: "tap"
+      action: string
+      /** What will happen, as label and value. */
+      fields: readonly (readonly [string, string])[]
+      phase: "idle" | "waiting"
+    }
 
 /** "Restart core and llama" → "restart core and llama", for "Confirm again to …". */
 function lower(action: string): string {
@@ -52,6 +60,7 @@ function lower(action: string): string {
 
 function titleOf(state: PromptState): string {
   if (state.kind === "sign") return "Sign this change"
+  if (state.kind === "tap") return `${state.action}?`
   if (state.phase === "expired") return "Step-up ended"
   if (state.phase === "refused") return "Not confirmed"
   return "Confirm it's you"
@@ -59,6 +68,7 @@ function titleOf(state: PromptState): string {
 
 /** The line the prompt announces for its state. */
 function messageOf(state: PromptState): string {
+  if (state.kind === "tap") return ""
   if (state.phase === "waiting") return "Waiting for your passkey…"
   if (state.kind === "sign") return ""
   if (state.phase === "expired")
@@ -115,15 +125,17 @@ export function StepUpPromptBody({
           <Title className="font-heading text-base font-medium">
             {titleOf(state)}
           </Title>
-          {state.kind === "elevate" && state.phase === "refused" ? null : (
+          {refused || state.kind === "tap" ? null : (
             <TierChip tier={state.kind === "sign" ? "signed" : "elevated"} />
           )}
         </div>
-        <Description className="text-sm text-muted-foreground">
-          {state.action}
-        </Description>
+        {state.kind === "tap" ? null : (
+          <Description className="text-sm text-muted-foreground">
+            {state.action}
+          </Description>
+        )}
       </div>
-      {state.kind === "sign" ? (
+      {state.kind !== "elevate" ? (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           {state.fields.map(([label, value]) => (
             <React.Fragment key={label}>
@@ -131,8 +143,12 @@ export function StepUpPromptBody({
               <dd className="break-all">{value}</dd>
             </React.Fragment>
           ))}
-          <dt className="text-muted-foreground">Payload hash</dt>
-          <dd className="font-mono">{shortHash(state.payloadHash)}</dd>
+          {state.kind === "sign" ? (
+            <>
+              <dt className="text-muted-foreground">Payload hash</dt>
+              <dd className="font-mono">{shortHash(state.payloadHash)}</dd>
+            </>
+          ) : null}
         </dl>
       ) : null}
       <div
@@ -145,16 +161,20 @@ export function StepUpPromptBody({
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" disabled={waiting}>
-          <KeyRound aria-hidden />
-          {waiting
-            ? "Waiting for your passkey…"
-            : state.kind === "sign"
-              ? "Sign with passkey"
-              : refused
-                ? "Try again"
-                : "Confirm with passkey"}
-        </Button>
+        <ConfirmButton
+          type="submit"
+          strength={state.kind === "tap" ? "tap" : "passkey"}
+          busy={waiting}
+          action={
+            state.kind === "tap"
+              ? state.action
+              : state.kind === "sign"
+                ? "Sign"
+                : refused
+                  ? "Try again"
+                  : "Confirm"
+          }
+        />
       </div>
     </form>
   )
@@ -229,6 +249,22 @@ type AdminContextValue = {
     run: () => Promise<GateOutcome<T>>
   ) => Promise<AdminResult<T>>
   /**
+   * Runs an action that only takes something away (stop, remove): no passkey first. The gate has
+   * the last word, so a route that still wants a step-up gets one.
+   */
+  closing: <T>(
+    action: string,
+    run: () => Promise<GateOutcome<T>>
+  ) => Promise<AdminResult<T>>
+  /** Says what will be taken away and does it on a tap. Resolves `cancelled` when closed. */
+  tapped: <T>(
+    change: {
+      action: string
+      fields: readonly (readonly [string, string])[]
+    },
+    send: () => Promise<GateOutcome<T>>
+  ) => Promise<AdminResult<T>>
+  /**
    * Shows a prepared change for signing and, on Sign, runs `send` (which asks for the passkey and
    * posts). Resolves with what the gate answered, or `cancelled`.
    */
@@ -252,8 +288,26 @@ export function useAdmin(): AdminContextValue {
   return value
 }
 
+/** "Elevated · 4:12", counting down each second while the step-up lasts. */
+export function ElevatedChip() {
+  const { elevatedUntil } = useAdmin()
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    if (elevatedUntil === null) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [elevatedUntil])
+  if (elevatedUntil === null) return null
+  return (
+    <Badge variant="secondary" className="gap-1 font-mono tabular-nums">
+      <Lock aria-hidden className="size-3" />
+      Elevated · {remaining(elevatedUntil, now)}
+    </Badge>
+  )
+}
+
 /** Holds the step-up for every Admin page and renders the one prompt they share. */
-export function AdminProvider({
+function StepUpScope({
   children,
   onElevated,
 }: {
@@ -292,7 +346,7 @@ export function AdminProvider({
   }, [until])
 
   const sessionEnded = React.useCallback(() => {
-    router.push(expiredUnlockUrl(pathname))
+    router.push(expiredUnlockUrl(pathname + window.location.search))
   }, [router, pathname])
 
   const close = React.useCallback((done: boolean) => {
@@ -328,6 +382,25 @@ export function AdminProvider({
     [close, onElevated, sessionEnded]
   )
 
+  /** Runs it, and once more after a step-up when the gate answers that it needs one. */
+  const attempt = React.useCallback(
+    async <T,>(
+      action: string,
+      run: () => Promise<GateOutcome<T>>,
+      phase: "idle" | "expired"
+    ): Promise<AdminResult<T>> => {
+      let outcome = await run()
+      if (outcome.kind === "step-up") {
+        setUntil(null)
+        if (!(await askStepUp(action, phase))) return { kind: "cancelled" }
+        outcome = await run()
+      }
+      if (outcome.kind === "expired") sessionEnded()
+      return outcome
+    },
+    [askStepUp, sessionEnded]
+  )
+
   const elevated = React.useCallback(
     async <T,>(
       action: string,
@@ -336,29 +409,24 @@ export function AdminProvider({
       const live = until !== null && Date.parse(until) > Date.now()
       if (!live && !(await askStepUp(action, "idle")))
         return { kind: "cancelled" }
-      let outcome = await run()
-      if (outcome.kind === "step-up") {
-        setUntil(null)
-        if (!(await askStepUp(action, "expired"))) return { kind: "cancelled" }
-        outcome = await run()
-      }
-      if (outcome.kind === "expired") sessionEnded()
-      return outcome
+      return attempt(action, run, "expired")
     },
-    [askStepUp, sessionEnded, until]
+    [askStepUp, attempt, until]
   )
 
-  const signed = React.useCallback(
+  const closing = React.useCallback(
+    <T,>(action: string, run: () => Promise<GateOutcome<T>>) =>
+      attempt(action, run, "idle"),
+    [attempt]
+  )
+
+  /** Shows one change and, once confirmed, sends it. */
+  const ask = React.useCallback(
     <T,>(
-      change: {
-        action: string
-        fields: readonly (readonly [string, string])[]
-        payloadHash: string
-      },
+      state: Extract<PromptState, { kind: "sign" | "tap" }>,
       send: () => Promise<SubmitOutcome<T>>
     ) =>
       new Promise<SubmitOutcome<T>>((resolve) => {
-        const state = { kind: "sign" as const, ...change }
         settleRef.current = () => resolve({ kind: "cancelled" })
         setPrompt({ ...state, phase: "idle" })
         confirmRef.current = () => {
@@ -374,10 +442,25 @@ export function AdminProvider({
       }),
     [sessionEnded]
   )
+  const signed = React.useCallback<AdminContextValue["signed"]>(
+    (change, send) => ask({ kind: "sign", ...change, phase: "idle" }, send),
+    [ask]
+  )
+  const tapped = React.useCallback<AdminContextValue["tapped"]>(
+    (change, send) => ask({ kind: "tap", ...change, phase: "idle" }, send),
+    [ask]
+  )
 
   const value = React.useMemo(
-    () => ({ elevatedUntil: until, elevated, signed, sessionEnded }),
-    [until, elevated, signed, sessionEnded]
+    () => ({
+      elevatedUntil: until,
+      elevated,
+      closing,
+      signed,
+      tapped,
+      sessionEnded,
+    }),
+    [until, elevated, closing, signed, tapped, sessionEnded]
   )
 
   return (
@@ -392,4 +475,13 @@ export function AdminProvider({
       />
     </AdminContext.Provider>
   )
+}
+
+/**
+ * Every card that needs the step-up brings a provider. Inside another it steps aside, so one
+ * passkey unlocks every card under it and only one prompt can show.
+ */
+export function AdminProvider(props: React.ComponentProps<typeof StepUpScope>) {
+  const outer = React.useContext(AdminContext)
+  return outer === null ? <StepUpScope {...props} /> : <>{props.children}</>
 }

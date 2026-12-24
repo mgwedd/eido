@@ -2,15 +2,7 @@
 
 import type * as React from "react"
 import { cn } from "@eido/ui/lib/utils"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { plain } from "@/lib/replies/plain"
-
-/** The session ended: sign in again and come back to this address. */
-export function goToUnlock() {
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
-}
 
 /** Text from outside: never markup or a link, and its writing direction stays its own. */
 export function Said({
