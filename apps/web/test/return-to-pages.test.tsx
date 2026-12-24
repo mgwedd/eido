@@ -1,0 +1,104 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { ActivityView } from "../components/activity-view"
+import { ConnectorsView } from "../components/connectors-view"
+import { ExecOutcomeSection } from "../components/exec-outcome-section"
+import { autoRow, chainOk, intentRow } from "./fixtures/activity"
+import { drive, gmail } from "./fixtures/connectors"
+import { failedRow } from "./fixtures/exec-outcome"
+
+;(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLElement
+let root: Root
+/** What each path answers now; a path that is not here is a network failure. */
+let answers: Record<string, unknown>
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      const path = url.split("?")[0] ?? ""
+      return path in answers
+        ? Promise.resolve(Response.json(answers[path]))
+        : Promise.reject(new TypeError("network"))
+    })
+  )
+  container = document.createElement("div")
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+const settled = (action: () => void) =>
+  act(async () => {
+    action()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+
+let clock = Date.now()
+const comeBack = () =>
+  settled(() => {
+    clock += 60_000
+    vi.spyOn(Date, "now").mockReturnValue(clock)
+    window.dispatchEvent(new Event("focus"))
+  })
+
+const AUDIT = "/api/gate/audit"
+const CONNECTORS = "/api/gate/connector-settings"
+const NOT_RUN = "/api/gate/executions/not-run"
+
+test("Activity lists what happened while the owner was away, and loads after an outage", async () => {
+  answers = { "/api/gate/audit/chain": chainOk }
+  const rows = () => container.querySelectorAll("li[data-kind]").length
+  await settled(() => root.render(<ActivityView />))
+  expect(rows()).toBe(0)
+  answers[AUDIT] = { entries: [autoRow] }
+  await comeBack()
+  expect(rows()).toBe(1)
+  answers[AUDIT] = { entries: [intentRow, autoRow] }
+  await comeBack()
+  expect(rows()).toBe(2)
+  delete answers[AUDIT]
+  await comeBack()
+  expect(rows()).toBe(2)
+})
+
+test("Connectors shows a repair made elsewhere, and keeps the cards when the gate is away", async () => {
+  answers = { [CONNECTORS]: { connectors: [{ ...gmail, enabled: false }] } }
+  const card = (name: string) =>
+    [...container.querySelectorAll('[role="group"]')].find(
+      (group) => group.querySelector("h2")?.textContent === name
+    )?.textContent
+  await settled(() => root.render(<ConnectorsView />))
+  const broken = card("Gmail")
+  answers = { [CONNECTORS]: { connectors: [gmail, drive] } }
+  await comeBack()
+  const repaired = card("Gmail")
+  expect(repaired).toBeDefined()
+  expect(repaired).not.toBe(broken)
+  answers = {}
+  await comeBack()
+  expect(card("Gmail")).toBe(repaired)
+})
+
+test("a write that failed meanwhile appears under Did not run", async () => {
+  answers = { [NOT_RUN]: { items: [] } }
+  await settled(() =>
+    root.render(<ExecOutcomeSection onSettled={() => undefined} />)
+  )
+  expect(container.querySelectorAll("li[data-outcome]")).toHaveLength(0)
+  answers = { [NOT_RUN]: { items: [failedRow] } }
+  await comeBack()
+  expect(container.querySelectorAll("li[data-outcome]")).toHaveLength(1)
+})

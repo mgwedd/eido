@@ -35,9 +35,9 @@ describe("loadTodos", () => {
       "the answer is not the schema's",
       () => Promise.resolve(Response.json({ todos: [{ id: "t1" }] })),
     ],
-  ])("gives no names when %s", async (_name, reply) => {
+  ])("says the names could not be read when %s", async (_name, reply) => {
     vi.stubGlobal("fetch", vi.fn(reply))
-    expect(await loadTodos(["t1"], signal)).toBe(NO_TODOS)
+    expect(await loadTodos(["t1"], signal)).toBeNull()
   })
 })
 
