@@ -299,7 +299,11 @@ export { WEB_PUSH_HOSTS } from "./web-push"
 export { APNS_HOSTS } from "./apns"
 export type { ApnsEnvironment } from "./apns"
 export { INFERENCE_VENDOR_HOSTS } from "./inference-vendors"
-export { FORBIDDEN_SETTINGS_TOOLS } from "./settings-tools"
+export {
+  FORBIDDEN_SETTINGS_TOOLS,
+  isForbiddenSettingsTool,
+  isSettingsProposalRoute,
+} from "./settings-tools"
 export {
   HEADROOM_DEFAULT_PORT,
   HEADROOM_SOCKET_ENV,

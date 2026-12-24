@@ -239,6 +239,26 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: nothing a topic guess says lets a step run unasked",
   ],
   [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no route of the owner's session is a method or a tool of the remote assistant",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no route that changes something for the owner answers the data plane",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no settings tool may be named after the rules, a passkey, an approval or the control of eido",
+  ],
+  [
+    "packages/core/src/mcp/registry.test.ts",
+    "invariant: refuses %s, which the owner alone may do",
+  ],
+  [
+    "packages/core/src/mcp/server.test.ts",
+    "invariant: never hands on a proposal to sign at %s, whatever a tool answers",
+  ],
+  [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: closes what core could not tell, and opens nothing for it",
   ],
