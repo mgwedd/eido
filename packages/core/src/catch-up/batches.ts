@@ -9,8 +9,6 @@ import type {
 } from "@eido/schemas"
 import { GMAIL_CONNECTOR } from "../connectors/gmail/routes"
 import { CONNECTOR_NAME as PROTON_CONNECTOR } from "../connectors/proton/manifest"
-import { DEFAULT_CHARS_PER_TOKEN } from "../inference/budget"
-import { emptyContextPack } from "../propose/empty-pack"
 import { sameChange } from "./change"
 import type { InboxMessage } from "./facts"
 import { isLocked } from "./groups"
@@ -28,8 +26,6 @@ export const MAX_MESSAGES = 20_000
 /** How long the gate keeps a finished batch, so that it can be undone. */
 const UNDO_DAYS = 30
 const DAY_MS = 86_400_000
-/** The most document ids a proposal names as its sources. */
-const MAX_SOURCES = 200
 
 const CONNECTORS: Readonly<Record<CatchUpSource, string>> = {
   gmail: GMAIL_CONNECTOR,
@@ -68,7 +64,6 @@ interface Part {
   list: GateMailSortList
   groups: EmailSortIntent["args"]["groups"]
   count: number
-  documents: string[]
 }
 
 const toItem = (
@@ -111,7 +106,6 @@ function partsOf(db: DatabaseSync, groups: readonly Group[]): Outcome<Part[]> {
       list: { connector: CONNECTORS[source], uidValidity, groups: [] },
       groups: [],
       count: 0,
-      documents: [],
     }
     for (const [index, { name, change, messages }] of groups.entries()) {
       const own = messages.filter(
@@ -131,7 +125,6 @@ function partsOf(db: DatabaseSync, groups: readonly Group[]): Outcome<Part[]> {
         ),
       })
       part.groups.push({ name, count: own.length, change })
-      part.documents.push(...own.flatMap(({ mail }) => mail?.sha256 ?? []))
     }
     if (part.count > 0) parts.push(part)
   }
@@ -175,16 +168,13 @@ async function proposePart(
     args = { listSha256: saved.listSha256, count, groups }
     const known = await waiting(deps, part, JSON.stringify(args))
     if (known !== undefined) return { ok: true, body: known }
-    const pack = await emptyContextPack(db, DEFAULT_CHARS_PER_TOKEN)
     result = await gate.propose({
       intent: { kind: "email.sort", connector: CONNECTORS[source], args },
       origin: "reactive",
       // The kind always waits for the owner; the flag says the same from core's side.
       sensitivity: "sensitive",
-      sources: {
-        contextPackId: pack.id,
-        documentIds: part.documents.slice(0, MAX_SOURCES),
-      },
+      // No sources: they name what a model was given, and the gate takes this kind from nothing but
+      // the owner's own button.
     })
   } catch (error) {
     if (!(error instanceof GateRequestError)) throw error

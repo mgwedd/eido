@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError, GateUnavailableError } from "@eido/gate"
 import type { CoreApiCatchUp, CoreApiCatchUpGroup } from "@eido/schemas"
@@ -661,13 +662,17 @@ describe("clearing", () => {
     })
     const [proposal] = gate.proposals
     expect(validateIntent(proposal?.intent).ok).toBe(true)
-    expect(proposal).toMatchObject({
+    // The whole proposal: with sources the gate takes it for a model's and refuses it.
+    expect(proposal).toEqual({
       origin: "reactive",
       sensitivity: "sensitive",
       intent: {
         kind: "email.sort",
         connector: "proton-mail",
         args: {
+          listSha256: createHash("sha256")
+            .update(JSON.stringify(list))
+            .digest("hex"),
           count: 3,
           groups: [
             {
