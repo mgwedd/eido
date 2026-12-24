@@ -198,11 +198,15 @@ describe("the graph answers both questions", () => {
   test("a line is as thick as what gets through, with an arrow back where it may act", () => {
     render(accessView({ rules: accessRules({ dial: 0, lines: [] }) }))
     const lines = all<SVGGElement>("[data-line]")
-    expect(lines).toHaveLength(9)
+    expect(lines).toHaveLength(10)
     expect(lines.every((line) => line.dataset["line"] === "closed")).toBe(true)
     expect(all("[data-arrow]")).toHaveLength(0)
     key(slider("Main dial"), "End")
+    // No setting opens Memories, not even this one.
     expect(all("[data-line=open]")).toHaveLength(9)
+    expect(node("area:memories").getAttribute("aria-label")).toBe(
+      "Memories, Nothing"
+    )
     // At Relay, Claude acts in Email and To-dos, asks in Calendar, and changes nothing elsewhere.
     // The three groups are looked at in Email.
     expect(
@@ -762,8 +766,8 @@ describe("groups", () => {
       name: `Person ${String(n)}`,
     }))
     render(accessView({ rules: accessRules({ groups, lines: [] }) }))
-    // Six areas, five groups and two parties.
-    expect(all("[data-node]")).toHaveLength(13)
+    // Seven areas, five groups and two parties.
+    expect(all("[data-node]")).toHaveLength(14)
     await click(button("295 more"))
     const find = document.querySelector<HTMLInputElement>(
       '[aria-label="Find a person, topic or area"]'
@@ -780,7 +784,7 @@ describe("groups", () => {
     )
     key(find, "Enter")
     expect(node("group:person-29").getAttribute("aria-pressed")).toBe("true")
-    expect(all("[data-node]")).toHaveLength(13)
+    expect(all("[data-node]")).toHaveLength(14)
     expect(document.querySelector('[aria-label="People"]')).toBeNull()
   })
 

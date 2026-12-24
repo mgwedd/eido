@@ -254,6 +254,17 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
 })
 
+test("the way in from the memories opens their rule for Claude, which gets none of them", async () => {
+  openGate(accessView())
+  await show({ thing: "area:memories" })
+  expect(
+    container.querySelector('[aria-label="Selected line"] h2')?.textContent
+  ).toBe("Memories → Claude")
+  expect(sentence()).toBe(
+    "Claude gets nothing from memories about any topic from anyone."
+  )
+})
+
 test("coming back reads the rules again, and a draft stays over them", async () => {
   const worker = new EventTarget()
   vi.stubGlobal("navigator", { serviceWorker: worker, userAgent: "" })

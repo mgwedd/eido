@@ -32,6 +32,7 @@ export const THING_COMPONENTS: Readonly<
   pass: React.lazy(() => import("@/components/things/pass")),
   drive: React.lazy(() => import("@/components/things/drive")),
   you: React.lazy(() => import("@/components/things/you")),
+  memories: React.lazy(() => import("@/components/things/memories")),
   model: React.lazy(() => import("@/components/things/model")),
   devices: React.lazy(() => import("@/components/things/devices")),
   look: React.lazy(() => import("@/components/things/look")),

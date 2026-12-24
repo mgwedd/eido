@@ -139,22 +139,23 @@ describe("what a party may do", () => {
 describe("groups", () => {
   test("a topic counts where it says, a person everywhere until narrowed", () => {
     expect(areasOf(BOATS)).toEqual(["email", "docs"])
-    expect(areasOf(ROWAN)).toHaveLength(6)
+    expect(areasOf(ROWAN)).toHaveLength(7)
     expect(areasOf({ ...ROWAN, areas: ["texts"] })).toEqual(["texts"])
   })
 
   test("switching areas: a person in all of them names none, and the last one stays", () => {
-    const five = toggleArea(bare(), ROWAN, "money")
-    const [narrowed] = five.groups
+    const six = toggleArea(bare(), ROWAN, "money")
+    const [narrowed] = six.groups
     expect(narrowed?.areas).toEqual([
       "email",
       "texts",
       "docs",
       "calendar",
       "todos",
+      "memories",
     ])
     expect(
-      narrowed && toggleArea(five, narrowed, "money").groups[0]?.areas
+      narrowed && toggleArea(six, narrowed, "money").groups[0]?.areas
     ).toEqual([])
     const one = { ...BOATS, areas: ["email" as const] }
     const only = saveGroup(bare(), one)
@@ -320,22 +321,34 @@ describe("advice", () => {
       45,
       "Hiding works well, not perfectly. What it has read can’t be taken back.",
     ],
+    [
+      "what the owner said about themselves, however little of it",
+      "area:memories",
+      "claude",
+      5,
+      "eido keeps these to itself unless you open them. What has been read can’t be taken back. It’s your choice.",
+    ],
+    ["memories closed again", "area:memories", "claude", 0, undefined],
+    ["eido's own memories", "area:memories", "eido", 100, undefined],
     ["a sender that only takes away", "group:new", "claude", 45, undefined],
   ])("%s", (_, thing, party, see, text) => {
     const rules = saveGroup(bare(), NEW)
     expect(adviceFor(rules, { thing, party }, { see })).toBe(text)
   })
 
-  test("a guess that opens Money is not recommended, at any depth or from anyone", () => {
-    const rules = saveGroup(saveGroup(bare(), WRITTEN), {
-      ...BOATS,
-      areas: ["money"],
-    })
-    for (const thing of ["group:boats", "group:money/boats+written"])
-      expect(adviceFor(rules, { thing, party: "claude" }, { see: 15 })).toMatch(
-        /^Not recommended/
-      )
-  })
+  test.each(["money", "texts", "memories"] as const)(
+    "a guess that opens %s is not recommended, at any depth or from anyone",
+    (area) => {
+      const rules = saveGroup(saveGroup(bare(), WRITTEN), {
+        ...BOATS,
+        areas: [area],
+      })
+      for (const thing of ["group:boats", `group:${area}/boats+written`])
+        expect(
+          adviceFor(rules, { thing, party: "claude" }, { see: 15 })
+        ).toMatch(/^Not recommended in Money, Texts or Memories/)
+    }
+  )
 })
 
 describe("steps to undo", () => {
