@@ -25,6 +25,7 @@ import {
   type BarNotice,
 } from "@/components/access/access-bar"
 import type { TryAccess } from "@/components/access/access-bench"
+import { AccessCarried } from "@/components/access/access-carried"
 import { AccessDial } from "@/components/access/access-dial"
 import {
   AccessGraph,
@@ -355,12 +356,18 @@ export function AccessEditor({
         onSelect={open}
       />
       {view.verified && !view.chosen ? (
-        <p className="flex min-h-11 items-center gap-1 border-b px-4 text-sm text-muted-foreground @2xl/access:px-6">
-          Your earlier settings
-          <InfoTip label="About your earlier settings">
-            These rules match what you had set before, and open nothing new.
-          </InfoTip>
-        </p>
+        <div className="flex flex-col border-b px-4 pb-1 @2xl/access:px-6">
+          <p className="flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
+            Your earlier settings
+            <InfoTip label="About your earlier settings">
+              These rules match what you had set before, and open nothing new.
+            </InfoTip>
+          </p>
+          <AccessCarried
+            carried={view.carried}
+            ends="This ends once you sign rules here or answer the new defaults."
+          />
+        </div>
       ) : null}
       <div className="grid @4xl/access:grid-cols-[minmax(0,1fr)_23rem]">
         <div className="relative">

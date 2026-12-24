@@ -17,6 +17,7 @@ import {
   SaveNotice,
   type BarNotice,
 } from "@/components/access/access-bar"
+import { AccessCarried } from "@/components/access/access-carried"
 import type { AccessSave } from "@/lib/access/api"
 import {
   changesOf,
@@ -132,6 +133,10 @@ export function AccessReview({
           The main dial goes from {dialNameOf(rules)} to {dialNameOf(opened)}.
         </p>
       )}
+      <AccessCarried
+        carried={view.carried}
+        ends="Either answer below ends this, and your to-do rule decides."
+      />
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">
         <ConfirmButton

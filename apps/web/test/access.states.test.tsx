@@ -99,9 +99,9 @@ describeStates("Who gets what", [
   {
     state: "nothing chosen yet",
     render: answering({ "/access": json(200, accessView({ chosen: false })) }),
-    settle: regionSays("p.border-b", "Your"),
+    settle: regionSays("div.border-b > p", "Your"),
     role: "status",
-    selector: "p.border-b",
+    selector: "div.border-b > p",
     message:
       "Your earlier settingsThese rules match what you had set before, and open nothing new.",
   },

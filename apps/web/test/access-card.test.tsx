@@ -303,3 +303,25 @@ test("a card draws fewer groups than the full size", async () => {
   await show({}, "full")
   expect(button("15 more")).toBeDefined()
 })
+
+test("what still does as an earlier setting said is on the screen, with what ends it", async () => {
+  const carried: GateAccessView["carried"] = [
+    { kind: "things.update_todo", act: 2 },
+    { kind: "things.cancel_todo", act: 2 },
+    { kind: "things.complete_todo", act: 1 },
+  ]
+  openGate({ ...due, carried })
+  await show()
+  const said =
+    "Claude still does these without asking, from your earlier settings: Change a to-do, Cancel a to-do."
+  expect(container.textContent).toContain(said)
+  expect(container.textContent).toContain(
+    "Claude can still ask to do these, from your earlier settings: Complete a to-do."
+  )
+  expect(container.textContent).toContain("Either answer below ends this")
+  await press("See the rules first")
+  expect(container.textContent).toContain(said)
+  expect(container.textContent).toContain(
+    "This ends once you sign rules here or answer the new defaults."
+  )
+})
