@@ -331,6 +331,71 @@ describe("saving", () => {
     ])
   })
 
+  test.each([
+    [1, "Ask me every time"],
+    [0, "Stop these"],
+  ] as const)(
+    "what runs from an earlier setting ends with a tap, and a draft stays (%i)",
+    async (act, action) => {
+      const rules = accessRules({
+        dial: 0,
+        lines: [{ party: "claude", thing: "area:todos", act }],
+      })
+      const ended = { ...rules, linesOnly: true as const }
+      onSave.mockResolvedValue({
+        status: "saved",
+        view: accessView({ rules: ended, hash: "c".repeat(64) }),
+      })
+      render(
+        accessView({
+          rules,
+          chosen: false,
+          carried: [{ kind: "things.update_todo", act: 2 }],
+        })
+      )
+      key(slider("Main dial"), "ArrowRight")
+      expect(button(action).dataset["strength"]).toBe("tap")
+      await click(button(action))
+      // The rules in force, and not the draft that opens something.
+      expect(onSave.mock.lastCall).toEqual([
+        { rules: ended, replaces: accessView().hash },
+        "tap",
+      ])
+      expect(has(action)).toBe(false)
+      expect(document.body.textContent).toContain(
+        "Done. It took effect at once."
+      )
+      await click(confirm())
+      expect(onSave.mock.lastCall).toEqual([
+        { rules: { ...ended, dial: 1 }, replaces: "c".repeat(64) },
+        "passkey",
+      ])
+    }
+  )
+
+  test("what still runs stays on the screen when ending it did not work", async () => {
+    const view = accessView({
+      chosen: true,
+      carried: [{ kind: "things.update_todo", act: 2 }],
+    })
+    render(view)
+    onSave.mockResolvedValueOnce({
+      status: "failed",
+      message: "Not saved. Nothing changed.",
+    })
+    await click(button("Ask me every time"))
+    expect(document.body.textContent).toContain("Not saved. Nothing changed.")
+    onSave.mockResolvedValueOnce({
+      status: "stale",
+      view: { ...view, hash: "c".repeat(64) },
+    })
+    await click(button("Ask me every time"))
+    expect(document.body.textContent).toContain(
+      "The rules changed somewhere else."
+    )
+    expect(has("Ask me every time")).toBe(true)
+  })
+
   test("the gate has the last word on what opens something", async () => {
     onSave.mockResolvedValue({ status: "opens" })
     render()

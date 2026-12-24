@@ -526,6 +526,14 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     )
   })
 
+  it("counts letting earlier settings speak again as opening, and ending them as closing", () => {
+    const before = rules([line("area:todos", { act: 1 })])
+    const ended = { ...before, linesOnly: true as const }
+    expect(opensAccess([before], [ended], parties)).toBe(false)
+    expect(opensAccess([before, ended], [ended], parties)).toBe(false)
+    expect(opensAccess([before, ended], [before], parties)).toBe(true)
+  })
+
   it("whatever was drawn before and after, whatever an item is", () => {
     const next = random(11)
     const pick = <T>(list: readonly T[]): T => {

@@ -204,6 +204,14 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: the update never lets anyone do or see what the owner had refused",
   ],
   [
+    "packages/gate/src/internal/access/migration.test.ts",
+    "invariant: the update opens nothing for anyone",
+  ],
+  [
+    "packages/gate/src/internal/access/carried.test.ts",
+    "invariant: %s once the owner says so, without a passkey, and no tap takes it back",
+  ],
+  [
     "packages/gate/src/internal/access/carried.test.ts",
     "invariant: ends without a passkey once the owner closes the to-do line",
   ],

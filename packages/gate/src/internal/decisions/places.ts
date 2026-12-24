@@ -189,7 +189,7 @@ export function stillCarried({
 /**
  * The rules as they stand for one kind of step. One setting per tool came before one line for all
  * to-dos, so a tool the owner had set apart keeps doing exactly what it did until they sign rules
- * (`first-rules.ts`). It counts in the to-do line alone: whatever else the owner closes since, and
+ * or end it with a tap (`first-rules.ts`, `linesOnly`). It counts in the to-do line alone: whatever else the owner closes since, and
  * that line itself once they lower it, holds for the tool as well.
  */
 export function layersFor(

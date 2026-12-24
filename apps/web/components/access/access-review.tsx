@@ -134,12 +134,15 @@ export function AccessReview({
         </p>
       )}
       <AccessCarried
-        carried={view.carried}
+        view={view}
         ends={
           signed
             ? "Either answer below takes your passkey and ends this. Then your to-do rule decides."
             : "This ends if you open any of these. Then your to-do rule decides. It goes on if you keep things as they are."
         }
+        onSave={onSave}
+        onEnded={onStale}
+        onStale={onStale}
       />
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">

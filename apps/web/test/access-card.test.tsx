@@ -325,7 +325,7 @@ test("what still does as an earlier setting said is on the screen, with what end
   await press("See the rules first")
   expect(container.textContent).toContain(said)
   expect(container.textContent).toContain(
-    "This ends once you sign rules here, or allow less in the to-do rule."
+    "This goes on until you end it or sign rules here."
   )
 })
 

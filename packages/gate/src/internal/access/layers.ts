@@ -99,7 +99,10 @@ export type AccessState = {
   layers: readonly GateAccessRules[]
   /** The rules are what the owner's earlier settings came to: they have signed none of their own. */
   carriedOver?: true
-  /** To-do changes that still do as an earlier setting said, until the owner signs rules. */
+  /**
+   * To-do changes that still do as an earlier setting said, until the owner signs rules or ends
+   * it with a tap (`linesOnly`).
+   */
   carried?: CarriedActs
 }
 
@@ -131,7 +134,9 @@ function verifiedState(db: DatabaseSync): AccessState {
         layers: closed === undefined ? [base] : [base, closed],
         ...(first === undefined ? {} : { carriedOver: true as const }),
         // Taking nothing from the defaults changes nothing, so it does not end this either.
-        ...(first === undefined || first.carried.size === 0
+        ...(first === undefined ||
+        first.carried.size === 0 ||
+        closed?.linesOnly === true
           ? {}
           : { carried: first.carried }),
       }
