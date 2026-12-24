@@ -88,9 +88,25 @@ export const chatWith = (
   ...over,
 })
 
+/** Stores who is in these conversations, with the names the contacts give. */
+export const namePeople = (
+  db: DatabaseSync,
+  people: GateMessagesPeople["people"]
+): number => storePeople(db, { names: "known", people })
+
 /** Stores the contacts name of Mira in her own conversation, unless told otherwise. */
 export const nameMira = (db: DatabaseSync, name: string | null = "Mira Holt") =>
-  storePeople(db, [chatWith(MIRA_CHAT, { [MIRA]: name })])
+  namePeople(db, [chatWith(MIRA_CHAT, { [MIRA]: name })])
+
+/** Every row of every table, to look for something that must not be stored. */
+export const everyRow = (db: DatabaseSync): string =>
+  db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all()
+    .map(({ name }) =>
+      JSON.stringify(db.prepare(`SELECT * FROM "${String(name)}"`).all())
+    )
+    .join("\n")
 
 /** Messages on the Mac behind a gate: what is written there, what is open, and what was asked. */
 export class FakeMessages {
@@ -100,6 +116,7 @@ export class FakeMessages {
   named: GateMessagesPeople["people"] = []
   /** The guids the owner deleted: no read returns them. */
   readonly deleted = new Set<string>()
+  /** The reads of messages. A sweep's look at what is open asks for one message and is left out. */
   readonly syncs: GateMessagesSyncRequest[] = []
   peopleAsked = 0
 
@@ -110,7 +127,7 @@ export class FakeMessages {
 
   readonly client: MessagesClient = {
     sync: (request) => {
-      this.syncs.push(request)
+      if (request.limit > 1) this.syncs.push(request)
       const after = request.cursor?.rowid ?? 0
       const asked = request.only ?? this.open
       const left = this.messages.filter(
@@ -144,7 +161,7 @@ export class FakeMessages {
       }),
     people: () => {
       this.peopleAsked++
-      return Promise.resolve({ people: this.named })
+      return Promise.resolve({ names: "known", people: this.named })
     },
   }
 }

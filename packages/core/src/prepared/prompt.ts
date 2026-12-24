@@ -120,7 +120,7 @@ export interface ReplyPrompt {
   request: InferenceRequest
   /** The mail or text each ref the model was shown stands for. */
   refs: ReadonlyMap<string, { sha256: string; body: string }>
-  /** Everything the reply may take a fact from, as the model saw it. */
+  /** What the reply may take a fact from, as the model saw it. */
   shown: string
   injectionReasons: InjectionReason[]
 }
@@ -172,11 +172,12 @@ export function newestThatFit<T>(
   return kept
 }
 
-/** The related items that fit in `budget`, each under its ref. */
+/** The related items that fit in `budget`, each under its ref; `signed` says who wrote each. */
 export function relatedBlocks(
   related: readonly RelatedItem[],
   budget: number,
-  sources: Readonly<Record<string, MaterialSource>>
+  sources: Readonly<Record<string, MaterialSource>>,
+  signed = false
 ): FencedBlock[] {
   const blocks: FencedBlock[] = []
   let left = budget
@@ -190,6 +191,7 @@ export function relatedBlocks(
       toMaterial([title, item.date ?? "", item.excerpt].join(" | "), {
         source: sources[item.source] ?? "document",
         ref: `r${String(index + 1)}`,
+        ...(signed && item.from !== undefined ? { from: item.from } : {}),
       })
     )
     const tokens = tokensOf([block])
@@ -217,11 +219,15 @@ export const retryNotes = (
       ]),
 ]
 
-/** The request and what its answer is checked against. `reasons` come from outside the blocks. */
+/**
+ * The request and what its answer is checked against: the facts of `facts`, or of all blocks.
+ * `reasons` come from outside the blocks.
+ */
 export function replyPrompt(input: {
   system: string
   parts: PromptPart[]
   blocks: readonly FencedBlock[]
+  facts?: readonly FencedBlock[]
   refs: ReplyPrompt["refs"]
   reasons: Iterable<InjectionReason>
   short: boolean
@@ -244,7 +250,7 @@ export function replyPrompt(input: {
       temperature: 0,
     },
     refs: input.refs,
-    shown: plainContent(input.blocks, ESTIMATE_BOUNDARY),
+    shown: plainContent(input.facts ?? input.blocks, ESTIMATE_BOUNDARY),
     injectionReasons: [...reasons],
   }
 }

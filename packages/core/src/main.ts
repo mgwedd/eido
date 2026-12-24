@@ -1867,7 +1867,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             gate: syncGate,
             client: createMessagesClient({ socketPath: config.gateSocket }),
             entities: profile,
-            onBatchCommitted,
+            onBatchCommitted: () => {
+              conversation?.refreshIndex()
+              onBatchCommitted()
+            },
             log,
           }),
           MESSAGES_SYNC_INTERVAL_MS

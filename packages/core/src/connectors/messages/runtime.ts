@@ -52,7 +52,7 @@ function peopleRefresher(
     if (!due && unnamed.every((chat) => asked.has(chat))) return 0
     last = now()
     asked = new Set(unnamed)
-    const { people } = await client.people()
+    const people = await client.people()
     return writeQueueFor(db).run(() => storePeople(db, people))
   }
 }

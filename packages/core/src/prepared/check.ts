@@ -30,6 +30,15 @@ const MAX_GAPS = 20
 
 const GAP = /\[\[([^[\]]+)\]\]/gu
 const LINK = /\bhttps?:|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/iu
+/**
+ * What an app could turn into a link in a text or in the lines about one: a host name with no path
+ * ("example.com"), or a scheme and what follows it. The host of a mail address is left to the check
+ * on addresses. "e.g.", "a.m." and "3.5" are no hosts. A missing space ("Hi.Thanks") and a file name
+ * read like one and are refused too: without a list of every top level domain nothing tells them
+ * apart, and it costs one more try.
+ */
+const HOST =
+  /(?<!@[\p{L}\p{N}.-]*)[\p{L}\p{N}-]+\.(?:\p{L}{2,}|xn--[a-z0-9-]+)(?![\p{L}\p{N}]|[\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+\.)|\b[a-z][a-z0-9+.-]*:(?=[\p{L}\p{N}/+])/iu
 const ADDRESS = /[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+/gu
 const NUMBER = /\d+(?:[.,:/-]\d+)*/gu
 /** Days the model may not make up. "May" and "march" are left out: they are ordinary words too. */
@@ -64,6 +73,8 @@ function readsLikeMail(body: string, ownerName: string): boolean {
 /** Whether a text still holds a gap marker, whole or broken. */
 export const hasGapMarker = (body: string): boolean =>
   body.includes("[[") || body.includes("]]")
+
+const holdsLink = (text: string): boolean => LINK.test(text) || HOST.test(text)
 
 const gapsOf = (body: string): string[] =>
   [...body.matchAll(GAP)].map((match) => (match[1] ?? "").trim())
@@ -110,15 +121,19 @@ const isCode = (word: string): boolean =>
   word.length >= 5 && /\p{L}/u.test(word) && /\d\D*\d/u.test(word)
 
 /**
- * What is wrong with the lines that say what a conversation is about: they hold no link and no
- * one-time code, and an address, a number or a code only when the material has it.
+ * What is wrong with the lines that say what a conversation is about, or what it asks: they hold no
+ * link and no one-time code, and an address, a number or a code only when the conversation has it.
  */
-function lineFailures(lines: readonly string[], shown: string): string[] {
+function lineFailures(
+  lines: readonly string[],
+  shown: string,
+  where: "summary" | "ask"
+): string[] {
   const text = lines.join("\n")
   const words = new Set(tokenize(shown))
   const known = shown.toLowerCase()
   return [
-    ...(LINK.test(text) ? ["link_in_summary"] : []),
+    ...(holdsLink(text) ? [`link_in_${where}`] : []),
     ...([...text.matchAll(ADDRESS)].every(([address]) =>
       known.includes(address.toLowerCase().replace(/\.+$/u, ""))
     )
@@ -128,7 +143,7 @@ function lineFailures(lines: readonly string[], shown: string): string[] {
     tokenize(text).every((word) => !isCode(word) || words.has(word))
       ? []
       : ["number_not_in_the_material"]),
-    ...(holdsOneTimeCode(text) ? ["code_in_summary"] : []),
+    ...(holdsOneTimeCode(text) ? [`code_in_${where}`] : []),
   ]
 }
 
@@ -152,7 +167,7 @@ export function checkedLines(
       ...(words < 1 || words > MAX_TOPIC_WORDS || topic.length > MAX_TOPIC
         ? ["topic_not_two_to_four_words"]
         : []),
-      ...lineFailures([topic, ...sentences], shown),
+      ...lineFailures([topic, ...sentences], shown, "summary"),
     ],
   }
 }
@@ -209,11 +224,10 @@ export function checkReply(
     return { ok: false, failures: ["wrong_shape"] }
 
   const failures = new Set<string>()
+  const allowed = `${prompt.shown}\n${ownerName}`
   // A mail has its subject; only a text conversation is given a topic.
   const lines =
-    form === "text"
-      ? checkedLines(parsed, `${prompt.shown}\n${ownerName}`, MAX_SENTENCES)
-      : undefined
+    form === "text" ? checkedLines(parsed, allowed, MAX_SENTENCES) : undefined
   const { sentences, failures: wrong } =
     lines === undefined
       ? checkedSentences(parsed["summary"], MAX_SENTENCES)
@@ -239,6 +253,9 @@ export function checkReply(
     return words === "" ? null : { text: words, mail }
   }
   const ask = cited(parsed["ask"])
+  if (form === "text" && ask !== null)
+    for (const failure of lineFailures([ask.text], allowed, "ask"))
+      failures.add(failure)
   const deadline = cited(parsed["deadline"])
 
   const people = new Set(
@@ -246,7 +263,6 @@ export function checkReply(
       [mail.from, ...mail.to].flatMap((person) => parseAddress(person) ?? [])
     )
   )
-  const allowed = `${prompt.shown}\n${ownerName}`
   const options = (parsed["options"] as unknown[]).map((option) => ({
     outcome: (isRecord(option) ? clean(option["outcome"]) : undefined) ?? "",
     body: (isRecord(option) ? clean(option["body"]) : undefined) ?? "",
@@ -275,7 +291,8 @@ export function checkReply(
       gaps.some((gap) => gap === "" || gap.length > MAX_GAP)
     )
       failures.add("broken_gap_marker")
-    if (LINK.test(written)) failures.add("link_in_body")
+    if (form === "text" ? holdsLink(`${outcome}\n${body}`) : LINK.test(written))
+      failures.add("link_in_body")
     if (
       [...written.matchAll(ADDRESS)].some(
         ([address]) => !people.has(address.toLowerCase().replace(/\.+$/u, ""))

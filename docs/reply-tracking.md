@@ -24,18 +24,19 @@ One conversation has at most one open row, on the newest text that asks when the
 
 The row is due the day after its text, and only while the text is at most 3 days old. After that the row stays open without a due date, so that its drafts are ready when the owner catches up. It is then in no overdue or due-soon list, raises no triage event, and no daily brief calls it new.
 
-The action line names the person beside their number or address when the owner's contacts have a name for them. The name goes when the conversation closes.
+The action line names the person beside their number or address when the owner's contacts have a name for them. When the conversation closes, the row and the lines of the stored daily briefs keep neither the name nor the number: they say "Reply in a closed conversation".
 
 Not known: a photo or voice message someone sent, for core keeps only texts; tapbacks, which the reader does not return; and whether a message of the owner's was delivered. A reply that failed to send still counts as an answer.
 
 ## Conversations that open and close
 
-A conversation is kept only while the signed choice opens it. Its texts, the names of its people, its briefs and drafts, and its cleared mark are removed when it closes.
+A conversation is kept only while the signed choice opens it. Its texts, the names of its people, its briefs and drafts, the Ask answers that cite one of its texts, and its cleared mark are removed when it closes. What is removed is overwritten in the database file.
 
 - Core reads new messages with one cursor. A conversation that opens later is read from its start with a cursor of its own, at most 10 pages of 500 messages a run, after the new messages. A restart goes on where it was. Conversations indexed before this was kept are read from their start once; what is stored already keeps its id.
 - A conversation that opens again gets its texts back. A message the owner deleted or unsent stays away, also when it is served again.
-- Who is in a conversation, with their names in the owner's contacts, is read when a new conversation shows up and at most every 15 minutes otherwise. A name is a label shown beside the number or address. No recipient, thread or permission is decided by it, and one that reads as an address or a phone number is not shown.
+- Who is in a conversation, with their names in the owner's contacts, is read when a new conversation shows up and at most every 15 minutes otherwise. While the contacts cannot be read, the names stay as they were. A name is a label shown beside the number or address. No recipient, thread or permission is decided by it, and one that reads as an address or a phone number is not shown.
 - A one-time code or a sign-in link is not stored, also when the reader on the Mac is an older one. Codes that were stored before are removed once, when core starts.
+- An Ask answer that cites a text goes when that text is removed, for whatever reason. The question stays. A later answer that repeats it without citing it is not found.
 
 ## Texts that wait
 
@@ -64,9 +65,10 @@ After each reply sync, core prepares every open owed reply on the local model, u
 
 A text conversation is prepared the same way and holds the same fields, with these differences:
 
-- The model is given the newest 30 messages at most, not the whole conversation, and may use related mail, documents and texts.
+- The model is given the newest 30 messages at most, not the whole conversation. Related mail, documents and texts are shown to it as background, with who wrote them. Anyone can write a mail that holds the person's number, so no fact is taken from one: a number or a code in the topic, the summary, the ask or a draft must be in the conversation itself, and so must a day in a draft.
 - A draft is a short text in the tone of the owner's own messages in that conversation. One with an email greeting or sign-off, or over 600 characters, is refused. That check knows English wording only.
-- `topic` says in at most four words what the conversation is about. The topic and the summary hold no link, and no address, number or code that is not in the material.
+- `topic` says in at most four words what the conversation is about. The topic, the summary and the ask hold no address, number or code that is not in the conversation.
+- None of them, and no draft, holds a link. A bare host name ("example.com") and anything after a scheme ("tel:") count as one. So do a missing space after a full stop and a file name, which are asked for once more.
 - `subject` is null. `to` is the other person's handle, or null for a group.
 - `copyOnly` says why a draft can only be copied: `group`, or `service` when the conversation is not on iMessage or SMS.
 - Mail waits until the sent mail has been read once; texts do not.

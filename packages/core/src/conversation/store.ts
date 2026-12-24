@@ -36,8 +36,9 @@ export interface ConversationStore {
   /** The conversation's row, or undefined when it does not exist. */
   getConversation(conversationId: string): ConversationInfo | undefined
   /**
-   * Add a raw turn, once. It is never edited or deleted. Creates the conversation on its first
-   * turn. An assistant turn may carry the `route` Ask took.
+   * Add a raw turn, once. It is never edited, and deleted only as an answer that cites a text that
+   * was removed. Creates the conversation on its first turn. An assistant turn may carry the
+   * `route` Ask took.
    */
   appendTurn(conversationId: string, turn: RawTurn): Promise<void>
   /** The raw turns of a conversation in order; empty when it does not exist. */
@@ -57,6 +58,8 @@ export interface ConversationStore {
   fingerprint(conversationId: string): string | undefined
   /** Best first. */
   searchConversations(query: string, opts?: SearchOptions): SearchHit[]
+  /** Brings the search index in line after texts were removed, with the answers that cite them. */
+  refreshIndex(): void
   /**
    * Store the final compaction of `turns` as the conversation's digest, replacing the old one
    * and its index entry. `parentRawFingerprint` is the fingerprint of the turns it summarized;
@@ -189,26 +192,28 @@ export function createConversationStore(
     return turns.length === 0 ? undefined : fingerprintTurns(turns)
   }
 
-  ensureIndex(index, {
-    turns: db
-      .prepare(
-        "SELECT conversation_id, id, seq, text FROM conversation_turns ORDER BY conversation_id, seq"
-      )
-      .all()
-      .map((r) => ({
-        conversationId: String(r["conversation_id"]),
-        turnId: String(r["id"]),
-        seq: Number(r["seq"]),
-        text: String(r["text"]),
-      })),
-    digests: db
-      .prepare("SELECT conversation_id, text FROM conversation_digests")
-      .all()
-      .map((r) => ({
-        conversationId: String(r["conversation_id"]),
-        text: String(r["text"]),
-      })),
-  })
+  const refreshIndex = (): void =>
+    ensureIndex(index, {
+      turns: db
+        .prepare(
+          "SELECT conversation_id, id, seq, text FROM conversation_turns ORDER BY conversation_id, seq"
+        )
+        .all()
+        .map((r) => ({
+          conversationId: String(r["conversation_id"]),
+          turnId: String(r["id"]),
+          seq: Number(r["seq"]),
+          text: String(r["text"]),
+        })),
+      digests: db
+        .prepare("SELECT conversation_id, text FROM conversation_digests")
+        .all()
+        .map((r) => ({
+          conversationId: String(r["conversation_id"]),
+          text: String(r["text"]),
+        })),
+    })
+  refreshIndex()
 
   function getConversation(
     conversationId: string
@@ -328,6 +333,8 @@ export function createConversationStore(
         ).run(at)
       })
     },
+
+    refreshIndex,
 
     searchConversations(query, opts) {
       return searchIndex(index, query, opts)

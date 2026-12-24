@@ -369,7 +369,8 @@ async function namesOf(
 /**
  * `POST /messages/people`: who is in each open conversation that the reader lists, with their
  * Contacts names. The body is an empty object: core never names a conversation or a handle here.
- * `names` says whether Contacts was read, so that core keeps the names it has when it was not.
+ * `names` says whether Contacts was read, so that core keeps the names it has when it was not. An
+ * owner who turned Contacts off wants the names gone, so that counts as read.
  */
 async function peopleRoute(
   request: GateRequest,
@@ -399,7 +400,8 @@ async function peopleRoute(
         ? { contacts: "granted", names: new Map() }
         : await namesOf(reader, handles)
     const body: GateMessagesPeople = {
-      names: contacts === "granted" ? "known" : "unknown",
+      names:
+        contacts === "granted" || contacts === "denied" ? "known" : "unknown",
       people: open.map((conversation) => ({
         conversation: conversation.guid,
         group: conversation.style === "group",

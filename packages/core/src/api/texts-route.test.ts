@@ -234,12 +234,15 @@ describe("POST /texts/clear", () => {
     expect(changes).toBe(0)
   })
 
-  test("needs the permission that closing an owed reply needs", () => {
-    expect(permissionsFor("POST", "/texts/clear")).toEqual([
-      "obligation:resolve",
-    ])
-    expect(permissionsFor("GET", "/texts/waiting")).toBeNull()
-  })
+  test.each([
+    ["POST", "/texts/clear"],
+    ["GET", "/texts/waiting"],
+  ])(
+    "%s %s needs the permission that closing an owed reply needs",
+    (method, path) => {
+      expect(permissionsFor(method, path)).toEqual(["obligation:resolve"])
+    }
+  )
 
   test.each([
     ["POST", "/texts/waiting"],

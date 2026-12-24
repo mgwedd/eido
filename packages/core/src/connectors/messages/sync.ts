@@ -264,10 +264,9 @@ function markRemoved(db: DatabaseSync, guid: string): void {
  */
 function updateChats(
   db: DatabaseSync,
-  approved: readonly string[],
+  open: ReadonlySet<string>,
   fromStart: boolean
 ): number {
-  const open = new Set(approved)
   const known = new Set(
     db
       .prepare("SELECT chat FROM message_chats")
@@ -385,11 +384,12 @@ export async function syncMessages({
   for (;;) {
     const cursor = storedCursor(db)
     const page = await client.sync({ cursor, limit: MESSAGES_PAGE_LIMIT })
+    const open = new Set(page.conversations)
     const stored = await writeQueueFor(db).run(() =>
       ingestPage(db, page, entityId, {
         stream: MESSAGES_STREAM,
-        chats: new Set(page.conversations),
-        settle: () => updateChats(db, page.conversations, cursor === null),
+        chats: open,
+        settle: () => updateChats(db, open, cursor === null),
       })
     )
     result.pages++
@@ -414,8 +414,9 @@ function indexedGuids(db: DatabaseSync): string[] {
 /**
  * Ask the gate which indexed messages are still in an approved conversation, at most
  * `MESSAGES_PRESENT_BATCH` at a time, and remove the text of every other one. One whose conversation
- * is still open was deleted by the owner and never comes back. The list can change between two
- * calls, so what is open is asked again once something is missing.
+ * was open before and after was deleted by the owner and never comes back. The list can change
+ * between two calls: a conversation that was not open both times is closed here, and the next sync
+ * reads it from its start if it is open.
  */
 export async function sweepDeletedMessages({
   db,
@@ -425,6 +426,11 @@ export async function sweepDeletedMessages({
   client: Pick<MessagesClient, "sync" | "present">
 }): Promise<MessagesPresentResult> {
   const guids = indexedGuids(db)
+  if (guids.length === 0) return { checked: 0, removed: 0 }
+  // Only the list of conversations is read here: the messages stay for the next sync.
+  const openNow = async (): Promise<string[]> =>
+    (await client.sync({ cursor: storedCursor(db), limit: 1 })).conversations
+  const before = new Set(await openNow())
   const gone: string[] = []
   for (let start = 0; start < guids.length; start += MESSAGES_PRESENT_BATCH) {
     const batch = guids.slice(start, start + MESSAGES_PRESENT_BATCH)
@@ -433,12 +439,7 @@ export async function sweepDeletedMessages({
     gone.push(...batch.filter((guid) => !kept.has(guid)))
   }
   if (gone.length === 0) return { checked: guids.length, removed: 0 }
-  // Only the list of conversations is read here: the messages stay for the next sync.
-  const { conversations } = await client.sync({
-    cursor: storedCursor(db),
-    limit: 1,
-  })
-  const open = new Set(conversations)
+  const open = new Set((await openNow()).filter((chat) => before.has(chat)))
   const removed = await writeQueueFor(db).run(() => {
     const chatOf = db.prepare(
       `SELECT f.chat FROM document_heads h JOIN message_facts f ON f.sha256 = h.sha256
@@ -449,10 +450,10 @@ export async function sweepDeletedMessages({
     try {
       for (const guid of gone) {
         const chat = chatOf.get(MESSAGES_CONNECTOR, guid)?.["chat"]
-        if (typeof chat !== "string" || open.has(chat)) markRemoved(db, guid)
+        if (typeof chat === "string" && open.has(chat)) markRemoved(db, guid)
         count += purgeSourceRef(db, MESSAGES_CONNECTOR, guid)
       }
-      count += updateChats(db, conversations, false)
+      count += updateChats(db, open, false)
       db.exec("COMMIT")
     } catch (error) {
       db.exec("ROLLBACK")

@@ -186,10 +186,84 @@ describe("checkReply for a text", () => {
     expect(check(option(body)).ok).toBe(true)
   })
 
+  test.each([
+    "Evil-Bank.com",
+    "pay.evil.co.uk",
+    "evil.co?x=a",
+    "evil.com:8080",
+    "EVIL.COM",
+    "...evil.com",
+    "t.me",
+    "\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444",
+    "evil.xn--p1ai",
+    "cleo@evil.com/pay",
+    "ftp://evil",
+    "tel:airport",
+    "[[evil.com]]",
+    // Accepted as the cost of the rule: they read like a host.
+    "Hi.Thanks",
+    "lease.pdf",
+  ])("refuses %j as a link wherever a text shows it", (link) => {
+    const shown = { ...PROMPT, shown: `${PROMPT.shown}\nSee ${link}` }
+    const failuresOf = (over: Record<string, unknown>) => {
+      const answer = { topic: "The visit", ...GOOD, ...option("Yes"), ...over }
+      const checked = checkReply(
+        JSON.stringify(answer),
+        shown,
+        MAILS,
+        "Bram Oster",
+        "text"
+      )
+      return checked.ok ? [] : checked.failures
+    }
+    expect(failuresOf({ topic: link })).toContain("link_in_summary")
+    expect(failuresOf({ summary: [`See ${link}`] })).toContain(
+      "link_in_summary"
+    )
+    expect(failuresOf({ ask: { text: `Open ${link}`, cite: "m1" } })).toContain(
+      "link_in_ask"
+    )
+    expect(failuresOf(option(`See ${link}`))).toContain("link_in_body")
+    expect(failuresOf({ options: [{ outcome: link, body: "Yes" }] })).toContain(
+      "link_in_body"
+    )
+  })
+
+  test.each([
+    "Bring food, e.g. bread, at 10 a.m. on Monday",
+    "It is 12.5 or 1.250 and no more...",
+    "Note: yes :) at 12:12",
+    "Write to cleo.varn@example.invalid.",
+  ])("finds no link in %j", (body) => {
+    const shown = { ...PROMPT, shown: `${PROMPT.shown}\n${body}` }
+    expect(
+      checkReply(
+        JSON.stringify({ topic: "The visit", ...GOOD, ...option(body) }),
+        shown,
+        MAILS,
+        "",
+        "text"
+      ).ok
+    ).toBe(true)
+  })
+
   test("refuses a text as long as a letter", () => {
     const long = "yes ".repeat(160)
     expect(text(long)).toEqual({ ok: false, failures: ["text_too_long"] })
     expect(check(option(long)).ok).toBe(true)
+  })
+
+  test.each<[string, string, string]>([
+    ["a number", "Pay 7431", "number_not_in_the_material"],
+    ["an address", "Write to sam@example.org", "address_not_in_the_material"],
+    ["a code", "Send the code 1250", "code_in_ask"],
+  ])("refuses %s that nobody gave in the ask", (_name, words, failure) => {
+    const ask = { text: words, cite: "m1" }
+    expect(text("Yes, works for me", { ask })).toEqual({
+      ok: false,
+      failures: [failure],
+    })
+    expect(check({ ask }).ok).toBe(true)
   })
 
   test.each<[string, Record<string, unknown>, string]>([

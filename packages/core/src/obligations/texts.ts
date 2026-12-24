@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { threadSubjectId } from "../digest/thread"
+import { rewordLines } from "../brief/store"
 import { tokenize } from "../index/text"
 import { insertObligation } from "../ledger/store"
 import { markedSenders } from "../mail/marks"
@@ -294,7 +295,7 @@ function textRows(db: DatabaseSync): StoredRow[] {
     .all(MESSAGES_CONNECTOR)
     .map((row) => ({
       id: Number(row["id"]),
-      threadId: String(row["thread_id"]),
+      threadId: text(row["thread_id"]) ?? "",
       open: row["status"] === "open",
       dismissed: row["status"] === "dismissed",
       untouched: row["untouched"] === 1,
@@ -322,15 +323,35 @@ function chatOfRow({ chat, threadId }: StoredRow): string {
   return String(id).slice(MESSAGES_CONNECTOR.length + 1)
 }
 
-/** Names the person in each row's action line. The name goes when the conversation closes. */
+/** What is left of a reply, in its row and in the stored briefs, once its conversation closed. */
+const CLOSED_REPLY = "Reply in a closed conversation"
+
+/**
+ * Names the person in each row's action line. A row whose conversation closed says no more who it
+ * was with: the handle goes too, and the thread's id, which holds it.
+ */
 function labelRows(db: DatabaseSync, rows: readonly StoredRow[]): void {
   const people = peopleReader(db)
+  const open = db.prepare("SELECT 1 FROM message_chats WHERE chat = ?")
   const update = db.prepare("UPDATE obligations SET action = ? WHERE id = ?")
+  const closed: number[] = []
   for (const row of rows) {
     if (row.party === null) continue
-    const action = replyAction(people(chatOfRow(row)), row.party)
+    const chat = chatOfRow(row)
+    if (open.get(chat) === undefined) {
+      closed.push(row.id)
+      continue
+    }
+    const action = replyAction(people(chat), row.party)
     if (action !== row.action) update.run(action, row.id)
   }
+  if (closed.length === 0) return
+  // The briefs first: a row that still has its party is looked at again.
+  rewordLines(db, closed, CLOSED_REPLY)
+  const forget = db.prepare(
+    "UPDATE obligations SET party = NULL, thread_id = NULL, action = ? WHERE id = ?"
+  )
+  for (const id of closed) forget.run(CLOSED_REPLY, id)
 }
 
 const replyAction = (known: ChatPeople | undefined, handle: string): string =>
