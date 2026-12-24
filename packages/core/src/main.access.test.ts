@@ -223,7 +223,9 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
         id: jobId(2),
         job: {
           kind: "look_texts",
-          items: [{ id: sha("a"), part: "summary", cap: 80 }],
+          items: [
+            { id: sha("a"), part: "summary", cap: 80, hide: ["sensitive"] },
+          ],
         },
       },
     ],

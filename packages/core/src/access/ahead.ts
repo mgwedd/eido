@@ -7,10 +7,11 @@ import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import { pruneAccess, readSummary, readTopics } from "./cache"
 import { judgeUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
-import { opensArea, preparationFor, topicsIn } from "./rules"
+import { opensArea, preparationFor, summaryKey, topicsIn } from "./rules"
 import type { AccessLayers, AccessRules } from "./rules"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
+import type { SummaryWanted } from "./summary"
 import { unitKey } from "./units"
 import type { AccessUnit, UnitReader, UnitRef } from "./units"
 
@@ -50,7 +51,7 @@ export interface AheadDeps {
 interface Wanted {
   ref: UnitRef
   topics: readonly AccessTopic[]
-  lengths: ReadonlySet<number>
+  summaries: ReadonlyMap<string, SummaryWanted>
 }
 
 export interface Ahead {
@@ -66,7 +67,7 @@ export interface Ahead {
   want: (
     unit: AccessUnit,
     topics: readonly AccessTopic[],
-    length?: number
+    summary?: SummaryWanted
   ) => void
   /** Starts a run, or asks for one more after the one going on. */
   schedule: () => void
@@ -111,21 +112,20 @@ export function createAhead(deps: AheadDeps): Ahead {
       asked,
       model.modelId
     )
-    const lengthsNow = (): number[] => {
+    const summariesNow = (): SummaryWanted[] => {
       const { matches, sensitive } = matchesOf(plan?.topics ?? [], judged)
-      return [
-        ...new Set([
-          ...(plan?.lengths(matches, sensitive) ?? []),
-          ...(first?.lengths ?? []),
-        ]),
-      ]
+      const wantedNow = new Map(first?.summaries)
+      for (const one of plan?.summaries(matches, sensitive) ?? [])
+        wantedNow.set(summaryKey(one), one)
+      return [...wantedNow.values()]
     }
-    const unwritten = (): number[] =>
+    const unwritten = (): SummaryWanted[] =>
       unit.text === ""
         ? []
-        : lengthsNow().filter(
-            (length) =>
-              readSummary(db, unit, length, model.modelId)?.cap !== length
+        : summariesNow().filter(
+            ({ length, hide }) =>
+              readSummary(db, unit, length, { hide, terms }, model.modelId)
+                ?.cap !== length
           )
     if (!missing(judged) && unwritten().length === 0)
       return { asked: false, whole: true }
@@ -139,8 +139,10 @@ export function createAhead(deps: AheadDeps): Ahead {
       judged = await judgeUnit(asking, unit, asked)
       whole = !missing(judged)
     }
-    for (const length of unwritten())
-      whole = (await summarizeUnit(asking, unit, length)) !== undefined && whole
+    for (const { length, hide } of unwritten())
+      whole =
+        (await summarizeUnit(asking, unit, length, { hide, terms })) !==
+          undefined && whole
     if (whole) failing.delete(key)
     else {
       const failures = (failing.get(key)?.failures ?? 0) + 1
@@ -231,7 +233,7 @@ export function createAhead(deps: AheadDeps): Ahead {
         terms = Object.fromEntries(
           access.terms.map(({ subject, words }) => [subject, words])
         )
-      const told = JSON.stringify(access.layers)
+      const told = JSON.stringify([access.layers, terms])
       if (told === known) return
       known = told
       layers = access.layers
@@ -241,7 +243,7 @@ export function createAhead(deps: AheadDeps): Ahead {
     opensArea: (area) => layers !== undefined && opensArea(layers, area),
     worthJudging: (unit) =>
       layers !== undefined && preparationFor(layers, unit) !== undefined,
-    want(unit, topics, length) {
+    want(unit, topics, summary) {
       const key = unitKey(unit)
       const before = wanted.get(key)
       if (before === undefined && wanted.size >= MAX_WANTED) return
@@ -254,9 +256,11 @@ export function createAhead(deps: AheadDeps): Ahead {
             )
           ).values(),
         ],
-        lengths: new Set([
-          ...(before?.lengths ?? []),
-          ...(length === undefined ? [] : [length]),
+        summaries: new Map([
+          ...(before?.summaries ?? []),
+          ...(summary === undefined
+            ? []
+            : [[summaryKey(summary), summary] as const]),
         ]),
       })
       schedule()

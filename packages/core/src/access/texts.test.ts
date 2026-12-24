@@ -20,6 +20,7 @@ import {
   topicGroup,
 } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
+import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import { createAhead } from "./ahead"
 import type { Ahead } from "./ahead"
 import { createLook } from "./look"
@@ -96,6 +97,7 @@ async function byLooking(rules: GateAccessRules, using: FakeModel) {
     opensArea: ahead.opensArea,
     worthJudging: ahead.worthJudging,
     wanted: ahead.want,
+    terms: ahead.terms,
     now: () => NOW,
   })
   const facts = await look(
@@ -107,7 +109,7 @@ async function byLooking(rules: GateAccessRules, using: FakeModel) {
   const words = await texts(
     {
       kind: "look_texts",
-      items: [{ id: id ?? "", part: "every", cap: 0 }],
+      items: [{ id: id ?? "", part: "every", cap: 0, hide: [] }],
     },
     never
   )
@@ -181,6 +183,7 @@ describe("invariant: texts nobody opened", () => {
       opensArea: () => facts.open,
       worthJudging: () => true,
       wanted: () => undefined,
+      terms: () => SENSITIVE_TERMS,
       now: () => NOW,
     })
     const { items } = await look(
@@ -193,7 +196,7 @@ describe("invariant: texts nobody opened", () => {
       await texts(
         {
           kind: "look_texts",
-          items: [{ id: items[0]?.id ?? "", part: "every", cap: 0 }],
+          items: [{ id: items[0]?.id ?? "", part: "every", cap: 0, hide: [] }],
         },
         never
       )

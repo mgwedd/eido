@@ -1645,6 +1645,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     model: accessModel,
     opensArea: ahead.opensArea,
     worthJudging: ahead.worthJudging,
+    terms: ahead.terms,
     wanted: ahead.want,
   })
   const passwordAbort = new AbortController()

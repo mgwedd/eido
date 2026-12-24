@@ -45,7 +45,7 @@ One page, Settings, "Who gets what", holds every rule about who may see what and
 - **An update shows nobody anything new.** Until you save rules, they match your earlier settings and are never wider. (To-dos did get easier with the update that brought these rules: a tap approves one, and those you already let run have no hourly limit.) Claude's questions to eido and its view of the replies you owe stop until your rules open email. When eido has better defaults, one list shows what they would open; you pick, and sign once. What you leave out stays as it was.
 - **Suggestions** come from how you answer: asking you less, once you read and approved eight changes of one kind in a month and turned none down, or stopping what you turned down four times. "No thanks" ends one for good.
 - When the stored rules do not verify, nobody outside your Mac gets anything and eido asks before every step, until you sign them again.
-- What someone has read cannot be taken back. Hiding is good, not perfect, and a summary can say in other words what a rule hides.
+- What someone has read cannot be taken back. Hiding is good, not perfect: eido can miss a detail. What it finds is taken out before a summary is written, so the summary cannot say it in other words.
 
 When someone wrote a password down in a mail, a text or a note, Today says so in one notice, which names the item and never the password. "Got it" puts it away, and "Don't remind me" turns these notices off.
 

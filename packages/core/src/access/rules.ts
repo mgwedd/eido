@@ -15,7 +15,8 @@ import type {
   GateAccessRules,
   MaskOptions,
 } from "@eido/schemas"
-import { TOPIC_LINE, summaryLength } from "./summary"
+import { TOPIC_LINE, hideKey, summaryLength } from "./summary"
+import type { SummaryWanted } from "./summary"
 import { SENSITIVE_TOPIC } from "./topics"
 import type { AccessTopic } from "./topics"
 import type { AccessUnit } from "./units"
@@ -200,11 +201,18 @@ export function judgementsFor(
   ]
 }
 
+/** Names one summary of an item among the others. */
+export const summaryKey = ({ length, hide }: SummaryWanted): string =>
+  `${String(length)} ${hideKey(hide)}`
+
 /** What the model should have ready for one item: judgements, then a summary per reader. */
 export interface Preparation {
   topics: AccessTopic[]
-  /** The summary length a reader would get, once the topics are judged. */
-  lengths: (matches: AccessTopicMatches, sensitive: boolean) => number[]
+  /** The summary each reader would get, once the topics are judged. */
+  summaries: (
+    matches: AccessTopicMatches,
+    sensitive: boolean
+  ) => SummaryWanted[]
 }
 
 /** What to prepare of an item, or undefined when the rules open it to nobody. */
@@ -224,20 +232,24 @@ export function preparationFor(
   if (readers.length === 0) return undefined
   return {
     topics: [...topics.values()],
-    lengths: (matches, sensitive) => {
-      const lengths = new Set<number>()
+    summaries: (matches, sensitive) => {
+      const wanted = new Map<string, SummaryWanted>()
       for (const party of readers) {
         const { see, hide } = accessTo(layers, unit, matches, party)
         if (sensitive && hide.includes("sensitive")) continue
         const zone = seeZone(see)
         // A transaction is one line already, written by code.
         if (unit.area === "money") continue
-        if (zone === "about" && unit.about === undefined)
-          lengths.add(TOPIC_LINE)
-        if (zone === "summary")
-          lengths.add(summaryLength(summaryCap(see, unit.length)))
+        const length =
+          zone === "summary"
+            ? summaryLength(summaryCap(see, unit.length))
+            : zone === "about" && unit.about === undefined
+              ? TOPIC_LINE
+              : 0
+        if (length > 0)
+          wanted.set(summaryKey({ length, hide }), { length, hide })
       }
-      return [...lengths].filter((length) => length > 0)
+      return [...wanted.values()]
     },
   }
 }

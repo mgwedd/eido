@@ -3,6 +3,7 @@ import {
   validateGateAssistantLookFacts,
   validateGateAssistantLookTexts,
 } from "@eido/schemas"
+import type { AccessHide } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import {
   MIRA,
@@ -14,6 +15,7 @@ import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { cachedText, fakeModel, nothingUnasked } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
+import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import { createLook } from "./look"
 import type { LookDeps } from "./look"
 import { createUnitReader } from "./units"
@@ -46,14 +48,15 @@ const letters = (...specs: (Partial<MailSpec> & { id: string })[]): string[] =>
   )
 
 function setUp(model: FakeModel, over: Partial<LookDeps> = {}) {
-  const wanted: { unit: AccessUnit; length: number | undefined }[] = []
+  const wanted: { unit: AccessUnit; length?: number }[] = []
   const look = createLook({
     db,
     reader: createUnitReader(db, () => new Set(), nothingUnasked),
     model: () => Promise.resolve(model),
     opensArea: () => true,
     worthJudging: () => true,
-    wanted: (unit, _topics, length) => wanted.push({ unit, length }),
+    wanted: (unit, _topics, summary) => wanted.push({ unit, ...summary }),
+    terms: () => SENSITIVE_TERMS,
     now: () => NOW,
     ...over,
   })
@@ -75,10 +78,15 @@ const texts = (
     id: string
     part: "who" | "about" | "summary" | "every"
     cap?: number
+    hide?: AccessHide[]
   }[]
 ) => ({
   kind: "look_texts" as const,
-  items: items.map(({ cap = 0, ...item }) => ({ ...item, cap })),
+  items: items.map(({ cap = 0, hide = [], ...item }) => ({
+    ...item,
+    cap,
+    hide,
+  })),
 })
 
 /** A model that never answers: a call ends only when it is given up. */
@@ -379,6 +387,65 @@ describe("look_texts", () => {
     expect((await read(texts({ id, part: "about" }), never)).items).toEqual([
       expect.objectContaining({ who: MIRA, about: "Cake for Sunday" }),
     ])
+  })
+
+  it("invariant: takes out what is hidden from a reader before the model reads the item", async () => {
+    const body =
+      "The survey costs $1,200. Call Ada at 555-010-1234 on March 3. Then a biopsy. Bring rope."
+    const [a = ""] = letters({ id: "a", subject: "Ada's survey", body })
+    const model = fakeModel()
+    const { look, texts: read } = setUp(model)
+    const shown = async (hide: AccessHide[]) => {
+      await look(ask({ topics: [] }), never)
+      await read(texts({ id: a, part: "summary", cap: 200, hide }), never)
+      return model.prompts.at(-1) ?? ""
+    }
+    const parts: [AccessHide, RegExp][] = [
+      ["amounts", /1,200/],
+      ["contact", /555-010|example\.invalid/],
+      ["people", /Ada|ada\./],
+      ["when", /March/],
+      ["sensitive", /biopsy/],
+    ]
+    for (const [hide, said] of parts) {
+      const prompt = await shown([hide])
+      expect(prompt, hide).not.toMatch(said)
+      expect(prompt, hide).toContain("Bring rope")
+      for (const [, other] of parts.filter(([kind]) => kind !== hide))
+        expect(prompt, hide).toMatch(other)
+    }
+    const everything = await shown(parts.map(([hide]) => hide))
+    expect(everything).toContain("Bring rope")
+    for (const [, said] of parts) expect(everything).not.toMatch(said)
+  })
+
+  it("keeps what it wrote for one reader from another that more is hidden from", async () => {
+    const [a = ""] = letters({ id: "a", body: "The survey costs $1,200." })
+    const quick = setUp(fakeModel({ summary: () => "It is twelve hundred." }))
+    await quick.look(ask(), never)
+    await quick.texts(texts({ id: a, part: "summary", cap: 200 }), never)
+    const slow = setUp(stuck(), { deadlineMs: 30 })
+    await slow.look(ask(), never)
+    const { items } = await slow.texts(
+      texts({ id: a, part: "summary", cap: 200, hide: ["amounts"] }),
+      never
+    )
+    expect(items[0]).toMatchObject({ later: true })
+    expect(JSON.stringify(items)).not.toContain("twelve")
+    expect(slow.wanted.at(-1)).toMatchObject({ length: 180, hide: ["amounts"] })
+  })
+
+  it("says that all of it is hidden without asking the model", async () => {
+    const [a = ""] = letters({ id: "a", body: "The biopsy is back." })
+    const model = fakeModel()
+    const { look, texts: read } = setUp(model)
+    await look(ask(), never)
+    const { items } = await read(
+      texts({ id: a, part: "summary", cap: 200, hide: ["sensitive"] }),
+      never
+    )
+    expect(items[0]?.summary).toBe("[hidden]")
+    expect(model.summarized()).toBe(0)
   })
 
   it("cuts long texts between words until the gate can read the answer", async () => {

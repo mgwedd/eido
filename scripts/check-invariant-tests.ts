@@ -165,6 +165,19 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/core/src/access/senders.test.ts",
     "invariant: could be any mail of that day when %s",
   ],
+  // What a summary is written from.
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: takes out what is hidden from a reader before the model reads the item",
+  ],
+  [
+    "packages/core/src/access/ahead.test.ts",
+    "invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: drops what the model wrote when the owner hid more while it was writing",
+  ],
   // Then what the gate makes of it.
   [
     "packages/gate/src/internal/assistant/email.test.ts",

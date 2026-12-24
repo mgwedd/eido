@@ -196,7 +196,7 @@ describe("the size of an answer", () => {
     }
     await answered({
       kind: "look_texts",
-      items: [{ id: "m1", part: "every", cap: 0 }],
+      items: [{ id: "m1", part: "every", cap: 0, hide: [] }],
     })
     await answered({ kind: "reply_tracking" })
     expect(limits).toEqual([MAX_TEXTS_BYTES, MAX_ANSWER_BYTES])

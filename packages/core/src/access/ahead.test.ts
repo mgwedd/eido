@@ -287,8 +287,8 @@ describe("createAhead", () => {
     const unit = reader.ofDocument(old)
     if (unit === undefined) throw new Error("expected the old mail")
     ahead.want(unit, [SENSITIVE_TOPIC])
-    ahead.want(unit, [], 80)
-    ahead.want(unit, [], 120)
+    ahead.want(unit, [], { length: 80, hide: [] })
+    ahead.want(unit, [], { length: 120, hide: [] })
     await settled(model)
     expect(model.prompts).toHaveLength(3)
     expect(model.prompts.every((prompt) => prompt.includes("boat old"))).toBe(
@@ -296,6 +296,40 @@ describe("createAhead", () => {
     )
     expect(cachedText(db)).toMatch(/"cap":80[^]*"cap":120/)
     expect(logged).toEqual([["access_prepared", { items: "1" }]])
+  })
+
+  it("invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another", async () => {
+    letters({ id: "a", body: "The survey costs $1,200 on Tuesday." })
+    const model = fakeModel({ summary: (item) => item.slice(-60) })
+    const { ahead } = setUp(model)
+    const rules = layer([
+      line("area:email", 45, ["amounts"]),
+      line("area:email", 45, ["when"], "other"),
+    ])
+    ahead.learn({ layers: [rules] })
+    await settled(model)
+    const kept = db
+      .prepare("SELECT hide, text FROM access_summaries ORDER BY hide")
+      .all()
+    expect(kept.map((row) => row["hide"])).toEqual(["amounts", "when"])
+    expect(kept[0]?.["text"]).not.toContain("1,200")
+    expect(kept[0]?.["text"]).toContain("Tuesday")
+    expect(kept[1]?.["text"]).toContain("1,200")
+    expect(kept[1]?.["text"]).not.toContain("Tuesday")
+  })
+
+  it("writes a summary again when the owner's words for private subjects change what is hidden", async () => {
+    letters({ id: "a", body: "Lunch is at noon. The regatta is off." })
+    const model = fakeModel()
+    const { ahead } = setUp(model)
+    const layers = [layer([line("area:email", 45, ["sensitive"])])]
+    const terms = (word: string) => [{ subject: "private", words: [word] }]
+    ahead.learn({ layers, terms: terms("biopsy") })
+    await settled(model)
+    ahead.learn({ layers, terms: terms("regatta") })
+    await settled(model)
+    expect(model.summarized()).toBe(2)
+    expect(model.prompts.at(-1)).not.toContain("regatta")
   })
 
   it("goes back to an item that was ready when somebody asks for more of it", async () => {
@@ -306,7 +340,7 @@ describe("createAhead", () => {
     await settled(model)
     const unit = reader.ofDocument(id)
     if (unit === undefined) throw new Error("expected the mail")
-    ahead.want(unit, [], 270)
+    ahead.want(unit, [], { length: 270, hide: [] })
     await settled(model)
     expect(cachedText(db)).toContain('"cap":270')
   })
@@ -439,7 +473,7 @@ describe("createAhead", () => {
   })
 
   it("logs that the model is away in fixed words, and tries again", async () => {
-    letters({ id: "a", body: "The biopsy is back." })
+    letters({ id: "a", body: "The biopsy is back. Bring rope." })
     let away = true
     const model = fakeModel({
       before: () => {

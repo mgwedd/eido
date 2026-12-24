@@ -165,7 +165,9 @@ describe("the readers of the rules", () => {
       about: "x",
     })
     const lengths = (sure: number) =>
-      plan?.lengths({ topics: [{ group: "boats", sure }], unjudged: [] }, false)
+      plan
+        ?.summaries({ topics: [{ group: "boats", sure }], unjudged: [] }, false)
+        .map(({ length }) => length)
     // 9,000 characters at 45 and at 80 on the scale: 3,000 and the most there is.
     expect(lengths(0)).toEqual([2_800])
     expect(lengths(90)).toEqual([4_000])

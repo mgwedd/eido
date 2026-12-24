@@ -144,9 +144,17 @@
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 4000
+                        },
+                        "hide": {
+                          "type": "array",
+                          "maxItems": 6,
+                          "items": {
+                            "$ref": "access-hide.schema.json"
+                          },
+                          "description": "What the owner hides from this party in the item. Core takes it out before the model reads the item for a summary; the gate hides it again in every part."
                         }
                       },
-                      "required": ["id", "part", "cap"],
+                      "required": ["id", "part", "cap", "hide"],
                       "additionalProperties": false
                     }
                   }

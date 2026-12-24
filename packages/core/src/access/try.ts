@@ -15,7 +15,7 @@ import { queuedModelClient } from "../extraction/ingest"
 import type { AccessModel } from "./model"
 import { accessTo, topicsIn } from "./rules"
 import type { AccessRules } from "./rules"
-import { TOPIC_LINE, summarize, summaryLength } from "./summary"
+import { TOPIC_LINE, summarize, summaryLength, withoutHidden } from "./summary"
 import { cutToWords, withoutSecrets } from "./text"
 import { SENSITIVE_TOPIC, judgeTopics, matchesOf } from "./topics"
 import type { SenderReader } from "./senders"
@@ -80,6 +80,7 @@ export async function tryAccess(
   )
   const withheld = sensitive && hide.includes("sensitive")
   const zone = seeZone(see)
+  const readable = withoutHidden(item, { hide, terms })
   const length = summaryLength(summaryCap(see, item.text.length))
   // As for a real item: a payment is one line written by code, and a text without a subject gets
   // a line that says what it is about.
@@ -88,11 +89,11 @@ export async function tryAccess(
       ? undefined
       : area === "money"
         ? cutToWords(item.text, length)
-        : await summarize(client, item, length, options)
+        : await summarize(client, readable, length, options)
   const line =
     withheld || zone !== "about" || about !== ""
       ? undefined
-      : await summarize(client, item, TOPIC_LINE, options)
+      : await summarize(client, readable, TOPIC_LINE, options)
   const view = viewItem(
     {
       id: "try",
