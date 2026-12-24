@@ -43,7 +43,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
   - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff, and also when you approve or retry a write once the backoff is over. `connector_backoff` is the wait after one failure.
   - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect the connector in Admin, Connectors (check the network first for `token_refresh_failed`).
   - `control_state_unverified`: the control checkpoint does not verify, so nothing is routed; see `infra/control-checkpoint.md`.
-  - `global_host_denied`, `connector_host_denied`, `connector_route_denied`, `operation_route_denied`: the host, method or path is outside the allowlist or the pinned manifest; re-pin after a manifest change.
+  - `global_host_denied`, `connector_host_denied`, `connector_route_denied`, `operation_route_denied`: the host, method or path is outside the allowlist or the pinned manifest; re-pin after a manifest change. When SimpleFIN is refused this way and Eido's reviewed manifest is newer than the pin and covers the read, the gate turns the connector off as Needs review, and Review and re-pin on `/connectors` fixes it.
   - `write_operation_denied`: the request matches a write; the egress proxy serves reads only.
   - `daily_limit`: the connector's daily request budget is spent and resets tomorrow (`EIDO_GOOGLE_DAILY_REQUESTS`, ADR 0014 Google).
   - `upstream_timeout`, `upstream_failure`: the provider did not answer or failed; wait and retry.

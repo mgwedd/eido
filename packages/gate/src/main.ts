@@ -1274,6 +1274,8 @@ export async function runGate(
       egressProxy = await startEgressProxy({
         ...egressOptions,
         port: config.egress.port,
+        reviewedManifest: (connector) =>
+          readReviewedManifest(config.dataDir, connector),
         now: () => now().getTime(),
       })
     }
