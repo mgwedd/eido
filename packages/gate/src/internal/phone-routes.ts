@@ -135,6 +135,13 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import {
+  completeUpdateRoute,
+  lookForUpdateRoute,
+  prepareUpdateRoute,
+  updateRoute,
+  updateSeenRoute,
+} from "./phone/update"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -143,7 +150,8 @@ import type { PhoneState } from "./phone/types"
 // 404 before any session check, so the control socket's routes (policy; #78) and the data
 // plane's routes do not exist here, signed in or not. Revoking a passkey here (#1229) is a signed
 // control change, and never revokes the last passkey: that stays on the control socket. The stack admin routes (`/admin/*`,
-// #659) relay the stack supervisor; see admin-routes.ts. Issuing an enrolment code from the web
+// #659) relay the stack supervisor; see admin-routes.ts. App updates (`/update/*`, ADR 0024) are offered and
+// installed by the supervisor, and only for the owner's signature. Issuing an enrolment code from the web
 // Admin page (`/admin/enrolment-codes`, #660) is a signed control change. The one
 // exception is the allowed-folder list (`GET /file-roots`, #574), served beside the signed
 // ceremony that changes it; file reads (`POST /files`) stay on the data plane. Credential
@@ -264,6 +272,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/admin/models/:id/fetch", tier: "elevated" },
   { method: "GET", path: "/admin/login-item", tier: "session" },
   { method: "POST", path: "/admin/login-item", tier: "elevated" },
+  { method: "GET", path: "/update", tier: "session" },
+  { method: "POST", path: "/update/look", tier: "session" },
+  { method: "POST", path: "/update/seen", tier: "session" },
+  { method: "POST", path: "/update/prepare", tier: "session" },
+  { method: "POST", path: "/update/complete", tier: "signed" },
   { method: "POST", path: "/admin/enrolment-codes/prepare", tier: "session" },
   { method: "POST", path: "/admin/enrolment-codes", tier: "signed" },
   { method: "POST", path: "/admin/secrets/bridge/prepare", tier: "session" },
@@ -569,6 +582,17 @@ function route(
     case "/admin/models/:id/fetch":
     case "/admin/login-item":
       return adminRoute(state.supervisor, path, matched.id, request, jsonBody)
+    // App updates (ADR 0024): the supervisor's offer, and one signature that installs it.
+    case "/update":
+      return updateRoute(state)
+    case "/update/look":
+      return lookForUpdateRoute(state)
+    case "/update/seen":
+      return updateSeenRoute(state)
+    case "/update/prepare":
+      return prepareUpdateRoute(state, request, now)
+    case "/update/complete":
+      return completeUpdateRoute(state, request, now)
   }
 }
 

@@ -82,6 +82,7 @@ import {
   reconcileBridgePin,
   SIMPLEFIN_CONNECTOR,
 } from "./internal/connector-secrets"
+import { watchUpdateEnd } from "./internal/stack-update"
 import { createSupervisorClient } from "./internal/supervisor-client"
 import { readReviewedManifest } from "./internal/repin"
 import {
@@ -845,6 +846,7 @@ export async function runGate(
   let helperCopy: FileHelperCopy | undefined
   let passCopy: FileHelperCopy | undefined
   let drive: DriveReader | undefined
+  let stopUpdateWatch: (() => void) | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -1348,6 +1350,9 @@ export async function runGate(
         log,
       })
     }
+    // An update that started this gate, or went back to it, is written down once it has ended.
+    if (supervisor !== undefined)
+      stopUpdateWatch = watchUpdateEnd({ supervisor, db, log })
     log("started", {
       socket: config.socketPath,
       controlSocket: config.controlSocketPath,
@@ -1362,6 +1367,7 @@ export async function runGate(
       settings: (config.settingNames ?? []).join(","),
     })
   } catch (error) {
+    stopUpdateWatch?.()
     await assistantAgent?.stop()
     assistantWork?.stop()
     notifier?.close()
@@ -1381,6 +1387,7 @@ export async function runGate(
       ? {}
       : { egress: { port: egressProxy.port } }),
     close: async () => {
+      stopUpdateWatch?.()
       await assistantAgent?.stop()
       assistantWork?.stop()
       notifier?.close()

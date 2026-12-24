@@ -116,6 +116,69 @@ describe("createSupervisorClient", () => {
     ])
   })
 
+  test("reads, looks for, closes and starts an update by its fixed paths", async () => {
+    const update = { daily: false, looking: false }
+    const s = await supervisor({
+      "GET /update": { status: 200, body: update },
+      "POST /update/look": { status: 202, body: { ...update, looking: true } },
+      "POST /update/seen": { status: 200, body: update },
+      "POST /update/start": { status: 202, body: update },
+    })
+    const client = createSupervisorClient({ socketPath: s.socketPath })
+    expect(await client.update()).toEqual(update)
+    expect(await client.lookForUpdate()).toEqual({ ...update, looking: true })
+    expect(await client.updateSeen()).toEqual(update)
+    const start = {
+      payload: "{}",
+      approvalId: "approval-1",
+      nonce: "n".repeat(43),
+      assertion: {
+        credentialId: "AAAA",
+        authenticatorData: "AAAA",
+        clientDataJSON: "AAAA",
+        signature: "AAAA",
+      },
+    }
+    expect(await client.startUpdate(start)).toEqual(update)
+    expect(s.seen).toEqual([
+      "GET /update",
+      "POST /update/look {}",
+      "POST /update/seen {}",
+      `POST /update/start ${JSON.stringify(start)}`,
+    ])
+  })
+
+  test("waits longer for an update to start, since the supervisor asks GitHub again", async () => {
+    const s = await supervisor({
+      "GET /jobs": { status: 200, body: JOBS, delayMs: 300 },
+      "POST /update/start": {
+        status: 202,
+        body: { daily: false, looking: false },
+        delayMs: 300,
+      },
+    })
+    const client = createSupervisorClient({
+      socketPath: s.socketPath,
+      timeoutMs: 100,
+    })
+    await expect(client.jobs()).rejects.toBeInstanceOf(
+      SupervisorUnavailableError
+    )
+    await expect(
+      client.startUpdate({
+        payload: "{}",
+        approvalId: "approval-1",
+        nonce: "n".repeat(43),
+        assertion: {
+          credentialId: "AAAA",
+          authenticatorData: "AAAA",
+          clientDataJSON: "AAAA",
+          signature: "AAAA",
+        },
+      })
+    ).resolves.toEqual({ daily: false, looking: false })
+  })
+
   test("reads and sets start at login, and raises unsupported off macOS (#664)", async () => {
     const s = await supervisor({
       "GET /login-item": { status: 200, body: { enabled: false } },

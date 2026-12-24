@@ -32,7 +32,8 @@ export type AdminPath =
 
 type Body = { ok: true; value: unknown } | { ok: false; reply: Reply }
 
-const UNAVAILABLE = apiError(
+/** The reply when no supervisor answers, or the gate runs outside the stack. */
+export const SUPERVISOR_UNAVAILABLE = apiError(
   503,
   "supervisor_unavailable",
   "the stack supervisor is not answering"
@@ -40,7 +41,7 @@ const UNAVAILABLE = apiError(
 
 /** The gate's reply for a supervisor failure. Its message never carries supervisor text. */
 export function supervisorFailure(error: unknown): Reply {
-  if (error instanceof SupervisorUnavailableError) return UNAVAILABLE
+  if (error instanceof SupervisorUnavailableError) return SUPERVISOR_UNAVAILABLE
   if (!(error instanceof SupervisorRequestError)) throw error
   switch (error.code) {
     case "not_found":
@@ -105,7 +106,7 @@ export async function adminRoute(
     // No socket configured: the gate runs outside the stack, so there is nothing to relay.
     return path === "/admin/stack"
       ? { status: 200, body: { supervisor: "unavailable" } }
-      : UNAVAILABLE
+      : SUPERVISOR_UNAVAILABLE
   }
   switch (path) {
     case "/admin/stack":

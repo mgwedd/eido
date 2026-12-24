@@ -32,6 +32,8 @@ var SENSITIVE_SEGMENTS = [
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
+  // What runs, what is offered and the signed update (ADR 0024).
+  "update",
   "push",
   "approve",
   "sign",

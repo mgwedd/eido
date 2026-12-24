@@ -350,7 +350,7 @@ describe("the tools tool", () => {
         "settings_read: read, enabled, approval none",
         "ui_preference_set: reversible-write, enabled, approval step-up, not offered in this turn",
         "connector_pin_prepare: signed-prepare, enabled, approval signed, not offered in this turn",
-        "never offered: passkey_revoke, permission_override_set, money_move, permanent_delete",
+        "never offered: passkey_revoke, permission_override_set, money_move, permanent_delete, update_install",
       ].join("\n"),
       data: {
         tools: [
@@ -381,6 +381,7 @@ describe("the tools tool", () => {
           "permission_override_set",
           "money_move",
           "permanent_delete",
+          "update_install",
         ],
       },
     })

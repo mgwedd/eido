@@ -155,6 +155,10 @@ function supervisorWith(
     writeSettings: unexpected,
     loginItem: unexpected,
     setLoginItem: unexpected,
+    update: unexpected,
+    lookForUpdate: unexpected,
+    updateSeen: unexpected,
+    startUpdate: unexpected,
   }
 }
 
