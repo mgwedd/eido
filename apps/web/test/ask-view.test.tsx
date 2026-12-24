@@ -809,7 +809,12 @@ test("Cancel stops the turn, puts the question back in the box and sends no answ
   const input = await fill("Find invoice")
   await send()
   expect(input.readOnly).toBe(true)
+  vi.useFakeTimers({ toFake: ["setTimeout"] })
   await click("Cancel")
+  // What had already reached the gate would still be told, for a moment.
+  expect(requestSignal?.aborted).toBe(false)
+  await flush(() => void vi.advanceTimersByTime(3000))
+  vi.useRealTimers()
   expect(requestSignal?.aborted).toBe(true)
   // A closed connection alone stops nothing in core: the stop names the question.
   const askId: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/)

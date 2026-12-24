@@ -298,6 +298,34 @@ describe("a request that core needs a choice for", () => {
     expect(document.activeElement).toBe(box())
   })
 
+  test("a change that reached the gate before Cancel is shown, and its words leave the box", async () => {
+    let answer: (response: Response) => void = () => undefined
+    asks.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        answer = resolve
+      })
+    )
+    await mount()
+    await send("Remind me to buy paper")
+    await press("Cancel")
+    expect(box().value).toBe("Remind me to buy paper")
+    expect(cards()).toEqual(["day"])
+    await act(async () => {
+      answer(
+        Response.json({
+          ...answered,
+          route: "propose",
+          followUps: [],
+          citations: [],
+          proposalResult: proposedOne,
+        })
+      )
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(cards()).toEqual(["day", "waiting"])
+    expect(box().value).toBe("")
+  })
+
   test.each([
     ["the model is down", () => new Response(null, { status: 503 })],
     [

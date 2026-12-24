@@ -1,3 +1,4 @@
+import { serviceWorkers } from "@/lib/service-worker"
 import { getEnrolledPasskey } from "@/lib/auth/passkey"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
@@ -55,7 +56,7 @@ export type PushDevice = {
 export function browserPushDevice(): PushDevice {
   const supported =
     typeof window !== "undefined" &&
-    "serviceWorker" in navigator &&
+    serviceWorkers() !== null &&
     "PushManager" in window &&
     "Notification" in window
   const standalone: unknown =
@@ -67,7 +68,11 @@ export function browserPushDevice(): PushDevice {
     standalone: typeof standalone === "boolean" ? standalone : undefined,
     permission: () => Notification.permission,
     requestPermission: () => Notification.requestPermission(),
-    pushManager: async () => (await navigator.serviceWorker.ready).pushManager,
+    pushManager: async () => {
+      const registration = await serviceWorkers()?.ready
+      if (registration === undefined) throw new Error("no service worker")
+      return registration.pushManager
+    },
     getCredential: getEnrolledPasskey,
     rpId: typeof window === "undefined" ? "" : window.location.hostname,
   }

@@ -121,6 +121,7 @@ describe("the gate's codes", () => {
   test.each([
     "closed",
     "asks_now",
+    "already_again",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",
