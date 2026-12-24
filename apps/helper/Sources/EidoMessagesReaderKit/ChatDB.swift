@@ -293,14 +293,18 @@ public final class ChatDB {
     guard let guid = raw.guid, isWireGUID(guid), isWireGUID(raw.chat), raw.associatedType == 0,
       raw.itemType == 0, !raw.system
     else { return nil }
-    let body = Self.bodyText(raw)
+    // `attributedBody` can still hold what was unsent, so it is not read when `text` shows nothing
+    // and the summary lists retracted parts.
+    let unsent =
+      raw.retracted > 0
+      || (Self.shownText(raw.text) == nil && Self.hasRetractedParts(raw.summary))
     let attachments = try attachments(of: raw.rowid)
     let content: MessageContent
     var shown = attachments
-    if raw.retracted > 0 || (body == nil && Self.hasRetractedParts(raw.summary)) {
+    if unsent {
       content = .unsent
       shown = []
-    } else if let body {
+    } else if let body = Self.bodyText(raw) {
       content = OneTimeCode.contains(body) ? .redacted : .text(clipped(body, to: WireLimits.textLength))
     } else if !attachments.isEmpty {
       content = .none

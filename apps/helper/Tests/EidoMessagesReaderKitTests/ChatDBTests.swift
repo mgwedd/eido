@@ -291,6 +291,40 @@ final class ChatDBSyncTests: XCTestCase {
     XCTAssertEqual(page.messages[0].content, .unsent)
     XCTAssertEqual(page.messages[0].attachments, [])
   }
+
+  func testUnsentTextDoesNotComeBackFromTheArchive() throws {
+    let fixture = try FixtureDB()
+    let chat = try fixture.chat(directChat, style: 45, handles: [])
+    let archived = typedStream("Lorem unsent")
+    let retracted = try summaryInfo(["rp": [0]])
+    let rows: [(guid: String, fields: [String: Any?], content: MessageContent)] = [
+      (
+        "empty-unsent", ["text": "", "attributedBody": archived, "message_summary_info": retracted],
+        .unsent
+      ),
+      (
+        "null-unsent", ["text": nil, "attributedBody": archived, "message_summary_info": retracted],
+        .unsent
+      ),
+      (
+        "dated-unsent",
+        ["text": "", "attributedBody": archived, "date_retracted": appleNanos(9)], .unsent
+      ),
+      ("empty-kept", ["text": "", "attributedBody": archived], .text("Lorem unsent")),
+      // One part of several was unsent, and `text` holds the rest.
+      (
+        "part-unsent",
+        ["text": "Ipsum", "attributedBody": archived, "message_summary_info": retracted],
+        .text("Ipsum")
+      ),
+    ]
+    for (index, row) in rows.enumerated() {
+      try fixture.message(row.guid, chat: chat, at: Int64(index), row.fields)
+    }
+    let page = try ChatDB(path: fixture.path).sync(chats: [directChat], cursor: nil, limit: 10)
+    XCTAssertEqual(guids(page), rows.map { $0.guid })
+    XCTAssertEqual(page.messages.map(\.content), rows.map { $0.content })
+  }
 }
 
 final class ChatDBTailTests: XCTestCase {
