@@ -20,7 +20,7 @@ import {
 import { Dot, FlowLine, ThingRow, type Mark } from "@/components/things/marks"
 import { OutcomeLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
-import { useKeydown } from "@/hooks/use-keydown"
+import { useCardKeys } from "@/hooks/use-card-keys"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { formatDayTime, loadAudit } from "@/lib/activity"
@@ -30,7 +30,7 @@ import { queueBanner } from "@/lib/exec-outcome"
 import { whoAsked } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
 import { batchEligible } from "@/lib/queue/batch"
-import { CARD_KEYS, isKeyForCard, QUEUE_KEYS } from "@/lib/queue/keys"
+import { isKeyForCard } from "@/lib/card-keys"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import {
   describeKind,
@@ -376,8 +376,8 @@ export function QueueView({
 
   const isKey = (event: KeyboardEvent) =>
     !batching && isKeyForCard(event, root.current)
-  useKeydown((event) => {
-    if (intents.length === 0 || !isKey(event)) return
+  const keys = useCardKeys(root, "j k a c e r s Enter Escape", (event) => {
+    if (intents.length === 0 || batching) return
     const step = event.key === "j" ? 1 : event.key === "k" ? -1 : 0
     if (step !== 0) {
       event.preventDefault()
@@ -490,7 +490,7 @@ export function QueueView({
   return (
     <div
       ref={root}
-      {...{ [CARD_KEYS]: QUEUE_KEYS }}
+      {...keys}
       className="@container flex min-w-0 flex-col gap-3"
     >
       {state.status === "loading" ? (

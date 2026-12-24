@@ -24,7 +24,7 @@ import type { ThingSize } from "@/components/things/context"
 import { ThingRows } from "@/components/things/marks"
 import { useBusinesses } from "@/hooks/use-businesses"
 import { usePages } from "@/hooks/use-pages"
-import { threadHref } from "@/lib/ask-about"
+import { threadHref } from "@/lib/things"
 import {
   formatSourceLabel,
   loadDocumentsList,

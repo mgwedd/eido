@@ -43,7 +43,7 @@ const saved = {
   intentId: "intent-9",
   tier: "auto",
   state: "executed",
-  activityHref: "/activity?intent=intent-9",
+  activityHref: "/?open=done&intent=intent-9",
   created: true,
 }
 

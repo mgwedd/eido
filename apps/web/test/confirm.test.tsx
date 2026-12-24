@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ConfirmButton } from "../components/confirm/confirm-button"
 import { QueueView } from "../components/queue-view"
 import { hashOf, press, ready } from "./batch-gate-stub"
-import { entry, EXECUTED_ID } from "./fixtures/activity"
+import { entry } from "./fixtures/activity"
 import { batchPrepared, batchQueue } from "./fixtures/queue-batch"
 import { IPHONE_UA } from "./platform"
-import { json, stubOwnerGate, type GateCall } from "./owner-gate"
+import { json, stubOwnerGate } from "./owner-gate"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
 ;(

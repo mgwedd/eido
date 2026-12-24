@@ -233,7 +233,7 @@ describe("POST /replies/draft", () => {
       kind: "email.draft",
       tier: "auto",
       state: "approved",
-      activityHref: "/activity?intent=int_7",
+      activityHref: "/?open=done&intent=int_7",
       created: true,
     })
     expect(gate.proposals.map((p) => p.intent)).toEqual([
@@ -256,7 +256,7 @@ describe("POST /replies/draft", () => {
     const body = (await (await post(handle, { obligationId: id })).json()) as {
       activityHref: string
     }
-    expect(body.activityHref).toBe("/activity?intent=int%2F7%26x")
+    expect(body.activityHref).toBe("/?open=done&intent=int%2F7%26x")
   })
 
   test("a Proton thread pins the Proton connector's manifest name", async () => {
@@ -282,7 +282,7 @@ describe("POST /replies/draft", () => {
       kind: "email.draft",
       tier: "auto",
       state: "executed",
-      activityHref: "/activity?intent=int_1",
+      activityHref: "/?open=done&intent=int_1",
       created: false,
     })
     expect(gate.proposals).toHaveLength(1)

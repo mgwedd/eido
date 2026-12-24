@@ -7,7 +7,7 @@ const approvalIntent: Intent = {
   kind: "email.send",
   tier: "approval",
   state: "pending",
-  activityHref: "/activity?intent=intent-approval-1",
+  activityHref: "/?open=done&intent=intent-approval-1",
 }
 
 const autoIntent: Intent = {
@@ -16,7 +16,7 @@ const autoIntent: Intent = {
   title: "Buy stamps",
   tier: "auto",
   state: "executed",
-  activityHref: "/activity?intent=intent-auto-2",
+  activityHref: "/?open=done&intent=intent-auto-2",
 }
 
 export const proposedTwo: CoreApiProposalResponse = {
@@ -106,7 +106,7 @@ export const ambiguousReply: CoreApiProposalResponse = {
       kind: "email.send",
       tier: "approval",
       state: "rejected",
-      activityHref: "/activity?intent=intent-ambiguous-3",
+      activityHref: "/?open=done&intent=intent-ambiguous-3",
       reason: "ambiguous_operation",
     },
   ],

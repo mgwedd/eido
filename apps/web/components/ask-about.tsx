@@ -3,7 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@eido/ui/components/button"
-import { threadHref } from "@/lib/ask-about"
+import { threadHref } from "@/lib/things"
 
 /** Starts a chat about what the card shows and goes to it. `start` gives its id, or null when it failed. */
 export function AskAbout({

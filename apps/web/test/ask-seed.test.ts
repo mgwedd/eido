@@ -21,7 +21,7 @@ const refusedIntent = (
   kind,
   tier: "approval",
   state: "rejected",
-  activityHref: `/activity?intent=intent-${id}`,
+  activityHref: `/?open=done&intent=intent-${id}`,
   ...(reason === undefined ? {} : { reason }),
 })
 

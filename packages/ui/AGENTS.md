@@ -15,7 +15,6 @@ One token set lives in `src/styles/globals.css`. `:root` is light, `.dark` is da
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Surface  | `background`, `foreground`, `card`, `popover` (each with `-foreground`), `border`, `input`, `ring`                                             |
 | Action   | `primary`, `secondary`, `accent`, `muted`, `destructive` (each with `-foreground` except `destructive`, `muted-foreground` for secondary text) |
-| Sidebar  | `sidebar`, `sidebar-foreground`, `sidebar-primary(-foreground)`, `sidebar-accent(-foreground)`, `sidebar-border`, `sidebar-ring`               |
 | Chart    | `chart-1` to `chart-5`                                                                                                                         |
 | Approval | `approval`, `approval-foreground`, `approval-border`: an action waiting for the owner's signed approval                                        |
 | Confirm  | `confirm`, `confirm-foreground`, `confirm-border`: the confirm card                                                                            |

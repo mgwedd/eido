@@ -163,7 +163,7 @@ describe("lib/replies", () => {
       intentId: "intent-9",
       tier: "auto",
       state: "approved",
-      activityHref: "/activity?intent=intent-9",
+      activityHref: "/?open=done&intent=intent-9",
     }
 
     function stubDraftFetch(status: number, body: unknown) {
@@ -196,11 +196,11 @@ describe("lib/replies", () => {
       ).toEqual({ obligationId: 7 })
     })
 
-    it("201 is a new saved draft linking to its Activity entry", async () => {
+    it("201 is a new saved draft with the id of its entry in Done", async () => {
       stubDraftFetch(201, { ...DRAFT_BODY, created: true })
       expect(await requestDraftReply(7)).toEqual({
         status: "saved",
-        activityHref: "/activity?intent=intent-9",
+        intentId: "intent-9",
         created: true,
       })
     })
@@ -209,7 +209,7 @@ describe("lib/replies", () => {
       stubDraftFetch(200, { ...DRAFT_BODY, created: false })
       expect(await requestDraftReply(7)).toEqual({
         status: "saved",
-        activityHref: "/activity?intent=intent-9",
+        intentId: "intent-9",
         created: false,
       })
     })

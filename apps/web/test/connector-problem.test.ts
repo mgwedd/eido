@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest"
 
 import {
-  connectorNotice,
   connectorProblem,
   failureWhy,
   macOffline,
@@ -9,13 +8,10 @@ import {
 import type { Connector } from "../lib/connectors"
 import { formatTime } from "../lib/simplefin-sync"
 import {
-  appleUnavailable,
   drive,
-  driveDegraded,
   driveDisabled,
   driveDrifted,
   gmail,
-  protonCalendarOpen,
   protonMailOpen,
   thingsUnavailable,
 } from "./fixtures/connectors"
@@ -271,46 +267,5 @@ describe("macOffline", () => {
 
   test("ends when Gmail works again, though others were not read since", () => {
     expect(macOffline([gmail, away("drive"), away("simplefin")])).toBe(false)
-  })
-
-  test("asks nothing of the owner", () => {
-    expect(connectorNotice([away("gmail"), away("simplefin")], NOW)).toBeNull()
-  })
-})
-
-describe("connectorNotice", () => {
-  test("is silent while Eido handles it", () => {
-    expect(connectorNotice([gmail, driveDegraded], NOW)).toBeNull()
-  })
-  test("one problem is told whole, with its own link", () => {
-    expect(connectorNotice([refused("gmail"), driveDegraded], NOW)).toEqual({
-      text: "Google refused Eido's access. Sign in again.",
-      href: "/?open=connections&connector=gmail",
-      linkLabel: "Reconnect",
-    })
-  })
-  test("connectors stopped by one thing count once", () => {
-    expect(connectorNotice([thingsUnavailable, appleUnavailable], NOW)).toEqual(
-      {
-        text: "Your Mac is signed out. Sign in on the Mac.",
-        href: "/?open=connections",
-        linkLabel: "Open connections",
-      }
-    )
-    expect(
-      connectorNotice([protonMailOpen, protonCalendarOpen], NOW)?.text
-    ).toContain("Open Proton Mail Bridge on the Mac.")
-  })
-  test("different problems are named and lead to the list", () => {
-    expect(
-      connectorNotice(
-        [refused("gmail"), refused("drive"), thingsUnavailable],
-        NOW
-      )
-    ).toEqual({
-      text: "Gmail, Drive and Things need you.",
-      href: "/?open=connections",
-      linkLabel: "Open connections",
-    })
   })
 })

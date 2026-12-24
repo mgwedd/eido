@@ -89,7 +89,7 @@ export type DraftReplyErrorCode = CoreApiError["error"]["code"]
  * CoreApiReplyDraftResponse; every other answer is `failed` and the row stays retryable.
  */
 export type DraftReplyOutcome =
-  | { status: "saved"; activityHref: string; created: boolean }
+  | { status: "saved"; intentId: string; created: boolean }
   | {
       status: "failed"
       reason: DraftReplyErrorCode | "network" | "unreadable"
@@ -98,7 +98,7 @@ export type DraftReplyOutcome =
 /** One row's draft state in the view. A row with no entry is idle. */
 export type DraftReplyState =
   | { status: "pending" }
-  | { status: "saved"; activityHref: string }
+  | { status: "saved"; intentId: string }
   | { status: "failed"; reason: DraftReplyFailure }
 
 export type DraftReplyFailure = Extract<
@@ -142,7 +142,7 @@ export async function requestDraftReply(
     if (!parsed.ok) return { status: "failed", reason: "unreadable" }
     return {
       status: "saved",
-      activityHref: parsed.value.activityHref,
+      intentId: parsed.value.intentId,
       created: parsed.value.created,
     }
   }

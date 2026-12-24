@@ -1,3 +1,4 @@
+import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiError,
@@ -162,7 +163,7 @@ export async function proposeTodo(
           title: intent.args.title,
           tier,
           state,
-          activityHref: `/activity?intent=${encodeURIComponent(id)}`,
+          activityHref: thingHref("done", { intent: id }),
         },
       ],
     },

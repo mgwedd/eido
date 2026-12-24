@@ -13,7 +13,7 @@ function stored(intentId: string, kind: string): Stored {
     kind,
     tier: "approval",
     state: "pending",
-    activityHref: `/activity/${intentId}`,
+    activityHref: `/?open=done&intent=${intentId}`,
   }
 }
 

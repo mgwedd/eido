@@ -6,7 +6,6 @@ import {
   draftFromSigned,
   emptyFolder,
   readDraft,
-  REVIEW_EDITED_URL,
   saveDraft,
 } from "@/lib/file-roots-draft"
 import {
@@ -190,8 +189,4 @@ describe("the kept list", () => {
     clearDraft()
     expect(readDraft()).toBeUndefined()
   })
-})
-
-test("the edited list's review opens full size on that list", () => {
-  expect(REVIEW_EDITED_URL).toBe("/?open=folders-review&list=edited&full=1")
 })

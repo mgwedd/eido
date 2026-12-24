@@ -37,7 +37,7 @@ export function AccessBar({
       role="group"
       aria-label="Changes"
       className={cn(
-        "sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t-2 bg-card px-4 py-3 max-md:in-[main]:bottom-[calc(53px+env(safe-area-inset-bottom))] @2xl/access:px-6",
+        "sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-t-2 bg-card px-4 py-3 @2xl/access:px-6",
         pending && strength === "passkey"
           ? "border-confirm-foreground"
           : "border-primary"

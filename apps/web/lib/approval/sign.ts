@@ -222,14 +222,6 @@ export const strengthOf = (
 ): AccessConfirm =>
   step.confirm ?? confirmFor(step.kind, step.injection !== undefined)
 
-/** Approves a prepared step the way its strength asks for. */
-export const confirmStep = (
-  prepared: GatePrepareApproval
-): Promise<ApprovalResult<GateDecisionResult>> =>
-  strengthOf(prepared) === "tap"
-    ? tapApproval(prepared)
-    : signApproval(prepared)
-
 /**
  * Approves a step that eido can undo and that nobody else is told about, on a tap (ADR 0023). The
  * payload is hashed on this device first, and the id names exactly one payload: an edit is a new

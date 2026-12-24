@@ -7,14 +7,12 @@ import {
   validateGatePasskeyList,
   type GateAuditChainStatus,
   type GateBackupStatus,
-  type GateFileRoots,
   type GatePasskeyList,
 } from "@eido/schemas"
 
 export type Passkey = GatePasskeyList["passkeys"][number]
 export type ChainStatus = GateAuditChainStatus
 export type BackupStatus = GateBackupStatus
-export type FileRoots = GateFileRoots
 
 export const PASSKEYS_URL = "/api/gate/passkeys"
 export const BACKUP_STATUS_URL = "/api/gate/backup/status"

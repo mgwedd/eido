@@ -182,7 +182,7 @@ describe("proposedMessage", () => {
         kind: "things.add_todo",
         tier: "auto" as const,
         state,
-        activityHref: "/activity?intent=i",
+        activityHref: "/?open=done&intent=i",
       }))
     expect(proposedMessage(states("executed"))).toBe("1 done")
     expect(

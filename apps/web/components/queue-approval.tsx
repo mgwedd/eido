@@ -40,12 +40,8 @@ import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
-import {
-  confirmStep,
-  prepareApproval,
-  strengthOf,
-  TAP_EFFECT,
-} from "@/lib/approval/sign"
+import { prepareApproval, strengthOf, TAP_EFFECT } from "@/lib/approval/sign"
+import { confirmStep } from "@/lib/approval/confirm"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { enrolUrl } from "@/lib/enrol"
 import { actOf, type Act } from "@/lib/queue/acts"

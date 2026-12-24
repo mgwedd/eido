@@ -39,7 +39,7 @@ import {
   type DraftReplyState,
 } from "@/lib/replies"
 import { thingHref } from "@/lib/things"
-import { documentParams, intentParams } from "@/lib/viewer-url"
+import { documentParams } from "@/lib/viewer-url"
 
 const CARD_ROWS = 5
 /** The most core sends at once. */
@@ -86,7 +86,7 @@ function useDrafts() {
       inFlight.current.delete(row.id)
       set(
         outcome.status === "saved"
-          ? { status: "saved", activityHref: outcome.activityHref }
+          ? { status: "saved", intentId: outcome.intentId }
           : { status: "failed", reason: outcome.reason }
       )
     })
@@ -114,7 +114,7 @@ function DraftButton({
         <Link
           href={thingHref(
             "done",
-            state?.status === "saved" ? intentParams(state.activityHref) : {}
+            state?.status === "saved" ? { intent: state.intentId } : {}
           )}
           className={buttonVariants({
             variant: "ghost",
