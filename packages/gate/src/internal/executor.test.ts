@@ -1,4 +1,3 @@
-import { withState } from "./things/fake-things.test-support"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -26,6 +25,7 @@ import {
   startFakeSessionBridge,
 } from "./session-bridge/fake-session-bridge.test-support"
 import type { FakeAnswer } from "./session-bridge/fake-session-bridge.test-support"
+import { withState } from "./things/fake-things.test-support"
 import { bridgeThingsRunner } from "./things/runner"
 import type { ThingsScriptRunner } from "./things/runner"
 import {
