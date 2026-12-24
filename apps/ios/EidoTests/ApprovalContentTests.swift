@@ -1,0 +1,283 @@
+import CryptoKit
+import Foundation
+import Testing
+
+@testable import Eido
+
+enum ApprovalFixture {
+    static func hash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A checked approval of `payload`, as the gate would have prepared it.
+    static func checked(
+        _ kind: String, _ payload: String, id: String = "intent-1", nonce: String = "nonce-1", injection: InjectionFlag? = nil
+    ) throws -> CheckedApproval {
+        try CheckedApproval(PreparedApproval(
+            intentId: id, kind: kind, origin: "task", payload: payload, payloadHash: hash(payload), nonce: nonce,
+            documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil, injection: injection))
+    }
+
+    /// New York in winter, five hours behind UTC, on a Wednesday.
+    static let clock = ApprovalClock(
+        now: Date(timeIntervalSince1970: 1_799_254_800), // 2027-01-06T17:00:00Z
+        timeZone: TimeZone(identifier: "America/New_York") ?? .gmt, locale: Locale(identifier: "en_US"))
+
+    static func content(_ kind: String, args: String, beside: String = "") throws -> ApprovalContent? {
+        let approval = try checked(kind, #"{"args":\#(args),"kind":"\#(kind)"\#(beside)}"#)
+        return ApprovalContent(approval, clock: clock)
+    }
+
+    /// Every text the approval's screen draws from `content`, with plain spaces.
+    static func shown(_ content: ApprovalContent) -> [String] {
+        var texts = [content.headline, content.aside, content.move?.from, content.move?.to].compactMap { $0 }
+        if let message = content.message {
+            texts += [message.sender, message.senderDetail, message.subject, message.text].compactMap { $0 }
+            texts += message.people.flatMap { [$0.address, $0.detail] }
+        }
+        texts += (content.event?.guests ?? []).map(\.address)
+        for field in content.fields { texts += [field.label, field.value] + [field.remark].compactMap { $0 } }
+        return texts.map { $0.replacingOccurrences(of: "\u{202F}", with: " ") }
+    }
+}
+
+struct ApprovalContentTests {
+    static let sha = String(repeating: "ab", count: 32)
+
+    struct Case: Sendable, CustomTestStringConvertible {
+        let kind: String
+        let args: String
+        var beside = ""
+        /// Words that must be on screen, each inside one of the texts.
+        let seen: [String]
+        var testDescription: String { kind }
+    }
+
+    /// One proposal of every kind the gate knows, with every field its schema has.
+    static let cases: [Case] = [
+        Case(kind: "email.send",
+             args: #"{"bcc":["d@example.com"],"body":"Hello there","cc":["c@example.org"],"draftId":"draft-7","subject":"Slides","to":["a@example.com","b@example.com"]}"#,
+             beside: #","connector":"gmail","from":"sam@example.com","recipientDomains":[{"domain":"example.com","kind":"business"},{"domain":"example.org","kind":"provider"}],"sensitivity":"sensitive""#,
+             seen: ["a@example.com", "b@example.com", "c@example.org", "d@example.com", "Hello there", "Slides",
+                    "draft-7", "Gmail", "sam@example.com", "To, Business", "Cc, Personal", "Bcc, hidden from the others, Business",
+                    "Sensitive"]),
+        Case(kind: "email.draft",
+             args: #"{"body":"Words","inReplyToMessageId":"m-9","subject":"","to":["a@example.com"]}"#,
+             seen: ["Words", "m-9", "No subject", "a@example.com", "It does not say from which account"]),
+        Case(kind: "email.reply",
+             args: #"{"body":"Yes","cc":["c@example.com"],"messageId":"m-1","messageSha256":"\#(sha)","replyAll":true,"to":["a@example.com"]}"#,
+             beside: #","connector":"proton-mail""#,
+             seen: ["Yes", "Reply to all", "m-1", "a@example.com", "c@example.com", "Proton Mail"]),
+        Case(kind: "email.forward",
+             args: #"{"messageId":"m-1","messageSha256":"\#(sha)","note":"See below","to":["a@example.com"]}"#,
+             seen: ["See below", "m-1", "a@example.com"]),
+        Case(kind: "email.label", args: #"{"add":["Work"],"messageIds":["m-1","m-2"],"remove":["Later"]}"#,
+             beside: #","connector":"gmail""#, seen: ["Work", "Later", "m-1\nm-2", "Gmail"]),
+        Case(kind: "email.archive", args: #"{"messageIds":["m-1"]}"#, seen: ["m-1"]),
+        Case(kind: "email.markRead", args: #"{"messageIds":["m-1"],"read":false}"#, seen: ["m-1", "Mark as read", "No"]),
+        Case(kind: "email.trash", args: #"{"messageIds":["m-1"]}"#, seen: ["m-1"]),
+        Case(kind: "email.untrash",
+             args: #"{"messageIds":["m-1"],"priorLabels":[{"labels":["INBOX","Work"],"messageId":"m-1"}],"sourceIntentId":"i-3"}"#,
+             seen: ["INBOX, Work", "messageId: m-1", "i-3"]),
+        Case(kind: "calendar.create",
+             args: #"{"allDay":false,"category":"Boat","description":"Bring the keys","end":"2027-01-07T16:00:00Z","entity":"personal","guests":["g@example.com"],"location":"Dock C","start":"2027-01-07T15:00:00Z","title":"Walk-through"}"#,
+             seen: ["Walk-through", "Boat", "Bring the keys", "personal", "g@example.com", "Dock C",
+                    "Thu, Jan 7, 2027, 10:00 AM to 11:00 AM EST"]),
+        Case(kind: "calendar.edit", args: #"{"eventUid":"uid-1","start":"2027-01-07T15:00:00Z","title":"New name"}"#,
+             seen: ["uid-1", "Starts", "Thu, Jan 7, 2027, 10:00 AM EST", "New name", "Only what is listed here changes."]),
+        Case(kind: "calendar.delete", args: #"{"eventUid":"uid-1"}"#, seen: ["uid-1"]),
+        Case(kind: "reminder.create", args: #"{"due":"2027-01-07T15:00:00Z","list":"Home","notes":"Blue one","title":"Buy rope"}"#,
+             seen: ["Buy rope", "Home", "Blue one", "Thu, Jan 7, 2027, 10:00 AM EST"]),
+        Case(kind: "apple.event_create",
+             args: #"{"allDay":true,"calendarId":"cal-1","end":"2027-01-10T00:00:00Z","location":"Cove","notes":"Pack","start":"2027-01-08T00:00:00Z","title":"Sail"}"#,
+             seen: ["Sail", "cal-1", "Cove", "Pack", "Fri, Jan 8, 2027 to Sat, Jan 9, 2027, all day"]),
+        Case(kind: "apple.event_update",
+             args: #"{"allDay":false,"calendarId":"cal-1","end":"2027-01-07T16:00:00Z","id":"ev-1","modifiedAt":"2027-01-01T15:00:00Z","start":"2027-01-07T15:00:00Z","title":"Sail"}"#,
+             seen: ["Sail", "ev-1", "cal-1", "Last changed", "Anything there now is removed"]),
+        Case(kind: "apple.reminder_create", args: #"{"due":"2027-01-07T15:00:00Z","listId":"list-1","notes":"Soon","title":"Call"}"#,
+             seen: ["Call", "list-1", "Soon", "10:00 AM"]),
+        Case(kind: "apple.reminder_complete", args: #"{"id":"rem-1"}"#, seen: ["Reminder ID", "rem-1"]),
+        Case(kind: "things.add_todo",
+             args: #"{"area":"ar-1","checklist":["one","two"],"deadline":"2027-02-01","notes":"n1","project":"pr-1","tags":["Boat"],"text":"free text","title":"Order rope","when":"evening"}"#,
+             seen: ["Order rope", "ar-1", "one\ntwo", "Mon, Feb 1, 2027", "n1", "pr-1", "Boat", "free text", "This evening"]),
+        Case(kind: "things.update_todo", args: #"{"id":"td-1","list":"Someday list","title":"Better name","when":"2027-01-05"}"#,
+             seen: ["td-1", "Someday list", "Better name", "Tue, Jan 5, 2027", "This date has passed"]),
+        Case(kind: "things.schedule_todo", args: #"{"id":"td-1","when":"2027-01-06"}"#, seen: ["td-1", "Wed, Jan 6, 2027"]),
+        Case(kind: "things.complete_todo", args: #"{"id":"td-1"}"#, seen: ["To-do ID", "td-1"]),
+        Case(kind: "things.cancel_todo", args: #"{"id":"td-1"}"#, seen: ["td-1"]),
+        Case(kind: "things.add_project", args: #"{"area":"Home","title":"Refit","when":""}"#, seen: ["Refit", "Home", "None"]),
+        Case(kind: "file.create", args: #"{"content":"line one","path":"a/b.txt","root":"papers"}"#, seen: ["line one", "a/b.txt", "papers"]),
+        Case(kind: "file.rename", args: #"{"newName":"lease.pdf","path":"scan.pdf","root":"papers"}"#, seen: ["lease.pdf", "scan.pdf", "papers"]),
+        Case(kind: "file.move", args: #"{"path":"scan.pdf","root":"papers","toPath":"boat/scan.pdf"}"#, seen: ["scan.pdf", "boat/scan.pdf", "papers"]),
+        Case(kind: "file.delete", args: #"{"path":"scan.pdf","root":"papers"}"#, seen: ["scan.pdf", "papers"]),
+        Case(kind: "messages.send", args: #"{"conversation":"chat-1","service":"iMessage","text":"On my way","to":"+15550100"}"#,
+             seen: ["On my way", "+15550100", "iMessage", "chat-1"]),
+        Case(kind: "kite.fly", args: #"{"height":40,"wind":{"from":"west","gusts":true}}"#,
+             beside: #","colour":"red""#, seen: ["height", "40", "from: west; gusts: Yes", "colour", "red"]),
+    ]
+
+    @Test("every value of the payload is on screen, whatever the kind", arguments: ApprovalContentTests.cases)
+    func nothingIsDropped(item: Case) throws {
+        let content = try #require(try ApprovalFixture.content(item.kind, args: item.args, beside: item.beside))
+        let shown = ApprovalFixture.shown(content)
+        for words in item.seen {
+            #expect(shown.contains { $0.contains(words) }, "\(words) is missing from \(shown)")
+        }
+    }
+
+    @Test("a field this app does not know is shown by its own name, for every kind", arguments: ApprovalContentTests.cases)
+    func unknownField(item: Case) throws {
+        let args = #"{"zebraRule":"stripes","# + String(item.args.dropFirst())
+        let beside = item.beside + #","otherRule":["x","y"]"#
+        let content = try #require(try ApprovalFixture.content(item.kind, args: args, beside: beside))
+        #expect(content.fields.contains { $0.label == "zebraRule" && $0.value == "stripes" })
+        #expect(content.fields.contains { $0.label == "otherRule" && $0.value == "x, y" })
+    }
+
+    @Test("only the hash of the message a reply or a forward is about is left out")
+    func hiddenHash() throws {
+        let args = #"{"messageId":"m-1","messageSha256":"\#(Self.sha)","to":["a@example.com"]}"#
+        let forward = try #require(try ApprovalFixture.content("email.forward", args: args))
+        #expect(!ApprovalFixture.shown(forward).contains { $0.contains(Self.sha) })
+        #expect(forward.message?.original?.documentId == Self.sha)
+        // Something else in its place is not a hash, so it is shown.
+        let odd = args.replacingOccurrences(of: Self.sha, with: "not a hash")
+        let other = try #require(try ApprovalFixture.content("email.forward", args: odd))
+        #expect(ApprovalFixture.shown(other).contains("not a hash"))
+        #expect(other.message?.original == nil)
+    }
+
+    @Test("a payload without a part its kind needs can't be approved", arguments: [
+        ("email.send", #"{"body":"x","subject":"y"}"#),
+        ("email.send", #"{"body":"x","subject":"y","to":"a@example.com"}"#),
+        ("email.send", #"{"body":"x","subject":"y","to":["a@example.com",7]}"#),
+        ("email.forward", #"{"messageId":"m-1","to":["a@example.com"]}"#),
+        ("messages.send", #"{"conversation":"c","service":"SMS","to":"+15550100"}"#),
+        ("file.delete", #"{"root":"papers"}"#),
+        ("things.complete_todo", "{}"),
+        ("calendar.create", #"{"allDay":"no","end":"2027-01-07T16:00:00Z","entity":"p","start":"2027-01-07T15:00:00Z","title":"t"}"#),
+    ])
+    func missingPart(kind: String, args: String) throws {
+        #expect(try ApprovalFixture.content(kind, args: args) == nil)
+    }
+
+    @Test("a number too large to write out exactly can't be approved")
+    func hugeNumber() throws {
+        #expect(try ApprovalFixture.content("kite.fly", args: #"{"height":9007199254740993}"#) == nil)
+        #expect(try ApprovalFixture.content("kite.fly", args: #"{"height":9007199254740991}"#)?.fields.first?.value == "9007199254740991")
+    }
+
+    @Test("a domain that belongs to no recipient stays in view, and so does a list that can't be read", arguments: [
+        #"[{"domain":"example.com","kind":"business"},{"domain":"elsewhere.example","kind":"business"}]"#,
+        #"[{"domain":"example.com","kind":"cousin"}]"#,
+    ])
+    func domains(list: String) throws {
+        let content = try #require(try ApprovalFixture.content(
+            "email.send", args: #"{"body":"x","subject":"y","to":["a@example.com"]}"#,
+            beside: #","recipientDomains":\#(list)"#))
+        #expect(content.fields.contains { $0.label == "Domains" && $0.value.contains("domain: example.com") })
+    }
+
+    @Test("a recipient's domain is matched whole, so a look-alike gets no mark")
+    func lookalike() throws {
+        let content = try #require(try ApprovalFixture.content(
+            "email.send", args: #"{"body":"x","subject":"y","to":["a@EXAMPLE.com","b@notexample.com"]}"#,
+            beside: #","recipientDomains":[{"domain":"example.com","kind":"business"}]"#))
+        #expect(content.message?.people.map(\.counted) == ["Business", nil])
+    }
+
+    @Test("characters that hide or reorder text are written out")
+    func hiddenCharacters() throws {
+        let content = try #require(try ApprovalFixture.content(
+            "email.send", args: #"{"body":"pay\u200bme","subject":"y","to":["a\u202emoc@example.com"]}"#))
+        #expect(content.message?.people.first?.address == "a[U+202E]moc@example.com")
+        #expect(content.message?.text == "pay[U+200B]me")
+        #expect(ApprovalText.visible("a\r\nb\tc 👩‍🚀") == "a\nb\tc 👩‍🚀")
+    }
+
+    @Test("the title names what one proposal does", arguments: [
+        ("email.send", #"{"body":"x","subject":"y","to":["a@example.com","b@example.com"]}"#, "Email to a@example.com, b@example.com"),
+        ("email.archive", #"{"messageIds":["1","2","3"]}"#, "Archive 3 messages"),
+        ("email.markRead", #"{"messageIds":["1"],"read":false}"#, "Mark 1 message unread"),
+        ("calendar.create", #"{"allDay":false,"end":"2027-01-07T16:00:00Z","entity":"p","start":"2027-01-07T15:00:00Z","title":"Lunch"}"#, "Create event: Lunch"),
+        ("messages.send", #"{"conversation":"c","service":"SMS","text":"Hi","to":"+15550100"}"#, "Message to +15550100"),
+        ("things.complete_todo", #"{"id":"td-1"}"#, "Complete a to-do"),
+        ("things.add_todo", #"{"title":"Order rope"}"#, "Order rope"),
+    ])
+    func titles(kind: String, args: String, title: String) throws {
+        #expect(try ApprovalFixture.content(kind, args: args)?.title == title)
+    }
+
+    @Test("an email to nobody says so instead of drawing a path")
+    func nobody() throws {
+        let content = try #require(try ApprovalFixture.content("email.send", args: #"{"body":"x","subject":"y","to":[]}"#))
+        #expect(content.message?.people.isEmpty == true)
+    }
+
+    @Test("an event that can't be drawn still names its guests")
+    func undrawnGuests() throws {
+        let content = try #require(try ApprovalFixture.content(
+            "calendar.create",
+            args: #"{"allDay":true,"end":"2027-01-08T00:00:00Z","entity":"p","guests":["g@example.com","h@example.com"],"start":"2027-01-07T00:00:00Z","title":"Fair"}"#))
+        #expect(content.event == nil)
+        #expect(content.fields.contains { $0.label == "Guests" && $0.value == "g@example.com, h@example.com" })
+    }
+}
+
+struct ApprovalTextTests {
+    @Test("a short text is shown whole, and a long one says it goes on")
+    func excerpts() throws {
+        #expect(ApprovalText.excerpt("Hello there.") == nil)
+        let long = Array(repeating: "word", count: 400).joined(separator: " ")
+        let start = try #require(ApprovalText.excerpt(long))
+        #expect(start.hasSuffix("word\u{2026}"))
+        #expect(start.count < 430)
+        #expect(ApprovalText.excerpt(Array(repeating: "x", count: 40).joined(separator: "\n")) != nil)
+    }
+
+    @Test("the reader's pieces hold the whole text and nothing else", arguments: [
+        "one\n\ntwo\n", String(repeating: "no spaces", count: 900), "",
+        Array(repeating: "A line of some length.", count: 500).joined(separator: "\n"),
+    ])
+    func pieces(text: String) {
+        let pieces = ApprovalText.pieces(text)
+        #expect(pieces.allSatisfy { $0.count <= 1500 })
+        #expect(pieces.joined(separator: "").filter { $0 != "\n" } == text.filter { $0 != "\n" })
+    }
+
+    @Test("pieces are cut between lines, so joining them gives the text back")
+    func cutsBetweenLines() {
+        let text = (1...300).map { "Line \($0)\n" }.joined(separator: "\n")
+        #expect(ApprovalText.pieces(text).count > 1)
+        #expect(ApprovalText.pieces(text).joined(separator: "\n") == text)
+    }
+}
+
+struct ApprovalWordsTests {
+    @Test("the outcome never claims more than the gate reported", arguments: [
+        (DecisionResult.Execution.executed, "email.send", "Sent."),
+        (.executed, "things.add_todo", "Done."),
+        (.refused, "email.send", "Eido refused it. Nothing was sent."),
+        (.refused, "file.move", "Eido refused it. Nothing was changed."),
+        (.failed, "email.send", "It did not go through. What eido did says why and what to do."),
+        (.unknown, "email.reply", "Approved, but eido can't tell whether the email was sent. Look in Sent before you try again."),
+        (.unknown, "calendar.create", "Eido can't tell whether this went through. Check where it was going. Eido won't do it again."),
+    ])
+    func outcomes(execution: DecisionResult.Execution, kind: String, text: String) {
+        let outcome = ApprovalOutcome.approved(execution, kind: kind)
+        #expect(outcome.text == text)
+        #expect((outcome.state == .done) == (execution == .executed))
+    }
+
+    @Test("an approval the gate did not run is approved, not done")
+    func notRun() {
+        #expect(ApprovalOutcome.approved(nil, kind: "email.send").text == "Approved.")
+    }
+
+    @Test("an unknown kind keeps the name the gate sent and gets the plain button")
+    func unknownKind() {
+        #expect(ApprovalWords.describe("kite.fly") == "kite.fly")
+        #expect(ApprovalWords.button("kite.fly") == "Approve")
+        #expect(ApprovalWords.describe("things.add_todo") == "Things \u{00B7} Add a to-do")
+    }
+}

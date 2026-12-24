@@ -1,0 +1,99 @@
+import Foundation
+import Testing
+
+@testable import Eido
+
+/// The demo's gate, asked by the app's own clients.
+@MainActor
+struct ApprovalDemoTests {
+    private let gate: GateClient
+    private let core: CoreClient
+    private let approver: Approver
+
+    private init() {
+        let api = APIClient(origin: DemoServer.origin, transport: DemoServer())
+        gate = GateClient(api: api)
+        core = CoreClient(api: api)
+        approver = Approver(gate: gate, signer: OwnerSigner(signer: SoftwareSigner(hasKey: true), origin: DemoServer.origin))
+    }
+
+    @Test("everything that waits can be read, checked and shown in full")
+    func shown() async throws {
+        let t = Self()
+        let items = try await t.gate.waitingApprovals()
+        #expect(items.map(\.id).sorted() == ["demo-confirm", "demo-email", "demo-event", "demo-long", "demo-todo", "demo-todo-2"])
+        for item in items {
+            let approval = try await t.approver.prepare(item.id)
+            #expect(approval.kind == item.kind)
+            if item.kind != "confirm.field" { #expect(ApprovalContent(approval) != nil, "\(item.id)") }
+        }
+    }
+
+    @Test("an approved proposal leaves the list and can't be decided twice")
+    func approves() async throws {
+        let t = Self()
+        let approval = try await t.approver.prepare("demo-email")
+        let result = try await t.approver.approve(approval, reason: "Send this email")
+        #expect(result.execution == .executed)
+        let left = try await t.gate.waitingApprovals()
+        #expect(!left.contains { $0.id == "demo-email" })
+        await #expect(throws: APIError.self) { try await t.approver.prepare("demo-email") }
+    }
+
+    @Test("only the latest preparation can be approved, as with the real gate")
+    func oldNonce() async throws {
+        let t = Self()
+        let first = try await t.approver.prepare("demo-email")
+        let second = try await t.approver.prepare("demo-email")
+        #expect(first.prepared.nonce != second.prepared.nonce)
+        await #expect(throws: ApprovalProblem.refused) { try await t.approver.approve(first, reason: "Send") }
+        let left = try await t.gate.waitingApprovals()
+        #expect(left.contains { $0.id == "demo-email" })
+    }
+
+    @Test("an edit replaces the proposal with a new one that waits")
+    func edits() async throws {
+        let t = Self()
+        let edited = try await t.approver.edit("demo-todo", to: [
+            "kind": "things.add_todo", "args": ["title": "Print 30 handouts"],
+        ])
+        #expect(edited.prepared.payload == #"{"args":{"title":"Print 30 handouts"},"kind":"things.add_todo"}"#)
+        #expect(edited.prepared.editedFrom == "demo-todo")
+        let items = try await t.gate.waitingApprovals()
+        #expect(!items.contains { $0.id == "demo-todo" })
+        #expect(items.first { $0.id == edited.intentId }?.title == "Print 30 handouts")
+    }
+
+    @Test("two to-dos are approved together, and an email is not one of them")
+    func batch() async throws {
+        let t = Self()
+        let model = ApprovalBatchModel(approver: t.approver, changed: {}, refused: { false })
+        let items = try await t.gate.waitingApprovals()
+        #expect(BatchRules.eligible(items).map(\.id) == ["demo-todo", "demo-todo-2"])
+        model.choose(BatchRules.all(items, todos: [:]))
+        await model.read(items)
+        await model.approve()
+        guard case .done(_, let results) = model.phase else {
+            Issue.record("the phase is \(model.phase)")
+            return
+        }
+        #expect(results.map(\.execution) == ["executed", "executed"])
+        let left = try await t.gate.waitingApprovals()
+        #expect(left.count == 4)
+    }
+
+    @Test("the demo names the to-do and the documents its proposals mention")
+    func names() async throws {
+        let t = Self()
+        let todos = try await ApprovalReads.todos(["demo-things-winter"], core: t.core)
+        #expect(todos["demo-things-winter"]?.title == "Order the winter cover")
+        let sources = try await ApprovalReads.sources(["demo-doc-lease", "unknown"], core: t.core)
+        #expect(sources.map(\.name) == ["Slip 22 lease.pdf"])
+    }
+
+    @Test("the payload text is written the way the gate hashes it")
+    func canonical() {
+        let value: JSONValue = ["b": [true, .null, 1.5, 7], "a": "x/y \"z\"\n"]
+        #expect(DemoApprovals.canonical(value) == #"{"a":"x/y \"z\"\n","b":[true,null,1.5,7]}"#)
+    }
+}

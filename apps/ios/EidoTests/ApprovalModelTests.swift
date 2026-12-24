@@ -1,0 +1,317 @@
+import Foundation
+import Testing
+
+@testable import Eido
+
+/// A gate that answers what a test tells it to, and keeps what it was asked. Errors have the shape
+/// the real gate sends: the code at the top of the body.
+final class ApprovalScriptGate: @unchecked Sendable {
+    struct Prepared: Sendable {
+        var id = "intent-1"
+        var kind = "email.send"
+        var payload = ApprovalScriptGate.mail("a@example.com")
+        var injected = false
+    }
+
+    static func mail(_ to: String) -> String {
+        #"{"args":{"body":"Hi","subject":"Slides","to":["\#(to)"]},"kind":"email.send"}"#
+    }
+
+    static func todo(_ title: String) -> String { #"{"args":{"title":"\#(title)"},"kind":"things.add_todo"}"# }
+
+    private let lock = NSLock()
+    private var prepared: [String: Prepared] = ["intent-1": Prepared()]
+    private var prepareFails: (status: Int, code: String)?
+    private var decision: (status: Int, body: String) = (200, "")
+    private var isDown = false
+    private var decisionIsLost = false
+    private var _nonces = 0
+
+    func put(_ item: Prepared) { lock.withLock { prepared[item.id] = item } }
+    func failPrepare(_ status: Int?, _ code: String = "") { lock.withLock { prepareFails = status.map { ($0, code) } } }
+    func answerDecision(_ status: Int, _ body: String) { lock.withLock { decision = (status, body) } }
+    func loseDecision() { lock.withLock { decisionIsLost = true } }
+    func goDown(_ down: Bool = true) { lock.withLock { isDown = down } }
+
+    lazy var transport = FakeTransport { [self] request in try lock.withLock { try handle(request) } }
+
+    /// How many times each kind of request came.
+    func count(_ action: String) -> Int { transport.requests.filter { $0.url?.lastPathComponent == action }.count }
+
+    func bodies(_ action: String) -> [[String: Any]] {
+        transport.requests.filter { $0.url?.lastPathComponent == action }.compactMap { request in
+            request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+    }
+
+    private func handle(_ request: URLRequest) throws -> (status: Int, body: Data) {
+        guard !isDown else { throw URLError(.notConnectedToInternet) }
+        let parts = (request.url?.path ?? "").split(separator: "/").map(String.init)
+        if parts.last == "decision" {
+            guard !decisionIsLost else { throw URLError(.networkConnectionLost) }
+            return (decision.status, Data(decision.body.utf8))
+        }
+        guard parts.last == "nonce", parts.count == 5 else { return (404, Data()) }
+        if let failure = prepareFails {
+            return (failure.status, Data(#"{"code":"\#(failure.code)","message":"No."}"#.utf8))
+        }
+        guard let item = prepared[parts[3]] else { return (404, Data(#"{"code":"not_found","message":"No."}"#.utf8)) }
+        _nonces += 1
+        var body: [String: Any] = [
+            "intentId": item.id, "kind": item.kind, "origin": "task", "state": "pending", "payload": item.payload,
+            "payloadHash": ApprovalFixture.hash(item.payload), "nonce": "nonce-\(_nonces)", "documentIds": [String](),
+        ]
+        if item.injected { body["injection"] = ["reasons": ["hidden-characters"]] }
+        return (200, try JSONSerialization.data(withJSONObject: body))
+    }
+}
+
+@MainActor
+struct ApprovalModelTests {
+    private let gate = ApprovalScriptGate()
+    private let signer = SoftwareSigner(hasKey: true)
+    private let changes = Counter()
+    private let model: ApprovalModel
+    private let approver: Approver
+
+    private init() throws {
+        let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
+        let approver = Approver(
+            gate: GateClient(api: APIClient(origin: origin, transport: gate.transport)),
+            signer: OwnerSigner(signer: signer, origin: origin))
+        self.approver = approver
+        let changes = changes
+        model = ApprovalModel(
+            intentId: "intent-1", approver: approver, changed: { changes.increment() }, refused: { false },
+            clock: { ApprovalFixture.clock })
+    }
+
+    private static let approved = #"{"intentId":"intent-1","state":"approved","execution":"executed"}"#
+
+    @Test("opening prepares once, however often the screen comes back")
+    func opensOnce() async throws {
+        let t = try Self()
+        await t.model.open()
+        await t.model.open()
+        #expect(t.gate.count("nonce") == 1)
+        #expect(t.model.canApprove)
+        #expect(t.model.content?.message?.people.first?.address == "a@example.com")
+    }
+
+    @Test("approving signs once and says how it ended")
+    func approves() async throws {
+        let t = try Self()
+        t.gate.answerDecision(200, Self.approved)
+        await t.model.open()
+        await t.model.approve()
+        #expect(t.model.step == .decided(ApprovalOutcome(state: .done, text: "Sent.")))
+        #expect(t.gate.bodies("decision").first?["nonce"] as? String == "nonce-1")
+        #expect(t.changes.value == 1)
+        // It is over: a second press does nothing.
+        await t.model.approve()
+        #expect(t.gate.count("decision") == 1)
+        #expect(t.signer.signCount == 1)
+    }
+
+    @Test("a Face ID that was cancelled sends nothing and keeps the same preparation")
+    func cancelled() async throws {
+        let t = try Self()
+        await t.model.open()
+        t.signer.failNextSign(with: .cancelled)
+        await t.model.approve()
+        #expect(t.model.notice == ApprovalModel.Notice(text: "Nothing was approved.", isProblem: false))
+        #expect(t.model.canApprove)
+        #expect(t.gate.count("nonce") == 1)
+        #expect(t.gate.count("decision") == 0)
+    }
+
+    @Test("a refused approval prepares again and says nothing was approved")
+    func refused() async throws {
+        let t = try Self()
+        t.gate.answerDecision(403, #"{"code":"verification_failed","message":"No."}"#)
+        await t.model.open()
+        await t.model.approve()
+        #expect(t.gate.count("nonce") == 2)
+        #expect(t.model.step == .ready)
+        #expect(t.model.canApprove)
+        #expect(t.model.notice?.text == "Eido refused this. Nothing was approved.")
+        #expect(t.model.approval?.prepared.nonce == "nonce-2")
+        #expect(t.model.version == 1)
+    }
+
+    @Test("another payload after a refusal is shown from the top, with a warning")
+    func changedWhileReading() async throws {
+        let t = try Self()
+        t.gate.answerDecision(403, #"{"code":"verification_failed","message":"No."}"#)
+        await t.model.open()
+        t.gate.put(ApprovalScriptGate.Prepared(payload: ApprovalScriptGate.mail("b@example.com")))
+        await t.model.approve()
+        #expect(t.model.content?.message?.people.map(\.address) == ["b@example.com"])
+        #expect(t.model.version == 2)
+        #expect(t.model.notice?.text == "This changed while you were reading. Read it again before you approve.")
+    }
+
+    @Test("a refusal that can't be followed by a fresh preparation can't be approved again")
+    func spent() async throws {
+        let t = try Self()
+        t.gate.answerDecision(403, #"{"code":"verification_failed","message":"No."}"#)
+        await t.model.open()
+        t.gate.failPrepare(500, "unavailable")
+        await t.model.approve()
+        #expect(t.model.isSpent)
+        #expect(!t.model.canApprove)
+        t.gate.failPrepare(nil)
+        await t.model.reload()
+        #expect(t.model.canApprove)
+    }
+
+    @Test("an approval with no answer is not retried and is not called approved or refused")
+    func unconfirmed() async throws {
+        let t = try Self()
+        t.gate.loseDecision()
+        await t.model.open()
+        await t.model.approve()
+        guard case .unconfirmed(let text) = t.model.step else {
+            Issue.record("the step is \(t.model.step)")
+            return
+        }
+        #expect(text.contains("may or may not be approved"))
+        #expect(t.gate.count("decision") == 1)
+        #expect(!t.model.canApprove)
+        // Checking again finds that it was taken after all.
+        t.gate.failPrepare(409, "already_decided")
+        await t.model.reload()
+        #expect(t.model.step == .gone(.alreadyDecided))
+    }
+
+    @Test("a proposal decided elsewhere is over", arguments: [
+        (404, "not_found", ApprovalProblem.notFound), (409, "already_decided", .alreadyDecided),
+    ])
+    func gone(status: Int, code: String, problem: ApprovalProblem) async throws {
+        let t = try Self()
+        t.gate.failPrepare(status, code)
+        await t.model.open()
+        #expect(t.model.step == .gone(problem))
+        #expect(!t.model.canTurnDown)
+    }
+
+    @Test("a proposal that left the waiting list while it was read is checked with the gate")
+    func recheck() async throws {
+        let t = try Self()
+        await t.model.open()
+        t.gate.failPrepare(409, "already_decided")
+        await t.model.recheck()
+        #expect(t.model.step == .gone(.alreadyDecided))
+    }
+
+    @Test("a payload that can't be shown has no Approve and can still be turned down")
+    func unshowable() async throws {
+        let t = try Self()
+        let payload = #"{"args":{"subject":"No text and nobody"},"kind":"email.send"}"#
+        t.gate.put(ApprovalScriptGate.Prepared(payload: payload))
+        await t.model.open()
+        #expect(t.model.step == .blocked(.unreadable))
+        #expect(!t.model.canApprove)
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+        t.gate.answerDecision(200, #"{"intentId":"intent-1","state":"rejected"}"#)
+        await t.model.turnDown(.wrongContent)
+        #expect(t.gate.bodies("decision").first?["reasonCode"] as? String == "wrong_content")
+        #expect(t.model.step == .decided(ApprovalOutcome(state: .stopped, text: "Turned down. Nothing was sent.")))
+    }
+
+    @Test("with no answer from the Mac it can be read again")
+    func offline() async throws {
+        let t = try Self()
+        t.gate.goDown()
+        await t.model.open()
+        #expect(t.model.step == .blocked(.offline))
+        #expect(!t.model.canTurnDown)
+        t.gate.goDown(false)
+        await t.model.reload()
+        #expect(t.model.canApprove)
+    }
+
+    @Test("turning down with no answer says it is not known")
+    func turnDownLost() async throws {
+        let t = try Self()
+        t.gate.loseDecision()
+        await t.model.open()
+        await t.model.turnDown(nil)
+        #expect(t.model.step == .unconfirmed("No answer came back, so this may or may not be turned down."))
+        #expect(t.signer.signCount == 0)
+        #expect(t.gate.count("decision") == 1)
+    }
+
+    @Test("an edit shows the new proposal from the top, and approving it signs that one")
+    func edited() async throws {
+        let t = try Self()
+        await t.model.open()
+        let fresh = try ApprovalFixture.checked(
+            "email.send", ApprovalScriptGate.mail("c@example.com"), id: "intent-2", nonce: "nonce-9")
+        t.model.edited(fresh)
+        #expect(t.model.notice?.text == "Edited. Read it again before you approve.")
+        #expect(t.model.content?.message?.people.map(\.address) == ["c@example.com"])
+        #expect(t.model.version == 2)
+        #expect(t.signer.signCount == 0)
+        t.gate.answerDecision(200, #"{"intentId":"intent-2","state":"approved","execution":"executed"}"#)
+        await t.model.approve()
+        #expect(t.gate.bodies("decision").first?["intentId"] as? String == "intent-2")
+        #expect(t.gate.bodies("decision").first?["nonce"] as? String == "nonce-9")
+    }
+
+    @Test("a key that is gone can't be pressed again")
+    func keyMissing() async throws {
+        let t = try Self()
+        await t.model.open()
+        t.signer.failNextSign(with: .keyMissing)
+        await t.model.approve()
+        #expect(!t.model.canApprove)
+        #expect(t.model.canTurnDown)
+    }
+}
+
+struct WaitingQueueTests {
+    static func item(
+        _ id: String, minutesAgo: Double = 0, kind: String = "email.send", title: String? = nil, subtitle: String? = nil,
+        batch: Bool? = nil, todo: String? = nil, flagged: Bool = false
+    ) -> WaitingItem {
+        let at = ApprovalFixture.clock.now.addingTimeInterval(-minutesAgo * 60)
+        return WaitingItem(
+            id: id, kind: kind, origin: "task", createdAt: at.formatted(.iso8601), editedFrom: nil, title: title,
+            subtitle: subtitle, rationale: nil, injection: flagged ? InjectionFlag(reasons: ["fence-tag"]) : nil,
+            batchEligible: batch, thingsTodoId: todo)
+    }
+
+    @Test("the oldest comes first, and Next goes on from where the owner was")
+    func order() {
+        let items = [Self.item("new", minutesAgo: 1), Self.item("old", minutesAgo: 90), Self.item("mid", minutesAgo: 30)]
+        #expect(WaitingQueue.ordered(items).map(\.id) == ["old", "mid", "new"])
+        #expect(WaitingQueue.next(after: "mid", in: items) == "new")
+        #expect(WaitingQueue.next(after: "new", in: items) == "old")
+        #expect(WaitingQueue.next(after: "gone", in: items) == "old")
+        #expect(WaitingQueue.next(after: "only", in: [Self.item("only")]) == nil)
+    }
+
+    @Test("a row says what waits, what it does and for how long")
+    func words() {
+        let now = ApprovalFixture.clock.now
+        let named = Self.item("a", minutesAgo: 150, kind: "things.add_todo", title: "Order rope")
+        #expect(WaitingQueue.name(named, todo: nil) == "Order rope")
+        #expect(WaitingQueue.detail(named, todo: nil, now: now) == "Things \u{00B7} Add a to-do \u{00B7} Waiting 2 h")
+        let done = ApprovalTodo(id: "td-1", title: "Call the yard", status: "completed")
+        let todo = Self.item("b", kind: "things.complete_todo", todo: "td-1")
+        #expect(WaitingQueue.name(todo, todo: done) == "Call the yard")
+        #expect(WaitingQueue.detail(todo, todo: done, now: now)
+            == "Things \u{00B7} Complete a to-do \u{00B7} Already completed in Things \u{00B7} Waiting less than a minute")
+        let plain = Self.item("c", minutesAgo: 5000, kind: "email.archive", subtitle: "From a list")
+        #expect(WaitingQueue.name(plain, todo: nil) == "Email \u{00B7} Archive")
+        #expect(WaitingQueue.detail(plain, todo: nil, now: now) == "From a list")
+    }
+
+    @Test("the title counts what waits and is quiet when nothing does")
+    func title() {
+        #expect(WaitingQueue.title(count: 3) == "3 waiting for you")
+        #expect(WaitingQueue.title(count: 0) == nil)
+    }
+}
