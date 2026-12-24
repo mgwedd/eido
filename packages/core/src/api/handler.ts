@@ -221,8 +221,9 @@ export interface ApiDeps {
     }
   ) => Promise<AskResult>
   /**
-   * Drafts one reply for an owed-reply obligation (`createReplyDrafter`). When absent (no model
-   * configured), `/replies/draft` and `/replies/prepared` are not served.
+   * Drafts one reply for an owed-reply obligation or an open text conversation
+   * (`createReplyDrafter`). When absent (no model configured), `/replies/draft` and
+   * `/replies/prepared` are not served.
    */
   draftReply?: ReplyDrafter
   /**
@@ -840,11 +841,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let result: ReplyDraftResult
       try {
-        result = await deps.draftReply(
-          validation.value.obligationId,
-          validation.value.body,
-          validation.value.send
-        )
+        result = await deps.draftReply(validation.value)
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "drafting is temporarily unavailable")

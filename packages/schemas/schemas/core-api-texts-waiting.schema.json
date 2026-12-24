@@ -16,7 +16,7 @@
             "minLength": 1,
             "maxLength": 256,
             "pattern": "^[\\x21-\\x7e]+$",
-            "description": "The conversation's id: what POST /texts/clear takes."
+            "description": "The conversation's id: what POST /texts/clear takes, and POST /replies/draft for one without an obligationId."
           },
           "documentId": {
             "type": "string",
@@ -156,7 +156,7 @@
             ]
           },
           "obligationId": {
-            "description": "The open owed reply, whose drafts GET /replies/prepared returns and POST /replies/draft proposes. Null when the conversation has none.",
+            "description": "The open owed reply, whose drafts GET /replies/prepared returns and POST /replies/draft proposes. Null when the conversation has none: the owner's own text is then proposed with chat.",
             "oneOf": [
               {
                 "type": "integer",
@@ -184,6 +184,17 @@
                 "type": "null"
               }
             ]
+          },
+          "live": {
+            "description": "The conversation's live intent, or null when it has none or the gate cannot be asked now.",
+            "oneOf": [
+              {
+                "$ref": "core-api-mail-live-intent.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -200,7 +211,8 @@
           "preparation",
           "obligationId",
           "drafts",
-          "copyOnly"
+          "copyOnly",
+          "live"
         ],
         "additionalProperties": false
       }

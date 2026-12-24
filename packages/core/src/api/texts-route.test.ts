@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { IntentClient } from "@eido/gate"
 import type { CoreApiTextsWaiting } from "@eido/schemas"
 import {
   validateCoreApiTextsClearResponse,
@@ -20,16 +21,19 @@ import { ledgerFixture } from "../ledger/ledger.test-support"
 import { syncTextObligations } from "../obligations/texts"
 import { prepareReplies } from "../prepared/prepare"
 import { NOW, depsFor, scriptedModel } from "../prepared/prepared.test-support"
+import { fakeGate } from "../propose/propose.test-support"
 import { permissionsFor } from "./caller-role"
 import { createApiHandler } from "./handler"
 
 let fixture: LedgerFixture
 let db: DatabaseSync
 let changes: number
+let gate: Pick<IntentClient, "status">
 beforeEach(async () => {
   fixture = await ledgerFixture()
   db = fixture.db
   changes = 0
+  gate = fakeGate()
 })
 afterEach(() => db.close())
 
@@ -49,6 +53,8 @@ async function call(
       db,
       rules: () => Promise.resolve(rules),
       prepares,
+      gate,
+      liveWaitMs: 20,
       changed: () => {
         changes++
       },
@@ -146,6 +152,7 @@ describe("GET /texts/waiting", () => {
       obligationId: 1,
       drafts: 2,
       copyOnly: null,
+      live: null,
     })
     expect(
       conversations.slice(1).map((row) => ({
@@ -171,6 +178,55 @@ describe("GET /texts/waiting", () => {
           obligationId: null,
           copyOnly: "group",
         },
+      ])
+    )
+  })
+
+  test("names the reply each conversation has in the gate, owed or not", async () => {
+    await storeTexts()
+    const keep = db.prepare(
+      `INSERT INTO reply_drafts (thread_key, chat, obligation_id, intent_id, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    const drafts = [
+      [MIRA_CHAT, 1, "int_owed"],
+      [TOBIN_CHAT, null, "int_free"],
+      [GROUP_CHAT, null, "int_stuck"],
+    ] as const
+    for (const [chat, obligation, intent] of drafts)
+      keep.run(
+        JSON.stringify(["messages", fixture.property.id, `messages:${chat}`]),
+        chat,
+        obligation,
+        intent,
+        NOW.toISOString()
+      )
+    gate = {
+      status: (id) =>
+        id === "int_stuck"
+          ? new Promise(() => undefined)
+          : Promise.resolve({
+              id,
+              kind: "messages.send",
+              tier: "approval",
+              state: id === "int_free" ? "executed" : "pending",
+              edited_from: null,
+              discarded: false,
+            }),
+    }
+    const live = (intentId: string, state: string) => ({
+      intentId,
+      kind: "messages.send",
+      tier: "approval",
+      state,
+    })
+    const { conversations } = await waiting()
+    expect(new Map(conversations.map((row) => [row.chat, row.live]))).toEqual(
+      new Map([
+        [MIRA_CHAT, live("int_owed", "pending")],
+        // Sent, and not synced back yet.
+        [TOBIN_CHAT, live("int_free", "executed")],
+        [GROUP_CHAT, null],
       ])
     )
   })

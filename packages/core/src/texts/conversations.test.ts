@@ -10,6 +10,7 @@ import {
 } from "@eido/schemas"
 import { afterEach, beforeEach, expect, test } from "vitest"
 import { createApiHandler } from "../api/handler"
+import { createReplyDrafter } from "../api/reply-draft-route"
 import {
   FakeMessages,
   MIRA,
@@ -18,6 +19,7 @@ import {
   TOBIN_CHAT,
   chatWith,
   everyRow,
+  own,
   text,
 } from "../connectors/messages/messages.test-support"
 import { createMessagesSyncRuntime } from "../connectors/messages/runtime"
@@ -28,6 +30,8 @@ import { syncTextObligations } from "../obligations/texts"
 import { prepareReplies } from "../prepared/prepare"
 import { NOW, depsFor, scriptedModel } from "../prepared/prepared.test-support"
 import type { ScriptedModel, Step } from "../prepared/prepared.test-support"
+import { createProposalLimiter } from "../propose/limiter"
+import { fakeGate } from "../propose/propose.test-support"
 
 // Made-up conversations, from the messages on the Mac to what the owner is shown: the sync, the owed
 // replies, the briefs and drafts of a scripted model, and the API. What a rule does in detail is
@@ -37,10 +41,12 @@ let fixture: LedgerFixture
 let db: DatabaseSync
 let mac: FakeMessages
 let sync: () => Promise<void>
+let gate: ReturnType<typeof fakeGate>
 beforeEach(async () => {
   fixture = await ledgerFixture()
   db = fixture.db
   mac = new FakeMessages()
+  gate = fakeGate()
   mac.open = [MIRA_CHAT, TOBIN_CHAT]
   mac.named = [
     chatWith(MIRA_CHAT, { [MIRA]: "Mira Holt" }),
@@ -81,21 +87,33 @@ interface Shown {
   drafts: CoreApiPreparedReplies["replies"]
 }
 
-/** What the owner is served. */
-async function shown(): Promise<Shown> {
-  const handle = createApiHandler({
+const api = () =>
+  createApiHandler({
     profile: fixture.profile,
     allowedHosts: ["core.test"],
     now: () => NOW,
     documents: { db },
-    draftReply: () => Promise.reject(new Error("not asked")),
+    draftReply: createReplyDrafter({
+      db,
+      gate,
+      queue: () => Promise.reject(new Error("not asked")),
+      limiter: createProposalLimiter({ maxProposalsPerHour: 100 }),
+      budgetTokens: () => 2000,
+      charsPerToken: 3,
+      now: () => NOW,
+    }),
     texts: {
       db,
       rules: () => Promise.resolve(rules),
       prepares: true,
+      gate,
       changed: () => undefined,
     },
   })
+
+/** What the owner is served. */
+async function shown(): Promise<Shown> {
+  const handle = api()
   const get = async (path: string): Promise<unknown> =>
     (await handle(new Request(`http://core.test${path}`))).json()
   const waiting = validateCoreApiTextsWaiting(await get("/texts/waiting"))
@@ -235,4 +253,30 @@ test("a stranger's mail that names the person's number puts nothing into their c
   )
   expect(waiting).toMatchObject([{ brief: { topic: "Borrowing the ladder" } }])
   expect(JSON.stringify({ waiting, drafts })).not.toContain("4170")
+})
+
+test("a text that asks nothing is answered from eido, and waits until the sent one is read back", async () => {
+  const boat = { topic: "The boat", summary: ["The boat is sold."] }
+  const toTobin = { chat: TOBIN_CHAT, sender: TOBIN }
+  mac.write(text("w", AT, "The boat is sold", toTobin))
+  expect((await catchUp(boat)).waiting).toMatchObject([
+    { chat: TOBIN_CHAT, obligationId: null, copyOnly: null, live: null },
+  ])
+  const response = await api()(
+    new Request("http://core.test/replies/draft", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat: TOBIN_CHAT, body: "Good for you" }),
+    })
+  )
+  expect(response.status).toBe(201)
+  expect(gate.proposals.map(({ intent }) => intent)).toMatchObject([
+    { args: { conversation: TOBIN_CHAT, to: TOBIN, text: "Good for you" } },
+  ])
+  const pending = { intentId: "int_1", kind: "messages.send", state: "pending" }
+  expect((await shown()).waiting).toMatchObject([{ live: pending }])
+
+  mac.write(own("r", NOW.toISOString(), "Good for you", { chat: TOBIN_CHAT }))
+  await sync()
+  expect((await shown()).waiting).toEqual([])
 })

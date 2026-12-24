@@ -2469,6 +2469,7 @@ export async function serveDataPlane(
         excludeSenders: plane.mailOwner().excludeSenders,
       }),
       prepares: config.modelBaseUrl !== undefined,
+      gate: plane.gate,
       changed: plane.scheduleReplyObligations,
     },
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),

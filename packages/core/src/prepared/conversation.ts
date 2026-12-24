@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiReplyPreparation } from "@eido/schemas"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { sha256Hex } from "../digest/fingerprint"
+import { threadKeyOf, threadSubjectId } from "../digest/thread"
 import type { ThreadKey } from "../digest/thread"
 import { isDirectChat } from "../obligations/texts"
 import { peopleReader, shownAs } from "../texts/people"
@@ -128,6 +129,29 @@ export function textTarget(
   return service === "iMessage" || service === "SMS"
     ? { ...base, to, service }
     : { ...base, to, service: null, copyOnly: "service" }
+}
+
+/**
+ * An open conversation as the thread a text of the owner's goes to, on the newest text someone else
+ * wrote in it. Undefined when it is not open, or nobody else wrote there.
+ */
+export function openConversation(
+  db: DatabaseSync,
+  chat: string
+): Pick<OwedThread, "ref" | "key" | "anchorSha256"> | undefined {
+  const newest = db
+    .prepare(
+      `SELECT f.sha256 FROM message_chats c JOIN message_facts f ON f.chat = c.chat
+       JOIN document_text t ON t.sha256 = f.sha256
+       WHERE c.chat = ? AND f.from_me = 0 AND f.sender IS NOT NULL
+       ORDER BY t.occurred_at DESC, f.sha256 DESC LIMIT 1`
+    )
+    .get(chat)?.["sha256"]
+  if (typeof newest !== "string") return undefined
+  const key = threadKeyOf(db, newest)
+  return key === undefined
+    ? undefined
+    : { ref: threadSubjectId(key), key, anchorSha256: newest }
 }
 
 /** Bumped when the prompt or the checks for texts change, which makes them be prepared again. */
