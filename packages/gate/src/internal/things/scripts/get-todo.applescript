@@ -76,11 +76,16 @@ on run argv
   set todoId to item 1 of argv
   set fs to character id 31
   tell application "Things3"
+    -- A to-do in the Trash keeps its id, and its status still reads open.
+    set trashedIds to id of to dos of list "Trash"
+    if trashedIds contains todoId then return ""
     try
       set t to to do id todoId
       return my todoRow(t, fs)
-    on error
-      return ""
+    on error errMsg number errNum
+      -- Only "no such object" means there is no such to-do; anything else is a failed read.
+      if errNum is -1728 then return ""
+      error errMsg number errNum
     end try
   end tell
 end run

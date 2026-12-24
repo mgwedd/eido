@@ -90,6 +90,8 @@ describe.skipIf(!hasThings)("Live Things 3 Verification (AC 10)", () => {
         "-e",
         `tell application "Things3" to delete to do id "${todoId}"`,
       ])
+      // 6. In the Trash it still has its id and reads open, but it is not a to-do any more
+      expect(await reads.getItem(todoId)).toBeNull()
     } finally {
       // Clean up synthetic area by name and id
       await exec("osascript", [

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { validateIntent } from "@eido/schemas"
 import { fixture, putDoc, putObligation } from "../brief/brief.test-support"
+import { THINGS_MIME } from "../connectors/things/sync"
 import { fakeGate } from "../propose/propose.test-support"
 import { createCardBuilders } from "./cards"
 import { scanLedgerEvents } from "./scan"
@@ -177,6 +178,36 @@ describe("ledger due-date cards", () => {
       }
     }
   )
+
+  test("a dated Things to-do proposes no calendar event, before or after an edit, and reaches the digest", async () => {
+    const { db, entityId } = await fixture()
+    try {
+      const gate = fakeGate()
+      for (const version of ["a".repeat(64), "b".repeat(64)]) {
+        db.prepare(
+          `INSERT INTO documents (sha256, source, source_ref, mime, entity_id, ingested_at)
+           VALUES (?, 'things', 'things:///show?id=t-1', ?, ?, ?)`
+        ).run(version, THINGS_MIME, entityId, NOW.toISOString())
+        await putObligation(db, entityId, version, {
+          action: "Renew the permit",
+          dueAt: "2026-11-02",
+        })
+        await scanLedgerEvents(db, NOW, CONFIG)
+        await triageTick(
+          { db, gate, cards: createCardBuilders(db, NOW, CONFIG, calendar) },
+          NOW,
+          CONFIG
+        )
+      }
+      expect(gate.proposals).toEqual([])
+      expect(db.prepare("SELECT disposition FROM events").all()).toEqual([
+        { disposition: "digest" },
+        { disposition: "digest" },
+      ])
+    } finally {
+      db.close()
+    }
+  })
 
   test("names the document the date came from", async () => {
     const { db, entityId } = await fixture()
