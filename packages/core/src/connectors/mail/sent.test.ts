@@ -17,6 +17,7 @@ import {
   isOutgoingMail,
   ownerAddresses,
   recordSentSenders,
+  sentMailUnknown,
   sentPassPending,
 } from "./sent"
 
@@ -209,6 +210,108 @@ describe("answered from the sent folder", () => {
       )
     ).rejects.toThrow()
     expect(sentPassPending(fixture.db)).toBe(true)
+  })
+})
+
+describe("the mail read from a sent folder", () => {
+  const letter = (id: string, from: string, to: string, extra = ""): string =>
+    [
+      `From: ${from}`,
+      `To: ${to}`,
+      ...(extra === "" ? [] : [extra]),
+      "Subject: Boat",
+      `Message-ID: <${id}@example.invalid>`,
+      "Date: Mon, 05 Oct 2026 10:00:00 +0000",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Hello.",
+    ].join("\r\n")
+  const named = () =>
+    fixture.db
+      .prepare(
+        `SELECT t.message_id FROM mail_sent s JOIN document_text t ON t.sha256 = s.sha256
+         ORDER BY t.message_id`
+      )
+      .all()
+      .map((row) => row["message_id"])
+  const entities = async () => {
+    const profile = createProfileStore(fixture.db, {
+      audit: () => Promise.resolve(),
+    })
+    await profile.setDefaultEntityId(fixture.property.id)
+    return profile
+  }
+
+  test("Gmail: names what has the sent label, whatever else says it is from the owner", async () => {
+    const account = { accountRef: OWNER, entities: await entities() }
+    const gmail = createFakeGmail()
+    const client = createGmailClient(gmail.transport)
+    const add = (id: string, labelIds: string[], raw: string) =>
+      gmail.add({ id, threadId: id, labelIds, raw })
+    add("own", ["SENT"], letter("own", OWNER, PARTNER))
+    // Read from the inbox first, so it is stored before the sent label is read.
+    add("self", ["INBOX", "SENT"], letter("self", OWNER, OWNER))
+    add("forged", ["INBOX"], letter("forged", OWNER, "eve@example.org"))
+    await syncGmail(fixture.db, client, resolveGmailConfig(), account)
+    expect(named()).toEqual(["<own@example.invalid>", "<self@example.invalid>"])
+    expect(sentMailUnknown(fixture.db)).toBe(false)
+  })
+
+  test("Proton: names what was read there, not another copy of the same message", async () => {
+    const profile = await entities()
+    const source = new MemorySource()
+    const encode = (text: string) => new TextEncoder().encode(text)
+    const self = letter("self", OWNER, OWNER)
+    source.addFolder("INBOX", "7", [
+      { uid: 1, raw: encode(self) },
+      // A list sends the owner's own message back with a header added.
+      {
+        uid: 2,
+        raw: encode(letter("list", OWNER, "all@example.org", "X-List: all")),
+      },
+      { uid: 3, raw: encode(letter("forged", OWNER, "eve@example.org")) },
+    ])
+    source.addFolder("Sent", "7", [
+      { uid: 1, raw: encode(self) },
+      { uid: 2, raw: encode(letter("list", OWNER, "all@example.org")) },
+      { uid: 3, raw: encode(letter("own", OWNER, PARTNER)) },
+    ])
+    await syncProton(
+      fixture.db,
+      source,
+      resolveConfig({ username: OWNER }),
+      profile
+    )
+    expect(named()).toEqual(["<own@example.invalid>", "<self@example.invalid>"])
+  })
+
+  test("an index from before is read through once more, and stores nothing twice", async () => {
+    const account = { accountRef: OWNER, entities: await entities() }
+    const gmail = createFakeGmail()
+    const client = createGmailClient(gmail.transport)
+    gmail.add({
+      id: "own",
+      threadId: "own",
+      labelIds: ["SENT"],
+      raw: letter("own", OWNER, PARTNER),
+    })
+    await syncGmail(fixture.db, client, resolveGmailConfig(), account)
+    // As the version before this one left it.
+    fixture.db.exec(
+      "DELETE FROM mail_sent; DELETE FROM cursors WHERE stream = 'sent-named'"
+    )
+    fixture.db.exec("DELETE FROM cursors WHERE stream = 'SENT'")
+    expect(sentMailUnknown(fixture.db)).toBe(true)
+    expect(sentPassPending(fixture.db)).toBe(false)
+    const [, again] = await syncGmail(
+      fixture.db,
+      client,
+      resolveGmailConfig(),
+      account
+    )
+    expect(again).toMatchObject({ label: "SENT", inserted: 0, skipped: 1 })
+    expect(named()).toEqual(["<own@example.invalid>"])
+    expect(sentMailUnknown(fixture.db)).toBe(false)
   })
 })
 

@@ -7,7 +7,7 @@ import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import { pruneAccess, readSummary, readTopics } from "./cache"
 import { judgeUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
-import { preparationFor, topicsIn } from "./rules"
+import { opensArea, preparationFor, topicsIn } from "./rules"
 import type { AccessLayers, AccessRules } from "./rules"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
@@ -58,7 +58,9 @@ export interface Ahead {
   learn: (access: AssistantWorkAccess | { layers: AccessLayers }) => void
   /** The owner's words for sensitive subjects: the gate's once it said them, else the shipped ones. */
   terms: () => AccessRules["terms"]
-  /** Whether the rules known so far could give anyone something of this item. */
+  /** Whether the rules give anyone anything in an area. Before any came, they give nothing. */
+  opensArea: (area: AccessArea) => boolean
+  /** Whether they could give anyone something of this item, so that judging it is worth it. */
   worthJudging: (unit: AccessUnit) => boolean
   /** Puts an item first: somebody asked for it and it was not ready. */
   want: (
@@ -78,7 +80,7 @@ export function createAhead(deps: AheadDeps): Ahead {
   const { signal } = abort
   const wanted = new Map<string, Wanted>()
   const failing = new Map<string, { failures: number; retryAt: number }>()
-  /** Files and mails with everything ready under these rules: they never change. */
+  /** Files and mails with everything ready under these rules. Only who their sender is changes. */
   const done = new Set<string>()
   let doneBy = ""
   let layers: AccessLayers | undefined
@@ -110,17 +112,10 @@ export function createAhead(deps: AheadDeps): Ahead {
       model.modelId
     )
     const lengthsNow = (): number[] => {
-      const own = plan?.topics ?? []
-      const { matches, sensitive } = matchesOf(
-        own.filter(({ id }) => id !== SENSITIVE_TOPIC.id),
-        judged
-      )
+      const { matches, sensitive } = matchesOf(plan?.topics ?? [], judged)
       return [
         ...new Set([
-          ...(plan?.lengths(
-            matches,
-            sensitive && own.some(({ id }) => id === SENSITIVE_TOPIC.id)
-          ) ?? []),
+          ...(plan?.lengths(matches, sensitive) ?? []),
           ...(first?.lengths ?? []),
         ]),
       ]
@@ -162,8 +157,9 @@ export function createAhead(deps: AheadDeps): Ahead {
     if (layers === undefined && wanted.size === 0) return
     const rules = layers
     const model = await deps.model()
-    if (doneBy !== `${model.modelId}\0${known}`) done.clear()
-    doneBy = `${model.modelId}\0${known}`
+    const by = JSON.stringify([model.modelId, known, reader.senders.stamp()])
+    if (doneBy !== by) done.clear()
+    doneBy = by
     let asked = 0
     /** Prepares what is at a place. False once this run has asked the model often enough. */
     const next = async (ref: UnitRef, first?: Wanted): Promise<boolean> => {
@@ -219,7 +215,7 @@ export function createAhead(deps: AheadDeps): Ahead {
           reason: error instanceof Error ? error.message : "unknown error",
         })
       }
-    } while (again && !signal.aborted)
+    } while (again)
     running = undefined
   }
 
@@ -242,8 +238,9 @@ export function createAhead(deps: AheadDeps): Ahead {
       schedule()
     },
     terms: () => terms,
+    opensArea: (area) => layers !== undefined && opensArea(layers, area),
     worthJudging: (unit) =>
-      layers === undefined || preparationFor(layers, unit) !== undefined,
+      layers !== undefined && preparationFor(layers, unit) !== undefined,
     want(unit, topics, length) {
       const key = unitKey(unit)
       const before = wanted.get(key)

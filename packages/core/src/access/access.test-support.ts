@@ -7,6 +7,7 @@ import type {
   GateAccessLine,
   GateAccessRules,
 } from "@eido/schemas"
+import { LATEST_EDITION } from "@eido/schemas"
 import { ESTIMATE_BOUNDARY, plainContent } from "../inference/fence"
 import { createInferenceQueue } from "../inference/queue"
 import type {
@@ -150,6 +151,15 @@ export const personGroup = (id: string, match: string[]): GateAccessGroup => ({
   areas: [],
 })
 
+export const senderGroup = (id: string, kinds: string[]): GateAccessGroup => ({
+  id,
+  kind: "sender",
+  name: id,
+  match: kinds,
+  about: "",
+  areas: [],
+})
+
 export const line = (
   thing: string,
   see: number,
@@ -161,7 +171,7 @@ export const layer = (
   lines: GateAccessLine[] = [],
   groups: GateAccessGroup[] = [],
   dial = 0
-): GateAccessRules => ({ dial, groups, lines })
+): GateAccessRules => ({ edition: LATEST_EDITION, dial, groups, lines })
 
 export const rulesOf = (...layers: GateAccessRules[]): AccessRules => ({
   layers,

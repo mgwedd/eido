@@ -1639,6 +1639,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     db,
     reader: accessItems,
     model: accessModel,
+    opensArea: ahead.opensArea,
     worthJudging: ahead.worthJudging,
     wanted: ahead.want,
   })
@@ -2101,7 +2102,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       ? {}
       : {
           tryAccess: async (request, signal) =>
-            tryAccess(request, await accessModel(), ahead.terms(), signal),
+            tryAccess(
+              request,
+              await accessModel(),
+              ahead.terms(),
+              accessItems.senders,
+              signal
+            ),
         }),
     getDigestService,
     getModelContextTokens: model.getContextTokens,
