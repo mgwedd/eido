@@ -51,11 +51,9 @@ jobs:
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen"
-      - name: Start the simulator
-        # It boots while the app builds.
-        run: xcrun simctl boot 'iPhone 17'
       - name: Build
         id: build
+        # The simulator starts after this: a first start next to the build made the build take four times as long.
         run: |
           set -o pipefail
           xcodebuild build-for-testing \
