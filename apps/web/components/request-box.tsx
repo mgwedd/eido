@@ -24,7 +24,7 @@ import {
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
 import { useRefreshQueueCount } from "@/components/queue-count"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
-import { MODEL_DOWN_TEXT } from "@/lib/ask"
+import { MODEL_DOWN_TEXT, UNCONFIRMED_TEXT } from "@/lib/ask"
 import { rejectionSeed, setAskSeed } from "@/lib/ask-seed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { useTextDraft } from "@/lib/text-draft"
@@ -172,7 +172,8 @@ const LIST_CHOICES = {
  * reply or found nothing to do. The owner's words can still be kept as a to-do.
  */
 function canKeepAsTodo(outcome: RequestOutcome): boolean {
-  if (outcome.status === "unreachable") return false
+  if (outcome.status === "unreachable" || outcome.status === "unconfirmed")
+    return false
   if (outcome.status !== "answered") return true
   return ["empty", "rejected", "refused"].includes(outcome.response.status)
 }
@@ -215,6 +216,12 @@ function OutcomeBody({
     return (
       <OutcomeLine role="alert" icon={<TriangleAlert />}>
         Can&apos;t reach Eido on the Mac. Nothing was proposed.
+      </OutcomeLine>
+    )
+  if (outcome.status === "unconfirmed")
+    return (
+      <OutcomeLine role="alert" icon={<TriangleAlert />}>
+        {UNCONFIRMED_TEXT}
       </OutcomeLine>
     )
   if (outcome.status === "model_down")

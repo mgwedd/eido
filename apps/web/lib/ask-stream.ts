@@ -3,9 +3,11 @@ import type { CoreApiAskResponse } from "@eido/schemas"
 
 /**
  * Why a question got no answer: the connection dropped (core may still be working on it), the
- * session ended, core could not run the model, or anything else.
+ * session ended, core could not run the model, core cannot say whether a change it asked for was
+ * made, or anything else.
  */
-export type AskFailure = "network" | "unauthenticated" | "busy" | "other"
+export type AskFailure =
+  "network" | "unauthenticated" | "busy" | "unconfirmed" | "other"
 
 /** How a streamed Ask ended. */
 export type AskStreamEnd =
@@ -40,10 +42,11 @@ function deltaText(data: string): string | undefined {
   return typeof payload.text === "string" ? payload.text : undefined
 }
 
-/** What a core error body says: its busy answer, or any other. */
+/** What a core error body says: busy, a change that may have been made, or any other. */
 export function failureOf(body: unknown): AskFailure {
   const checked = validateCoreApiError(body)
-  return checked.ok && checked.value.error.code === "busy" ? "busy" : "other"
+  const code = checked.ok ? checked.value.error.code : undefined
+  return code === "busy" || code === "unconfirmed" ? code : "other"
 }
 
 const other: AskStreamEnd = { status: "error", reason: "other" }

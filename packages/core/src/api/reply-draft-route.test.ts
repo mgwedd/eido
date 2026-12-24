@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
 import type { IntentClient } from "@eido/gate"
 import type { GateIntentStatus } from "@eido/schemas"
 import {
@@ -579,6 +583,66 @@ describe("POST /replies/draft", () => {
     const response = await post(handlerFor(deps), { obligationId: id })
     expect(response.status).toBe(503)
     expect((await errorOf(response)).code).toBe("gate_unavailable")
+  })
+
+  describe("a draft whose answer was lost", () => {
+    /** A gate that stores the first proposal under its id and never answers it, if it got it. */
+    function losing(arrived: boolean) {
+      const ids: string[] = []
+      const gate: Pick<IntentClient, "propose" | "status"> = {
+        propose: ({ id = "" }) => {
+          ids.push(id)
+          return ids.length === 1
+            ? Promise.reject(new GateUnconfirmedError("no answer"))
+            : Promise.resolve({ id, tier: "auto", state: "executed" })
+        },
+        status: (id) =>
+          arrived || id !== ids[0]
+            ? Promise.resolve({
+                id,
+                kind: "email.draft",
+                tier: "auto",
+                state: "executed",
+                edited_from: null,
+                discarded: false,
+              })
+            : Promise.reject(new GateRequestError(404, "not_found", "none")),
+      }
+      return { ids, gate }
+    }
+
+    test("is unconfirmed, and found by the next call, which proposes no second", async () => {
+      const id = await owedThread()
+      const { ids, gate } = losing(true)
+      const handle = handlerFor(await drafterDeps([reply([DRAFT])], gate))
+      const lost = await post(handle, { obligationId: id })
+      expect(lost.status).toBe(503)
+      expect((await errorOf(lost)).code).toBe("unconfirmed")
+      const again = await post(handle, { obligationId: id })
+      expect(again.status).toBe(200)
+      expect(await again.json()).toMatchObject({
+        intentId: ids[0],
+        created: false,
+      })
+      const picked = await post(handle, { obligationId: id, body: "Yes." })
+      expect(await picked.json()).toMatchObject({
+        error: { code: "draft_exists", live: { intentId: ids[0] } },
+      })
+      expect(ids).toHaveLength(1)
+    })
+
+    test("is drafted afresh when it never got to the gate", async () => {
+      const id = await owedThread()
+      const { ids, gate } = losing(false)
+      const handle = handlerFor(
+        await drafterDeps([reply([DRAFT]), reply([DRAFT])], gate)
+      )
+      await post(handle, { obligationId: id })
+      const again = await post(handle, { obligationId: id })
+      expect(again.status).toBe(201)
+      expect(ids).toHaveLength(2)
+      expect(await again.json()).toMatchObject({ intentId: ids[1] })
+    })
   })
 
   test("a model that cannot be reached is busy", async () => {

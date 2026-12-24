@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { GateUnavailableError } from "@eido/gate"
+import { GateUnavailableError, GateUnconfirmedError } from "@eido/gate"
 import type { AppleClient } from "@eido/gate"
 import {
   validateCoreApiError,
@@ -461,6 +461,39 @@ describe("POST /proposals errors", () => {
     })
     expect(response.status).toBe(503)
     expect((await errorOf(response)).code).toBe("gate_unavailable")
+  })
+
+  test("a gate whose answer was lost is unconfirmed", async () => {
+    const deps = await proposerDeps(
+      [reply([REMINDER])],
+      { propose: () => Promise.reject(new GateUnconfirmedError("no answer")) },
+      { apple: { client: fakeHelper(), selection: { kind: "all" } } }
+    )
+    const response = await post(handlerFor(deps), {
+      text: "Remind me to call Cleo",
+    })
+    expect(response.status).toBe(503)
+    expect(await errorOf(response)).toEqual({
+      code: "unconfirmed",
+      message: "a change may have been made",
+    })
+  })
+
+  test.each([
+    [{ spoken: true }, true],
+    [{ spoken: false }, undefined],
+    [{}, undefined],
+  ])("with %j the gate hears spoken: %s", async (asked, spoken) => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([REMINDER])], gate, {
+      apple: { client: fakeHelper(), selection: { kind: "all" } },
+    })
+    await post(handlerFor(deps), {
+      text: "Remind me to call Cleo",
+      picks: { appleReminderList: "list-1" },
+      ...asked,
+    })
+    expect(gate.proposals.map((proposal) => proposal.spoken)).toEqual([spoken])
   })
 
   test("a model that cannot be reached is busy", async () => {

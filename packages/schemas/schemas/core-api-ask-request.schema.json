@@ -17,6 +17,13 @@
       "pattern": "\\S",
       "description": "The Ask thread this question continues. Omitted, the question continues the default thread, \"ask\"."
     },
+    "askId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "The caller's own id for this question, a random UUID. Sent again with the same id, the question is answered with the first one's answer and proposes nothing more; it runs again only when the first one failed before anything was proposed."
+    },
     "spoken": {
       "type": "boolean",
       "description": "True when the question was said aloud and not typed. A change proposed from it then always waits for the owner, whatever their permissions let run by itself."

@@ -6,6 +6,7 @@ it("exports only the intent API, audit, mail/file/inference/settings/assistant w
     "ASK_TIMEOUT_MS",
     "GateRequestError",
     "GateUnavailableError",
+    "GateUnconfirmedError",
     "RemoteInferenceError",
     "SESSION_COOKIE",
     "SESSION_COOKIE_PATH",

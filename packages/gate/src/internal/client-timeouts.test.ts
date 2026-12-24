@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import {
   createAppleClient,
   createFileClient,
+  createIntentClient,
   createMessagesClient,
   createThingsClient,
 } from "./client"
@@ -47,6 +48,15 @@ describe("gate client default timeouts", () => {
     const armed = await armedTimeout(() => client.listTodos("Today"))
     expect(armed).toBeGreaterThan(LIST_BUDGET_MS)
     expect(armed).toBeGreaterThan(BRIDGE_SCRIPT_TIMEOUT_MS)
+  })
+
+  test("a proposal waits longer than a change to Things takes: three scripts, one after the other", async () => {
+    const client = createIntentClient({ socketPath })
+    const armed = await armedTimeout(() =>
+      client.propose({ intent: {}, origin: "reactive" })
+    )
+    expect(armed).toBeGreaterThan(3 * BRIDGE_SCRIPT_TIMEOUT_MS)
+    expect(armed).toBeGreaterThan(2 * FILE_BRIDGE_TIMEOUT_MS)
   })
 
   test("the Messages client waits longer than the gate's reader wait", async () => {

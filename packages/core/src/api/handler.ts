@@ -1,4 +1,8 @@
-import { GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
 import type {
   CoreApiAccountList,
   CoreApiAssignmentList,
@@ -41,6 +45,7 @@ import {
   askLeaningsResetRoute,
   askLeaningsRoute,
 } from "./ask-leanings-route"
+import { createAskOnce } from "./ask-once"
 import { assignableAccounts } from "../connectors/accounts"
 import type { KnownAccount } from "../connectors/accounts"
 import type { ObligationStateStore } from "../ledger/obligation-state"
@@ -193,6 +198,8 @@ export interface ApiDeps {
       conversationId: string
       /** The question was said aloud, so a change proposed from it waits for the owner. */
       spoken: boolean
+      /** The caller's id for the question, which its stored turn takes. */
+      askId?: string
     }
   ) => Promise<AskResult>
   /**
@@ -266,6 +273,7 @@ const STATUS: Record<ErrorCode, number> = {
   busy: 503,
   rate_limited: 429,
   gate_unavailable: 503,
+  unconfirmed: 503,
   gate_refused: 422,
   connector_paused: 409,
   draft_exists: 409,
@@ -311,6 +319,8 @@ function wantsStream(request: Request): boolean {
  * - `error`: a `CoreApiError`, the last event of a failed stream; the `delta` text before it was
  *   never checked and must not be kept.
  *
+ * An `error` with code `unconfirmed` means that a change the question asked for may have been made.
+ *
  * Failures before the first byte (invalid input, no ask configured) are the ordinary JSON errors
  * with their status; once the stream has started the status is already 200, so a failure is an
  * `error` event, with no text from the cause.
@@ -334,11 +344,8 @@ function askEventStream(
             send("delta", { text })
           )
           send("final", result)
-        } catch {
-          const error: CoreApiError = {
-            error: { code: "busy", message: "ask is temporarily unavailable" },
-          }
-          send("error", error)
+        } catch (error) {
+          send("error", { error: askError(error) } satisfies CoreApiError)
         }
         if (open) controller.close()
         open = false
@@ -355,6 +362,20 @@ function askEventStream(
       "cache-control": "no-store",
     },
   })
+}
+
+/** What a gate that did not answer means: that nothing was proposed, or that nobody can say. */
+function gateError(error: GateUnavailableError): CoreApiError["error"] {
+  return error instanceof GateUnconfirmedError
+    ? { code: "unconfirmed", message: "a change may have been made" }
+    : { code: "gate_unavailable", message: "gate unavailable" }
+}
+
+/** Why an ask failed, with no text from the cause. Busy means that it proposed nothing. */
+function askError(error: unknown): CoreApiError["error"] {
+  return error instanceof GateUnavailableError
+    ? gateError(error)
+    : { code: "busy", message: "ask is temporarily unavailable" }
 }
 
 function failure(
@@ -448,6 +469,9 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
   const { profile } = deps
   const basePath = deps.basePath ?? ""
   const allowedHosts = new Set(deps.allowedHosts.map((h) => h.toLowerCase()))
+  const once = createAskOnce(
+    (askId) => deps.conversations?.hasTurn(askId) ?? false
+  )
 
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url)
@@ -659,18 +683,39 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           return failure("invalid_transition", "the collection is archived")
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
-      const spoken = validation.value.spoken === true
-      if (wantsStream(request)) {
-        const ask = deps.ask
-        return askEventStream((onText) =>
-          ask(question, { role, onText, conversationId, spoken })
-        )
+      const { askId } = validation.value
+      const caller = {
+        role,
+        conversationId,
+        spoken: validation.value.spoken === true,
+        ...(askId === undefined ? {} : { askId }),
       }
+      const asked = { role, conversationId, question }
+      const earlier =
+        askId === undefined ? undefined : once.earlier(askId, asked)
+      if (earlier === "other")
+        return failure("invalid", "invalid input", {
+          fields: [{ field: "askId", message: "names another question" }],
+        })
+      const ask = deps.ask
+      const answered = (
+        onText?: (delta: string) => void
+      ): Promise<AskResult> => {
+        if (earlier !== undefined) return earlier
+        const answer = ask(question, {
+          ...caller,
+          ...(onText === undefined ? {} : { onText }),
+        })
+        if (askId !== undefined) once.remember(askId, asked, answer)
+        return answer
+      }
+      if (wantsStream(request)) return askEventStream(answered)
       let result: AskResult
       try {
-        result = await deps.ask(question, { role, conversationId, spoken })
-      } catch {
-        return failure("busy", "ask is temporarily unavailable")
+        result = await answered()
+      } catch (error) {
+        const { code, message } = askError(error)
+        return failure(code, message)
       }
       const body: CoreApiAskResponse = result
       return json(body)
@@ -765,11 +810,12 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let outcome: ProposalOutcome
       try {
-        const { text, connector, picks } = validation.value
-        outcome = await deps.proposeFromText(text, {
-          ...(connector === undefined ? {} : { connector }),
-          ...picks,
-        })
+        const { text, connector, picks, spoken = false } = validation.value
+        outcome = await deps.proposeFromText(
+          text,
+          { ...(connector === undefined ? {} : { connector }), ...picks },
+          { spoken }
+        )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "proposing is temporarily unavailable")
@@ -823,11 +869,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         ...validation.value,
         intent: intent.value,
         origin: "reactive",
-        // Core's API has no caller check, so nothing arriving here may run on the auto tier: the
-        // gate raises auto to approval for a sensitive proposal.
+        // Core's API has no caller check, so nothing arriving here may run by itself.
+        waits: true,
         sensitivity: "sensitive",
       }
-      const result: GateProposeResult = await deps.propose(proposal)
+      let result: GateProposeResult
+      try {
+        result = await deps.propose(proposal)
+      } catch (error) {
+        if (!(error instanceof GateRequestError)) throw error
+        return error.status < 500
+          ? failure("gate_refused", "the gate refused the proposal")
+          : failure("gate_unavailable", "gate unavailable")
+      }
       return json({ id: result.id, tier: result.tier, state: result.state })
     }
 
@@ -1295,8 +1349,10 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     } catch (error) {
       if (error instanceof ProfileError) return profileFailure(error)
       if (error instanceof HttpError) return failure(error.code, error.message)
-      if (error instanceof GateUnavailableError)
-        return failure("gate_unavailable", "gate unavailable")
+      if (error instanceof GateUnavailableError) {
+        const { code, message } = gateError(error)
+        return failure(code, message)
+      }
       // Unexpected: say nothing about the cause, since it may quote stored values.
       return failure("internal", "internal error")
     }

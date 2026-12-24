@@ -50,6 +50,7 @@ import { pinThingsList, thingsListFor } from "./things-list"
 import type { ThingsListReader } from "./things-list"
 import { recordProposalFailure } from "./failure-log"
 import type { ProposalLimiter } from "./limiter"
+import { unconfirmedOnceTaken } from "./unconfirmed"
 import {
   buildProposalRequest,
   referableMessages,
@@ -442,9 +443,16 @@ function validConfig(config: ProposeConfig): void {
  * build a context pack from the seed, generate under the intent-result schema, check the reply and
  * submit each intent to the gate with `origin: "reactive"`. A failed reply (schema, kind,
  * reference or gate refusal) is retried once with a note naming the failures; a second failure
- * rejects the request and writes a `proposal_failures` row.
+ * rejects the request and writes a `proposal_failures` row. Rejects with GateUnconfirmedError when
+ * it is not known whether the gate has a proposal, or when it fails after the gate took one.
  */
-export async function proposeIntents(
+export const proposeIntents = (
+  request: ProposalRequest,
+  deps: ProposeDeps
+): Promise<ProposalResult> =>
+  unconfirmedOnceTaken(deps.gate, (gate) => run(request, { ...deps, gate }))
+
+async function run(
   request: ProposalRequest,
   deps: ProposeDeps
 ): Promise<ProposalResult> {

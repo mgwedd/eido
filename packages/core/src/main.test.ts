@@ -729,6 +729,7 @@ describe("runDataPlane", () => {
           args: { messageIds: ["gm-runtime"] },
         },
         origin: "reactive",
+        waits: true,
         sensitivity: "sensitive",
       })
     } finally {

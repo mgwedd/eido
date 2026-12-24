@@ -19,10 +19,18 @@ export type AskTurn = { question: string; result: CoreApiAskResponse }
 export const MODEL_DOWN_TEXT =
   "The local model is not responding. Check the Mac."
 
+/** A change whose outcome core does not know: asking again could make it twice. */
+export const UNCONFIRMED_TEXT =
+  "This may have gone through. Look at Activity before you ask again."
+
 /** The turn in flight, the one that failed, or the one whose connection dropped, after the finished turns. */
 export type PendingAsk =
   | { status: "running"; question: string; text?: string }
-  | { status: "error"; question: string; reason: "busy" | "other" }
+  | {
+      status: "error"
+      question: string
+      reason: "busy" | "unconfirmed" | "other"
+    }
   | {
       status: "dropped"
       question: string
