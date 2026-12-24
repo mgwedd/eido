@@ -4,6 +4,7 @@ import {
   connectorNotice,
   connectorProblem,
   failureWhy,
+  macOffline,
 } from "../lib/connector-problem"
 import type { Connector } from "../lib/connectors"
 import { formatTime } from "../lib/simplefin-sync"
@@ -162,12 +163,27 @@ describe("connectorProblem", () => {
     })
   })
 
+  test("a service the Mac could not reach is not blamed for it", () => {
+    expect(connectorProblem(failing("gmail", "unreachable"), NOW)).toEqual({
+      why: "The Mac could not reach Google.",
+      step: `If this lasts, check the Mac's internet connection. Eido tries again at ${formatTime(SOON)}.`,
+      needsOwner: false,
+    })
+  })
+
   test("Bridge needs the owner only once it keeps not answering", () => {
     expect(connectorProblem(protonMailOpen, NOW)).toMatchObject({
       why: "Proton Bridge is not answering.",
-      step: "Check that Proton Bridge is running on the Mac. Eido tries again on its next check.",
+      step: "Open Proton Mail Bridge on the Mac. Eido connects again within about a minute.",
       needsOwner: true,
     })
+    // Bridge answered with an error: it is open, and the gate waits longer.
+    expect(
+      connectorProblem({ ...protonMailOpen, lastError: "unavailable" }, NOW)
+        ?.step
+    ).toBe(
+      "Check that Proton Mail Bridge is running on the Mac. Eido tries again on its next check."
+    )
     expect(
       connectorProblem(failing("proton-mail", "handshake_failed"), NOW)
     ).toMatchObject({ why: "Proton Bridge did not answer.", needsOwner: false })
@@ -202,6 +218,30 @@ describe("failureWhy", () => {
   })
 })
 
+describe("macOffline", () => {
+  const away = (name: string) => failing(name, "unreachable")
+
+  test("is two services out of reach at once, not one, and not one company twice", () => {
+    expect(macOffline([away("gmail"), away("simplefin")])).toBe(true)
+    expect(macOffline([away("simplefin"), gmail])).toBe(false)
+    expect(macOffline([away("gmail"), away("drive")])).toBe(false)
+  })
+
+  test("other failures say nothing about the Mac's internet", () => {
+    expect(macOffline([away("gmail"), failing("simplefin", "timeout")])).toBe(
+      false
+    )
+  })
+
+  test("ends when Gmail works again, though others were not read since", () => {
+    expect(macOffline([gmail, away("drive"), away("simplefin")])).toBe(false)
+  })
+
+  test("asks nothing of the owner", () => {
+    expect(connectorNotice([away("gmail"), away("simplefin")], NOW)).toBeNull()
+  })
+})
+
 describe("connectorNotice", () => {
   test("is silent while Eido handles it", () => {
     expect(connectorNotice([gmail, driveDegraded], NOW)).toBeNull()
@@ -223,7 +263,7 @@ describe("connectorNotice", () => {
     )
     expect(
       connectorNotice([protonMailOpen, protonCalendarOpen], NOW)?.text
-    ).toContain("Check that Proton Bridge is running on the Mac.")
+    ).toContain("Open Proton Mail Bridge on the Mac.")
   })
   test("different problems are named and lead to the list", () => {
     expect(

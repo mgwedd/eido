@@ -37,6 +37,7 @@ export type ProbeOutcome =
   | "ok"
   | "auth_failed"
   | "handshake_failed"
+  | "unreachable"
   | "timeout"
   | "unavailable"
   | "payment_required"
@@ -208,6 +209,7 @@ export async function checkConnector(
     (outcome === "unavailable" ||
       outcome === "payment_required" ||
       outcome === "handshake_failed" ||
+      outcome === "unreachable" ||
       outcome === "timeout") &&
     disableOutdatedPin(db, name, reviewed?.(name))
   )

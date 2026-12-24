@@ -1,4 +1,8 @@
-import { connectorProblem } from "@/lib/connector-problem"
+import {
+  connectorProblem,
+  macOffline,
+  unreachable,
+} from "@/lib/connector-problem"
 import {
   catalogRows,
   displayName,
@@ -77,15 +81,21 @@ export function connectorRow(connector: Connector, now: Date): ConnectorRow {
 
 /**
  * One row per built-in connector, in catalog order: the gate's state where it is connected, else
- * "Not connected" with the way to set it up.
+ * "Not connected" with the way to set it up. While the Mac is offline the card says so once, so the
+ * rows it explains carry no reason of their own.
  */
 export function catalogConnectorRows(
   reported: readonly Connector[],
   now: Date
 ): CatalogConnectorRow[] {
+  const offline = macOffline(reported)
   return catalogRows(reported).map((row: CatalogRow) =>
     isSetUp(row.connector)
-      ? { ...connectorRow(row.connector, now), id: row.id }
+      ? {
+          ...connectorRow(row.connector, now),
+          ...(offline && unreachable(row.connector) ? { detail: "" } : {}),
+          id: row.id,
+        }
       : {
           id: row.id,
           name: row.name,

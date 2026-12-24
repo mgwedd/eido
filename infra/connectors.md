@@ -377,7 +377,8 @@ For example, `EIDO_EXTRACTION_BACKFILL_CONFIG={"enabled":true,"perTick":10,"maxA
 - The same health shows on `/connectors` in the web app, which reads it from the gate. It shows healthy once the check passes.
 - When the check fails, the line gives the reason:
   - `auth_failed`: the credential was refused; run connect again.
-  - `handshake_failed`, `timeout` or `unavailable`: the upstream could not be reached; the gate retries with backoff.
+  - `unreachable`: no connection was opened, so nothing left the Mac; usually it has no internet. The gate allows another read within a minute.
+  - `handshake_failed`, `timeout` or `unavailable`: the upstream did not answer, or answered with an error; the gate retries with backoff. For Proton Mail, `handshake_failed` means Bridge is not running or refused the connection.
   - `payment_required`: SimpleFIN answered 402; it reads nothing until its bill is paid, and the gate keeps trying with backoff.
   - `rate_limited`: Google answered 429, or a 403 naming a rate limit; the gate waits at least the `Retry-After` it sent (see "Google request budget and back-off").
 
