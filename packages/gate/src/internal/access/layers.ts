@@ -45,15 +45,21 @@ export class AccessStale extends Error {
   }
 }
 
-/** What is wrong with rules, or undefined. An entry that can match nothing would close nothing. */
-function problem(rules: GateAccessRules): string | undefined {
+/**
+ * What is wrong with rules, or undefined. An entry that can match nothing would close nothing. For
+ * rules about to be saved, `inForce` is what they replace.
+ */
+function problem(
+  rules: GateAccessRules,
+  inForce?: readonly GateAccessRules[]
+): string | undefined {
   const lost = rules.groups.find(
     (group) =>
       group.kind !== "sender" &&
       group.match.some((entry) => matchEntry(entry) === undefined)
   )
   return (
-    accessRulesProblem(rules) ??
+    accessRulesProblem(rules, inForce) ??
     (lost === undefined
       ? undefined
       : `${lost.name} has an entry that is no address, domain or phone number`)
@@ -68,11 +74,22 @@ export const accessTable = ownerTable<GateAccessValue | undefined>({
   validate: validateGateAccessValue,
   problem: (value) => (value === undefined ? undefined : problem(value.rules)),
   current: (db, value) => {
-    if (value?.replaces !== accessHash(accessState(db).layers))
-      throw new AccessStale()
+    if (value !== undefined) checkNewRules(db, value)
   },
   empty: undefined,
 })
+
+/** Refuses rules made from others than those in force, or with something new that does nothing. */
+export function checkNewRules(
+  db: DatabaseSync,
+  { rules, replaces }: GateAccessValue
+): void {
+  const { layers } = accessState(db)
+  if (replaces !== accessHash(layers)) throw new AccessStale()
+  const wrong = problem(rules, layers)
+  if (wrong !== undefined)
+    throw new OwnerTableInvalid(`invalid access rules: ${wrong}`)
+}
 
 /**
  * What is left when the rules cannot be verified: nothing for anyone outside the Mac, and eido
@@ -199,6 +216,9 @@ export function closeAccess(db: DatabaseSync, value: unknown): void {
   controlTransaction(db, "narrowing", () => {
     const { layers } = verifiedState(db)
     if (parsed.value.replaces !== accessHash(layers)) throw new AccessStale()
+    const wrong = problem(rules, layers)
+    if (wrong !== undefined)
+      throw new OwnerTableInvalid(`invalid access rules: ${wrong}`)
     if (opensAccess(layers, [rules], partiesIn([...layers, rules])))
       throw new OpensAccess("access rules")
     storeNarrowing(db, ACCESS_TARGET, rules)

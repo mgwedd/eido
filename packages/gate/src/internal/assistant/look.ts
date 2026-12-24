@@ -107,7 +107,8 @@ function decideFact(
   return decideItem(context.access().layers, context.party, {
     area,
     id: fact.id,
-    facts: factsOf(fact.addresses, fact.senderKinds),
+    ...(fact.partOf === undefined ? {} : { partOf: fact.partOf }),
+    facts: factsOf(fact),
     matches: fact.matches,
   })
 }

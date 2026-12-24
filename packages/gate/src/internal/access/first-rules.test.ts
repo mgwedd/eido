@@ -235,9 +235,8 @@ describe("the first rules", () => {
     )
     const layers = accessLayers(s.db)
     expect(level(layers, "email", "bea+work@example.com").act).toBe(1)
-    expect(level(layers, "email", "bea+home@example.com").actFrom).toBe(
-      "area:email"
-    )
+    // Let itself go once, but the line for its mailbox holds it too.
+    expect(level(layers, "email", "bea+home@example.com").act).toBe(1)
     expect(level(layers, "email", "cy@example.com").act).toBe(2)
   })
 

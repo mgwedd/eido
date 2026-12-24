@@ -35,6 +35,7 @@ import {
   accessState,
   accessTable,
   AccessStale,
+  checkNewRules,
   closeAccess,
   partiesIn,
 } from "./layers"
@@ -106,8 +107,7 @@ export async function prepareAccessRoute(
   const checked = validateGateAccessValue(parsed.value)
   if (!checked.ok) return invalid("access rules", checked.errors)
   try {
-    if (checked.value.replaces !== accessHash(accessState(state.db).layers))
-      throw new AccessStale()
+    checkNewRules(state.db, checked.value)
     const prepared = accessTable.prepare(state.db, checked.value)
     const body: GateAccessPrepared = {
       id: prepared.id,

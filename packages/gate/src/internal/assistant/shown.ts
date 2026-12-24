@@ -4,6 +4,7 @@ import type {
   AccessDecision,
   AccessFacts,
   AccessTopicMatches,
+  GateAssistantLookFacts,
 } from "@eido/schemas"
 import { decideItem } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
@@ -30,15 +31,20 @@ export type Shown = {
 
 /**
  * Who an item core reports is from and with. A chat is named by a number or by an address, so each
- * is tried as both. The kinds of sender are what core knows of whoever sent it: without them,
- * nobody could tell, which only closes.
+ * is tried as both. Whoever else is on it only closes. The kinds of sender are what core knows of
+ * whoever sent it: without them, nobody could tell, which only closes too.
  */
-export const factsOf = (
-  addresses: readonly string[],
-  senderKinds?: readonly string[]
-): AccessFacts => ({
+export const factsOf = ({
+  addresses,
+  others = [],
+  senderKinds,
+}: Pick<
+  GateAssistantLookFacts["items"][number],
+  "addresses" | "others" | "senderKinds"
+>): AccessFacts => ({
   addresses,
   handles: addresses,
+  others,
   ...(senderKinds === undefined ? {} : { senderKinds }),
 })
 

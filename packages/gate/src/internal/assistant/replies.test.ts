@@ -303,7 +303,7 @@ describe("the threads, against the owner's rules", () => {
           id: "avery",
           kind: "person" as const,
           name: "Avery",
-          match: ["avery@example.com", "example.net", "5550101234"],
+          match: ["avery@example.com", "example.net", "+15550101234"],
           about: "",
           areas: ["email" as const],
         },

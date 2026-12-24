@@ -91,11 +91,13 @@ function sourcesProblem(
   if (used.length === 0) return "not_open"
   const hidden = new Set<AccessHide>()
   const now = access().layers
-  for (const { area, id, addresses, matches, sensitive, senderKinds } of used) {
+  for (const source of used) {
+    const { area, id, partOf, matches, sensitive } = source
     const level = decideItem(now, party, {
       area,
       id,
-      facts: factsOf(addresses, senderKinds),
+      ...(partOf === undefined ? {} : { partOf }),
+      facts: factsOf(source),
       matches,
     })
     const zone = seeZone(level.see)
