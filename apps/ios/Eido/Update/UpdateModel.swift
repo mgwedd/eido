@@ -28,6 +28,9 @@ final class UpdateModel {
     /// Bumped to make the card read again at once.
     private(set) var round = 0
 
+    /// Installing stays off for a moment after an offer comes on screen or turns into another one.
+    private let pause: ApprovalPause
+    private var shownOffer: EidoUpdate.Offer?
     private let miss: Miss
     private let acts: GateActs
     private let changed: @MainActor () -> Void
@@ -38,12 +41,14 @@ final class UpdateModel {
 
     init(
         api: APIClient, signer: OwnerSigner, refused: @escaping @MainActor () async -> Bool,
-        changed: @escaping @MainActor () -> Void, now: @escaping () -> Date = { Date() }
+        changed: @escaping @MainActor () -> Void, now: @escaping () -> Date = { Date() },
+        pause: Duration = ApprovalPause.usual
     ) {
         let miss = Miss()
         self.miss = miss
         self.changed = changed
         self.now = now
+        self.pause = ApprovalPause(pause)
         acts = GateActs(api: api, signer: signer, refused: refused)
         loader = Loader(onRefused: refused, fetch: {
             do {
@@ -59,6 +64,7 @@ final class UpdateModel {
 
     /// The gate answers, and the part that keeps eido running does not.
     var isKeeperAway: Bool { miss.error == .http(status: 503, code: "supervisor_unavailable") }
+    var canInstall: Bool { work == nil && pause.isOver }
     /// A new version of eido may answer in a form this app is too old for.
     var isUnreadable: Bool { miss.error == .invalidResponse }
 
@@ -66,6 +72,7 @@ final class UpdateModel {
 
     func read() async {
         await loader.refresh()
+        followOffer()
         guard !Task.isCancelled else { return }
         guard loader.problem == nil, let update = loader.value else {
             if awaySince == nil { awaySince = now() }
@@ -73,10 +80,19 @@ final class UpdateModel {
         }
         awaySince = nil
         watch = watch.taking(update, now: now())
+        followOffer()
         // Words about the update before this one.
         if watch.isFollowing { problems = [] }
         await findWords(for: update)
         await settle(update)
+    }
+
+    /// The offer whose button is on screen now.
+    private func followOffer() {
+        let update = watch.isFollowing ? nil : loader.value
+        let offer = update?.blocked == nil ? update?.offer : nil
+        if offer != nil, offer != shownOffer { pause.start() }
+        shownOffer = offer
     }
 
     func wait(after tries: Int) -> Duration? {
@@ -160,7 +176,7 @@ final class UpdateModel {
             let authorization: ControlSignature
         }
         struct Taken: Decodable, Sendable {}
-        guard work == nil else { return }
+        guard canInstall else { return }
         work = .approving
         note = nil
         defer { work = nil }

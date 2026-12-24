@@ -78,7 +78,7 @@ final class VoiceLoop {
         listen()
     }
 
-    /// Ends the loop from any state: the question in flight is withdrawn, speech stops and the
+    /// Ends the loop from any state: the question in flight is stopped, speech stops and the
     /// microphone is released.
     func stop() {
         run += 1
@@ -195,7 +195,7 @@ final class VoiceLoop {
             switch outcome {
             case .answered(let answer): speak(SpokenText.make(from: answer))
             case .failed(let failure): speak(AskPresentation.message(for: failure))
-            case .pending, .streaming, .restored, nil: listen()
+            case .pending, .streaming, .restored, .stopped, nil: listen()
             }
         }
     }

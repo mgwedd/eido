@@ -108,6 +108,30 @@ struct ApprovalDayTests {
         ApprovalEvent(title: "Crossing", start: try date(start), end: try date(end), guests: nil, changes: nil)
     }
 
+    /// Without the narrow space that iOS writes before AM and PM.
+    private func plain(_ text: String?) -> String? { text?.replacingOccurrences(of: "\u{202F}", with: " ") }
+
+    @Test("an event over several days says its days in its block and aloud", arguments: [
+        ("2027-01-07T15:00:00Z", "2027-01-09T20:00:00Z", "Thu, Jan 7, 10:00 AM to Sat, Jan 9, 3:00 PM"),
+        ("2027-01-08T03:00:00Z", "2027-01-08T09:00:00Z", "Thu, Jan 7, 10:00 PM to Fri, Jan 8, 4:00 AM"),
+        ("2027-12-31T15:00:00Z", "2028-01-01T20:00:00Z", "Fri, Dec 31, 2027, 10:00 AM to Sat, Jan 1, 2028, 3:00 PM"),
+        // It ends at midnight, so it is on one day.
+        ("2027-01-08T03:00:00Z", "2027-01-08T05:00:00Z", "10:00 PM to 12:00 AM"),
+    ])
+    func severalDays(start: String, end: String, times: String) throws {
+        let day = ApprovalDay(event: try event(start, end), around: [], clock: clock)
+        #expect(plain(day.blocks.first?.times) == times)
+        #expect(plain(ApprovalDayList.spoken(day, state: .waiting))?.hasSuffix("Crossing, \(times)") == true)
+    }
+
+    @Test("a block too short to say its days in is listed instead", arguments: [
+        ("2027-01-08T04:30:00Z", "2027-01-08T09:00:00Z", true), ("2027-01-08T03:00:00Z", "2027-01-08T09:00:00Z", false),
+        ("2027-01-08T04:30:00Z", "2027-01-08T05:00:00Z", false),
+    ])
+    func hiddenDays(start: String, end: String, hides: Bool) throws {
+        #expect(ApprovalDay(event: try event(start, end), around: [], clock: clock).hidesDays == hides)
+    }
+
     /// Core, answering each day it is asked for with `more`, which holds a `timezone`.
     private func core(_ transport: FakeTransport) throws -> CoreClient {
         CoreClient(api: APIClient(

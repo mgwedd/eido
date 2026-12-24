@@ -62,12 +62,15 @@ enum AskPresentation {
         }
     }
 
+    static let stopped = "Stopped. If this asked for a change, it may have gone through."
+
     /// The plain sentence for a failed question, shown and spoken.
     static func message(for failure: AskModel.Failure) -> String {
         switch failure {
         case .offline: "Can't reach your Mac."
         case .modelUnavailable: "eido could not answer. The AI on your Mac may still be starting."
         case .refused: "eido turned this question down. Try again."
+        case .unclear: ProposalWords.unclear
         }
     }
 

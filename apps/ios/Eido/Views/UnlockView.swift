@@ -28,9 +28,20 @@ struct UnlockView: View {
             .controlSize(.large)
             .disabled(model.isBusy)
             .padding(.horizontal)
+            if model.isKeyRefused {
+                Text(Self.keyRefused)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                Button("Set up this iPhone again", action: model.setUpAgain)
+                    .buttonStyle(.outline)
+                    .disabled(model.isBusy)
+            }
             Spacer()
         }
     }
+
+    static let keyRefused =
+        "Your Mac did not accept this iPhone's key. Update eido on your Mac first if you just updated this app. If that does not help, set this iPhone up again with a new code from your Mac. The new key replaces this one."
 
     static func message(_ notice: LockNotice?) -> String? {
         switch notice {

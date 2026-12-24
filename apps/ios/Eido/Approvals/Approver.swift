@@ -3,7 +3,11 @@ import Foundation
 /// What the gate says a decision came to (`GateDecisionResult`).
 struct DecisionResult: Decodable, Equatable, Sendable {
     enum State: String, Decodable, Sendable { case approved, rejected }
-    enum Execution: String, Decodable, Sendable { case executed, refused, failed, unknown }
+    enum Execution: String, Decodable, Sendable {
+        case executed, refused, failed, unknown
+        /// Not finished when the gate answered a tap. It goes on by itself.
+        case running
+    }
 
     let intentId: String
     let state: State
@@ -44,7 +48,7 @@ struct Approver {
                 try await gate.decide(ApproveBody(
                     intentId: approval.intentId, nonce: approval.prepared.nonce, assertion: assertion))
             } else {
-                try await gate.tap(approval.intentId)
+                try await tap(approval)
             }
             guard result.intentId == approval.intentId, result.state == .approved else {
                 throw ApprovalProblem.unconfirmed
@@ -53,6 +57,15 @@ struct Approver {
         } catch {
             throw ApprovalProblem(error, sent: true)
         }
+    }
+
+    /// A tap names the hash of the payload that was shown, so the gate approves that one or nothing.
+    private func tap(_ approval: CheckedApproval) async throws -> DecisionResult {
+        let results = try await gate.tap(BatchTapBody(
+            items: [BatchTapBody.Item(intentId: approval.intentId, payloadHash: approval.payloadHash)]))
+        // The gate client gives one result for each item, or throws.
+        let execution = results.first?.execution.map { DecisionResult.Execution(rawValue: $0) ?? .unknown }
+        return DecisionResult(intentId: approval.intentId, state: .approved, execution: execution)
     }
 
     /// Turning something down never needs Face ID.
@@ -96,12 +109,6 @@ extension GateClient {
     /// The gate runs an approved write before it answers, so this waits longer than a read.
     func decide(_ body: ApproveBody) async throws -> DecisionResult {
         try await api.post(Self.approvalPath(body.intentId, "decision"), body: body, timeout: 90)
-    }
-
-    /// Approves what the owner tapped, with no signature. The gate refuses this for anything that is
-    /// sent, seen by others or can't be undone.
-    func tap(_ intentId: String) async throws -> DecisionResult {
-        try await api.post("/api/gate/intents/\(CoreClient.encode(intentId))/tap", body: NoFields(), timeout: 90)
     }
 
     func decide(_ body: RejectBody) async throws -> DecisionResult {

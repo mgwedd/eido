@@ -6,8 +6,10 @@ struct ApprovalDay: Equatable, Sendable {
     struct Block: Equatable, Identifiable, Sendable {
         let id: Int
         let title: String
-        /// "10:30 to 11:00 AM"
+        /// "10:30 AM to 11:00 AM". An event over several days says its days too.
         let times: String
+        /// It goes on past the day it starts on.
+        let spansDays: Bool
         let start: Date
         let end: Date
         let isProposed: Bool
@@ -41,6 +43,9 @@ struct ApprovalDay: Equatable, Sendable {
 
     /// More columns than this are too narrow to read, so they are listed instead.
     var isCrowded: Bool { blocks.contains { $0.lanes > 3 } }
+
+    /// The proposed event has other days too, and its part of this one is too short a block to say them in.
+    var hidesDays: Bool { blocks.contains { $0.isProposed && $0.spansDays && $0.end.timeIntervalSince($0.start) < 5400 } }
 
     /// How far around the proposed event the drawing goes to keep an overlapping one whole.
     private static let reach: TimeInterval = 3 * 3600
@@ -83,8 +88,8 @@ struct ApprovalDay: Equatable, Sendable {
         let proposed = DateInterval(start: event.start, end: event.end)
 
         var blocks = [Block(
-            id: 0, title: event.title, times: Self.times(proposed, clock), start: event.start,
-            end: min(event.end, next), isProposed: true)]
+            id: 0, title: event.title, times: Self.times(proposed, clock), spansDays: event.end > next,
+            start: event.start, end: min(event.end, next), isProposed: true)]
         var allDay: [String] = []
         var overlaps: [String] = []
         var now: String?
@@ -108,8 +113,9 @@ struct ApprovalDay: Equatable, Sendable {
             if let shared { overlaps.append("\(Self.length(shared.duration)) overlap with \(title)") }
             guard later == nil else { continue }
             var block = Block(
-                id: blocks.count, title: title, times: Self.times(span, clock), start: max(from, midnight),
-                end: min(to, next), isProposed: false)
+                id: blocks.count, title: title, times: Self.times(span, clock),
+                spansDays: from < midnight || to > next, start: max(from, midnight), end: min(to, next),
+                isProposed: false)
             block.shared = shared.map {
                 DateInterval(start: $0.start, end: max($0.start, min($0.end, next)))
             }
@@ -141,8 +147,16 @@ struct ApprovalDay: Equatable, Sendable {
         return minutes % 60 == 0 ? "\(hours) h" : "\(hours) h \(minutes % 60) min"
     }
 
+    /// An event that ends at midnight is on one day only.
     private static func times(_ span: DateInterval, _ clock: ApprovalClock) -> String {
-        "\(clock.time(span.start)) to \(clock.time(span.end))"
+        let calendar = clock.calendar
+        let last = max(span.start, span.end.addingTimeInterval(-1))
+        guard !calendar.isDate(span.start, inSameDayAs: last) else {
+            return "\(clock.time(span.start)) to \(clock.time(span.end))"
+        }
+        let withYear = !calendar.isDate(span.start, equalTo: span.end, toGranularity: .year)
+        func moment(_ date: Date) -> String { "\(clock.shortDay(date, withYear: withYear)), \(clock.time(date))" }
+        return "\(moment(span.start)) to \(moment(span.end))"
     }
 
     private static func hourLabel(_ date: Date, _ clock: ApprovalClock) -> String {

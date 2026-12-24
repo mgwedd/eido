@@ -144,6 +144,7 @@ enum ApprovalWords {
         switch execution {
         case .executed: isEmailSend(kind) || kind == "messages.send" ? "Sent." : "Done."
         case .refused: isSend(kind) ? "Eido refused it. Nothing was sent." : "Eido refused it. Nothing was changed."
+        case .running: "Approved and still running. If it does not finish, What eido did says so."
         case .failed: "It did not go through. What eido did says why and what to do."
         case .unknown:
             isEmailSend(kind)

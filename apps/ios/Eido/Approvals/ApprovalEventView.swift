@@ -31,7 +31,7 @@ struct ApprovalEventView: View {
                 .font(.headline)
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
-            if typeSize.isAccessibilitySize || day.isCrowded {
+            if typeSize.isAccessibilitySize || day.isCrowded || day.hidesDays {
                 ApprovalDayList(day: day, state: state)
             } else {
                 ApprovalDayDrawing(day: day, state: state)
@@ -167,7 +167,7 @@ struct ApprovalDayDrawing: View {
     }
 }
 
-/// The same day as rows, for large text and for a crowded hour.
+/// The same day as rows, for large text, for a crowded hour and for a block too short for its days.
 struct ApprovalDayList: View {
     let day: ApprovalDay
     let state: FlowState

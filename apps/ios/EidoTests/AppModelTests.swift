@@ -155,7 +155,7 @@ struct AppModelTests {
         #expect(t.store.isEnrolled)
     }
 
-    @Test("a key the gate never saw is deleted once the login with it is refused")
+    @Test("a key is deleted once the login with it is refused and the gate says that no device is set up")
     func enrolmentNeverArrived() async throws {
         let t = try Self(); let model = t.appModel()
         await model.start()
@@ -204,6 +204,59 @@ struct AppModelTests {
         #expect(t.signer.hasKey())
         await model.checkSetup()
         #expect(t.store.isEnrolled)
+    }
+
+    @Test("a refused login is no proof: the key stays, and checking again settles it")
+    func unsettledLoginRefused() async throws {
+        let t = try Self(); let model = t.appModel()
+        t.server.configure(rejectLogin: true)
+        t.server.loseSetup(.noAnswer)
+        await model.enrol(server: Self.address, code: Self.code)
+        #expect(model.enrolmentFailure == .unconfirmed)
+        #expect(model.unsettled == .enrolment)
+        #expect(t.store.unsettled == .enrolment)
+        #expect(t.signer.hasKey())
+        await model.checkSetup()
+        #expect(t.signer.hasKey())
+        t.server.configure(rejectLogin: false)
+        await model.checkSetup()
+        #expect(model.phase == .recoveryKey(nil))
+        #expect(t.store.isEnrolled)
+    }
+
+    @Test("a recovery that still waits proves that its key never arrived")
+    func recoveryNeverArrived() async throws {
+        let t = try Self(); let model = t.appModel()
+        // Another device is set up, so that alone proves nothing.
+        t.server.configure(registeredSPKI: .some(Data([1])))
+        await model.startRecovery(server: Self.address, recoveryKey: "RK-OLD-0001")
+        t.server.advance(by: Self.day + 60)
+        t.server.loseSetup(.neverArrived)
+        await model.completeRecovery(recoveryKey: "RK-OLD-0001")
+        #expect(model.recoveryNotice == .notSetUp)
+        #expect(model.unsettled == nil)
+        #expect(!t.signer.hasKey())
+        #expect(model.recoveryWindow != nil)
+    }
+
+    @Test("a new code after a lost answer that brings no recovery key says that one may be lost", arguments: [false, true])
+    func newCodeAfterLostAnswer(cancelsFirst: Bool) async throws {
+        let t = try Self(); let model = t.appModel()
+        t.server.loseSetup(.thenOffline)
+        await model.enrol(server: Self.address, code: Self.code)
+        // The first key is known to the gate, so the next one is not its first.
+        t.server.configure(recoveryKey: .some(nil), reachable: true, otherKeys: 1)
+        if cancelsFirst {
+            t.signer.failNextSign(with: .cancelled)
+            await model.enrol(server: Self.address, code: Self.code)
+            #expect(model.enrolmentFailure == .cancelled)
+            #expect(model.unsettled == nil)
+        }
+        await model.enrol(server: Self.address, code: Self.code)
+        #expect(model.phase == .recoveryKey(nil))
+        #expect(t.store.unsettled == nil)
+        model.recoveryKeySaved()
+        #expect(model.session != nil)
     }
 
     @Test("a lost answer to a recovery is settled the same way, and says that the new recovery key was lost")
@@ -499,22 +552,76 @@ struct AppModelTests {
         await model.unlock()
         #expect(model.phase == .enrolment)
         #expect(model.loss == .revoked)
-    }
-
-    @Test("a second refused login in a row means the device was revoked: back to enrolment with the stated copy")
-    func revokedAtLogin() async throws {
-        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
-        t.server.configure(rejectLogin: true)
-        await model.start()
-        await model.unlock()
-        await model.unlock()
-        #expect(model.phase == .enrolment)
-        #expect(model.loss == .revoked)
         #expect(EnrolmentView.lossMessage(model.loss) == "This device was revoked. Re-enrol it from the Mac.")
         #expect(!t.signer.hasKey())
         #expect(!t.store.isEnrolled)
         #expect(t.store.loss == .revoked)
         #expect(t.forgotten.value == 1)
+    }
+
+    @Test("a second refused login in a row keeps the key too, and offers to set this iPhone up again")
+    func refusedTwice() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(rejectLogin: true)
+        await model.start()
+        await model.unlock()
+        #expect(!model.isKeyRefused)
+        model.setUpAgain()
+        #expect(model.phase == .locked)
+        await model.unlock()
+        #expect(model.phase == .locked)
+        #expect(model.isKeyRefused)
+        #expect(t.signer.hasKey())
+        #expect(t.store.isEnrolled)
+        // Going there and back costs nothing.
+        model.setUpAgain()
+        #expect(model.phase == .enrolment)
+        #expect(model.isReplacingKey)
+        #expect(t.signer.hasKey())
+        #expect(t.store.isEnrolled)
+        model.keepKey()
+        #expect(model.phase == .locked)
+        #expect(model.isKeyRefused)
+        // An eido that was updated meanwhile takes the same key.
+        t.server.configure(rejectLogin: false)
+        await model.unlock()
+        #expect(model.session != nil)
+        #expect(!model.isKeyRefused)
+    }
+
+    @Test("a new code replaces a key that is refused, and a mistyped one does not")
+    func replacesRefusedKey() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(rejectLogin: true, recoveryKey: .some(nil))
+        await model.start()
+        await model.unlock()
+        await model.unlock()
+        model.setUpAgain()
+        let old = try t.signer.publicKey()
+        await model.enrol(server: Self.address, code: "too short")
+        #expect(try t.signer.publicKey() == old)
+        await model.enrol(server: Self.address, code: Self.code)
+        #expect(model.session != nil)
+        #expect(!model.isReplacingKey)
+        #expect(try t.signer.publicKey() != old)
+        #expect(t.store.isEnrolled)
+    }
+
+    @Test("when making the new key fails, the old one is gone and the next start is the setup screen")
+    func replacingFails() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(rejectLogin: true)
+        await model.start()
+        await model.unlock()
+        await model.unlock()
+        model.setUpAgain()
+        t.signer.failNextSign(with: .cancelled)
+        await model.enrol(server: Self.address, code: Self.code)
+        #expect(!model.isReplacingKey)
+        let relaunched = t.appModel()
+        await relaunched.start()
+        #expect(relaunched.phase == .enrolment)
+        #expect(relaunched.loss == nil)
     }
 
     @Test("the gate reporting a revoked device with none enrolled goes back to enrolment")

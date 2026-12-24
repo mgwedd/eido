@@ -113,13 +113,13 @@ struct UpdateModelTests {
     private static let payload =
         #"{"action":"update.install","commit":"\#(UpdateAnswers.new)","expiresAt":"\#(UpdateAnswers.ends)","from":"\#(UpdateAnswers.old)","offer":"\#(UpdateAnswers.offerId)"}"#
 
-    private init() throws {
+    private init(pause: Duration = .zero) throws {
         gate = try SettingsTestGate(signer: signer)
         let session = try settingsTestSession(gate.transport, signer: signer)
         let clock = clock, changes = changes, payload = Self.payload, held = gate
         model = UpdateModel(
             api: session.gate.api, signer: session.signer, refused: { true }, changed: { changes.increment() },
-            now: { clock.now })
+            now: { clock.now }, pause: pause)
         held.answers("GET /api/gate/update", UpdateAnswers.answer(UpdateAnswers.looked, UpdateAnswers.offer))
         held.answers("POST /api/gate/update/seen", "{}")
         held.prepares("/api/gate/update/prepare", .init(target: "stack_update:install", payload: payload))
@@ -175,6 +175,28 @@ struct UpdateModelTests {
         #expect(!t.model.watch.isFollowing)
         #expect(!t.gate.asked.contains("POST /api/gate/update/complete"))
         #expect(t.model.note?.text.contains("nothing was signed") == true)
+    }
+
+    @Test("an offer that just came, or turned into another one, can't be installed by a tap meant for something else")
+    func pause() async throws {
+        let t = try Self(pause: .milliseconds(400))
+        try await t.approve()
+        #expect(t.signer.signCount == 0)
+        #expect(await waitUntil { t.model.canInstall })
+        // The same offer read again was on screen all the time.
+        await t.model.read()
+        #expect(t.model.canInstall)
+        let another = UpdateAnswers.offer.replacingOccurrences(of: UpdateAnswers.new, with: String(repeating: "3", count: 40))
+        t.answers(UpdateAnswers.looked, another)
+        try await t.approve()
+        #expect(t.signer.signCount == 0)
+        #expect(await waitUntil { t.model.canInstall })
+        // Its button was away while the Mac could not install.
+        t.answers(UpdateAnswers.looked, another, #""blocked":"disk_full""#)
+        await t.model.read()
+        t.answers(UpdateAnswers.looked, another)
+        await t.model.read()
+        #expect(!t.model.canInstall)
     }
 
     @Test("an offer that ran out is not signed")

@@ -12,7 +12,7 @@ struct BatchDecisionBody: Encodable, Sendable {
     let assertion: DeviceAssertion
 }
 
-/// Body of `POST /api/gate/intents/tap`: several approved with one tap and no signature. Each names
+/// Body of `POST /api/gate/intents/tap`: one or more approved with one tap and no signature. Each names
 /// the hash of the payload that was on screen, so nothing is approved that was not shown.
 struct BatchTapBody: Encodable, Sendable {
     struct Item: Encodable, Equatable, Sendable {
@@ -44,7 +44,6 @@ struct BatchResult: Decodable, Equatable, Identifiable, Sendable {
     func text(kind: String) -> String {
         switch execution {
         case nil: "Approved."
-        case "running": "Approved and still running. If it does not finish, What eido did says so."
         default: ApprovalWords.outcome(execution.flatMap { DecisionResult.Execution(rawValue: $0) } ?? .unknown, kind: kind)
         }
     }

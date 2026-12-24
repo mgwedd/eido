@@ -73,6 +73,8 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 enum APIError: Error, Equatable {
     /// No answer: offline, off the tailnet, or a timeout.
     case unreachable
+    /// A streamed request was sent, and the connection broke before its answer was whole.
+    case interrupted
     /// A non-2xx answer. `code` is the `error.code` of the body when it has one.
     case http(status: Int, code: String?)
     /// A 2xx answer that does not match the schema.
@@ -80,11 +82,13 @@ enum APIError: Error, Equatable {
 
     /// True when a change that was sent may have happened all the same. Only a 4xx says that it did
     /// not: anything else is no answer, one that can't be read, or a server that failed on the way.
+    /// `unconfirmed` is core saying that it got no answer itself.
     static func isUnclear(_ error: any Error) -> Bool {
         switch error {
+        case APIError.http(_, "unconfirmed"): true
         case APIError.http(let status, _): !(400..<500).contains(status)
         case let refusal as SettingsRefusal: !(400..<500).contains(refusal.status)
-        case APIError.unreachable, APIError.invalidResponse, is CancellationError: true
+        case APIError.unreachable, APIError.interrupted, APIError.invalidResponse, is CancellationError: true
         default: false
         }
     }
@@ -117,7 +121,7 @@ struct APIClient: Sendable {
 
     /// A POST whose answer may arrive as a server-sent event stream. A reply that is not a stream
     /// (an older core) is returned whole as a single piece, so the caller reads one JSON answer
-    /// the same way.
+    /// the same way. `APIError.unreachable` means that the request never left.
     func postEventStream<Body: Encodable>(
         _ path: String, body: Body, timeout: TimeInterval = 15
     ) async throws -> (isEventStream: Bool, pieces: AsyncThrowingStream<Data, Error>) {
@@ -129,11 +133,12 @@ struct APIClient: Sendable {
         do {
             (response, pieces) = try await transport.stream(urlRequest)
         } catch {
-            throw Self.mapped(error)
+            if Self.wasNeverSent(error) { throw APIError.unreachable }
+            throw Self.mappedAfterSending(error)
         }
         guard (200..<300).contains(response.statusCode) else {
             var failure = Data()
-            do { for try await piece in pieces { failure.append(piece) } } catch { throw Self.mapped(error) }
+            do { for try await piece in pieces { failure.append(piece) } } catch { throw Self.mappedAfterSending(error) }
             throw APIError.http(status: response.statusCode, code: Self.errorCode(in: failure))
         }
         let type = response.value(forHTTPHeaderField: "Content-Type") ?? ""
@@ -148,6 +153,23 @@ struct APIClient: Sendable {
         case let error as APIError: error
         default: APIError.unreachable
         }
+    }
+
+    /// The same for a request that left: a connection that broke says nothing about what became of it.
+    static func mappedAfterSending(_ error: any Error) -> any Error {
+        let known = Self.mapped(error)
+        if case APIError.unreachable = known { return APIError.interrupted }
+        return known
+    }
+
+    /// No connection was made, so nothing was sent. A timeout does not say that.
+    private static func wasNeverSent(_ error: any Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        let beforeSending: [URLError.Code] = [
+            .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .dataNotAllowed,
+            .internationalRoamingOff, .callIsActive,
+        ]
+        return beforeSending.contains(code)
     }
 
     private func request(

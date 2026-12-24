@@ -87,7 +87,8 @@ struct AskRequest: Encodable, Sendable {
     /// True for a question the owner spoke, left out for a typed one. Core then lets no change that
     /// comes of it run by itself: each waits for a press.
     let spoken: Bool?
-    /// This question's own name, a random UUID in lower case, by which it can be stopped.
+    /// This question's own name, a random UUID in lower case, by which it can be stopped. The same
+    /// question sent again has the same one, and core then carries out nothing twice.
     let askId: String?
 }
 

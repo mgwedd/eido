@@ -91,7 +91,7 @@ struct RepliesModelTests {
 
     @Test("a refusal says why, and one that may have worked reads the list again", arguments: [
         ("connector_paused", ReplyProblem.stopped, 0), ("no_draft", .noDraft, 0), ("draft_exists", .exists, 1),
-        ("busy", .tooMany, 0), ("invalid_transition", .closed, 0),
+        ("rate_limited", .tooMany, 0), ("invalid_transition", .closed, 0), ("unconfirmed", .noAnswer, 1),
     ])
     func refusals(code: String, problem: ReplyProblem, reads: Int) async throws {
         let t = try Self()
@@ -101,6 +101,19 @@ struct RepliesModelTests {
         #expect(await t.model.draft(reply) == nil)
         #expect(t.model.work(1) == .draftFailed(problem))
         #expect(t.changed.value == reads)
+    }
+
+    @Test("a server error is no answer: the reply may be in line", arguments: [
+        (503, "busy"), (503, "gate_unavailable"), (500, "internal"),
+    ])
+    func serverError(status: Int, code: String) async throws {
+        let t = try Self()
+        t.list([t.row(1)])
+        let reply = try await t.first()
+        t.server.answer("/api/core/replies/draft", #"{"error":{"code":"\#(code)","message":"No."}}"#, status: status)
+        #expect(await t.model.draft(reply) == nil)
+        #expect(t.model.work(1) == .draftFailed(.noAnswer))
+        #expect(t.changed.value == 1)
     }
 
     @Test("a text with a gap left in it, or with nothing in it, is not finished", arguments: [
@@ -144,7 +157,7 @@ struct RepliesModelTests {
         t.server.answer("/api/core/obligations/2/resolve", #"{"id":2,"status":"done"}"#)
         t.server.answer("/api/core/obligations/1/resolve", #"{"error":{"code":"busy","message":"No."}}"#, status: 503)
         await t.model.settle(reply)
-        #expect(t.model.work(2) == .settleFailed(.refused))
+        #expect(t.model.work(2) == .settleFailed(.noAnswer))
         #expect(t.model.owedCount == 1)
         t.server.answer("/api/core/obligations/1/resolve", #"{"id":1,"status":"done"}"#)
         await t.model.settle(reply)

@@ -133,7 +133,7 @@ struct ApprovalBar: View {
 
     @ViewBuilder
     private func decided(_ outcome: ApprovalOutcome) -> some View {
-        note(outcome.text, state: outcome.state, isProblem: outcome.hasMore)
+        note(outcome.text, state: outcome.state, isProblem: outcome.hasMore && !outcome.isRunning)
         if outcome.hasMore { activity }
         onward
     }

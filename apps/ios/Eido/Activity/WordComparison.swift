@@ -4,6 +4,9 @@ import Foundation
 struct ComparedRun: Equatable, Sendable {
     let text: String
     let isChanged: Bool
+
+    /// How it is put on screen and read aloud.
+    var shown: String { ApprovalText.visible(text) }
 }
 
 /// One change, for saying it aloud. An empty side means something was added or taken out.

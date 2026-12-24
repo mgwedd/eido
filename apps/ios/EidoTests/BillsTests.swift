@@ -9,7 +9,7 @@ final class FakeBills: @unchecked Sendable {
     private var status: [Int: String]
     private let extra: [Int: String]
     private var _posts: [String] = []
-    private var _failure: (code: String?, happens: Bool)?
+    private var _failure: (code: String?, happens: Bool, status: Int)?
 
     /// `extra` replaces the fields after `status` of one row.
     init(_ status: [Int: String], extra: [Int: String] = [:]) {
@@ -21,7 +21,9 @@ final class FakeBills: @unchecked Sendable {
     func set(_ id: Int, _ status: String) { lock.withLock { self.status[id] = status } }
     /// The next change is refused with `code`, or gets no answer when it is nil. `happens` says
     /// whether core made it all the same.
-    func failNext(_ code: String?, happens: Bool = false) { lock.withLock { _failure = (code, happens) } }
+    func failNext(_ code: String?, happens: Bool = false, status: Int = 409) {
+        lock.withLock { _failure = (code, happens, status) }
+    }
 
     private func row(_ id: Int, _ status: String) -> String {
         let rest = extra[id] ?? #""party":"Harbor Marina","dueAt":"2026-10-\#(10 + id)","direction":null"#
@@ -47,7 +49,7 @@ final class FakeBills: @unchecked Sendable {
         if failure == nil || failure?.happens == true { status[id] = result }
         if let failure {
             guard let code = failure.code else { throw URLError(.networkConnectionLost) }
-            return (409, Data(#"{"error":{"code":"\#(code)","message":"No."}}"#.utf8))
+            return (failure.status, Data(#"{"error":{"code":"\#(code)","message":"No."}}"#.utf8))
         }
         return ok(#"{"id":\#(id),"status":"\#(result)"}"#)
     }
@@ -131,6 +133,21 @@ struct BillsModelTests {
         await model.settle(bill)
         #expect(model.mark(bill) == .failed(.noAnswer))
         #expect(server.posts.count == 1)
+        #expect(changed.value == 1)
+    }
+
+    @Test("a server error is no answer: the change may have been made", arguments: [
+        (503, "busy"), (503, "gate_unavailable"), (502, "unconfirmed"), (500, "internal"),
+    ])
+    func serverError(status: Int, code: String) async throws {
+        let changed = Counter()
+        let server = FakeBills([1: "open"])
+        let model = try model(server, changed: changed)
+        await model.list.refresh()
+        let bill = try item(model, 1)
+        server.failNext(code, status: status)
+        await model.settle(bill)
+        #expect(model.mark(bill) == .failed(.noAnswer))
         #expect(changed.value == 1)
     }
 

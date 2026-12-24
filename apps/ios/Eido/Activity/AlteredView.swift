@@ -12,9 +12,6 @@ struct AlteredView: View {
     /// Long stretches that did not change are cut short until the owner asks for all of it.
     @State private var showsAll = false
 
-    /// How much of a text with no fields shows at first.
-    private static let start = 1_500
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(copy?.headline ?? "It changed after you approved it")
@@ -104,9 +101,7 @@ struct AlteredView: View {
         if text.payload.isEmpty {
             Text("Nothing").foregroundStyle(Palette.muted)
         } else {
-            let isWhole = showsAll || text.payload.count <= Self.start
-            Text(verbatim: isWhole ? text.payload : "\(text.payload.prefix(Self.start)) \u{2026}")
-                .foregroundStyle(Palette.ink)
+            Text(verbatim: showsAll ? text.shown : text.shownStart ?? text.shown).foregroundStyle(Palette.ink)
         }
         if text.cut {
             Text("Only its start is here.").font(.footnote).foregroundStyle(Palette.muted)
@@ -116,12 +111,24 @@ struct AlteredView: View {
     private func cut(_ runs: [ComparedRun]) -> [ComparedRun] { showsAll ? runs : WordComparison.abridged(runs) }
 
     private func isCut(_ copy: AlteredCopy) -> Bool {
-        if copy.approved == nil, let text = copy.altered.approved, text.payload.count > Self.start { return true }
-        if copy.current == nil, copy.altered.became.payload.count > Self.start { return true }
+        if copy.approved == nil, copy.altered.approved?.shownStart != nil { return true }
+        if copy.current == nil, copy.altered.became.shownStart != nil { return true }
         return copy.fields.contains { field in
             (field.isMain || field.isChanged) && WordComparison.abridged(field.text.was) != field.text.was
                 || field.isChanged && WordComparison.abridged(field.text.now) != field.text.now
         }
+    }
+}
+
+extension ActivityAltered.Payload {
+    /// The text as it is put on screen.
+    var shown: String { ApprovalText.visible(payload) }
+
+    /// How much of a text with no fields shows at first. Nil when that is all of it.
+    var shownStart: String? {
+        let most = 1_500
+        let shown = shown
+        return shown.count > most ? "\(shown.prefix(most)) \u{2026}" : nil
     }
 }
 
@@ -171,7 +178,7 @@ private struct AlteredFieldView: View {
     }
 
     private var spokenLabel: String {
-        let text = runs.isEmpty ? "None" : runs.map(\.text).joined()
+        let text = runs.isEmpty ? "None" : runs.map(\.shown).joined()
         guard let spoken else { return "\(label): \(text)" }
         return "\(spoken). It now says: \(text)"
     }
@@ -179,7 +186,7 @@ private struct AlteredFieldView: View {
     private var marked: AttributedString {
         var whole = AttributedString()
         for run in runs {
-            var part = AttributedString(run.text)
+            var part = AttributedString(run.shown)
             if run.isChanged {
                 let fill: Color = isAltered ? Palette.stopped : Palette.well
                 let ink: Color = isAltered ? Palette.background : Palette.ink

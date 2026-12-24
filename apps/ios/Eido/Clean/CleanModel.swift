@@ -80,6 +80,8 @@ final class CleanModel {
     /// Words whose check has not come back, so whether they are hidden is not known yet.
     private var unchecked: [String] = []
     private var letters: String?
+    /// The letters this text was saved under, or may have been. The Mac may keep a way back for each.
+    private var mayBeSaved: Set<String> = []
     /// Every number given out under `letters`, also for details that have left the text since, so
     /// that no number ever stands for two things.
     private var numbered: [Int: CleanItem] = [:]
@@ -178,6 +180,7 @@ final class CleanModel {
         unchecked = []
         wordProblem = nil
         letters = nil
+        mayBeSaved = []
         numbered = [:]
         known = []
         lookedUp = nil
@@ -375,7 +378,8 @@ final class CleanModel {
     // MARK: Copying
 
     /// Saves the way back for exactly what is hidden, then copies the clean text. When that
-    /// save fails nothing is copied, because the owner counts on the way back. Nothing is copied
+    /// save fails nothing is copied, because the owner counts on the way back. An owner who wants none
+    /// kept counts on that too, so one saved before is deleted first. Nothing is copied
     /// either when the text, the dial, a tap or the days changed meanwhile: what is on the clipboard,
     /// what is saved and what is on the screen are always the same.
     func copy() async {
@@ -386,6 +390,18 @@ final class CleanModel {
         let text = text
         let days = days
         do {
+            if days == nil {
+                guard await deleteSaved() else {
+                    copied = .failed(Self.stillSaved)
+                    return
+                }
+            }
+            // Letters whose way back was deleted lead nowhere, so the text gets new ones.
+            if letters == nil { try await find(text) }
+            guard checkedText == text else {
+                copied = .failed(Self.moved)
+                return
+            }
             var clean = joined()
             let keeps = days != nil && !clean.items.isEmpty
             if let days, keeps {
@@ -416,11 +432,31 @@ final class CleanModel {
             copied = .failed("Your Mac keeps no more saved texts, so nothing was copied. Delete one below first.")
         } catch {
             await failed(error) { _ in
-                copied = .failed("The way back could not be saved, so nothing was copied.")
+                copied = .failed(days == nil
+                    ? "Your Mac could not check this text again, so nothing was copied."
+                    : "The way back could not be saved, so nothing was copied.")
             }
         }
     }
 
+    /// Deletes every way back this text may have on the Mac. False when that can't be known to have
+    /// worked.
+    private func deleteSaved() async -> Bool {
+        for old in mayBeSaved.sorted() {
+            do {
+                saved.set(try await client.delete(old))
+            } catch {
+                await failed(error) { _ in }
+                return false
+            }
+            mayBeSaved.remove(old)
+            if old == letters { forgetNumbers() }
+            changed()
+        }
+        return true
+    }
+
+    static let stillSaved = "The way back your Mac keeps could not be deleted, so nothing was copied."
     static let moved = "The text or a setting changed meanwhile, so nothing was copied."
 
     private struct Clean: Equatable {
@@ -439,9 +475,22 @@ final class CleanModel {
     }
 
     private func save(_ clean: Clean, days: Int) async throws {
-        let shares = try await client.save(CleanSaveRequest(letters: clean.letters, days: days, items: clean.items))
+        let shares: [CleanShare]
+        do {
+            shares = try await client.save(CleanSaveRequest(letters: clean.letters, days: days, items: clean.items))
+        } catch {
+            // A refusal saved nothing, and the letters may be another text's. Any other end may have.
+            if APIError.isUnclear(error) { noteSaved(clean.letters) }
+            throw error
+        }
+        noteSaved(clean.letters)
         saved.set(shares)
         changed()
+    }
+
+    /// Not for a text that left the screen meanwhile: what was saved of that one stays.
+    private func noteSaved(_ letters: String) {
+        if letters == self.letters { mayBeSaved.insert(letters) }
     }
 
     // MARK: The answer
@@ -548,6 +597,7 @@ final class CleanModel {
             }
             return
         }
+        mayBeSaved.remove(letters)
         // These letters lead nowhere now, so the text on the screen gets new ones.
         if letters == self.letters {
             forgetNumbers()

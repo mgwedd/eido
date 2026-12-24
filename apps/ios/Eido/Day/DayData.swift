@@ -251,8 +251,7 @@ enum DueChangeProblem: Equatable, Sendable {
 
     init(_ error: any Error) {
         switch error {
-        case APIError.unreachable, APIError.invalidResponse, is CancellationError:
-            self = .noAnswer
+        case _ where APIError.isUnclear(error): self = .noAnswer
         case APIError.http(let status, let code):
             switch code {
             case "invalid_transition": self = .changedElsewhere

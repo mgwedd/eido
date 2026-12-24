@@ -74,13 +74,15 @@ struct ChatModelTests {
         #expect(t.order() == ["day folded", "waiting", "waiting", "day"])
     }
 
-    @Test("a card opened after a question that was withdrawn stays in the chat")
-    func withdrawn() throws {
+    @Test("a card opened after a question that a past chat took the place of stays in the chat")
+    func replaced() throws {
         let t = try Self()
         t.ask.draft = "never mind"
         t.chat.send()
         t.chat.open(ThingRef(.bills))
         t.ask.cancel()
+        #expect(t.order() == ["never mind", "bills"])
+        #expect(t.ask.resume(Conversation(id: "c-1", conversationId: "c-1", turns: [])))
         #expect(t.order() == ["bills"])
     }
 

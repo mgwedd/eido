@@ -23,7 +23,7 @@ What App Store Connect asks for, ready to paste. Character limits are Apple's.
 > Your events on one line, where two of them overlap, what is due, and who is waiting for a reply.
 >
 > NOTHING GOES OUT WITHOUT YOU
-> When eido wants to send an email or add an event, you see exactly what it will do: who gets it, every word, where it falls in your day. Change it, turn it down, or approve it with Face ID. You decide on your Mac what may run without asking.
+> When eido wants to send an email or invite someone, you see exactly what it will do: who gets it, every word, where it falls in your day. Change it, turn it down, or approve it with Face ID. An email always waits for you. Small things you ask for, such as a to-do or an event with no guests, can go straight in where your rules on your Mac allow it.
 >
 > CLEAN BEFORE YOU SHARE
 > Paste a text and slide the dial. Names, numbers and addresses turn into stand-ins, so you can ask another service about it. Paste the answer back and the real details return.

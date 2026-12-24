@@ -182,10 +182,11 @@ struct CoreClientTests {
         #expect(server.transport.requests.first?.timeoutInterval == 180)
     }
 
-    @Test("only a 4xx says that a change did not happen", arguments: [
+    @Test("only a 4xx that is no word of a lost answer says that a change did not happen", arguments: [
         (APIError.http(status: 400, code: nil), false), (.http(status: 409, code: "already_decided"), false),
         (.http(status: 307, code: nil), true), (.http(status: 500, code: "already_decided"), true),
-        (.http(status: 503, code: nil), true), (.unreachable, true), (.invalidResponse, true),
+        (.http(status: 503, code: nil), true), (.unreachable, true), (.interrupted, true), (.invalidResponse, true),
+        (.http(status: 409, code: "unconfirmed"), true),
     ])
     func unclear(error: APIError, isUnclear: Bool) {
         #expect(APIError.isUnclear(error) == isUnclear)

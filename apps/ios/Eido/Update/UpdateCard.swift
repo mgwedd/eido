@@ -212,7 +212,7 @@ private struct UpdateStanding: View {
         ) {
             Task { await model.approve(offer) }
         }
-        .disabled(model.work != nil)
+        .disabled(!model.canInstall)
         .task(id: offer.id) { await model.renew(offer) }
     }
 

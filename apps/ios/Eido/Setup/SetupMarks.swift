@@ -117,9 +117,10 @@ struct TerminalCommand: View {
     /// What the command does, when nothing around it says so.
     var label: String?
     let command: String
-    @State private var isCopied = false
+    @State private var mark = CopyMark()
 
     var body: some View {
+        let isCopied = mark.isOn(command)
         VStack(alignment: .leading, spacing: 8) {
             if let label { Text(verbatim: label).font(.body.weight(.medium)).foregroundStyle(Palette.ink) }
             VStack(alignment: .leading, spacing: 4) {
@@ -134,7 +135,7 @@ struct TerminalCommand: View {
             .background(Palette.well, in: RoundedRectangle(cornerRadius: 12))
             Button(isCopied ? "Copied" : "Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc") {
                 SystemPasteboard().put(command, isPrivate: false)
-                isCopied = true
+                mark.copied(command)
             }
             .buttonStyle(.outline)
             .accessibilityLabel(isCopied ? "Copied" : "Copy the command")

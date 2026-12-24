@@ -14,7 +14,7 @@ Eido for iPhone is the phone side of eido, an assistant that runs on your own Ma
 - **A key**, made in the Secure Enclave. It never leaves the iPhone, and each use needs Face ID.
 - **Session cookies** from your Mac, which last up to 12 hours. Locking eido deletes them.
 
-Everything else, such as your messages to eido, its answers, your calendar and your approvals, is read from your Mac and held in memory only. It is gone when you lock eido, when the app closes, or when your session ends, which takes 12 hours at most. If the app is asleep at that moment, it goes as soon as the app wakes, also without a network. The app writes no logs, and it covers its screen in the app switcher. What you ask in the chat, and the answers, are kept on your Mac.
+Everything else, such as your messages to eido, its answers, your calendar and your approvals, is read from your Mac and held in memory only. It is gone when you lock eido, when the app closes, or when your session ends, which takes 12 hours at most. If the app is asleep at that moment, it goes as soon as the app wakes, also without a network. The app writes no logs, and it covers its screen in the app switcher, also while you set it up. What you ask in the chat, and the answers, are kept on your Mac.
 
 A recovery key is shown once, held in memory until you say you stored it, and never written to the iPhone's storage.
 
@@ -28,8 +28,8 @@ If you ask through Siri or Shortcuts instead, Apple handles what you say under i
 
 Nothing is copied unless you copy it. There are two kinds of copies:
 
-- **Ordinary:** a cleaned text, a reply, or words you select yourself. These go to the iPhone's clipboard like any other copy, so Apple's Universal Clipboard may carry them to your other devices.
-- **Private:** a text with your real details put back, or a recovery key. The buttons for these keep the copy on this iPhone and clear it after 10 minutes.
+- **Ordinary:** a cleaned text, a command for Terminal on your Mac, or words you select yourself. These go to the iPhone's clipboard like any other copy, so Apple's Universal Clipboard may carry them to your other devices.
+- **Private:** a text with your real details put back, a reply, or a recovery key. The buttons for these keep the copy on this iPhone and clear it after 10 minutes.
 
 An app you paste into can read what you paste, whichever kind it is.
 

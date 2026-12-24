@@ -80,13 +80,13 @@ enum ReplyProblem: Equatable, Sendable {
 
     init(_ error: any Error) {
         switch error {
-        case APIError.unreachable, APIError.invalidResponse, is CancellationError: self = .noAnswer
+        case _ where APIError.isUnclear(error): self = .noAnswer
         case APIError.http(let status, let code):
             switch code {
             case "connector_paused": self = .stopped
             case "no_draft": self = .noDraft
             case "draft_exists": self = .exists
-            case "busy", "rate_limited": self = .tooMany
+            case "rate_limited": self = .tooMany
             case "invalid": self = .unfinished
             case "invalid_transition": self = .closed
             case "not_found": self = .notServed

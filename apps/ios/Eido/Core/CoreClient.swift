@@ -8,11 +8,13 @@ struct CoreClient: Sendable {
     /// text as the model writes it, in order. That text is provisional: core checks the finished
     /// answer (citations, counts) and sends it last, and the returned answer replaces whatever
     /// `onText` showed. A stream that ends without that answer, or with an `error` event, throws
-    /// `APIError.invalidResponse`; one that breaks throws `APIError.unreachable`. A core that
-    /// answers in plain JSON instead is read the same way, without any `onText` call. With a
+    /// `APIError.invalidResponse`; one that breaks throws `APIError.interrupted`. After either the
+    /// question may still have changed something. Only `APIError.unreachable` says that it never left.
+    /// A core that answers in plain JSON is read the same way, without any `onText` call. With a
     /// `conversationId` the question continues that thread; without one it continues core's
     /// default thread. `spoken` is true for a question that was heard and not typed. `askId` is the
-    /// name `stopAsk` stops it by. `onFound` hears what a search found, before the first text.
+    /// name `stopAsk` stops it by, and by which core knows a question that is sent again. `onFound`
+    /// hears what a search found, before the first text.
     func ask(
         _ question: String, conversationId: String? = nil, spoken: Bool = false, askId: String? = nil,
         onText: @MainActor (String) -> Void, onFound: @MainActor ([AskFoundItem]) -> Void = { _ in }
@@ -53,7 +55,7 @@ struct CoreClient: Sendable {
                 }
             }
         } catch {
-            throw APIClient.mapped(error)
+            throw APIClient.mappedAfterSending(error)
         }
         guard !isEventStream, let answer = try? JSONDecoder().decode(AskAnswer.self, from: whole) else {
             throw APIError.invalidResponse

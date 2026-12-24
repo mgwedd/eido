@@ -127,6 +127,30 @@ struct ActivityComparisonTests {
         #expect(changed.first?.spokenChange == "Bcc was added: eve@example.org")
     }
 
+    @Test("what a screen would hide is written out where it is drawn, and still compared as it is")
+    func hiddenCharacters() throws {
+        let current = Self.approved.replacingOccurrences(of: "office@example.com", with: "off\u{200B}ice@example.com")
+        let copy = altered(became: current)
+        let field = try #require(copy.fields.first { $0.isChanged })
+        #expect(field.label == "To")
+        #expect(field.now == "off\u{200B}ice@example.com")
+        #expect(field.text.now.map(\.shown) == ["off[U+200B]ice@example.com"])
+        #expect(field.spokenChange == "To changed from office@example.com to off[U+200B]ice@example.com")
+    }
+
+    @Test("a name, a recipient and a raw text are written out the same way")
+    func hiddenInNames() {
+        let approved = Self.approved.replacingOccurrences(of: "office@example.com", with: "a\u{202E}b@example.com")
+        let copy = altered(approved, became: "paid\u{202E}in full")
+        #expect(copy.name == "Email to a[U+202E]b@example.com")
+        #expect(copy.outcome.hasPrefix("To a[U+202E]b@example.com. "))
+        #expect(copy.altered.became.shown == "paid[U+202E]in full")
+        #expect(copy.altered.became.shownStart == nil)
+        let long = ActivityAltered.Payload(payload: String(repeating: "\u{200B}", count: 200), cut: false)
+        #expect(long.shownStart?.count == 1_502)
+        #expect(long.shown == String(repeating: "[U+200B]", count: 200))
+    }
+
     @Test("a value that only changed its type is still a change")
     func type() {
         let current = Self.approved.replacingOccurrences(of: #""Slip 22""#, with: #"["Slip 22"]"#)

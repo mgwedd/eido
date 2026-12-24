@@ -97,6 +97,14 @@ enum ApprovalProblem: Error, Equatable, Sendable {
         switch error {
         case let problem as ApprovalProblem: self = problem
         case _ where sent && APIError.isUnclear(error): self = .unconfirmed
+        case BatchProblem.unconfirmed: self = .unconfirmed
+        case BatchProblem.refused(let reason, _):
+            // What a tap is refused for. Whatever else it was, nothing was approved.
+            switch reason {
+            case "not_found", "not_pending": self = .notFound
+            case "changed": self = .changed
+            default: self = .refused
+            }
         case DeviceKeyError.cancelled, is OwnerSigner.Busy, is CancellationError: self = .cancelled
         case DeviceKeyError.biometryFailed: self = .faceNotMatched
         case DeviceKeyError.keyMissing: self = .keyMissing

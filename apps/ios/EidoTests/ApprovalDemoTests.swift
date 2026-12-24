@@ -40,6 +40,26 @@ struct ApprovalDemoTests {
         await #expect(throws: APIError.self) { try await t.approver.prepare("demo-email") }
     }
 
+    @Test("a to-do is approved with one tap that names what was shown")
+    func tapsOne() async throws {
+        let t = Self()
+        let approval = try await t.approver.prepare("demo-todo")
+        #expect(!approval.needsFace)
+        #expect(try await t.approver.approve(approval, reason: "Add this to-do").execution == .executed)
+        let left = try await t.gate.waitingApprovals()
+        #expect(!left.contains { $0.id == "demo-todo" })
+    }
+
+    @Test("a question sent again under its name gets the same answer and proposes nothing more")
+    func askedAgain() async throws {
+        let t = Self()
+        let first = try await t.core.ask("Add order dock lines", askId: "q-1", onText: { _ in })
+        let again = try await t.core.ask("Add order dock lines", askId: "q-1", onText: { _ in })
+        #expect(again == first)
+        let left = try await t.gate.waitingApprovals()
+        #expect(left.count == 7)
+    }
+
     @Test("only the latest preparation can be approved, as with the real gate")
     func oldNonce() async throws {
         let t = Self()

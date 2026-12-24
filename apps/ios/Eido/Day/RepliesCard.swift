@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// Who waits for the owner's answer, and who the owner waits for.
 struct RepliesCard: View {
@@ -197,7 +196,6 @@ private struct PreparedReplyView: View {
     let use: (String?) -> Void
     @State private var choice: Int?
     @State private var text = ""
-    @State private var isCopied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -243,7 +241,6 @@ private struct PreparedReplyView: View {
             .background(Palette.control, in: RoundedRectangle(cornerRadius: 12))
             .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.controlBorder) }
             .accessibilityLabel("Your reply")
-            .onChange(of: text) { isCopied = false }
         if text.contains("[[") || text.contains("]]") {
             Text(verbatim: "Fill in or remove what is in [[brackets]].").font(.subheadline).foregroundStyle(Palette.waiting)
         }
@@ -251,12 +248,7 @@ private struct PreparedReplyView: View {
             Text(copyOnly == "group" ? "eido can't write to a group. Copy it instead." : "eido can't write to this chat. Copy it instead.")
                 .font(.subheadline)
                 .foregroundStyle(Palette.muted)
-            Button(isCopied ? "Copied" : "Copy") {
-                UIPasteboard.general.string = text
-                isCopied = true
-            }
-            .buttonStyle(.outline)
-            .disabled(!RepliesModel.isFinished(text))
+            PrivateCopyButton(title: "Copy", text: text).disabled(!RepliesModel.isFinished(text))
         } else {
             Button("Review and send") { use(text) }
                 .buttonStyle(.primary)

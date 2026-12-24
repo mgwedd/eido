@@ -64,7 +64,7 @@ struct AskModelTests {
         #expect(await waitUntil { !ask.isPending })
     }
 
-    @Test("offline shows the offline failure, and retry answers once the Mac is back")
+    @Test("offline nothing was sent, and trying again answers once the Mac is back")
     func offlineThenRetry() async throws {
         let server = try server()
         server.configure(reachable: false)
@@ -80,16 +80,56 @@ struct AskModelTests {
             Issue.record("expected an answer after retry")
             return
         }
+        // Core knows it by its name, so nothing it asks for is done twice.
+        let asked = askIds(server.transport, "/api/core/ask")
+        #expect(asked.count == 2)
+        #expect(Set(asked).count == 1)
     }
 
-    @Test("a core error is the model-unavailable failure")
-    func modelUnavailable() async throws {
+    @Test("a question core turned away changed nothing, and can be sent again")
+    func turnedAway() async throws {
         let server = try server()
-        server.configure(askStatus: 503, askBody: #"{"error":{"code":"model_unavailable","message":"x"}}"#)
+        server.configure(askStatus: 404, askBody: #"{"error":{"code":"not_found","message":"x"}}"#)
         let ask = model(server: server)
         ask.draft = "q"
         ask.send()
         #expect(await waitUntil { ask.entries.first?.state == .failed(.modelUnavailable) })
+        ask.retry(try #require(ask.entries.first?.id))
+        #expect(await waitUntil { server.askQuestions.count == 2 && !ask.isPending })
+    }
+
+    @Test("a server error may have come after a change, so it says so, reads what waits and offers no other try", arguments: [
+        (503, "busy"), (503, "gate_unavailable"), (502, "unconfirmed"), (409, "unconfirmed"), (500, "internal"),
+    ])
+    func unclear(status: Int, code: String) async throws {
+        let server = try server()
+        server.configure(askStatus: status, askBody: #"{"error":{"code":"\#(code)","message":"x"}}"#)
+        let ask = model(server: server)
+        let read = Counter()
+        ask.onProposed = { read.increment() }
+        ask.draft = "Remind me to call the marina"
+        ask.send()
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.unclear) })
+        #expect(AskPresentation.message(for: .unclear)
+            == "This may have gone through. Look at What eido did before you ask again.")
+        #expect(read.value == 1)
+        ask.retry(try #require(ask.entries.first?.id))
+        #expect(!ask.isPending)
+        #expect(server.askQuestions.count == 1)
+    }
+
+    @Test("only a request that never left is offline: a lost answer or a timeout may have changed something", arguments: [
+        (URLError.Code.notConnectedToInternet, AskModel.Failure.offline), (.cannotFindHost, .offline),
+        (.cannotConnectToHost, .offline), (.networkConnectionLost, .unclear), (.timedOut, .unclear),
+    ])
+    func neverSent(code: URLError.Code, failure: AskModel.Failure) async throws {
+        let transport = FakeTransport { _ in throw URLError(code) }
+        let ask = AskModel(
+            core: CoreClient(api: APIClient(origin: try server().origin, transport: transport)), onRefused: { false })
+        ask.draft = "q"
+        ask.send()
+        #expect(await waitUntil { !ask.isPending })
+        #expect(ask.entries.first?.state == .failed(failure))
     }
 
     @Test("a 401 asks the app to recheck the session and shows a refusal")
@@ -112,7 +152,7 @@ struct AskModelTests {
         }
     }
 
-    @Test("cancel stops the question on the Mac too, takes it out of the thread and ignores the late answer")
+    @Test("cancel stops the question on the Mac too, keeps it in the thread, reads what waits and ignores the late answer")
     func cancel() async throws {
         let gate = AsyncGate()
         let server = try server()
@@ -123,14 +163,22 @@ struct AskModelTests {
         }
         let ask = AskModel(
             core: CoreClient(api: APIClient(origin: server.origin, transport: transport)), onRefused: { false })
+        let read = Counter()
+        ask.onProposed = { read.increment() }
         ask.draft = "q"
         ask.send()
         #expect(ask.isPending)
         ask.cancel()
-        #expect(ask.entries.isEmpty)
+        #expect(ask.entries.map(\.question) == ["q"])
+        #expect(ask.entries.first?.state == .stopped)
+        #expect(AskPresentation.stopped == "Stopped. If this asked for a change, it may have gone through.")
         gate.open()
+        #expect(await waitUntil { read.value == 1 })
         try await Task.sleep(for: .milliseconds(100))
-        #expect(ask.entries.isEmpty)
+        #expect(ask.entries.first?.state == .stopped)
+        // The next question can be asked, and the stopped one is not sent again.
+        ask.retry(try #require(ask.entries.first?.id))
+        #expect(!ask.isPending)
     }
 
     @Test("a stop names the question it stops, once, and each question has a name of its own")
@@ -211,7 +259,7 @@ struct AskModelTests {
         #expect(transport.requests.first?.value(forHTTPHeaderField: "Accept")?.contains("text/event-stream") == true)
     }
 
-    @Test("a stream that breaks partway shows the offline failure and drops the partial text")
+    @Test("a stream that breaks partway may have changed something, and its partial text goes")
     func breaksPartway() async throws {
         let feed = StreamFeed()
         let (ask, _) = try streaming(feed)
@@ -220,23 +268,23 @@ struct AskModelTests {
         feed.send(Self.delta("The invoice"))
         #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice") })
         feed.fail(URLError(.networkConnectionLost))
-        #expect(await waitUntil { ask.entries.first?.state == .failed(.offline) })
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.unclear) })
         #expect(!ask.isPending)
     }
 
-    @Test("an error event after some text is the model-unavailable failure")
-    func errorEvent() async throws {
+    @Test("an error event may come after a change, whatever its code", arguments: ["busy", "gate_unavailable", "unconfirmed"])
+    func errorEvent(code: String) async throws {
         let feed = StreamFeed()
         let (ask, _) = try streaming(feed)
         ask.draft = "q"
         ask.send()
         feed.send(Self.delta("The invoice"))
         #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice") })
-        feed.send("event: error\ndata: {\"error\":{\"code\":\"busy\",\"message\":\"x\"}}\n\n")
-        #expect(await waitUntil { ask.entries.first?.state == .failed(.modelUnavailable) })
+        feed.send("event: error\ndata: {\"error\":{\"code\":\"\(code)\",\"message\":\"x\"}}\n\n")
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.unclear) })
     }
 
-    @Test("a stream that ends without a final answer is the model-unavailable failure")
+    @Test("a stream that ends without a final answer may have changed something")
     func endsWithoutFinal() async throws {
         let feed = StreamFeed()
         let (ask, _) = try streaming(feed)
@@ -244,10 +292,10 @@ struct AskModelTests {
         ask.send()
         feed.send(Self.delta("The invoice"))
         feed.finish()
-        #expect(await waitUntil { ask.entries.first?.state == .failed(.modelUnavailable) })
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.unclear) })
     }
 
-    @Test("cancel mid-stream takes the question out and ignores what core sends after")
+    @Test("cancel mid-stream drops the text and ignores what core sends after")
     func cancelMidStream() async throws {
         let feed = StreamFeed()
         let (ask, _) = try streaming(feed)
@@ -256,11 +304,11 @@ struct AskModelTests {
         feed.send(Self.delta("The invoice"))
         #expect(await waitUntil { ask.entries.first?.state == .streaming("The invoice") })
         ask.cancel()
-        #expect(ask.entries.isEmpty)
+        #expect(ask.entries.map(\.state) == [.stopped])
         feed.send(Self.delta(" is due"))
         feed.send(Self.final)
         try await Task.sleep(for: .milliseconds(100))
-        #expect(ask.entries.isEmpty)
+        #expect(ask.entries.map(\.state) == [.stopped])
     }
 
     @Test("a spoken question returns the checked answer, not the streamed text")

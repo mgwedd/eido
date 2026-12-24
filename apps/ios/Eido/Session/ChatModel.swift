@@ -44,7 +44,7 @@ final class ChatModel {
     init(ask: AskModel) { self.ask = ask }
 
     /// The chat from the top. A card stays right after the question it was opened after; one whose
-    /// question was withdrawn stays at the end.
+    /// question left with an older chat stays at the end.
     var items: [Item] {
         let known = Set(ask.entries.map(\.id))
         var items = cards.filter { $0.after == nil }.map { Item(content: .card($0)) }

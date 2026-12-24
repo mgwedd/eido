@@ -66,6 +66,13 @@ struct EnrolmentView: View {
                 }
             }
             .navigationTitle("Set up this iPhone")
+            .toolbar {
+                if model.isReplacingKey {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Back", action: model.keepKey).disabled(model.isBusy)
+                    }
+                }
+            }
             .onAppear { if server.isEmpty, let origin = model.origin { server = origin.string } }
         }
     }
@@ -107,7 +114,7 @@ struct SetupCheck: View {
     let model: AppModel
 
     static let unconfirmed =
-        "No answer came back, so it is not known whether this iPhone was set up. Check again when your Mac can be reached. You need no new code for that."
+        "It is not known yet whether this iPhone was set up. Check again when your Mac can be reached. You need no new code for that. If it still does not work, set it up with a new code from your Mac."
     static let notSetUp = "The answer was lost, and your Mac does not know this iPhone. It was not set up, so start again."
 
     var body: some View {

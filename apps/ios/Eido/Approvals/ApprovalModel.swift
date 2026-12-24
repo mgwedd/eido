@@ -53,14 +53,14 @@ final class ApprovalModel {
     private let clock: @MainActor () -> ApprovalClock
     private let changed: @MainActor () -> Void
     private let refused: @MainActor () async -> Bool
-    private let readOriginal: @MainActor (String) -> Loader<ApprovalReads.Original>
+    private let readOriginal: @MainActor (String) async throws -> ApprovalReads.Original
     private let slowAfter: Duration
     private var generation = 0
 
     init(
         intentId: String, approver: Approver, changed: @escaping @MainActor () -> Void,
         refused: @escaping @MainActor () async -> Bool,
-        original: @escaping @MainActor (String) -> Loader<ApprovalReads.Original>,
+        original: @escaping @MainActor (String) async throws -> ApprovalReads.Original,
         clock: @escaping @MainActor () -> ApprovalClock = { .device }, slowAfter: Duration = .seconds(3),
         pause: Duration = ApprovalPause.usual
     ) {
@@ -78,7 +78,7 @@ final class ApprovalModel {
         self.init(
             intentId: intentId, approver: session.approver, changed: { session.changed() },
             refused: session.refused,
-            original: { id in session.loader { try await ApprovalReads.original(id, core: session.core) } })
+            original: { id in try await ApprovalReads.original(id, core: session.core) })
     }
 
     var isConfirm: Bool { approval?.kind == "confirm.field" }
@@ -168,7 +168,20 @@ final class ApprovalModel {
         let wanted = content?.message?.original?.documentId
         guard wanted != originalId else { return }
         originalId = wanted
-        if let wanted { original = readOriginal(wanted) } else { original = nil }
+        guard let wanted else {
+            original = nil
+            return
+        }
+        original = Loader(onRefused: refused) { [weak self, readOriginal] in
+            let found = try await readOriginal(wanted)
+            self?.originalArrived()
+            return found
+        }
+    }
+
+    /// A forward can be approved once its email is there, and that has to be read first.
+    private func originalArrived() {
+        if waitsForOriginal { pause.start() }
     }
 
     /// A preparation that failed. What is on screen stays readable, but can't be approved.

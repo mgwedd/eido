@@ -5,7 +5,7 @@ enum Phase: Equatable {
     case launching
     case enrolment
     /// Shown once, after the gate's first enrolment or a recovery. Held in memory only. Nil: the gate
-    /// made one, and it was lost on the way here.
+    /// may have made one that was lost on the way here.
     case recoveryKey(String?)
     case locked
     case ready(until: Date)
@@ -21,7 +21,7 @@ enum EnrolmentFailure: Equatable {
     case biometryFailed
     /// No clear answer came back after the key was sent, so the gate may have taken it.
     case unconfirmed
-    /// The answer was lost, and a login with the key showed that the gate does not know it.
+    /// The answer was lost, and the gate's status showed that it never took the key.
     case notSetUp
     case failed
 }
@@ -125,6 +125,11 @@ final class AppModel {
     private(set) var recoveryNotice: RecoveryNotice?
     /// The gate may have taken this iPhone's key, and `checkSetup` finds out.
     private(set) var unsettled: UnsettledSetup?
+    /// An earlier key of this iPhone may have reached the gate, and a recovery key that came back for it
+    /// was lost.
+    private var mayHaveLostRecoveryKey = false
+    /// The owner sets this iPhone up again while it still has the key that no login was taken for.
+    private(set) var isReplacingKey = false
     private(set) var isBusy = false
     /// Present only while a session is open: everything read from the Mac leaves memory with it.
     private(set) var session: Session?
@@ -148,6 +153,10 @@ final class AppModel {
     private var turn = 0
     /// How many logins in a row the gate refused.
     private var refusals = 0
+    /// The gate refused this iPhone more than once in a row. That is no proof that the key is unknown:
+    /// an older eido refuses a newer app's logins in the same words. So the key stays until the owner
+    /// replaces it.
+    var isKeyRefused: Bool { refusals > 1 }
     /// Waits for the open session to end.
     private var ending: Task<Void, Never>?
 
@@ -315,20 +324,32 @@ final class AppModel {
         case APIError.unreachable: lockNotice = .offline
         case is LoginRefused:
             let asked = turn
-            let isUnknown = await isKeyUnknown(to: gate)
+            // The gate refuses a key it does not know and a challenge that ran out in the same words.
+            // Only no device being set up any more proves that it is the key.
+            let status = try? await gate.status()
             guard asked == turn else { return }
-            if isUnknown { await lose(.revoked) } else { lockNotice = .failed }
+            if status?.enrolled == false {
+                await lose(.revoked)
+            } else {
+                refusals += 1
+                lockNotice = .failed
+            }
         default: lockNotice = .failed
         }
     }
 
-    /// The gate refuses a key it does not know and a challenge that ran out in the same words. It is
-    /// the key when no device is set up any more, or when a second login in a row is refused too.
-    private func isKeyUnknown(to gate: GateClient) async -> Bool {
-        refusals += 1
-        if refusals > 1 { return true }
-        guard let status = try? await gate.status() else { return false }
-        return !status.enrolled
+    /// Goes to the setup screen to replace a key that is refused. The key stays until a new one is made.
+    func setUpAgain() {
+        guard phase == .locked, isKeyRefused, !isBusy else { return }
+        isReplacingKey = true
+        show(.enrolment)
+    }
+
+    /// Back to the lock screen with the key as it was.
+    func keepKey() {
+        guard phase == .enrolment, isReplacingKey, !isBusy else { return }
+        isReplacingKey = false
+        lock(nil)
     }
 
     // MARK: Enrolment
@@ -352,6 +373,7 @@ final class AppModel {
         do {
             let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
             let challenge = try await gate.enrolOptions(code: code)
+            if dependencies.store.unsettled != nil { mayHaveLostRecoveryKey = true }
             let registration = try await newKey(for: challenge, at: origin, reason: "Enrol this iPhone with Eido")
             let answer = try await send(.enrolment, to: origin) {
                 try await gate.enrol(code: code, registration: registration)
@@ -360,8 +382,15 @@ final class AppModel {
                 await settle(.enrolment, at: origin)
                 return
             }
+            // Only the gate's first device brings a recovery key. Without one, an earlier key was there
+            // first, and that may have been this iPhone's own.
+            let hasLostKey = mayHaveLostRecoveryKey
             enrolled()
-            if let key = result.recoveryKey { showRecoveryKey(key, until: ends) } else { open(until: ends) }
+            if result.recoveryKey != nil || hasLostKey {
+                showRecoveryKey(result.recoveryKey, until: ends)
+            } else {
+                open(until: ends)
+            }
         } catch {
             enrolmentFailure = Self.enrolmentFailure(for: error)
         }
@@ -373,7 +402,11 @@ final class AppModel {
         for challenge: GateChallenge, at origin: ServerOrigin, reason: String
     ) async throws -> DeviceRegistration {
         let signer = dependencies.signer
-        forgetSetup()
+        // Making a key deletes the one there was, so nothing of that can be checked or unlocked. What
+        // the store says of an earlier attempt stays: the gate may have made a recovery key for it.
+        unsettled = nil
+        isReplacingKey = false
+        dependencies.store.isEnrolled = false
         do {
             guard let spki = WireFormat.spki(x963PublicKey: try await signer.createKey()) else {
                 throw DeviceKeyError.keyMissing
@@ -393,8 +426,8 @@ final class AppModel {
         }
     }
 
-    /// Sends the new key. From here the gate may know it, so only a refusal deletes it. Nil when no
-    /// clear answer came back.
+    /// Sends the new key. From here the gate may know it, so only a refusal deletes it. An attempt
+    /// before this one stays as unsettled as it was. Nil when no clear answer came back.
     private func send<Answer: Sendable>(
         _ setup: UnsettledSetup, to origin: ServerOrigin, _ request: @MainActor () async throws -> Answer
     ) async throws -> Answer? {
@@ -403,39 +436,55 @@ final class AppModel {
         store.origin = origin
         self.origin = origin
         // Stored first: the app can be closed before the answer comes.
+        let earlier = store.unsettled
         store.unsettled = setup
         do {
             return try await request()
         } catch let error where APIError.isUnclear(error) {
             return nil
         } catch {
-            dropKey()
+            dependencies.signer.deleteKey()
+            store.unsettled = earlier
             throw error
         }
     }
 
-    /// Finds out whether the gate took the key it was sent, by signing in with it.
+    /// Finds out whether the gate took the key it was sent, by signing in with it. A refused login is
+    /// no proof that it did not, so the key goes only when the gate's status shows it.
     private func settle(_ setup: UnsettledSetup, at origin: ServerOrigin) async {
         let gate = GateClient(api: APIClient(origin: origin, transport: dependencies.transport))
         do {
             let ends = try await signIn(to: gate, at: origin, reason: "Check whether this iPhone is set up")
-            let lostKey = try await cameWithRecoveryKey(setup, gate: gate)
+            var lostKey = mayHaveLostRecoveryKey
+            if !lostKey { lostKey = try await cameWithRecoveryKey(setup, gate: gate) }
             recoveryWindow = nil
             recoveryOrigin = nil
             enrolled()
             if lostKey { showRecoveryKey(nil, until: ends) } else { open(until: ends) }
+        } catch DeviceKeyError.keyMissing {
+            // Nothing is left to check with. The next key says whether a recovery key was lost.
+            unsettled = nil
+            enrolmentFailure = .failed
+            if setup == .recovery { recoveryNotice = .failed }
         } catch {
-            switch error {
-            case is LoginRefused, DeviceKeyError.keyMissing:
-                dropKey()
+            if await wasNeverTaken(setup, error, by: gate) {
+                dependencies.signer.deleteKey()
+                forgetSetup()
                 enrolmentFailure = .notSetUp
                 if setup == .recovery { recoveryNotice = .notSetUp }
-            default:
+            } else {
                 unsettled = setup
                 enrolmentFailure = .unconfirmed
                 if setup == .recovery { recoveryNotice = .unconfirmed }
             }
         }
+    }
+
+    /// Whether the gate, after it refused the login, shows that it has no such key: no device is set up,
+    /// or the recovery the key was for still waits.
+    private func wasNeverTaken(_ setup: UnsettledSetup, _ error: any Error, by gate: GateClient) async -> Bool {
+        guard error is LoginRefused, let status = try? await gate.status() else { return false }
+        return !status.enrolled || (setup == .recovery && status.recovery != nil)
     }
 
     /// The gate makes a recovery key with every recovery, and with an enrolment only for its first
@@ -456,14 +505,10 @@ final class AppModel {
         await settle(setup, at: origin)
     }
 
-    private func dropKey() {
-        dependencies.signer.deleteKey()
-        forgetSetup()
-    }
-
     private func forgetSetup() {
         dependencies.store.unsettled = nil
         unsettled = nil
+        mayHaveLostRecoveryKey = false
     }
 
     private static func enrolmentFailure(for error: any Error) -> EnrolmentFailure {
@@ -688,6 +733,8 @@ final class AppModel {
     private func dropSession() {
         ending?.cancel()
         ending = nil
+        // Stopping a spoken question asks for nothing more from a session that is over.
+        ask?.onProposed = nil
         voice?.stop()
         session = nil
     }
@@ -715,6 +762,7 @@ final class AppModel {
         if let origin { _ = dependencies.forgetSession(origin) }
         turn += 1
         refusals = 0
+        isReplacingKey = false
         forgetSetup()
         dependencies.store.isEnrolled = false
         dependencies.store.isLockedByOwner = false

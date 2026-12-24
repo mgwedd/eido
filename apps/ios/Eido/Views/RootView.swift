@@ -20,20 +20,22 @@ struct RootView: View {
             }
         }
         .tint(Palette.ink)
-        .background(PrivacyCover(isUp: isCovered))
+        .background(PrivacyCover(isUp: Self.isCovered(
+            model.phase, scene: scenePhase, isSigning: model.session?.signer.isSigning == true)))
     }
 
-    /// The app switcher keeps a picture of the screen, so an open session and a recovery key are
-    /// covered while the app is not in front. Face ID also makes the app inactive: what is being
-    /// approved stays in view then.
-    private var isCovered: Bool {
-        switch model.phase {
+    /// The app switcher keeps a picture of the screen, so an open session, a recovery key and the codes
+    /// typed at setup are covered while the app is not in front. Face ID and a question for permission
+    /// also make the app inactive: what is being approved, and the form at setup, stay in view then.
+    static func isCovered(_ phase: Phase, scene: ScenePhase, isSigning: Bool) -> Bool {
+        switch phase {
+        case .launching, .locked: return false
+        case .enrolment: return scene == .background
         case .ready, .recoveryKey: break
-        case .launching, .enrolment, .locked: return false
         }
-        switch scenePhase {
+        switch scene {
         case .active: return false
-        case .inactive: return model.session?.signer.isSigning != true
+        case .inactive: return !isSigning
         default: return true
         }
     }

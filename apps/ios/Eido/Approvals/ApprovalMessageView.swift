@@ -65,6 +65,24 @@ struct ApprovalMessageView: View {
     }
 }
 
+extension ApprovalMessage.Original.Use {
+    var title: String {
+        switch self {
+        case .forwarded: "This email goes with it, with its attachments"
+        case .answered: "The email this answers"
+        }
+    }
+
+    /// Where the text on screen comes from, and what approving has to do with it. The Mac looks a
+    /// forwarded email up again when it sends it.
+    var standing: String {
+        switch self {
+        case .forwarded: "This is eido's own copy of it, which this iPhone can't check against the one that is sent."
+        case .answered: "As eido has it on your Mac, not part of what you approve"
+        }
+    }
+}
+
 /// The earlier email behind a reply or a forward, read from the Mac. It is not in the proposal, so
 /// it says what it is and may be missing.
 struct ApprovalOriginalView: View {
@@ -76,12 +94,10 @@ struct ApprovalOriginalView: View {
         VStack(alignment: .leading, spacing: 10) {
             Rectangle().fill(Palette.border).frame(height: 1).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(use == .forwarded
-                    ? "The original email goes with it, with its attachments"
-                    : "The email this answers")
+                Text(use.title)
                     .foregroundStyle(Palette.ink)
                     .accessibilityAddTraits(.isHeader)
-                Text("As eido has it on your Mac, not part of what you approve")
+                Text(use.standing)
                     .font(.footnote)
                     .foregroundStyle(Palette.muted)
             }

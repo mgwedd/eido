@@ -196,6 +196,50 @@ struct CleanModelTests {
         #expect(model.copied == .yes(days: nil))
     }
 
+    @Test("a way back that was saved is deleted before the text is copied without one, and the letters are new")
+    func deletesSaved() async throws {
+        let model = try await checked()
+        model.setStop(1)
+        await model.copy()
+        model.days = nil
+        await model.copy()
+        #expect(mac.bodies("/api/gate/clean/delete").compactMap { $0["letters"] as? String } == ["WXV"])
+        #expect(pasteboard.puts.last?.text
+            == "Ada owes $5 on acct [Account KRT3] by Friday, call 555-0142. Ill now. Code is [password removed]")
+        #expect(model.copied == .yes(days: nil))
+        // It is gone, so there is nothing more to delete.
+        await model.copy()
+        #expect(mac.bodies("/api/gate/clean/delete").count == 1)
+        #expect(pasteboard.puts.count == 3)
+    }
+
+    @Test("when the saved way back can't be deleted, nothing is copied, and copying again tries once more")
+    func deleteBeforeCopyFails() async throws {
+        let model = try await checked()
+        await model.copy()
+        model.days = nil
+        mac.fail("/api/gate/clean/delete", with: [500])
+        await model.copy()
+        #expect(pasteboard.puts.count == 1)
+        #expect(model.copied == .failed("The way back your Mac keeps could not be deleted, so nothing was copied."))
+        await model.copy()
+        #expect(pasteboard.puts.count == 2)
+        #expect(mac.bodies("/api/gate/clean/delete").count == 2)
+    }
+
+    @Test("a save with no answer may have been made and is deleted too, and one that was refused is another text's", arguments: [
+        (500, "internal", ["WXV"]), (409, "clean_full", [String]()),
+    ])
+    func deletesUnclearSave(status: Int, code: String, deleted: [String]) async throws {
+        let model = try await checked()
+        mac.fail("/api/gate/clean/save", with: [status], code: code)
+        await model.copy()
+        model.days = nil
+        await model.copy()
+        #expect(mac.bodies("/api/gate/clean/delete").compactMap { $0["letters"] as? String } == deleted)
+        #expect(pasteboard.puts.count == 1)
+    }
+
     @Test("when the way back can't be saved, nothing is copied")
     func saveFails() async throws {
         let model = try await checked()

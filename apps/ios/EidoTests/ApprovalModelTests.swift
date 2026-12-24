@@ -96,9 +96,7 @@ struct ApprovalModelTests {
         let changes = changes
         model = ApprovalModel(
             intentId: "intent-1", approver: approver, changed: { changes.increment() }, refused: { false },
-            original: { id in
-                Loader(onRefused: { false }) { try await ApprovalReads.original(id, core: CoreClient(api: api)) }
-            },
+            original: { id in try await ApprovalReads.original(id, core: CoreClient(api: api)) },
             clock: { ApprovalFixture.clock }, pause: pause)
     }
 
@@ -310,6 +308,50 @@ struct ApprovalModelTests {
         await t.model.original?.refresh()
         #expect(t.model.original?.value?.text == "The plan")
         #expect(t.model.canApprove)
+    }
+
+    @Test("the email a forward passes on has to be on screen for a moment before it can go")
+    func forwardPause() async throws {
+        let t = try Self(pause: .milliseconds(300))
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.forward", payload: ApprovalScriptGate.forward))
+        t.gate.answerOriginal(200, Self.thread)
+        await t.model.open()
+        // The pause of the proposal itself is long over when its email comes.
+        try await Task.sleep(for: .milliseconds(500))
+        await t.model.original?.refresh()
+        #expect(!t.model.waitsForOriginal)
+        #expect(!t.model.canApprove)
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+        #expect(await waitUntil { t.model.canApprove })
+        // Reading the same email once more changes nothing on screen.
+        await t.model.original?.refresh()
+        #expect(t.model.canApprove)
+    }
+
+    @Test("a forwarded email is said to go along and to be a copy nobody checked here")
+    func originalWords() {
+        #expect(ApprovalMessage.Original.Use.forwarded.title == "This email goes with it, with its attachments")
+        #expect(ApprovalMessage.Original.Use.forwarded.standing
+            == "This is eido's own copy of it, which this iPhone can't check against the one that is sent.")
+        #expect(ApprovalMessage.Original.Use.answered.standing == "As eido has it on your Mac, not part of what you approve")
+    }
+
+    @Test("a tapped change that still runs is approved and not called done")
+    func stillRunning() async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(
+            kind: "things.add_todo", payload: ApprovalScriptGate.todo("Order rope"), confirm: "tap"))
+        await t.model.open()
+        t.gate.answerDecision(200, #"{"state":"approved","nudge":false,"items":[{"intentId":"intent-1","execution":"running"}]}"#)
+        await t.model.approve()
+        guard case .decided(let outcome) = t.model.step else {
+            Issue.record("the step is \(t.model.step)")
+            return
+        }
+        #expect(outcome.title == "Approved")
+        #expect(outcome.text == "Approved and still running. If it does not finish, What eido did says so.")
+        #expect(outcome.state == .done)
     }
 
     @Test("a reply is whole without the email it answers, so it does not wait for it")

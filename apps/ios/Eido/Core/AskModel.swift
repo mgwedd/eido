@@ -17,6 +17,8 @@ final class AskModel {
         case modelUnavailable
         /// Core turned the request away although the gate session is still open.
         case refused
+        /// The question was sent and no clear answer came back, so a change it asked for may have been made.
+        case unclear
     }
 
     enum State: Equatable {
@@ -28,12 +30,14 @@ final class AskModel {
         /// counts with a stored turn, so none are shown.
         case restored(String)
         case failed(Failure)
+        /// The owner stopped it. The Mac may have made a change it asked for before that.
+        case stopped
 
         /// Waiting for the answer, with or without text to show.
         var isWorking: Bool {
             switch self {
             case .pending, .streaming: true
-            case .answered, .restored, .failed: false
+            case .answered, .restored, .failed, .stopped: false
             }
         }
     }
@@ -56,6 +60,8 @@ final class AskModel {
             case sending
             case answered(ProposalResult)
             case failed(String)
+            /// No clear answer came back, so it may have gone through.
+            case unclear
         }
 
         var step: Step
@@ -66,6 +72,9 @@ final class AskModel {
 
     struct Entry: Identifiable, Equatable {
         let id = UUID()
+        /// The question's own name on the Mac, by which it is stopped. Trying again keeps it, so core
+        /// never carries out one question twice.
+        let askId = UUID().uuidString.lowercased()
         let question: String
         var state: State
         /// The state of each follow-up of an answered turn, by its position in the answer.
@@ -86,8 +95,6 @@ final class AskModel {
     /// Called when a request may have put something in line.
     @ObservationIgnored var onProposed: (@MainActor () -> Void)?
     private var task: Task<Void, Never>?
-    /// The name of the question on its way.
-    private var askId: String?
     /// The restored thread, which later questions continue. Nil: core's default thread.
     private var threadId: String?
     private var restoreStarted = false
@@ -175,8 +182,7 @@ final class AskModel {
     }
 
     /// Asks a question the owner spoke and waits for the outcome. The question joins the thread
-    /// like a typed one. Returns nil when another question is pending, or when this one was
-    /// cancelled before it was answered.
+    /// like a typed one. Returns nil when another question is pending.
     func sendSpoken(_ question: String) async -> State? {
         guard !isPending, !question.isEmpty, question.count <= Self.maxQuestionLength else { return nil }
         let entry = Entry(question: question, state: .pending, isSpoken: true)
@@ -211,20 +217,29 @@ final class AskModel {
         entries[current].proposals[index] = outcome
     }
 
+    /// Sends a question again that was not answered, unless it may have changed something.
     func retry(_ id: Entry.ID) {
-        guard !isPending, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        guard !isPending, let index = entries.firstIndex(where: { $0.id == id }),
+              case .failed(let failure) = entries[index].state, failure != .unclear
+        else { return }
         entries[index].state = .pending
         entries[index].found = []
         run(id)
     }
 
-    /// Stops the pending question, here and on the Mac, and takes it back out of the thread.
+    /// Stops the pending question, here and on the Mac. It stays in the thread, because a change it
+    /// asked for may have been made before the stop arrived.
     func cancel() {
-        if isPending, let askId { Task { [core] in await core.stopAsk(askId) } }
+        guard let index = entries.firstIndex(where: { $0.state.isWorking }) else { return }
         task?.cancel()
         task = nil
-        askId = nil
-        entries.removeAll { $0.state.isWorking }
+        entries[index].state = .stopped
+        entries[index].found = []
+        let askId = entries[index].askId
+        Task { [core, weak self] in
+            await core.stopAsk(askId)
+            self?.onProposed?()
+        }
     }
 
     /// Adds streamed text to the entry that is still waiting. A late piece for an entry that was
@@ -234,20 +249,18 @@ final class AskModel {
         switch entries[index].state {
         case .pending: entries[index].state = .streaming(text)
         case .streaming(let shown): entries[index].state = .streaming(shown + text)
-        case .answered, .restored, .failed: break
+        case .answered, .restored, .failed, .stopped: break
         }
     }
 
     private func run(_ id: Entry.ID) {
         guard let entry = entries.first(where: { $0.id == id }) else { return }
         let threadId = threadId
-        let askId = UUID().uuidString.lowercased()
-        self.askId = askId
         task = Task { [core] in
             let state: State
             do {
                 let answer = try await core.ask(
-                    entry.question, conversationId: threadId, spoken: entry.isSpoken, askId: askId,
+                    entry.question, conversationId: threadId, spoken: entry.isSpoken, askId: entry.askId,
                     onText: { [weak self] text in self?.append(text, to: id) },
                     onFound: { [weak self] items in self?.show(items, for: id) })
                 state = .answered(answer)
@@ -260,6 +273,8 @@ final class AskModel {
                 // thread; otherwise core refused this request on its own.
                 _ = await onRefused()
                 state = .failed(.refused)
+            } catch let error where APIError.isUnclear(error) {
+                state = .failed(.unclear)
             } catch {
                 state = .failed(.modelUnavailable)
             }
@@ -270,6 +285,7 @@ final class AskModel {
                 entries[index].request = Request(step: .answered(result))
                 if !result.intents.isEmpty { onProposed?() }
             }
+            if state == .failed(.unclear) { onProposed?() }
         }
     }
 
@@ -292,7 +308,8 @@ final class AskModel {
         case .thingsList: request.picks.thingsList = value
         }
         let body = ProposalRequestBody(
-            text: entry.question, connector: request.connector, picks: request.picks.isEmpty ? nil : request.picks)
+            text: entry.question, connector: request.connector, picks: request.picks.isEmpty ? nil : request.picks,
+            spoken: entry.isSpoken ? true : nil)
         await carryOut(id, request) { core in try await core.requestProposals(body) }
     }
 
@@ -334,7 +351,7 @@ final class AskModel {
             set(id, request, .answered(try await step(core)))
         } catch {
             if LoadProblem(error) == .refused { _ = await onRefused() }
-            set(id, request, .failed(ProposalWords.failure(error)))
+            set(id, request, APIError.isUnclear(error) ? .unclear : .failed(ProposalWords.failure(error)))
         }
         onProposed?()
     }

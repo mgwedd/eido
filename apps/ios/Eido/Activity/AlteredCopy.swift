@@ -17,16 +17,16 @@ struct ComparedField: Identifiable, Equatable, Sendable {
     /// The change in words, for VoiceOver: "To changed from ada@example.com to eve@example.com".
     var spokenChange: String? {
         guard isChanged else { return nil }
-        if was == nil { return "\(label) was added: \(now ?? "")" }
-        if now == nil { return "\(label) was taken out. It was: \(was ?? "")" }
+        if was == nil { return "\(label) was added: \(ApprovalText.visible(now ?? ""))" }
+        if now == nil { return "\(label) was taken out. It was: \(ApprovalText.visible(was ?? ""))" }
         let said = text.changes.prefix(8).map(Self.spoken)
         let more = text.changes.count - said.count
         return "\(label) \(said.joined(separator: "; "))" + (more > 0 ? "; and \(more) more changes" : "")
     }
 
     private static func spoken(_ change: ComparedChange) -> String {
-        let was = change.was.trimmingCharacters(in: .whitespacesAndNewlines)
-        let now = change.now.trimmingCharacters(in: .whitespacesAndNewlines)
+        let was = ApprovalText.visible(change.was).trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = ApprovalText.visible(change.now).trimmingCharacters(in: .whitespacesAndNewlines)
         switch (was.isEmpty, now.isEmpty) {
         case (true, true): return "changed in its spacing"
         case (true, false): return "has added: \(now)"
@@ -40,6 +40,7 @@ struct ComparedField: Identifiable, Equatable, Sendable {
 ///
 /// The gate matched the approved copy to the approval before it sent it. This iPhone keeps no copy of
 /// its own, so it can't check that; it checks that what comes back to be approved again is this text.
+/// Everything is compared as it was stored, and put on screen through `ApprovalText`.
 struct AlteredCopy: Equatable, Sendable {
     let altered: ActivityAltered
     /// Nil when there is no copy, or only the start of one that is too long to send.
@@ -103,7 +104,9 @@ struct AlteredCopy: Equatable, Sendable {
     /// What became of it, and what is left to do when it can't be put up again.
     var outcome: String {
         var parts: [String] = []
-        if !recipients.isEmpty { parts.append("To \(recipients.joined(separator: ", ")).") }
+        if !recipients.isEmpty {
+            parts.append("To \(recipients.map(ApprovalText.line).joined(separator: ", ")).")
+        }
         if altered.resend != "may_have_run" { parts.append(ActivityIssue.nothingHappened(kind)) }
         if let note { parts.append(note) }
         return parts.joined(separator: " ")
@@ -127,11 +130,11 @@ struct AlteredCopy: Equatable, Sendable {
     /// can't be read: what was altered never names it.
     var name: String? {
         guard let args = approved?["args"] else { return nil }
-        if let to = recipients.first {
+        if let to = recipients.first.map(ApprovalText.line) {
             let what = kind == "messages.send" ? "Text" : "Email"
             return recipients.count == 1 ? "\(what) to \(to)" : "\(what) to \(to) and \(recipients.count - 1) more"
         }
-        if let title = args["title"]?.string, !title.isEmpty { return title }
+        if let title = args["title"]?.string, !title.isEmpty { return ApprovalText.line(title) }
         return ActivityWords.kind(kind)
     }
 
@@ -169,7 +172,7 @@ struct AlteredCopy: Equatable, Sendable {
             text = .whole(before ?? "", after ?? "")
         }
         return ComparedField(
-            id: path, label: labels[key] ?? spaced(key), was: before, now: after, text: text,
+            id: path, label: labels[key] ?? ApprovalText.line(spaced(key)), was: before, now: after, text: text,
             isMain: main.contains(key))
     }
 

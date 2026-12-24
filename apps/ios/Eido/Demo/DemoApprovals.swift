@@ -67,7 +67,6 @@ enum DemoApprovals {
         if request.matches("POST", "/api/gate/approvals/*/decision") {
             return changing(request, &world) { proposal, world in decide(proposal, request.body, &world) }
         }
-        if request.matches("POST", "/api/gate/intents/*/tap") { return changing(request, &world, tap) }
         if request.matches("POST", "/api/gate/approvals/*/edit") {
             return changing(request, &world) { proposal, world in edit(proposal, request.body, &world) }
         }
@@ -263,12 +262,6 @@ enum DemoApprovals {
         "things.add_todo", "things.update_todo", "things.schedule_todo", "things.complete_todo", "things.cancel_todo",
         "things.add_project", "confirm.field",
     ]
-
-    private static func tap(_ proposal: Proposal, _ world: inout DemoWorld) -> DemoReply {
-        guard !proposal.needsFace else { return refuse(403, "verification_failed") }
-        settle(proposal, isApproved: true, reason: nil, &world)
-        return .ok(["intentId": .string(proposal.id), "state": "approved", "nudge": false, "execution": "executed"])
-    }
 
     private static func settle(_ proposal: Proposal, isApproved: Bool, reason: String?, _ world: inout DemoWorld) {
         world.approvals.waiting.removeAll { $0.id == proposal.id }

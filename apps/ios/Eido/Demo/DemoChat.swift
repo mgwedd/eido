@@ -5,6 +5,8 @@ import Foundation
 enum DemoChat {
     struct State {
         fileprivate var proposals = 0
+        /// What each question got, by its `askId`. One that comes again gets the same, and proposes nothing.
+        fileprivate var answers: [String: [String]] = [:]
 
         init(now: Date) {}
     }
@@ -46,6 +48,14 @@ enum DemoChat {
     /// The events of one answer, in the shape of core's `/ask` stream.
     static func stream(_ request: DemoRequest, _ world: inout DemoWorld) -> [String] {
         let question = request.body["question"]?.string ?? ""
+        guard let askId = request.body["askId"]?.string else { return written(for: question, &world) }
+        if let known = world.chat.answers[askId] { return known }
+        let events = written(for: question, &world)
+        world.chat.answers[askId] = events
+        return events
+    }
+
+    private static func written(for question: String, _ world: inout DemoWorld) -> [String] {
         if let title = todo(in: question) { return proposed(title, &world) }
         let answer = reply(to: question.lowercased())
         let words = answer.text.split(separator: " ", omittingEmptySubsequences: false).enumerated()

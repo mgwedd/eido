@@ -12,6 +12,7 @@ struct ProposalReplyView: View {
             switch request.step {
             case .sending: LoadingNote(isSlow: false)
             case .failed(let text): ProblemNote(text: text)
+            case .unclear: UnclearNote(session: session)
             case .answered(let result): outcome(result)
             }
         }

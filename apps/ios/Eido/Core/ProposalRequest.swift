@@ -54,6 +54,8 @@ struct ProposalRequestBody: Encodable, Equatable, Sendable {
     let text: String
     var connector: String?
     var picks: ProposalPicks?
+    /// True for a request the owner spoke, left out for a typed one. Each change that comes of it waits.
+    var spoken: Bool?
 }
 
 extension CoreClient {
@@ -151,16 +153,17 @@ enum ProposalWords {
         }
     }
 
+    /// When no clear answer came back. Said beside a way to "What eido did", never beside "Try again".
+    static let unclear = "This may have gone through. Look at What eido did before you ask again."
+
+    /// Why a request was turned away. Only for an answer that says so: a request with no clear answer
+    /// may have gone through.
     static func failure(_ error: any Error) -> String {
         switch error {
-        case APIError.http(_, "gate_unavailable"): "eido can't take changes right now. Nothing was proposed."
-        case APIError.http(_, "busy"): "The AI on your Mac is not answering. Nothing was proposed."
         case APIError.http(_, "rate_limited"):
             "eido has taken all the requests it can this hour. Nothing was proposed. Try again later."
         case APIError.http(let status, _) where status == 401 || status == 403:
             "eido turned this down. Nothing was proposed."
-        case _ where APIError.isUnclear(error):
-            "No answer came back, so this may or may not be proposed. Look in Waiting for you."
         default: "This could not be sent. Nothing was proposed."
         }
     }

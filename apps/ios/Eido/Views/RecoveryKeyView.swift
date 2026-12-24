@@ -1,13 +1,13 @@
 import SwiftUI
 
 /// The owner's recovery key, shown once after the gate's first enrolment or a recovery. Without a
-/// key: the gate made one, and the answer that held it was lost.
+/// key: an answer that may have held one was lost.
 struct RecoveryKeyView: View {
     let recoveryKey: String?
     let onSaved: () -> Void
 
     static let lost =
-        "This iPhone is set up, but your Mac's answer was lost on the way, and your new recovery key with it. Your Mac can't show that key again or make another one."
+        "This iPhone is set up, but an answer from your Mac was lost on the way, and a new recovery key may have been lost with it. Your Mac can't show that key again or make another one."
     static let withoutIt =
         "Add a second device now, under Passkeys and devices. Should you lose every device, a one-time code made on the Mac itself still sets up a new one."
 

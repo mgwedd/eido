@@ -26,6 +26,11 @@ struct ApprovalClock: Equatable, Sendable {
         date.formatted(style.weekday(.abbreviated).month(.abbreviated).day().year())
     }
 
+    /// "Thu, Jan 7", or "Thu, Jan 7, 2027" where the year has to be said.
+    func shortDay(_ date: Date, withYear: Bool) -> String {
+        withYear ? day(date) : date.formatted(style.weekday(.abbreviated).month(.abbreviated).day())
+    }
+
     /// "10:00 AM"
     func time(_ date: Date) -> String { date.formatted(style.hour().minute()) }
 

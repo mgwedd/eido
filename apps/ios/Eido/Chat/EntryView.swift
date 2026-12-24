@@ -24,6 +24,10 @@ struct EntryView: View {
                 }
             case .restored(let text):
                 AnswerText(text, session: session).textSelection(.enabled)
+            case .stopped:
+                Text(AskPresentation.stopped).foregroundStyle(Palette.muted)
+            case .failed(.unclear):
+                UnclearNote(session: session)
             case .failed(let failure):
                 ProblemNote(text: AskPresentation.message(for: failure), action: ("Try again", { session.ask.retry(entry.id) }))
             }
@@ -47,6 +51,16 @@ struct EntryView: View {
                 }
             }
         }
+    }
+}
+
+/// Something that may have gone through is looked up, never simply sent again.
+struct UnclearNote: View {
+    let session: Session
+
+    var body: some View {
+        ProblemNote(
+            text: ProposalWords.unclear, action: ("Open What eido did", { session.chat.show(ThingRef(.done)) }))
     }
 }
 

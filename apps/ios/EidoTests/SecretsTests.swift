@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 
@@ -16,6 +17,39 @@ struct SecretsTests {
                 .appending(path: "Eido").appending(path: file),
             encoding: .utf8)
         #expect(!source.contains(".textSelection("))
+    }
+
+    @Test("every copy goes through the one place that knows which text is private")
+    func onlyOnePasteboard() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Eido")
+        let files = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(files.count > 100)
+        let direct = try files.filter { try String(contentsOf: $0, encoding: .utf8).contains("UIPasteboard") }
+        #expect(direct.map(\.lastPathComponent) == ["Pasteboard.swift"])
+    }
+
+    @Test("\"Copied\" stands only beside the text that was copied")
+    func copyMark() {
+        var mark = CopyMark()
+        #expect(!mark.isOn("pnpm stack:doctor"))
+        mark.copied("pnpm stack:doctor")
+        #expect(mark.isOn("pnpm stack:doctor"))
+        #expect(!mark.isOn("pnpm stack:install"))
+    }
+
+    @Test("a session, a recovery key and the setup are covered in the app switcher, and Face ID hides nothing in use")
+    func covered() {
+        let ready = Phase.ready(until: .distantFuture)
+        for phase in [ready, .recoveryKey("K"), .enrolment] {
+            #expect(RootView.isCovered(phase, scene: .background, isSigning: true))
+            #expect(!RootView.isCovered(phase, scene: .active, isSigning: false))
+        }
+        #expect(RootView.isCovered(ready, scene: .inactive, isSigning: false))
+        #expect(!RootView.isCovered(ready, scene: .inactive, isSigning: true))
+        #expect(!RootView.isCovered(.enrolment, scene: .inactive, isSigning: false))
+        #expect(!RootView.isCovered(.locked, scene: .background, isSigning: false))
     }
 
     @Test("the cover goes up while a full-screen card holds the view out of its window, and comes down again")

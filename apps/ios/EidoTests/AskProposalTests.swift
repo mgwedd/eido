@@ -168,7 +168,8 @@ struct AskProposalTests {
 
     /// A model whose question came back with `result`, and whose core answers each further request in turn.
     private func requested(
-        _ result: String, then answers: [(path: String, status: Int, body: String)] = [], proposals: Counter = Counter()
+        _ result: String, then answers: [(path: String, status: Int, body: String)] = [], proposals: Counter = Counter(),
+        spoken: Bool = false
     ) async throws -> (AskModel, FakeTransport) {
         let transport = FakeTransport { request in
             let path = request.url?.path ?? ""
@@ -182,9 +183,14 @@ struct AskProposalTests {
         let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
         let model = AskModel(core: CoreClient(api: APIClient(origin: origin, transport: transport)), onRefused: { false })
         model.onProposed = { proposals.increment() }
-        model.draft = "Email Ada about the rope\nBlue, 20 m"
-        model.send()
-        #expect(await waitUntil { !model.isPending })
+        let words = "Email Ada about the rope\nBlue, 20 m"
+        if spoken {
+            _ = await model.sendSpoken(words)
+        } else {
+            model.draft = words
+            model.send()
+            #expect(await waitUntil { !model.isPending })
+        }
         return (model, transport)
     }
 
@@ -235,6 +241,17 @@ struct AskProposalTests {
         #expect(try bodies(transport, "/api/core/proposals").count == 2)
     }
 
+    @Test("the pick for a spoken request says that it was spoken, so what comes of it still waits")
+    func spokenPick() async throws {
+        let (ask, transport) = try await requested(
+            #"{"status":"needs_choice","intents":[],"choice":{"target":"things_list","options":[{"value":"l-1","label":"Boat"}]}}"#,
+            then: [("/api/core/proposals", 200, Self.proposed)], spoken: true)
+        await ask.choose(try #require(ask.entries.first?.id), "l-1")
+        #expect(try bodies(transport, "/api/core/proposals") == [
+            ["text": "Email Ada about the rope\nBlue, 20 m", "picks": ["thingsList": "l-1"], "spoken": true],
+        ])
+    }
+
     @Test("a request that came to nothing can be kept as a to-do in the owner's words")
     func keepAsTodo() async throws {
         let (ask, transport) = try await requested(
@@ -263,10 +280,22 @@ struct AskProposalTests {
         let (ask, transport) = try await requested(#"{"status":"rejected","intents":[]}"#, proposals: proposals)
         let id = try #require(ask.entries.first?.id)
         await ask.keepAsTodo(id)
-        #expect(ask.entries.first?.request?.step
-            == .failed("No answer came back, so this may or may not be proposed. Look in Waiting for you."))
+        #expect(ask.entries.first?.request?.step == .unclear)
         #expect(try bodies(transport, "/api/core/intents").count == 1)
         #expect(proposals.value == 1)
+    }
+
+    @Test("only an answer that turns a request away says that nothing was proposed", arguments: [
+        (503, "gate_unavailable", nil), (503, "busy", nil), (502, "unconfirmed", nil), (500, "internal", nil),
+        (429, "rate_limited", "eido has taken all the requests it can this hour. Nothing was proposed. Try again later."),
+        (400, "invalid", "This could not be sent. Nothing was proposed."),
+    ] as [(Int, String, String?)])
+    func requestFailures(status: Int, code: String, words: String?) async throws {
+        let (ask, _) = try await requested(
+            #"{"status":"needs_connector","intents":[],"connectors":[{"connector":"gmail","label":"Gmail"}]}"#,
+            then: [("/api/core/proposals", status, #"{"error":{"code":"\#(code)","message":"No."}}"#)])
+        await ask.choose(try #require(ask.entries.first?.id), "gmail")
+        #expect(ask.entries.first?.request?.step == words.map { AskModel.Request.Step.failed($0) } ?? .unclear)
     }
 
     @Test("a title too long for Things is cut, and the notes keep every word")
