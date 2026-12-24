@@ -3,8 +3,10 @@ import { expect, test } from "vitest"
 import {
   fact,
   FEATURES,
+  problems,
   sourceOf,
   stepNotes,
+  type Fact,
   type SetupAction,
   type SetupFeature,
 } from "./index"
@@ -196,4 +198,26 @@ test("a step's note carries what an update has to say about it, and nothing more
       only: { platform: "darwin" },
     },
   ])
+})
+
+test("what stops eido comes first, and nothing hides it", () => {
+  const seen = (...facts: Fact[]) =>
+    problems(features, facts).map(({ check, code }) => `${check} ${code}`)
+  const putBack = fact("mac.settings", "put-back")
+  // The last saved setting was put back an hour ago; now a part has stopped.
+  expect(seen(putBack, fact("mac.processes", "restarting", "the app"))).toEqual(
+    ["mac.processes restarting", "mac.settings put-back"]
+  )
+  // Every other step is in the app, which the phone cannot open now.
+  expect(
+    seen(
+      putBack,
+      fact("model.file", "missing"),
+      fact("phone-access.address", "missing")
+    )[0]
+  ).toBe("phone-access.address missing")
+  // Settings that cannot be read do not say that there is no keychain.
+  expect(
+    seen(fact("mac.settings", "invalid"), fact("vault.keychain", "missing"))
+  ).toEqual(["mac.settings invalid"])
 })

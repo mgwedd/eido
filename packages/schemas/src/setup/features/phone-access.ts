@@ -125,7 +125,7 @@ export const phoneAccess = defineFeature({
       codes: {
         ok: { level: "ok", says: "eido answers at its own address." },
         missing: {
-          level: "warn",
+          level: "stop",
           says: "eido's address does not lead to eido.",
           means: "Your phone cannot open it.",
           fix: applyRoutes,
@@ -142,9 +142,10 @@ export const phoneAccess = defineFeature({
           },
         },
         taken: {
-          level: "warn",
+          level: "stop",
           says: "Something else uses eido's address on this Mac.",
-          means: "eido does not remove what it did not put there.",
+          means:
+            "Your phone cannot open eido. eido does not remove what it did not put there.",
           fix: routesByHand,
         },
         "not-checked": {

@@ -107,8 +107,9 @@ export const mac = defineFeature({
       id: "mac.settings",
       codes: {
         ok: { level: "ok", says: "eido's settings are fine." },
+        // eido runs, so this must not hide a part that has stopped since.
         "put-back": {
-          level: "warn",
+          level: "note",
           says: "eido did not start with the last setting you saved, so it put the old one back.",
           means:
             "Everything works as before. Check what you typed and save it again.",

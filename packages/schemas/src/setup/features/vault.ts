@@ -55,6 +55,8 @@ export const vault = defineFeature({
   checks: [
     {
       id: "vault.keychain",
+      // Settings that cannot be read do not say where the keychain is.
+      after: ["mac.settings"],
       codes: {
         ready: { level: "ok", says: "eido's keychain is open and private." },
         missing: {
