@@ -52,7 +52,18 @@ A conversation that waits without an owed reply gets a brief: a topic of at most
 
 `POST /texts/clear` with `chats` (at most 200) and `cleared` sorts conversations. macOS gives no way to archive, label or mark a text as read, so the mark is eido's own: nothing changes in Messages and no passkey is needed. A cleared conversation does not wait, its open owed reply is dismissed, and the Mail page lists it only in a search. A later text from someone else makes it wait again, for the new texts only. `cleared: false` takes the mark off; the reply comes back only when it still waits.
 
-On the web the `replies` card shows them. One with an owed reply is that reply's row, with the topic and the summary; the ones that ask something without one stand among the replies, and the ones that ask nothing under a heading of their own. A row without an owed reply has no drafts, and core sends only for an owed reply, so what the owner writes there can only be copied. Clear takes one or several off the list, with one Undo for the last of them. A search and the business filter leave out the ones without an owed reply, for core can say neither for them.
+On the web the `replies` card shows them. One with an owed reply is that reply's row, with the topic and the summary; the ones that ask something without one stand among the replies, and the ones that ask nothing under a heading of their own. A row without an owed reply has no drafts, only an empty box. What the owner writes there is sent like an owed text (see "Answering a text that owes no reply"). It can only be copied in a group, on a service other than iMessage and SMS, and while no local model is configured, for core then takes no reply. Clear takes one or several off the list, with one Undo for the last of them. A search and the business filter leave out the ones without an owed reply, for core can say neither for them.
+
+Rows are matched by the conversation's id: `chat` here and on the text rows of `GET /mail`. Words begun in a box stay there when the conversation comes to owe a reply meanwhile.
+
+### Answering a text that owes no reply
+
+`POST /replies/draft` takes the `chat` of such a conversation in place of an `obligationId`, exactly one of the two, and only with a `body`: the owner's own words, never a model's. It proposes one `messages.send` that waits for the owner's passkey, by the rules an owed text has. The conversation, recipient and service come from the synced messages, a group or another service is refused with the reason, and the gate checks the conversation again. A conversation that is not open, or in which nobody else has written, is not found.
+
+- A conversation has one live reply, whichever way it was asked for: `reply_drafts` keeps it by the same thread key, without an obligation. Another text is refused with `draft_exists`.
+- `live` on a row of `GET /texts/waiting` names that reply, as it does on an owed one, so the row says that it waits for the owner's OK or was sent.
+- Once the sent text is synced, the conversation no longer waits. From then on a later text there can be answered with a new one.
+- The kept row goes when the conversation closes, for owed texts too.
 
 ## Prepared replies
 
