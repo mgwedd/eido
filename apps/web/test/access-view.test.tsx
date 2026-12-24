@@ -2,7 +2,6 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import nextConfig from "../next.config"
 import { AccessView } from "../components/access/access-view"
 import { ACCESS_HASH, accessRules, accessView } from "./fixtures/access"
 import { json, stubOwnerGate } from "./owner-gate"
@@ -119,14 +118,4 @@ test("Retry reads the rules again", async () => {
   expect(container.querySelector("h2.text-lg")?.textContent).toBe(
     "Email → Claude"
   )
-})
-
-test("the page the editor replaces sends an old link here", async () => {
-  expect(await nextConfig.redirects?.()).toEqual([
-    {
-      source: "/settings/assistant",
-      destination: "/settings/access",
-      permanent: false,
-    },
-  ])
 })

@@ -120,7 +120,7 @@ describe(
       )
       expect(card()).toContain("Mon, Jan 6, 2020This date has passed")
       expect(card()).not.toContain("Already")
-      expect(actions().main[0]).toContain("with passkey")
+      expect(actions().main).toEqual(["Schedule"])
     })
 
     test("a to-do already completed says so and makes Turn down the main button", async () => {
@@ -151,7 +151,7 @@ describe(
       expect(container.querySelector("article dd")?.textContent).toBe(
         "todo-ferns"
       )
-      expect(actions().main[0]).toContain("with passkey")
+      expect(actions().main).toEqual(["Complete"])
     })
 
     test("a link to a proposal that is no longer waiting says so", async () => {

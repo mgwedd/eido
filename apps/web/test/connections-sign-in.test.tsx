@@ -248,19 +248,19 @@ describe("remove", () => {
     expect(() => button(panel(), "Remove")).toThrow()
   })
 
-  it("asks for a step-up first when there is none, and counts it down after", async () => {
+  it("needs no passkey first, and asks for one when the gate still wants it", async () => {
     const gate = stubGate([gmail], {
       "GET /auth/step-up": () => json(200, { expiresAt: null }),
       "POST /admin/connectors/gmail/remove": () =>
-        json(200, { connector: "gmail" }),
+        json(403, { code: "step_up_required", message: "step up" }),
     })
     await render("gmail")
     await click(panel(), "Remove")
     await click(document.body, "Remove Gmail")
+    expect(countOf(gate, "/admin/connectors/gmail/remove")).toBe(1)
     expect(document.body.textContent).toContain("Confirm it's you")
-    expect(gate.calls.some((c) => c.path.endsWith("/remove"))).toBe(false)
     await click(document.body, "Cancel")
-    expect(gate.calls.some((c) => c.path.endsWith("/remove"))).toBe(false)
+    expect(countOf(gate, "/admin/connectors/gmail/remove")).toBe(1)
     expect(container.textContent).not.toContain("removed.")
   })
 
@@ -671,7 +671,7 @@ describe("re-pin", () => {
     await render("simplefin")
     expect(panel().textContent).toContain("Bank stopped")
     expect(panel().textContent).toContain("simplefin.listAccounts")
-    expect(button(panel(), "Review and re-pin")).toBeTruthy()
+    expect(button(panel(), "Re-pin with passkey")).toBeTruthy()
     expect(passwords()).toBe(0)
   })
 
@@ -686,11 +686,11 @@ describe("re-pin", () => {
       },
     })
     await render("simplefin")
-    await click(panel(), "Review and re-pin")
+    await click(panel(), "Re-pin with passkey")
     await settle()
     expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.drift)
     expect(panel().textContent).toContain("Bank is working")
-    expect(() => button(panel(), "Review and re-pin")).toThrow()
+    expect(() => button(panel(), "Re-pin with passkey")).toThrow()
   })
 
   it("offers Proton Calendar's re-pin with Proton Mail", async () => {
@@ -711,7 +711,7 @@ describe("re-pin", () => {
       { ...things, enabled: false, drift: { added: ["x.y"], removed: [] } },
     ])
     await render("things")
-    expect(button(panel(), "Review and re-pin")).toBeTruthy()
+    expect(button(panel(), "Re-pin with passkey")).toBeTruthy()
     for (const name of ["Connect", "Reconnect", "Try again"])
       expect(() => button(panel(), name)).toThrow()
   })

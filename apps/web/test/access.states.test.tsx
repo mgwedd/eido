@@ -275,14 +275,14 @@ describeStates("The password reminder", [
     state: "one item",
     render: () => card({}),
     role: "status",
-    selector: "h2",
+    selector: "h3",
     message: "A password is written down in one item",
   },
   {
     state: "more items than are listed",
     render: () => card({ count: 7 }),
     role: "status",
-    selector: "ul + p",
+    selector: "ul li:last-child",
     message: "and 6 more",
   },
   {

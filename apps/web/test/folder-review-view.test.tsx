@@ -306,13 +306,8 @@ describe("a list that only got shorter", () => {
   const NARROW = "/api/gate/control/narrow"
 
   async function openShorter(extra: Routes) {
+    edited = true
     saveDraft(requestFromSigned(shorter))
-    vi.stubGlobal("location", {
-      ...window.location,
-      replace: vi.fn(),
-      pathname: "/settings/folders/review",
-      search: "?list=edited",
-    })
     const urls = gate({
       [LIST]: json(signedRoots),
       [PREPARE]: json(preparedFor(shorter)),

@@ -146,7 +146,7 @@ test("one part is turned off by itself", async () => {
   table["/admin/stack/stop"] = () => Response.json(job(running))
   await render()
   await click(button("Turn off AI model"))
-  expect(admin.elevated).toHaveBeenCalledWith(
+  expect(admin.closing).toHaveBeenCalledWith(
     "Turn off AI model",
     expect.any(Function)
   )

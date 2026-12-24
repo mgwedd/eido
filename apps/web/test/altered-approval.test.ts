@@ -57,8 +57,8 @@ describe("alteredView", () => {
     })
     expect(view.same.map(({ label, value }) => [label, value])).toEqual([
       ["Action", "Email · Send"],
-      ["From", "Gmail"],
       ["To", "office@marina.example.invalid"],
+      ["From", "Gmail"],
       ["Subject", "Slip 22"],
     ])
   })
@@ -139,16 +139,15 @@ describe("alteredView", () => {
   })
 
   test("says so when what changed is in no field it shows", () => {
-    const at = (sensitivity?: string) =>
+    const at = (messageSha256: string) =>
       shown(
         text({
-          kind: "email.send",
-          args: { body: "Hi", to: ["a@example.invalid"] },
-          sensitivity,
+          kind: "email.reply",
+          args: { body: "Hi", to: ["a@example.invalid"], messageSha256 },
         })
       )
     const view = alteredView(
-      altered({ approved: at("sensitive"), became: at() })
+      altered({ approved: at("a".repeat(64)), became: at("b".repeat(64)) })
     )
     expect(view.hidden).toBe(true)
     expect(view.became).toBeUndefined()

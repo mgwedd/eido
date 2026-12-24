@@ -66,7 +66,7 @@ function RepinAction({
         className="min-h-11 self-start"
       />
       {signing ? (
-        <p role="status" className="text-sm text-muted-foreground">
+        <p role="status" className="sr-only">
           Waiting for {copy.waitingFor}…
         </p>
       ) : null}

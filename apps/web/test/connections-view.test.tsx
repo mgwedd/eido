@@ -546,9 +546,9 @@ describe("the things that open from here", () => {
     expect(container.textContent).toContain("Allowed conversations updated.")
     expect(container.textContent).toContain("1 of 1 conversations allowed")
     await show(<PassCard params={{}} size="full" />)
-    expect(button("Sign and save token")).toBeTruthy()
+    expect(button("Save token with passkey")).toBeTruthy()
     await show(<DriveCard params={{}} size="full" />)
-    expect(button("Sign and add")).toBeTruthy()
+    expect(button("Add with passkey")).toBeTruthy()
     await show(<MessagesReviewCard />)
     expect(container.textContent).toContain("There is no change to review.")
     await show(<FoldersReviewCard params={{}} size="full" />)
@@ -559,7 +559,7 @@ describe("the things that open from here", () => {
 })
 
 describe("re-pin", () => {
-  const review = async (name = "Review and re-pin") => {
+  const review = async (name = "Re-pin with passkey") => {
     act(() => button(name).click())
     await settle()
   }
@@ -579,7 +579,7 @@ describe("re-pin", () => {
     await settle()
     expect(repin).toHaveBeenCalledWith("drive", driveDrifted.drift)
     expect(panel().textContent).toContain("Google Drive is working")
-    expect(() => button("Review and re-pin")).toThrow()
+    expect(() => button("Re-pin with passkey")).toThrow()
   })
 
   test("a newer setup is signed as exactly what it lists", async () => {
@@ -598,7 +598,7 @@ describe("re-pin", () => {
     expect(
       [...(section?.querySelectorAll("li") ?? [])].map((li) => li.textContent)
     ).toEqual(["+ send: POST mail.example.invalid/send", "- label"])
-    await review("Review and approve")
+    await review("Approve with passkey")
     expect(repin).toHaveBeenCalledWith("gmail", update, {
       shown: update.manifestHash,
     })
@@ -629,22 +629,24 @@ describe("re-pin", () => {
     expect(panel().querySelector('[role="alert"]')?.textContent).toContain(
       "The gate refused the signature. The old pin is unchanged."
     )
-    expect(button("Review and re-pin").disabled).toBe(false)
+    expect(button("Re-pin with passkey").disabled).toBe(false)
   })
 
   test.each([
     ["the passkey", () => undefined, "Waiting for your passkey…"],
     ["Face ID on an iPhone", stubIphone, "Waiting for Face ID…"],
-  ])("while it waits for %s it says so", async (_what, device, line) => {
+  ])("while it waits for %s it says so", async (what, device, line) => {
     device()
     serve([driveDrifted])
     repin.mockReturnValueOnce(new Promise(() => undefined))
     await render()
-    await review()
+    await review(
+      what === "the passkey" ? "Re-pin with passkey" : "Re-pin with Face ID"
+    )
     expect(
       [...panel().querySelectorAll('[role="status"]')].map((p) => p.textContent)
     ).toContain(line)
-    expect(button("Review and re-pin").disabled).toBe(true)
+    expect(button(line).disabled).toBe(true)
   })
 
   test("an ended session goes to unlock", async () => {

@@ -134,25 +134,25 @@ describe("a waiting step that eido can undo", () => {
             execution: "executed",
           })
         },
-        "/audit?limit=50": json(200, {
+        "/audit?limit=50&view=actions": json(200, {
           entries: [entry(130, { target: TODO, undo: "available" })],
         }),
       })
       act(() => root.render(<QueueView />))
       await waitUntil(
-        () => ready(container, "Approve"),
+        () => ready(container, "Add to-do"),
         "never ready to approve"
       )
       expect(container.textContent).toContain(
         "Takes effect at once. You can undo it after."
       )
-      act(() => press(container, "Approve"))
+      act(() => press(container, "Add to-do"))
       await waitUntil(() => ready(container, "Undo"), "Undo never came")
       expect(calls.filter((call) => call.path.endsWith("/tap"))).toEqual([
         { method: "POST", path: `/intents/${TODO}/tap`, body: {} },
       ])
       expect(get).not.toHaveBeenCalled()
-      expect(container.textContent).toContain("Approved and done")
+      expect(container.textContent).toMatch(/Added, \d/)
     },
     WAITING_TEST_TIMEOUT_MS
   )

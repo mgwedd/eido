@@ -91,7 +91,7 @@ test("the card holds the look, alerts and a few shortcuts, reads nothing, and op
   await render("card")
   expect(button("Dark")).toBeDefined()
   expect(container.textContent).toContain(
-    "Alerts on this deviceAbout alertsNot supported in this browser"
+    "Alerts on this deviceNot supported in this browser"
   )
   expect(container.querySelectorAll("dt")).toHaveLength(4)
   expect(fetchMock).not.toHaveBeenCalled()

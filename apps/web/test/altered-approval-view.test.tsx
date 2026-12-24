@@ -115,6 +115,9 @@ const buttons = () =>
 const marks = () =>
   [...container.querySelectorAll("mark")].map((mark) => mark.textContent)
 
+/** The passkey is named on the button that asks for it. */
+const SEND = "Send what I approved with passkey"
+
 const slow = { timeout: WAITING_TEST_TIMEOUT_MS }
 
 describe("a change altered after it was approved", slow, () => {
@@ -128,7 +131,7 @@ describe("a change altered after it was approved", slow, () => {
     expect(container.querySelector('[data-mark="stopped"]')?.textContent).toBe(
       "eidooffice@marina.example.invalid"
     )
-    expect(buttons()).toEqual(["Send what I approved", "Discard"])
+    expect(buttons()).toEqual([SEND, "Discard"])
   })
 
   test("draws markup in an altered text as text", async () => {
@@ -153,8 +156,8 @@ describe("a change altered after it was approved", slow, () => {
       ok: true,
       value: { intentId: NEXT_ID, state: "approved", execution: "executed" },
     })
-    await render("Send what I approved")
-    press("Send what I approved")
+    await render(SEND)
+    press(SEND)
     await shows("Sent as you approved it.")
     expect(calls).toEqual([GET, RESEND])
     expect(signApproval).toHaveBeenCalledTimes(1)
@@ -171,8 +174,8 @@ describe("a change altered after it was approved", slow, () => {
       [GET]: [ready()],
       [RESEND]: [{ body: prepared(emailPayload("$912.80")) }],
     })
-    await render("Send what I approved")
-    press("Send what I approved")
+    await render(SEND)
+    press(SEND)
     await shows("It is not what you approved. Nothing was signed.")
     expect(signApproval).not.toHaveBeenCalled()
     expect(onSettled).not.toHaveBeenCalled()
@@ -184,12 +187,12 @@ describe("a change altered after it was approved", slow, () => {
       ok: false,
       error: { code: "cancelled", message: "cancelled" },
     })
-    await render("Send what I approved")
-    press("Send what I approved")
+    await render(SEND)
+    press(SEND)
     await shows("Not approved. It still waits for you.")
-    expect(button("Send what I approved").disabled).toBe(false)
+    expect(button(SEND).disabled).toBe(false)
     expect(onSettled).not.toHaveBeenCalled()
-    press("Send what I approved")
+    press(SEND)
     await waitUntil(
       () => signApproval.mock.calls.length === 2 && !button("Discard").disabled,
       "it did not ask again"
@@ -209,8 +212,8 @@ describe("a change altered after it was approved", slow, () => {
       ok: false,
       error: { code: "network", message: "The gate could not be reached." },
     })
-    await render("Send what I approved")
-    press("Send what I approved")
+    await render(SEND)
+    press(SEND)
     await shows("Sent as you approved it.")
     expect(onSettled).toHaveBeenCalledTimes(1)
   })
@@ -220,8 +223,8 @@ describe("a change altered after it was approved", slow, () => {
       [GET]: [ready(), ready({ resend: "already_again" })],
       [RESEND]: [refusal("already_decided")],
     })
-    await render("Send what I approved")
-    press("Send what I approved")
+    await render(SEND)
+    press(SEND)
     await shows("It was asked for again since.")
     expect(page()).toContain("It changed meanwhile. Nothing was sent.")
     expect(buttons()).toEqual(["Discard"])
@@ -230,10 +233,10 @@ describe("a change altered after it was approved", slow, () => {
 
   test("keeps the choices when the gate cannot be reached at all", async () => {
     gate({ [GET]: [ready(), "unreachable"], [RESEND]: ["unreachable"] })
-    await render("Send what I approved")
-    press("Send what I approved")
+    await render(SEND)
+    press(SEND)
     await shows("Can't reach eido. Nothing was sent.")
-    expect(buttons()).toEqual(["Send what I approved", "Discard"])
+    expect(buttons()).toEqual([SEND, "Discard"])
   })
 
   test("discards it", async () => {
@@ -305,7 +308,7 @@ describe("a change altered after it was approved", slow, () => {
     [
       "a choice",
       { [GET]: [ready()], [RESEND]: [refusal("unauthenticated", 401)] },
-      "Send what I approved",
+      SEND,
     ],
     [
       "the read after a failed choice",
@@ -313,7 +316,7 @@ describe("a change altered after it was approved", slow, () => {
         [GET]: [ready(), { status: 401, body: {} }],
         [RESEND]: [refusal("unavailable", 503)],
       },
-      "Send what I approved",
+      SEND,
     ],
   ] as [string, Record<string, Answer[]>, string | undefined][])(
     "goes to sign in when the session ended at %s",

@@ -46,6 +46,16 @@ export function stubBatchGate({
         })
       )
     }
+    const tapped = /\/intents\/([^/]+)\/tap$/.exec(url)?.[1]
+    if (tapped !== undefined)
+      return Promise.resolve(
+        Response.json({
+          intentId: tapped,
+          state: "approved",
+          nudge: false,
+          execution: "executed",
+        })
+      )
     return Promise.resolve(new Response(null, { status: 404 }))
   }
   const fetchMock = vi.fn(impl)

@@ -266,7 +266,18 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
           .join(" ")}
       </p>
       <div className="flex flex-wrap gap-2">
-        {view.again !== undefined && (
+        {view.again === undefined ? null : altered.approved?.cut ? (
+          // Too long to show whole here: it is read and signed among what waits.
+          <Button
+            type="button"
+            className="min-h-11 flex-1 @md:flex-none"
+            disabled={busy || offline}
+            aria-busy={doing === "send"}
+            onClick={() => void send()}
+          >
+            {view.again}
+          </Button>
+        ) : (
           // Always signed, whatever the kind: the gate takes no tap for it (ADR 0024).
           <ConfirmButton
             type="button"
