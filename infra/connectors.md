@@ -309,7 +309,7 @@ Run this once on the Mac, against a synthetic calendar and a synthetic reminder 
 
 Core reads Things to-dos through the gate's read-only Things routes; the gate runs them through the owner's session bridge, and core never sees a credential (#944).
 
-The Things sync is always on. Core starts it when it starts its data plane (`runDataPlane`), and nothing turns it on: no environment variable, no setting and no connect command. It reads every 60 seconds (`THINGS_SYNC_INTERVAL_MS`, matching the `intervalSeconds` of the Things manifest's poll trigger), once at start and then on each tick, and only one run is in flight at a time.
+The Things sync is always on. Core starts it when it starts its data plane (`runDataPlane`), and nothing turns it on: no environment variable, no setting and no connect command. Core looks every 60 seconds whether a read is due (`THINGS_TICK_INTERVAL_MS`, matching the `intervalSeconds` of the Things manifest's poll trigger). It reads at start, then every 10 minutes (`EIDO_THINGS_SYNC_MINUTES`), at the first tick after the Mac slept, and before the morning brief, a question or a request when the last read is over 2 minutes old. Only one run is in flight at a time. A read is five scripts on the Mac and five audit rows; a look that finds nothing due sends nothing. A skipped or failed run is tried again on the next look.
 
 The sync is health-gated. Before each run core asks the gate for connector health (`GET /connector-health`) and finds the `things` record. With no record it counts as healthy and the run goes ahead. A run is skipped, with no request to the gate's Things routes and no log line, while the record is:
 

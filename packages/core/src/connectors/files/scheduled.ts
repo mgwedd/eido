@@ -1,0 +1,80 @@
+import type { Logger } from "@eido/schemas"
+import type { IndexedDocument } from "../../index/ingest"
+import type { FilesFacade } from "./reads"
+
+/** How often core asks the gate which folders are approved, so a new one is read within a minute. */
+export const FILES_TICK_INTERVAL_MS = 60_000
+/**
+ * How often each approved folder is read again. The helper's listing gives no size or change time, so
+ * a read opens every file in the folder. `files_search` reads its folder at once whatever this says.
+ */
+export const FILES_SYNC_EVERY_MS = 30 * 60_000
+/** The wait after a second failed read in a row; the first is tried again at the next tick. */
+export const FILES_SECOND_RETRY_MS = 5 * 60_000
+
+export type ScheduledFilesDeps = {
+  files: Pick<FilesFacade, "roots" | "sync">
+  /** Called with the documents of a read that were not passed on since core started. */
+  onIngested: (documents: readonly IndexedDocument[]) => void
+  log: Logger
+  now?: () => number
+}
+
+/** The wait after this many failed reads in a row. Zero is the next tick, a minute later. */
+function waitAfter(failures: number): number {
+  if (failures === 1) return 0
+  return failures === 2 ? FILES_SECOND_RETRY_MS : FILES_SYNC_EVERY_MS
+}
+
+/**
+ * One tick of the opt-in file sync: reads each approved folder that is due, one run at a time. Every
+ * document is passed on once after core starts, so one whose extraction a restart cut short is taken
+ * up again, and after that only when its content changed. A folder that cannot be read does not stop
+ * the others. It is tried again a minute later, then after five, then like any other folder.
+ */
+export function createScheduledFiles({
+  files,
+  onIngested,
+  log,
+  now = Date.now,
+}: ScheduledFilesDeps): () => Promise<void> {
+  const next = new Map<string, { dueAt: number; failures: number }>()
+  const passedOn = new Set<string>()
+  const readFolder = async (id: string): Promise<void> => {
+    const { documents } = await files.sync(id)
+    const fresh = documents.filter(({ sha256 }) => !passedOn.has(sha256))
+    if (fresh.length === 0) return
+    onIngested(fresh)
+    for (const { sha256 } of fresh) passedOn.add(sha256)
+  }
+  const failed = (): void =>
+    log("files_sync_failed", { reason: "files_unavailable" })
+  let running: Promise<void> | undefined
+  const run = async (): Promise<void> => {
+    let roots: { id: string }[]
+    try {
+      roots = (await files.roots()).roots
+    } catch {
+      return failed()
+    }
+    for (const { id } of roots) {
+      const at = now()
+      const last = next.get(id)
+      if (last !== undefined && at < last.dueAt) continue
+      try {
+        await readFolder(id)
+        next.set(id, { dueAt: at + FILES_SYNC_EVERY_MS, failures: 0 })
+      } catch {
+        const failures = (last?.failures ?? 0) + 1
+        next.set(id, { dueAt: at + waitAfter(failures), failures })
+        failed()
+      }
+    }
+  }
+  return () => {
+    running ??= run().finally(() => {
+      running = undefined
+    })
+    return running
+  }
+}
