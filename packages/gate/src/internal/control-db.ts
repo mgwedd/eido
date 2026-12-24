@@ -418,7 +418,7 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TABLE mail_sort_items (
      intent_id   TEXT NOT NULL REFERENCES mail_sort_runs(intent_id),
      n           INTEGER NOT NULL,
-     state       TEXT NOT NULL CHECK (state IN ('claimed', 'done', 'skipped', 'undo_claimed', 'undone', 'undo_skipped')),
+     state       TEXT NOT NULL CHECK (state IN ('claimed', 'done', 'skipped', 'undo_aside', 'undone', 'undo_skipped')),
      reason      TEXT,
      before_json TEXT,
      PRIMARY KEY (intent_id, n)

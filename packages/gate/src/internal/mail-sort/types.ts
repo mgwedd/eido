@@ -37,7 +37,11 @@ export type SortUndoItem = {
   id: string
   from: string
   before: SortBefore
-  claimed?: boolean
+  /**
+   * An earlier try at this undo journalled it as about to be set aside, and did not say how that
+   * ended. Only then may eido look for it where it sets messages aside, and finish.
+   */
+  aside?: boolean
 }
 
 export type SortSkip =
@@ -114,12 +118,16 @@ export interface MailSorter {
   /**
    * Puts back what `before` says was changed, and nothing else. A message the owner has since
    * moved somewhere else is left there: `moved`. Safe to repeat: one that is already put back is
-   * done. It throws as `apply` does. `claimed` marks a message an earlier try at this undo was cut
-   * off on: Proton takes a label off in two steps, and only then may eido finish the second.
+   * done. Proton takes the label off a message in the inbox in two steps, by way of Archive.
+   * `journal` is called at most once, before the first change, with the ids of the messages about
+   * to go that way; an error that it throws ends the call at once, with nothing changed. The caller
+   * hands those in as `aside` when it asks again. Gmail has no such step and never calls it. It
+   * throws as `apply` does.
    */
   undo(
     items: readonly SortUndoItem[],
-    change: MailSortChange
+    change: MailSortChange,
+    journal: (aside: readonly string[]) => void
   ): Promise<SortOutcome[]>
   /**
    * Ends the session, when it keeps one open between calls; the next call opens a new one. Also

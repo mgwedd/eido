@@ -214,25 +214,35 @@ async function drive(
   }
 }
 
+const toUndo = (outcomes: readonly SortOutcome[]) =>
+  outcomes.flatMap((outcome) =>
+    outcome.done ? [{ id: outcome.id, from: NEWS, before: outcome.before }] : []
+  )
+
 async function driveBack(
   harness: Harness,
   outcomes: readonly SortOutcome[],
   change: MailSortChange,
-  options: { restart?: boolean } = {}
+  options: {
+    restart?: boolean
+    /** What happens before the next try, with the ids that were set aside so far. */
+    meanwhile?: (aside: ReadonlySet<string>) => void
+  } = {}
 ): Promise<SortOutcome[]> {
-  const items = outcomes.flatMap((outcome) =>
-    outcome.done ? [{ id: outcome.id, from: NEWS, before: outcome.before }] : []
-  )
+  const items = toUndo(outcomes)
+  const aside = new Set<string>()
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await harness.sorter.undo(
         items.map((entry) =>
-          attempt === 0 ? entry : { ...entry, claimed: true }
+          aside.has(entry.id) ? { ...entry, aside: true } : entry
         ),
-        change
+        change,
+        (ids) => ids.forEach((id) => aside.add(id))
       )
     } catch (error) {
       if (attempt > 3) throw error
+      options.meanwhile?.(aside)
       if (options.restart === true) harness.restart()
     }
   }
@@ -732,14 +742,7 @@ describe("undo", () => {
       if (first === undefined) throw new Error("no message")
       harness.fake.owner.move(first.raw, to)
       const now = truth(harness, first)
-      const undone = await harness.sorter.undo(
-        outcomes.flatMap((outcome) =>
-          outcome.done
-            ? [{ id: outcome.id, from: NEWS, before: outcome.before }]
-            : []
-        ),
-        change
-      )
+      const undone = await driveBack(harness, outcomes, change)
       expect(reasons(undone)).toEqual(["moved", "done", "done", "done"])
       expect(truth(harness, first)).toBe(now)
     }
@@ -786,7 +789,8 @@ describe("undo", () => {
               before: { unread: false, labelled: false, left: true },
             },
           ],
-          ARCHIVE
+          ARCHIVE,
+          noJournal
         )
       )
     ).toEqual(["sender_changed"])
@@ -829,6 +833,8 @@ describe("undo", () => {
 describe("a connection that breaks", () => {
   // Every command of a run, cut before and after Bridge acted on it.
   const CUTS = ["drop-before", "drop-after"] as const
+  const UNDONE = "done done done done: INBOX unread"
+  const KEPT = "moved done done done: Archive Labels/Receipts read"
 
   it.each(
     CHANGES.flatMap(([name, change]) =>
@@ -868,7 +874,93 @@ describe("a connection that breaks", () => {
     120_000
   )
 
-  it("finishes an undo cut off halfway, also when not told of it", async () => {
+  /** Every command of an undo, cut before and after Bridge acted on it. */
+  async function everyCut(
+    prepare: () => Promise<{ harness: Harness; undo: () => Promise<unknown> }>
+  ) {
+    const calm = await prepare()
+    const start = calm.harness.fake.imapCommands.length
+    const wanted = await calm.undo()
+    const commands = calm.harness.fake.imapCommands.length - start
+    for (const cut of CUTS)
+      for (let at = 0; at < commands; at += 1) {
+        const run = await prepare()
+        let seen = 0
+        run.harness.mishaps = () => (seen++ === at ? cut : undefined)
+        expect(await run.undo(), `${cut} command ${at}`).toEqual(wanted)
+      }
+  }
+
+  it.each([
+    ["goes on", false],
+    ["starts again", true],
+  ])(
+    "takes the label off mail the owner put back by hand, while the gate %s",
+    async (_, restart) => {
+      const change: MailSortChange = { ...FILE, label: "Receipts" }
+      await everyCut(async () => {
+        const { harness, messages, items } = await mixed()
+        const outcomes = await harness.sorter.apply(
+          items,
+          change,
+          () => undefined
+        )
+        for (const { raw } of messages.slice(0, 3))
+          harness.fake.owner.move(raw, "INBOX")
+        return {
+          harness,
+          undo: async () => {
+            await driveBack(harness, outcomes, change, { restart })
+            return messages.map((message) => truth(harness, message))
+          },
+        }
+      })
+    },
+    30_000
+  )
+
+  it("does not pull back what the owner archived while Bridge was away", async () => {
+    const ends = new Set<string>()
+    await everyCut(async () => {
+      const { harness, messages, items } = await mixed()
+      const [first] = messages
+      if (first === undefined) throw new Error("no message")
+      const outcomes = await harness.sorter.apply(items, LABEL, () => undefined)
+      return {
+        harness,
+        undo: async () => {
+          let byHand = false
+          const undone = await driveBack(harness, outcomes, LABEL, {
+            restart: true,
+            meanwhile: (aside) => {
+              if (aside.has(idOf(1))) return
+              byHand = true
+              harness.fake.owner.move(first.raw, "Archive")
+            },
+          })
+          const end = `${reasons(undone).join(" ")}: ${truth(harness, first)}`
+          ends.add(end)
+          return end === (byHand ? KEPT : UNDONE)
+        },
+      }
+    })
+    expect(ends).toEqual(new Set([UNDONE, KEPT]))
+  }, 30_000)
+
+  it("changes nothing when what it is about to set aside cannot be written down", async () => {
+    const { harness, messages, items } = await mixed()
+    const outcomes = await harness.sorter.apply(items, LABEL, () => undefined)
+    const before = messages.map((message) => truth(harness, message))
+    const full = new Error("disk full")
+    await expect(
+      harness.sorter.undo(toUndo(outcomes), LABEL, () => {
+        throw full
+      })
+    ).rejects.toBe(full)
+    expect(messages.map((message) => truth(harness, message))).toEqual(before)
+  })
+
+  it("finishes an undo cut off halfway, only for the messages it is told of", async () => {
     const { harness, messages, items } = await mixed()
     const before = messages.map((message) => truth(harness, message))
     const outcomes = await harness.sorter.apply(items, LABEL, () => undefined)
@@ -878,35 +970,21 @@ describe("a connection that breaks", () => {
       cut = false
       return "drop-after"
     }
-    const undo = () =>
+    const set: string[] = []
+    const undo = (told: readonly string[] = []) =>
       harness.sorter.undo(
-        outcomes.flatMap((outcome) =>
-          outcome.done
-            ? [{ id: outcome.id, from: NEWS, before: outcome.before }]
-            : []
+        toUndo(outcomes).map((entry) =>
+          told.includes(entry.id) ? { ...entry, aside: true } : entry
         ),
-        LABEL
+        LABEL,
+        (ids) => set.push(...ids)
       )
     await expect(undo()).rejects.toBeInstanceOf(MailSortUnreachable)
-    expect(reasons(await undo())).toEqual(["done", "done", "done", "done"])
+    // The other two had the label before.
+    expect(set).toEqual([idOf(1), idOf(2)])
+    expect(reasons(await undo())).toEqual(["moved", "moved", "done", "done"])
+    expect(reasons(await undo(set))).toEqual(["done", "done", "done", "done"])
     expect(messages.map((message) => truth(harness, message))).toEqual(before)
-  })
-
-  it("finishes one the owner had put back from a folder before the undo", async () => {
-    const { harness, messages, items } = await mixed()
-    const change: MailSortChange = { ...FILE, label: "Receipts" }
-    const [first] = messages
-    if (first === undefined) throw new Error("no message")
-    const outcomes = await harness.sorter.apply(items, change, () => undefined)
-    harness.fake.owner.move(first.raw, "INBOX")
-    let cut = true
-    harness.mishaps = (command) => {
-      if (!cut || !/^UID MOVE \S+ Archive/.test(command)) return undefined
-      cut = false
-      return "drop-after"
-    }
-    await driveBack(harness, outcomes, change)
-    expect(truth(harness, first)).toBe("INBOX unread")
   })
 
   it("calls a lost connection unreachable, never refused", async () => {
@@ -1204,15 +1282,7 @@ describe("the session", () => {
     // Four pages of others lie above these; the answer about them is lost.
     harness.mishaps = (command) =>
       command.startsWith("UID MOVE") ? "drop-before" : undefined
-    const undo = () =>
-      harness.sorter.undo(
-        outcomes.flatMap((outcome) =>
-          outcome.done
-            ? [{ id: outcome.id, from: NEWS, before: outcome.before }]
-            : []
-        ),
-        ARCHIVE
-      )
+    const undo = () => harness.sorter.undo(toUndo(outcomes), ARCHIVE, noJournal)
     const start = headers()
     await expect(undo()).rejects.toBeInstanceOf(MailSortUnreachable)
     const first = headers() - start

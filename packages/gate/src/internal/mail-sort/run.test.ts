@@ -1072,6 +1072,96 @@ describe("undo", () => {
     }
   }, 120_000)
 
+  it("ends the same wherever the gate stopped, with mail the owner moved by hand", async () => {
+    const change = { ...NEWS, label: "Later" }
+    const start = async () => {
+      const w = open(12, 6)
+      const before = snapshot(w.box)
+      const sorts = w.gate()
+      const id = approved(w, [{ name: "A", ids: ids(0, 12), change }])
+      await sorts.execute(id)
+      // Back in the inbox by hand, the label still on: one of the first chunk, all of the second.
+      for (const n of ["m2", ...ids(6, 12)]) {
+        const message = w.box.messages.get(n)
+        if (message !== undefined) message.place = "inbox"
+      }
+      return { w, sorts, id, before }
+    }
+    let count = 0
+    {
+      const { w, sorts, id, before } = await start()
+      w.box.at = () => {
+        count++
+      }
+      const undone = sorts.undo(id)
+      if (undone.ok) await undone.done
+      expect(snapshot(w.box)).toBe(before)
+    }
+    for (let stop = 1; stop <= count; stop++) {
+      const { w, sorts, id, before } = await start()
+      let step = 0
+      w.box.at = () => (++step === stop ? never() : undefined)
+      sorts.undo(id)
+      await settled()
+      expect(statusOf(sorts, id), `step ${String(stop)}`).toMatchObject({
+        state: "undoing",
+        done: 12,
+      })
+      w.box.at = () => undefined
+      const next = w.gate()
+      next.resume()
+      await settled()
+      expect(snapshot(w.box), `step ${String(stop)}`).toBe(before)
+      expect(statusOf(next, id), `step ${String(stop)}`).toMatchObject({
+        state: "undone",
+        undone: 12,
+      })
+      await next.close()
+    }
+  }, 120_000)
+
+  it("leaves in the archive what the owner put there while the mailbox was away", async () => {
+    const w = open(10)
+    const sorts = w.gate()
+    const id = approved(w, [{ name: "A", ids: ids(0, 10), change: LABEL_ONLY }])
+    await sorts.execute(id)
+    const archived = w.box.messages.get("m3")
+    if (archived === undefined) throw new Error("no message")
+    let tries = 0
+    w.box.at = (step) => {
+      if (step !== "undo" || ++tries > 2) return
+      archived.place = "archive"
+      lost()
+    }
+    const undone = sorts.undo(id)
+    if (!undone.ok) throw new Error(undone.code)
+    expect(await undone.done).toMatchObject({ result: { undone: 9 } })
+    expect(archived).toMatchObject({
+      place: "archive",
+      labels: new Set(["Later"]),
+    })
+    expect(statusOf(sorts, id).skipped).toEqual([{ reason: "moved", count: 1 }])
+  })
+
+  it("sets nothing aside once the connector is off", async () => {
+    const w = open(10)
+    const sorts = w.gate()
+    const id = approved(w, [{ name: "A", ids: ids(0, 10), change: LABEL_ONLY }])
+    await sorts.execute(id)
+    const before = snapshot(w.box)
+    w.box.at = (step) => {
+      if (step === "undo")
+        w.db.exec("UPDATE connectors SET enabled = 0 WHERE name='mail'")
+    }
+    const undone = sorts.undo(id)
+    if (!undone.ok) throw new Error(undone.code)
+    expect(await undone.done).toEqual({
+      ok: false,
+      code: "connector_unavailable",
+    })
+    expect(snapshot(w.box)).toBe(before)
+  })
+
   it("waits for a lost connection, and leaves what the mailbox refuses", async () => {
     const { w, sorts, id } = await cleared()
     w.box.refuses = new Set(["m7"])
@@ -1103,30 +1193,43 @@ describe("undo", () => {
           new Map([...before].map(([id, b]) => [id, { ...b, filed: true }]))
         )
       )
-    w.box.sorter.undo = (items, change) => {
-      seen.push(items.map(({ before, claimed }) => [before.filed, claimed]))
-      return undo(items, change)
+    w.box.sorter.undo = (items, change, journal) => {
+      seen.push(items.map(({ before, aside }) => [before.filed, aside]))
+      return undo(items, change, journal)
     }
     const sorts = w.gate()
-    const id = approved(w, [{ name: "A", ids: ids(1, 3), change: NEWS }])
+    const id = approved(w, [
+      { name: "A", ids: ids(1, 3), change: { ...NEWS, label: "Later" } },
+    ])
     await sorts.execute(id)
+    // Only the first one has to leave the inbox again to lose its label.
+    const first = w.box.messages.get("m1")
+    if (first === undefined) throw new Error("no message")
+    first.place = "inbox"
     let tries = 0
     w.box.at = (step) => {
       if (step === "undo" && ++tries === 1) lost()
+      if (step === "set_aside" && tries === 2) lost()
     }
     const undone = sorts.undo(id)
     if (!undone.ok) throw new Error(undone.code)
     await undone.done
     expect(seen).toEqual([
+      // The mailbox was away, so nothing was begun: the second try knows no more than the first.
+      [
+        [true, undefined],
+        [true, undefined],
+      ],
       [
         [true, undefined],
         [true, undefined],
       ],
       [
         [true, true],
-        [true, true],
+        [true, undefined],
       ],
     ])
+    expect(first).toMatchObject({ place: "inbox", labels: new Set() })
   })
 
   it("works after the passkey was revoked, and stops when the connector is turned off", async () => {

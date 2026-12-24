@@ -27,6 +27,8 @@ export type Step =
   /** Everything is changed and the answer is on its way. */
   | "applied"
   | "undo"
+  /** One more message left the inbox, so that its label can come off on the way back. */
+  | "set_aside"
   | "put_back"
   | "undone"
 
@@ -182,16 +184,42 @@ export function fakeMailbox(
           await box.at("applied")
           return outcomes
         }),
-      undo: (items, change) =>
+      // As Proton does it: a label comes off a message in the inbox by way of the archive.
+      undo: (items, change, journal) =>
         during(async () => {
           box.calls.undo.push(items.map((item) => item.id))
           await box.at("undo")
           const outcomes: SortOutcome[] = []
           if (items.some(({ id }) => box.refuses.has(id)))
             throw new MailSortRefused("NO")
+          const labelled = (id: string) =>
+            box.messages.get(id)?.labels.has(change.label ?? "") === true
+          const around = items.filter(
+            ({ id, from, before }) =>
+              before.labelled &&
+              labelled(id) &&
+              box.messages.get(id)?.place === "inbox" &&
+              box.messages.get(id)?.from === from
+          )
+          const aside = new Set(
+            items.flatMap((item) => (item.aside === true ? [item.id] : []))
+          )
+          if (around.length > 0) journal(around.map(({ id }) => id))
+          for (const { id } of around) {
+            const message = box.messages.get(id)
+            if (message !== undefined) message.place = "archive"
+            aside.add(id)
+            await box.at("set_aside")
+          }
           for (const { id, from, before } of items) {
             const message = box.messages.get(id)
-            const now = before.left ? target(change) : "inbox"
+            const halfway =
+              aside.has(id) && labelled(id) && message?.place === "archive"
+            const now = halfway
+              ? "archive"
+              : before.left
+                ? target(change)
+                : "inbox"
             const back =
               message?.place === "inbox" &&
               (!before.unread || message.unread) &&

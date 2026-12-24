@@ -400,7 +400,7 @@ describe("undo", () => {
     expect(labelsOf(gmail)).not.toEqual(before)
     const again = make()
     for (let n = 0; n < 2; n += 1) {
-      const undone = await again.undo(undoItems(outcomes), change)
+      const undone = await again.undo(undoItems(outcomes), change, noJournal)
       expect(reasons(undone)).toEqual(["done", "done", "done", "done"])
       expect(labelsOf(gmail)).toEqual(before)
     }
@@ -414,12 +414,9 @@ describe("undo", () => {
     gmail.put("b", ["Label_7"])
     gmail.messages.delete("c")
     const after = labelsOf(gmail)
-    expect(reasons(await sorter.undo(undoItems(outcomes), FILE))).toEqual([
-      "moved",
-      "moved",
-      "gone",
-      "done",
-    ])
+    expect(
+      reasons(await sorter.undo(undoItems(outcomes), FILE, noJournal))
+    ).toEqual(["moved", "moved", "gone", "done"])
     expect(labelsOf(gmail)).toEqual({
       ...after,
       d: ["INBOX", "Label_1", "Label_2"],
@@ -434,9 +431,9 @@ describe("undo", () => {
       () => undefined
     )
     gmail.messages.get("a")?.labels.delete("INBOX")
-    expect(reasons(await sorter.undo(undoItems(outcomes), LABEL))).toEqual([
-      "moved",
-    ])
+    expect(
+      reasons(await sorter.undo(undoItems(outcomes), LABEL, noJournal))
+    ).toEqual(["moved"])
   })
 
   it("keeps the folder's label when nothing says that eido added it", async () => {
@@ -450,7 +447,8 @@ describe("undo", () => {
           before: { unread: false, labelled: false, left: true },
         },
       ],
-      { to: "folder", folder: "Trips", read: false }
+      { to: "folder", folder: "Trips", read: false },
+      noJournal
     )
     expect(labelsOf(gmail)["a"]).toEqual(["INBOX", "Label_2"])
   })
@@ -466,10 +464,9 @@ describe("undo", () => {
     }
     gmail.put("b", [], "other@example.com")
     await sorter.close()
-    expect(reasons(await sorter.undo(undoItems(outcomes), FILE))).toEqual([
-      "done",
-      "sender_changed",
-    ])
+    expect(
+      reasons(await sorter.undo(undoItems(outcomes), FILE, noJournal))
+    ).toEqual(["done", "sender_changed"])
     expect(labelsOf(gmail)["a"]).toEqual([
       "CATEGORY_UPDATES",
       "INBOX",
@@ -512,8 +509,8 @@ describe("a connection that breaks", () => {
       const outcomes = await attempt()
       const after = labelsOf(gmail)
       const back = await sorter
-        .undo(undoItems(outcomes), change)
-        .catch(() => make().undo(undoItems(outcomes), change))
+        .undo(undoItems(outcomes), change, noJournal)
+        .catch(() => make().undo(undoItems(outcomes), change, noJournal))
       return {
         outcomes,
         after,
@@ -645,7 +642,8 @@ describe("Gmail saying no", () => {
             before: { unread: false, labelled: false, left: true },
           },
         ],
-        ARCHIVE
+        ARCHIVE,
+        noJournal
       )
     ).rejects.toBeInstanceOf(MailSortRefused)
     expect(gmail.calls).toEqual([])
@@ -680,14 +678,11 @@ describe("the daily budget", () => {
     configureGoogleDailyRequestLimit(gate.db, 12)
     const items = mixed(gmail)
     const outcomes = await sorter.apply(items, ARCHIVE, () => undefined)
-    expect(reasons(await sorter.undo(undoItems(outcomes), ARCHIVE))).toEqual([
-      "done",
-      "done",
-      "done",
-      "done",
-    ])
+    expect(
+      reasons(await sorter.undo(undoItems(outcomes), ARCHIVE, noJournal))
+    ).toEqual(["done", "done", "done", "done"])
     const error: unknown = await sorter
-      .undo(undoItems(outcomes), ARCHIVE)
+      .undo(undoItems(outcomes), ARCHIVE, noJournal)
       .catch((reason: unknown) => reason)
     expect(error).toMatchObject({
       name: "MailSortUnreachable",

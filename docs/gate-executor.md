@@ -35,6 +35,7 @@ One batch waits for each connector. A new `email.sort` withdraws the older ones 
 - a mailbox that cannot be reached pauses the run, which tries again after 5 seconds, doubling to 5 minutes, for as long as it takes. An open breaker or a locked keychain pauses it too;
 - a chunk the mailbox refuses is asked about once more, then in halves, and only the single messages it refuses are left (`refused`);
 - after a restart the gate goes on by itself (`resume`): claimed messages are asked about again, and a claimed one that is where the change puts it is done;
+- an undo in Proton takes the label off a message in the inbox by moving it to Archive and from the label back to the inbox. Right before the first of those steps the messages it names are written as `undo_aside`. Only a message with that mark, and with the label still on, is looked for in Archive and brought back when the undo is asked again; without it the owner archived the message, and it stays there (`moved`);
 - a revoked passkey, a connector turned off or pinned without `sort`, or a changed intent or list ends the run. What was done stays and can be undone; the rest is `stopped`.
 
 At the end the intent is `executed` with counts as its result, or `failed` when nothing was changed because something refused it. The decision, batch and retry replies wait 20 seconds and then say `running`. A batch that runs, is paused or is being undone is never in the not-run list and can be neither retried nor resolved.

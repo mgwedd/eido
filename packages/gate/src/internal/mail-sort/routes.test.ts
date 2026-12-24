@@ -249,7 +249,7 @@ describe("POST /mail/sort/lists", () => {
     )
   })
 
-  it("keeps the newest few that no batch names, and every one that is named", async () => {
+  it("keeps the newest few that no batch names, and every one that is named", () => {
     const save = (n: number) =>
       saveList(
         w.db,

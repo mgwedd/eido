@@ -27,7 +27,8 @@ const ITEM_STATES = [
   "claimed",
   "done",
   "skipped",
-  "undo_claimed",
+  // On its way out of the inbox and back, to take a label off (`SortUndoItem.aside`).
+  "undo_aside",
   "undone",
   "undo_skipped",
 ] as const
@@ -228,7 +229,7 @@ export function countGroups(
       if (state === "claimed") continue
       if (state !== "skipped") group.done += total
       if (state === "undone") group.undone += total
-      if (state === "done" || state === "undo_claimed") group.open += total
+      if (state === "done" || state === "undo_aside") group.open += total
       if (state === "skipped") group.open += Number(row["kept"])
       if (state === "skipped" || state === "undo_skipped") {
         const reason =

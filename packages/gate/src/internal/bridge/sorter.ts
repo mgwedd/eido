@@ -188,8 +188,6 @@ export function createProtonSorter({
   const open = new Set<ImapFlow>()
   /** Why the last command of a session failed. */
   const failures = new WeakMap<ImapFlow, unknown>()
-  /** Messages an undo took out of the inbox to take their label off, and did not put back yet. */
-  const aside = new Set<string>()
   /** Messages Bridge showed in two mailboxes, and since when. */
   const twice = new Map<string, number>()
 
@@ -581,8 +579,8 @@ export function createProtonSorter({
         return items.map(({ id }) => outcomes.get(id) ?? skip(id, "refused"))
       }),
 
-    undo: (items, change) =>
-      session((client) => putBack(client, items, change)),
+    undo: (items, change, journal) =>
+      session((client) => putBack(client, items, change, journal)),
 
     close: () => {
       for (const client of open) client.close()
@@ -590,7 +588,6 @@ export function createProtonSorter({
       idle = setTimeout(() => {
         index.clear()
         twice.clear()
-        aside.clear()
       }, KEEP_MS)
       idle.unref()
       return Promise.resolve()
@@ -600,7 +597,8 @@ export function createProtonSorter({
   async function putBack(
     client: ImapFlow,
     items: readonly SortUndoItem[],
-    change: MailSortChange
+    change: MailSortChange,
+    journal: (aside: readonly string[]) => void
   ): Promise<SortOutcome[]> {
     checked(items)
     const places = placesOf(await selectable(client), change)
@@ -629,16 +627,14 @@ export function createProtonSorter({
             client,
             places.label,
             ids(
-              ({ id, before, claimed }) =>
+              ({ id, before, aside }) =>
                 before.labelled &&
-                (here.has(id) ||
-                  filed.has(id) ||
-                  claimed === true ||
-                  aside.has(id))
+                (here.has(id) || filed.has(id) || aside === true)
             )
           )
-    // An undo that was cut off between its two steps: out of the inbox, the label still on. The
-    // same without a cut-off undo is a message the owner archived, which was not looked up above.
+    // An undo that was cut off between its two steps: out of the inbox, the label still on. Without
+    // the journal's word for it, that is a message the owner archived. Without the label, the
+    // second step was made and the owner archived it since.
     const halfway =
       places.archive === undefined
         ? none
@@ -646,10 +642,8 @@ export function createProtonSorter({
             client,
             places.archive,
             ids(
-              ({ id, before }) =>
-                (!before.left || aside.has(id)) &&
-                !here.has(id) &&
-                tagged.has(id)
+              ({ id, aside }) =>
+                aside === true && !here.has(id) && tagged.has(id)
             )
           )
 
@@ -680,6 +674,10 @@ export function createProtonSorter({
     // so it goes by way of Archive.
     const { archive, label } = places
     const labelledHere = () => pick(here, (id) => tagged.has(id))
+    /** Out of the inbox to take the label off, now or in the try before this one. */
+    const aside = new Set(
+      ids(({ id, aside }) => aside === true && !here.has(id) && work.has(id))
+    )
     if (labelledHere().length > 0 && archive !== undefined) {
       const around = new Map(
         labelledHere().flatMap((row) =>
@@ -690,6 +688,12 @@ export function createProtonSorter({
       for (const id of stuckIn(around, both)) drop(id, "refused")
       const asked = labelledHere()
       for (const row of asked) if (row.id !== undefined) aside.add(row.id)
+      if (asked.length > 0)
+        try {
+          journal(asked.flatMap((row) => row.id ?? []))
+        } catch (error) {
+          throw new JournalError(error)
+        }
       const moved = await move(client, INBOX, archive, asked)
       for (const row of asked)
         if (row.id !== undefined && !moved.has(row.id)) {

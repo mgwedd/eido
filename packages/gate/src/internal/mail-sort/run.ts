@@ -53,6 +53,7 @@ import type {
 //   more in the transaction that writes down what is about to change.
 // - Before a change, each message's state is written as `claimed`; after it, as `done`. After a
 //   crash the claimed ones are asked about again, so nothing is lost and Undo knows what was there.
+//   An undo writes `undo_aside` before it takes a message out of the inbox to put it back there.
 // - One job per connector at a time. No transaction is open while a mailbox is waited for.
 // - A run belongs to one gate process, by the id in its row. One that lost it writes nothing more.
 
@@ -553,8 +554,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
     if (first === undefined || last === undefined) return
     const todo: { place: number; item: SortUndoItem }[] = []
     atomically(db, () => {
-      const seen = look(job)
-      const ends = denied(seen)
+      const ends = denied(look(job))
       if (ends !== undefined) throw ends
       const rows = itemRows(db, job.id, first, last + 1)
       for (const place of places) {
@@ -563,7 +563,7 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
         if (
           message === undefined ||
           row === undefined ||
-          (row.state !== "done" && row.state !== "undo_claimed" && !row.partly)
+          (row.state !== "done" && row.state !== "undo_aside" && !row.partly)
         )
           continue
         if (row.before === undefined) {
@@ -571,23 +571,38 @@ export function createMailSorts(options: MailSortOptions): MailSorts {
           writeItem(db, job.id, place, "undo_skipped", undefined, "refused")
           continue
         }
-        writeItem(db, job.id, place, "undo_claimed", row.before)
         todo.push({
           place,
           item: {
             id: message.id,
             from: message.from,
             before: row.before,
-            ...(row.state === "undo_claimed" ? { claimed: true } : {}),
+            ...(row.state === "undo_aside" ? { aside: true } : {}),
           },
         })
       }
     })
     if (todo.length === 0) return
-    const outcomes = await job.sorter.undo(
-      todo.map(({ item }) => item),
-      group.change
-    )
+    let refusal: Look = "go"
+    const journal = (aside: readonly string[]) =>
+      atomically(db, () => {
+        refusal = look(job)
+        if (refusal !== "go") throw new Error("the undo may not go on")
+        const ids = new Set(aside)
+        for (const { place, item } of todo)
+          if (ids.has(item.id))
+            writeItem(db, job.id, place, "undo_aside", item.before)
+      })
+    let outcomes: SortOutcome[]
+    try {
+      outcomes = await job.sorter.undo(
+        todo.map(({ item }) => item),
+        group.change,
+        journal
+      )
+    } catch (error) {
+      throw denied(refusal) ?? error
+    }
     const byId = new Map(outcomes.map((outcome) => [outcome.id, outcome]))
     atomically(db, () => {
       mine(job)
