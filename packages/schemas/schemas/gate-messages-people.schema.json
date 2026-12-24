@@ -75,8 +75,13 @@
         ],
         "additionalProperties": false
       }
+    },
+    "names": {
+      "type": "string",
+      "enum": ["known", "unknown"],
+      "description": "Whether Contacts could be read. known: a null name means that the handle has none to show. unknown: the names were not read, every name here is null and says nothing about the handle."
     }
   },
-  "required": ["people"],
+  "required": ["people", "names"],
   "additionalProperties": false
 }

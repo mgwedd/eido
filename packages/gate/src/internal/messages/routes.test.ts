@@ -525,12 +525,13 @@ describe("the written-to rule on the data plane", () => {
 describe("POST /messages/people", () => {
   const people = (state: MessagesRouteState, body: unknown = {}) =>
     messagesRoute(post("/messages/people", body), state)
-  function peopleOf(reply: Reply | undefined) {
+  function bodyOf(reply: Reply | undefined) {
     expect(reply?.status).toBe(200)
     const checked = validateGateMessagesPeople(reply?.body)
     if (!checked.ok) throw new Error(checked.errors.join("; "))
-    return checked.value.people
+    return checked.value
   }
+  const peopleOf = (reply: Reply | undefined) => bodyOf(reply).people
 
   test("says who is in each open conversation, and asks for no other handle", async () => {
     const { db, reader, state } = world(
@@ -542,7 +543,9 @@ describe("POST /messages/people", () => {
       },
       { conversations: [CHAT_A, CHAT_C] }
     )
-    expect(peopleOf(await people(state))).toEqual([
+    const body = bodyOf(await people(state))
+    expect(body.names).toBe("known")
+    expect(body.people).toEqual([
       {
         conversation: CHAT_A,
         group: false,
@@ -583,12 +586,12 @@ describe("POST /messages/people", () => {
     ],
     ["a names request that fails", readerFails("unavailable")],
   ])(
-    "%s leaves the names out and is no connector failure",
+    "%s leaves the names out, says so and is no connector failure",
     async (_n, names) => {
       const { db, state } = world(names === undefined ? {} : { names })
-      expect(
-        peopleOf(await people(state)).flatMap((entry) => entry.participants)
-      ).toEqual([
+      const body = bodyOf(await people(state))
+      expect(body.names).toBe("unknown")
+      expect(body.people.flatMap((entry) => entry.participants)).toEqual([
         { handle: "ada@example.invalid", name: null },
         { handle: "+15555550123", name: null },
       ])
@@ -608,7 +611,7 @@ describe("POST /messages/people", () => {
 
   test("with nothing open answers nobody without asking the reader", async () => {
     const { reader, state } = world({}, { conversations: [] })
-    expect(peopleOf(await people(state))).toEqual([])
+    expect(bodyOf(await people(state))).toEqual({ people: [], names: "known" })
     expect(reader.calls).toEqual([])
   })
 

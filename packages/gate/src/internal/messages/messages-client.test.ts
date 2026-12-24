@@ -100,14 +100,24 @@ unix("createMessagesClient", () => {
       },
     ]
     const { socketPath, seen } = await gate((_entry, res) =>
-      json(res, 200, { people })
+      json(res, 200, { people, names: "known" })
     )
     expect(await createMessagesClient({ socketPath }).people()).toEqual({
       people,
+      names: "known",
     })
     expect(seen).toEqual([
       { method: "POST", path: "/messages/people", body: {} },
     ])
+  })
+
+  test("rejects people without a word on whether their names are known", async () => {
+    const { socketPath } = await gate((_entry, res) =>
+      json(res, 200, { people: [] })
+    )
+    await expect(
+      createMessagesClient({ socketPath }).people()
+    ).rejects.toBeInstanceOf(GateRequestError)
   })
 
   test("rejects a reply outside the contract", async () => {
