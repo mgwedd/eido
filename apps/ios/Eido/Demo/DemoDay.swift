@@ -20,7 +20,7 @@ enum DemoDay {
     }
 
     static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
-        if request.matches("GET", "/api/core/today/events") { return .ok(events(world)) }
+        if request.matches("GET", "/api/core/today/events") { return .ok(events(request.query["day"], world)) }
         if request.matches("GET", "/api/core/today/due-soon") { return .ok(dueSoon(world)) }
         if request.matches("GET", "/api/core/brief/latest") { return .ok(brief(&world)) }
         if request.matches("POST", "/api/core/extractions/confirm-card") { return confirmCard(request, &world) }
@@ -34,7 +34,8 @@ enum DemoDay {
 
     // MARK: The calendar
 
-    private static func events(_ world: DemoWorld) -> JSONValue {
+    private static func events(_ asked: String?, _ world: DemoWorld) -> JSONValue {
+        if let asked, asked != day(0, world) { return otherDay(asked, world) }
         // The day is built around the hour the demo opens, so there is always something ahead.
         let hour = min(max(Calendar.current.component(.hour, from: world.now), 7), 14)
         let plan: [(title: String, start: Int, length: Int)] = [
@@ -55,6 +56,26 @@ enum DemoDay {
             "timezone": .string(TimeZone.current.identifier), "date": .string(day(0, world)),
             "appleCalendarAvailable": true, "events": .array(list),
         ]
+    }
+
+    /// Another day in the next two weeks: the workshop is on every Thursday, and the rest are free of
+    /// anything the demo knows.
+    private static func otherDay(_ asked: String, _ world: DemoWorld) -> JSONValue {
+        let offset = (1...14).first { day($0, world) == asked }
+        let isThursday = offset.map { Calendar.current.component(.weekday, from: world.at(12, day: $0)) == 5 } ?? false
+        var list: [JSONValue] = []
+        if let offset, isThursday {
+            list = [
+                event(20, "Workshop", from: world.at(10, day: offset), to: world.at(12, day: offset), allDay: false),
+                event(21, "Lunch with Kai", from: world.at(13, day: offset), to: world.at(14, day: offset), allDay: false),
+            ]
+        }
+        var answer: [String: JSONValue] = [
+            "timezone": .string(TimeZone.current.identifier), "date": .string(asked),
+            "appleCalendarAvailable": .bool(offset != nil), "events": .array(list),
+        ]
+        if offset == nil { answer["unavailableCause"] = "not_synced" }
+        return .object(answer)
     }
 
     private static func event(_ id: Int, _ title: String, from: Date, to: Date, allDay: Bool) -> JSONValue {
@@ -287,6 +308,9 @@ enum DemoDay {
             return .refuse(502, "no_draft")
         }
         let isNew = !world.day.isDrafted
+        if !world.day.isDrafted {
+            world.activity.approved(Id.draft, "Saved an email draft in Gmail", at: Date())
+        }
         world.day.isDrafted = true
         return .ok([
             "intentId": .string(Id.draft), "tier": "auto", "state": "executed", "kind": "email.draft",

@@ -91,6 +91,13 @@ enum DemoLibrary {
                         Ada
                         """, linked: ["demo-doc-room"]),
                 Document(
+                    id: "demo-text-dinner", name: "Sunday dinner", source: "messages", mime: "text/plain",
+                    type: nil, at: ago(1), text: """
+                        Kai: Dinner at ours on Sunday, bring the good olives.
+                        Ada: I'm in.
+                        Kai: Sam? Can you make it at 7?
+                        """, linked: []),
+                Document(
                     id: "demo-mail-marina", name: "Your slip next season", source: "gmail", mime: "message/rfc822",
                     type: nil, at: ago(3), text: """
                         Hello Sam,

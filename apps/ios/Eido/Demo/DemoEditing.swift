@@ -12,19 +12,9 @@ enum DemoEditing {
         if request.matches("GET", "/api/core/files/folders") {
             return .ok(["folders": ["Boat", "Boat/Insurance", "Workshop"], "truncated": false])
         }
-        if request.matches("GET", "/api/gate/connector-settings") {
-            return .ok(["connectors": [account("gmail", "sam@example.com", world.now), account("proton-mail", "sam@example.org", world.now)]])
-        }
         if request.matches("POST", "/api/core/extractions/*/confirm") {
             return .ok(["ok": true, "confirmedAt": demoStamp(world.now), "extractionConfirmed": true])
         }
         return nil
-    }
-
-    private static func account(_ name: String, _ address: String, _ now: Date) -> JSONValue {
-        [
-            "name": .string(name), "enabled": true, "pinnedAt": demoStamp(now), "scopes": [], "health": "healthy",
-            "consecutiveFailures": 0, "accountEmail": .string(address),
-        ]
     }
 }

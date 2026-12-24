@@ -361,7 +361,7 @@ final class AppModel {
                 if !keepingNotice { recoveryNotice = nil }
             } else {
                 recoveryWindow = nil
-                recoveryNotice = .ended
+                if !keepingNotice { recoveryNotice = .ended }
             }
         } catch {
             recoveryNotice = Self.recoveryNotice(for: error)

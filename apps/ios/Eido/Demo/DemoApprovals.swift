@@ -240,6 +240,25 @@ enum DemoApprovals {
     private static func settle(_ proposal: Proposal, isApproved: Bool, reason: String?, _ world: inout DemoWorld) {
         world.approvals.waiting.removeAll { $0.id == proposal.id }
         world.approvals.decided.append(Decided(proposal: proposal, isApproved: isApproved, reason: reason, at: Date()))
+        if isApproved {
+            world.activity.approved(proposal.id, did(proposal.kind), title: proposal.title, at: Date())
+        } else {
+            world.activity.rejected(proposal.id, title: proposal.title, reason: reason, at: Date())
+        }
+    }
+
+    /// What the record says of a change that ran, in the gate's words.
+    private static func did(_ kind: String) -> String {
+        switch kind {
+        case "email.send": "Sent an email"
+        case "email.draft": "Saved an email draft in Gmail"
+        case "email.trash": "Moved an email to the trash in Gmail"
+        case "calendar.create": "Sent a calendar invitation"
+        case "things.add_todo": "Added a to-do in Things"
+        case "things.schedule_todo": "Scheduled a to-do in Things"
+        case "confirm.field": "Confirmed a value"
+        default: "Made a change you approved"
+        }
     }
 
     private static func decide(_ proposal: Proposal, _ body: JSONValue, _ world: inout DemoWorld) -> DemoReply {

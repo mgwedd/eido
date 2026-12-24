@@ -160,7 +160,9 @@ struct APIClient: Sendable {
         let error: Detail
     }
 
+    /// Core sends `{"error": {"code": …}}` and the gate `{"code": …}`.
     private static func errorCode(in data: Data) -> String? {
-        try? JSONDecoder().decode(ErrorBody.self, from: data).error.code
+        (try? JSONDecoder().decode(ErrorBody.self, from: data).error.code)
+            ?? (try? JSONDecoder().decode(ErrorBody.Detail.self, from: data).code)
     }
 }

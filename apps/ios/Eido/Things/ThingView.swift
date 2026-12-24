@@ -9,7 +9,19 @@ struct ThingView: View {
     let session: Session
     let size: ThingSize
 
+    /// The things that scroll by themselves at full size, some with buttons pinned under the text.
+    private static let scrolling: Set<ThingKind> = [.day, .waiting, .done, .clean, .connections]
+
     var body: some View {
+        if size == .full, !Self.scrolling.contains(ref.kind) {
+            ScrollView { thing.padding(20) }
+        } else {
+            thing
+        }
+    }
+
+    @ViewBuilder
+    private var thing: some View {
         switch ref.kind {
         case .day: DayCard(session: session, size: size)
         case .waiting: WaitingCard(session: session, intent: ref.params["intent"], size: size)

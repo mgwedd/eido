@@ -92,6 +92,8 @@ enum ApprovalProblem: Error, Equatable, Sendable {
         case DeviceKeyError.keyMissing: self = .keyMissing
         case APIError.unreachable: self = sent ? .unconfirmed : .offline
         case APIError.invalidResponse: self = sent ? .unconfirmed : .refused
+        // The Mac failed while it was taking the decision, so what became of it is not known.
+        case APIError.http(let status, _) where sent && status >= 500: self = .unconfirmed
         case APIError.http(_, let code):
             switch code {
             case "already_decided": self = .alreadyDecided

@@ -311,9 +311,12 @@ enum DemoActivity {
         _ name: String, kind: String, payload: String, _ world: inout DemoWorld
     ) -> JSONValue {
         world.activity.proposals += 1
+        let id = "\(name)-\(world.activity.proposals)"
+        world.approvals.waiting.append(
+            DemoApprovals.Proposal(id: id, kind: kind, payload: payload, createdAt: Date()))
         let nonce = Data(repeating: UInt8(truncatingIfNeeded: world.activity.proposals), count: 32)
         return [
-            "intentId": .string("\(name)-\(world.activity.proposals)"), "kind": .string(kind), "origin": "reactive",
+            "intentId": .string(id), "kind": .string(kind), "origin": "reactive",
             "state": "pending", "payload": .string(payload),
             "payloadHash": .string(ApprovalChallenge.hash(of: payload)), "nonce": .string(Base64URL.encode(nonce)),
             "documentIds": [],

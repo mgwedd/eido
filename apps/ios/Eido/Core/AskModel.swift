@@ -112,6 +112,16 @@ final class AskModel {
         }
     }
 
+    /// Continues a stored chat: its questions take the place of those on screen, and the next one
+    /// goes to it. False while an answer is still coming.
+    func resume(_ conversation: Conversation) -> Bool {
+        guard !isPending else { return false }
+        restoreStarted = true
+        threadId = conversation.id
+        entries = Self.entries(from: conversation.turns)
+        return true
+    }
+
     /// Pairs each user turn with the assistant turn that answers it. A question with no answer, an
     /// answer with no question and digest turns are left out.
     static func entries(from turns: [Conversation.Turn]) -> [Entry] {
