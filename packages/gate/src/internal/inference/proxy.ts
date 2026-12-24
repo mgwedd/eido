@@ -14,6 +14,7 @@ import type {
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
+import type { VendorAnswer } from "../health/seen"
 import { apiError } from "../http"
 import type { Log, Reply } from "../http"
 import { allowAttempt } from "../rate-limit"
@@ -371,14 +372,46 @@ function isTimeout(error: unknown): boolean {
 }
 
 type Interpreted =
-  { ok: true; reply: VendorReply } | { ok: false; reason: FailureReason }
+  | { ok: true; reply: VendorReply }
+  | {
+      ok: false
+      reason: FailureReason
+      /** Set when only the owner can put it right with the vendor. */
+      owner?: "key_refused" | "no_credit"
+    }
+
+/**
+ * Whether a refusal is about the owner's key or the money behind it. The vendors say "no credit"
+ * differently: a 402, a 429 with `insufficient_quota`, or a 400 whose message names the credit
+ * balance. The text is only looked at for those words; it is never kept or logged.
+ */
+function ownerMustAct(
+  status: number,
+  text: string
+): "key_refused" | "no_credit" | undefined {
+  if (
+    status === 402 ||
+    (status === 429 && text.includes("insufficient_quota")) ||
+    (status === 400 && text.includes("credit balance is too low"))
+  )
+    return "no_credit"
+  return status === 401 || status === 403 || text.includes("API_KEY_INVALID")
+    ? "key_refused"
+    : undefined
+}
 
 /** A vendor's answer to a result: the status, then the body's shape. */
 function interpret(vendor: Vendor["vendor"], exchange: Exchange): Interpreted {
   if (exchange.kind === "timeout") return { ok: false, reason: "timeout" }
   if (exchange.kind === "error") return { ok: false, reason: "vendor_error" }
-  if (exchange.status < 200 || exchange.status >= 300)
-    return { ok: false, reason: "vendor_error" }
+  if (exchange.status < 200 || exchange.status >= 300) {
+    const owner = ownerMustAct(exchange.status, exchange.text)
+    return {
+      ok: false,
+      reason: "vendor_error",
+      ...(owner === undefined ? {} : { owner }),
+    }
+  }
   let body: unknown
   try {
     body = JSON.parse(exchange.text)
@@ -405,6 +438,8 @@ export type RemoteInferenceOptions = {
   fetch?: typeof fetch
   now?: () => number
   timeoutMs?: number
+  /** Told how each vendor answered, for the doctor. */
+  onVendor?: (vendor: InferenceVendor, answer: VendorAnswer) => void
   /** The rate windows; shared so tests can see them, otherwise one fresh map. */
   rate?: RateState
 }
@@ -631,6 +666,10 @@ export function createRemoteInference(
       })
       return failureReply(reason)
     }
+    options.onVendor?.(
+      provider.vendor,
+      outcome.result.ok ? "ok" : (outcome.result.owner ?? "failed")
+    )
     if (!outcome.result.ok) return failed(outcome.result.reason)
     const text = restore(outcome.text ?? outcome.result.reply.text)
     const { inputTokens, outputTokens } = outcome.result.reply

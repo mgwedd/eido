@@ -51,6 +51,7 @@ import {
   validateGateWebSessionKey,
 } from "@eido/schemas"
 import type {
+  Fact,
   GateAppleCalendarList,
   GateAppleEventList,
   GateAppleReminderList,
@@ -322,6 +323,22 @@ export function createAuditClient(options: IntentClientOptions): AuditClient {
         validateGateAuditRecordResult,
         "GateAuditRecordResult"
       ),
+  }
+}
+
+/** Tells the gate how core's own syncs are going, for the setup and the doctor (ADR 0024). */
+export type HealthClient = { report: (facts: readonly Fact[]) => Promise<void> }
+
+export function createHealthClient(options: IntentClientOptions): HealthClient {
+  const resolved = {
+    socketPath: options.socketPath,
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  }
+  return {
+    report: async (facts) => {
+      const answer = await call(resolved, "POST", "/health/facts", { facts })
+      if (answer.status !== 200) throw refusal(answer)
+    },
   }
 }
 

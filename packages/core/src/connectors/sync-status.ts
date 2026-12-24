@@ -17,32 +17,84 @@ export type SyncStatusRecorder = {
   synced: (name: string) => void
   /** A run that threw; only its fixed reason code is kept. */
   failed: (name: string, error: unknown) => void
+  /** A tick with nothing to read: not set up, not signed, or held back by the gate, which says so. */
+  idle: (name: string) => void
+}
+
+/** How a sync has been going, for the doctor. */
+export type SyncRecord = {
+  name: string
+  /** Failed runs since the last good one. */
+  failures: number
+  /** The last run's reason, while it failed. */
+  reason?: SyncFailureReason
+  /** The last tick found nothing to read. */
+  idle: boolean
+  /** When the last good run ended, or when the sync was started if there was none yet. */
+  since: number
+  /** How often this sync reads when all is well. */
+  everyMs: number
 }
 
 /**
- * Each connector's most recent sync outcome since core started, for `GET /connectors/sync-status`.
- * `name` is the gate's connector name. A run the gate's health check skipped is never recorded.
+ * Each connector's most recent sync outcome since core started, for `GET /connectors/sync-status`,
+ * and how each sync that was started has been going. `name` is the gate's connector name. A run the
+ * gate's health check skipped is never an outcome.
  */
 export function createSyncStatusBoard(now: () => Date = () => new Date()): {
   recorder: SyncStatusRecorder
   list: () => CoreApiConnectorSyncStatus["connectors"]
+  /** Names a sync that core has started, and how often it reads. */
+  started: (name: string, everyMs: number) => void
+  records: () => SyncRecord[]
 } {
   const rows = new Map<string, Row>()
+  const records = new Map<string, SyncRecord>()
+  const note = (name: string, change: (last: SyncRecord) => SyncRecord) => {
+    const last = records.get(name)
+    if (last !== undefined) records.set(name, change(last))
+  }
   return {
+    started: (name, everyMs) =>
+      records.set(name, {
+        name,
+        everyMs,
+        failures: 0,
+        idle: false,
+        since: now().getTime(),
+      }),
+    records: () => [...records.values()],
     recorder: {
-      synced: (name) =>
+      synced: (name) => {
         rows.set(name, {
           name,
           outcome: "synced",
           at: now().toISOString(),
-        }),
-      failed: (name, error) =>
+        })
+        note(name, ({ everyMs }) => ({
+          name,
+          everyMs,
+          failures: 0,
+          idle: false,
+          since: now().getTime(),
+        }))
+      },
+      failed: (name, error) => {
+        const reason = syncFailureReason(error)
         rows.set(name, {
           name,
           outcome: "failed",
           at: now().toISOString(),
-          reason: syncFailureReason(error),
-        }),
+          reason,
+        })
+        note(name, (last) => ({
+          ...last,
+          failures: last.failures + 1,
+          reason,
+          idle: false,
+        }))
+      },
+      idle: (name) => note(name, (last) => ({ ...last, idle: true })),
     },
     list: () => [...rows.values()].sort((a, b) => a.name.localeCompare(b.name)),
   }

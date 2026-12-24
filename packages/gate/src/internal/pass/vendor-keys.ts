@@ -6,6 +6,7 @@ import type {
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
+import type { Seen } from "../health/seen"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import type { Vault } from "../vault/vault"
 import { PassError } from "./pass-cli"
@@ -25,6 +26,8 @@ export type VendorKeySource = {
   db: DatabaseSync
   vault?: Vault
   pass?: PassCli
+  /** Keeps how the last read from Pass went. */
+  seen?: Pick<Seen, "pass">
 }
 
 const reasonFor = (vendor: InferenceVendor) =>
@@ -32,7 +35,7 @@ const reasonFor = (vendor: InferenceVendor) =>
 
 /** Reads one signed reference and writes its audit row: which reference and a word, never the value. */
 async function readKey(
-  { db, pass }: VendorKeySource,
+  { db, pass, seen }: VendorKeySource,
   reference: PassKeyReference,
   reason: string
 ): Promise<{ status: CheckStatus; key?: string }> {
@@ -49,6 +52,7 @@ async function readKey(
         status: error instanceof PassError ? error.code : "not_readable",
       }
     }
+  if (seen !== undefined) seen.pass = found.status
   append(db, {
     actor: "gate",
     action: "pass.read",

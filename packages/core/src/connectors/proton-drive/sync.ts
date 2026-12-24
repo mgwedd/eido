@@ -7,6 +7,7 @@ import { writeQueueFor } from "../../db/write-queue"
 import { getCursor, ingestBatch } from "../../index/index"
 import type { DocumentHeadChange, IndexedDocument } from "../../index/index"
 import type { Parser } from "../../parsers/index"
+import type { SyncStatusRecorder } from "../sync-status"
 import { pdfText } from "../files/pdf"
 import { classifyFileMime, normalizeTextBody, TEXT } from "../files/reads"
 
@@ -16,7 +17,7 @@ import { classifyFileMime, normalizeTextBody, TEXT } from "../files/reads"
 // other clients not to poll. A folder that is no longer signed leaves the index on the next tick.
 
 export const PROTON_DRIVE = "proton-drive"
-const LIST_EVERY_MS = 6 * 60 * 60_000
+export const LIST_EVERY_MS = 6 * 60 * 60_000
 const RETRY_AFTER_MS = 30 * 60_000
 /** Committed at a time, so a long first sync keeps what it has when it is cut short. */
 const BATCH_FILES = 20
@@ -80,6 +81,7 @@ export function createProtonDriveSync(deps: {
   parser: Pick<Parser, "parseBytes"> | undefined
   entityId: () => Promise<string | undefined>
   onIngested: (documents: readonly IndexedDocument[]) => void
+  syncStatus?: SyncStatusRecorder
   log: (event: string, fields: Record<string, string | number>) => void
   now?: () => number
 }): ProtonDriveSync {
@@ -235,6 +237,8 @@ export function createProtonDriveSync(deps: {
           [],
           indexed(folder).map((file) => removed(folder, file))
         )
+    if (signed.length === 0) deps.syncStatus?.idle(PROTON_DRIVE)
+    let listed = false
     for (const folder of signed) {
       const { listedAt } = cursorOf(getCursor(db, PROTON_DRIVE, folder)?.cursor)
       const due =
@@ -243,12 +247,17 @@ export function createProtonDriveSync(deps: {
       try {
         await syncFolder(folder)
         retryAt.delete(folder)
+        listed = true
       } catch (error) {
         if (stopped) return
         retryAt.set(folder, now() + RETRY_AFTER_MS)
+        deps.syncStatus?.failed(PROTON_DRIVE, error)
         deps.log("proton_drive_sync_failed", { reason: word(error) })
       }
     }
+    // A folder that waits to be tried again is not made good by another that was read.
+    if (listed && !signed.some((folder) => retryAt.has(folder)))
+      deps.syncStatus?.synced(PROTON_DRIVE)
   }
 
   return {

@@ -33,6 +33,8 @@ export type PushOptions = {
    * retry rules. APNs sends no probes: a probe's receipt comes from a service worker.
    */
   apns?: ApnsSender
+  /** Told what each alert came to, when there was a device to send it to. */
+  onAlert?: (result: AlertResult) => void
 }
 
 /** A probe measures delivery within 60 seconds (#40), so the push service drops a later one. */
@@ -142,7 +144,7 @@ function mayWorkLater(delivery: Delivery): boolean {
 }
 
 /** What one alert came to: a push service took it, none did but one may later, or none will. */
-type AlertResult = "taken" | "later" | "nobody"
+export type AlertResult = "taken" | "later" | "nobody"
 
 /**
  * The audit action's tail for a send: the outcome, then the push service's status ("error" when
@@ -396,9 +398,13 @@ export function createPushNotifier(options: PushOptions) {
         deliveries.push(
           await deliverApns(target, APNS_CATEGORY[type], apnsId, current, type)
         )
-    if (deliveries.some((delivery) => delivery.outcome === "sent"))
-      return "taken"
-    return deliveries.some(mayWorkLater) ? "later" : "nobody"
+    const result = deliveries.some((delivery) => delivery.outcome === "sent")
+      ? "taken"
+      : deliveries.some(mayWorkLater)
+        ? "later"
+        : "nobody"
+    if (deliveries.length > 0) options.onAlert?.(result)
+    return result
   }
 
   /**

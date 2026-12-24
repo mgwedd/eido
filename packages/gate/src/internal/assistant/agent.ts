@@ -33,10 +33,29 @@ export type AssistantAgentOptions = {
   toolsFingerprint?: () => string
   log: Log
   fetch?: typeof fetch
+  now?: () => number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
-export type AssistantAgent = { stop: () => Promise<void> }
+/** How the link to the relay stands; the same words as in the log. */
+export type AssistantLinkState =
+  | "starting"
+  | "connected"
+  | "no_token"
+  | "token_unreadable"
+  | "token_refused"
+  | "relay_unreachable"
+
+export type AssistantStatus = {
+  state: AssistantLinkState
+  /** When the assistant last asked for anything; absent when it has not since the gate started. */
+  lastCallAt?: number
+}
+
+export type AssistantAgent = {
+  stop: () => Promise<void>
+  status: () => AssistantStatus
+}
 
 function relayBase(setting: AssistantAgentOptions["setting"]): string {
   const host = setting.host === "::1" ? "[::1]" : setting.host
@@ -101,8 +120,13 @@ export function startAssistantAgent(
   const sleep = options.sleep ?? defaultSleep
   const base = relayBase(options.setting)
   const abort = new AbortController()
-  let lastState = ""
-  const note = (state: string, fields: Record<string, string> = {}) => {
+  const now = options.now ?? Date.now
+  let lastState: AssistantLinkState = "starting"
+  let lastCallAt: number | undefined
+  const note = (
+    state: AssistantLinkState,
+    fields: Record<string, string> = {}
+  ) => {
     if (state === lastState) return
     lastState = state
     options.log(`assistant.${state}`, fields)
@@ -225,6 +249,7 @@ export function startAssistantAgent(
         if (!Array.isArray(body)) throw new Error("poll body is not a list")
         // Answer in the background so the next poll is not held up by a slow read.
         for (const message of body) {
+          lastCallAt = now()
           void answer(token, message).catch((error: unknown) => {
             options.log("assistant.answer_failed", { reason: reason(error) })
           })
@@ -255,5 +280,9 @@ export function startAssistantAgent(
       abort.abort()
       await running
     },
+    status: () => ({
+      state: lastState,
+      ...(lastCallAt === undefined ? {} : { lastCallAt }),
+    }),
   }
 }

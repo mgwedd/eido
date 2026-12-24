@@ -6,6 +6,10 @@ import {
   validateStackLoginItem,
   validateStackModelList,
   validateStackSettings,
+  validateStackSetup,
+  type SetupRecordRequest,
+  type SetupRepairRequest,
+  type SetupSettingsRequest,
   type StackDoctorReport,
   type StackError,
   type StackJobRequest,
@@ -14,6 +18,7 @@ import {
   type StackModelList,
   type StackSettings,
   type StackSettingsWrite,
+  type StackSetup,
   type ValidationResult,
 } from "@eido/schemas"
 
@@ -65,11 +70,20 @@ export type SupervisorClient = {
   loginItem: () => Promise<StackLoginItem>
   setLoginItem: (enabled: boolean) => Promise<StackLoginItem>
   writeSettings: (write: StackSettingsWrite) => Promise<StackSettings>
+  /** What the Mac knows by itself, for the guided setup and the doctor (ADR 0024). */
+  setup: () => Promise<StackSetup>
+  recordSetup: (record: SetupRecordRequest) => Promise<StackSetup>
+  /** Resolves on 202: what reads the settings is started again afterwards. */
+  changeSettings: (settings: SetupSettingsRequest) => Promise<StackSetup>
+  /** Resolves on 202 as the repair begins. */
+  repair: (repair: SetupRepairRequest) => Promise<StackSetup>
 }
 
 type Answer = { status: number; body: unknown }
 
 const DEFAULT_TIMEOUT_MS = 2000
+/** The supervisor looks at several things on the Mac before it answers these. */
+const SETUP_TIMEOUT_MS = 10_000
 
 function call(
   options: Required<SupervisorClientOptions>,
@@ -155,6 +169,23 @@ export function createSupervisorClient(
     socketPath: options.socketPath,
     timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   }
+  const setup = async (
+    method: "GET" | "POST",
+    path: string,
+    status: number,
+    body?: unknown
+  ) =>
+    check(
+      await call(
+        { ...resolved, timeoutMs: options.timeoutMs ?? SETUP_TIMEOUT_MS },
+        method,
+        path,
+        body
+      ),
+      status,
+      validateStackSetup,
+      "StackSetup"
+    )
   const jobs = async (
     verb: "start" | "stop" | "restart",
     names: StackJobRequest["names"]
@@ -232,5 +263,10 @@ export function createSupervisorClient(
         validateStackSettings,
         "StackSettings"
       ),
+    setup: () => setup("GET", "/setup", 200),
+    recordSetup: (record) => setup("POST", "/setup/records", 200, record),
+    changeSettings: (settings) =>
+      setup("POST", "/setup/settings", 202, settings),
+    repair: (repair) => setup("POST", "/setup/repairs", 202, repair),
   }
 }
