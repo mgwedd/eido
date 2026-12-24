@@ -457,12 +457,14 @@ export {
   holdsPassword,
   maskText,
   maskedText,
+  secretsOf,
   sensitiveText,
 } from "./access/mask"
 export type {
   AccessSegment,
   HiddenKind,
   MaskOptions,
+  MaskedItem,
   PrivateStretch,
 } from "./access/mask"
 export { readsAsAddress } from "./access/exact"

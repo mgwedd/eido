@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { containsAddress } from "@eido/gate"
 import type { GateAssistantReplyTracking } from "@eido/schemas"
+import { itemWithoutSecrets } from "../access/text"
 import { counterpartyReader } from "../index/counterparty"
 import type { ReplyDirection } from "../index/counterparty"
 
@@ -28,9 +29,13 @@ function ageDays(occurredAt: string | null, now: Date): number | null {
   return Math.max(0, Math.floor((now.getTime() - at) / DAY_MS))
 }
 
-function subjectOf(title: string | null): string | null {
-  const subject = title?.trim()
-  return subject === undefined || subject === "" || containsAddress(subject)
+/** The subject, without a password that it or the mail gives away. */
+function subjectOf(title: string | null, body: string | null): string | null {
+  const subject = itemWithoutSecrets({
+    title: title ?? "",
+    text: body ?? "",
+  }).title.trim()
+  return subject === "" || containsAddress(subject)
     ? null
     : subject.slice(0, MAX_SUBJECT)
 }
@@ -46,7 +51,7 @@ export function replyTracking(
 ): GateAssistantReplyTracking {
   const rows = db
     .prepare(
-      `SELECT o.direction, o.party, o.doc_id, dt.title, dt.occurred_at
+      `SELECT o.direction, o.party, o.doc_id, dt.title, dt.body, dt.occurred_at
        FROM obligations o
        JOIN documents d ON d.sha256 = o.doc_id
        LEFT JOIN document_text dt ON dt.sha256 = d.sha256
@@ -77,7 +82,7 @@ export function replyTracking(
           text(row, "party"),
           direction
         ),
-        subject: subjectOf(text(row, "title")),
+        subject: subjectOf(text(row, "title"), text(row, "body")),
         days,
         sensitive: sensitive(String(row["doc_id"])),
       })

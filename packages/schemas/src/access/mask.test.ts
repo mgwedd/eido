@@ -160,6 +160,71 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ).not.toContain(secret)
   })
 
+  it.each([
+    // Only the text says what the word in the title is, and the other way round.
+    ["Re: velvetharbor for the cabin", "The wifi password is velvetharbor."],
+    ["Wifi password: velvetharbor", "Use VelvetHarbor for the guests."],
+    ["Wifi password cabin", "velvetharbor"],
+    ["velvetharbor", "password:\u200B velvetharbor"],
+    ["velvetharbor", "The password is\u200Bvelvetharbor"],
+    ["Code 482913", "Your sign-in code is 482 913, or 482913."],
+    // Where the password ends is a guess, so each of these is one.
+    ["velvetharbor", "The wifi password is velvetharbor for the whole cabin."],
+    ["velvetharbor", "Password: velvetharbor (guest network)"],
+    ["velvetharbor", "Password: velvetharbor see you soon"],
+    ["velvetharbor", ["https://dana", "velvetharbor@site.example"].join(":")],
+    ["482913", "Password: 482913 see you soon"],
+    [
+      "Re: velvetharbor in may",
+      "The password is velvetharbor in may for the cabin, ok?",
+    ],
+  ])(
+    "invariant: hides a password in every part of an item, %j over %j",
+    (title, text) => {
+      const item = [{ text: title }, { text, under: title }]
+      const options = { hide: [], terms, item }
+      const parts = [
+        maskedText(maskText(title, options)),
+        maskedText(maskText(text, { ...options, under: title })),
+      ]
+      expect(parts.join("\n")).not.toMatch(/velvetharbor|482913/i)
+    }
+  )
+
+  it("invariant: hides a password said again without the words after it", () => {
+    expect(
+      mask(
+        "The wifi password is velvetharbor for the cabin.\nI told Ada velvetharbor too.",
+        []
+      )
+    ).not.toContain("velvetharbor")
+  })
+
+  it.each([
+    ["Reset the password for Harbor", "Do it before Friday, then tell Ada."],
+    ["Call the bank under a new name", "The password is under the mat."],
+    ["Write to Dana", "The password was written on the wall."],
+    ["Ask about the bank password", "ask for dana at the desk"],
+  ])("leaves the title %j alone over %j", (title, text) => {
+    const item = [{ text: title }, { text, under: title }]
+    expect(maskText(title, { hide: [], terms, item })).toEqual([
+      { text: title },
+    ])
+  })
+
+  it.each(["Yes.", "Yesterday.", "No", "March"])(
+    "leaves the plain answer %j to a question about a password",
+    (answer) => {
+      expect(
+        maskText(answer, {
+          hide: [],
+          terms,
+          under: "When did Dana change the wifi password?",
+        })
+      ).toEqual([{ text: answer }])
+    }
+  )
+
   it("leaves a sentence under such a title", () => {
     const text = "Ask Dana, who set it up. It is on the router."
     expect(

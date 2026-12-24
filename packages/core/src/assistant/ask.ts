@@ -115,7 +115,10 @@ export async function assistantAsk(
     if (repeatsMaterial(result.answer, material)) return nothing("withheld")
     return {
       status: "answered",
-      answer: withoutSecrets(result.answer).slice(0, ANSWER_MAX),
+      answer: withoutSecrets(result.answer, { under: question }).slice(
+        0,
+        ANSWER_MAX
+      ),
       used: sources.used(documents),
     }
   } finally {

@@ -98,7 +98,13 @@ const PASSWORD_WORD =
 
 /** What mail about a password says of it ("your password was changed") without giving one. */
 const NOT_A_PASSWORD =
-  /^(?:about|again|also|already|always|an|any|being|changed|correct|created|due|encrypted|expired|expiring|for|going|hidden|incorrect|invalid|just|kept|long|lost|missing|needed|never|no|not|now|ok|okay|only|out|please|private|protected|recently|removed|required|reset|safe|same|secret|secure|sent|set|still|stolen|stored|strong|successfully|temporary|that|the|too|unchanged|updated|used|valid|weak|what|wrong|your)[.!?]*$/iu
+  /^(?:about|again|also|already|always|an|any|being|changed|correct|created|due|encrypted|expired|expiring|for|going|hidden|here|in|incorrect|inside|invalid|just|kept|long|lost|missing|needed|never|no|not|now|ok|okay|on|only|out|please|private|protected|recently|removed|required|reset|safe|same|secret|secure|sent|set|still|stolen|stored|strong|successfully|taped|temporary|that|the|there|too|unchanged|under|updated|used|valid|weak|what|with|written|wrong|yes|your)[.!?]*$/iu
+
+/** A word that answers another question about a password: "Did Dana send it?" "Yes." */
+const PLAIN_ANSWER = new RegExp(
+  `^(?:yes|no|nope|none|nobody|never|unknown|today|yesterday|tomorrow|tonight|(?:mon|tues|wednes|thurs|fri|satur|sun)day|${MONTH})[.!]?$`,
+  "iu"
+)
 
 /**
  * An amount, a full date or a time beside the word "code" is just that: no part of it is one. "CAD
@@ -215,7 +221,8 @@ function secretsBeside(text: string, under: string): Span[] {
       if (
         /^\S{3,80}$|^[\p{Ll}\d-]{2,20}(?:[ ,]{1,2}[\p{Ll}\d-]{2,20}){1,29}$/u.test(
           part.trim()
-        )
+        ) &&
+        !PLAIN_ANSWER.test(part.trim())
       )
         found.push({ start: at, end: at + part.trimEnd().length })
 
@@ -260,25 +267,73 @@ function bare(value: string): string {
   return value.slice(from, to)
 }
 
+/** Where a sentence goes on after a password: "is x for the cabin". */
+const GOES_ON =
+  /\s+(?:[-\u2013\u2014(|]|(?:and|or|but|for|so|if|please|thanks|then|when|because|on|in|at|to|until|which|that|now|you|we|i|it|is|was|the|a|by|from|with|today|tonight|tomorrow|here|there|still|again)(?![\p{L}\p{N}]))/iu
+
 /**
- * The same passwords wherever else the text has them, in any case. A value is looked for only where
- * the rarest of its words stands, and only near what is not found yet, since a text can hold
- * thousands of passwords.
+ * A password someone wrote down, and its first word, and what stands before the sentence goes on:
+ * where it ends is a guess, and it may stand elsewhere without the rest.
  */
-function repeats(text: string, found: readonly Span[]): Span[] {
-  const values = new Set(
-    found
-      .flatMap(({ start, end }) => {
-        const value = text.slice(start, end)
-        return [value, bare(value)]
-      })
-      .filter(
-        (value) =>
-          (value.length > 3 ||
-            (value.length === 3 && !/^\p{L}+$/u.test(value))) &&
-          !NOT_A_PASSWORD.test(value)
-      )
+function readings(text: string, { start, end }: Span): Span[] {
+  const value = text.slice(start, end)
+  const lengths = [/\s/u, GOES_ON].map(
+    (ends) => value.split(ends, 1)[0]?.length
   )
+  return [value.length, ...lengths].map((length = 0) => ({
+    start,
+    end: start + length,
+  }))
+}
+
+/** What was found, as values to look for elsewhere: too short or too plain a word is not one. */
+const valuesOf = (text: string, found: readonly Span[]): string[] =>
+  found
+    .flatMap(({ start, end }) => {
+      const value = text.slice(start, end)
+      return [value, bare(value)]
+    })
+    .filter(
+      (value) =>
+        (value.length > 3 ||
+          (value.length === 3 && !/^\p{L}+$/u.test(value))) &&
+        !NOT_A_PASSWORD.test(value)
+    )
+
+/** All that is known of an item: its title, its text, each with the title it stands under. */
+export type MaskedItem = readonly { text: string; under?: string }[]
+
+const itemValues = new WeakMap<MaskedItem, readonly string[]>()
+
+/**
+ * Every password an item gives away in any part of it. Only the text may say that a word in the
+ * title is one, or the other way round, so each part of an item is masked with all of them.
+ */
+export function secretsOf(item: MaskedItem): readonly string[] {
+  const known = itemValues.get(item)
+  if (known !== undefined) return known
+  const values = item.flatMap(({ text, under = "" }) =>
+    // Folding can join a password to the word before it, so the text as given is read too.
+    [...new Set([foldText(text), text])].flatMap((form) =>
+      valuesOf(form, secretsIn(form, foldText(under)))
+    )
+  )
+  const each = [...new Set(values.map((value) => foldText(value)))]
+  itemValues.set(item, each)
+  return each
+}
+
+/**
+ * The same passwords wherever else the text has them, in any case, and those `given` by the rest of
+ * its item. A value is looked for only where the rarest of its words stands, and only near what is
+ * not found yet, since a text can hold thousands of passwords.
+ */
+function repeats(
+  text: string,
+  found: readonly Span[],
+  given: readonly string[]
+): Span[] {
+  const values = new Set([...valuesOf(text, found), ...given])
   // Some letters change length in lower case, and places would shift.
   const lower = text.toLowerCase()
   const searched = lower.length === text.length ? lower : text
@@ -327,18 +382,29 @@ function repeats(text: string, found: readonly Span[]): Span[] {
   return again
 }
 
-/** Every secret in a folded text, in order. Those that overlap or touch are one. */
-export function findSecrets(text: string, under: string): Span[] {
-  const found = [
-    secretsSaid(text),
+/** Every secret a text gives away by itself, or under its title. They can overlap. */
+const secretsIn = (text: string, under: string): Span[] =>
+  [
+    secretsSaid(text).flatMap((said) => readings(text, said)),
     signInLinks(text),
     keyBlocks(text),
     ...KEYS.map((pattern) => placesOf(text, pattern)),
     secretsBeside(text, under),
   ].flat()
+
+/**
+ * Every secret in a folded text, in order. Those that overlap or touch are one. `given` are the
+ * passwords the rest of its item gives away.
+ */
+export function findSecrets(
+  text: string,
+  under: string,
+  given: readonly string[] = []
+): Span[] {
+  const found = secretsIn(text, under)
   const joined: Span[] = []
   for (const { start, end } of found
-    .concat(repeats(text, found))
+    .concat(repeats(text, found, given))
     .sort((a, b) => a.start - b.start)) {
     const last = joined.at(-1)
     if (last !== undefined && start <= last.end)

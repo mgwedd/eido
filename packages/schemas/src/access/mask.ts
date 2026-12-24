@@ -9,7 +9,8 @@ import {
   nameWords,
 } from "./exact"
 import type { Found, PrivateLabel } from "./exact"
-import { findSecrets } from "./mask-secrets"
+import { findSecrets, secretsOf } from "./mask-secrets"
+import type { MaskedItem } from "./mask-secrets"
 import {
   MONEY,
   MONTH,
@@ -20,7 +21,8 @@ import {
 } from "./mask-text"
 import type { Span } from "./mask-text"
 
-export { holdsPassword } from "./mask-secrets"
+export { holdsPassword, secretsOf } from "./mask-secrets"
+export type { MaskedItem } from "./mask-secrets"
 export { foldText, sentences } from "./mask-text"
 
 // Takes the hidden kinds out of a text before a reader outside the Mac gets it (ADR 0023). The
@@ -43,6 +45,11 @@ export type MaskOptions = {
    * that the number is one.
    */
   under?: string
+  /**
+   * Every part of the item the text is a part of. A password that only another part gives away is
+   * hidden here too: "Re: x" over "the wifi password is x". Hand in the same list for each part.
+   */
+  item?: MaskedItem
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
 }
@@ -304,6 +311,7 @@ function findAll(raw: string, options: MaskOptions) {
   const { text } = folded
   const hidden = new Set<AccessHide>(options.hide)
   const under = foldText(options.under ?? "")
+  const given = options.item === undefined ? [] : secretsOf(options.item)
   const find = exactFinder({
     hide: hidden,
     names: options.names ?? [],
@@ -329,7 +337,7 @@ function findAll(raw: string, options: MaskOptions) {
   return {
     folded,
     guesses: both((form) => guessesIn(form, options)),
-    secrets: both((form) => findSecrets(form, under)),
+    secrets: both((form) => findSecrets(form, under, given)),
     /** What has a label, whole; `more` is joined with what it overlaps. */
     exact: (more: readonly Found[] = []) =>
       joined([...exact, ...more]).filter(

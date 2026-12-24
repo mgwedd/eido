@@ -1,4 +1,5 @@
 import { maskText, maskedText } from "@eido/schemas"
+import type { MaskOptions, MaskedItem } from "@eido/schemas"
 
 // How a text is made safe and short before anything outside this folder sees it.
 
@@ -9,8 +10,38 @@ export const MAX_TEXT = 120_000
  * The text without the passwords and sign-in codes in it. Everything this folder hands to a model
  * or to the gate goes through it first, so no summary, topic or answer can hold one.
  */
-export const withoutSecrets = (text: string): string =>
-  maskedText(maskText(text.slice(0, MAX_TEXT), { hide: [], terms: {} }))
+export const withoutSecrets = (
+  text: string,
+  part: Pick<MaskOptions, "under" | "item"> = {}
+): string =>
+  maskedText(
+    maskText(text.slice(0, MAX_TEXT), { hide: [], terms: {}, ...part })
+  )
+
+export type TitledText = { title: string; text: string }
+
+/** Every part of an item, so what one of them gives away is hidden in all of them. */
+export const partsOf = (
+  { title, text }: TitledText,
+  ...more: readonly string[]
+): MaskedItem => [
+  { text: title.slice(0, MAX_TEXT) },
+  ...[text, ...more].map((part) => ({
+    text: part.slice(0, MAX_TEXT),
+    under: title,
+  })),
+]
+
+/** The title and the text of one item, each without what either of them gives away. */
+export function itemWithoutSecrets(
+  { title, text }: TitledText,
+  item = partsOf({ title, text })
+): TitledText {
+  return {
+    title: withoutSecrets(title, { item }),
+    text: withoutSecrets(text, { under: title, item }),
+  }
+}
 
 /** What stands where something was taken out, as `maskedText` writes it. */
 export const HIDDEN = "[hidden]"
