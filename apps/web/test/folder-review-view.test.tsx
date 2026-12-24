@@ -191,7 +191,7 @@ describe("reviewing", () => {
     gate({ [LIST]: () => new Response("{}", { status: 500 }) })
     await render()
     expect(alertText()).toBe(
-      "Could not read the allowed folders from the gate."
+      "The allowed folders could not be read."
     )
   })
 
@@ -346,7 +346,7 @@ describe("a list that only got shorter", () => {
   test("says so when the gate cannot be reached, and that nothing changed", async () => {
     await openShorter({})
     await click(button(/^Save$/))
-    expect(alertText()).toBe("The gate did not answer. Nothing changed.")
+    expect(alertText()).toBe("No answer from your Mac. Nothing changed.")
   })
 })
 

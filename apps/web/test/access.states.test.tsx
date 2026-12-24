@@ -59,7 +59,7 @@ describeStates("Who gets what", [
     state: "gate unreachable",
     render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "network-failure" },
-    settle: regionSays(ACCESS_ALERT, "Your"),
+    settle: regionSays(ACCESS_ALERT, "No answer"),
     role: "alert",
     message: "No answer from your Mac. Check that Tailscale is connected.",
   },
