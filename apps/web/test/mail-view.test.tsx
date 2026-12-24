@@ -433,6 +433,16 @@ describe("Archive all", () => {
     expect(passkey).not.toHaveBeenCalled()
   })
 
+  test("one the gate refused archives nothing", async () => {
+    const passkey = signs()
+    await openPage({
+      [ARCHIVE]: coreError(422, "gate_refused"),
+    })
+    await click(ALL)
+    await shows("The gate did not take this. Nothing was changed.")
+    expect(passkey).not.toHaveBeenCalled()
+  })
+
   test("a cancelled passkey leaves it waiting, to approve or discard", async () => {
     cancels()
     await openPage({
@@ -517,7 +527,40 @@ describe("Archive all", () => {
   })
 })
 
+test("only mail known to be unread is marked: unknown is neither read nor unread", async () => {
+  const [row] = mailList.people
+  if (row === undefined) throw new Error("no people row")
+  await openPage({
+    "GET /api/core/mail": {
+      ...mailList,
+      people: [
+        { ...row, documentId: DOCS.letter, unread: true },
+        { ...row, documentId: DOCS.news, unread: null },
+      ],
+      notImportant: [],
+    },
+  })
+  const text = (id: string) =>
+    document.querySelector(`[data-mail-row="${id}"]`)?.textContent
+  expect(text(DOCS.letter)).toContain("(unread)")
+  expect(text(DOCS.news)).toContain(row.subject)
+  expect(text(DOCS.news)).not.toMatch(/\bread\b|unread/i)
+})
+
 describe("Not important", () => {
+  test("is not offered for mail that names no sender", async () => {
+    await openPage({
+      "GET /api/core/mail": {
+        ...mailList,
+        others: [
+          { ...shopSender, name: null, address: "unknown", archivable: 0 },
+        ],
+      },
+    })
+    expect(says("Unknown sender")).toBe(true)
+    expect(control("Not important, Unknown sender")).toBeUndefined()
+  })
+
   const SENDERS = "PUT /api/core/mail/senders"
 
   test("moves the sender to the closed last group, where it can be undone", async () => {

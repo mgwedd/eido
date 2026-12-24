@@ -226,6 +226,8 @@ export function changeFailure(reason: MailFailure): string {
       return "The connector is paused."
     case "gate_unavailable":
       return "Can't reach the gate. Try again."
+    case "gate_refused":
+      return "The gate did not take this. Nothing was changed."
     case "busy":
       return "Eido is busy. Try again in a moment."
     default:
@@ -243,6 +245,7 @@ export function replyFailure(reason: MailFailure): string {
     case "connector_paused":
       return "The connector is paused. Nothing was sent."
     case "busy":
+    case "rate_limited":
       return "Too many replies this hour. Nothing was sent. Try again later."
     case "no_draft":
       return "The gate did not take this reply. Nothing was sent."

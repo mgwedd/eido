@@ -31,6 +31,7 @@ import {
   countOf,
   dueLabel,
   messageDay,
+  isUnnamed,
   senderName,
   waitingAge,
 } from "@/lib/mail/labels"
@@ -348,7 +349,7 @@ function SenderRow({
             </Button>
           )
         ) : null}
-        {sender.own || state.step !== "idle" ? null : (
+        {sender.own || isUnnamed(sender) || state.step !== "idle" ? null : (
           <>
             {canArchive ? <span aria-hidden>·</span> : null}
             <Button
@@ -527,7 +528,7 @@ export function MailGroups({
           <ul>
             {others.map((sender) => (
               <SenderRow
-                key={sender.address}
+                key={`${sender.own ? "own" : "from"}:${sender.address}`}
                 {...shared}
                 sender={sender}
                 open={sender.newest.documentId === openDoc}
@@ -555,7 +556,7 @@ export function MailGroups({
             <ul>
               {notImportant.map((sender) => (
                 <NotImportantRow
-                  key={sender.address}
+                  key={`${sender.own ? "own" : "from"}:${sender.address}`}
                   sender={sender}
                   offline={signing.offline}
                   onChanged={onChanged}

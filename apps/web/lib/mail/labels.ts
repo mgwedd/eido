@@ -109,10 +109,17 @@ export function dueLabel(day: string, now: Date): string {
 export const countOf = (count: number, one: string): string =>
   `${count} ${one}${count === 1 ? "" : "s"}`
 
+/** Whether a sender row is for mail that names no sender. Core cannot mark it: it has no address. */
+export const isUnnamed = (sender: Pick<CoreApiMailSender, "address">) =>
+  sender.address === "unknown"
+
 export function senderName(
   sender: CoreApiMailRow["sender"] | CoreApiMailSender
 ): string {
-  return sender.name ?? sender.address ?? "Unknown sender"
+  if (sender.name !== null) return sender.name
+  return sender.address === null || isUnnamed({ address: sender.address })
+    ? "Unknown sender"
+    : sender.address
 }
 
 type Related = CoreApiReplyPreparation["related"][number]

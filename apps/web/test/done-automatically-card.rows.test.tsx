@@ -47,7 +47,11 @@ test("falls back to the action in words when the row has no description", () => 
 
 test("says the day with the time, and shows no id", () => {
   const markup = html("Marked 4 messages read in Gmail")
-  expect(markup).toMatch(/<time[^>]*>[^<]*18[^<]*, [^<]*:04/)
+  // 09:04 UTC on the 18th is still the 17th west of UTC-9.
+  const day = new Date("2026-10-18T09:04:12.000Z").getDate()
+  expect(markup).toMatch(
+    new RegExp(`<time[^>]*>[^<]*\\b${day}\\b[^<]*, [^<]*:04`)
+  )
   expect(markup).not.toContain("credential-1")
 })
 
