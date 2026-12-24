@@ -12,7 +12,9 @@ import type {
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createApiHandler } from "../api/handler"
-import { ledgerFixture } from "../ledger/ledger.test-support"
+import { markSentComplete, recordSentMail } from "../connectors/mail/sent"
+import { mail, sha } from "../context/context.test-support"
+import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import type { LedgerFixture } from "../ledger/ledger.test-support"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import {
@@ -20,9 +22,11 @@ import {
   layer,
   line,
   personGroup,
+  senderGroup,
   topicGroup,
 } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
+import { createSenderReader } from "./senders"
 import { tryAccess } from "./try"
 
 let fixture: LedgerFixture
@@ -59,7 +63,13 @@ const handlerFor = (model: FakeModel | undefined) =>
       ? {}
       : {
           tryAccess: (body, signal) =>
-            tryAccess(body, model, SENSITIVE_TERMS, signal),
+            tryAccess(
+              body,
+              model,
+              SENSITIVE_TERMS,
+              createSenderReader(fixture.db, () => new Set()),
+              signal
+            ),
         }),
   })
 
@@ -113,6 +123,20 @@ function dump(db: DatabaseSync): string {
   )
 }
 
+/** A mail the owner sent to Dana, stored but not yet named as sent. */
+const ingestMail = (): string[] =>
+  addDocs(fixture.db, [
+    {
+      ...mail({ id: "sent", date: "2030-01-05T08:00:00.000Z", body: "Hi" }),
+      addresses: [
+        { role: "from", address: "owner@example.net" },
+        { role: "to", address: "dana@example.com" },
+      ],
+      mailFacts: { listUnsubscribe: false },
+      entityId: fixture.property.id,
+    },
+  ])
+
 describe("POST /access/try", () => {
   it("runs the real judging, summing up, deciding and hiding", async () => {
     const model = fakeModel({
@@ -164,6 +188,29 @@ describe("POST /access/try", () => {
     expect(
       await answer(fakeModel(), request(rules, { who: "Dana Whitlock" }))
     ).toMatchObject({ see: 100, gets: "view" })
+  })
+
+  it("goes by what the owner did with the sender, not by what the bench says of them", async () => {
+    const rules = layer(
+      [
+        line("area:email", 45),
+        line("group:known", 100),
+        line("group:stranger", 0),
+      ],
+      [senderGroup("known", ["written"]), senderGroup("stranger", ["new"])]
+    )
+    const see = async (who: string) =>
+      (await answer(fakeModel(), request(rules, { who }))).see
+    // Nothing is known of them before sent mail was read through, so a stranger's line closes.
+    ingestMail()
+    expect(await see("Dana <dana@example.com>")).toBe(0)
+    markSentComplete(fixture.db, "gmail")
+    expect(await see("Dana <dana@example.com>")).toBe(0)
+    recordSentMail(fixture.db, [sha("sent")])
+    expect(await see("Dana <dana@example.com>")).toBe(100)
+    // A number beside the address is no second sender of a mail.
+    expect(await see("Dana <dana@example.com>, 555-010-0123")).toBe(100)
+    expect(await see("dana@example.com <eve@example.org>")).toBe(0)
   })
 
   it.each<[string, number, AccessHide[], Partial<AccessTryAnswer>]>([

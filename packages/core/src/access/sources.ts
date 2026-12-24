@@ -112,6 +112,9 @@ export function createAskSources(deps: {
               area: unit.area,
               id: unit.id,
               addresses: [...unit.addresses],
+              ...(unit.senderKinds === undefined
+                ? {}
+                : { senderKinds: [...unit.senderKinds] }),
               matches: found.matches,
               sensitive: found.sensitive,
             })

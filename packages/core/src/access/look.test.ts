@@ -51,6 +51,7 @@ function setUp(model: FakeModel, over: Partial<LookDeps> = {}) {
     db,
     reader: createUnitReader(db, () => new Set()),
     model: () => Promise.resolve(model),
+    opensArea: () => true,
     worthJudging: () => true,
     wanted: (unit, _topics, length) => wanted.push({ unit, length }),
     now: () => NOW,
