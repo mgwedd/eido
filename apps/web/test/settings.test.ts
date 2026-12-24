@@ -173,6 +173,17 @@ describe("aboutInfo", () => {
       aboutInfo({ NEXT_PUBLIC_APP_VERSION: "1.2.3", NEXT_PUBLIC_BUILD_ID: "" })
     ).toEqual({ version: "1.2.3", buildId: null })
   })
+  test("the commit the stack started wins over the one baked into a cached build", () => {
+    const baked = {
+      NEXT_PUBLIC_APP_VERSION: "1.2.3",
+      NEXT_PUBLIC_BUILD_ID: "abc123",
+    }
+    expect(aboutInfo(baked, "0123456789abcdef0123")).toEqual({
+      version: "1.2.3",
+      buildId: "0123456789ab",
+    })
+    expect(aboutInfo(baked, "")?.buildId).toBe("abc123")
+  })
   test("no version means no About section", () => {
     expect(aboutInfo({})).toBeNull()
   })
