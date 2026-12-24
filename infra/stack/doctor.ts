@@ -111,7 +111,7 @@ const NOT_HEARD = {
   "no-answer":
     "eido did not answer, so its connections were not checked. Run this again once it runs.",
   "out-of-reach":
-    "On this Mac eido's connections can only be checked in the app, under Health.",
+    'On this Mac eido\'s connections can only be checked in the app, in "Is eido healthy".',
 } as const
 
 const INDENT = "   "

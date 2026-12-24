@@ -579,7 +579,9 @@ describe("doctor in split mode", () => {
     expect(text).toContain("- mac.processes: running (web running)")
     expect(text).not.toContain("vault.keychain")
     expect(w.socketsAsked).toEqual([])
-    expect(text).toContain("can only be checked in the app, under Health")
+    expect(text).toContain(
+      'can only be checked in the app, in "Is eido healthy"'
+    )
     expect(text).not.toContain("did not answer")
   })
 

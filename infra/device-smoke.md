@@ -67,7 +67,7 @@ code: <code>`. If a passkey already exists it prints instead where to go
    for 5 minutes" afterwards). Choose a profile, tap "Fetch" to download it,
    then "Use". Pass: the profile shows the "Active" badge. Ask and reply
    drafting need an active model (`infra/llama-server.md`). The
-   health card says what is wrong: pass when it says that eido is fine, and
+   health card says what is wrong: pass when it says "Everything works", and
    each problem it shows names one next step.
 
 ## Connect the test accounts (once)
