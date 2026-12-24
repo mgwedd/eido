@@ -4,6 +4,16 @@ import { PromptTooLargeError } from "../inference/errors"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import { MATERIAL_RULES } from "../inference/fence"
 import type { ModelClient } from "../inference/types"
+import {
+  NO_MEMORIES,
+  askedMemoryBlock,
+  memoryBlock,
+  memoryBudget,
+  noteUsed,
+} from "../memory/prompt"
+import type { MemoryBlock, PromptMemories } from "../memory/prompt"
+import { meaningfulWords, numbersIn } from "../memory/told"
+import type { KnownMemories } from "../memory/types"
 import { checkTags, claimsAbsence, claimsOwnerData } from "./answer"
 import { orderedCapabilities } from "./capabilities"
 import type { Leanings } from "./capabilities"
@@ -14,9 +24,10 @@ import type { AskResult } from "./types"
 // The chat path of Ask (#1292): a plain conversational reply for a turn the router sends to
 // `chat` (a greeting, thanks, what Eido can do, a general question). Its prompt holds only what
 // code owns: the capability list in the owner's leaning order, the windowed conversation (model
-// and summary turns fenced) and the question. No search runs and no retrieved document is ever in
-// it, so a reply cannot cite anything or know anything about the owner's data: code drops every
-// citation tag and replaces a reply that states owner data with an offer to search.
+// and summary turns fenced), what the owner told eido about how they like things, and the question.
+// No search runs and no retrieved document is ever in it, so a reply cannot cite anything or know
+// anything about the owner's data: code drops every citation tag and replaces a reply that states
+// owner data with an offer to search.
 
 /** Every chat call's kind. It is not on the gate's remote-eligible list, so it runs locally. */
 export const CHAT_KIND = "ask.chat" satisfies InferenceTaskKind
@@ -55,6 +66,44 @@ export interface ChatDeps {
    * provisional, with citation tags left out; the returned result replaces it.
    */
   onText?: (delta: string) => void
+  /** What the owner told eido about how they like things. */
+  memory?: PromptMemories
+}
+
+function chatMemories(
+  question: string,
+  deps: ChatDeps,
+  charsPerToken: number
+): MemoryBlock {
+  const { memory, budgetTokens } = deps
+  if (memory === undefined) return NO_MEMORIES
+  return memory.asked === true
+    ? askedMemoryBlock(memory.known(), question, budgetTokens, charsPerToken)
+    : memoryBlock(memory.known(), memoryBudget(budgetTokens), charsPerToken)
+}
+
+/**
+ * `text` without the sentences that repeat a memory. "You prefer no meetings before 10" looks like
+ * a claim about the calendar, and it is the answer when the owner asks what they told eido.
+ */
+function withoutMemories(
+  text: string,
+  memories: KnownMemories["memories"]
+): string {
+  return text
+    .split(/(?<=[.!?])\s+|\n/u)
+    .filter((sentence) => {
+      const said = [...meaningfulWords(sentence)]
+      return !memories.some((memory) => {
+        const known = meaningfulWords(memory.text)
+        const numbers = new Set(numbersIn(memory.text))
+        return (
+          said.some((word) => known.has(word)) &&
+          numbersIn(sentence).every((number) => numbers.has(number))
+        )
+      })
+    })
+    .join("\n")
 }
 
 function capabilityText(leanings: Leanings): string {
@@ -71,7 +120,8 @@ function capabilityText(leanings: Leanings): string {
   ].join("\n")
 }
 
-function chatResult(
+/** A result with nothing searched and nothing cited. */
+export function chatResult(
   fields: Pick<AskResult, "status" | "answer" | "droppedTags"> & {
     possiblyTruncated: boolean
     reason?: string
@@ -118,12 +168,18 @@ export async function runChat(
 ): Promise<AskResult> {
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const head = `${capabilityText(deps.leanings)}\n\n`
-  const tail = `Owner: ${question}`
-  const fixedTokens =
+  const plainTail = `Owner: ${question}`
+  const tokensWith = (tail: string): number =>
     estimateTokens(CHAT_SYSTEM, charsPerToken) +
     estimateTokens(head + tail, charsPerToken)
-  if (fixedTokens > deps.budgetTokens)
+  if (tokensWith(plainTail) > deps.budgetTokens)
     return refused("the question does not fit the model's context")
+  let block = chatMemories(question, deps, charsPerToken)
+  if (tokensWith(`${block.text}\n\n${plainTail}`) > deps.budgetTokens)
+    block = NO_MEMORIES
+  const remembers = block.used.length > 0
+  const tail = remembers ? `${block.text}\n\n${plainTail}` : plainTail
+  const fixedTokens = tokensWith(tail)
   const history = windowParts(
     deps.conversation ?? [],
     deps.budgetTokens - fixedTokens,
@@ -142,6 +198,7 @@ export async function runChat(
         kind: CHAT_KIND,
         system: CHAT_SYSTEM,
         messages: [{ role: "user", content: [head, ...history, tail] }],
+        ...(remembers ? { onMac: true } : {}),
       },
       stream === undefined ? undefined : { onText: stream.push }
     )
@@ -157,7 +214,12 @@ export async function runChat(
       "the model returned an empty reply",
       replied.truncationSuspected
     )
-  const claims = claimsAbsence(checked.text) || claimsOwnerData(checked.text)
+  noteUsed(deps.memory, block)
+  const stated =
+    deps.memory?.asked === true
+      ? withoutMemories(checked.text, block.used)
+      : checked.text
+  const claims = claimsAbsence(stated) || claimsOwnerData(stated)
   return chatResult({
     status: "answered",
     answer: claims ? CHAT_SEARCH_OFFER : checked.text,

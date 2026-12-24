@@ -12,6 +12,8 @@ import type { SettingsToolkit, TurnPosture } from "../mcp"
 import type { EntryView } from "../context/assemble"
 import type { ModelClient } from "../inference/types"
 import type { ProposalOutcome } from "../api/proposal-route"
+import type { PromptMemories } from "../memory/prompt"
+import type { Remember } from "../memory/types"
 
 /** Who is asking (ADR 0010). The assistant role is offered read tools only and gets no proposal. */
 export type AskRole = "owner" | "assistant"
@@ -37,6 +39,20 @@ export type AskCitation = SchemaAskCitation
 export type AskCoverage = SchemaAskCoverage
 export type AskResult = CoreApiAskResponse
 
+/**
+ * What the owner told eido about how they like things, for one turn of theirs (ADR 0026). `ask`
+ * drops it for the assistant role and for anything run for a reader outside the Mac.
+ */
+export interface AskMemory extends PromptMemories {
+  /** Saves what this message says (`createRemember`). Unset, nothing is ever saved. */
+  remember?: Remember
+  /**
+   * Set by `voiceTurn` alone. The owner speaks: a read-only turn of theirs runs as the assistant
+   * role and still reads them, and none saves one.
+   */
+  spoken?: true
+}
+
 /** The kind of conversation a chat route carries. */
 export type ChatTopic =
   "greeting" | "thanks" | "capabilities" | "followup" | "general"
@@ -48,13 +64,19 @@ export type ChatTopic =
 export type AskChatHandler = (
   question: string,
   topic: ChatTopic,
-  client: ModelClient
+  client: ModelClient,
+  /** Given on an owner's turn: what the reply is written with (`ChatDeps.memory`). */
+  memory?: PromptMemories
 ) => Promise<AskResult>
 
-/** Proposes intents for the owner's request text (`createProposer`, with no picks), until `signal` aborts. */
+/**
+ * Proposes intents for the owner's request text (`createProposer`, with no picks), until `signal`
+ * aborts. `memory` is what a draft may be shaped by (`ProposeDeps.memory`).
+ */
 export type AskProposer = (
   text: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  memory?: PromptMemories
 ) => Promise<ProposalOutcome>
 
 /** What the router sees of the conversation so far; both parts are optional context. */
@@ -150,6 +172,11 @@ export interface AskDeps {
    * (`isSettingsQuestion`) runs in settings mode instead of searching the index.
    */
   settings?: AskSettingsDeps
+  /**
+   * What the owner told eido about how they like things. It is read by the answer, chat and
+   * proposal steps, never by the plan or the route step.
+   */
+  memory?: AskMemory
   /**
    * Stops the turn: a queued job is dropped, a running model call is cut off, nothing more is
    * proposed, and `ask` rejects with the signal's reason. A turn whose proposal the gate had
