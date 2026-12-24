@@ -1,4 +1,4 @@
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { getEnrolledPasskey } from "@/lib/auth/passkey"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   manifestFacts,

@@ -24,7 +24,6 @@ function render(
       onText={() => {}}
       onKind={() => {}}
       onClearText={() => {}}
-      onClose={() => {}}
       onRetry={() => {}}
       onOpen={() => {}}
       onBackToResults={() => {}}
@@ -86,7 +85,7 @@ describeStates("Ask search designed states", [
     state: "conversation gone",
     render: () => render(results, { status: "gone" }),
     role: "alert",
-    message: "This conversation is no longer stored.Back to results",
+    message: "This conversation is no longer stored.Back",
   },
   {
     state: "viewer error",

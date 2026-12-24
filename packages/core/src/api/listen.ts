@@ -6,7 +6,6 @@ import type {
   GateConnectorHealth,
   Logger,
 } from "@eido/schemas"
-import type { AskResult } from "../ask/types"
 import type { ObligationStateStore } from "../ledger/obligation-state"
 import type { ProfileStore } from "../profile/store"
 import type { DocumentsDeps } from "./documents-route"
@@ -16,8 +15,14 @@ import { createCallerRole, createRoleGuard } from "./caller-role"
 import type { WebSessionKey } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
-import { createApiHandler, MAX_BODY_BYTES, routePath } from "./handler"
-import type { ApiHandler } from "./handler"
+import { ACCESS_TRY_PATH } from "../access/try"
+import {
+  createApiHandler,
+  MAX_BODY_BYTES,
+  MAX_TRY_BYTES,
+  routePath,
+} from "./handler"
+import type { ApiDeps, ApiHandler } from "./handler"
 import { UPLOADS_PATH } from "./upload-route"
 import type { UploadsDeps } from "./upload-route"
 import type { CollectionDeps } from "../collections/collections"
@@ -82,7 +87,7 @@ export function withListenHost(
 
 export type CoreApiOptions = {
   profile: ProfileStore
-  /** Gate-owned read-only connector health projection for the Today page. */
+  /** Gate-owned read-only connector health projection for the My day card. */
   connectorHealth?: () => Promise<GateConnectorHealth["connectors"]>
   /** The Apple calendars and lists behind `/apple/targets`; unset when Apple is not configured. */
   appleTargets?: AppleTargetsDeps
@@ -98,16 +103,7 @@ export type CoreApiOptions = {
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
   /** The Proton account behind `/connectors/send-from`. */
   sendFrom?: string
-  ask?: (
-    question: string,
-    caller: {
-      role: "owner" | "assistant"
-      onText?: (delta: string) => void
-      conversationId: string
-      spoken: boolean
-      askId?: string
-    }
-  ) => Promise<AskResult>
+  ask?: ApiDeps["ask"]
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */
   voiceTurn?: VoiceTurner
   /** The drafter behind `POST /replies/draft`; unset without a local model. */
@@ -129,6 +125,8 @@ export type CoreApiOptions = {
   uploads?: UploadsDeps
   /** The Mail page's data and gate calls, behind `/mail` (#1425). */
   mail?: MailDeps
+  /** The access test bench behind `POST /access/try`; unset without a local model. */
+  tryAccess?: ApiDeps["tryAccess"]
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
   collections?: CollectionDeps
   /**
@@ -161,7 +159,7 @@ export type CoreApi = {
 
 /**
  * The body cap for a request, chosen from its method and path before any of the body is read:
- * an upload may carry up to 25 MiB, every other request 64 KiB.
+ * an upload may carry up to 25 MiB, the access test bench 1 MiB, every other request 64 KiB.
  */
 export function requestBodyLimit(
   method: string,
@@ -169,8 +167,9 @@ export function requestBodyLimit(
   basePath: string
 ): number {
   const local = routePath(pathname, basePath)?.replace(/(.)\/$/, "$1")
-  return method === "POST" && local === UPLOADS_PATH
-    ? MAX_UPLOAD_BYTES
+  if (method === "POST" && local === UPLOADS_PATH) return MAX_UPLOAD_BYTES
+  return method === "POST" && local === ACCESS_TRY_PATH
+    ? MAX_TRY_BYTES
     : MAX_BODY_BYTES
 }
 
@@ -202,6 +201,9 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       conversations: options.conversations,
       ...(options.uploads === undefined ? {} : { uploads: options.uploads }),
       ...(options.mail === undefined ? {} : { mail: options.mail }),
+      ...(options.tryAccess === undefined
+        ? {}
+        : { tryAccess: options.tryAccess }),
       ...(options.collections === undefined
         ? {}
         : { collections: options.collections }),

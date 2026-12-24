@@ -6,6 +6,7 @@ import * as React from "react"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { InfoTip } from "@/components/info-tip"
 import {
   fallThroughKinds,
   keyFlag,
@@ -115,8 +116,7 @@ function BucketCard({
             </span>
             {fallThrough.length === 0 ? null : (
               <span className="text-xs text-muted-foreground">
-                Fall-through for {fallThrough.join(", ")}: used when an earlier
-                bucket does not match.
+                An earlier bucket also takes {fallThrough.join(", ")}
               </span>
             )}
             <Chain bucket={bucket} />
@@ -130,7 +130,8 @@ function BucketCard({
           <div className="flex shrink-0 flex-col gap-1">
             <Button
               type="button"
-              size="icon-sm"
+              size="icon"
+              className="size-11"
               variant="ghost"
               aria-label={`Move ${bucket.name} up`}
               disabled={index === 0}
@@ -140,7 +141,8 @@ function BucketCard({
             </Button>
             <Button
               type="button"
-              size="icon-sm"
+              size="icon"
+              className="size-11"
               variant="ghost"
               aria-label={`Move ${bucket.name} down`}
               disabled={index === count - 1}
@@ -178,13 +180,16 @@ function BucketList({
   return (
     <section aria-label="Buckets" className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium text-muted-foreground">
-          Buckets · first match wins
-        </h2>
+        <span className="flex items-center gap-1">
+          <h3 className="text-sm font-medium text-muted-foreground">Buckets</h3>
+          <InfoTip label="Which bucket takes a request">
+            The first one that has the kind of work and room for its length.
+          </InfoTip>
+        </span>
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          className="min-h-11"
           disabled={!canAdd}
           title={addReason}
           onClick={onAdd}

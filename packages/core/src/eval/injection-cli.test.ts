@@ -23,7 +23,14 @@ describe("parseInjectionCliOptions", () => {
     expect(opts.host).toBe("127.0.0.1")
     expect(opts.port).toBe(8080)
     expect(opts.baseUrl).toBe("http://127.0.0.1:8080")
-    expect(opts.builders).toEqual(["ask", "propose", "digest", "extraction"])
+    expect(opts.builders).toEqual([
+      "ask",
+      "propose",
+      "digest",
+      "extraction",
+      "access-summary",
+      "access-topics",
+    ])
     expect(opts.noServer).toBe(false)
     expect(opts.help).toBe(false)
   })

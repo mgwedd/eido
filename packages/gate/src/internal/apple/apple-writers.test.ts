@@ -11,8 +11,8 @@ import { APPLE_CONNECTOR } from "./apple-routes"
 import { createExecutor } from "../executor"
 import type { UpstreamWriter, WriteRequest } from "../executor"
 import { propose } from "../intents"
-import { kindTier } from "../policy"
-import { sample, setup } from "../test-fixtures"
+import { intentTier, kindTier } from "../policy"
+import { sample, setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import type { GateAppleRequest } from "@eido/schemas"
 import type { AppleRunner } from "./runner"
@@ -85,10 +85,21 @@ describe("Apple approval-only native writes", () => {
     "%s cannot be downgraded by policy or executed without verified approval",
     async (kind) => {
       const { s, id, executor, run } = fixture(kind)
-      s.policy.shipped.tiers[kind] = "auto"
+      // The widest rules there are.
+      signedAccess(s.db, {
+        dial: 5,
+        lines: ["eido", "claude"].flatMap((party) =>
+          ["area:calendar", "area:todos"].map((thing) => ({
+            party,
+            thing,
+            act: 2 as const,
+          }))
+        ),
+      })
       expect(kindTier(s.db, s.policy, kind)).toEqual({ tier: "approval" })
-      s.policy.overlay = { version: 1, tiers: { [kind]: "auto" } }
-      expect(kindTier(s.db, s.policy, kind)).toEqual({ tier: "approval" })
+      expect(intentTier(s.db, s.policy, sample(kind), "claude")).toEqual({
+        tier: "approval",
+      })
       await expect(executor.execute(id)).resolves.toEqual({
         ok: false,
         code: "invalid_state",

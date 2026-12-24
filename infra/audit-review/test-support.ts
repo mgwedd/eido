@@ -42,7 +42,7 @@ CREATE TABLE intents (
   tier TEXT NOT NULL CHECK (tier IN ('auto', 'approval', 'forbidden')),
   state TEXT NOT NULL CHECK (state IN ('proposed', 'pending', 'approved', 'rejected', 'executed', 'failed')),
   origin TEXT NOT NULL, edited_from TEXT REFERENCES intents (id), task_id TEXT, context_pack_id TEXT,
-  reason TEXT, created_at TEXT NOT NULL
+  reason TEXT, created_at TEXT NOT NULL, injection_reasons_json TEXT, party TEXT
 ) STRICT;
 CREATE TABLE intent_events (
   audit_seq INTEGER PRIMARY KEY REFERENCES audit_log (seq), intent_id TEXT NOT NULL REFERENCES intents (id),
@@ -53,6 +53,9 @@ CREATE TABLE approvals (
   decision TEXT NOT NULL CHECK (decision IN ('approved', 'rejected')), signature TEXT, credential_id TEXT,
   sign_count INTEGER, nonce TEXT UNIQUE, decided_at TEXT NOT NULL, reason_code TEXT,
   CHECK (decision = 'rejected' OR (signature IS NOT NULL AND credential_id IS NOT NULL AND sign_count IS NOT NULL AND nonce IS NOT NULL))
+) STRICT;
+CREATE TABLE tap_approvals (
+  intent_id TEXT PRIMARY KEY REFERENCES intents (id), payload_hash TEXT NOT NULL, decided_at TEXT NOT NULL
 ) STRICT;
 CREATE TABLE executions (
   intent_id TEXT PRIMARY KEY REFERENCES intents(id), upstream_ref TEXT, result TEXT NOT NULL,
@@ -97,6 +100,9 @@ export type IntentSpec = {
   payload: Record<string, unknown>
   tier: "auto" | "approval" | "forbidden"
   editedFrom?: string
+  party?: string
+  /** Its material tried to give eido orders. */
+  flagged?: true
 }
 
 export type Fixture = {
@@ -105,7 +111,12 @@ export type Fixture = {
   control: DatabaseSync
   data: DatabaseSync
   /** Appends one row to the audit chain and returns its seq. */
-  audit: (action: string, target: string, detailHash: string) => number
+  audit: (
+    action: string,
+    target: string,
+    detailHash: string,
+    actor?: string
+  ) => number
   /** Inserts an intent in `proposed`, with its transition row. */
   propose: (spec: IntentSpec) => void
   /** Moves an intent to a new state, as the gate does: one audit row and one event row. */
@@ -117,6 +128,10 @@ export type Fixture = {
     at: string,
     reasonCode?: string | null
   ) => void
+  /** Records the owner's tap on an intent, and moves it on. */
+  tap: (id: string, at: string) => void
+  /** Records that a rule let this exact email go, as the gate does. */
+  letGo: (id: string, rule: string) => void
   /** Records a successful execution: audit row, event row, executions row and the new state. */
   execute: (id: string, inverse: string | null) => number
   /** Records an undo of an executed intent. */
@@ -150,15 +165,20 @@ export function createFixture(dir: string): Fixture {
   const payloadHashes = new Map<string, string>()
   const states = new Map<string, string>()
 
-  const audit = (action: string, target: string, detailHash: string) => {
+  const audit = (
+    action: string,
+    target: string,
+    detailHash: string,
+    actor = "gate"
+  ) => {
     seq++
     const ts = new Date(Date.UTC(2026, 0, 5, 8, 0, seq)).toISOString()
     control
       .prepare(
         "INSERT INTO audit_log (seq, ts, actor, action, target, detail_hash, prev_hash) VALUES (?, ?, ?, ?, ?, ?, ?)"
       )
-      .run(seq, ts, "gate", action, target, detailHash, prev)
-    prev = rowHash([seq, ts, "gate", action, target, detailHash, prev])
+      .run(seq, ts, actor, action, target, detailHash, prev)
+    prev = rowHash([seq, ts, actor, action, target, detailHash, prev])
     return seq
   }
 
@@ -208,7 +228,7 @@ export function createFixture(dir: string): Fixture {
       payloadHashes.set(spec.id, hash)
       control
         .prepare(
-          "INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, created_at) VALUES (?, ?, ?, ?, ?, 'proposed', 'reactive', ?, ?)"
+          "INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, created_at, party, injection_reasons_json) VALUES (?, ?, ?, ?, ?, 'proposed', 'reactive', ?, ?, ?, ?)"
         )
         .run(
           spec.id,
@@ -217,7 +237,9 @@ export function createFixture(dir: string): Fixture {
           hash,
           spec.tier,
           spec.editedFrom ?? null,
-          "2026-01-05T08:00:00.000Z"
+          "2026-01-05T08:00:00.000Z",
+          spec.party ?? null,
+          spec.flagged === undefined ? null : "[]"
         )
       const first = audit(
         "intent.transition",
@@ -246,6 +268,22 @@ export function createFixture(dir: string): Fixture {
           at,
           reasonCode
         )
+    },
+    tap(id, at) {
+      transition(id, "approved")
+      control
+        .prepare(
+          "INSERT INTO tap_approvals (intent_id, payload_hash, decided_at) VALUES (?, ?, ?)"
+        )
+        .run(id, payloadHashOf(id), at)
+    },
+    letGo(id, rule) {
+      audit(
+        `intent.email_rule.${rule}`,
+        id,
+        sha256(flat({ payload_hash: payloadHashOf(id) })),
+        "policy"
+      )
     },
     execute(id, inverse) {
       const from = states.get(id) ?? null

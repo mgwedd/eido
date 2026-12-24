@@ -157,7 +157,7 @@ describe("POST /proposals with the Apple connector configured", () => {
           title: "Call Cleo",
           tier: "approval",
           state: "pending",
-          activityHref: "/activity?intent=int_1",
+          activityHref: "/?open=done&intent=int_1",
         },
       ],
     })

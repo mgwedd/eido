@@ -34,6 +34,7 @@ import {
 import { Input } from "@eido/ui/components/input"
 import { Switch } from "@eido/ui/components/switch"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
+import { InfoTip } from "@/components/info-tip"
 import {
   TASK_KINDS,
   VENDOR_LABELS,
@@ -62,6 +63,11 @@ const PROVIDER_CHOICES: readonly { kind: ProviderKind; label: string }[] = [
 
 const isProviderKind = (value: string): value is ProviderKind =>
   PROVIDER_CHOICES.some((choice) => choice.kind === value)
+
+/** A label with its help beside it. */
+function Labelled({ children }: { children: React.ReactNode }) {
+  return <div className="flex items-center gap-1">{children}</div>
+}
 
 /** One provider: Local, Apple on-device or a vendor with its model and Headroom switch. */
 function ProviderEditor({
@@ -198,14 +204,19 @@ function ProviderEditor({
                 }
               />
               <div className="flex flex-col gap-0.5">
-                <FieldLabel htmlFor={`${id}-headroom`}>
-                  Send through Headroom
-                </FieldLabel>
-                <FieldDescription>
-                  {value.vendor === "lumo"
-                    ? "Headroom cannot reach Lumo."
-                    : "Compress prompts on this Mac before they leave."}
-                </FieldDescription>
+                <Labelled>
+                  <FieldLabel htmlFor={`${id}-headroom`}>
+                    Send through Headroom
+                  </FieldLabel>
+                  <InfoTip label="What Headroom does">
+                    It compresses prompts on this Mac before they leave.
+                  </InfoTip>
+                </Labelled>
+                {value.vendor === "lumo" ? (
+                  <FieldDescription>
+                    Headroom cannot reach Lumo.
+                  </FieldDescription>
+                ) : null}
               </div>
             </Field>
           </CardContent>
@@ -238,7 +249,13 @@ function EscalationChain({
   return (
     <section aria-label="Escalation chain" className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-sm font-medium">If it fails, try next</h3>
+        <Labelled>
+          <h3 className="text-sm font-medium">If it fails, try next</h3>
+          <InfoTip label="When the next step runs">
+            When a step errors, times out, refuses or gives an empty or invalid
+            reply. Never when you cancel.
+          </InfoTip>
+        </Labelled>
         <span className="text-xs text-muted-foreground">
           0–{capabilities.maxEscalationSteps} steps
         </span>
@@ -255,7 +272,8 @@ function EscalationChain({
               </span>
               <Button
                 type="button"
-                size="icon-sm"
+                size="icon"
+                className="size-11"
                 variant="ghost"
                 aria-label={`Move step ${index + 1} up`}
                 disabled={index === 0}
@@ -265,7 +283,8 @@ function EscalationChain({
               </Button>
               <Button
                 type="button"
-                size="icon-sm"
+                size="icon"
+                className="size-11"
                 variant="ghost"
                 aria-label={`Move step ${index + 1} down`}
                 disabled={index === bucket.steps.length - 1}
@@ -275,7 +294,8 @@ function EscalationChain({
               </Button>
               <Button
                 type="button"
-                size="icon-sm"
+                size="icon"
+                className="size-11"
                 variant="ghost"
                 aria-label={`Remove step ${index + 1}`}
                 onClick={() => onChange(removeAt(bucket.steps, index))}
@@ -308,8 +328,7 @@ function EscalationChain({
       <Button
         type="button"
         variant="outline"
-        size="sm"
-        className="self-start"
+        className="min-h-11 self-start"
         disabled={full}
         title={
           full
@@ -326,10 +345,6 @@ function EscalationChain({
       </Button>
       <p className="rounded-xl border border-dashed px-3 py-2 text-sm text-muted-foreground">
         Local model · always last
-      </p>
-      <p className="text-xs text-muted-foreground">
-        Runs when a step errors, times out, refuses or returns an empty or
-        invalid reply. Never runs when you cancel.
       </p>
     </section>
   )
@@ -355,7 +370,7 @@ function KeyMissing({
       </span>
       <Button
         type="button"
-        size="sm"
+        className="min-h-11"
         variant="outline"
         onClick={() => onSetKey(vendor)}
       >
@@ -417,9 +432,9 @@ function BucketEditor({
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">
+        <h3 className="font-medium">
           {bucket.name === "" ? "New bucket" : bucket.name}
-        </h2>
+        </h3>
         <Badge variant="outline" className="tabular-nums">
           Bucket {position} of {total}
         </Badge>
@@ -436,16 +451,18 @@ function BucketEditor({
               onChange({ ...bucket, name: event.target.value })
             }
           />
-          <FieldDescription>
-            1–64 characters. Unique in the list.
-          </FieldDescription>
           {problems.name === undefined ? null : (
             <FieldError>{problems.name}</FieldError>
           )}
         </Field>
 
         <Field>
-          <FieldLabel>Task kinds</FieldLabel>
+          <Labelled>
+            <FieldLabel>Task kinds</FieldLabel>
+            <InfoTip label="When a kind is in several buckets">
+              The first bucket whose input limit fits the request takes it.
+            </InfoTip>
+          </Labelled>
           <ToggleGroup
             multiple
             aria-label="Task kinds"
@@ -482,8 +499,6 @@ function BucketEditor({
             })}
           </ToggleGroup>
           <FieldDescription>
-            One to eight. A kind may sit in several buckets: the first whose
-            input limit fits takes it.{" "}
             {eligible.length === 0
               ? "No kind may leave this Mac."
               : `Vendors serve ${eligible.join(", ")} only; the other kinds stay on this Mac.`}
@@ -495,8 +510,7 @@ function BucketEditor({
                   ([kind, names]) =>
                     `${kind} also sits in ${names.join(", ")}, which comes first.`
                 )
-                .join(" ")}{" "}
-              This bucket takes it only when that one does not match.
+                .join(" ")}
             </p>
           )}
           {problems.kinds === undefined ? null : (
@@ -505,7 +519,15 @@ function BucketEditor({
         </Field>
 
         <Field>
-          <FieldLabel htmlFor={`${id}-tokens`}>Max input tokens</FieldLabel>
+          <Labelled>
+            <FieldLabel htmlFor={`${id}-tokens`}>Max input tokens</FieldLabel>
+            <InfoTip label="What the input limit does">
+              {bucket.provider === "apple-on-device" &&
+              bucket.maxInputTokens.trim() === ""
+                ? "A larger request skips to the next bucket. With no limit set, one too long for Apple on-device goes to the next step."
+                : "A larger request skips to the next bucket. Leave it empty for no limit."}
+            </InfoTip>
+          </Labelled>
           <Input
             id={`${id}-tokens`}
             value={bucket.maxInputTokens}
@@ -518,13 +540,6 @@ function BucketEditor({
               onChange({ ...bucket, maxInputTokens: event.target.value })
             }
           />
-          <FieldDescription>
-            Optional. A larger request skips to the next bucket.
-            {bucket.provider === "apple-on-device" &&
-            bucket.maxInputTokens.trim() === ""
-              ? " Longer requests fall through to the next step."
-              : ""}
-          </FieldDescription>
           {problems.maxInputTokens === undefined ? null : (
             <FieldError>{problems.maxInputTokens}</FieldError>
           )}

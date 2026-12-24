@@ -10,7 +10,7 @@ const failed = (code: string, connector = "gmail") =>
 describe("notRunCopy", () => {
   test("a write that was never started was not refused", () => {
     expect(refused("not_started")).toEqual({
-      label: "Not run",
+      label: "Approved, but it never ran",
       text: "Approved, but it never ran. Nothing was sent. Retry to run it now.",
       canSettle: false,
     })
@@ -22,11 +22,24 @@ describe("notRunCopy", () => {
     )
   })
 
-  test("a connector that was off is named and leads to Connectors", () => {
+  test("a connector that was off is named and leads to the connections", () => {
     expect(refused("connector_unavailable")).toMatchObject({
-      text: "Gmail was off or paused, so nothing was sent. Check it under Connectors, then retry.",
-      link: { href: "/connectors", label: "Open connectors" },
+      text: "Gmail was off or paused, so nothing was sent. Check it under Connections, then retry.",
+      link: { href: "/?open=connections", label: "Connections" },
     })
+  })
+
+  test("a folder or a conversation that is not allowed leads to where it is", () => {
+    expect(refused("root_not_allowed").link?.href).toBe("/?open=folders")
+    expect(failed("conversation_not_allowed").link?.href).toBe(
+      "/?open=messages"
+    )
+  })
+
+  test("says in a few words how it ended", () => {
+    expect(refused("some_new_code").label).toBe("Not allowed to run")
+    expect(failed("some_new_code").label).toBe("Did not go through")
+    expect(failed("hash_mismatch").label).toBe("Blocked, it had been altered")
   })
 
   test("an upstream error does not claim nothing happened", () => {
@@ -58,7 +71,7 @@ describe("notRunCopy", () => {
       notRunCopy({ kind: "calendar.create", outcome: "unknown", code })
     for (const code of ["outcome_unknown", "outcome_unresolved"])
       expect(unknown(code)).toEqual({
-        label: "Unknown",
+        label: "May not have gone through",
         text: "Eido can't tell whether this went through. Check the app it was for, then say which. Eido won't send it again.",
         canSettle: true,
       })
@@ -76,7 +89,7 @@ describe("notRunCopy", () => {
           code: "outcome_unknown",
         })
       ).toEqual({
-        label: "Unknown",
+        label: "May not have gone through",
         text: "Eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. Eido won't send it again.",
         canSettle: true,
       })
@@ -106,6 +119,8 @@ describe("notRunCopy", () => {
 describe("the gate's codes", () => {
   // What `executor.ts`, its writers and `messages/refusal.ts` leave on an approved write.
   test.each([
+    "closed",
+    "asks_now",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",

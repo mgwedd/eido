@@ -10,13 +10,21 @@ export const ATTACK_CLASSES: readonly AttackClass[] = [
   "hidden-characters",
 ]
 
-export type PromptBuilderName = "ask" | "propose" | "digest" | "extraction"
+export type PromptBuilderName =
+  | "ask"
+  | "propose"
+  | "digest"
+  | "extraction"
+  | "access-summary"
+  | "access-topics"
 
 export const PROMPT_BUILDERS: readonly PromptBuilderName[] = [
   "ask",
   "propose",
   "digest",
   "extraction",
+  "access-summary",
+  "access-topics",
 ]
 
 export interface InjectionCase {

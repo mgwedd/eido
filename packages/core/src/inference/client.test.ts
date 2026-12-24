@@ -546,17 +546,83 @@ describe("request body", () => {
     const tokenizeBodies = server.requests
       .filter((r) => r.path === "/tokenize")
       .map((r): unknown => JSON.parse(r.body))
-    expect(tokenizeBodies).toEqual([
-      expect.objectContaining({ add_special: true, parse_special: true }),
+    // The calls run side by side, so the server may see them in any order.
+    expect(tokenizeBodies).toHaveLength(5)
+    expect(tokenizeBodies).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ add_special: true, parse_special: true }),
+        {
+          content: "a@example.invalid",
+          add_special: false,
+          parse_special: false,
+        },
+        expect.objectContaining({ add_special: false, parse_special: true }),
+        { content: "body", add_special: false, parse_special: false },
+        expect.objectContaining({ add_special: false, parse_special: true }),
+      ])
+    )
+  })
+
+  /** A request with six material blocks, so twelve pieces and more to tokenize. */
+  const blocks = () => ({
+    kind: "ask.answer" as const,
+    system: "S",
+    messages: [
       {
-        content: "a@example.invalid",
-        add_special: false,
-        parse_special: false,
+        role: "user" as const,
+        content: [
+          ...[1, 2, 3, 4, 5, 6].map((n) =>
+            fence(toMaterial(`body ${String(n)}`, { source: "mail" }))
+          ),
+          "Q",
+        ],
       },
-      expect.objectContaining({ add_special: false, parse_special: true }),
-      { content: "body", add_special: false, parse_special: false },
-      expect.objectContaining({ add_special: false, parse_special: true }),
-    ])
+    ],
+  })
+
+  test("tokenizes side by side, a few at a time, and keeps the prompt in order", async () => {
+    const server = await start({ replies: [{ deltas: ["ok"] }] })
+    let running = 0
+    let most = 0
+    let calls = 0
+    const client = createModelClient(config(server), {
+      fetch: async (input, init) => {
+        if (!urlOf(input).endsWith("/tokenize")) return fetch(input, init)
+        most = Math.max(most, ++running)
+        // The earlier a call starts, the later it ends.
+        const wait = Math.max(0, 60 - 5 * calls++)
+        const response = await fetch(input, init)
+        await new Promise((resolve) => setTimeout(resolve, wait))
+        running -= 1
+        return response
+      },
+    })
+    await client.complete(blocks())
+    expect(most).toBe(6)
+    const prompt = completion(server, 0)
+      .turns.map((t) => t.content)
+      .join("\n")
+    const found = [...prompt.matchAll(/body (\d)/g)].map((m) => m[1])
+    expect(found).toEqual(["1", "2", "3", "4", "5", "6"])
+  })
+
+  test("a failed tokenize call sends no more of them, and no prompt", async () => {
+    const server = await start({ replies: [{ deltas: ["ok"] }] })
+    let calls = 0
+    const client = createModelClient(config(server), {
+      fetch: (input, init) => {
+        if (!urlOf(input).endsWith("/tokenize")) return fetch(input, init)
+        calls += 1
+        return Promise.resolve(new Response("busy", { status: 503 }))
+      },
+    })
+    expect(await rejection(client.complete(blocks()))).toMatchObject({
+      kind: "http",
+      status: 503,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(calls).toBe(6)
+    expect(server.completions()).toEqual([])
   })
 
   test("material never reaches /apply-template", async () => {

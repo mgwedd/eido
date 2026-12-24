@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAlteredApproval",
+  "description": "Response 200 of GET /executions/{id}/altered: a change the gate stopped because what it held no longer matched what was approved (hash_mismatch). Display only; nothing here is signed. approved is the copy kept when the owner signed, sent only when its recomputed hash is the one they signed. became is the stored payload that was stopped, which anything may have written, so it need not be JSON. resend says whether the approved version can be put up for a new approval: available; resent (next is that proposal); no_copy (it ran without asking, or was approved before copies were kept); copy_changed (the copy does not match the signature either); may_have_run (a call may have gone out); already_again (the same change was proposed again since and waits or ran).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "approvedAt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "When the owner approved it. Absent for a change that ran without asking."
+    },
+    "stoppedAt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "approved": {
+      "$ref": "gate-altered-text.schema.json"
+    },
+    "became": {
+      "$ref": "gate-altered-text.schema.json"
+    },
+    "resend": {
+      "type": "string",
+      "enum": [
+        "available",
+        "resent",
+        "no_copy",
+        "copy_changed",
+        "may_have_run",
+        "already_again"
+      ],
+      "maxLength": 32
+    },
+    "next": {
+      "title": "GateAlteredNext",
+      "description": "The proposal made from the approved version. Present when resend is resent.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "state": {
+          "$ref": "gate-intent-state.schema.json"
+        }
+      },
+      "required": ["id", "state"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["id", "kind", "stoppedAt", "became", "resend"],
+  "additionalProperties": false
+}

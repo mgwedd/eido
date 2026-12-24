@@ -223,6 +223,8 @@ async function proposeRoute(
     }
     return { status: 422, body: refusal }
   }
+  if (result.code === "closed")
+    return apiError(403, "forbidden", result.errors[0] ?? result.code)
   const refused: GateProposeResult = {
     id: result.intentId,
     tier: "forbidden",

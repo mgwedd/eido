@@ -58,7 +58,7 @@ describe("thread list", () => {
   test("Main keeps core's last activity, and is never bound or archived", () => {
     expect(buildThreads([mainListed])[0]).toEqual({
       id: "ask",
-      name: "Main thread",
+      name: "Main chat",
       scope: null,
       archived: false,
       lastActivityAt: "2030-10-20T08:00:00Z",
@@ -80,7 +80,7 @@ describe("thread list", () => {
     const [, untitled] = buildThreads([
       { ...rentalListed, title: null, documentCount: null },
     ])
-    expect(untitled?.name).toBe("Untitled thread")
+    expect(untitled?.name).toBe("Untitled chat")
     expect(untitled?.scope?.documentCount).toBe(0)
   })
   test("a thread over every document is unbound", () => {

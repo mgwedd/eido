@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { vi } from "vitest"
 import {
   FolderEditorBody,
   FolderEditorView,
@@ -9,10 +8,6 @@ import type { DraftFolder } from "@/lib/file-roots-draft"
 import { draftRows } from "./fixtures/file-roots"
 import { describeStates } from "./render-states"
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: () => undefined }),
-}))
-
 const body = (state: FolderEditorState) => () => (
   <FolderEditorBody
     state={state}
@@ -21,6 +16,7 @@ const body = (state: FolderEditorState) => () => (
     onRemove={() => undefined}
     onReview={() => undefined}
     onCancel={() => undefined}
+    onRetry={() => undefined}
   />
 )
 

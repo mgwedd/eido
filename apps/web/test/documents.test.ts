@@ -52,7 +52,8 @@ describe("documents lib", () => {
     expect(type("application/x-eido-things-todo")).toBe("To-do")
     expect(type("application/x-eido-calendar-event")).toBe("Event")
     expect(type("application/x-eido-message")).toBe("Text message")
-    expect(type("application/pdf")).toBe("application/pdf")
+    expect(type("application/pdf")).toBe("PDF")
+    expect(type("text/csv")).toBe("text/csv")
     expect(type("application/x-eido-things-todo", "invoice")).toBe("invoice")
   })
 

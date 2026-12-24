@@ -6,6 +6,7 @@
 - Add components with the shadcn CLI and keep them in `src/components`. Hand-roll only under `.claude/rules/shadcn-first.md`.
 - Test: `pnpm turbo run typecheck lint test --filter=@eido/ui`. 90% coverage is enforced; test logic, not markup glue.
 - No buttons, menu items or controls that do nothing.
+- `Tooltip` is for what a sighted mouse user could miss without loss: a tap does not open it and it is not read out. Help text goes in a `Popover` with `openOnHover` (`apps/web/components/info-tip.tsx`).
 
 ## Theme tokens
 
@@ -15,9 +16,8 @@ One token set lives in `src/styles/globals.css`. `:root` is light, `.dark` is da
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Surface  | `background`, `foreground`, `card`, `popover` (each with `-foreground`), `border`, `input`, `ring`                                             |
 | Action   | `primary`, `secondary`, `accent`, `muted`, `destructive` (each with `-foreground` except `destructive`, `muted-foreground` for secondary text) |
-| Sidebar  | `sidebar`, `sidebar-foreground`, `sidebar-primary(-foreground)`, `sidebar-accent(-foreground)`, `sidebar-border`, `sidebar-ring`               |
 | Chart    | `chart-1` to `chart-5`                                                                                                                         |
-| Approval | `approval`, `approval-foreground`, `approval-border`: an action waiting for the owner's signed approval                                        |
+| Approval | `approval`, `approval-foreground`, `approval-border`: an action waiting for the owner's approval                                               |
 | Confirm  | `confirm`, `confirm-foreground`, `confirm-border`: the confirm card                                                                            |
 | Status   | `status-ok`, `status-warn`, `status-error`                                                                                                     |
 | Shape    | `radius` and the derived `radius-sm` to `radius-4xl`, `radius-card`                                                                            |

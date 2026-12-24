@@ -69,7 +69,7 @@ For a text conversation `body` is required, and becomes one `messages.send` that
 
 `PUT /mail/senders` marks a sender as not important or clears the mark. Marking dismisses the sender's open owed replies, also one the owner reopened, and both reply passes skip a marked sender, so none comes back. Clearing the mark restores none of them; new mail counts again. A marked sender's deadlines stay listed.
 
-`POST /mail/archive` proposes one `email.archive` for a sender's newest inbox messages, at most 50 and from one account, and waits for the owner's passkey. Core names the messages, only from mail it knows to be in the Gmail inbox. Proton Mail has no archive.
+`POST /mail/archive` proposes one `email.archive` for a sender's newest inbox messages, at most 50 and from one account, and always waits for the owner, who approves it with a tap (ADR 0023). Core names the messages, only from mail it knows to be in the Gmail inbox. Proton Mail has no archive.
 
 ## Settings
 

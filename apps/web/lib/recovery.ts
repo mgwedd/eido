@@ -1,4 +1,4 @@
-import { getEnrolledPasskey } from "@/lib/auth/passkey-get"
+import { createPasskey, getEnrolledPasskey } from "@/lib/auth/passkey"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateGateEnrolOptions,
@@ -82,6 +82,9 @@ export function formatWhen(iso: string): string {
     minute: "2-digit",
   })
 }
+
+/** The user name a password manager keeps the recovery key under. */
+export const RECOVERY_KEY_ACCOUNT = "eido recovery key"
 
 const KEY_GROUPS_PER_LINE = 4
 
@@ -189,7 +192,7 @@ export async function completeRecovery(
 
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.create(
+    credential = await createPasskey(
       creationOptions(
         options.value,
         rpId,

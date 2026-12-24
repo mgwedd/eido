@@ -1,3 +1,4 @@
+import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import { validateCoreApiBrief, type CoreApiBrief } from "@eido/schemas"
 
@@ -20,22 +21,22 @@ export function confirmExtractionId(line: BriefLine): number | null {
   return Number.isSafeInteger(id) ? id : null
 }
 
-/** The Ledger's focused-row address for an obligation. */
+/** Opens the bills at one of them. */
 export function ledgerObligationUrl(obligationId: string): string {
-  return `/ledger?obligation=${encodeURIComponent(obligationId)}`
+  return thingHref("bills", { obligation: obligationId })
 }
 
 /**
- * Where a brief row leads: the replies list, the Ledger row, or the whole Ledger. Null for an
+ * What a brief row opens: the replies, the bill, or every bill. Null for an
  * extraction, whose confirm card core opens on request (`confirmExtractionId`).
  */
 export function briefLineHref(
   line: BriefMoreLine | BriefDeferredLine | BriefItemLine
 ): string | null {
   if (line.kind === "more") {
-    return line.ledger.type === "replies" ? "/ledger/replies" : "/ledger"
+    return thingHref(line.ledger.type === "replies" ? "replies" : "bills")
   }
-  if (line.reply) return "/ledger/replies"
+  if (line.reply) return thingHref("replies")
   return line.ledger.type === "obligation"
     ? ledgerObligationUrl(line.ledger.id)
     : null
@@ -135,7 +136,6 @@ export function formatBriefHeaderMeta(
 export type BriefState =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "unauthenticated" }
   | { status: "empty" }
   | {
       status: "ready"
@@ -145,7 +145,7 @@ export type BriefState =
 export async function loadLatestBrief(
   signal: AbortSignal
 ): Promise<
-  | { status: "ok"; brief: CoreApiBrief }
+  | { status: "ready"; brief: CoreApiBrief }
   | { status: "empty" }
   | { status: "unauthenticated" }
   | { status: "error" }
@@ -157,7 +157,7 @@ export async function loadLatestBrief(
     if (!response.ok) return { status: "error" }
     const parsed = validateCoreApiBrief(await response.json())
     if (!parsed.ok) return { status: "error" }
-    return { status: "ok", brief: parsed.value }
+    return { status: "ready", brief: parsed.value }
   } catch {
     return { status: "error" }
   }

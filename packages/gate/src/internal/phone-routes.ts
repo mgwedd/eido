@@ -1,8 +1,11 @@
 import {
-  completeAssistantAccessRoute,
-  getAssistantAccess,
-  prepareAssistantAccessRoute,
-} from "./assistant/access-routes"
+  closeAccessRoute,
+  completeAccessRoute,
+  declineSuggestionRoute,
+  getAccess,
+  narrowRoute,
+  prepareAccessRoute,
+} from "./access/routes"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
 import { issueNonce } from "./approvals"
@@ -73,16 +76,22 @@ import {
 } from "./phone/enrolment-recovery"
 import {
   history,
-  undo,
   retry,
   resolve,
   prepared,
   decision,
   edit,
   discardDraft,
+  tap,
 } from "./phone/approvals"
+import {
+  alteredView,
+  discardAlteredRoute,
+  resendAltered,
+} from "./phone/altered"
 import { notRunList } from "./phone/not-run"
-import { batchDecision } from "./phone/batch"
+import { batchDecision, tapMany } from "./phone/batch"
+import { undo, undoRun } from "./phone/undo"
 import {
   backupStatusRoute,
   auditPage,
@@ -144,7 +153,7 @@ import type { PhoneState } from "./phone/types"
 // plane's routes do not exist here, signed in or not. Revoking a passkey here (#1229) is a signed
 // control change, and never revokes the last passkey: that stays on the control socket. The stack admin routes (`/admin/*`,
 // #659) relay the stack supervisor; see admin-routes.ts. Issuing an enrolment code from the web
-// Admin page (`/admin/enrolment-codes`, #660) is a signed control change. The one
+// web app (`/admin/enrolment-codes`, #660) is a signed control change. The one
 // exception is the allowed-folder list (`GET /file-roots`, #574), served beside the signed
 // ceremony that changes it; file reads (`POST /files`) stay on the data plane. Credential
 // status, login and enrolment need no session: enrolment needs a single-use code the owner
@@ -166,7 +175,9 @@ export type PhoneRoute = {
  * What a route needs (ADR 0009). `public`: nothing. `session`: the passkey session. `elevated`:
  * a step-up within the last ELEVATION_TTL_MS. `signed`: the session, plus a per-action passkey
  * assertion over the payload hash that the route itself verifies (ADR 0005); elevation never
- * replaces it. A new route picks one of these; there is no other check.
+ * replaces it. A new route picks one of these; there is no other check, but for the login item,
+ * which asks for a step-up to turn it on and not to turn it off. What only takes something away is
+ * a session route (ADR 0023), except revoking a passkey: that could lock the owner out.
  */
 export type RouteTier = "public" | "session" | "elevated" | "signed"
 
@@ -210,10 +221,19 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/approvals/batch/decision", tier: "signed" },
   { method: "POST", path: "/approvals/:id/decision", tier: "signed" },
   { method: "POST", path: "/approvals/:id/edit", tier: "session" },
+  // A tap approves only what `confirmFor` says a tap is enough for; anything else is refused.
+  { method: "POST", path: "/intents/:id/tap", tier: "session" },
+  { method: "POST", path: "/intents/tap", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
+  { method: "POST", path: "/executions/undo", tier: "session" },
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
   { method: "POST", path: "/executions/:id/resolve", tier: "session" },
   { method: "GET", path: "/executions/not-run", tier: "session" },
+  // A write stopped because it was altered after its approval (ADR 0024). `resend` only proposes:
+  // what it answers with is signed through "/approvals/:id/decision".
+  { method: "GET", path: "/executions/:id/altered", tier: "session" },
+  { method: "POST", path: "/executions/:id/altered/resend", tier: "session" },
+  { method: "POST", path: "/executions/:id/altered/discard", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
@@ -235,16 +255,19 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/inference/routes/complete", tier: "signed" },
   { method: "POST", path: "/inference/keys/prepare", tier: "session" },
   { method: "POST", path: "/inference/keys/set", tier: "signed" },
-  { method: "POST", path: "/inference/keys/remove", tier: "signed" },
+  { method: "POST", path: "/inference/keys/remove", tier: "session" },
   { method: "GET", path: "/messages/conversations", tier: "session" },
   { method: "POST", path: "/messages/conversations/prepare", tier: "session" },
   { method: "POST", path: "/messages/conversations/complete", tier: "signed" },
   { method: "GET", path: "/permissions/tools", tier: "session" },
   { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
-  { method: "GET", path: "/assistant/access", tier: "session" },
-  { method: "POST", path: "/assistant/access/prepare", tier: "session" },
-  { method: "POST", path: "/assistant/access/complete", tier: "signed" },
+  { method: "GET", path: "/access", tier: "session" },
+  { method: "POST", path: "/access/prepare", tier: "session" },
+  { method: "POST", path: "/access/complete", tier: "signed" },
+  { method: "POST", path: "/access/close", tier: "session" },
+  { method: "POST", path: "/access/suggestions/decline", tier: "session" },
+  { method: "POST", path: "/control/narrow", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
   { method: "POST", path: "/pass/prepare", tier: "session" },
   { method: "POST", path: "/pass/complete", tier: "signed" },
@@ -257,13 +280,14 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
-  { method: "POST", path: "/admin/stack/stop", tier: "elevated" },
+  { method: "POST", path: "/admin/stack/stop", tier: "session" },
   { method: "POST", path: "/admin/stack/restart", tier: "elevated" },
   { method: "GET", path: "/admin/models", tier: "session" },
   { method: "POST", path: "/admin/models/:id/use", tier: "elevated" },
   { method: "POST", path: "/admin/models/:id/fetch", tier: "elevated" },
   { method: "GET", path: "/admin/login-item", tier: "session" },
-  { method: "POST", path: "/admin/login-item", tier: "elevated" },
+  // Turning it off closes something; turning it on asks for a step-up in admin-routes.ts.
+  { method: "POST", path: "/admin/login-item", tier: "session" },
   { method: "POST", path: "/admin/enrolment-codes/prepare", tier: "session" },
   { method: "POST", path: "/admin/enrolment-codes", tier: "signed" },
   { method: "POST", path: "/admin/secrets/bridge/prepare", tier: "session" },
@@ -276,7 +300,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/admin/secrets/bridge-pin", tier: "signed" },
   { method: "POST", path: "/admin/secrets/simplefin/prepare", tier: "session" },
   { method: "POST", path: "/admin/secrets/simplefin", tier: "signed" },
-  { method: "POST", path: "/admin/connectors/:id/remove", tier: "elevated" },
+  { method: "POST", path: "/admin/connectors/:id/remove", tier: "session" },
   {
     method: "POST",
     path: "/admin/connectors/:id/connect/prepare",
@@ -414,6 +438,12 @@ function route(
       return decision(state, request, matched.id, now, execute)
     case "/approvals/:id/edit":
       return edit(state, request, matched.id)
+    case "/intents/:id/tap":
+      return tap(state, request, matched.id, now, execute)
+    case "/intents/tap":
+      return tapMany(state, request, now, execute, batchReplyMs)
+    case "/executions/undo":
+      return undoRun(state, request, executeUndo, batchReplyMs)
     case "/executions/:id/undo":
       return undo(state, request, matched.id, executeUndo)
     case "/executions/:id/retry":
@@ -424,6 +454,12 @@ function route(
       return discardDraft(state, request, matched.id)
     case "/executions/not-run":
       return notRunList(state, now)
+    case "/executions/:id/altered":
+      return alteredView(state, matched.id)
+    case "/executions/:id/altered/resend":
+      return resendAltered(state, request, matched.id)
+    case "/executions/:id/altered/discard":
+      return discardAlteredRoute(state, request, matched.id)
     case "/push/key":
       return state.push === undefined
         ? apiError(503, "unavailable", "push is not configured")
@@ -515,15 +551,21 @@ function route(
       return prepareSettingsToolsRoute(request, state)
     case "/permissions/tools/complete":
       return completeSettingsToolsRoute(request, state)
-    // The assistant connector's access table (ADR 0019): which tools a remote assistant sees and
-    // whether a proposal may keep its own tier. The same signed policy.set ceremony.
-    case "/assistant/access":
-      return getAssistantAccess(state)
-    case "/assistant/access/prepare":
-      return prepareAssistantAccessRoute(request, state)
-    case "/assistant/access/complete":
-      return completeAssistantAccessRoute(request, state)
-    // Proton Pass (ADR 0021): the signed list of vendor keys read from Pass and the access token.
+    // Who gets what (ADR 0023). Opening is the signed policy.set ceremony over the whole rules;
+    // closing, here and on the other signed settings, needs the session only.
+    case "/access":
+      return getAccess(state, now)
+    case "/access/prepare":
+      return prepareAccessRoute(request, state)
+    case "/access/complete":
+      return completeAccessRoute(request, state, now)
+    case "/access/close":
+      return closeAccessRoute(request, state, now)
+    case "/access/suggestions/decline":
+      return declineSuggestionRoute(request, state, now)
+    case "/control/narrow":
+      return narrowRoute(request, state)
+    // The owner's password manager (ADR 0021): the signed list of vendor keys read from it and its access token.
     // Listing titles and testing a read reach Proton, so both ask for a fresh passkey step-up.
     case "/pass":
       return getPass(state)
@@ -568,7 +610,22 @@ function route(
     case "/admin/models/:id/use":
     case "/admin/models/:id/fetch":
     case "/admin/login-item":
-      return adminRoute(state.supervisor, path, matched.id, request, jsonBody)
+      return adminRoute(
+        state.supervisor,
+        path,
+        matched.id,
+        request,
+        jsonBody,
+        () =>
+          tierRefusal(
+            "elevated",
+            path,
+            state.db,
+            elevations,
+            sessionToken(request.headers.cookie),
+            now
+          )
+      )
   }
 }
 

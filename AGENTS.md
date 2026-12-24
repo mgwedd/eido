@@ -54,10 +54,16 @@ Work is worktree-driven, and claimed on an issue. Read the rule file before you 
 
 ## Invariants
 
-- Every external write needs a signed approval.
+- Every external write needs the owner's yes, or an access rule of theirs that lets it run (ADR 0023). `KIND_ACCESS` in `packages/schemas/src/access/model.ts` says for each kind whether a tap is enough (nobody else is told and it can be undone) or the passkey is needed, and which party may run it unasked. A kind it does not list does not compile.
+- `decide` and `groupsOf` in `packages/schemas/src/access/` are the only code that says who gets what. Nothing else keeps a list of kinds, tools or people that may pass.
+- Opening access, for anyone and anywhere, takes the owner's passkey. Closing never does, and what was closed is kept beside the signed rules so that it can only take away.
+- An update opens nothing. A set of defaults (`ACCESS_EDITIONS`) never changes once it has shipped; a new default is a new edition.
+- Every text that goes to a party outside the Mac passes `maskText`, which hides passwords and sign-in codes whatever the rules say.
+- No tool, proposal or data-plane route changes the access rules, and a topic, which is a guess, never lets a step skip asking.
 - No tools for money movement or permanent deletes.
 - Tokens are read only by the gate.
-- Inference is local by default. A request reaches a remote model only through the gate, for a task kind on the remote-eligible list in code, under an assignment the owner signed; mail, calendar, file, finance and message content and any fenced material never leave the Mac (ADR 0012, ADR 0017; the path is built, and with no signed assignment every request runs on the local model). Two exceptions, each off until the owner signs it on. One section of a Proton Mail thread can go to Lumo, Proton's own model, to be summarized: only mail that already crossed Proton's servers in the clear, only after the gate has replaced names, addresses, numbers and links, and never to another vendor (ADR 0012, "Amendment: Lumo and Proton mail"). And a short local-model answer to the remote assistant's `ask_local` question can leave, only after the gate's checks and only while the owner has signed that tool on; raw content never does (ADR 0018, "Amendment: local answers").
+- Inference is local by default. A request reaches a remote model only through the gate, for a task kind on the remote-eligible list in code, under an assignment the owner signed; with no signed assignment every request runs on the local model. Mail, calendar, file, finance and message content and any fenced material never go to a remote model (ADR 0012, ADR 0017), with one exception that is off until the owner signs it: a section of a Proton Mail thread can go to Lumo, Proton's own model, to be summarized. That is only mail that already crossed Proton's servers in the clear, only after the gate has replaced names, addresses, numbers and links, and never to another vendor (ADR 0012, "Amendment: Lumo and Proton mail").
+- That content leaves the Mac in one other way: the gate gives the remote assistant connector what the access rules open to it, item by item, from a count up to every word (ADR 0018, ADR 0023). Nothing but `decide` opens it, and the work it needs from a model runs on the local model.
 - The audit log is append-only.
 
 ## Conventions

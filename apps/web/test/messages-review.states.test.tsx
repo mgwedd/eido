@@ -35,6 +35,7 @@ const body =
       reachable
       onSign={() => undefined}
       onCancel={() => undefined}
+      onDone={() => undefined}
     />
   )
 
@@ -58,34 +59,76 @@ describeStates("Messages review", [
   },
   {
     state: "review",
-    render: body({ status: "review", refused: false, ...reviewList() }),
+    render: body({
+      status: "review",
+      refused: false,
+      ...reviewList(),
+      strength: "passkey",
+    }),
     role: "status",
     message: "3 conversations will be allowed · check the list, then sign.",
   },
   {
     state: "review on a phone",
-    render: body({ status: "review", refused: false, ...reviewList() }, true),
+    render: body(
+      {
+        status: "review",
+        refused: false,
+        ...reviewList(),
+        strength: "passkey",
+      },
+      true
+    ),
     role: "status",
     message: "3 conversations will be allowed · check the list, then sign.",
   },
   {
+    state: "review of a list that only got shorter",
+    render: body({
+      status: "review",
+      refused: false,
+      ...reviewList(),
+      strength: "tap",
+    }),
+    role: "status",
+    message:
+      "3 conversations will stay allowed. Nothing is added, so no passkey is needed.",
+  },
+  {
+    state: "saved on a tap",
+    render: body({ status: "signed", ...reviewList(), strength: "tap" }),
+    role: "status",
+    message: "Allowed conversations updated.",
+  },
+  {
     state: "waiting",
-    render: body({ status: "waiting", ...reviewList() }),
+    render: body({ status: "waiting", ...reviewList(), strength: "passkey" }),
     role: "status",
     message: "Waiting for your passkey…",
   },
   {
     state: "refused",
-    render: body({ status: "review", refused: true, ...reviewList() }),
+    render: body({
+      status: "review",
+      refused: true,
+      ...reviewList(),
+      strength: "passkey",
+    }),
     role: "alert",
     message:
       "The passkey was not accepted Nothing changed. Sign again to apply the list.",
   },
   {
     state: "signed",
-    render: body({ status: "signed", ...reviewList() }),
+    render: body({ status: "signed", ...reviewList(), strength: "passkey" }),
     role: "status",
     message: "Signed. Allowed conversations updated.",
+  },
+  {
+    state: "nothing to review",
+    render: body({ status: "empty" }),
+    role: "status",
+    message: "There is no change to review.",
   },
   {
     state: "failed",

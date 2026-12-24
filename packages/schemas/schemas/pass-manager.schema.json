@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PassManager",
+  "description": "A password manager the gate can read a model vendor's API key from (ADR 0021): one whose maker offers read-only access to a part of the vault the owner chooses, with nobody there to approve each read.",
+  "type": "string",
+  "enum": ["proton_pass", "onepassword", "bitwarden"]
+}

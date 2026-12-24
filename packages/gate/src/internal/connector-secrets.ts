@@ -33,7 +33,7 @@ import type { Reply } from "./http"
 import type { SupervisorClient } from "./supervisor-client"
 import type { Vault, VaultClient, VaultKey, VaultKeyKind } from "./vault/vault"
 
-// Connector secrets from the web Admin page (#661, ADR 0009 Decision 3). The browser posts the
+// Connector secrets from the web app (#661, ADR 0009 Decision 3). The browser posts the
 // value straight to a signed route. The owner's passkey signs a payload naming the action, the
 // connector and any certificate pin; the secret itself is only in the request body, goes to the
 // vault, and is never sent back, logged or hashed into an audit row. The audit rows hold hashes

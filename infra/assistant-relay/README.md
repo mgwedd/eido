@@ -2,7 +2,7 @@
 
 Lets Claude reach eido as a custom connector, through the same connector as Things (#1186, [ADR 0018](../../docs/adr/0018-remote-assistant-connector.md)). eido is one upstream of this Mac's relay gateway, a [mac-mcp-relay](https://github.com/mgwedd/mac-mcp-relay) instance (named `mac`) that also serves Things. The gateway gives each upstream its own agent token, queue and OAuth scope, and Claude sees eido's tools as `eido__*`. The scripts here run mac-mcp-relay's with eido's settings. The gate dials out to the gateway on 127.0.0.1; nothing new listens on the gate.
 
-Claude sees only the tools you leave on, and every change it asks for waits in eido's approval queue for your passkey unless you signed that tool to follow your own permission tiers.
+What Claude gets and may do are your access rules, on one page in eido: Settings, "Who gets what" ([ADR 0023](../../docs/adr/0023-access-rules.md)). See [What Claude can use](#what-claude-can-use).
 
 ## Setup
 
@@ -13,7 +13,7 @@ Claude sees only the tools you leave on, and every change it asks for waits in e
    EIDO_ASSISTANT_RELAY_URL=http://127.0.0.1:23917
    ```
 
-   `23917` is the gateway's agent port. Choose what Claude sees on the phone, in Settings, Claude access (ADR 0019): every planning tool is on by default and every change waits for your passkey unless you set that tool to follow your permission tiers. `EIDO_ASSISTANT_SURFACES` is an optional ceiling on the Mac; leave it unset to let the signed table decide. With the login stack, restart it. In split mode, pf must also let the gate reach that port: run `host plane plan` again and apply the script ([plane-split.md](../plane-split.md#update), "Update"), which restarts the gate.
+   `23917` is the gateway's agent port. Choose what Claude gets on the phone, in Settings, "Who gets what". Until you save rules there, Claude reads your to-dos and calendar with numbers, contact details and sensitive subjects hidden, every change it asks for waits for you, and mail, texts, money and documents are closed. `EIDO_ASSISTANT_SURFACES` is an optional ceiling on the Mac; leave it unset to let the rules decide. With the login stack, restart it. In split mode, pf must also let the gate reach that port: run `host plane plan` again and apply the script ([plane-split.md](../plane-split.md#update), "Update"), which restarts the gate.
 
 3. Add eido to the gateway, as yourself:
 
@@ -36,7 +36,44 @@ Claude sees only the tools you leave on, and every change it asks for waits in e
 
    Each prints the connector's health. `healthy` means it worked; `auth_failed` means macOS refused access, so allow it under System Settings, Privacy & Security (Automation for Things, Calendars and Reminders for the Helper) and run it again.
 
-When you sign a new access table, turn a connector on or off, or the gate restarts, it tells the gateway its tool list changed within a poll, and the gateway passes that on to Claude.
+When your rules open or close a tool, you turn a connector on or off, or the gate restarts, the gate tells the gateway within a poll (25 seconds) that its tool list changed, and the gateway passes that on to Claude.
+
+## What Claude can use
+
+A tool is offered while your rules let Claude do something with it, its connector is on, and `EIDO_ASSISTANT_SURFACES`, when set, holds its surface. A tool that is not offered answers like one that does not exist.
+
+| Tool                                                               | Surface         | Offered when                                                                                | What it returns                                                                                                    |
+| ------------------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `approvals_waiting`                                                | `status`        | always                                                                                      | how many changes wait, by kind, in the areas open to Claude                                                        |
+| `connector_health`                                                 | `status`        | always                                                                                      | each connector: on or off, its health, and a reason in one word                                                    |
+| `proposal_status`                                                  | `proposals`     | always                                                                                      | what became of Claude's own proposals; never why an email waits                                                    |
+| `things_list`, `things_due`                                        | `things`        | to-dos open to a count                                                                      | to-dos of one list, or due soon                                                                                    |
+| `things_todo`                                                      | `things`        | to-dos open to "who and when"                                                               | one to-do; its notes only at "every word", at most 4,000 characters                                                |
+| `things_projects`                                                  | `things`        | to-dos open to "who and when", or Claude may change them                                    | open projects, without notes                                                                                       |
+| `things_areas_tags`                                                | `things`        | to-dos open to "what it's about"                                                            | the names of areas and tags                                                                                        |
+| `reminders_list`                                                   | `reminders`     | to-dos open to a count, or Claude may change them                                           | open reminders and the names of their lists, without notes                                                         |
+| `calendar_busy`                                                    | `calendar_busy` | calendar open to a count, and places and dates not hidden                                   | when you are busy, merged, and nothing else                                                                        |
+| `calendar_events`                                                  | `calendar`      | calendar open to "who and when"                                                             | events of up to 14 days, without notes or guests                                                                   |
+| `calendar_list`                                                    | `calendar`      | calendar open to "who and when", or Claude may change it                                    | the calendars, and which can be written to                                                                         |
+| `look`                                                             | `look`          | email, texts, money or documents open to a count                                            | the newest items of one area, perhaps about something: a count, who and when, the subject, a summary or every word |
+| `ask_local`                                                        | `answers`       | you have saved rules, and email, texts, documents, calendar or to-dos are open to a summary | an answer the local model wrote from what is open to Claude; never the items themselves, and never from money      |
+| `reply_tracking`                                                   | `replies`       | email open as a whole                                                                       | how many replies you owe and wait for, the oldest age of each, and the oldest threads by name and subject          |
+| `propose_things_*`, `propose_reminder*`, `propose_calendar_event*` | `proposals`     | Claude may act in to-dos, or in the calendar                                                | the proposal's id, and whether it waits or ran                                                                     |
+| `propose_email`                                                    | `email`         | Claude may act in email, and Gmail or Proton Mail can send                                  | the same, for a new plain-text email                                                                               |
+
+For every item in an answer:
+
+- Your rules decide for that one item. An item closed to Claude is left out, and nothing says so. One open only to a count is counted.
+- What you hide reads `[hidden]`. Passwords and sign-in codes are always hidden, as far as eido finds them.
+- An item on a sensitive subject, while you hide those, says only that something private is there. For an event it also gives the time, unless you hide places and dates.
+- `look` leaves out an item when the words Claude searched for would themselves tell what is hidden in it. It says `summaryNotReady` while the model on the Mac is still writing one.
+- `ask_local` answers with one fixed text when it finds nothing, or when the answer is too long, quotes an address or a mail, repeats its sources word for word, or used something that is not open to Claude.
+
+A proposal is refused, waits for you, or runs, as your rules say. Claude cannot replace a title, notes or a place it was not shown whole. Which changes take a tap and which your passkey is in [behavior.md](../../docs/reference/behavior.md#approvals-taps-and-passkeys).
+
+Limits: 60 calls a minute in all; in an hour, 60 of `look`, 20 of `ask_local` and 10 of `propose_email`. `look` gives at most 20 items, 8,000 characters each. There is no limit on how many to-dos may change in an hour.
+
+Claude's provider sees what these tools return, and what it has seen cannot be taken back.
 
 ## Updating
 

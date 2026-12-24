@@ -437,7 +437,7 @@ describe("startAssistantAgent", () => {
       handle: () => Promise.resolve(undefined),
       toolsFingerprint: () => {
         const now = tools
-        // The owner signs a new access table after the second poll.
+        // The rules change after the second poll.
         if (fake.polls() >= 2) tools = "b"
         return now
       },

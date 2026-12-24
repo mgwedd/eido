@@ -1,41 +1,24 @@
 // @vitest-environment happy-dom
-import {
-  AskScreen,
-  type AskState,
-  type ProposalState,
-} from "../components/ask-view"
-import type { AskTurn } from "../lib/ask"
+import type { ProposalState } from "../components/ask-reply"
+import type { TurnState } from "../lib/chat-log"
+import { AskScreenAt } from "./ask-screen"
 import { answered, noMatch, refused, truncated } from "./fixtures/ask"
 import { describeStates } from "./render-states"
 
 function render(
-  state: AskState,
-  proposals: Record<number, ProposalState> = {},
-  extra: { history?: readonly AskTurn[]; offline?: boolean } = {}
+  turn?: TurnState,
+  proposals: Record<number, ProposalState> = {}
 ) {
   return (
-    <AskScreen
-      state={state}
-      proposals={proposals}
-      history={extra.history}
-      offline={extra.offline ?? false}
-      input=""
-      busy={state.status === "running"}
-      onInput={() => {}}
-      onSubmit={() => {}}
-      onRetry={() => {}}
-      onCheck={() => {}}
-      onCancel={() => {}}
-      onPropose={() => {}}
-      onSign={() => {}}
-      onOpenSearch={() => {}}
-      onOpenLeanings={() => {}}
+    <AskScreenAt
+      turns={turn === undefined ? [] : [turn]}
+      actions={{ proposals, busy: turn?.status === "running" }}
     />
   )
 }
 const dropped = (
-  check: Extract<AskState, { status: "dropped" }>["check"]
-): AskState => ({
+  check: Extract<TurnState, { status: "dropped" }>["check"]
+): TurnState => ({
   status: "dropped",
   question: "Find invoice",
   askedAt: 0,
@@ -44,7 +27,7 @@ const dropped = (
 describeStates("Ask designed states", [
   {
     state: "idle",
-    render: () => render({ status: "idle" }),
+    render: () => render(),
     role: "status",
     message: "Ask about your mail, calendar and files.",
   },
@@ -64,12 +47,6 @@ describeStates("Ask designed states", [
       }),
     role: "status",
     message: "Thinking…",
-  },
-  {
-    state: "offline",
-    render: () => render({ status: "idle" }, {}, { offline: true }),
-    role: "alert",
-    message: "Ask needs a connection to the Mac.",
   },
   {
     state: "answered",
@@ -117,7 +94,7 @@ describeStates("Ask designed states", [
       }),
     role: "alert",
     message:
-      "This may have gone through. Look at Activity before you ask again.",
+      "This may have gone through. Look at What eido did before you ask again.",
   },
   {
     state: "error: anything else",
@@ -176,10 +153,10 @@ describeStates("Ask designed states", [
     render: () =>
       render(
         { status: "ready", question: "Find invoice", result: answered },
-        { 0: { status: "proposed", href: "/queue" } }
+        { 0: { status: "proposed", opens: "waiting" } }
       ),
     role: "status",
-    message: "Proposed Open Queue",
+    message: "Proposed Waiting for you",
   },
   {
     state: "follow-up failed",
@@ -190,6 +167,6 @@ describeStates("Ask designed states", [
       ),
     role: "alert",
     message:
-      "Could not confirm the proposal. Check Activity before trying again.",
+      "Could not confirm the proposal. Check What eido did before trying again.",
   },
 ])

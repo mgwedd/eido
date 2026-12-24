@@ -1,3 +1,4 @@
+import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiError,
@@ -7,7 +8,7 @@ import {
   type CoreApiProposalResponse,
 } from "@eido/schemas"
 
-/** The longest request core accepts (CoreApiProposalRequest.text). */
+/** The longest message core accepts, as a question or as a request (CoreApiProposalRequest.text). */
 export const REQUEST_MAX_LENGTH = 2000
 
 /**
@@ -170,7 +171,7 @@ export async function proposeTodo(
           title: intent.args.title,
           tier,
           state,
-          activityHref: `/activity?intent=${encodeURIComponent(id)}`,
+          activityHref: thingHref("done", { intent: id }),
         },
       ],
     },
@@ -185,18 +186,18 @@ export function proposalOutcome({ state, reason }: ProposedIntent): string {
     case "executed":
       return "Done"
     case "pending":
-      return "Sent to the Queue for your approval"
+      return "Sent for your approval"
     case "failed":
-      return "It did not go through. Activity says why."
+      return "It did not go through. What eido did says why."
     case "rejected":
       return rejectionMessage(reason) ?? "Not allowed, so nothing was done."
     case "proposed":
     case "approved":
-      return "Started. Activity says when it is done."
+      return "Started. What eido did says when it is done."
   }
 }
 
-/** "1 done · 2 sent to the Queue": what the request came to, before the list of it. It stays on
+/** "1 done · 2 sent for your approval": what the request came to, before the list of it. It stays on
  * screen while the owner decides below, so it says what happened, not what is still waiting. */
 export function proposedMessage(intents: readonly ProposedIntent[]): string {
   const count = (...states: ProposedIntent["state"][]) =>
@@ -204,7 +205,7 @@ export function proposedMessage(intents: readonly ProposedIntent[]): string {
   const parts: [number, string][] = [
     [count("executed"), "done"],
     [count("proposed", "approved"), "started"],
-    [count("pending"), "sent to the Queue"],
+    [count("pending"), "sent for your approval"],
     [count("failed"), "did not go through"],
     [count("rejected"), "not allowed"],
   ]

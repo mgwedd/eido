@@ -10,14 +10,27 @@ import {
   stopped,
   stopping,
 } from "./fixtures/admin-status"
+import {
+  backupFresh,
+  chainBroken,
+  chainOk,
+  chainOneRow,
+} from "./fixtures/settings"
 import { describeStates } from "./render-states"
 
 type Props = Parameters<typeof StatusBody>[0]
+const record: Props["record"] = {
+  backup: { status: "ready", value: backupFresh },
+  chain: { status: "ready", value: chainOk },
+}
+const RECORD = '[data-slot="record"]'
 const body = (props: Pick<Props, "state"> & Partial<Props>) => () => (
   <StatusBody
     acting={null}
     notice={null}
     loginPending={false}
+    record={record}
+    onCheck={() => undefined}
     onAct={() => undefined}
     onToggleLogin={() => undefined}
     onRetry={() => undefined}
@@ -38,13 +51,13 @@ describeStates("Admin status", [
     state: "loading",
     render: body({ state: { status: "loading" } }),
     role: "status",
-    message: "Loading the stack status…",
+    message: "Checking how eido is…",
   },
   {
     state: "error",
     render: body({ state: { status: "error" } }),
     role: "alert",
-    message: "Could not read the stack status from the gate.",
+    message: "Could not read how eido is from the gate.",
   },
   {
     state: "gate unreachable",
@@ -55,15 +68,15 @@ describeStates("Admin status", [
   {
     state: "supervisor down",
     render: body({ state: { status: "down" } }),
-    role: "status",
+    role: "alert",
     message:
-      "The stack supervisor is not answering. Start, Stop, Restart and the checks are hidden until it answers. On the Mac, run pnpm stack:status.",
+      "eido cannot start, stop or change its parts right now. On the Mac, run pnpm stack:status.",
   },
   {
     state: "running",
     render: body({ state: ready(running) }),
     role: "status",
-    message: "core running, llama running.",
+    message: "Core Running, Gate Running, AI model Running, App Running",
   },
   {
     state: "running with checks all OK",
@@ -74,58 +87,119 @@ describeStates("Admin status", [
       },
     }),
     role: "status",
-    message: "core running, llama running.",
+    message: "Core Running, Gate Running, AI model Running, App Running",
   },
   {
     state: "one process unavailable",
     render: body({ state: ready(llamaOnly) }),
     role: "status",
-    message: "core running, llama unavailable.",
+    message: "Core Running, Gate Running, AI model Unavailable, App Running",
   },
   {
     state: "stopped",
     render: body({ state: ready(stopped) }),
     role: "status",
-    message:
-      "Core and llama are stopped. Ask, sync and the queue wait until you start them.",
+    message: "eido cannot answer or sync until these are on.",
   },
   {
     state: "acting (restart)",
-    render: body({ state: ready(running), acting: "restart" }),
+    render: body({
+      state: ready(running),
+      acting: { verb: "restart", names: ["core", "llama"] },
+    }),
     role: "status",
-    message: "Restarting core and llama…",
+    message: "Restarting Core and AI model…",
   },
   {
     state: "acting (stop)",
-    render: body({ state: ready(running), acting: "stop" }),
+    render: body({
+      state: ready(running),
+      acting: { verb: "stop", names: ["core", "llama"] },
+    }),
     role: "status",
-    message: "Stopping core and llama…",
+    message: "Stopping Core and AI model…",
   },
   {
     state: "acting (start)",
-    render: body({ state: ready(stopped), acting: "start" }),
+    render: body({
+      state: ready(stopped),
+      acting: { verb: "start", names: ["core", "llama"] },
+    }),
     role: "status",
-    message: "Starting core and llama…",
+    message: "Starting Core and AI model…",
   },
   {
     state: "supervisor reports processes starting",
     render: body({ state: ready(starting) }),
     role: "status",
-    message: "Starting core and llama…",
+    message: "Starting Core and AI model…",
   },
   {
     state: "supervisor reports processes stopping",
     render: body({ state: ready(stopping) }),
     role: "status",
-    message: "Stopping core and llama…",
+    message: "Stopping Core and AI model…",
   },
   {
     state: "a Start, Stop or Restart refused",
     render: body({
       state: ready(running),
-      notice: "Another stack job is running.",
+      notice: "Something else is starting or stopping.",
     }),
     role: "alert",
-    message: "Another stack job is running.",
+    message: "Something else is starting or stopping.",
+  },
+  {
+    state: "the record is complete",
+    render: body({ state: ready(running) }),
+    role: "status",
+    selector: RECORD,
+    message: "Complete, 42 steps",
+  },
+  {
+    state: "the record holds one step",
+    render: body({
+      state: ready(running),
+      record: { ...record, chain: { status: "ready", value: chainOneRow } },
+    }),
+    role: "status",
+    selector: RECORD,
+    message: "Complete, 1 step",
+  },
+  {
+    state: "the record is being checked",
+    render: body({ state: ready(running), checking: true }),
+    role: "status",
+    selector: RECORD,
+    message: "Checking…",
+  },
+  {
+    state: "the record is broken",
+    render: body({
+      state: ready(running),
+      record: { ...record, chain: { status: "ready", value: chainBroken } },
+    }),
+    role: "alert",
+    message: "A row does not link to the one before it.",
+  },
+  {
+    state: "the record cannot be read: offline",
+    render: body({
+      state: ready(running),
+      record: { ...record, chain: { status: "offline" } },
+    }),
+    role: "status",
+    selector: RECORD,
+    message: "Can't reach the gate to check",
+  },
+  {
+    state: "the record cannot be read: error",
+    render: body({
+      state: ready(running),
+      record: { ...record, chain: { status: "error" } },
+    }),
+    role: "status",
+    selector: RECORD,
+    message: "Could not be checked",
   },
 ])

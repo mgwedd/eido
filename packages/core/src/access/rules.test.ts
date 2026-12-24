@@ -1,0 +1,175 @@
+import type { AccessArea } from "@eido/schemas"
+import { describe, expect, it } from "vitest"
+import {
+  layer,
+  line,
+  personGroup,
+  senderGroup,
+  topicGroup,
+} from "./access.test-support"
+import {
+  accessTo,
+  judgementsFor,
+  opensArea,
+  preparationFor,
+  readersIn,
+} from "./rules"
+import { SENSITIVE_TOPIC } from "./topics"
+
+const ADA = "ada@example.com"
+const item = (
+  over: Partial<Parameters<typeof accessTo>[1]> = {}
+): Parameters<typeof accessTo>[1] => ({
+  area: "email",
+  id: "one",
+  addresses: [ADA],
+  senderKinds: ["written"],
+  ...over,
+})
+const boats = topicGroup("boats", "Boats", ["email", "texts"])
+const tax = topicGroup("tax", "Tax", ["email"])
+const ada = personGroup("ada", [ADA])
+const known = senderGroup("known", ["written"])
+const none = { topics: [], unjudged: [] }
+
+/** The ids of what the model is asked about an item, or undefined when nothing could open it. */
+const asked = (
+  rules: ReturnType<typeof layer>,
+  over: Parameters<typeof item>[0] = {}
+) => judgementsFor([rules], item(over), "claude", 30)?.map(({ id }) => id)
+
+describe("what the model is asked before a line can apply", () => {
+  it.each<[string, string, AccessArea, string[] | undefined]>([
+    ["a topic", "group:boats", "email", ["boats"]],
+    ["a topic in this area", "group:email/boats", "email", ["boats"]],
+    ["a topic in another area", "group:texts/boats", "email", undefined],
+    ["a topic from someone on it", "group:boats+ada", "email", ["boats"]],
+    [
+      "a topic from a kind of sender",
+      "group:email/boats+known",
+      "email",
+      ["boats"],
+    ],
+    ["a topic from someone else", "group:boats+cleo", "email", undefined],
+  ])("%s", (_, thing, area, topics) => {
+    const rules = layer(
+      [line(thing, 80)],
+      [boats, ada, known, personGroup("cleo", ["cleo@example.com"])]
+    )
+    expect(asked(rules, { area })).toEqual(topics)
+  })
+
+  it.each<[string, string]>([
+    ["a topic in another area", "group:texts/boats"],
+    ["a topic from someone who is not on it", "group:boats+cleo"],
+  ])("nothing about %s, while the area is open", (_, thing) => {
+    const rules = layer(
+      [line("area:email", 80), line(thing, 0)],
+      [boats, personGroup("cleo", ["cleo@example.com"])]
+    )
+    expect(asked(rules)).toEqual([])
+  })
+
+  it("nothing about a person, though the owner named them for mail alone", () => {
+    const rules = layer([line("group:ada", 80)], [{ ...ada, areas: ["email"] }])
+    expect(asked(rules)).toEqual([])
+  })
+
+  it("nothing when only an unknown sender could let it be opened", () => {
+    const rules = layer([line("group:known", 80)], [known])
+    expect(asked(rules)).toEqual([])
+    expect(asked(rules, { senderKinds: undefined })).toBeUndefined()
+    expect(asked(rules, { senderKinds: ["new"] })).toBeUndefined()
+  })
+
+  it("a topic for each sender when only both together open it", () => {
+    const cleo = "cleo@example.com"
+    const rules = layer(
+      [
+        line("group:ada", 0),
+        line("group:cleo", 0),
+        line("group:boats+ada", 80),
+        line("group:tax+cleo", 80, ["sensitive"]),
+      ],
+      [boats, tax, ada, personGroup("cleo", [cleo])]
+    )
+    const both = item({ addresses: [ADA, cleo] })
+    const sure = (...ids: string[]) =>
+      accessTo(
+        [rules],
+        both,
+        { topics: ids.map((group) => ({ group, sure: 100 })), unjudged: [] },
+        "claude"
+      ).see
+    expect([sure("boats"), sure("tax"), sure("boats", "tax")]).toEqual([
+      0, 0, 80,
+    ])
+    expect(asked(rules, { addresses: [ADA, cleo] })).toEqual([
+      SENSITIVE_TOPIC.id,
+      "boats",
+      "tax",
+    ])
+  })
+})
+
+describe("who an item is matched to", () => {
+  const phone = "+15550100123"
+  const rules = layer([line("group:mira", 80)], [personGroup("mira", [phone])])
+
+  it("takes a phone number from a text, never from a mail's header", () => {
+    const see = (area: AccessArea) =>
+      accessTo([rules], item({ area, addresses: [phone] }), none, "claude").see
+    expect(see("texts")).toBe(80)
+    expect(see("email")).toBe(0)
+  })
+
+  it("invariant: a kind of sender that is not known closes, and never opens", () => {
+    const at = (area: number, kind: number) =>
+      accessTo(
+        [layer([line("area:email", area), line("group:known", kind)], [known])],
+        item({ senderKinds: undefined }),
+        none,
+        "claude"
+      ).see
+    expect(at(10, 100)).toBe(10)
+    expect(at(100, 10)).toBe(10)
+  })
+})
+
+describe("the readers of the rules", () => {
+  it("open an area by a line or by the dial, whoever it is for", () => {
+    expect(readersIn([layer()])).toEqual(["claude"])
+    expect(opensArea([layer()], "texts")).toBe(false)
+    expect(opensArea([layer([], [], 1)], "texts")).toBe(false)
+    expect(opensArea([layer([], [], 2)], "texts")).toBe(true)
+    expect(
+      opensArea([layer([line("area:texts", 5, [], "other")])], "texts")
+    ).toBe(true)
+    // eido itself is on the Mac: what it may do gives nothing away.
+    expect(
+      opensArea(
+        [layer([{ party: "eido", thing: "area:texts", act: 2 }])],
+        "texts"
+      )
+    ).toBe(false)
+  })
+
+  it("get a summary by the closest line, for a sender as much as for a topic", () => {
+    const rules = layer(
+      [line("group:known", 45), line("group:boats+known", 80)],
+      [boats, known]
+    )
+    const plan = preparationFor([rules], {
+      ...item(),
+      length: 9_000,
+      about: "x",
+    })
+    const lengths = (sure: number) =>
+      plan
+        ?.summaries({ topics: [{ group: "boats", sure }], unjudged: [] }, false)
+        .map(({ length }) => length)
+    // 9,000 characters at 45 and at 80 on the scale: 3,000 and the most there is.
+    expect(lengths(0)).toEqual([2_800])
+    expect(lengths(90)).toEqual([4_000])
+  })
+})

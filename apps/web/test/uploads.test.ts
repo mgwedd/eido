@@ -225,7 +225,12 @@ describe("uploadFile", () => {
 
 describe("rowDisplay", () => {
   const phases = [
-    [{ kind: "needs_entity" }, "status", "No entity chosen", "Needs entity"],
+    [
+      { kind: "needs_entity" },
+      "status",
+      "No business chosen",
+      "Needs a business",
+    ],
     [
       { kind: "uploading", percent: 42 },
       "status",

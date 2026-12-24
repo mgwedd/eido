@@ -1,0 +1,423 @@
+import type { DatabaseSync } from "node:sqlite"
+import { validateGateAssistantAskAnswer } from "@eido/schemas"
+import type { AccessHide } from "@eido/schemas"
+import { beforeEach, describe, expect, it } from "vitest"
+import { assistantAsk } from "../assistant/ask"
+import {
+  MIRA,
+  syncTexts,
+  text,
+} from "../connectors/messages/messages.test-support"
+import { mail, sha } from "../context/context.test-support"
+import type { MailSpec } from "../context/context.test-support"
+import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import {
+  fakeModel,
+  layer,
+  line,
+  nothingUnasked,
+  personGroup,
+  rulesOf,
+  topicGroup,
+} from "./access.test-support"
+import type { Answers, FakeModel } from "./access.test-support"
+import type { AccessRules } from "./rules"
+import { createAskSources } from "./sources"
+import { createUnitReader } from "./units"
+
+let db: DatabaseSync
+let entityId: string
+
+beforeEach(async () => {
+  const fixture = await ledgerFixture()
+  db = fixture.db
+  entityId = fixture.property.id
+})
+
+const letters = (...specs: (Partial<MailSpec> & { id: string })[]): void => {
+  addDocs(
+    db,
+    specs.map((spec) => ({
+      ...mail({
+        date: "2030-01-05T08:00:00.000Z",
+        subject: `Note ${spec.id}`,
+        body: "The survey is booked.",
+        ...spec,
+      }),
+      entityId,
+    }))
+  )
+}
+
+const plan = (terms: string[], wants = "find") =>
+  JSON.stringify({ terms, wants })
+
+/** Plans a search for `terms`, judges as `answers` says, and answers with what it was shown. */
+function modelFor(
+  terms: string[],
+  answers: Answers = {},
+  answer: (prompt: string) => string = () => "It is booked."
+): FakeModel {
+  return fakeModel({
+    ...answers,
+    reply: (request, prompt) =>
+      request.kind === "ask.plan"
+        ? plan(terms)
+        : request.kind === "ask.answer"
+          ? answer(prompt)
+          : answers.reply?.(request, prompt),
+  })
+}
+
+const ask = (model: FakeModel, rules: AccessRules, party = "claude") =>
+  assistantAsk(
+    { question: "What about the survey?", party, rules },
+    {
+      db,
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      model,
+      queue: model.queue,
+      budgetTokens: 3_000,
+    }
+  )
+
+/** What the model was shown to answer from. */
+const shown = (model: FakeModel): string =>
+  model.prompts[
+    model.requests.findIndex((request) => request.kind === "ask.answer")
+  ] ?? ""
+
+const every = (hide: AccessHide[] = []) => line("area:email", 100, hide)
+
+describe("a remote question", () => {
+  it("names what the answer drew on, as facts", async () => {
+    letters({ id: "a", from: "Cleo Varn" })
+    const reply = await ask(modelFor(["survey"]), rulesOf(layer([every()])))
+    expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
+    expect(reply.used).toEqual([
+      {
+        area: "email",
+        id: sha("a"),
+        addresses: ["cleo.varn@example.invalid", "bram.oster@example.invalid"],
+        matches: { topics: [], unjudged: [] },
+        sensitive: true,
+      },
+    ])
+  })
+
+  it("invariant: never reads a source the rules close, in its answer, its count or its facts", async () => {
+    letters({ id: "a" })
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-05T09:00:00.000Z", "The survey found a biopsy"),
+    ])
+    const model = modelFor(
+      ["survey"],
+      {},
+      () => "Found {matches} of {searched}."
+    )
+    const reply = await ask(model, rulesOf(layer([every()])))
+    expect(reply.answer).toBe("Found 1 of 1.")
+    expect(reply.used.map(({ area }) => area)).toEqual(["email"])
+    expect(model.prompts.join("\n")).not.toContain("biopsy")
+    // The same question once texts are open does read them.
+    const open = modelFor(
+      ["survey"],
+      {},
+      () => "Found {matches} of {searched}."
+    )
+    const both = await ask(
+      open,
+      rulesOf(layer([every(), line("area:texts", 100)]))
+    )
+    expect(both.answer).toBe("Found 2 of 2.")
+    expect(shown(open)).toContain("biopsy")
+    expect(both.used.find(({ area }) => area === "texts")?.addresses).toEqual([
+      MIRA,
+    ])
+  })
+
+  it.each([
+    ["nothing is open", layer([])],
+    ["only who and when is", layer([line("area:email", 20)])],
+    [
+      "it is open to someone else",
+      layer([line("area:email", 100, [], "other")]),
+    ],
+  ])("answers no match without asking the model when %s", async (_, rules) => {
+    letters({ id: "a" })
+    const model = modelFor(["survey"])
+    expect(await ask(model, rulesOf(rules))).toEqual({
+      status: "no_match",
+      answer: "",
+      used: [],
+    })
+    expect(model.requests).toEqual([])
+  })
+
+  it("invariant: what the owner closed since the last signature closes it here too", async () => {
+    letters({ id: "a" })
+    const model = modelFor(["survey"])
+    expect(
+      await ask(
+        model,
+        rulesOf(layer([every()]), layer([line("area:email", 0)]))
+      )
+    ).toMatchObject({ status: "no_match" })
+  })
+
+  it("leaves out a person's mail, and says nothing of it", async () => {
+    letters(
+      { id: "a", from: "Cleo Varn", body: "The survey is off." },
+      { id: "b", body: "The survey is on." }
+    )
+    const model = modelFor(["survey"], {}, () => "{matches}")
+    const reply = await ask(
+      model,
+      rulesOf(
+        layer(
+          [every(), line("group:cleo", 0)],
+          [personGroup("cleo", ["cleo.varn@example.invalid"])]
+        )
+      )
+    )
+    expect(reply.answer).toBe("1")
+    expect(shown(model)).not.toContain("The survey is off")
+  })
+
+  const closedTopic = rulesOf(
+    layer(
+      [every(), line("group:health", 0)],
+      [topicGroup("health", "Health", ["email"])]
+    )
+  )
+
+  it("asks the model only about topics with a line to this party, and leaves those mails out", async () => {
+    letters(
+      { id: "a", body: "The survey of my knee." },
+      { id: "b", body: "The survey of the boat." }
+    )
+    const model = modelFor(["survey"], {
+      topic: (_, item) => (item.includes("knee") ? 0.95 : 0.02),
+    })
+    const reply = await ask(model, closedTopic)
+    expect(reply.used).toMatchObject([
+      { id: sha("b"), matches: { topics: [{ group: "health", sure: 2 }] } },
+    ])
+    expect(shown(model)).not.toContain("knee")
+    expect(model.judged()).toBe(2)
+  })
+
+  it("invariant: a mail that could not be judged is closed by a topic, never opened by one", async () => {
+    letters({ id: "a" })
+    const odd: Answers = {
+      reply: (request) =>
+        request.includeTokenProbabilities === true
+          ? "yes, all of it"
+          : undefined,
+    }
+    expect(await ask(modelFor(["survey"], odd), closedTopic)).toMatchObject({
+      status: "no_match",
+    })
+    const opening = rulesOf(
+      layer(
+        [line("area:email", 0), line("group:health", 100)],
+        [topicGroup("health", "Health", ["email"])]
+      )
+    )
+    expect(await ask(modelFor(["survey"], odd), opening)).toMatchObject({
+      status: "no_match",
+    })
+    expect(
+      await ask(modelFor(["survey"], { topic: () => 0.9 }), opening)
+    ).toMatchObject({ status: "answered" })
+  })
+
+  it("leaves a sensitive mail out only while sensitive subjects are hidden", async () => {
+    letters({ id: "a" })
+    const sensitive: Answers = { topic: () => 0.9 }
+    expect(
+      await ask(
+        modelFor(["survey"], sensitive),
+        rulesOf(layer([every(["sensitive"])]))
+      )
+    ).toMatchObject({ status: "no_match" })
+    expect(
+      await ask(modelFor(["survey"], sensitive), rulesOf(layer([every()])))
+    ).toMatchObject({ status: "answered" })
+  })
+
+  it("takes what is hidden out of the text before the model reads it", async () => {
+    letters({
+      id: "a",
+      from: "Cleo Varn",
+      subject: "Survey for Cleo",
+      body: "The survey costs $1,200 on March 3. Call Cleo at 555-010-1234.",
+    })
+    const model = modelFor(["survey"])
+    const hide: AccessHide[] = [
+      "numbers",
+      "contact",
+      "amounts",
+      "people",
+      "when",
+    ]
+    await ask(model, rulesOf(layer([every(hide)])))
+    expect(shown(model)).toContain("The survey costs [hidden]")
+    expect(shown(model)).not.toMatch(/1,200|March|555|Cleo|cleo|2030-01-05/)
+    const open = modelFor(["survey"])
+    await ask(open, rulesOf(layer([every()])))
+    expect(shown(open)).toMatch(/1,200[^]*March/)
+    expect(shown(open)).toContain("cleo.varn@example.invalid")
+  })
+
+  it.each<[string, AccessHide[]]>([
+    ["nothing hidden", []],
+    ["numbers hidden", ["numbers"]],
+    [
+      "everything hidden",
+      ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+    ],
+  ])(
+    "invariant: no password reaches the model or the answer with %s",
+    async (_, hide) => {
+      letters({
+        id: "a",
+        subject: "Survey",
+        body: `The survey is booked.\n${"Lorem ipsum dolor sit amet. ".repeat(60)}\nThe password is\nMaple7Lantern`,
+      })
+      const model = modelFor(
+        ["survey"],
+        { topic: () => 0.01 },
+        (prompt) =>
+          `The password is ${/Maple7Lantern/.exec(prompt)?.[0] ?? "Maple7Lantern"}.`
+      )
+      const reply = await ask(model, rulesOf(layer([every(hide)])))
+      expect(reply.status).toBe("answered")
+      expect(model.prompts.join("\n")).not.toContain("Maple7Lantern")
+      expect(reply.answer).not.toContain("Maple7Lantern")
+    }
+  )
+
+  it("invariant: a mail found only by what is hidden in it is no match", async () => {
+    letters({ id: "a", body: "The door code is Maple7Lantern." })
+    expect(
+      await ask(modelFor(["maple7lantern"]), rulesOf(layer([every()])))
+    ).toMatchObject({ status: "no_match" })
+    expect(
+      await ask(modelFor(["door"]), rulesOf(layer([every()])))
+    ).toMatchObject({ status: "answered" })
+  })
+
+  it("finds a mail by who it is from only while names are shown", async () => {
+    addDocs(db, [
+      {
+        ...mail({ id: "a", date: "2030-01-05T08:00:00.000Z", body: "Hello." }),
+        names: [{ role: "from", name: "Cleo Varn" }],
+        entityId,
+      },
+    ])
+    expect(
+      await ask(modelFor(["cleo"]), rulesOf(layer([every()])))
+    ).toMatchObject({ status: "answered" })
+    for (const hide of ["people", "contact"] as const)
+      expect(
+        await ask(modelFor(["cleo"]), rulesOf(layer([every([hide])])))
+      ).toMatchObject({ status: "no_match" })
+  })
+
+  it("goes past closed mails to find open ones further down", async () => {
+    letters(
+      ...Array.from({ length: 25 }, (_, i) => ({
+        id: `c${String(i)}`,
+        from: "Cleo Varn",
+        body: "survey survey survey",
+      })),
+      {
+        id: "open",
+        body: `The survey is on. ${"Filler text here. ".repeat(20)}`,
+      }
+    )
+    const reply = await ask(
+      modelFor(["survey"]),
+      rulesOf(
+        layer(
+          [every(), line("group:cleo", 0)],
+          [personGroup("cleo", ["cleo.varn@example.invalid"])]
+        )
+      )
+    )
+    expect(reply.used.map(({ id }) => id)).toEqual([sha("open")])
+  })
+})
+
+describe("judging for a question", () => {
+  it("asks the model about no more documents than the question can use", async () => {
+    letters({ id: "a" }, { id: "b" }, { id: "c" })
+    const model = fakeModel({ topic: () => 0.05 })
+    const { access } = createAskSources({
+      db,
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      model,
+      rules: rulesOf(layer([every(["sensitive"])])),
+      party: "claude",
+      signal: new AbortController().signal,
+    })
+    const views = await access.open(
+      [sha("a"), sha("b"), sha("c")],
+      ["survey"],
+      1,
+      model.client
+    )
+    expect([...views.keys()]).toEqual([sha("a")])
+    expect(model.requests).toHaveLength(1)
+  })
+
+  it("goes on with what is known once its time is up, and stops when the question does", async () => {
+    letters({ id: "a" }, { id: "b" })
+    const rules = rulesOf(layer([every(["sensitive"])]))
+    const wanted: string[] = []
+    const stuck = fakeModel({
+      before: (_, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () =>
+            reject(new Error("given up"))
+          )
+        }),
+    })
+    const sources = (signal: AbortSignal, judgeMs: number) =>
+      createAskSources({
+        db,
+        reader: createUnitReader(db, () => new Set(), nothingUnasked),
+        model: stuck,
+        rules,
+        party: "claude",
+        signal,
+        judgeMs,
+        wanted: (unit) => wanted.push(unit.id),
+      }).access
+    const never = new AbortController().signal
+    // Whether they are sensitive is unknown, so neither is open.
+    expect(
+      (
+        await sources(never, 20).open(
+          [sha("a"), sha("b")],
+          ["survey"],
+          20,
+          stuck.client
+        )
+      ).size
+    ).toBe(0)
+    expect(stuck.requests).toHaveLength(1)
+    // Both are judged ahead of the next question.
+    expect(wanted).toEqual([sha("a"), sha("b")])
+    const stop = new AbortController()
+    const stopped = sources(stop.signal, 60_000).open(
+      [sha("a")],
+      ["survey"],
+      20,
+      stuck.client
+    )
+    setTimeout(() => stop.abort(), 10)
+    await expect(stopped).rejects.toThrow("given up")
+  })
+})

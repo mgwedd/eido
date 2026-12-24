@@ -1,6 +1,6 @@
 # Connecting and reconnecting connectors (#98)
 
-A connector is connected on the Mac with this command, or from the Admin page with a passkey signature (Proton and SimpleFIN #661, Google #662; see `docs/gate-signed-control-changes.md`). The credential goes straight into the gate vault. The running gate then checks it and reports the result on `/connectors`.
+A connector is connected on the Mac with this command, or from the Connections card with a passkey signature (Proton and SimpleFIN #661, Google #662; see `docs/gate-signed-control-changes.md`). The credential goes straight into the gate vault. The running gate then checks it and reports the result on the Connections card.
 
 ```bash
 pnpm stack:gate connect all
@@ -19,7 +19,7 @@ pnpm stack:gate connect things
 pnpm stack:gate connect apple-eventkit
 ```
 
-Things and Apple Calendar & Reminders take no credential. For them the command only asks the running gate to turn the connector on and check it; on a first run the gate pins it from its reviewed manifest (#1218). The Admin page's **Connect** button on their cards does the same behind a passkey signature (`POST /admin/connectors/:id/connect`, #1248), and shows the health the gate reports. Until a connector is on, the remote assistant connector does not offer the tools that use it, and its `connector_health` tool shows it as off (ADR 0019).
+Things and Apple Calendar & Reminders take no credential. For them the command only asks the running gate to turn the connector on and check it; on a first run the gate pins it from its reviewed manifest (#1218). The Connections card's **Connect** button on their cards does the same behind a passkey signature (`POST /admin/connectors/:id/connect`, #1248), and shows the health the gate reports. Until a connector is on, the remote assistant connector does not offer the tools that use it, and its `connector_health` tool shows it as off (ADR 0019).
 
 Apple Calendar & Reminders also needs the Eido Helper pinned in the gate's settings, or the gate has nothing to check it with and `connect apple-eventkit` says so. Run `pnpm install:eventkit-helper` on the Mac: it builds the Helper, installs it under `~/Library/Application Support/eido-dev/helper`, and prints the `EIDO_EVENTKIT_HELPER` and `EIDO_EVENTKIT_HELPER_SHA256` lines for `~/Library/Application Support/eido-dev/stack.env`. It also loads the Helper's own LaunchAgent, `com.eido.eventkit-helper`, which runs the Helper on a socket under the stack's run directory; the gate connects there and never starts the Helper (ADR 0020). Then run `pnpm install:eventkit-helper --authorize` and allow `eido-helper` in the two macOS prompts: launchd runs that step as `eido-helper`, so macOS records the grant for the Helper and not for a terminal or `node`. Restart the stack and connect. When the agent is not running, `connect apple-eventkit` says to run `pnpm install:eventkit-helper`; when access is refused, it says to run `--authorize` or allow `eido-helper` in System Settings. See [the Helper README](../apps/helper/README.md#build-and-permission-setup).
 
@@ -62,11 +62,11 @@ The Google OAuth client is a **Web application** client in Google Cloud. Its cli
 https://<mac>.<tailnet>.ts.net:8443/api/gate/connect/google/callback
 ```
 
-The stack supervisor sets the gate's `EIDO_GOOGLE_REDIRECT_URI` to this address from the web app's URL. It must be `https`, on the web app's origin, with no query, and end in `/connect/google/callback`; the gate refuses to start otherwise. Without it, Google sign-in is off and the Admin page and the command both say so.
+The stack supervisor sets the gate's `EIDO_GOOGLE_REDIRECT_URI` to this address from the web app's URL. It must be `https`, on the web app's origin, with no query, and end in `/connect/google/callback`; the gate refuses to start otherwise. Without it, Google sign-in is off and the Connections card and the command both say so.
 
 Start the sign-in from either place:
 
-- **Admin page**, on the phone or the Mac: Connectors, then Connect on the Google client. The passkey signs the start (`connector_oauth:<client>`); the signed payload names the client id, never the secret.
+- **Connections card**, on the phone or the Mac: Connect on the Google client. The passkey signs the start (`connector_oauth:<client>`); the signed payload names the client id, never the secret.
 - **Command** on the Mac: `pnpm stack:gate connect gmail`.
 
 The first connect asks for the client secret, which is not shown as you type. The gate holds it in memory until Google's answer checks out and only then stores it in the vault; later reconnects reuse the stored one. Before each sign-in the gate checks the stored secret with Google; if Google refuses it (a new client id, or a secret rotated at Google), the sign-in asks for the new one.
@@ -81,7 +81,7 @@ The sign-in:
    - stores the refresh token, and the new client secret if there was one, in the vault;
    - drops any cached access token, so its next call uses the new grant;
    - checks the connector and audits `connector.oauth.connected` with hashes only.
-4. The browser lands on the Admin page's connector list with the outcome. The command, which polls the gate, prints the connector's health.
+4. The browser lands on the Connections card with the outcome. The command, which polls the gate, prints the connector's health.
 
 A Google error, a refused code, a missing refresh token, an unticked permission or a timeout stores nothing. Start again.
 
@@ -89,7 +89,7 @@ The browser can be on any device on the tailnet, so there is no port to forward 
 
 ### Reconnecting
 
-When Google revokes the grant, the gate disables Gmail and `/connectors` shows it with the reason `auth_failed`. Run `pnpm stack:gate connect gmail` again. The new refresh token replaces the old one, and Gmail is re-enabled once the check passes.
+When Google revokes the grant, the gate disables Gmail and the Connections card shows it with the reason `auth_failed`. Run `pnpm stack:gate connect gmail` again. The new refresh token replaces the old one, and Gmail is re-enabled once the check passes.
 
 ### Scopes and why a grant stops working (#39)
 
@@ -134,7 +134,7 @@ curl --fail --silent --show-error --unix-socket "$EIDO_GATE_CONTROL_SOCKET" \
   --request POST http://localhost/connectors/gmail/connected
 ```
 
-Run it as the gate user, with the gate's control socket path. Record in #39 one dated row per check, with the client type (Web application), the consent screen status, and the connector's health and reason. There is no way to read Google's HTTP status or error code from this: the gate reduces it to `auth_failed` for `invalid_grant` and to `handshake_failed`, `timeout` or `unavailable` for the rest. The pass condition for the pass-overall box in #812 is that a revoked grant shows Gmail as `auth_failed` and disabled on `/connectors`, with an audit row, and nothing crashes. The gate checks both clients, so a pass means both grants worked; for a failure, the result does not say which client's grant failed, and you reconnect with `connect gmail` and `connect gmail-read` in turn.
+Run it as the gate user, with the gate's control socket path. Record in #39 one dated row per check, with the client type (Web application), the consent screen status, and the connector's health and reason. There is no way to read Google's HTTP status or error code from this: the gate reduces it to `auth_failed` for `invalid_grant` and to `handshake_failed`, `timeout` or `unavailable` for the rest. The pass condition for the pass-overall box in #812 is that a revoked grant shows Gmail as `auth_failed` and disabled on the Connections card, with an audit row, and nothing crashes. The gate checks both clients, so a pass means both grants worked; for a failure, the result does not say which client's grant failed, and you reconnect with `connect gmail` and `connect gmail-read` in turn.
 
 For the control run, repeat the checks on a second Web client whose consent screen stays in Testing, and record when it first answers `auth_failed`. The expected result is the first failure after day 7. To point Gmail at that client, set the gate's `EIDO_GMAIL_CLIENT_ID` to its client id and run `pnpm stack:gate connect gmail`; afterwards, unset it and connect again with the real client.
 
@@ -205,7 +205,7 @@ Gmail and Drive stay on Google's REST API. [ADR 0014](../docs/adr/0014-google-st
 
 - Each Google connector has a daily request budget of 5,000, Google's Standard-tier figure. Set `EIDO_GOOGLE_DAILY_REQUESTS` in the gate's environment to change it; a `requestsPerDay` in a connector's signed manifest wins over it. The count is kept in the gate's control database, so a restart does not reset it, and it covers reads through the proxy and Gmail writes. Failed calls and retries count. The day is the gate host's local day, not Google's Pacific one.
 - Drive asks what changed once a day (`EIDO_DRIVE_CHECK_HOURS`) and downloads only files whose content changed. Downloads stop at 80% of the budget; core logs `drive_sync_deferred` with `daily_share` and the number of files waiting, and goes on the next day.
-- When the budget is spent the proxy answers `daily_limit`, the gate sends nothing more to Google, and `/connectors` shows the connector degraded with "Daily limit". Today's count and the limit show on the same row.
+- When the budget is spent the proxy answers `daily_limit`, the gate sends nothing more to Google, and the Connections card shows the connector degraded with "Daily limit". Today's count and the limit show on the same row.
 - A 429, a 5xx, or a 403 that names a rate limit backs the connector off exponentially, using the manifest's settings. A `Retry-After` header is the minimum wait, capped at one hour. A Gmail send that is rate limited is retried up to three times, only when the wait is 30 seconds or less; a 5xx on a send is not retried.
 
 ## Proton Mail and Proton Calendar
@@ -214,7 +214,7 @@ Both Proton connectors use the one Bridge password, read with `info` in `bridge 
 
 Core registers `proton-mail` only when `EIDO_PROTON_USERNAME` (the Bridge account address, not a secret) is set. Under `pnpm stack` put it in `stack.env`; the stack hands it to core.
 
-Changing the Bridge certificate pin from the Admin page deletes the stored password first; enter it again after the stack restarts. Each connector is checked separately. After a new Bridge password, run the command for both `proton-mail` and `proton-calendar`, so that each is checked and, if it was disabled, re-enabled.
+Changing the Bridge certificate pin from the Connections card deletes the stored password first; enter it again after the stack restarts. Each connector is checked separately. After a new Bridge password, run the command for both `proton-mail` and `proton-calendar`, so that each is checked and, if it was disabled, re-enabled.
 
 ### What the fakes prove (#1096)
 
@@ -244,7 +244,7 @@ Core environment:
 
 Assign each SimpleFIN account an entity in Settings, under SimpleFIN accounts. Until an account has one, none of its transactions are stored, and connector health says how many accounts need one. Assigning an entity to an account that has already synced reads its older transactions once (one request, back as far as `EIDO_SIMPLEFIN_MAX_RANGE_DAYS`), when the daily budget allows.
 
-SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily limit defaults to that; set `EIDO_SIMPLEFIN_REQUESTS_PER_DAY` when building the manifest (`connector-manifest simplefin`) to pin a lower one (the committed copy the Admin page pins declares 24, so place this one first). When the limit is spent the proxy answers `daily_limit` and core waits for the next day. A read that fails before it connects (the name does not resolve, or the connection is refused or unreachable) is given back to the budget, so a Mac that is awake and offline does not spend the day's reads; a timeout or a reset is not given back, because SimpleFIN may have counted it.
+SimpleFIN allows 24 requests a day and 90 days per request. The manifest's daily limit defaults to that; set `EIDO_SIMPLEFIN_REQUESTS_PER_DAY` when building the manifest (`connector-manifest simplefin`) to pin a lower one (the committed copy the Connections card pins declares 24, so place this one first). When the limit is spent the proxy answers `daily_limit` and core waits for the next day. A read that fails before it connects (the name does not resolve, or the connection is refused or unreachable) is given back to the budget, so a Mac that is awake and offline does not spend the day's reads; a timeout or a reset is not given back, because SimpleFIN may have counted it.
 
 ### What the fakes prove (#1096)
 
@@ -257,12 +257,12 @@ Only a live account shows the status code and text Bridge answers with for its o
 The code assumes the claim host, the request limit and the range below; the tests prove the code matches them, not that SimpleFIN does. After the first real connect and sync, write one dated comment in #812 (SimpleFIN section) with:
 
 - [ ] the claim host: the setup token was claimed from `beta-bridge.simplefin.org` and from no other host (`simplefin-claim.ts`);
-- [ ] the daily limit: SimpleFIN allows 24 requests a day, as `simplefin/config.ts` assumes. Read the request count and limit in the connector's health on `/connectors` after a few syncs, and record whether SimpleFIN refused anything before 24;
+- [ ] the daily limit: SimpleFIN allows 24 requests a day, as `simplefin/config.ts` assumes. Read the request count and limit in the connector's health on the Connections card after a few syncs, and record whether SimpleFIN refused anything before 24;
 - [ ] the range: a read of 90 days is accepted, as `simplefin/config.ts` assumes. Record any range error;
 - [ ] the accounts response: accounts and transactions sync with no schema error, as `simplefin/client.test.ts` assumes. Record the number of accounts and whether any failed to parse;
 - [ ] the connector's health and reason after the first sync, and the number of accounts waiting for an entity.
 
-File every mismatch as a `bug` issue. Paste no setup token, no access URL, no account name, balance or transaction. Counts, status codes and dates only. The token can also be entered from the Admin page (#661); say in the comment which of the two you used.
+File every mismatch as a `bug` issue. Paste no setup token, no access URL, no account name, balance or transaction. Counts, status codes and dates only. The token can also be entered from the Connections card (#661); say in the comment which of the two you used.
 
 ## Apple Calendar
 
@@ -337,14 +337,14 @@ Messages has no credential: the gate reads it through the Messages reader on the
 
 1. Run `pnpm install:messages-reader`. It builds the reader, installs it at `<stack dir>/messages-reader/eido-messages-reader`, loads its LaunchAgent (`com.eido.messages.reader`), restarts the stack and opens the Full Disk Access pane.
 2. Turn on `eido-messages-reader` there. The command waits up to five minutes, then runs `connect messages` itself.
-3. In the app, choose the conversations Eido may read and confirm with your passkey. Until then nothing is read.
+3. In the app, choose the conversations Eido may read and confirm with your passkey. Until then nothing is read. Taking one off later takes a tap.
 4. At the first approved send, macOS asks whether `node` may control Messages. Allow it (ADR 0017, "Amendment: the login stack").
 
 There is nothing to type into `stack.env`. Running the command again is safe: an unchanged build keeps the installed binary and its grant. A changed build replaces it, and Full Disk Access must be granted again. On the plane split the reader comes from the plane plan (`infra/plane-split.md`, `--messages-reader`) instead.
 
 `pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader and names the fix. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
 
-The Admin page's Messages card says why it is not connected, from `messagesReader` on `GET /connector-settings` (#1248), which holds only a state, never message content:
+The Messages card says why it is not connected, from `messagesReader` on `GET /connector-settings` (#1248), which holds only a state, never message content:
 
 - `not_configured`: the gate has no reader (`EIDO_MESSAGES_READER_SOCKET` is not set);
 - `unreachable`: the reader's `status` op failed or did not answer within 3 seconds;
@@ -374,7 +374,7 @@ For example, `EIDO_EXTRACTION_BACKFILL_CONFIG={"enabled":true,"perTick":10,"maxA
 ## Reading the result
 
 - The command's last line is the gate's verdict.
-- The same health shows on `/connectors` in the web app, which reads it from the gate. It shows healthy once the check passes.
+- The same health shows on the Connections card, which reads it from the gate. It shows healthy once the check passes.
 - When the check fails, the line gives the reason:
   - `auth_failed`: the credential was refused; run connect again.
   - `unreachable`: no connection was opened, so nothing left the Mac; usually it has no internet. The gate allows another read within a minute.
@@ -393,6 +393,6 @@ These steps are the owner's, on the Mac, because only a live account answers the
 - a real SimpleFIN setup token and read (#547);
 - the Google sign-in started from a second device on the tailnet, such as the phone (#622);
 - live Apple Calendar and Reminders checks on a synthetic calendar (#766);
-- seeing the result on `/connectors`.
+- seeing the result on the Connections card.
 
 The sections above say what to record for each; #812 (Google, SimpleFIN and Proton, with real accounts) and #766 (Apple) were closed with these as accepted limits, and the dogfood week (#41) exercises them. Record statuses, error codes, counts and dates only.

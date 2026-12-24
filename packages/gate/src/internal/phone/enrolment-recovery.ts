@@ -260,7 +260,7 @@ export async function recoverCancelRoute(
   }
 }
 
-// Adding a device adds an approver, so the web Admin page issues a code only with the owner's
+// Adding a device adds an approver, so the web app issues a code only with the owner's
 // passkey over the prepared ceremony (#660). The code is in this one response and nowhere else.
 export async function issueEnrolmentCodeRoute(
   state: PhoneState,

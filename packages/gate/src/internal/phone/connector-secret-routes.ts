@@ -20,7 +20,7 @@ import type { Clock } from "../sessions"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
-// Connector secrets from the Admin page (#661): see connector-secrets.ts. Each body is parsed
+// Connector secrets from the web app (#661): see connector-secrets.ts. Each body is parsed
 // with its schema; the secret goes on to the vault and is never part of a reply.
 export async function bridgeSecretPrepare(
   state: PhoneState,

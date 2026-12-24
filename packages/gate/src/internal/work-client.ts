@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import { validateGateAssistantWorkPoll } from "@eido/schemas"
 import type {
   GateAssistantAskAnswer,
+  GateAssistantLookFacts,
+  GateAssistantLookTexts,
   GateAssistantReplyTracking,
   GateAssistantWorkFailure,
   GateAssistantWorkPoll,
@@ -20,7 +22,18 @@ const ANSWER_TIMEOUT_MS = 2000
 
 export type AssistantWorkJob = GateAssistantWorkPoll["jobs"][number]
 export type AssistantWorkAnswer =
-  GateAssistantReplyTracking | GateAssistantAskAnswer | GateAssistantWorkFailure
+  | GateAssistantReplyTracking
+  | GateAssistantAskAnswer
+  | GateAssistantLookFacts
+  | GateAssistantLookTexts
+  | GateAssistantWorkFailure
+/** The owner's rules in force and words for sensitive subjects, as a poll carries them (ADR 0023). */
+export type AssistantWorkAccess = NonNullable<GateAssistantWorkPoll["access"]>
+
+export type AssistantWorkClientOptions = IntentClientOptions & {
+  /** Hears the rules each poll carries, so core can prepare only what someone could be given. */
+  onAccess?: (access: AssistantWorkAccess) => void
+}
 
 export type AssistantWorkClient = {
   /**
@@ -33,7 +46,7 @@ export type AssistantWorkClient = {
 }
 
 export function createAssistantWorkClient(
-  options: IntentClientOptions
+  options: AssistantWorkClientOptions
 ): AssistantWorkClient {
   const pollPath = `/assistant/work?poller=${randomUUID()}`
   const answerOptions = {
@@ -41,8 +54,8 @@ export function createAssistantWorkClient(
     timeoutMs: options.timeoutMs ?? ANSWER_TIMEOUT_MS,
   }
   return {
-    next: async (signal) =>
-      expect(
+    next: async (signal) => {
+      const poll = expect(
         await call(
           {
             socketPath: options.socketPath,
@@ -55,7 +68,10 @@ export function createAssistantWorkClient(
         [200],
         validateGateAssistantWorkPoll,
         "GateAssistantWorkPoll"
-      ).jobs,
+      )
+      if (poll.access !== undefined) options.onAccess?.(poll.access)
+      return poll.jobs
+    },
     answer: async (id, body) => {
       const reply = await call(
         answerOptions,

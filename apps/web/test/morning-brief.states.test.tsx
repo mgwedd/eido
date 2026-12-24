@@ -1,19 +1,14 @@
 // @vitest-environment happy-dom
-import { MorningBriefCard } from "../components/morning-brief-card"
+import { MorningBriefSection } from "../components/morning-brief-card"
 import { NOW, briefWith } from "./fixtures/today"
 import { describeStates } from "./render-states"
 
-const card = (state: Parameters<typeof MorningBriefCard>[0]["state"]) => () => (
-  <MorningBriefCard
-    state={state}
-    now={NOW}
-    onRetry={() => undefined}
-    onOpenQueue={() => undefined}
-    onSignedOut={() => undefined}
-  />
-)
+const card =
+  (state: Parameters<typeof MorningBriefSection>[0]["state"]) => () => (
+    <MorningBriefSection state={state} now={NOW} onRetry={() => undefined} />
+  )
 
-describeStates("Today: morning brief", [
+describeStates("My day: morning brief", [
   {
     state: "loading",
     render: card({ status: "loading" }),
@@ -48,7 +43,7 @@ describeStates("Today: morning brief", [
     message: "Couldn't load morning brief.",
   },
   {
-    // The Deferred label heads the list; its own region, not a live one.
+    // The label heads the list; its own region, not a live one.
     state: "deferred lines",
     render: card({
       status: "ready",
@@ -61,11 +56,11 @@ describeStates("Today: morning brief", [
       ]),
     }),
     role: "status",
-    selector: "section[aria-labelledby='morning-brief-deferred-heading'] h3",
-    message: "Deferred",
+    selector: "h4",
+    message: "Put off",
   },
   {
-    // A brief whose only deferred line is an extraction one still shows the Deferred list.
+    // A brief whose only deferred line is an extraction one still shows the list.
     state: "deferred extraction line only",
     render: card({
       status: "ready",
@@ -78,14 +73,14 @@ describeStates("Today: morning brief", [
       ]),
     }),
     role: "status",
-    selector: "section[aria-labelledby='morning-brief-deferred-heading'] h3",
-    message: "Deferred",
+    selector: "h4",
+    message: "Put off",
   },
   {
     state: "populated: one row per line",
     render: card({ status: "ready", brief: briefWith([]) }),
     role: "status",
-    selector: "[aria-label='Brief items'] [role='listitem'] a",
+    selector: "[aria-label='Brief items'] li a",
     message: "Lorem ipsum dolor sit amet.",
   },
   {
@@ -102,11 +97,11 @@ describeStates("Today: morning brief", [
       ]),
     }),
     role: "status",
-    selector: "[aria-label='Brief items'] a[href='/ledger/replies']",
+    selector: "[aria-label='Brief items'] a[href='/?open=replies']",
     message: "3 more replies",
   },
   {
-    state: "more deferred: the rest of the Deferred list is counted in it",
+    state: "more deferred: the rest of the list is counted in it",
     render: card({
       status: "ready",
       brief: briefWith([
@@ -120,8 +115,7 @@ describeStates("Today: morning brief", [
       ]),
     }),
     role: "status",
-    selector:
-      "section[aria-labelledby='morning-brief-deferred-heading'] a[href='/ledger']",
+    selector: "[aria-label='Put off'] a[href='/?open=bills']",
     message: "7 more",
   },
 ])

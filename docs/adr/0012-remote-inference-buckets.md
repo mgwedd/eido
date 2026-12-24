@@ -1,6 +1,7 @@
 # 0012: Inference is local by default; a remote provider only for owner-assigned buckets
 
 Status: accepted (#1053). Not built: epic #1054. Every decision below is owner-reversible by amending this ADR; none is a claim about shipped code.
+Amended last by ADR 0023 (the end of this page).
 Related: ADR 0001, 0003, 0005; #281 (fence), #304 (sensitivity), #471 (outbound allowlist), #306 and #303 (Apple).
 
 ## Context
@@ -110,3 +111,14 @@ Lumo, Proton's own model, becomes a fourth vendor, and the only one that may sum
 - A bucket can never widen what leaves; only a code change to the list in (2) can, and that is a reviewed boundary change.
 - With no assignment, or with the gate or vendor down, Eido behaves as today.
 - The gate gains its first outbound call that carries prompt text. Its dependency allowlist does not change (`fetch` only).
+
+## Amendment: the access rules (ADR 0023)
+
+The access rules say what a **party** gets, such as the remote assistant connector. This ADR says which **model** may answer for eido itself. They are apart, and neither opens the other: no access rule adds a task kind, a vendor or a source here, and no bucket lets a party see anything.
+
+- **What still stands.** All of the decisions: the lists in code, the signed buckets, local as the last step, the checks in core and in the gate, the audit row. `ask.plan` and the Proton mail summary are still the only two kinds that may leave.
+- **The invariant (1)** no longer reads as if nothing but a remote model could take content off the Mac. `AGENTS.md` names both ways.
+- **The work the rules need is local.** Judging topics, summing up an item for a reader outside the Mac and answering a remote assistant's question run on a queue that never routes to a vendor, whatever buckets are signed.
+- **Masking (Lumo amendment)** goes through the one finder of private details (`findPrivate` in `@eido/schemas`), which the access rules use too. It still swaps each stretch for a random label and puts the originals back in the reply. Passwords and codes are among what it finds.
+- **No password or code goes to a vendor (5).** Before the sensitivity rules, the gate looks for passwords and sign-in codes in every text of a request, with the same finder: the system text, each message, and the messages read together. It refuses a request that holds one with the reason `sensitive`, and core answers it on the Mac. That covers the owner's own question in `ask.plan`, which nothing masks, and a Proton mail summary after its masking.
+- **Taking away takes a tap (4, 6).** Dropping a whole bucket, or the last steps of a chain, needs no passkey when no request then goes to a model it did not go to before. Neither does removing a vendor's key. Every other change to the list, and setting a key, is signed as before.

@@ -141,7 +141,12 @@ const button = (label: string) =>
   )
 const editButton = () =>
   document.querySelector<HTMLButtonElement>(
-    'button[aria-label="Edit and approve"]'
+    'article button[aria-keyshortcuts="e"]'
+  )
+/** The sheet's own approve button; the card behind it has one too. */
+const submitButton = () =>
+  document.querySelector<HTMLButtonElement>(
+    '[role="dialog"] button[type="submit"]'
   )
 const dialog = () => document.querySelector('[role="dialog"]')
 
@@ -165,7 +170,7 @@ async function type(label: string, value: string) {
 
 async function submit() {
   act(() => {
-    button("Sign and approve")?.click()
+    submitButton()?.click()
   })
   await settle()
 }
@@ -190,9 +195,9 @@ const fieldValue = (label: string) => {
 }
 
 describe("Edit before approving", () => {
-  test("the Edit button shows the e key and opens the editor with the card's values", async () => {
+  test("Edit opens the editor with the card's values", async () => {
     await render(OK)
-    expect(editButton()?.textContent).toBe("Edit and approvee")
+    expect(editButton()?.textContent).toBe("Edit")
     expect(editButton()?.getAttribute("aria-expanded")).toBe("false")
     act(() => {
       editButton()?.click()
@@ -242,7 +247,7 @@ describe("Edit before approving", () => {
       root.render(<QueueView />)
     })
     await settle()
-    expect(button("Approve")?.hasAttribute("disabled")).toBe(false)
+    expect(button("Move to trash")?.hasAttribute("disabled")).toBe(false)
     expect(editButton()).toBeNull()
     await press("e")
     expect(dialog()).toBeNull()
@@ -292,12 +297,12 @@ describe("Edit before approving", () => {
     expect(dialog()?.textContent).not.toContain("Why? You can skip this.")
   })
 
-  test("Sign and approve stays off until a value changes", async () => {
+  test("Approve stays off until a value changes", async () => {
     await render(OK)
     await press("e")
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(true)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(true)
     await type("Subject", "Quote 2")
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(false)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(false)
   })
 
   test("sends the whole edited intent to the gate, then signs the intent it returns", async () => {
@@ -326,10 +331,10 @@ describe("Edit before approving", () => {
       intentId: "intent-b",
       payloadHash: editedPrepared.payloadHash,
     })
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "Approved"
+    expect(document.querySelector("[data-decided]")?.textContent).toMatch(
+      /^Email to x@example\.invalidApproved, \d/
     )
-    expect(document.activeElement?.textContent).toContain("Queue clear")
+    expect(document.activeElement?.textContent).toContain("Nothing is waiting")
   })
 
   test("a tier change is refused with the design's message and nothing is signed", async () => {
@@ -342,10 +347,10 @@ describe("Edit before approving", () => {
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
-      "This change moves the request to a different approval tier, so it was not saved. Reject it and ask again instead."
+      "This change moves the request to a different approval tier, so it was not saved. Turn it down and ask again instead."
     )
     expect(fieldValue("To")).toBe("someone@other.invalid")
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(false)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(false)
   })
 
   test("a forbidden edit says so and locks the form", async () => {
@@ -360,7 +365,7 @@ describe("Edit before approving", () => {
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
       "You cannot edit this request."
     )
-    expect(button("Sign and approve")?.hasAttribute("disabled")).toBe(true)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(true)
     expect(
       [...(dialog()?.querySelectorAll("input, textarea") ?? [])].every((f) =>
         f.hasAttribute("disabled")
@@ -421,9 +426,9 @@ describe("Edit before approving", () => {
     await type("Subject", "Quote 2")
     await submit()
     expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "Edit saved. The passkey prompt did not complete, so the edited intent is waiting in the queue."
+      "Edit saved. The passkey prompt did not complete, so it still waits."
     )
-    expect(document.querySelector("h2")?.id).toBe("card-intent-b")
+    expect(document.querySelector("article")?.id).toBe("card-intent-b")
     expect(document.activeElement?.id).toBe("card-intent-b")
   })
 
@@ -460,7 +465,7 @@ describe("Edit before approving", () => {
     expect(document.activeElement?.id).toBe("card-intent-b")
   })
 
-  test("after a successful edit-and-approve with remaining cards, focus moves to the next card heading", async () => {
+  test("after a successful edit-and-approve with remaining cards, focus moves to the next one", async () => {
     signApproval.mockResolvedValue({
       ok: true,
       value: { intentId: "intent-b", state: "approved" },
@@ -517,8 +522,8 @@ describe("Edit before approving", () => {
     await type("Subject", "Quote 2")
     await submit()
 
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "Approved"
+    expect(document.querySelector("[data-decided]")?.textContent).toMatch(
+      /Approved, \d/
     )
     expect(document.activeElement?.id).toBe("card-intent-c")
   })

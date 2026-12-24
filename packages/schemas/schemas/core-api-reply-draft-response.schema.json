@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiReplyDraftResponse",
-  "description": "Response of POST /replies/draft (#540). 201 with created true: the gate stored a new intent: an email.draft, an email.reply when the request set send, or a messages.send for a text conversation. 200 with created false, only for a request without body: the thread already has a live draft intent, which is returned instead of a second one. activityHref opens the intent in Activity.",
+  "description": "Response of POST /replies/draft (#540). 201 with created true: the gate stored a new intent: an email.draft, an email.reply when the request set send, or a messages.send for a text conversation. 200 with created false, only for a request without body: the thread already has a live draft intent, which is returned instead of a second one. activityHref opens the intent in What eido did.",
   "type": "object",
   "properties": {
     "intentId": {
@@ -19,7 +19,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 300,
-      "pattern": "^/activity\\?intent="
+      "pattern": "^/\\?open=done&intent="
     },
     "created": {
       "type": "boolean"

@@ -1,4 +1,4 @@
-// Synthetic fixtures for the Admin Connectors page. Imported by tests only; never by app code
+// Synthetic fixtures for the Connections card. Imported by tests only; never by app code
 // (enforced by the `web-test-fixtures-are-test-only` rule in .dependency-cruiser.mts).
 import { createHash } from "node:crypto"
 import type { GateConnectorSettings, GateControlPrepared } from "@eido/schemas"
@@ -27,7 +27,7 @@ export const drive: Connector = {
   name: "drive",
   scopes: ["https://scopes.example.invalid/drive.readonly"],
 }
-export const protonMail: Connector = {
+const protonMail: Connector = {
   ...base,
   name: "proton-mail",
   scopes: [],
@@ -61,12 +61,6 @@ export const simplefinDrifted: Connector = {
   enabled: false,
   drift: { added: ["simplefin.listAccounts"], removed: [] },
 }
-export const gmailDegraded: Connector = {
-  ...gmail,
-  health: "degraded",
-  consecutiveFailures: 2,
-}
-export const driveDisabled: Connector = { ...drive, enabled: false }
 
 /** A 64-hex certificate pin, and a second one for a change. */
 export const PIN = "ab12".repeat(16)

@@ -1,3 +1,4 @@
+import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiConnectorSyncStatus,
@@ -11,12 +12,8 @@ export type Health = Connector["health"]
 
 export const CONNECTORS_URL = "/api/gate/connector-settings"
 
-/** Where a connector is set up: its card on the Admin connectors page. */
-export type ConnectorSetup = {
-  href: string
-  /** The action's label once the gate reports the connector: Local folders are managed, the rest reconnected. */
-  connectedLabel: "Reconnect" | "Manage"
-}
+/** Where a connector is set up: Connections, opened at that connector. */
+export type ConnectorSetup = { href: string }
 
 export type CatalogEntry = {
   /** The name the gate uses for the connector. */
@@ -26,44 +23,35 @@ export type CatalogEntry = {
   setup: ConnectorSetup | null
 }
 
-/** The anchor id of a connector's card on `/admin/connectors`. */
-export function connectorAnchor(id: string): string {
-  return `connector-${id}`
-}
-
-const adminSetup = (
-  id: string,
-  connectedLabel: ConnectorSetup["connectedLabel"] = "Reconnect"
-): ConnectorSetup => ({
-  href: `/admin/connectors#${connectorAnchor(id)}`,
-  connectedLabel,
+const setup = (id: string): ConnectorSetup => ({
+  href: thingHref("connections", { connector: id }),
 })
 
 /**
- * Every built-in connector, in the order the Connectors page lists them. The gate reports only the
+ * Every built-in connector, in the order Connections shows them. The gate reports only the
  * connectors already pinned, so this list is what makes the rest reachable. Proton Mail and
- * Proton Calendar share Bridge, so they share its card.
+ * Proton Calendar share Bridge, so they share its sign-in.
  */
 export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
-  { id: "gmail", name: "Gmail", setup: adminSetup("gmail") },
-  { id: "drive", name: "Drive", setup: adminSetup("drive") },
+  { id: "gmail", name: "Gmail", setup: setup("gmail") },
+  { id: "drive", name: "Drive", setup: setup("drive") },
   {
     id: "proton-mail",
     name: "Proton Mail (Bridge)",
-    setup: adminSetup("proton-mail"),
+    setup: setup("proton-mail"),
   },
   {
     id: "proton-calendar",
     name: "Proton Calendar (invitations via Bridge)",
-    setup: adminSetup("proton-mail"),
+    setup: setup("proton-mail"),
   },
-  { id: "simplefin", name: "SimpleFIN", setup: adminSetup("simplefin") },
-  { id: "files", name: "Local folders", setup: adminSetup("files", "Manage") },
-  { id: "things", name: "Things", setup: adminSetup("things") },
+  { id: "simplefin", name: "SimpleFIN", setup: setup("simplefin") },
+  { id: "files", name: "Local folders", setup: setup("files") },
+  { id: "things", name: "Things", setup: setup("things") },
   {
     id: "apple-eventkit",
     name: "Apple Calendar & Reminders",
-    setup: adminSetup("apple-eventkit"),
+    setup: setup("apple-eventkit"),
   },
   { id: "messages", name: "Messages", setup: null },
 ]
@@ -72,9 +60,6 @@ export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
 const DISPLAY_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
   CONNECTOR_CATALOG.map((entry) => [entry.id, entry.name])
 )
-
-/** Proton Mail and Proton Calendar both go through Proton Bridge, so they share its health. */
-const BRIDGE_CONNECTORS: readonly string[] = ["proton-mail", "proton-calendar"]
 
 export function displayName(name: string): string {
   return DISPLAY_NAMES[name] ?? name
@@ -203,44 +188,6 @@ export function isSetUp(
   return connector !== undefined && connector.credentialStored !== false
 }
 
-/** How a connector's card reads: `ok` works, `warn` is set up but needs attention, `off` is not in use. */
-export function connectionStatus(connector: Connector | undefined): {
-  tone: "ok" | "warn" | "off"
-  label: string
-} {
-  if (!isSetUp(connector)) return { tone: "off", label: "Not connected" }
-  if (disabledByDrift(connector)) return { tone: "warn", label: "Needs review" }
-  const label = healthLabel(connector)
-  if (label === "Healthy") return { tone: "ok", label: "Connected" }
-  return { tone: connector.enabled ? "warn" : "off", label }
-}
-
-export type BridgeNotice = {
-  /** Heading sentence, for example "Proton Bridge is paused." */
-  title: string
-  detail: string
-}
-
-/**
- * The shared Bridge notice: shown when any connector that reads through Bridge is not
- * healthy. It names Proton Calendar only when the gate reports a calendar row.
- */
-export function bridgeNotice(
-  connectors: readonly Connector[]
-): BridgeNotice | null {
-  const bridge = connectors.filter(
-    (c) => c.enabled && BRIDGE_CONNECTORS.includes(c.name)
-  )
-  if (!bridge.some((c) => c.health !== "healthy")) return null
-  const hasCalendar = bridge.some((c) => c.name === "proton-calendar")
-  return {
-    title: "Proton Bridge is paused.",
-    detail: hasCalendar
-      ? "Proton Mail and Proton Calendar invitations wait."
-      : "Proton Mail waits.",
-  }
-}
-
 /** "A, B and C come back when you sign in on the Mac."; null when no connector waits on the session. */
 export function sessionNotice(connectors: readonly Connector[]): string | null {
   const names = connectors
@@ -341,12 +288,12 @@ export async function loadSyncStatus(signal: AbortSignal): Promise<SyncStatus> {
   }
 }
 
-/** What a failed sync reads as on the card, by the fixed code core reports. */
+/** What a failed sync reads as, by the fixed code core reports. */
 export function syncFailureMessage(
   reason: Extract<SyncOutcome, { outcome: "failed" }>["reason"]
 ): string {
   return {
-    entity_required: "No entity for this account",
-    run_failed: "Last sync failed",
+    entity_required: "Choose what these accounts count as.",
+    run_failed: "The last sync failed.",
   }[reason]
 }

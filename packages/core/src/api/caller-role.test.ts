@@ -176,6 +176,7 @@ describe("permissionsFor", () => {
     ["POST", "/connectors/simplefin/sync", ["connector:update"]],
     ["PUT", "/connectors/simplefin/assignments", ["connector:update"]],
     ["POST", "/ask", ["ask:query"]],
+    ["POST", "/ask/stop", ["ask:query"]],
     ["POST", "/ask/leanings/reset", ["ask:query"]],
     ["POST", "/voice/turn", ["ask:query"]],
     ["POST", "/replies/draft", ["draft:create"]],
@@ -200,6 +201,9 @@ describe("permissionsFor", () => {
     ["POST", "/conversations", ["ask:query"]],
     ["PATCH", "/conversations", []],
     ["GET", "/things/todos", ["approval:decide"]],
+    ["POST", "/access/try", ["approval:decide"]],
+    ["GET", "/password-notice", ["approval:decide"]],
+    ["POST", "/password-notice", ["approval:decide"]],
   ])("%s %s needs %j", (method, path, needed) => {
     expect(permissionsFor(method, path)).toEqual(needed)
   })

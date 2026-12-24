@@ -473,31 +473,31 @@ describe("clarify and unsupported steps", () => {
   it.each([
     [
       "vendor-keys",
-      "I can't change vendor API keys here. Do it at Admin › Inference (/admin/inference).",
+      "I can't change vendor API keys here. Do it at AI model (/?open=model).",
     ],
     [
       "connector-accounts",
-      "I can't change connector accounts or secrets here. Do it at Admin › Connectors (/admin/connectors).",
+      "I can't change connector accounts or secrets here. Do it at Connections (/?open=connections).",
     ],
     [
       "local-model",
-      "I can't change the local model here. Do it at Admin › Model (/admin/model).",
+      "I can't change the local model here. Do it at AI model (/?open=model).",
     ],
     [
       "services",
-      "I can't manage services or read logs here. Do it at Admin › Status (/admin).",
+      "I can't manage services or read logs here. Do it at Is eido healthy (/?open=health).",
     ],
     [
       "devices",
-      "I can't add or revoke passkeys and devices here. Do it at Admin › Devices (/admin/devices).",
+      "I can't add or revoke passkeys and devices here. Do it at Passkeys and devices (/?open=devices).",
     ],
     [
       "recovery",
-      "I can't change recovery here. Do it at Settings › Recovery (/settings/recovery).",
+      "I can't change recovery here. Do it at Recovery (/?open=recovery).",
     ],
     [
       "new-connector",
-      "I can't add or pin a new connector here. Do it at Connectors (/connectors).",
+      "I can't add or pin a new connector here. Do it at Connections (/?open=connections).",
     ],
     [
       "stack-settings",
@@ -505,7 +505,7 @@ describe("clarify and unsupported steps", () => {
     ],
     [
       "permission-tiers",
-      "I can't change permission tiers here. Do it at Settings (/settings).",
+      "I can't change permission tiers here. Do it at Who gets what (/?open=access).",
     ],
   ] as const)("names the page for %s", (topic, expected) => {
     expect(unsupportedAnswer(topic)).toBe(expected)
@@ -516,15 +516,15 @@ describe("secretAnswer", () => {
   it.each([
     [
       "Set my OpenAI API key to sk-test-0000",
-      "Secrets never pass through the assistant. Set it at Admin › Inference (/admin/inference), where you approve the change with your passkey.",
+      "Secrets never pass through the assistant. Set it at AI model (/?open=model), where you approve the change with your passkey.",
     ],
     [
       "Change the Gmail app password",
-      "Secrets never pass through the assistant. Set it at Admin › Connectors (/admin/connectors), where you approve the change with your passkey.",
+      "Secrets never pass through the assistant. Set it at Connections (/?open=connections), where you approve the change with your passkey.",
     ],
     [
       "rotate the Google client secret",
-      "Secrets never pass through the assistant. Set it at Admin › Connectors (/admin/connectors), where you approve the change with your passkey.",
+      "Secrets never pass through the assistant. Set it at Connections (/?open=connections), where you approve the change with your passkey.",
     ],
   ])("links %j to the signed Admin flow", (question, expected) => {
     expect(secretAnswer(question)).toBe(expected)
@@ -889,7 +889,7 @@ describe("askSettings clarify, unsupported and secret answers", () => {
     )
     expect(result.status).toBe("answered")
     expect(result.answer).toBe(
-      "I can't change the local model here. Do it at Admin › Model (/admin/model)."
+      "I can't change the local model here. Do it at AI model (/?open=model)."
     )
   })
 
@@ -902,7 +902,7 @@ describe("askSettings clarify, unsupported and secret answers", () => {
       m.client
     )
     expect(result.answer).toBe(
-      "Secrets never pass through the assistant. Set it at Admin › Inference (/admin/inference), where you approve the change with your passkey."
+      "Secrets never pass through the assistant. Set it at AI model (/?open=model), where you approve the change with your passkey."
     )
     expect(m.requests).toEqual([])
     expect(gate.audit).toEqual([])

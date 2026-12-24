@@ -55,36 +55,30 @@ function UndoControl({
   if (projection === "none") return null
   if (projection === "done" || state === "undone")
     return (
-      <span role="status" className="text-xs text-muted-foreground">
+      <span role="status" className="text-sm text-muted-foreground">
         Undone
       </span>
     )
   if (state === "failed")
     return (
       <span className="flex flex-wrap items-center gap-x-2">
-        <span role="alert" className="text-xs text-destructive">
+        <span role="alert" className="text-sm text-destructive">
           Could not undo.
         </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={run}
-          className="min-h-11 md:min-h-7"
-        >
+        <Button variant="outline" onClick={run} className="min-h-11">
           Retry
         </Button>
       </span>
     )
   return (
     <Button
-      variant="ghost"
-      size="sm"
+      variant="outline"
       onClick={run}
       disabled={state === "undoing"}
       aria-label={
         state === "undoing" || name === undefined ? undefined : `Undo: ${name}`
       }
-      className="min-h-11 self-start md:min-h-7"
+      className="min-h-11"
     >
       <Undo2 aria-hidden data-icon="inline-start" />
       {state === "undoing" ? <span role="status">Undoing…</span> : "Undo"}

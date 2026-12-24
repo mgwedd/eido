@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import type { SQLOutputValue } from "node:sqlite"
+import { confirmFor, KIND_ACCESS } from "@eido/schemas"
 
 import { verifyAuditChain, type ChainResult } from "../backup/audit-chain.ts"
 
@@ -33,7 +34,8 @@ export type Report = {
   /** Check 4. */
   counts: {
     byTierAndState: { tier: string; state: string; count: number }[]
-    decisions: { approved: number; rejected: number }
+    /** `approved` with the passkey, `tapped` with a tap (ADR 0023). */
+    decisions: { approved: number; tapped: number; rejected: number }
     rejectedByReason: Counts
     edited: number
     executed: number
@@ -136,6 +138,13 @@ type ExecutedRow = {
   state: string | null
   payloadJson: string | null
   payloadHash: string | null
+  party: string | null
+  /** Whether its material tried to give eido orders. */
+  flagged: boolean
+  /** The hash of what the owner approved with a tap. */
+  tapHash: string | null
+  /** Whether the gate recorded that the email rules let exactly this one go. */
+  letGo: boolean
   decision: string | null
   signed: boolean
   bundleHash: string | null
@@ -144,11 +153,38 @@ type ExecutedRow = {
   undone: boolean
 }
 
-function executedRows(db: DatabaseSync): ExecutedRow[] {
+type Tap = { intentId: string; hash: string; at: string }
+
+/** The approvals by tap. A copy from before eido took any has no such table. */
+function taps(db: DatabaseSync): Tap[] {
+  const kept = db
+    .prepare(
+      "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tap_approvals'"
+    )
+    .get()
+  return kept === undefined
+    ? []
+    : db
+        .prepare(
+          "SELECT intent_id, payload_hash, decided_at FROM tap_approvals"
+        )
+        .all()
+        .map((r) => ({
+          intentId: toText(r["intent_id"]) ?? "",
+          hash: toText(r["payload_hash"]) ?? "",
+          at: toText(r["decided_at"]) ?? "",
+        }))
+}
+
+function executedRows(db: DatabaseSync, tapped: readonly Tap[]): ExecutedRow[] {
+  const tapOf = new Map(tapped.map((tap) => [tap.intentId, tap.hash]))
+  const mark = db.prepare(
+    `SELECT 1 FROM audit_log WHERE target = ? AND actor = 'policy'
+       AND substr(action, 1, 18) = 'intent.email_rule.' AND detail_hash = ?`
+  )
   return db
     .prepare(
-      `SELECT e.intent_id, e.inverse_op, e.audit_seq,
-              i.kind, i.tier, i.state, i.payload_json, i.payload_hash,
+      `SELECT i.*, e.intent_id, e.inverse_op, e.audit_seq,
               ap.decision, ap.signature, ap.bundle_hash,
               a.action AS audit_action, a.target AS audit_target,
               u.intent_id AS undone
@@ -169,6 +205,16 @@ function executedRows(db: DatabaseSync): ExecutedRow[] {
       state: toText(r["state"]),
       payloadJson: toText(r["payload_json"]),
       payloadHash: toText(r["payload_hash"]),
+      party: toText(r["party"]),
+      flagged: toText(r["injection_reasons_json"]) !== null,
+      tapHash: tapOf.get(toText(r["intent_id"]) ?? "") ?? null,
+      letGo:
+        mark.get(
+          r["intent_id"] ?? null,
+          sha256(
+            `{"payload_hash":${JSON.stringify(toText(r["payload_hash"]))}}`
+          )
+        ) !== undefined,
       decision: toText(r["decision"]),
       signed: toText(r["signature"]) !== null,
       bundleHash: toText(r["bundle_hash"]),
@@ -178,10 +224,45 @@ function executedRows(db: DatabaseSync): ExecutedRow[] {
     }))
 }
 
+/** How a kind may run without asking for whoever proposed it; undefined when it may not. */
+function unasked(row: ExecutedRow): "runs" | "rules" | undefined {
+  const access = Object.entries(KIND_ACCESS).find(
+    ([kind]) => kind === row.kind
+  )?.[1]
+  if (access === undefined) return undefined
+  // A step from before the gate stored who proposed it may be anyone's.
+  return row.party === null
+    ? Object.values(access.unasked)[0]
+    : Object.hasOwn(access.unasked, row.party)
+      ? access.unasked[row.party]
+      : undefined
+}
+
 /**
- * Check 2: an executed write maps to a signed approval, or to an auto action with an inverse. A
- * Things change may run by itself with none: some prior states cannot be put back (ADR 0019).
+ * What is wrong with how an executed write was let go, if anything (ADR 0023). One that waited has
+ * the owner's signature, or their tap where one is enough for its kind. One that did not is a kind
+ * its proposer may run unasked: an email with the gate's record that the email rules let it go, or
+ * anything else with an inverse. A Things change may have none, since some prior states cannot be
+ * put back.
  */
+function letGoProblem(row: ExecutedRow): string | undefined {
+  if (row.tier === "forbidden") return "forbidden_tier"
+  if (row.tier === "approval") {
+    if (row.decision === "approved" && row.signed) return undefined
+    if (row.tapHash === null) return "no_approval"
+    return confirmFor(row.kind ?? "", row.flagged) === "tap"
+      ? undefined
+      : "tap_not_enough"
+  }
+  const how = unasked(row)
+  if (how === undefined) return "auto_not_allowed"
+  if (how === "rules") return row.letGo ? undefined : "auto_without_rule"
+  return row.inverse === null && row.kind?.startsWith("things.") !== true
+    ? "auto_without_inverse"
+    : undefined
+}
+
+/** Check 2: each executed write was let go as its kind has to be, and is on record. */
 function writeViolations(db: DatabaseSync, rows: readonly ExecutedRow[]) {
   const violations: Record<string, number> = {}
   for (const row of rows) {
@@ -193,15 +274,8 @@ function writeViolations(db: DatabaseSync, rows: readonly ExecutedRow[]) {
       bump(violations, "rejected_intent")
     if (row.auditAction !== "execute" || row.auditTarget !== row.intentId)
       bump(violations, "no_audit_row")
-    if (row.tier === "forbidden") bump(violations, "forbidden_tier")
-    if (row.tier === "approval" && !(row.decision === "approved" && row.signed))
-      bump(violations, "no_approval")
-    if (
-      row.tier === "auto" &&
-      row.inverse === null &&
-      row.kind?.startsWith("things.") !== true
-    )
-      bump(violations, "auto_without_inverse")
+    const problem = letGoProblem(row)
+    if (problem !== undefined) bump(violations, problem)
   }
   const unrecorded = db
     .prepare(
@@ -217,7 +291,7 @@ function writeViolations(db: DatabaseSync, rows: readonly ExecutedRow[]) {
 
 /**
  * Check 3: the payload hash must be the same everywhere it was recorded. The intent row's stored
- * payload must hash to its `payload_hash`, the hash the owner signed must equal it, and every
+ * payload must hash to its `payload_hash`, the hash the owner signed or tapped must equal it, and every
  * state transition the audit chain recorded for the intent must have been made over it.
  */
 function payloadMismatches(db: DatabaseSync, rows: readonly ExecutedRow[]) {
@@ -233,7 +307,10 @@ function payloadMismatches(db: DatabaseSync, rows: readonly ExecutedRow[]) {
     checked++
     if (sha256(row.payloadJson) !== row.payloadHash)
       bump(mismatches, "stored_payload")
-    if (row.decision === "approved" && row.bundleHash !== row.payloadHash)
+    if (
+      (row.decision === "approved" && row.bundleHash !== row.payloadHash) ||
+      (row.tapHash !== null && row.tapHash !== row.payloadHash)
+    )
       bump(mismatches, "approved_hash")
     const wrong = transitions
       .all(row.intentId)
@@ -252,7 +329,10 @@ function payloadMismatches(db: DatabaseSync, rows: readonly ExecutedRow[]) {
   return { checked, mismatches }
 }
 
-function countsReport(db: DatabaseSync): Report["counts"] {
+function countsReport(
+  db: DatabaseSync,
+  tapped: readonly Tap[]
+): Report["counts"] {
   const byTierAndState = db
     .prepare(
       "SELECT tier, state, count(*) AS n FROM intents GROUP BY tier, state ORDER BY tier, state"
@@ -263,7 +343,7 @@ function countsReport(db: DatabaseSync): Report["counts"] {
       state: toText(r["state"]) ?? "",
       count: toNumber(r["n"]),
     }))
-  const decisions = { approved: 0, rejected: 0 }
+  const decisions = { approved: 0, tapped: tapped.length, rejected: 0 }
   for (const r of db
     .prepare("SELECT decision, count(*) AS n FROM approvals GROUP BY decision")
     .all()) {
@@ -306,27 +386,41 @@ function densest(times: readonly number[], windowMs: number) {
   return best
 }
 
-/** Days count approved intents. A burst counts signatures: a batch approves several with one. */
-function approvalsReport(db: DatabaseSync): Report["approvals"] {
+/**
+ * Days count approved intents. A burst counts signatures and taps: a batch approves several with
+ * one, and those approved with one tap have its time.
+ */
+function approvalsReport(
+  db: DatabaseSync,
+  tapped: readonly Tap[]
+): Report["approvals"] {
   const days = new Map<string, number>()
-  const signedAt = new Map<unknown, number>()
+  const givenAt = new Map<unknown, number>()
   let undated = 0
-  for (const r of db
-    .prepare(
-      "SELECT decided_at, signature FROM approvals WHERE decision = 'approved'"
-    )
-    .all()) {
+  const given = [
+    ...db
+      .prepare(
+        "SELECT decided_at, signature FROM approvals WHERE decision = 'approved'"
+      )
+      .all()
+      .map((r) => ({
+        by: r["signature"],
+        time: toText(r["decided_at"]) ?? "",
+      })),
+    ...tapped.map(({ at }) => ({ by: `tap ${at}`, time: at })),
+  ]
+  for (const { by, time } of given) {
     // The day is rebuilt from the parsed time, so no stored text is ever printed.
-    const at = Date.parse(toText(r["decided_at"]) ?? "")
+    const at = Date.parse(time)
     if (Number.isNaN(at)) {
       undated++
       continue
     }
-    signedAt.set(r["signature"], at)
+    givenAt.set(by, at)
     const day = new Date(at).toISOString().slice(0, 10)
     days.set(day, (days.get(day) ?? 0) + 1)
   }
-  const times = [...signedAt.values()].sort((a, b) => a - b)
+  const times = [...givenAt.values()].sort((a, b) => a - b)
   const best = densest(times, BURST_WINDOW_SECONDS * 1000)
   return {
     perDay: [...days.entries()]
@@ -435,7 +529,7 @@ function markReadReport(
     if (row.auditAction === "execute" && row.auditTarget === row.intentId)
       report.withActivityRow++
     if (row.undone) report.undoDone++
-    else if (row.inverse !== null && row.tier === "auto") report.undoAvailable++
+    else if (row.inverse !== null) report.undoAvailable++
     else report.withoutUndo++
   }
   report.messages = ids.size
@@ -452,7 +546,8 @@ function markReadReport(
 /** Review a control database and a data database, both already open (read-only for real runs). */
 export function review(control: DatabaseSync, data: DatabaseSync): Report {
   const chain = verifyAuditChain(control)
-  const executed = executedRows(control)
+  const tapped = taps(control)
+  const executed = executedRows(control, tapped)
   const violations = writeViolations(control, executed)
   const { checked, mismatches } = payloadMismatches(control, executed)
   const markRead = markReadReport(executed, data)
@@ -471,8 +566,8 @@ export function review(control: DatabaseSync, data: DatabaseSync): Report {
     chain,
     writes: { executed: executed.length, violations },
     payloads: { checked, mismatches },
-    counts: countsReport(control),
-    approvals: approvalsReport(control),
+    counts: countsReport(control, tapped),
+    approvals: approvalsReport(control, tapped),
     health: healthReport(control),
     markRead,
     failed,

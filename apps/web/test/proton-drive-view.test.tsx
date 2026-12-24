@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GateProtonDriveView } from "@eido/schemas"
 import { ProtonDriveView } from "../components/proton-drive-view"
+import { onConnectionsChanged } from "../lib/connections"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   json,
@@ -65,7 +66,7 @@ async function settle() {
         await new Promise((resolve) => setTimeout(resolve, 0))
       })
       expect(container.textContent).not.toMatch(
-        /Signing…|Asking Proton Drive…|Loading Proton Drive…/
+        /Signing…|Removing…|Asking Proton Drive…|Loading Proton Drive…/
       )
     },
     { timeout: 4000, interval: 5 }
@@ -84,6 +85,7 @@ async function open(
       json(200, preparedSettings("proton-drive", call.body)),
     "/proton-drive/complete": json(200, { saved: true }),
     "/proton-drive/look": json(200, LISTING),
+    "/control/narrow": json(200, {}),
     ...STEP_UP,
     ...answers,
   })
@@ -132,11 +134,13 @@ const sent = (calls: GateCall[], path: string) =>
 
 describe("adding a folder", () => {
   test("signs the public half of the link, sends the secret half once and shows neither again", async () => {
+    const changed = vi.fn()
+    const stop = onConnectionsChanged(changed)
     const calls = await open(ONE)
     type("Name", "Home papers")
     type("Share link", NEW_LINK)
     type("Password on the link", "own words")
-    await press("Sign and add")
+    await press("Add with passkey")
     const settings = {
       folders: [
         TRIPS,
@@ -155,6 +159,8 @@ describe("adding a folder", () => {
     expect(field("Share link").value).toBe("")
     expect(field("Password on the link").value).toBe("")
     expect(text()).toContain("Signed and saved.")
+    expect(changed).toHaveBeenCalledOnce()
+    stop()
     expect(container.innerHTML).not.toMatch(/link-secret|own words/)
   })
 
@@ -162,20 +168,26 @@ describe("adding a folder", () => {
     const calls = await open(EMPTY)
     type("Name", "Trips")
     type("Share link", NEW_LINK)
-    await press("Sign and add")
+    await press("Add with passkey")
     expect(sent(calls, "/proton-drive/complete")).toMatchObject([
       { secrets: [{ id: "trips", key: "link-secret" }] },
     ])
   })
 
+  test("keeps a browser from filling a saved login into either secret", async () => {
+    await open(EMPTY)
+    expect(field("Share link").autocomplete).toBe("new-password")
+    expect(field("Password on the link").autocomplete).toBe("new-password")
+  })
+
   test("asks for a name and for a whole share link before anything is sent", async () => {
     const calls = await open(EMPTY)
     type("Share link", NEW_LINK)
-    await press("Sign and add")
+    await press("Add with passkey")
     expect(text()).toContain("Give the folder a name.")
     type("Name", "Trips")
     type("Share link", "https://drive.proton.me/urls/TOKEN2")
-    await press("Sign and add")
+    await press("Add with passkey")
     expect(text()).toContain("That is not a Proton Drive share link.")
     expect(calls).toHaveLength(1)
   })
@@ -192,18 +204,34 @@ describe("adding a folder", () => {
       },
     })
     expect(text()).toContain("eido takes 16 folders.")
-    expect(() => button("Sign and add")).toThrow()
+    expect(() => button("Add with passkey")).toThrow()
   })
 })
 
 describe("a signed folder", () => {
-  test("can be removed with a signature", async () => {
+  test("can be removed on a tap, with no passkey", async () => {
     const calls = await open(ONE)
+    const passkey = vi.fn(() => Promise.resolve(new FakeCredential()))
+    stubPasskey(passkey)
     await press("Remove")
-    expect(sent(calls, "/proton-drive/complete")).toMatchObject([
-      { settings: { folders: [] }, secrets: [] },
+    expect(sent(calls, "/control/narrow")).toEqual([
+      { target: "proton-drive", value: { folders: [] } },
     ])
-    expect(text()).toContain("Signed and saved.")
+    expect(passkey).not.toHaveBeenCalled()
+    expect(text()).toContain("Done. It took effect at once.")
+  })
+
+  test("stays, and says why, when the gate does not take the removal", async () => {
+    const calls = await open(ONE, {
+      "/control/narrow": json(503, {
+        code: "unavailable",
+        message: "the control state cannot be verified",
+      }),
+    })
+    await press("Remove")
+    expect(text()).toContain("the control state cannot be verified")
+    expect(text()).toContain("Trips")
+    expect(sent(calls, "/proton-drive")).toHaveLength(1)
   })
 
   test("shows what eido sees as a tree, after a fresh passkey", async () => {
@@ -272,10 +300,12 @@ describe("what stops it", () => {
     expect(text()).toContain("Check that Tailscale is connected.")
   })
 
-  test("keeps the folder when the passkey prompt is cancelled", async () => {
+  test("adds nothing when the passkey prompt is cancelled", async () => {
     const calls = await open(ONE)
     stubPasskey(() => Promise.reject(new DOMException("no", "NotAllowedError")))
-    await press("Remove")
+    type("Name", "Home papers")
+    type("Share link", NEW_LINK)
+    await press("Add with passkey")
     expect(text()).toContain("Nothing changed.")
     expect(sent(calls, "/proton-drive/complete")).toEqual([])
   })

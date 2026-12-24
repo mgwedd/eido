@@ -111,26 +111,23 @@ describe("supervisorFailure", () => {
   })
 })
 
+/** The route as a stepped-up session reaches it. */
+const relay = (
+  ...args: [
+    ...route: Parameters<typeof adminRoute> extends [...infer R, unknown]
+      ? R
+      : never,
+  ]
+) => adminRoute(...args, () => undefined)
+
 describe("adminRoute without a supervisor socket", () => {
   it("reports the stack as unavailable", async () => {
-    const reply = await adminRoute(
-      undefined,
-      "/admin/stack",
-      "",
-      REQUEST,
-      json({})
-    )
+    const reply = await relay(undefined, "/admin/stack", "", REQUEST, json({}))
     expect(reply).toEqual({ status: 200, body: { supervisor: "unavailable" } })
   })
 
   it("answers 503 for every other admin route", async () => {
-    const reply = await adminRoute(
-      undefined,
-      "/admin/doctor",
-      "",
-      REQUEST,
-      json({})
-    )
+    const reply = await relay(undefined, "/admin/doctor", "", REQUEST, json({}))
     expect([reply.status, codeOf(reply)]).toEqual([
       503,
       "supervisor_unavailable",
@@ -141,61 +138,45 @@ describe("adminRoute without a supervisor socket", () => {
 describe("adminRoute", () => {
   it("wraps the supervisor's jobs in the stack status", async () => {
     const { client } = fake()
-    expect(
-      await adminRoute(client, "/admin/stack", "", REQUEST, json({}))
-    ).toEqual({ status: 200, body: { supervisor: "available", jobs: JOBS } })
+    expect(await relay(client, "/admin/stack", "", REQUEST, json({}))).toEqual({
+      status: 200,
+      body: { supervisor: "available", jobs: JOBS },
+    })
   })
 
   it("reports the stack as unavailable when the supervisor does not answer", async () => {
     const { client } = fake(new SupervisorUnavailableError("down"))
-    expect(
-      await adminRoute(client, "/admin/stack", "", REQUEST, json({}))
-    ).toEqual({ status: 200, body: { supervisor: "unavailable" } })
+    expect(await relay(client, "/admin/stack", "", REQUEST, json({}))).toEqual({
+      status: 200,
+      body: { supervisor: "unavailable" },
+    })
   })
 
   it("maps a supervisor refusal on the stack status", async () => {
     const { client } = fake(
       new SupervisorRequestError(200, "bad_response", "x")
     )
-    const reply = await adminRoute(
-      client,
-      "/admin/stack",
-      "",
-      REQUEST,
-      json({})
-    )
+    const reply = await relay(client, "/admin/stack", "", REQUEST, json({}))
     expect([reply.status, codeOf(reply)]).toEqual([502, "supervisor_failed"])
   })
 
   it("relays the doctor report and the model list", async () => {
     const { client } = fake()
-    expect(
-      await adminRoute(client, "/admin/doctor", "", REQUEST, json({}))
-    ).toEqual({ status: 200, body: DOCTOR })
-    expect(
-      await adminRoute(client, "/admin/models", "", REQUEST, json({}))
-    ).toEqual({ status: 200, body: MODELS })
+    expect(await relay(client, "/admin/doctor", "", REQUEST, json({}))).toEqual(
+      { status: 200, body: DOCTOR }
+    )
+    expect(await relay(client, "/admin/models", "", REQUEST, json({}))).toEqual(
+      { status: 200, body: MODELS }
+    )
   })
 
   it("uses a model with 200 and fetches one with 202", async () => {
     const { client, calls } = fake()
     expect(
-      await adminRoute(
-        client,
-        "/admin/models/:id/use",
-        "small",
-        REQUEST,
-        json({})
-      )
+      await relay(client, "/admin/models/:id/use", "small", REQUEST, json({}))
     ).toEqual({ status: 200, body: MODELS })
     expect(
-      await adminRoute(
-        client,
-        "/admin/models/:id/fetch",
-        "large",
-        REQUEST,
-        json({})
-      )
+      await relay(client, "/admin/models/:id/fetch", "large", REQUEST, json({}))
     ).toEqual({ status: 202, body: JOBS })
     expect(calls).toEqual([
       { method: "useModel", args: ["small"] },
@@ -205,7 +186,7 @@ describe("adminRoute", () => {
 
   it("refuses a model id that is not a profile id, without calling the supervisor", async () => {
     const { client, calls } = fake()
-    const reply = await adminRoute(
+    const reply = await relay(
       client,
       "/admin/models/:id/use",
       "../etc",
@@ -223,7 +204,7 @@ describe("adminRoute", () => {
   ] as const)("relays %s as %s with 202", async (path, method) => {
     const { client, calls } = fake()
     expect(
-      await adminRoute(client, path, "", REQUEST, json({ names: ["llama"] }))
+      await relay(client, path, "", REQUEST, json({ names: ["llama"] }))
     ).toEqual({ status: 202, body: JOBS })
     expect(calls).toEqual([{ method, args: [["llama"]] }])
   })
@@ -232,7 +213,7 @@ describe("adminRoute", () => {
     "refuses the job body %j",
     async (body) => {
       const { client, calls } = fake()
-      const reply = await adminRoute(
+      const reply = await relay(
         client,
         "/admin/stack/stop",
         "",
@@ -247,12 +228,8 @@ describe("adminRoute", () => {
   it("returns the body reader's refusal as it is", async () => {
     const { client } = fake()
     const refusal: Reply = { status: 415, body: { code: "unsupported" } }
-    const reply = await adminRoute(
-      client,
-      "/admin/stack/start",
-      "",
-      REQUEST,
-      () => Promise.resolve({ ok: false, reply: refusal })
+    const reply = await relay(client, "/admin/stack/start", "", REQUEST, () =>
+      Promise.resolve({ ok: false, reply: refusal })
     )
     expect(reply).toBe(refusal)
   })
@@ -260,11 +237,11 @@ describe("adminRoute", () => {
   it("reads start at login on GET and sets it on POST", async () => {
     const { client, calls } = fake()
     const get: GateRequest = { ...REQUEST, method: "GET" }
+    expect(await relay(client, "/admin/login-item", "", get, json({}))).toEqual(
+      { status: 200, body: { enabled: false } }
+    )
     expect(
-      await adminRoute(client, "/admin/login-item", "", get, json({}))
-    ).toEqual({ status: 200, body: { enabled: false } })
-    expect(
-      await adminRoute(
+      await relay(
         client,
         "/admin/login-item",
         "",
@@ -282,7 +259,7 @@ describe("adminRoute", () => {
     "refuses the start at login body %j",
     async (body) => {
       const { client, calls } = fake()
-      const reply = await adminRoute(
+      const reply = await relay(
         client,
         "/admin/login-item",
         "",
@@ -296,7 +273,7 @@ describe("adminRoute", () => {
 
   it("maps a busy supervisor on a job to 503 busy", async () => {
     const { client } = fake(new SupervisorRequestError(409, "busy", "x"))
-    const reply = await adminRoute(
+    const reply = await relay(
       client,
       "/admin/stack/restart",
       "",
