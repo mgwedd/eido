@@ -85,96 +85,136 @@ export type DialTick = {
 }
 
 /**
- * The main dial's settings, narrowest first. Index 0 is the start: nothing for anyone outside the
- * Mac. Every setting gives each party at least what the one before it gives, so turning the dial
- * down only ever takes access away.
+ * The main dial's settings as published, narrowest first: these are the rules eido comes with.
+ * Index 0 is the start: nothing for anyone outside the Mac. Every setting gives each party at
+ * least what the one before it gives, so turning the dial down only ever takes access away.
+ *
+ * An edition never changes once it has shipped, because the owner signed the dial of the edition
+ * their rules name. A new default is a new edition, added at the end. It opens nothing until the
+ * owner has seen what it would open and signed it (review.ts).
  */
-export const ACCESS_DIAL: readonly DialTick[] = [
-  { name: "Closed", says: "Only what you open yourself.", parties: {} },
-  {
-    name: "Privacy gateway",
-    says: "Almost nothing gets through.",
-    parties: {
-      claude: {
-        email: level(5, ACCESS_HIDES, 0),
-        texts: NO_ACCESS,
-        money: NO_ACCESS,
-        docs: NO_ACCESS,
-        calendar: level(5, ACCESS_HIDES, 0),
-        todos: level(15, most, 1),
+export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
+  [
+    { name: "Closed", says: "Only what you open yourself.", parties: {} },
+    {
+      name: "Privacy gateway",
+      says: "Almost nothing gets through.",
+      parties: {
+        claude: {
+          email: level(5, ACCESS_HIDES, 0),
+          texts: NO_ACCESS,
+          money: NO_ACCESS,
+          docs: NO_ACCESS,
+          calendar: level(5, ACCESS_HIDES, 0),
+          todos: level(15, most, 1),
+        },
       },
     },
-  },
-  {
-    name: "Guarded",
-    says: "Who, when and what about. You approve each step.",
-    parties: {
-      claude: {
-        email: level(25, most, 1),
-        texts: level(5, ACCESS_HIDES, 0),
-        money: level(5, ACCESS_HIDES, 0),
-        docs: level(25, most, 0),
-        calendar: level(25, most, 1),
-        todos: level(100, some, 1),
+    {
+      name: "Guarded",
+      says: "Who, when and what about. You approve each step.",
+      parties: {
+        claude: {
+          email: level(25, most, 1),
+          texts: level(5, ACCESS_HIDES, 0),
+          money: level(5, ACCESS_HIDES, 0),
+          docs: level(25, most, 0),
+          calendar: level(25, most, 1),
+          todos: level(100, some, 1),
+        },
       },
     },
-  },
-  {
-    name: "Balanced",
-    says: "Short summaries, private details out.",
-    parties: {
-      claude: {
-        email: level(45, most, 1),
-        texts: level(25, most, 0),
-        money: level(25, most, 0),
-        docs: level(45, most, 0),
-        calendar: level(80, some, 1),
-        todos: level(100, some, 2),
+    {
+      name: "Balanced",
+      says: "Short summaries, private details out.",
+      parties: {
+        claude: {
+          email: level(45, most, 1),
+          texts: level(25, most, 0),
+          money: level(25, most, 0),
+          docs: level(45, most, 0),
+          calendar: level(80, some, 1),
+          todos: level(100, some, 2),
+        },
       },
     },
-  },
-  {
-    name: "Open",
-    says: "Most of it. It asks when a step matters.",
-    parties: {
-      claude: {
-        email: level(80, some, 2),
-        texts: level(45, most, 0),
-        money: level(80, some, 0),
-        docs: level(80, some, 0),
-        calendar: level(100, some, 1),
-        todos: level(100, some, 2),
+    {
+      name: "Open",
+      says: "Most of it. It asks when a step matters.",
+      parties: {
+        claude: {
+          email: level(80, some, 2),
+          texts: level(45, most, 0),
+          money: level(80, some, 0),
+          docs: level(80, some, 0),
+          calendar: level(100, some, 1),
+          todos: level(100, some, 2),
+        },
       },
     },
-  },
-  {
-    name: "Relay",
-    says: "Word for word. Codes stay hidden.",
-    parties: {
-      claude: {
-        email: level(100, few, 2),
-        texts: level(100, few, 0),
-        money: level(100, few, 0),
-        docs: level(100, few, 0),
-        calendar: level(100, few, 1),
-        todos: level(100, few, 2),
+    {
+      name: "Relay",
+      says: "Word for word. Codes stay hidden.",
+      parties: {
+        claude: {
+          email: level(100, few, 2),
+          texts: level(100, few, 0),
+          money: level(100, few, 0),
+          docs: level(100, few, 0),
+          calendar: level(100, few, 1),
+          todos: level(100, few, 2),
+        },
       },
     },
-  },
+  ],
 ]
+
+/** The edition new rules start from. */
+export const LATEST_EDITION = ACCESS_EDITIONS.length
+/** The newest edition's dial, for a screen that names its settings. */
+export const ACCESS_DIAL: readonly DialTick[] =
+  ACCESS_EDITIONS[LATEST_EDITION - 1] ?? []
+/** Where eido suggests the dial starts. */
+export const SUGGESTED_DIAL = 3
 
 /** What a party starts with in an area, before any line the owner drew. */
 export function dialLevel(
-  dial: number,
+  rules: Pick<GateAccessRules, "edition" | "dial">,
   area: AccessArea,
   party: string
 ): AccessLevel {
   if (party === "eido") return FULL_ACCESS
-  return ACCESS_DIAL[dial]?.parties[party]?.[area] ?? NO_ACCESS
+  const parties = ACCESS_EDITIONS[rules.edition - 1]?.[rules.dial]?.parties
+  return parties !== undefined && Object.hasOwn(parties, party)
+    ? (parties[party]?.[area] ?? NO_ACCESS)
+    : NO_ACCESS
 }
 
 /** Nothing drawn and the dial closed: what a gate with no rules it can trust falls back to. */
-export const CLOSED_RULES: GateAccessRules = { dial: 0, groups: [], lines: [] }
+export const CLOSED_RULES: GateAccessRules = {
+  edition: LATEST_EDITION,
+  dial: 0,
+  groups: [],
+  lines: [],
+}
+
+export type SenderKind = {
+  id: string
+  name: string
+  /**
+   * Whether it may open anything. Only what the owner did puts a sender in such a kind, never what
+   * a sender says or does: one that anybody can join, such as being new, can only close.
+   */
+  opens: boolean
+}
+
+/** Kinds of sender a rule can name instead of a person or a company, from facts eido holds. */
+export const SENDER_KINDS: readonly SenderKind[] = [
+  { id: "written", name: "Anyone I’ve written to", opens: true },
+  { id: "written-business", name: "Any business I’ve written to", opens: true },
+  { id: "new", name: "Someone I’ve never written to", opens: false },
+  { id: "bulk", name: "Newsletters and automatic mail", opens: false },
+]
 
 type IntentKind = Intent["kind"]
 
@@ -265,7 +305,11 @@ export function mostAct(party: string, area: AccessArea): AccessAct {
   return most
 }
 
-/** How a waiting step is confirmed. Material that tried to give eido orders is always signed. */
+/**
+ * How a waiting step is confirmed. Material that tried to give eido orders is signed, except in the
+ * owner's own to-dos: nobody else sees those and each change can be undone, so it still waits,
+ * with the warning, for a tap.
+ */
 export function confirmFor(
   intentKind: string,
   flagged: boolean
@@ -273,5 +317,6 @@ export function confirmFor(
   const access = Object.entries(KIND_ACCESS).find(
     ([name]) => name === intentKind
   )?.[1]
-  return flagged || access === undefined ? "passkey" : access.confirm
+  if (access === undefined) return "passkey"
+  return flagged && access.area !== "todos" ? "passkey" : access.confirm
 }

@@ -375,11 +375,12 @@ const FIRST: readonly HiddenKind[] = [
   "when",
 ]
 
-export type PrivateStretch = { kind: HiddenKind; from: number; to: number }
+/** Where a detail stands. Places can overlap. */
+export type PrivatePlace = { kind: HiddenKind; from: number; to: number }
 
 /** Every detail of the kinds asked for, in the folded text. Marks can overlap. */
-function findMarks(text: string, options: MaskOptions): PrivateStretch[] {
-  const marks: PrivateStretch[] = []
+function findMarks(text: string, options: MaskOptions): PrivatePlace[] {
+  const marks: PrivatePlace[] = []
   const mark = (kind: HiddenKind, from: number, to: number) => {
     if (to > from) marks.push({ kind, from, to })
   }
@@ -454,10 +455,10 @@ function findMarks(text: string, options: MaskOptions): PrivateStretch[] {
 }
 
 /** Every detail of the kinds asked for, with its place in the raw text. Marks can overlap. */
-export function findPrivate(
+export function privatePlaces(
   raw: string,
   options: MaskOptions
-): PrivateStretch[] {
+): PrivatePlace[] {
   const folded = foldWithPlaces(raw)
   return findMarks(folded.text, options).map(({ kind, from, to }) => ({
     kind,
@@ -466,8 +467,22 @@ export function findPrivate(
   }))
 }
 
-/** Splits a text into what a reader gets and what is hidden from it. */
-export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
+/** A stretch of a text that a reader does not get. `value` stays on the Mac. */
+export type PrivateStretch = {
+  at: number
+  kind: HiddenKind
+  value: string
+}
+
+/**
+ * Finds what is hidden in a text: the one finder in eido (ADR 0023). Whether a stretch is dropped,
+ * or swapped for a stand-in that can be turned back, is up to who asked. `text` is what the
+ * stretches are counted in: the text with look-alike and invisible characters folded.
+ */
+export function findPrivate(
+  raw: string,
+  options: MaskOptions
+): { text: string; stretches: PrivateStretch[] } {
   const text = foldText(raw)
   const cover = new Array<HiddenKind | undefined>(text.length)
   for (const { kind, from, to } of findMarks(text, options))
@@ -477,15 +492,29 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
         cover[i] = kind
     }
 
-  const out: AccessSegment[] = []
+  const stretches: PrivateStretch[] = []
   for (let i = 0; i < text.length;) {
     const kind = cover[i]
     let end = i + 1
     while (end < text.length && cover[end] === kind) end++
-    if (kind === undefined) out.push({ text: text.slice(i, end) })
-    else out.push({ hidden: kind })
+    if (kind !== undefined)
+      stretches.push({ at: i, kind, value: text.slice(i, end) })
     i = end
   }
+  return { text, stretches }
+}
+
+/** Splits a text into what a reader gets and what is hidden from it. */
+export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
+  const { text, stretches } = findPrivate(raw, options)
+  const out: AccessSegment[] = []
+  let at = 0
+  for (const stretch of stretches) {
+    if (stretch.at > at) out.push({ text: text.slice(at, stretch.at) })
+    out.push({ hidden: stretch.kind })
+    at = stretch.at + stretch.value.length
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
   return out
 }
 

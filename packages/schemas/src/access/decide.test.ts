@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import type { GateAccessLine, GateAccessRules } from "../generated/types"
 import {
@@ -9,7 +10,13 @@ import {
   widest,
 } from "./decide"
 import type { AccessPlace } from "./decide"
-import { ACCESS_AREAS, ACCESS_DIAL, ACCESS_HIDES, dialLevel } from "./model"
+import {
+  ACCESS_AREAS,
+  ACCESS_DIAL,
+  ACCESS_EDITIONS,
+  ACCESS_HIDES,
+  dialLevel,
+} from "./model"
 
 const boats = {
   id: "boats",
@@ -29,9 +36,19 @@ const yard = {
 }
 const kai = { ...yard, id: "kai", kind: "person" as const, name: "Kai" }
 
+const known = {
+  ...yard,
+  id: "known",
+  kind: "sender" as const,
+  name: "Any business",
+  match: ["written-business"],
+}
+const strangers = { ...known, id: "strangers", match: ["new"] }
+
 const rules = (lines: GateAccessLine[], dial = 3): GateAccessRules => ({
+  edition: 1,
   dial,
-  groups: [{ ...boats, areas: [...boats.areas] }, yard, kai],
+  groups: [{ ...boats, areas: [...boats.areas] }, yard, kai, known, strangers],
   lines,
 })
 const line = (
@@ -141,6 +158,97 @@ describe("decide: the closest line wins", () => {
 
   it("gives nothing when there are no rules at all", () => {
     expect(decide([], at(), "claude")).toMatchObject({ see: 0, act: 0 })
+  })
+})
+
+describe("decide: a line with several blanks filled", () => {
+  const drawn = rules([
+    line("group:boats", { see: 20, hide: [] }),
+    line("group:known", { see: 45, hide: [] }),
+    line("group:boats+known", { see: 100, hide: [] }),
+    line("group:kai", { see: 5, hide: [] }),
+  ])
+  const see = (groups: [string, number][]) =>
+    decide([drawn], at(groups), "claude").see
+
+  it("takes a topic from a kind of sender over either alone", () => {
+    expect(
+      see([
+        ["boats", 90],
+        ["known", 100],
+      ])
+    ).toBe(100)
+    expect(see([["boats", 90]])).toBe(20)
+    expect(see([["known", 100]])).toBe(45)
+  })
+
+  it("does not open it on a weak guess at the topic", () => {
+    expect(
+      see([
+        ["boats", 55],
+        ["known", 100],
+      ])
+    ).toBe(20)
+  })
+
+  it("takes someone named over the kind of sender they are", () => {
+    expect(
+      see([
+        ["kai", 100],
+        ["known", 100],
+      ])
+    ).toBe(5)
+  })
+
+  it("keeps the more private of someone named and a topic from a kind of sender", () => {
+    expect(
+      see([
+        ["kai", 100],
+        ["known", 100],
+        ["boats", 90],
+      ])
+    ).toBe(5)
+  })
+
+  it("takes a group's line for one area there, and its general one elsewhere", () => {
+    const split = rules([
+      line("group:yard", { see: 100, hide: [] }),
+      line("group:email/yard", { see: 20, hide: [] }),
+    ])
+    const yardIn = (area: AccessPlace["area"]) =>
+      decide([split], at([["yard", 100]], area), "claude").see
+    expect([yardIn("email"), yardIn("docs")]).toEqual([20, 100])
+  })
+})
+
+describe("decide: kinds of sender", () => {
+  const see = (lines: GateAccessLine[], ...ids: string[]) =>
+    decide(
+      [rules(lines)],
+      at(ids.map((id): [string, number] => [id, 100])),
+      "claude"
+    ).see
+
+  it("invariant: a kind anyone can put themselves in only ever closes", () => {
+    expect(
+      see([line("group:strangers", { see: 100, hide: [] })], "strangers")
+    ).toBe(45)
+    expect(
+      see([line("group:strangers", { see: 0, hide: [] })], "strangers")
+    ).toBe(0)
+  })
+
+  it("lets someone named through though strangers are closed", () => {
+    expect(
+      see(
+        [
+          line("group:strangers", { see: 0, hide: [] }),
+          line("group:kai", { see: 100, hide: [] }),
+        ],
+        "strangers",
+        "kai"
+      )
+    ).toBe(100)
   })
 })
 
@@ -262,18 +370,39 @@ describe("decide: whatever the owner drew", () => {
 })
 
 describe("the main dial", () => {
+  it("invariant: an edition that has shipped never changes", () => {
+    // The owner signed what this edition says. For new defaults, add an edition and its hash.
+    expect(
+      ACCESS_EDITIONS.map((edition) =>
+        createHash("sha256").update(JSON.stringify(edition)).digest("hex")
+      )
+    ).toEqual([
+      "899aeabd27d5a924701369af7e64701c1607e787a218b2e57a803cd422424013",
+    ])
+  })
+
+  it("invariant: rules from an edition this eido does not have open nothing", () => {
+    expect(
+      dialLevel(
+        { edition: ACCESS_EDITIONS.length + 1, dial: 5 },
+        "email",
+        "claude"
+      )
+    ).toMatchObject({ see: 0, act: 0 })
+  })
+
   it("invariant: each setting gives everyone at least what the one before gave", () => {
     for (let dial = 1; dial < ACCESS_DIAL.length; dial++)
       for (const area of ACCESS_AREAS) {
-        const before = dialLevel(dial - 1, area, "claude")
-        const after = dialLevel(dial, area, "claude")
+        const before = dialLevel({ edition: 1, dial: dial - 1 }, area, "claude")
+        const after = dialLevel({ edition: 1, dial }, area, "claude")
         expect(noWider(before, after), `${String(dial)} ${area}`).toBe(true)
         expect(after.act).toBeGreaterThanOrEqual(before.act)
       }
   })
 
   it("leaves eido itself as it was at every setting", () => {
-    expect(dialLevel(0, "email", "eido")).toEqual({
+    expect(dialLevel({ edition: 1, dial: 0 }, "email", "eido")).toEqual({
       see: 100,
       hide: [],
       act: 2,
@@ -368,47 +497,101 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     )
   })
 
-  it("whatever was drawn before and after, for any two groups together", () => {
+  it("whatever was drawn before and after, whatever an item is", () => {
     const next = random(11)
-    const draw = (): GateAccessRules =>
-      rules(
-        ["area:email", "group:boats", "group:yard", "group:kai"]
-          .filter(() => next(3) > 0)
-          .map((thing) =>
-            line(thing, {
-              ...(next(2) === 0
-                ? {
-                    see: [0, 45, 100][next(3)] ?? 0,
-                    hide: ACCESS_HIDES.filter(() => next(3) === 0),
-                  }
-                : {}),
-              act: ([0, 1, 2] as const)[next(3)] ?? 0,
-            })
-          ),
-        2 + next(3)
-      )
-    let opened = 0
-    for (let run = 0; run < 1_500; run++) {
-      const before = draw()
-      const after = draw()
-      if (opensAccess([before], [after], parties)) {
-        opened++
-        continue
-      }
-      for (const sure of [0, 55, 100])
-        for (const people of [[], ["yard"], ["kai"], ["yard", "kai"]]) {
-          const place = at([
-            ["boats", sure],
-            ...people.map((id): [string, number] => [id, 100]),
-          ])
-          const was = decide([before], place, "claude")
-          const is = decide([after], place, "claude")
-          if (!noWider(is, was) || is.act > was.act)
-            throw new Error(JSON.stringify({ before, after, place, was, is }))
-        }
+    const pick = <T>(list: readonly T[]): T => {
+      const one = list[next(list.length)]
+      if (one === undefined) throw new Error("empty")
+      return one
     }
-    expect(opened).toBeGreaterThan(300)
-    expect(opened).toBeLessThan(1_490)
+    const things = [
+      "area:email",
+      "group:boats",
+      "group:yard",
+      "group:email/yard",
+      "group:kai",
+      "group:known",
+      "group:strangers",
+      "group:boats+known",
+      "group:boats+kai",
+      "group:email/boats+strangers",
+      "item:email:m1",
+      "item:email:m2",
+    ]
+    const half = () => ({
+      ...(next(2) === 0
+        ? {
+            see: pick([0, 20, 45, 100]),
+            hide: ACCESS_HIDES.filter(() => next(3) === 0),
+          }
+        : {}),
+      act: pick([0, 1, 2] as const),
+    })
+    const draw = (from?: GateAccessRules): GateAccessRules =>
+      from === undefined
+        ? rules(
+            things
+              .filter(() => next(3) === 0)
+              .map((thing) => line(thing, half())),
+            next(6)
+          )
+        : {
+            // One or two edits, as an owner makes them.
+            ...from,
+            dial: next(4) === 0 ? next(6) : from.dial,
+            lines: [
+              ...from.lines.filter(() => next(4) > 0),
+              ...things
+                .filter(
+                  (thing) =>
+                    next(8) === 0 &&
+                    !from.lines.some((own) => own.thing === thing)
+                )
+                .map((thing) => line(thing, half())),
+            ],
+          }
+    const senders = [
+      [],
+      ["yard"],
+      ["kai"],
+      ["yard", "known"],
+      ["kai", "known"],
+      ["kai", "strangers"],
+      ["known"],
+      ["strangers"],
+      ["yard", "kai", "known"],
+    ]
+    let quiet = 0
+    let needless = 0
+    for (let run = 0; run < 4_000; run++) {
+      const before = draw()
+      const after = draw(before)
+      let wider: unknown
+      for (const sure of [0, 55, 100])
+        for (const people of senders)
+          for (const item of [undefined, "m1", "m2"]) {
+            const place = at(
+              [
+                ["boats", sure],
+                ...people.map((id): [string, number] => [id, 100]),
+              ],
+              "email",
+              item
+            )
+            const was = decide([before], place, "claude")
+            const is = decide([after], place, "claude")
+            if (!noWider(is, was) || is.act > was.act)
+              wider ??= { place, was, is }
+          }
+      const opens = opensAccess([before], [after], parties)
+      if (wider !== undefined && !opens)
+        throw new Error(JSON.stringify({ before, after, wider }))
+      if (!opens) quiet++
+      else if (wider === undefined) needless++
+    }
+    expect(quiet).toBeGreaterThan(500)
+    // It may ask for the passkey where nothing opens, but seldom.
+    expect(needless).toBeLessThan(400)
   })
 })
 
@@ -437,6 +620,8 @@ describe("accessRulesProblem", () => {
     ["not there", { lines: [line("group:nobody", { act: 1 })] }],
     ["does not have", { lines: [line("area:photos", { act: 1 })] }],
     ["does not have", { lines: [line("item:photos:1", { act: 1 })] }],
+    ["not a topic", { lines: [line("group:yard+kai", { act: 1 })] }],
+    ["does not know", { groups: [{ ...known, match: ["vip"] }] }],
   ])("refuses one with %s", (words, change) => {
     expect(problem(change)).toContain(words)
   })

@@ -405,11 +405,15 @@ export type { CleanTable, RestoredText } from "./access/stand-ins"
 export {
   ACCESS_AREAS,
   ACCESS_DIAL,
+  ACCESS_EDITIONS,
   ACCESS_HIDES,
   ACCESS_PARTIES,
   ASSISTANT_KINDS,
   CLOSED_RULES,
   KIND_ACCESS,
+  LATEST_EDITION,
+  SENDER_KINDS,
+  SUGGESTED_DIAL,
   confirmFor,
   dialLevel,
   mostAct,
@@ -420,7 +424,9 @@ export type {
   AccessLevel,
   AccessParty,
   AccessZone,
+  DialTick,
   KindAccess,
+  SenderKind,
 } from "./access/model"
 export {
   TOPIC_CLOSES,
@@ -433,6 +439,7 @@ export {
   itemThing,
   joinReading,
   noWider,
+  parseThing,
   opensAccess,
   widest,
 } from "./access/decide"
@@ -441,6 +448,7 @@ export type {
   AccessDecision,
   AccessMatch,
   AccessPlace,
+  AccessThing,
 } from "./access/decide"
 export { TOPIC_UNJUDGED, groupsOf } from "./access/groups"
 export {
@@ -466,5 +474,10 @@ export {
   dialName,
   hideWords,
   levelWords,
+  ruleSentence,
   seeWords,
+  sentenceText,
 } from "./access/words"
+export type { RuleBlank, RulePart } from "./access/words"
+export { accessOffers, takeOffers } from "./access/review"
+export type { AccessOffer } from "./access/review"

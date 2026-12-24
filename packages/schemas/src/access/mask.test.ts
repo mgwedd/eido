@@ -5,6 +5,7 @@ import {
   holdsPassword,
   maskText,
   maskedText,
+  privatePlaces,
   sentences,
 } from "./mask"
 import type { MaskOptions } from "./mask"
@@ -176,7 +177,7 @@ describe("maskText hides what the owner chose, and only that", () => {
 
   it("says where each detail stands in the text as it was written", () => {
     const raw = "Ca\u200Bll Rene\u0301e at 555\u200B-0142, \uFF04\uFF12\uFF10"
-    const found = findPrivate(raw, {
+    const found = privatePlaces(raw, {
       hide: ["contact", "amounts"],
       names: [],
       terms,
@@ -229,6 +230,22 @@ describe("maskText hides what the owner chose, and only that", () => {
     const started = performance.now()
     mask(text, ACCESS_HIDES)
     expect(performance.now() - started).toBeLessThan(SOON)
+  })
+})
+
+describe("findPrivate", () => {
+  it("gives each hidden stretch with its value, for a use that turns it back", () => {
+    const { text, stretches } = findPrivate("Pay $20 to Dana by Friday.", {
+      hide: ["amounts", "people"],
+      names: ["Dana"],
+      terms,
+    })
+    expect(stretches).toEqual([
+      { at: 4, kind: "amounts", value: "$20" },
+      { at: 11, kind: "people", value: "Dana" },
+    ])
+    for (const { at, value } of stretches)
+      expect(text.slice(at, at + value.length)).toBe(value)
   })
 })
 

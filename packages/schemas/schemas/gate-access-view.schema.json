@@ -26,8 +26,12 @@
       "items": {
         "$ref": "gate-access-suggestion.schema.json"
       }
+    },
+    "review": {
+      "type": "boolean",
+      "description": "The newest defaults would open something these rules do not, and the owner has not answered yet."
     }
   },
-  "required": ["verified", "chosen", "rules", "hash", "suggestions"],
+  "required": ["verified", "chosen", "rules", "hash", "suggestions", "review"],
   "additionalProperties": false
 }

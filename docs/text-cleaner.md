@@ -4,7 +4,7 @@ The owner pastes any text, slides one dial, and private details become stand-ins
 
 ## Four parts
 
-1. **Find** (`packages/schemas/src/access/`): `findPrivate` is the finder the access rules mask with, so there is one set of patterns. `cleanDetails` settles overlaps, joins "Dana" to "Dana Whitlock", numbers each detail once and gives it a place on the dial. Core adds names (`packages/core/src/clean/names.ts`): the people its index knows, and what the local model reads in the text. The model can only add, and what it adds must stand in the text.
+1. **Find** (`packages/schemas/src/access/`): `privatePlaces` is the finder the access rules mask with, so there is one set of patterns. `cleanDetails` settles overlaps, joins "Dana" to "Dana Whitlock", numbers each detail once and gives it a place on the dial. Core adds names (`packages/core/src/clean/names.ts`): the people its index knows, and what the local model reads in the text. The model can only add, and what it adds must stand in the text.
 2. **Hide**: a filter on the device. The dial never asks a model anything, so sliding back returns the text exactly.
 3. **Name**: every text gets three random letters, inside each of its stand-ins. Two texts always differ in two letters, so a slip in one letter never names another text.
 4. **Restore** (`restoreText`): a stand-in comes back only when its letters, number and kind fit one saved text. Only the one text an answer belongs to is put back by itself; another text it names waits for the owner's word. A near miss is offered, never applied. What nobody knows stays as it came and is pointed out.

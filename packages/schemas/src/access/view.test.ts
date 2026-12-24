@@ -142,9 +142,15 @@ describe("how a step is confirmed", () => {
       expect(confirmFor(kind, false), kind).toBe("passkey")
   })
 
-  it("takes a tap for a to-do, unless the material tried to give orders", () => {
+  it("takes a tap for a to-do, whatever its text says", () => {
     expect(confirmFor("things.complete_todo", false)).toBe("tap")
-    expect(confirmFor("things.complete_todo", true)).toBe("passkey")
+    expect(confirmFor("things.complete_todo", true)).toBe("tap")
+  })
+
+  it("invariant: signs anything else whose material tried to give orders", () => {
+    for (const [kind, access] of Object.entries(KIND_ACCESS))
+      if (access.area !== "todos")
+        expect(confirmFor(kind, true), kind).toBe("passkey")
   })
 
   it("signs a kind it does not know", () => {
