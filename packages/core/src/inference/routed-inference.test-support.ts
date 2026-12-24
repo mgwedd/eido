@@ -310,15 +310,12 @@ export function createOwner(gate: Gate): Owner {
     })
   }
 
-  async function keyCeremony(
-    vendor: InferenceVendor,
-    action: "set" | "remove"
-  ) {
+  async function keyCeremony(vendor: InferenceVendor) {
     const prepared = await controlRequest(
       gate,
       "POST",
       "/inference/keys/prepare",
-      { vendor, action }
+      { vendor, action: "set" }
     )
     const checked = validateGateControlPrepared(prepared.body)
     if (!checked.ok)
@@ -336,13 +333,11 @@ export function createOwner(gate: Gate): Owner {
       controlRequest(gate, "POST", "/inference/keys/set", {
         vendor,
         key,
-        authorization: await keyCeremony(vendor, "set"),
+        authorization: await keyCeremony(vendor),
       }),
-    removeKey: async (vendor) =>
-      controlRequest(gate, "POST", "/inference/keys/remove", {
-        vendor,
-        authorization: await keyCeremony(vendor, "remove"),
-      }),
+    // Taking a key away only closes something, so it is not signed (ADR 0023).
+    removeKey: (vendor) =>
+      controlRequest(gate, "POST", "/inference/keys/remove", { vendor }),
   }
 }
 
