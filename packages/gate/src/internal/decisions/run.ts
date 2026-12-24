@@ -2,7 +2,13 @@ import type { DatabaseSync } from "node:sqlite"
 import type { AccessConfirm, Intent } from "@eido/schemas"
 import { ControlStateError, requireControlState } from "../control-checkpoint"
 import { letGoByEmailRule } from "../email-rule-mark"
-import { CLOSED_REASON, partyOf, putUpAgain } from "../intents"
+import {
+  AGAIN_REASON,
+  askedAgain,
+  CLOSED_REASON,
+  partyOf,
+  putUpAgain,
+} from "../intents"
 import { confirmStored, decideStep, unaskedKind } from "./places"
 import { stepRules } from "./step-rules"
 
@@ -76,11 +82,13 @@ export function runProblem(
   | "missing_approval"
   | "asks_now"
   | "connector_unavailable"
+  | typeof AGAIN_REASON
   | typeof CLOSED_REASON
   | undefined {
   const party = partyOf(db, step.id)
   if (step.tier === "approval") {
     if (!ownerApproved(db, step, intent.kind)) return "missing_approval"
+    if (askedAgain(db, step.id)) return AGAIN_REASON
   } else {
     const unasked = unaskedKind(intent.kind, party)
     if (

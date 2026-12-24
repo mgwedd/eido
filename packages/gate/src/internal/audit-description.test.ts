@@ -107,6 +107,12 @@ describe("describeTransition", () => {
     [
       "rejected",
       "system",
+      "already_again",
+      "Asked for again meanwhile, so eido let this one go",
+    ],
+    [
+      "rejected",
+      "system",
       "closed",
       "Your rules no longer let this be done, so eido let it go",
     ],

@@ -66,7 +66,7 @@ import {
 } from "./control-checkpoint"
 import { GoogleFlows } from "./google-connect"
 import { InMemoryVault } from "./vault/vault"
-import { pendingIntents, propose } from "./intents"
+import { pendingIntents, propose, transition } from "./intents"
 import type { ProposeInput } from "./intents"
 import { recordProbe } from "./push-reliability"
 import { revokeCredential } from "./credentials"
@@ -2890,9 +2890,15 @@ describe("phoneHandler: approvals", () => {
   describe("GET /executions/not-run (#989)", () => {
     const HASH = "0".repeat(64)
 
+    /** What the owner's approval leaves in the log, which a row is named by. */
+    const approve = (id: string) => {
+      if (intentState(id) === "pending")
+        transition(s.db, id, "approved", "approver")
+    }
+
     function approvedIntent(): string {
       const id = pendingSend()
-      s.db.prepare("UPDATE intents SET state = 'approved' WHERE id = ?").run(id)
+      approve(id)
       return id
     }
 
@@ -2948,6 +2954,7 @@ describe("phoneHandler: approvals", () => {
       const failed = (intent: Intent) => {
         const result = propose(s.db, s.policy, { intent, origin: "proactive" })
         if (!result.ok) throw new Error("not proposed")
+        approve(result.intentId)
         attempt(result.intentId, "execute.failed.upstream_error")
         setState(result.intentId, "failed")
         return result.intentId
@@ -3309,7 +3316,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!things.ok) throw new Error("not proposed")
-      setState(things.intentId, "approved")
+      approve(things.intentId)
       attempt(things.intentId, "execute.refused.connector_unavailable")
       signedPin(s.db, manifest("gmail", MAIL_OPS))
       const pinned = propose(s.db, s.policy, {
@@ -3317,7 +3324,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!pinned.ok) throw new Error("not proposed")
-      setState(pinned.intentId, "approved")
+      approve(pinned.intentId)
       attempt(pinned.intentId, "execute.refused.connector_unavailable")
       const reply = await call("GET", "/executions/not-run", { cookie })
       const parsed = validateGateNotRunList(reply.body)
@@ -3345,7 +3352,7 @@ describe("phoneHandler: approvals", () => {
         origin: "reactive",
       })
       if (!things.ok) throw new Error("not proposed")
-      setState(things.intentId, "approved")
+      approve(things.intentId)
       attempt(things.intentId, "execute.refused.connector_unavailable")
       signedPin(s.db, manifest("things-two", THINGS_OPS))
       const reply = await call("GET", "/executions/not-run", { cookie })

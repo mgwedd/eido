@@ -52,6 +52,32 @@ const STOPPED = `SELECT i.kind, i.payload_json, a.ts,
     AND e.from_state IN ('proposed', 'approved') AND e.to_state = 'failed'
     AND a.actor = 'executor' AND a.action = 'alert.hash_mismatch'`
 
+/**
+ * Whether `json` is what `id` was approved with, by the owner or by their rules: its hash is the
+ * one bound into the audit row of that approval, which nobody can change unseen.
+ */
+export function isAsApproved(
+  db: DatabaseSync,
+  id: string,
+  json: string,
+  by: "owner" | "anyone" = "anyone"
+): boolean {
+  const hash = hashCanonicalString(json)
+  const bound = (from: "pending" | "proposed", actor: "approver" | "policy") =>
+    db
+      .prepare(
+        `SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
+         WHERE e.intent_id = ? AND a.target = e.intent_id AND a.actor = ?
+           AND a.action = 'intent.transition' AND a.detail_hash = ?`
+      )
+      .get(id, actor, transitionDetail(from, "approved", null, hash)) !==
+    undefined
+  return (
+    bound("pending", "approver") ||
+    (by === "anyone" && bound("proposed", "policy"))
+  )
+}
+
 /** What the owner approved for `id`, or why there is nothing to show for it. */
 export function approvedCopy(
   db: DatabaseSync,
@@ -65,15 +91,8 @@ export function approvedCopy(
     .get(id)
   if (row === undefined) return { ok: false, why: "no_copy" }
   const json = String(row["payload_json"])
-  const hash = hashCanonicalString(json)
-  const approval = db
-    .prepare(
-      `SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
-       WHERE e.intent_id = ? AND a.target = e.intent_id AND a.actor = 'approver'
-         AND a.action = 'intent.transition' AND a.detail_hash = ?`
-    )
-    .get(id, transitionDetail("pending", "approved", null, hash))
-  return hash === row["hash"] && approval !== undefined
+  return hashCanonicalString(json) === row["hash"] &&
+    isAsApproved(db, id, json, "owner")
     ? { ok: true, json }
     : { ok: false, why: "copy_changed" }
 }
@@ -231,9 +250,16 @@ export function resendApproved(
   })
 }
 
+/** Whether nothing can come of a proposal: it was turned down, and not to be reworded. */
+const turnedDown = (db: DatabaseSync, next: Next): boolean =>
+  next.state === "rejected" &&
+  db.prepare("SELECT 1 FROM intents WHERE edited_from = ?").get(next.id) ===
+    undefined
+
 /**
  * The owner lets the altered write go: nothing is sent, the kept copy is deleted, and a proposal
- * made from it that still waits is rejected. Refused once that proposal was decided.
+ * made from it that still waits is rejected. One that was turned down already leaves nothing to
+ * reject. Refused once that proposal was approved or reworded: something may come of it.
  */
 export function discardAltered(
   db: DatabaseSync,
@@ -242,7 +268,11 @@ export function discardAltered(
   return atomically(db, () => {
     const altered = alteredApproval(db, id)
     if (typeof altered === "string") return refused(db, "discard", id, altered)
-    if (altered.resend === "resent" && !reject(db, altered.next.id).ok)
+    if (
+      altered.resend === "resent" &&
+      !turnedDown(db, altered.next) &&
+      !reject(db, altered.next.id).ok
+    )
       return refused(db, "discard", id, "already_decided")
     recordAlteredDiscarded(db, id)
     db.prepare("DELETE FROM approved_payloads WHERE intent_id = ?").run(id)
