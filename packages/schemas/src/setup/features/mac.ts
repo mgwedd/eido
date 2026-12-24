@@ -7,6 +7,12 @@ const start = {
   command: "pnpm stack:prod --background",
 } as const
 
+const startAgain = {
+  kind: "repair",
+  label: "Start it again",
+  repair: "start-again",
+} as const
+
 const startAtLogin = {
   kind: "terminal",
   label: "Start eido at login",
@@ -101,6 +107,13 @@ export const mac = defineFeature({
       id: "mac.settings",
       codes: {
         ok: { level: "ok", says: "eido's settings are fine." },
+        "put-back": {
+          level: "warn",
+          says: "eido did not start with the last setting you saved, so it put the old one back.",
+          means:
+            "Everything works as before. Check what you typed and save it again.",
+          fix: { kind: "open", label: "Open the setup", thing: "setup" },
+        },
         "open-to-others": {
           level: "stop",
           says: "Other accounts on this Mac can read eido's settings.",
@@ -195,14 +208,19 @@ export const mac = defineFeature({
         restarting: {
           level: "warn",
           says: "A part of eido stopped by itself: {detail}.",
-          means:
-            "eido is starting it again. If this stays, start eido yourself.",
-          fix: start,
+          means: "eido is starting it again. If this stays, start it yourself.",
+          fix: startAgain,
         },
         crashed: {
           level: "stop",
           says: "A part of eido stopped and does not stay up: {detail}.",
-          fix: start,
+          fix: startAgain,
+        },
+        "daemon-stopped": {
+          level: "stop",
+          says: "A part of eido that runs under an account of its own is down: {detail}.",
+          means: "The guide says how to start it again.",
+          fix: guide("How to start it", "infra/plane-split.md"),
         },
         "did-not-start": {
           level: "stop",

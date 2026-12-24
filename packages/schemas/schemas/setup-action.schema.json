@@ -177,6 +177,7 @@
         "repair": {
           "type": "string",
           "enum": [
+            "start-again",
             "start-core",
             "start-model",
             "apply-routes",

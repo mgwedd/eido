@@ -40,7 +40,7 @@ export const phoneAccess = defineFeature({
       },
       done: {
         check: "phone-access.tailscale",
-        codes: ["running", "key-expiring", "no-name"],
+        codes: ["running", "key-expiring", "no-name", "no-https"],
       },
     },
     {
@@ -93,6 +93,17 @@ export const phoneAccess = defineFeature({
             kind: "terminal",
             label: "Turn names on",
             command: "tailscale set --accept-dns=true",
+          },
+        },
+        "no-https": {
+          level: "stop",
+          says: "Tailscale has no certificate for eido's address.",
+          means:
+            "Your phone's browser refuses to open it. Turn on HTTPS certificates at Tailscale.",
+          fix: {
+            kind: "link",
+            label: "Open Tailscale's settings",
+            url: "https://login.tailscale.com/admin/dns",
           },
         },
         "key-expiring": {

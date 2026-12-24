@@ -42,7 +42,14 @@ export const protonMail = defineFeature({
       },
       done: {
         check: "proton-mail.bridge",
-        codes: ["running", "not-signed-in", "stopped"],
+        codes: [
+          "running",
+          "installed",
+          "opened",
+          "not-signed-in",
+          "stopped",
+          "two-copies",
+        ],
       },
     },
     {
@@ -52,7 +59,10 @@ export const protonMail = defineFeature({
       tip: "Type login and follow it, then info. Keep the username, the two ports and the password it shows for the next steps. Then type exit.",
       only: { platform: "darwin" },
       action: signIn,
-      done: { check: "proton-mail.bridge", codes: ["running", "stopped"] },
+      done: {
+        check: "proton-mail.bridge",
+        codes: ["running", "opened", "stopped", "two-copies"],
+      },
     },
     {
       id: "bridge-start",
@@ -122,6 +132,21 @@ export const protonMail = defineFeature({
       codes: {
         running: { level: "ok", says: "Bridge is running." },
         missing: { level: "off", says: "Bridge is not installed." },
+        installed: {
+          level: "off",
+          says: "Bridge is installed, and nobody has signed in to it.",
+        },
+        // It may be there for another mail app, so nothing is wrong until eido is told to run it.
+        opened: {
+          level: "off",
+          says: "Bridge is installed, and eido does not run it yet.",
+        },
+        "two-copies": {
+          level: "warn",
+          says: "Two copies of Bridge start on this Mac and get in each other's way.",
+          means: `${lost} In Bridge's settings, turn off its own start at login.`,
+          fix: { ...keepRunning, label: "Start eido's copy" },
+        },
         "not-signed-in": {
           level: "warn",
           says: "Nobody is signed in to Bridge.",
