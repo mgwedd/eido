@@ -30,6 +30,7 @@ import {
   validateCoreApiDefaultEntityRequest,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
+  validateCoreApiMemoryRequest,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
@@ -150,6 +151,15 @@ import {
   conversationCreateRoute,
   conversationListRoute,
 } from "./collections-route"
+import {
+  MEMORIES_PATH,
+  MEMORY_PATH,
+  memoryChangeRoute,
+  memoryCreateRoute,
+  memoryDeleteRoute,
+  memoryListRoute,
+} from "./memories-route"
+import type { MemoryStore } from "../memory/types"
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
@@ -245,6 +255,8 @@ export interface ApiDeps {
   ) => Promise<AccessTryAnswer>
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
+  /** What the owner told eido about how they like things (ADR 0026). When absent, `/memories` is not served. */
+  memories?: MemoryStore
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
@@ -1049,6 +1061,47 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           validation.value
         )
       }
+      if (result.ok) return json(result.body, result.status)
+      return failure(
+        result.code,
+        result.message,
+        result.fields ? { fields: result.fields } : {}
+      )
+    }
+
+    const memoryMatch = MEMORY_PATH.exec(path)
+    if (
+      (path === MEMORIES_PATH || memoryMatch !== null) &&
+      deps.memories !== undefined
+    ) {
+      if (memoryMatch === null) {
+        if (method === "GET") return json(memoryListRoute(deps.memories))
+        if (method !== "POST") return notAllowed("GET", "POST")
+      } else if (method === "DELETE") {
+        const refused = await memoryDeleteRoute(
+          deps.memories,
+          memoryMatch[1] ?? ""
+        )
+        if (refused !== undefined) return failure(refused.code, refused.message)
+        return new Response(null, {
+          status: 204,
+          headers: { "cache-control": "no-store" },
+        })
+      } else if (method !== "PATCH") return notAllowed("PATCH", "DELETE")
+      const validation = validateCoreApiMemoryRequest(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const result =
+        memoryMatch === null
+          ? await memoryCreateRoute(deps.memories, validation.value)
+          : await memoryChangeRoute(
+              deps.memories,
+              memoryMatch[1] ?? "",
+              validation.value
+            )
       if (result.ok) return json(result.body, result.status)
       return failure(
         result.code,

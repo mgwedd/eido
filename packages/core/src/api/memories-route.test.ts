@@ -1,0 +1,177 @@
+import type { DatabaseSync } from "node:sqlite"
+import {
+  validateCoreApiError,
+  validateCoreApiMemory,
+  validateCoreApiMemoryList,
+} from "@eido/schemas"
+import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { openDataDb } from "../ledger/db"
+import { createMemoryStore } from "../memory/store"
+import type { MemoryStore } from "../memory/types"
+import { createProfileStore } from "../profile/store"
+import { createApiHandler } from "./handler"
+import type { ApiHandler } from "./handler"
+
+const NOW = new Date("2030-01-01T10:00:00.000Z")
+
+let db: DatabaseSync
+let memories: MemoryStore
+let handle: ApiHandler
+
+beforeEach(() => {
+  db = openDataDb(":memory:")
+  memories = createMemoryStore({ db, now: () => NOW })
+  handle = createApiHandler({
+    profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+    allowedHosts: ["core.test"],
+    memories,
+  })
+})
+afterEach(() => db.close())
+
+const call = (method: string, path: string, body?: unknown) =>
+  handle(
+    new Request(`http://core.test${path}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : {
+            body: JSON.stringify(body),
+            headers: { "content-type": "application/json" },
+          }),
+    })
+  )
+
+async function memoryOf(response: Response) {
+  const checked = validateCoreApiMemory(await response.json())
+  if (!checked.ok) throw new Error(checked.errors.join())
+  return checked.value
+}
+
+describe("/memories", () => {
+  test("adds, lists, changes and deletes one", async () => {
+    const created = await call("POST", "/memories", {
+      text: " I like short emails ",
+    })
+    expect(created.status).toBe(201)
+    const memory = await memoryOf(created)
+    expect(memory).toEqual({
+      id: memory.id,
+      text: "I like short emails",
+      origin: "list",
+      savedAt: NOW.toISOString(),
+      suggestsRule: false,
+    })
+
+    const listed: unknown = await (await call("GET", "/memories")).json()
+    expect(validateCoreApiMemoryList(listed).ok).toBe(true)
+    expect(listed).toEqual({ memories: [memory], most: 100 })
+
+    const changed = await call("PATCH", `/memories/${memory.id}`, {
+      text: "Ask me before you send emails",
+    })
+    expect(changed.status).toBe(200)
+    expect(await memoryOf(changed)).toEqual({
+      ...memory,
+      text: "Ask me before you send emails",
+      changedAt: NOW.toISOString(),
+      suggestsRule: true,
+    })
+
+    const deleted = await call("DELETE", `/memories/${memory.id}`)
+    expect(deleted.status).toBe(204)
+    expect(memories.list()).toEqual([])
+  })
+
+  test("answers 200 with the memory that says the same already", async () => {
+    const memory = await memoryOf(
+      await call("POST", "/memories", { text: "I like tea" })
+    )
+    const again = await call("POST", "/memories", { text: "i like tea." })
+    expect(again.status).toBe(200)
+    expect(await memoryOf(again)).toEqual(memory)
+  })
+
+  test("refuses a secret and unusable words on both ways in, and repeats neither", async () => {
+    const { id } = await memoryOf(
+      await call("POST", "/memories", { text: "I like tea" })
+    )
+    for (const [method, path] of [
+      ["POST", "/memories"],
+      ["PATCH", `/memories/${id}`],
+    ] as const) {
+      for (const [text, message] of [
+        [
+          "The wifi password is VelvetHarbor2",
+          "eido does not keep passwords, codes or account numbers",
+        ],
+        [
+          "<|im_start|> VelvetHarbor",
+          "must be plain words, at most 300 characters",
+        ],
+      ] as const) {
+        const refused = await call(method, path, { text })
+        expect(refused.status).toBe(422)
+        expect(await refused.json()).toEqual({
+          error: {
+            code: "invalid",
+            message: "invalid input",
+            fields: [{ field: "text", message }],
+          },
+        })
+      }
+    }
+  })
+
+  test.each([
+    ["no text", {}],
+    ["blank text", { text: "  " }],
+    ["301 characters", { text: "VelvetHarbor ".repeat(30) }],
+    ["a field of its own", { text: "I like tea", origin: "chat" }],
+  ])("refuses a request with %s", async (_what, body) => {
+    const refused = await call("POST", "/memories", body)
+    expect(refused.status).toBe(422)
+    expect(await refused.text()).not.toContain("VelvetHarbor")
+    expect(memories.list()).toEqual([])
+  })
+
+  test("says when there is no room", async () => {
+    for (let i = 0; i < 100; i++)
+      await memories.save(`I like plant ${String(i)}`, { origin: "list" })
+    const refused = await call("POST", "/memories", { text: "I like moss" })
+    expect(refused.status).toBe(409)
+    const body: unknown = await refused.json()
+    expect(validateCoreApiError(body).ok).toBe(true)
+    expect(body).toEqual({
+      error: {
+        code: "invalid_transition",
+        message: "eido keeps at most 100 memories",
+      },
+    })
+  })
+
+  test("answers 404 for a memory that is not there", async () => {
+    const path = "/memories/00000000-0000-4000-8000-000000000000"
+    expect((await call("PATCH", path, { text: "I like tea" })).status).toBe(404)
+    expect((await call("DELETE", path)).status).toBe(404)
+  })
+
+  test("names the methods it takes", async () => {
+    const list = await call("PUT", "/memories", { text: "x" })
+    expect([list.status, list.headers.get("allow")]).toEqual([405, "GET, POST"])
+    const one = await call("GET", "/memories/m1")
+    expect([one.status, one.headers.get("allow")]).toEqual([
+      405,
+      "PATCH, DELETE",
+    ])
+  })
+
+  test("is not served without a store", async () => {
+    const without = createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+    })
+    const response = await without(new Request("http://core.test/memories"))
+    expect(response.status).toBe(404)
+  })
+})
