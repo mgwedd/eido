@@ -52,6 +52,8 @@ A conversation that waits without an owed reply gets a brief: a topic of at most
 
 `POST /texts/clear` with `chats` (at most 200) and `cleared` sorts conversations. macOS gives no way to archive, label or mark a text as read, so the mark is eido's own: nothing changes in Messages and no passkey is needed. A cleared conversation does not wait, its open owed reply is dismissed, and the Mail page lists it only in a search. A later text from someone else makes it wait again, for the new texts only. `cleared: false` takes the mark off; the reply comes back only when it still waits.
 
+On the web the `replies` card shows them. One with an owed reply is that reply's row, with the topic and the summary; the ones that ask something without one stand among the replies, and the ones that ask nothing under a heading of their own. A row without an owed reply has no drafts, and core sends only for an owed reply, so what the owner writes there can only be copied. Clear takes one or several off the list, with one Undo for the last of them. A search and the business filter leave out the ones without an owed reply, for core can say neither for them.
+
 ## Prepared replies
 
 After each reply sync, core prepares every open owed reply on the local model, urgent rows first and then the newest, at most 10 threads per run. Answered, dismissed and waiting-on rows are not prepared. A preparation holds a one to three sentence summary, what is asked, a deadline when the mail states one, related items and one to three drafts. A plain question gets one draft; a mail that needs a decision gets two or three with different outcomes.
