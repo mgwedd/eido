@@ -228,6 +228,19 @@ describe("asking no more", () => {
   })
 })
 
+it("lists the suggestion that rests on the most answers first", () => {
+  times(4, () => answer("rejected"))
+  times(6, () =>
+    answer("rejected", "email.send", {
+      args: { subject: `Hello ${String(made)}` },
+    })
+  )
+  expect(offered().map(({ kind }) => kind)).toEqual([
+    "email.send",
+    "things.schedule_todo",
+  ])
+})
+
 describe("turning a suggestion down", () => {
   it("ends it for good", () => {
     times(8, () => answer("read"))

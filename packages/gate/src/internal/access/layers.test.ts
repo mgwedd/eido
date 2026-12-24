@@ -2,7 +2,7 @@ import { copyFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { decide } from "@eido/schemas"
 import type { AccessArea, GateAccessLine, GateAccessRules } from "@eido/schemas"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { append } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import {
@@ -26,7 +26,10 @@ import {
   closeAccess,
   partiesIn,
 } from "./layers"
-import { signedAssistantAccess } from "./old-settings.test-support"
+import {
+  signedAssistantAccess,
+  signedPermissions,
+} from "./old-settings.test-support"
 
 // What decides who can read the owner's mail, money and messages, against the three attackers it is
 // built for: a stolen browser session with no passkey, someone who can write the database file but
@@ -517,6 +520,39 @@ describe("accessState", () => {
     expect(accessState(db)).toMatchObject({ verified: true, chosen: false })
     db.exec("UPDATE approved_assistant_access SET payload_hash = 'x'")
     expect(accessState(db).verified).toBe(false)
+    db.close()
+  })
+
+  it.each(['{"version":1}', '{"version":1,"tiers":{"email.send":"always"}}'])(
+    "closes everything over permissions it cannot read: %s",
+    (payload) => {
+      const db = openControlDb(":memory:")
+      signedPermissions(db, { version: 1, tiers: {} })
+      expect(accessState(db).verified).toBe(true)
+      db.prepare("UPDATE approved_policy SET payload_json = ?").run(payload)
+      expect(accessState(db).verified).toBe(false)
+      db.close()
+    }
+  )
+
+  it("walks the audit log once per read, and again on the next", () => {
+    const db = openControlDb(":memory:")
+    signedAssistantAccess(db, { tools: [] })
+    signedPermissions(db, { version: 1, tiers: {} })
+    closeAccess(db, {
+      rules: rules([]),
+      replaces: accessHash(accessLayers(db)),
+    })
+    const prepare = vi.spyOn(db, "prepare")
+    const walks = () =>
+      prepare.mock.calls.filter(([sql]) => sql.includes("ORDER BY seq ASC"))
+        .length
+    expect(accessState(db).verified).toBe(true)
+    expect(walks()).toBe(1)
+    db.exec("DROP TRIGGER audit_log_no_update")
+    db.exec("UPDATE audit_log SET ts = 'moved' WHERE seq = 1")
+    expect(accessState(db).verified).toBe(false)
+    expect(walks()).toBe(2)
     db.close()
   })
 

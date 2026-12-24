@@ -10,6 +10,7 @@ import {
   validateGateAccessValue,
 } from "@eido/schemas"
 import type { GateAccessRules, GateAccessValue } from "@eido/schemas"
+import { walkChainOnce } from "../audit"
 import { payloadHash } from "../canonical"
 import {
   ControlStateError,
@@ -103,16 +104,18 @@ function checkedRules(value: unknown): GateAccessRules {
 }
 
 function verifiedState(db: DatabaseSync): AccessState {
-  return withControlView(db, () => {
-    const signed = accessTable.approved(db)
-    const base = signed?.rules ?? firstRules(db)
-    const closed = storedNarrowing(db, ACCESS_TARGET)
-    return {
-      verified: true,
-      chosen: signed !== undefined,
-      layers: closed === undefined ? [base] : [base, checkedRules(closed)],
-    }
-  })
+  return withControlView(db, () =>
+    walkChainOnce(db, () => {
+      const signed = accessTable.approved(db)
+      const base = signed?.rules ?? firstRules(db)
+      const closed = storedNarrowing(db, ACCESS_TARGET)
+      return {
+        verified: true,
+        chosen: signed !== undefined,
+        layers: closed === undefined ? [base] : [base, checkedRules(closed)],
+      }
+    })
+  )
 }
 
 /** The rules in force. Never throws for rules that do not verify: those give next to nothing. */
