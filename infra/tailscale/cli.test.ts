@@ -1,5 +1,9 @@
-import { readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { request } from "node:http"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 import { main, type Deps, type RunResult } from "./cli.ts"
@@ -34,6 +38,14 @@ function fakeTailscale(
       const web = (state.Web ??= {})
       const handlers = ((web[key] ??= {}).Handlers ??= {})
       handlers[path] = { Proxy: target }
+      return Promise.resolve(ok())
+    }
+    const off = /^funnel --https=(\d+) off$/.exec(line)?.[1]
+    if (off !== undefined) {
+      // Tailscale takes the route at `/` away together with the opening.
+      const host = `node.example.ts.net:${off}`
+      delete state.AllowFunnel?.[host]
+      delete state.Web?.[host]?.Handlers?.["/"]
       return Promise.resolve(ok())
     }
     return Promise.resolve({
@@ -280,4 +292,69 @@ describe("arguments", () => {
     expect(await main(["check", "--port=x"], run.deps)).toBe(2)
     expect(run.err[0]).toContain("--port must be a port number")
   })
+})
+
+describe("private", () => {
+  const open = (port: number): ServeConfig => ({
+    AllowFunnel: { [`node.example.ts.net:${port}`]: true },
+  })
+  const served = async (config: ServeConfig, port: number) => {
+    const fake = fakeTailscale({})
+    await main(["apply", `--port=${port}`], deps(fake.tailscale).deps)
+    return fakeTailscale({ ...fake.state, ...config })
+  }
+
+  it("closes the port to the internet and leaves the three routes in place", async () => {
+    const fake = await served(open(10443), 10443)
+    const run = deps(fake.tailscale)
+    expect(await main(["check", "--port=10443"], run.deps)).toBe(1)
+    expect(await main(["private", "--port=10443"], run.deps)).toBe(0)
+    expect(writes(fake.calls)[0]).toEqual(["funnel", "--https=10443", "off"])
+    expect(await main(["check", "--port=10443"], run.deps)).toBe(0)
+  })
+
+  it("leaves another port open, and closes nothing that is closed", async () => {
+    const fake = await served(open(443), 8443)
+    expect(await main(["private"], deps(fake.tailscale).deps)).toBe(0)
+    expect(fake.calls.flat()).not.toContain("off")
+    expect(fake.state.AllowFunnel).toEqual({ "node.example.ts.net:443": true })
+  })
+
+  it("says when Tailscale refuses", async () => {
+    const fake = await served(open(8443), 8443)
+    const failing = fakeTailscale(fake.state, { failOn: "off" })
+    const run = deps(failing.tailscale)
+    expect(await main(["private"], run.deps)).toBe(1)
+    expect(run.err).toEqual(["FAIL: tailscale funnel --https=8443 off: boom"])
+  })
+})
+
+describe("the command", () => {
+  it("uses the ports of the stack it is run on", () => {
+    const dir = mkdtempSync(join(tmpdir(), "eido-serve-"))
+    try {
+      writeFileSync(
+        join(dir, "stack.env"),
+        "EIDO_EDGE_PORT=9443\nEIDO_WEB_PORT=3100\n",
+        { mode: 0o600 }
+      )
+      const plan = (...flags: string[]) =>
+        spawnSync(
+          process.execPath,
+          [
+            "--disable-warning=ExperimentalWarning",
+            fileURLToPath(new URL("./bin.ts", import.meta.url)),
+            "plan",
+            ...flags,
+          ],
+          { env: { ...process.env, EIDO_STACK_DIR: dir }, encoding: "utf8" }
+        ).stdout.split("\n")[0]
+      expect(plan()).toBe(
+        "tailscale serve --bg --https=9443 --set-path=/ http://127.0.0.1:3100"
+      )
+      expect(plan("--port=10443")).toContain("--https=10443")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
 })
