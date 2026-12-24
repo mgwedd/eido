@@ -375,7 +375,7 @@ describe("subscribePush", () => {
     const browser = fakeBrowser()
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
-      message: "This browser could not save the push registration.",
+      message: "This browser could not turn alerts on.",
     })
     expect(calls.map((c) => `${c.method} ${c.url}`).at(-1)).toBe(
       "POST /api/gate/push/sub-1/remove"
@@ -414,7 +414,7 @@ describe("subscribePush", () => {
     const browser = fakeBrowser()
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
-      message: "Push is not set up on the gate.",
+      message: "Alerts are not set up on your Mac.",
     })
     expect(browser.subscribeOptions).toEqual([])
   })
@@ -423,7 +423,7 @@ describe("subscribePush", () => {
     gate({ ...happyRoutes, "GET /api/gate/push/key": json({ publicKey: "x" }) })
     expect(await subscribePush(fakeBrowser().device)).toEqual({
       ok: false,
-      message: "The gate sent an unreadable answer.",
+      message: "eido's answer could not be read.",
     })
   })
 
@@ -434,7 +434,7 @@ describe("subscribePush", () => {
     ).toEqual({
       ok: false,
       message:
-        "This browser could not create a push subscription. (AbortError: Registration failed - push service error)",
+        "This browser could not turn alerts on. (AbortError: Registration failed - push service error)",
     })
   })
 
@@ -443,7 +443,7 @@ describe("subscribePush", () => {
     const browser = fakeBrowser({ subscription: { endpoint, keys: {} } })
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
-      message: "This browser could not create a push subscription.",
+      message: "This browser could not turn alerts on.",
     })
     expect(browser.current()).toBeNull()
     expect(calls).toHaveLength(1)
@@ -461,7 +461,7 @@ describe("subscribePush", () => {
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
       message:
-        "The gate prepared a different subscription. Nothing was registered.",
+        "eido prepared something else, so nothing was signed. Alerts stay off.",
     })
     expect(browser.credentialOptions).toEqual([])
     expect(calls.map((c) => c.url)).not.toContain(
@@ -475,7 +475,7 @@ describe("subscribePush", () => {
     const browser = fakeBrowser()
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
-      message: "The gate sent an unreadable answer.",
+      message: "eido's answer could not be read.",
     })
     expect(browser.current()).toBeNull()
   })
@@ -528,7 +528,7 @@ describe("subscribePush", () => {
     const browser = fakeBrowser()
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
-      message: "The gate refused the push registration.",
+      message: "eido did not turn alerts on.",
     })
     expect(browser.current()).toBeNull()
     expect(storedPushRegistration()).toBeNull()
@@ -549,7 +549,7 @@ describe("subscribePush", () => {
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
       message:
-        "This browser's push service is not supported. Use Safari or the Home Screen app.",
+        "This browser cannot get alerts. Use Safari or the Home Screen app.",
     })
     expect(browser.current()).toBeNull()
     expect(storedPushRegistration()).toBeNull()
@@ -563,7 +563,7 @@ describe("subscribePush", () => {
     const browser = fakeBrowser()
     expect(await subscribePush(browser.device)).toEqual({
       ok: false,
-      message: "The gate sent an unreadable answer.",
+      message: "eido's answer could not be read.",
     })
     expect(browser.current()).toBeNull()
   })
@@ -572,7 +572,7 @@ describe("subscribePush", () => {
     gate({ "GET /api/gate/push/key": json({ publicKey: serverKey }) })
     expect(await subscribePush(fakeBrowser().device)).toEqual({
       ok: false,
-      message: "The gate could not be reached.",
+      message: "No answer from your Mac.",
     })
   })
 
@@ -580,14 +580,14 @@ describe("subscribePush", () => {
     gate({ "GET /api/gate/push/key": () => new Response("<html>") })
     expect(await subscribePush(fakeBrowser().device)).toEqual({
       ok: false,
-      message: "The gate sent an unreadable answer.",
+      message: "eido's answer could not be read.",
     })
     gate({
       "GET /api/gate/push/key": () => new Response("<html>", { status: 502 }),
     })
     expect(await subscribePush(fakeBrowser().device)).toEqual({
       ok: false,
-      message: "The gate refused the push registration.",
+      message: "eido did not turn alerts on.",
     })
   })
 })
@@ -616,7 +616,7 @@ describe("unsubscribePush", () => {
     const browser = fakeBrowser({ subscribed: true })
     expect(await unsubscribePush(browser.device, "sub-1")).toEqual({
       ok: false,
-      message: "The gate could not be reached.",
+      message: "No answer from your Mac.",
     })
     expect(browser.current()).not.toBeNull()
     expect(storedPushRegistration()?.id).toBe("sub-1")

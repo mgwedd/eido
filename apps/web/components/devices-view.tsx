@@ -255,7 +255,7 @@ function Keys({
         message={
           load.status === "offline"
             ? UNREACHABLE
-            : "Could not read your passkeys from the gate."
+            : "Your passkeys could not be read."
         }
         onRetry={onRetry}
       />

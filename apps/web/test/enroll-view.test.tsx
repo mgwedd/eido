@@ -221,7 +221,7 @@ describe("EnrollView", () => {
   it("does not ask the gate anything from the wrong address", async () => {
     setup({ hostname: "192.168.1.5" })
     await render()
-    expect(alertText()).toContain("Open Eido from its Tailscale address")
+    expect(alertText()).toContain("Open eido from its Tailscale address")
     expect(container.querySelector("input")).toBeNull()
     expect(vi.mocked(fetch)).not.toHaveBeenCalled()
   })

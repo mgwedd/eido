@@ -35,11 +35,11 @@ type CancelState =
     }
 
 const NOTICES = {
-  offline: "Cannot reach the Mac.",
-  unreadable: "The gate sent an answer Eido could not read.",
-  "signed-out": "Your session ended. Unlock Eido and try again.",
+  offline: "No answer from your Mac.",
+  unreadable: "eido's answer could not be read.",
+  "signed-out": "Your session ended. Unlock eido and try again.",
   "rate-limited": "Too many tries. Wait a few minutes.",
-  refused: "The gate did not accept the cancel. Try again.",
+  refused: "eido did not cancel it. Try again.",
 } as const
 
 function noticeMessage(
@@ -73,7 +73,7 @@ function RecoveryCancelCard({
     state.status === "failed"
       ? state.offline
         ? NOTICES.offline
-        : "Couldn't check recovery with the gate."
+        : "The recovery could not be checked."
       : pending === null
         ? null
         : noticeMessage(pending.notice, copy.subject)
@@ -103,10 +103,7 @@ function RecoveryCancelCard({
           </>
         ) : null}
         {state.status === "none" ? (
-          <ThingRow
-            mark={<Dot mark="so" />}
-            title="No one is trying to recover this eido"
-          />
+          <ThingRow mark={<Dot mark="so" />} title="No recovery is under way" />
         ) : null}
       </div>
 
@@ -150,7 +147,7 @@ function RecoveryCancelCard({
             className="h-12 rounded-xl"
           />
           <p className="text-xs text-muted-foreground">
-            Cancelling asks for your passkey and replaces your recovery key.
+            This also replaces your recovery key.
           </p>
         </>
       ) : null}

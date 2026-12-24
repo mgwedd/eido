@@ -254,7 +254,7 @@ function Result({
                 className="min-h-11"
                 onClick={retry}
               >
-                Try again
+                Retry
               </Button>
             )}
           </div>

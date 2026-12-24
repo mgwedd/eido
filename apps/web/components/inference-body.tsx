@@ -89,7 +89,7 @@ function Empty({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
           <div role="status">
             <h3 className="font-medium">Everything runs on this Mac</h3>
           </div>
-          <InfoTip label="What a bucket does">
+          <InfoTip label="What a route does">
             It sends one or more kinds of work to Apple on-device or a vendor.
             The rest stays with the local model.
           </InfoTip>
@@ -101,7 +101,7 @@ function Empty({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
           onClick={onAdd}
         >
           <Plus aria-hidden />
-          Add bucket
+          Add route
         </Button>
       </CardContent>
     </Card>
@@ -129,7 +129,7 @@ function SignBar({
     >
       <p className="flex-1 text-sm">
         <strong className="font-semibold">
-          {count} {count === 1 ? "bucket" : "buckets"} edited.
+          {count} {count === 1 ? "route" : "routes"} edited.
         </strong>{" "}
         Not live until saved.
         {problem === undefined ? null : (
@@ -207,7 +207,7 @@ function Ready({
         addReason={
           canAdd
             ? undefined
-            : `A list holds at most ${capabilities.maxBuckets} buckets.`
+            : `There is room for ${capabilities.maxBuckets} routes.`
         }
         keySet={keySet}
         onSelect={handlers.onSelect}
@@ -253,7 +253,7 @@ function Ready({
       ) : null}
       {state.sign.phase === "saved" && !dirty ? (
         <p role="status" className="rounded-xl border px-3 py-2 text-sm">
-          Routing saved. It applies to the next request.
+          Routes saved. They apply to the next request.
         </p>
       ) : null}
       {mobile ? (
@@ -271,7 +271,7 @@ function Ready({
               onClick={handlers.onBack}
             >
               <ChevronLeft aria-hidden />
-              Buckets
+              Routes
             </Button>
             {editorCard}
             {state.keys.vendor !== null || state.keys.notice !== null
@@ -318,7 +318,7 @@ export function InferenceBody({
     case "error":
       return (
         <LoadProblem
-          message="Could not read the routing list from the gate."
+          message="The routes could not be read."
           onRetry={handlers.onRetry}
         />
       )

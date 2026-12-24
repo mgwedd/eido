@@ -94,7 +94,7 @@ describeStates("Allowed folders edit", [
     render: () => <FolderEditorView />,
     fetch: { kind: "response", status: 500 },
     role: "alert",
-    message: "Could not read the allowed folders from the gate.",
+    message: "The allowed folders could not be read.",
   },
   {
     state: "gate unreachable",

@@ -7,14 +7,14 @@ import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { useAdmin } from "@/components/admin-step-up"
-import { InfoTip } from "@/components/info-tip"
 import { useOpenThing } from "@/components/things/context"
 import { remaining } from "@/lib/admin/elevation"
 import type { ThingKind } from "@/lib/things"
 
 // What the settings cards share: how a part loads, fails, groups its rows and opens full size.
 
-export const UNREACHABLE = "Can't reach the gate on the host."
+export const UNREACHABLE =
+  "No answer from your Mac. Check that Tailscale is connected."
 
 /** A read that failed, with Retry. The alert is the message alone, so Retry is not read as part of it. */
 export function LoadProblem({
@@ -34,6 +34,25 @@ export function LoadProblem({
         </Button>
       </AlertAction>
     </Alert>
+  )
+}
+
+/** What an action came to, said where it was started. */
+export type Notice = { role: "status" | "alert"; text: string }
+
+export function NoticeLine({ notice }: { notice: Notice | null }) {
+  if (notice === null) return null
+  return (
+    <p
+      role={notice.role}
+      className={
+        notice.role === "alert"
+          ? "text-sm text-destructive"
+          : "text-sm text-muted-foreground"
+      }
+    >
+      {notice.text}
+    </p>
   )
 }
 
@@ -75,12 +94,10 @@ export function LoadingRows({
 /** One part of a full-size thing, under its own small heading. */
 export function Group({
   title,
-  tip,
   action,
   children,
 }: {
   title: string
-  tip?: string
   /** What stands on the right of the heading. */
   action?: React.ReactNode
   children: React.ReactNode
@@ -89,14 +106,9 @@ export function Group({
   return (
     <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3">
-        <span className="flex items-center gap-1">
-          <h3 id={id} className="text-sm font-medium text-muted-foreground">
-            {title}
-          </h3>
-          {tip === undefined ? null : (
-            <InfoTip label={`About ${title}`}>{tip}</InfoTip>
-          )}
-        </span>
+        <h3 id={id} className="text-sm font-medium text-muted-foreground">
+          {title}
+        </h3>
         {action}
       </div>
       {children}

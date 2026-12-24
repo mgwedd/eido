@@ -49,7 +49,7 @@ describeStates("My day: connections", [
     render: card({ status: "ready", connectors: [...macOfflineConnectors] }),
     role: "status",
     selector: '[data-slot="offline-notice"]',
-    message: "Your Mac is offline. Eido catches up by itself when it is back.",
+    message: "Your Mac is offline. eido catches up by itself when it is back.",
   },
   {
     state: "a row the offline line explains",

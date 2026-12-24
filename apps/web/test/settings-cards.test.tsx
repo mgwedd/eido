@@ -202,7 +202,7 @@ describe("outside providers in the model card", () => {
     answers["/inference/routes"] = () => new Response("{}", { status: 500 })
     await show(ModelCard)
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not read the outside providers from the gate."
+      "The outside providers could not be read."
     )
     answers["/inference/routes"] = () => Response.json(routes)
     await press("Retry")

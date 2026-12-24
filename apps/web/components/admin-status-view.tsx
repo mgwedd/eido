@@ -334,7 +334,7 @@ const unread = (load: SectionLoad<unknown> | null): string | null =>
     : load.status === "ready"
       ? null
       : load.status === "offline"
-        ? "Can't reach the gate to check"
+        ? "No answer from your Mac"
         : "Could not be checked"
 
 function backupLine(load: RecordState["backup"]): {
@@ -547,7 +547,7 @@ function StatusBody({
   if (state.status === "error")
     return (
       <LoadProblem
-        message="Could not read how eido is from the gate."
+        message="eido's state could not be read."
         onRetry={onRetry}
       />
     )

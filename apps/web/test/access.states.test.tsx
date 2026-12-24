@@ -61,7 +61,7 @@ describeStates("Who gets what", [
     fetch: { kind: "network-failure" },
     settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
-    message: "Your Mac did not answer. Check that Tailscale is connected.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error",

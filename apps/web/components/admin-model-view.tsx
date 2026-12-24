@@ -253,10 +253,7 @@ function ModelsBody({
     return <LoadProblem message={UNREACHABLE} onRetry={onRetry} />
   if (state.status === "error")
     return (
-      <LoadProblem
-        message="Could not read the models from the gate."
-        onRetry={onRetry}
-      />
+      <LoadProblem message="The models could not be read." onRetry={onRetry} />
     )
   if (state.status === "supervisor-down") return <SupervisorDown />
   const { list, tasks, switching, notice } = state

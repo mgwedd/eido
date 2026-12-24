@@ -23,6 +23,14 @@ import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { FlatCard as Card } from "@/components/flat-card"
 import { InfoTip } from "@/components/info-tip"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
+import {
+  LoadingRows,
+  LoadProblem,
+  NoticeLine,
+  UNREACHABLE,
+  type Notice,
+} from "@/components/settings-parts"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
   closeSetting,
@@ -55,25 +63,6 @@ import {
   type PassDraft,
   type PassItem,
 } from "@/lib/password-manager"
-
-/** What a button last came to, under the card it is in. */
-export type Notice = { role: "status" | "alert"; text: string }
-
-function NoticeLine({ notice }: { notice: Notice | null }) {
-  if (notice === null) return null
-  return (
-    <p
-      role={notice.role}
-      className={
-        notice.role === "alert"
-          ? "text-sm text-destructive"
-          : "text-sm text-muted-foreground"
-      }
-    >
-      {notice.text}
-    </p>
-  )
-}
 
 /**
  * The access token's card. The token lives only in the uncontrolled password input and is read
@@ -170,12 +159,14 @@ function TokenCard({
               aria-describedby={`${id}-reach`}
             />
             <FieldDescription id={`${id}-reach`}>
-              Give it one vault that holds only your model API keys. It stays on
-              your Mac and is not shown again.
+              Give it one vault with only your model API keys. It stays on your
+              Mac.
             </FieldDescription>
           </Field>
           <Field>
-            <FieldLabel htmlFor={`${id}-expiry`}>Expires on</FieldLabel>
+            <FieldLabel htmlFor={`${id}-expiry`}>
+              {words.expiryNeeded ? "Expires on" : "Expires on, if it does"}
+            </FieldLabel>
             <Input
               id={`${id}-expiry`}
               type="date"
@@ -183,11 +174,6 @@ function TokenCard({
               disabled={busy}
               onChange={(event) => setExpiresOn(event.target.value)}
             />
-            {words.expiryNeeded ? null : (
-              <FieldDescription>
-                Leave it empty if the token has no expiry.
-              </FieldDescription>
-            )}
           </Field>
           <div className="flex flex-wrap gap-2">
             <ConfirmButton
@@ -320,7 +306,13 @@ function ManagerCard({
     <Card>
       <CardContent className="flex flex-col gap-4">
         <Field>
-          <FieldLabel htmlFor={id}>Your password manager</FieldLabel>
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor={id}>Your password manager</FieldLabel>
+            <InfoTip label="Why yours may not be listed">
+              Apple Passwords and browsers cannot give eido one key and nothing
+              else. They can still keep your eido recovery key.
+            </InfoTip>
+          </div>
           <NativeSelect
             id={id}
             value={manager ?? ""}
@@ -338,11 +330,6 @@ function ManagerCard({
               </NativeSelectOption>
             ))}
           </NativeSelect>
-          <FieldDescription>
-            Apple Passwords and browsers like Chrome, Safari, Firefox and Brave
-            have no way to give eido one key and nothing else. They can still
-            keep your eido recovery key.
-          </FieldDescription>
         </Field>
         {problem === undefined ? null : (
           <p role="alert" className="text-sm text-destructive">
@@ -351,10 +338,10 @@ function ManagerCard({
         )}
         {manager !== null && manager !== signed && view.tokenSet ? (
           <p role="status" className="text-sm">
-            eido reads {MANAGERS[signed].name} now. Saving a{" "}
-            {MANAGERS[manager].name} token deletes the {MANAGERS[signed].name}{" "}
-            token from eido and clears the items you picked there. Until you
-            pick new ones, eido uses any model key you typed in before.
+            Saving a {MANAGERS[manager].name} token deletes the{" "}
+            {MANAGERS[signed].name} token from eido and the items you picked
+            there. Until you pick new ones, eido uses any model key you typed in
+            before.
           </p>
         ) : null}
       </CardContent>
@@ -406,27 +393,17 @@ function PasswordManagerScreen({
 }) {
   const keysId = React.useId()
   if (load.status === "loading" || load.status === "expired")
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading the password manager…
-      </p>
-    )
+    return <LoadingRows label="Loading the password manager…" count={3} />
   if (load.status !== "ready")
     return (
-      <div className="flex flex-col gap-3">
-        <p role="alert" className="text-sm text-destructive">
-          {load.status === "unreachable"
-            ? "The gate did not answer. Check that Tailscale is connected."
-            : "The password manager settings could not be read."}
-        </p>
-        <Button
-          variant="outline"
-          onClick={onRetry}
-          className="min-h-11 self-start"
-        >
-          Retry
-        </Button>
-      </div>
+      <LoadProblem
+        message={
+          load.status === "unreachable"
+            ? UNREACHABLE
+            : "The password manager could not be read."
+        }
+        onRetry={onRetry}
+      />
     )
   const { view } = load
   const changed = draftChanged(view.settings, draft)
@@ -442,8 +419,8 @@ function PasswordManagerScreen({
     <>
       {view.verified ? null : (
         <p role="alert" className="text-sm text-destructive">
-          The stored settings could not be verified, so nothing is read from
-          your password manager. Sign them again.
+          These settings could not be checked, so nothing is read from your
+          password manager. Save them again.
         </p>
       )}
       <ManagerCard
@@ -547,11 +524,11 @@ function PasswordManagerScreen({
   )
 }
 
+type PassLoad = ViewLoad<GatePassView> | { status: "loading" }
+
 /** Loads the view, keeps the owner's picks, and signs each change. */
 function usePasswordManager() {
-  const [load, setLoad] = React.useState<
-    ViewLoad<GatePassView> | { status: "loading" }
-  >({ status: "loading" })
+  const [load, setLoad] = React.useState<PassLoad>({ status: "loading" })
   const [now] = React.useState(() => Date.now())
   const [manager, setManager] = React.useState<PassManager | null>(null)
   const signed = React.useRef<string | null>(null)
@@ -585,13 +562,15 @@ function usePasswordManager() {
           signed.current = now
           setManager((shown) => shown ?? firstManager(next.view))
         }
-        setLoad(next)
+        setLoad(keepShown<PassLoad>(next))
       })
       .catch(() => {
         // Aborted on unmount; nothing to show.
       })
     return () => controller.abort()
   }, [attempt])
+  // The passkey sheet gives the focus back as it closes, mid-change.
+  useRefreshOnReturn(() => setAttempt((n) => n + 1), { paused: busy })
 
   async function save(
     run: () => Promise<ToolLimitOutcome>,

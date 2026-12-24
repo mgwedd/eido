@@ -73,14 +73,12 @@ function KeyForm({
           disabled={busy}
           aria-invalid={invalid || undefined}
         />
-        <FieldDescription>
-          Never shown again. Cleared once signed.
-        </FieldDescription>
+        <FieldDescription>It is not shown again.</FieldDescription>
       </Field>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy} className="min-h-11">
           <PenLine aria-hidden />
-          {busy ? "Waiting for your passkey…" : "Sign and save key"}
+          {busy ? "Waiting for your passkey…" : "Save key"}
         </Button>
         <Button
           type="button"
@@ -128,14 +126,9 @@ function VendorKeys({
         <span className="flex items-center gap-1">
           <h3 className="font-medium">Vendor keys</h3>
           <InfoTip label="Where vendor keys are kept">
-            Sealed in the gate&apos;s vault. A key leaves this Mac only for the
-            vendor&apos;s own host.
+            They stay on this Mac. A key is sent only to its own vendor.
           </InfoTip>
         </span>
-        <Badge variant="outline">
-          <PenLine aria-hidden />
-          Signed
-        </Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <ul className="flex flex-col gap-3">

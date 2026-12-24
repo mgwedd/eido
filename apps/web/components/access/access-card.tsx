@@ -3,11 +3,11 @@
 import * as React from "react"
 
 import { accessOffers, type GateAccessView } from "@eido/schemas"
-import { Button } from "@eido/ui/components/button"
 import { SignInLink, type BarNotice } from "@/components/access/access-bar"
 import { AccessEditor, savedNotice } from "@/components/access/access-editor"
 import { AccessReview } from "@/components/access/access-review"
 import { PasswordRemindersOff } from "@/components/password-notice"
+import { LoadProblem, UNREACHABLE } from "@/components/settings-parts"
 import { AccessEditorSkeleton } from "@/components/skeletons"
 import { useOpenThing } from "@/components/things/context"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
@@ -178,22 +178,18 @@ export default function AccessCard({
       )
     default:
       return (
-        <div className="flex flex-col gap-3 px-4 py-3">
-          <p role="alert" className="text-sm text-destructive">
-            {load.status === "unreachable"
-              ? "Your Mac did not answer. Check that Tailscale is connected."
-              : "The rules could not be read."}
-          </p>
-          <Button
-            variant="outline"
-            className="min-h-11 self-start"
-            onClick={() => {
+        <div className="px-4 pt-1 pb-4">
+          <LoadProblem
+            message={
+              load.status === "unreachable"
+                ? UNREACHABLE
+                : "The rules could not be read."
+            }
+            onRetry={() => {
               setLoad({ status: "loading" })
               setAttempt((n) => n + 1)
             }}
-          >
-            Retry
-          </Button>
+          />
         </div>
       )
   }

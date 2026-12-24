@@ -90,7 +90,7 @@ test("a connector turned off by a refused sign-in leads to the sign-in", () => {
     ],
   })
   expect(rows()[0]!.textContent).toBe(
-    "GmailDisabled. Google refused Eido's access. Sign in again.Reconnect"
+    "GmailDisabled. Google refused eido's access. Sign in again.Reconnect"
   )
   expect(links(rows()[0]!)).toEqual([
     ["Reconnect", "/?open=connections&connector=gmail"],
