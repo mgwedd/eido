@@ -207,6 +207,8 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
 
     narrow(db, value) {
       const parsed = checked(value)
+      if (canonicalize(approved(db) ?? null) === canonicalize(parsed))
+        return parsed
       return controlTransaction(db, "narrowing", () => {
         if (options.narrower?.(approved(db), parsed) !== true)
           throw new OpensAccess(name)

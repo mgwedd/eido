@@ -65,14 +65,16 @@ export function noWider(a: Reading, b: Reading): boolean {
 
 const lower = (a: AccessAct, b: AccessAct): AccessAct => (a < b ? a : b)
 
+/** A topic counts only in the areas it names; a person or company that names none, everywhere. */
 function applies(
   group: GateAccessGroup,
   area: AccessArea,
   sure: number
 ): boolean {
+  const topic = group.kind === "topic"
   return (
-    group.kind !== "topic" ||
-    (group.areas.includes(area) && sure >= TOPIC_CLOSES)
+    (group.areas.includes(area) || (!topic && group.areas.length === 0)) &&
+    (!topic || sure >= TOPIC_CLOSES)
   )
 }
 
@@ -217,7 +219,9 @@ function groupPlaces(layers: readonly GateAccessRules[]): AccessPlace[] {
   for (const layer of layers)
     for (const group of layer.groups) {
       const areas = groups.get(group.id) ?? new Set<AccessArea>()
-      for (const area of group.kind === "topic" ? group.areas : ACCESS_AREAS)
+      for (const area of group.kind === "topic" || group.areas.length > 0
+        ? group.areas
+        : ACCESS_AREAS)
         areas.add(area)
       groups.set(group.id, areas)
     }

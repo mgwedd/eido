@@ -1,11 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest"
 import type { AssistantSurface, GateAssistantAccess } from "@eido/schemas"
 import { verifyChain } from "../audit"
-import {
-  grantedTools,
-  prepareAssistantAccess,
-  setAssistantAccess,
-} from "./access"
+import { signedAssistantAccess } from "../access/old-settings.test-support"
+import { grantedTools } from "./access"
 import {
   auditRows,
   CALENDAR_OPS,
@@ -155,11 +152,7 @@ describe("the owner's signed access", () => {
         { name: "propose_things_todo", enabled: true, approval: "policy" },
       ],
     }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
+    signedAssistantAccess(db, table)
     expect(await described()).toContain("runs at once without their passkey")
     expect(s.fingerprint()).not.toBe(before)
   })
@@ -174,11 +167,7 @@ describe("the owner's signed access", () => {
     expect(await listed()).toContain("things_list")
     const before = s.fingerprint()
     const table = { tools: [{ name: "things_list", enabled: false }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
+    signedAssistantAccess(db, table)
     expect(await listed()).not.toContain("things_list")
     expect(s.fingerprint()).not.toBe(before)
     expect(
@@ -225,11 +214,7 @@ describe("the owner's signed access", () => {
     const table = {
       tools: calendarTools.map((name) => ({ name, enabled: false })),
     }
-    setAssistantAccess(
-      on.db,
-      table,
-      controlAuthorization(on.db, prepareAssistantAccess(on.db, table))
-    )
+    signedAssistantAccess(on.db, table)
     expect(await offered(on.server)).toEqual([])
     expect(await calls(on.server)).toMatchObject(unknown)
   })
@@ -264,11 +249,7 @@ describe("a sensitive surface", () => {
   }
   const signOn = (db: Setup["db"]) => {
     const table = { tools: [{ name: "reply_tracking", enabled: true }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
+    signedAssistantAccess(db, table)
   }
   const listed = async (s: ReturnType<typeof server>["server"]) => {
     const tools = result(await s.handle(request(1, "tools/list")))["tools"]
@@ -331,11 +312,7 @@ describe("local answers", () => {
   }
   const signOn = (db: Setup["db"]) => {
     const table = { tools: [{ name: "ask_local", enabled: true }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
+    signedAssistantAccess(db, table)
   }
   const listed = async (s: ReturnType<typeof server>["server"]) => {
     const tools = result(await s.handle(request(1, "tools/list")))["tools"]
@@ -597,11 +574,7 @@ describe("refusals a client can act on", () => {
     }
     const { server: s, db } = server(["answers"], { work, clock: () => at })
     const table = { tools: [{ name: "ask_local", enabled: true }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
+    signedAssistantAccess(db, table)
     const ask = (id: number) =>
       s.handle(
         request(id, "tools/call", {
@@ -623,11 +596,7 @@ describe("refusals a client can act on", () => {
     }
     const { server: s, db } = server(["answers"], { work })
     const table = { tools: [{ name: "ask_local", enabled: true }] }
-    setAssistantAccess(
-      db,
-      table,
-      controlAuthorization(db, prepareAssistantAccess(db, table))
-    )
+    signedAssistantAccess(db, table)
     const ask = (id: number) =>
       s.handle(
         request(id, "tools/call", {

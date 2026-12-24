@@ -115,6 +115,22 @@ describe("decide: the closest line wins", () => {
     ).toEqual({ see: 45, hide: ["amounts", "people"], act: 1 })
   })
 
+  it("counts a company that names areas only there, and one that names none everywhere", () => {
+    const drawn = rules([line("group:yard", { act: 2 })], 0)
+    const mail = {
+      ...drawn,
+      groups: drawn.groups.map((group) =>
+        group.id === "yard" ? { ...group, areas: ["email" as const] } : group
+      ),
+    }
+    const act = (one: GateAccessRules, area: "email" | "todos") =>
+      decide([one], { area, groups: [{ id: "yard", sure: 100 }] }, "claude").act
+    expect([act(drawn, "email"), act(drawn, "todos")]).toEqual([2, 2])
+    expect([act(mail, "email"), act(mail, "todos")]).toEqual([2, 0])
+    expect(opensAccess([mail], [drawn], ["claude"])).toBe(true)
+    expect(opensAccess([drawn], [mail], ["claude"])).toBe(false)
+  })
+
   it("gives a party with no line and no place on the dial nothing, at every setting", () => {
     for (const dial of ACCESS_DIAL.keys())
       expect(decide([rules([], dial)], at(), "scout")).toMatchObject({

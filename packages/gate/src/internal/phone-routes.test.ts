@@ -88,7 +88,7 @@ import {
 import { apnsTokens, registerApnsToken } from "./apns-tokens"
 import { readReviewedManifest } from "./repin"
 import { DATA_DIR_ENV, placeReviewedManifest } from "../reviewed-manifest"
-import { prepareAssistantAccess, setAssistantAccess } from "./assistant/access"
+import { signedAssistantAccess } from "./access/old-settings.test-support"
 import { createExecutor } from "./executor"
 import type { ExecutionResult } from "./executor"
 import {
@@ -2863,11 +2863,7 @@ describe("phoneHandler: approvals", () => {
           enabled = true
         ) => {
           const table = { tools: [{ name, enabled, approval }] }
-          setAssistantAccess(
-            s.db,
-            table,
-            controlAuthorization(s.db, prepareAssistantAccess(s.db, table))
-          )
+          signedAssistantAccess(s.db, table)
         }
         it.each(TOOLS)(
           "runs an assistant's %s again only while %s still runs without asking",

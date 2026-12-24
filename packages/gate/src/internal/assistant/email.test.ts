@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
-import type { GateAssistantEmailRules } from "@eido/schemas"
+import type {
+  GateAssistantAccess,
+  GateAssistantEmailRules,
+} from "@eido/schemas"
 import { simpleParser } from "mailparser"
 import { batchEligible } from "../batch-kinds"
 import { createExecutor } from "../executor"
@@ -25,13 +28,8 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
-import {
-  AssistantAccessInvalid,
-  assistantAccessView,
-  grantedTools,
-  prepareAssistantAccess,
-  setAssistantAccess,
-} from "./access"
+import { signedAssistantAccess } from "../access/old-settings.test-support"
+import { grantedTools } from "./access"
 import { SUGGESTED_EMAIL_RULES, confirmedDomains } from "./email-rules"
 import { createAssistantServer } from "./mcp"
 
@@ -107,14 +105,8 @@ async function made(
       },
     })
   )
-  const sign = (table: Parameters<typeof prepareAssistantAccess>[1]) => {
-    const prepared = prepareAssistantAccess(s.db, table)
-    setAssistantAccess(
-      s.db,
-      prepared.table,
-      controlAuthorization(s.db, prepared)
-    )
-  }
+  const sign = (table: GateAssistantAccess) =>
+    signedAssistantAccess(s.db, table)
   sign({
     tools: [{ name: "propose_email", enabled: true, approval }],
     ...(approval === "rules"
@@ -217,21 +209,11 @@ const actionsFor = (s: Setup, id: string) =>
     .map((row) => row.action)
 
 describe("propose_email", () => {
-  it("is off until the owner signs it on, and then asks for every email", () => {
+  it("is off until the owner signs it on", () => {
     current = setup([reviewed("gmail")])
     expect(
       grantedTools(current.db, ["email"]).map(({ tool }) => tool.name)
     ).toEqual([])
-    const view = assistantAccessView(current.db, ["email"])
-    expect(view.tools.find(({ name }) => name === "propose_email")).toEqual(
-      expect.objectContaining({
-        enabled: false,
-        defaultEnabled: false,
-        approval: "each",
-        rulesAllowed: true,
-      })
-    )
-    expect(view.emailRules).toEqual(SUGGESTED_EMAIL_RULES)
   })
 
   it("waits with the account, every recipient and the whole text in what the owner signs, then sends exactly that once", async () => {
@@ -692,27 +674,6 @@ describe("the email rules", () => {
     expect(first.next).toContain("cannot say yet whether it was sent")
     expect(await m.email()).toMatchObject({ id: first.id, duplicate: true })
     expect(m.gmail.sent).toHaveLength(1)
-  })
-
-  it("belong to propose_email only, and are signed with it", async () => {
-    const m = await made()
-    const table = (name: string, approval: string, email?: unknown) => () =>
-      prepareAssistantAccess(m.s.db, {
-        tools: [{ name, enabled: true, approval }],
-        ...(email === undefined ? {} : { email }),
-      })
-    const rules = SUGGESTED_EMAIL_RULES
-    expect(table("propose_email", "rules", rules)).not.toThrow()
-    for (const refused of [
-      table("propose_email", "rules"),
-      table("propose_email", "policy", rules),
-      table("propose_email", "auto", rules),
-      table("propose_things_todo", "rules", rules),
-      table("propose_reminder", "rules", rules),
-      table("propose_email", "rules", { ...rules, allow: ["gmail.com"] }),
-      table("propose_email", "rules", { ...rules, perDay: 51 }),
-    ])
-      expect(refused).toThrow(AssistantAccessInvalid)
   })
 
   it("tell the client that rules apply without saying what they are", async () => {

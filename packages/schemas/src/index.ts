@@ -36,6 +36,7 @@ export {
   validateGateConnectorRemoved,
   validateGateConnectorSettings,
   validateGateControlDenyReason,
+  validateGateControlNarrow,
   validateGateControlPrepared,
   validateGateControlStatus,
   validateGateCredentialStatus,

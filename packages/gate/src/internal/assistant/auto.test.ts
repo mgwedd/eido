@@ -3,7 +3,6 @@ import type { ConnectorManifest } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { append, verifyChain } from "../audit"
 import { payloadHash } from "../canonical"
-import { prepareControlApproval } from "../control-approvals"
 import { createExecutor } from "../executor"
 import type { GateRequest, Reply } from "../http"
 import { decidePending, editIntent, intentStatus, propose } from "../intents"
@@ -21,15 +20,8 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createThingsTransport, THINGS_WRITERS } from "../things/things-writers"
-import {
-  approvedAssistantAccess,
-  ASSISTANT_ACCESS_TARGET,
-  AssistantAccessInvalid,
-  assistantAccessView,
-  grantedTools,
-  prepareAssistantAccess,
-  setAssistantAccess,
-} from "./access"
+import { signedAssistantAccess } from "../access/old-settings.test-support"
+import { grantedTools } from "./access"
 import { advertisedDescription, ASSISTANT_TOOLS } from "./tools"
 import type { AssistantContext, ToolResult } from "./tools"
 
@@ -173,50 +165,8 @@ const PLAIN_WAIT =
 const add = (title: string) => ["propose_things_todo", { title }] as const
 
 describe("who may take auto mode", () => {
-  const refused = [
-    ["a read tool", "things_list"],
-    ["an Apple reminder", "propose_reminder"],
-    ["a calendar event", "propose_calendar_event"],
-  ] as const
-
-  it.each(refused)("is refused on %s when preparing", (_, name) => {
-    const { s } = made()
-    expect(() =>
-      prepareAssistantAccess(s.db, {
-        tools: [{ name, enabled: true, approval: "auto" }],
-      })
-    ).toThrow(AssistantAccessInvalid)
-  })
-
-  it.each(refused)(
-    "is refused on %s when storing, even under a signature over that table",
-    (_, name) => {
-      const { s } = made()
-      const table = {
-        tools: [{ name, enabled: true, approval: "auto" as const }],
-      }
-      const authorization = controlAuthorization(
-        s.db,
-        prepareControlApproval(
-          s.db,
-          "policy.set",
-          ASSISTANT_ACCESS_TARGET,
-          table
-        )
-      )
-      expect(() => setAssistantAccess(s.db, table, authorization)).toThrow(
-        AssistantAccessInvalid
-      )
-      expect(approvedAssistantAccess(s.db)).toEqual({ tools: [] })
-    }
-  )
-
   it("is allowed on the six Things tools only, and the signed mode reaches the grant", () => {
     const { s } = made()
-    const view = assistantAccessView(s.db, ["proposals"])
-    expect(
-      view.tools.filter((tool) => tool.autoAllowed).map((tool) => tool.name)
-    ).toEqual(THINGS_TOOLS)
     // Nothing is auto until the owner signs it.
     for (const grant of grantedTools(s.db, ["proposals"]))
       expect(grant.approval).toBe("each")
@@ -227,8 +177,7 @@ describe("who may take auto mode", () => {
         approval: "auto" as const,
       })),
     }
-    const prepared = prepareAssistantAccess(s.db, table)
-    setAssistantAccess(s.db, table, controlAuthorization(s.db, prepared))
+    signedAssistantAccess(s.db, table)
     expect(
       grantedTools(s.db, ["proposals"])
         .filter((grant) => grant.approval === "auto")

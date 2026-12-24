@@ -40,7 +40,7 @@
       "items": {
         "$ref": "access-area.schema.json"
       },
-      "description": "Where a topic is looked for. Empty for a person or a company, who count everywhere."
+      "description": "Where a topic is looked for, or the only areas a person or company counts in. Empty for a person or company that counts everywhere, as one the owner draws does."
     }
   },
   "required": ["id", "kind", "name", "match", "about", "areas"],
