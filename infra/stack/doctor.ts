@@ -1,6 +1,8 @@
 // The stack's preflight checks (#625), as a library: `pnpm stack:doctor` prints them, start runs
 // the blocking ones first, and a setup UI can call `runDoctor` itself. Every check is read-only
-// and returns ok, warn or fail with a fix: a machine-readable action and the command to run.
+// and returns ok, warn or fail with a fix: a machine-readable action and the command to run. The one
+// thing written is GitHub's last answer to the `update` check, in the run directory, for an owner who
+// turned that question on (EIDO_UPDATE_CHECK).
 // Each check names the platforms it runs on; the Mac pieces (the Keychain, launchd) are additions
 // to a base that also runs on Windows and Linux.
 // apps/web/.env.local is read for key names; only APP_BASE_URL's value is compared, never shown.
@@ -38,16 +40,20 @@ import { parseDnsName } from "../tailscale/serve-routes.ts"
 import {
   buildStackConfig,
   healthUrl,
+  logFilePath,
   pathsFor,
   pidFilePath,
   planeOf,
+  runFilePath,
   stackDirOf,
   type Env,
   type Platform,
+  type ProcessName,
   type StackConfig,
   type Plane,
   loginReaderBinary,
 } from "./config.ts"
+import { parseHealState } from "./heal-state.ts"
 import { storedProbeArgs } from "./keychain-unlock.ts"
 import {
   describePlaneDaemon,
@@ -57,9 +63,10 @@ import {
 } from "./plane-status.ts"
 import type { ReaderReply } from "./messages-reader-client.ts"
 import { describeListeners, listenersOn, type Exec } from "./ports.ts"
-import { tailscaleBin } from "./process-control.ts"
+import { processControl, tailscaleBin } from "./process-control.ts"
 import type { FileStat } from "./settings.ts"
-import { parsePidRecord } from "./supervise.ts"
+import { parsePidRecord, recordRuns } from "./supervise.ts"
+import { findUpdate } from "./update-check.ts"
 import { mountOptions, parseDf, volumeProblem } from "./volume.ts"
 
 export type CheckId =
@@ -76,6 +83,10 @@ export type CheckId =
   | "llama-pin"
   | "llama-health"
   | "gmail"
+  | "relay"
+  | "disk"
+  | "stack"
+  | "update"
   | "ports"
 
 export type FixAction =
@@ -97,6 +108,10 @@ export type FixAction =
   | "download-model"
   | "start-llama"
   | "free-port"
+  | "check-relay"
+  | "free-disk"
+  | "restart-stack"
+  | "update-stack"
 
 export type Fix = { action: FixAction; text: string }
 
@@ -120,6 +135,8 @@ export type Check = {
 export type DoctorFiles = {
   exists: (path: string) => boolean
   read: (path: string) => string | undefined
+  /** Only for what the `update` check remembers between runs. */
+  write: (path: string, text: string) => void
   stat: (path: string) => FileStat | undefined
 }
 
@@ -138,6 +155,10 @@ export type DoctorDeps = {
   now: () => number
   /** Asks the Messages reader's socket for its `doctor` answer, as the owner (#1147). */
   readerDoctor: (socketPath: string) => Promise<ReaderReply>
+  /** The bytes this user can still write on the volume holding `path`; undefined when it cannot be read. */
+  freeBytes: (path: string) => number | undefined
+  /** GitHub's `main`, asked only with EIDO_UPDATE_CHECK=1 (update-check.ts). */
+  remoteMain: () => Promise<string | undefined>
 }
 
 export type DoctorOptions = {
@@ -147,6 +168,11 @@ export type DoctorOptions = {
   quick: boolean
   /** This start's gate unlocks its own keychain when a passphrase is stored (#1380). */
   unlocking?: boolean
+  /**
+   * The checks before a start or a restart: only what a start needs. What the stack does now, the
+   * relay, free space and a waiting update are left out, so none of them delays or stops it.
+   */
+  starting?: boolean
 }
 
 const ALL: readonly Platform[] = ["darwin", "win32", "linux"]
@@ -912,6 +938,119 @@ async function checkMessagesReader(
   )
 }
 
+/**
+ * Whether what the stack started still runs. A pid file whose process is gone is a crash (every
+ * deliberate stop removes the file), and `start-failed` is what the last failed start left. A stack
+ * that was stopped on purpose is ok: there is nothing to fix.
+ */
+export async function checkStack(
+  deps: DoctorDeps,
+  config: StackConfig
+): Promise<{ check: Check; running: boolean }> {
+  const { argsOf } = processControl(deps.platform, deps.exec)
+  const running: ProcessName[] = []
+  const crashed: ProcessName[] = []
+  for (const { name } of config.processes) {
+    const record = parsePidRecordText(
+      deps.files.read(pidFilePath(config, name))
+    )
+    if (record === undefined) continue
+    const runs = await recordRuns(record, argsOf)
+    ;(runs ? running : crashed).push(name)
+  }
+  const heal = deps.files.read(runFilePath(config, "heal.json"))
+  const again =
+    heal !== undefined && parseHealState(heal).pending
+      ? "; eido keeps trying to start it by itself"
+      : ""
+  const down = (summary: string) => ({
+    check: {
+      ...fail(
+        "stack",
+        `${summary}${again}`,
+        fix("restart-stack", "pnpm stack:update")
+      ),
+      startsWithoutIt: true as const,
+    },
+    running: running.length > 0,
+  })
+  if (crashed.length > 0)
+    return down(
+      `${crashed.join(", ")} stopped unexpectedly; see ${crashed.map((name) => logFilePath(config, name)).join(", ")}`
+    )
+  const failure = deps.files.read(runFilePath(config, "start-failed"))?.trim()
+  if (failure !== undefined && failure !== "")
+    return down(`the last start failed: ${failure}`)
+  return {
+    check: ok(
+      "stack",
+      running.length === 0
+        ? "eido is stopped; pnpm stack:prod --background starts it"
+        : `${running.join(", ")} running`
+    ),
+    running: running.length > 0,
+  }
+}
+
+/** The gate's agent port on the relay, asked without a token: a relay that is up refuses it with 401. */
+async function checkRelay(deps: DoctorDeps, url: string): Promise<Check> {
+  let status: number | undefined
+  try {
+    status = (await deps.fetch(new URL("/agent/poll", url).href)).status
+  } catch {
+    status = undefined
+  }
+  if (status === 401) return ok("relay", `the relay answers on ${url}`)
+  return {
+    ...fail(
+      "relay",
+      `Claude cannot reach eido: ${status === undefined ? `the relay does not answer on ${url}` : `what answers on ${url} is not the relay (status ${status})`}`,
+      fix(
+        "check-relay",
+        "in the mac-mcp-relay checkout, run deploy/macos/relay-status.sh --instance mac"
+      )
+    ),
+    startsWithoutIt: true,
+  }
+}
+
+/** Below this eido still runs, but its databases, its backups and the next build are close to failing. */
+export const LOW_DISK_BYTES = 5 * 1024 ** 3
+
+function checkDisk(deps: DoctorDeps, config: StackConfig): Check {
+  const path = pathsFor(deps.platform)
+  let existing = config.stackDir
+  while (!deps.files.exists(existing) && path.dirname(existing) !== existing)
+    existing = path.dirname(existing)
+  const free = deps.freeBytes(existing)
+  if (free === undefined)
+    return warn("disk", `could not read the free space for ${config.stackDir}`)
+  const gb = `${(free / 1024 ** 3).toFixed(1)} GB free`
+  return free < LOW_DISK_BYTES
+    ? warn(
+        "disk",
+        `the disk is nearly full (${gb}), and eido cannot save anything once it is`,
+        fix(
+          "free-disk",
+          `free some space on the disk holding ${config.stackDir}`
+        )
+      )
+    : ok("disk", gb)
+}
+
+async function checkUpdate(
+  deps: DoctorDeps,
+  config: StackConfig,
+  running: boolean,
+  quick: boolean
+): Promise<Check> {
+  // The gate gives the Admin page's request two seconds, so that one never waits for GitHub.
+  const found = await findUpdate(deps, config, { running, wait: !quick })
+  return found.command === undefined
+    ? ok("update", found.summary)
+    : warn("update", found.summary, fix("update-stack", found.command))
+}
+
 const parsePidRecordText = (text: string | undefined) =>
   text === undefined ? undefined : parsePidRecord(text)
 
@@ -968,6 +1107,13 @@ export async function runDoctor(
     ...(await checkLlama(deps, options.quick)),
     checkGmail(deps)
   )
+  if (config !== undefined && options.starting !== true) {
+    checks.push(checkDisk(deps, config))
+    const { check, running } = await checkStack(deps, config)
+    checks.push(check, await checkUpdate(deps, config, running, options.quick))
+    const relay = set(deps.env, "EIDO_ASSISTANT_RELAY_URL")
+    if (relay !== undefined) checks.push(await checkRelay(deps, relay))
+  }
   if (config !== undefined) {
     if (config.plane === "split")
       checks.push(...(await checkPlane(deps, config)))
@@ -984,6 +1130,20 @@ export function formatCheck(check: Check): string[] {
   return check.fix === undefined || check.status === "ok"
     ? [head]
     : [head, `     fix: ${check.fix.text}`]
+}
+
+/**
+ * What to run next: the fix of the first failure that has one, else of an update that waits. What
+ * stops a start comes first, then a stack that is down, then what it runs without.
+ */
+export function nextCommand(checks: readonly Check[]): string | undefined {
+  const fixable = failed(checks).filter((check) => check.fix !== undefined)
+  const next =
+    fixable.find((check) => check.startsWithoutIt !== true) ??
+    fixable.find((check) => check.id === "stack") ??
+    fixable[0] ??
+    checks.find((check) => check.id === "update" && check.status === "warn")
+  return next?.fix?.text
 }
 
 export const failed = (checks: readonly Check[]): Check[] =>

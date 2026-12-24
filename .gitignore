@@ -156,6 +156,9 @@ node_modules
 # testing
 # next.js
 .next/
+# the copies of it a prod stack serves (infra/stack/web-build.ts)
+.next-live/
+.next-staged/
 out/
 # production
 build

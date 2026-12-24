@@ -7,11 +7,12 @@ const plural = (count: number, one: string, many: string): string =>
 /**
  * "Read N new messages and M documents since yesterday" when everything in the window was read,
  * "Read N of T new messages and M of D documents" when some was not. A brief with no lines opens
- * with "Nothing new or due." and drops "since yesterday".
+ * with `empty` and drops "since yesterday".
  */
 export function coverageLine(
   coverage: BriefCoverage,
-  hasLines: boolean
+  hasLines: boolean,
+  empty = "Nothing new or due."
 ): string {
   const complete =
     coverage.messagesRead === coverage.messagesTotal &&
@@ -25,7 +26,7 @@ export function coverageLine(
   const read = `Read ${messages} and ${documents}`
   return hasLines
     ? `${read}${complete ? " since yesterday" : ""}`
-    : `Nothing new or due. ${read}.`
+    : `${empty} ${read}.`
 }
 
 /**

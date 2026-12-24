@@ -12,6 +12,7 @@ import {
   MESSAGES_READER_UID_ENV,
 } from "../host/messages-reader.ts"
 import { parsePort } from "../tailscale/serve-routes.ts"
+import { WEB_LIVE_DIR } from "./web-build.ts"
 import {
   EVENTKIT_AGENT_DIR,
   eventKitHelperSocket,
@@ -86,6 +87,8 @@ export const OVERRIDES = [
   "EIDO_CORE_BASE_PATH",
   "EIDO_GATE_PHONE_ALLOWED_HOSTS",
   "EIDO_CORE_ALLOWED_HOSTS",
+  // `1`: doctor and the Admin page also ask GitHub for a newer version (update-check.ts).
+  "EIDO_UPDATE_CHECK",
 ] as const
 
 /**
@@ -155,6 +158,8 @@ export const PASS_THROUGH = {
     "EIDO_EXTRACTION_BACKFILL_CONFIG",
     // How many hours apart core asks Google Drive what changed (ADR 0014).
     "EIDO_DRIVE_CHECK_HOURS",
+    // How many minutes apart core reads Things.
+    "EIDO_THINGS_SYNC_MINUTES",
     // SimpleFIN read window in days and the local HH:MM daily sync time. They act only once
     // EIDO_SIMPLEFIN_PROXY_URL is set, which the stack does when EIDO_GATE_SIMPLEFIN=1 (#936).
     "EIDO_SIMPLEFIN_MAX_RANGE_DAYS",
@@ -401,6 +406,16 @@ export const logDirOf = (platform: Platform, env: Env, home: string) =>
 export const pidFilePath = (config: StackConfig, name: ProcessName): string =>
   pathsFor(config.platform).join(config.runDir, `${name}.pid`)
 
+/**
+ * What the stack remembers of its last start, in the run directory: the commit it runs, why the
+ * last start failed, what `heal` still owes (heal-state.ts), and GitHub's last answer (update-check.ts).
+ */
+export type RunFile =
+  "running-commit" | "start-failed" | "heal.json" | "update-check.json"
+
+export const runFilePath = (config: StackConfig, name: RunFile): string =>
+  pathsFor(config.platform).join(config.runDir, name)
+
 export const logFilePath = (config: StackConfig, name: ProcessName): string =>
   pathsFor(config.platform).join(config.logDir, `${name}.log`)
 
@@ -605,6 +620,8 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
     // none of stack.env, so web is told where it listens (apps/web/lib/auth/web-session.ts).
     env: {
       EIDO_TAILNET_HOST: tailnetHost,
+      // Prod serves a copy of the build, so a later build never empties what it serves (web-build.ts).
+      ...(mode === "prod" ? { EIDO_WEB_DIST_DIR: WEB_LIVE_DIR } : {}),
       ...(plane === "split"
         ? {
             EIDO_GATE_PHONE_HOST: LOOPBACK,

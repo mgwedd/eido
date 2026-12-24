@@ -2,13 +2,25 @@
 
 Symptom, cause and fix for the problems an owner meets when running the stack on the Mac.
 
-Start with `pnpm stack:status` (what runs) and `pnpm stack:doctor` (checks with a fix per failure). In the app, Admin shows the same: the Status tab for processes and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
+Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, Admin shows the same: the Status tab for processes and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
 
 ## The stack is not running
 
 - Symptom: the app answers "Core and llama are not running.", Admin start, stop or restart answers `stack_not_running` ("the gate is not running; start the stack with pnpm stack:prod --background"), or `pnpm stack:status` lists no process.
-- Cause: the gate is not up. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
+- Cause: the gate is not up. With the login agent installed, a process that crashed is started again within about a minute, and after a failed try again 1, 2, 5 and then every 15 minutes later (`heal:` lines in `supervisor.log` say what it did), so a stack that stays down was stopped on purpose or keeps failing to start. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
 - Fix: run `pnpm stack:prod --background`. To start the stack at login on a Mac, run `pnpm stack:install` (`pnpm stack:status` prints "login agent: not installed (pnpm stack:install starts the stack at login)", or "installed but not loaded; pnpm stack:install loads it"). If a process exits at start, the failure line ends with its log path; read that log (see [Log locations](#log-locations)).
+
+## An update stopped with "Kept the version that was running"
+
+- Symptom: `pnpm stack:update` exits 1 with "Kept the version that was running (gate, core, web). Fix that, then run pnpm stack:update again."
+- Cause: a start check or the build of the new version failed. The lines above it name the check and its fix, or are the build's own output. Nothing was stopped.
+- Fix: do what the `fix:` line says (for Tailscale, `open -a Tailscale`) and run `pnpm stack:update` again. If it instead ends with "eido is down", the new version passed its checks and its build but did not come up: run `pnpm stack:doctor`, and read the log the `FAIL` line names.
+
+## The logs have a gap, with `log.lines_dropped`
+
+- Symptom: a process log holds a `log.lines_dropped` record with a count of `lines`.
+- Cause: the disk was full. Process logs drop lines then instead of stopping the service. The gate's audit log does not: with no room to write it, the gate refuses the action.
+- Fix: free disk space.
 
 ## A setting change had no effect
 

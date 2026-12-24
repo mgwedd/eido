@@ -253,7 +253,7 @@ function ChecksCard({ checks }: { checks: ChecksState }) {
           <>
             <ul aria-label="Checks needing attention" className="divide-y">
               {issues.map((check) => (
-                <CheckRow key={check.id} check={check} />
+                <CheckRow key={`${check.id}: ${check.summary}`} check={check} />
               ))}
             </ul>
             {folded && ok.length > 0 ? (
@@ -285,7 +285,10 @@ function ChecksCard({ checks }: { checks: ChecksState }) {
                 className="divide-y"
               >
                 {ok.map((check) => (
-                  <CheckRow key={check.id} check={check} />
+                  <CheckRow
+                    key={`${check.id}: ${check.summary}`}
+                    check={check}
+                  />
                 ))}
               </ul>
             ) : null}
