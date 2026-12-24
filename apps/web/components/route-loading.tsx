@@ -57,13 +57,17 @@ export function TodayLoading() {
             <DoneAutomaticallySkeleton />
           </SkeletonCard>
         </div>
-        <div className="order-1 flex flex-col gap-6 lg:order-2 lg:col-span-1">
-          <SkeletonCard>
-            <NeedsYouSkeleton />
-          </SkeletonCard>
-          <SkeletonCard>
-            <ConnectorsCardSkeleton />
-          </SkeletonCard>
+        <div className="contents lg:order-2 lg:col-span-1 lg:flex lg:flex-col lg:gap-6">
+          <div className="order-1">
+            <SkeletonCard>
+              <NeedsYouSkeleton />
+            </SkeletonCard>
+          </div>
+          <div className="order-3">
+            <SkeletonCard>
+              <ConnectorsCardSkeleton />
+            </SkeletonCard>
+          </div>
         </div>
       </div>
     </RouteSkeleton>

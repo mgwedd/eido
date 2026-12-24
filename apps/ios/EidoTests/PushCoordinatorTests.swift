@@ -348,15 +348,17 @@ struct PushCoordinatorTests {
         #expect(t.system.opened.map(\.absoluteString) == ["https://eido.example.invalid:8443/queue?intent=intent-a"])
     }
 
-    @Test("a recovery notification opens the recovery page and an execution one opens Activity")
+    @Test("each other notification opens its own page: recovery, Activity and Connectors")
     func otherCategories() async throws {
         let t = try Self()
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tapped(try t.event(.recoveryStarted))
         await t.coordinator.tapped(try t.event(.executionNotRun))
+        await t.coordinator.tapped(try t.event(.connectorStopped))
         #expect(t.system.opened.map(\.absoluteString) == [
             "https://eido.example.invalid:8443/settings/recovery",
             "https://eido.example.invalid:8443/activity",
+            "https://eido.example.invalid:8443/connectors",
         ])
     }
 

@@ -138,6 +138,15 @@ describeStates("Did not run section", [
     message: "Not retried. It is no longer waiting to run.",
   },
   {
+    state: "permissions now ask first",
+    render: section([refusedRow], {
+      [refusedRow.id]: { phase: "failed", reason: "asks_now" },
+    }),
+    role: "alert",
+    message:
+      "Not retried. Your permissions no longer let this run without asking. Ask for it again, then approve it.",
+  },
+  {
     state: "retry error",
     render: section([refusedRow], {
       [refusedRow.id]: { phase: "failed", reason: "error" },
