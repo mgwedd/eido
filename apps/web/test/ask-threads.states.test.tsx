@@ -34,6 +34,7 @@ function render(
       onInput={() => {}}
       onSubmit={() => {}}
       onRetry={() => {}}
+      onCheck={() => {}}
       onCancel={() => {}}
       onPropose={() => {}}
       onSign={() => {}}
