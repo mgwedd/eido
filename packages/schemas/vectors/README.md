@@ -34,3 +34,14 @@ Read it from a package with `@eido/schemas/vectors/jcs-vectors.json` (exported i
 - The values were generated with Python `json` and `hashlib`, independently of the gate code.
 
 Read it with `@eido/schemas/vectors/approval-challenge-vectors.json`.
+
+## Control challenge
+
+`control-challenge-vectors.json` holds the challenge the device signs for a signed control change (ADR 0005): a policy, a connector pin, an enrolment code or an app update (ADR 0024).
+
+- `payload` is the RFC 8785 canonical JSON text the device was shown; `payloadHash` is its lowercase hex SHA-256.
+- `message` is the canonical JSON array `["eido.control.v1", purpose, target, approvalId, payloadHash, nonce]`.
+- `challengeHex` and `challenge` are SHA-256 over the UTF-8 bytes of `message`, as in the approval vectors.
+- The values were generated with Python `json` and `hashlib`, independently of the gate code.
+
+Read it with `@eido/schemas/vectors/control-challenge-vectors.json`.
