@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest"
 
 import type { ServeConfig } from "../tailscale/serve-routes.ts"
-import { configFor, gateScriptArgs, main, parseArgs } from "./cli.ts"
+import {
+  configFor,
+  gateScriptArgs,
+  isRunning,
+  main,
+  parseArgs,
+  stopAll,
+} from "./cli.ts"
 
 import {
   HOST,
@@ -90,6 +97,7 @@ describe("start", () => {
       ).toEqual({
         name: proc.spec.name,
         pid: proc.pid,
+        startedAt: 0,
         marker: proc.spec.marker,
         mode: "dev",
       })
@@ -556,27 +564,69 @@ describe("boot", () => {
   })
 })
 
+const MINUTE = 60_000
+const names = (w: ReturnType<typeof world>) =>
+  w.procs.filter((p) => p.alive).map((p) => p.spec.name)
+const running = (w: ReturnType<typeof world>, name: string) =>
+  w.procs.find((p) => p.alive && p.spec.name === name)
+const HEAL = `${RUN}/heal.json`
+
 describe("heal", () => {
-  it("starts the stack again when the gate crashed while the rest runs", async () => {
-    const w = world()
-    await main(["prod", "--background"], w.deps)
-    w.procs.find((p) => p.spec.name === "gate")?.exit(1)
+  /** A stack started in the background, with its output cleared. */
+  const started = async (options: Parameters<typeof world>[0] = {}) => {
+    const w = world(options)
+    expect(await main(["prod", "--background"], w.deps)).toBe(0)
     w.out.length = 0
+    return w
+  }
+
+  it("starts the stack again when the gate crashed while the rest runs", async () => {
+    const w = await started()
+    running(w, "gate")?.exit(1)
     expect(await main(["heal"], w.deps)).toBe(0)
     expect(w.out[0]).toBe(
-      "heal: gate stopped while core, web ran; starting the stack again"
+      "heal: gate stopped unexpectedly while core, web ran; starting again (try 1)"
     )
     expect(w.builds()).toBe(2)
-    const alive = w.procs.filter((p) => p.alive).map((p) => p.spec.name)
-    expect(alive).toEqual(["gate", "core", "web"])
+    expect(names(w)).toEqual(["gate", "core", "web"])
+  })
+
+  it.each(["core", "web"] as const)(
+    "starts a crashed %s again without a build, and leaves the rest running",
+    async (name) => {
+      const w = await started()
+      const before = w.procs.filter((p) => p.spec.name !== name)
+      running(w, name)?.exit(1)
+      expect(await main(["heal"], w.deps)).toBe(0)
+      expect(w.builds()).toBe(1)
+      expect(before.every((p) => p.alive)).toBe(true)
+      expect(running(w, name)?.pid).toBe(1003)
+      // It answers on the tailnet host, as the one it replaces did.
+      expect(
+        Object.values(running(w, name)?.spec.env ?? {}).join(" ")
+      ).toContain(HOST)
+    }
+  )
+
+  it("starts all three again when all three died", async () => {
+    const w = await started()
+    for (const p of w.procs) p.exit(1)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.out[0]).toBe(
+      "heal: gate, core, web stopped unexpectedly; starting again (try 1)"
+    )
+    expect(names(w)).toEqual(["gate", "core", "web"])
   })
 
   it("leaves a stack stopped on purpose, and core stopped from Admin, alone", async () => {
     const w = world()
     expect(await main(["heal"], w.deps)).toBe(0)
     await main(["prod", "--background"], w.deps)
-    w.procs.find((p) => p.spec.name === "core")?.exit(0)
+    // Stop core on the Admin page (supervisor.ts).
+    await stopAll(w.deps, configFor(w.deps, "dev", "localhost"), ["core"])
+    w.out.length = 0
     expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.out).toEqual([])
     await main(["stop"], w.deps)
     w.out.length = 0
     expect(await main(["heal"], w.deps)).toBe(0)
@@ -585,19 +635,191 @@ describe("heal", () => {
   })
 
   it("does nothing when a stack:stop finished while it waited", async () => {
-    const w = world()
-    await main(["prod", "--background"], w.deps)
-    w.procs.find((p) => p.spec.name === "web")?.exit(1)
-    const sleep = w.deps.clock.sleep
+    const w = await started()
+    running(w, "web")?.exit(1)
+    const { sleep } = w.deps.clock
     w.deps.clock.sleep = async (ms) => {
       await sleep(ms)
-      // A stack:stop that finished while heal waited: nothing runs any more.
-      for (const p of w.procs) if (p.alive) p.exit(0)
+      w.deps.clock.sleep = sleep
+      await main(["stop"], w.deps)
+      w.out.length = 0
     }
-    w.out.length = 0
     expect(await main(["heal"], w.deps)).toBe(0)
     expect(w.out).toEqual([])
     expect(w.builds()).toBe(1)
+    expect(names(w)).toEqual([])
+  })
+
+  it("does not start a stack that was stopped while it built", async () => {
+    const w = await started()
+    running(w, "gate")?.exit(1)
+    const { build } = w.deps
+    w.deps.build = async () => {
+      await main(["stop"], w.deps)
+      return await build()
+    }
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(names(w)).toEqual([])
+    expect(w.files.has(HEAL)).toBe(false)
+  })
+
+  it("keeps what still runs when the build fails, then tries again after 1, 2, 5 and 15 minutes", async () => {
+    const w = await started()
+    running(w, "gate")?.exit(1)
+    const { build } = w.deps
+    w.deps.build = async () => {
+      await build()
+      return 2
+    }
+    // One run a minute, as the supervisor does; the minutes a build ran in.
+    const tried: number[] = []
+    const from = w.deps.clock.now()
+    for (let minute = 0; minute < 45; minute++) {
+      const builds = w.builds()
+      await w.deps.clock.sleep(from + minute * MINUTE - w.deps.clock.now())
+      await main(["heal"], w.deps)
+      if (w.builds() > builds) tried.push(minute)
+    }
+    expect(names(w)).toEqual(["core", "web"])
+    // Each wait counts from the end of the try before it, 15 seconds into its minute.
+    expect(tried).toEqual([0, 2, 5, 11, 27, 43])
+    w.deps.build = build
+    await w.deps.clock.sleep(15 * MINUTE)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+  })
+
+  it("tries again after a start that failed and left nothing running", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = await started(options)
+    running(w, "gate")?.exit(1)
+    options.failToStart = "core"
+    expect(await main(["heal"], w.deps)).toBe(1)
+    expect(w.err.at(-1)).toBe("heal: that did not work; trying again in 1 min")
+    expect(names(w)).toEqual([])
+    delete options.failToStart
+    await w.deps.clock.sleep(MINUTE)
+    w.out.length = 0
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.out[0]).toBe(
+      "heal: eido is still down after a failed start; trying again (try 2)"
+    )
+    expect(names(w)).toEqual(["gate", "core", "web"])
+  })
+
+  it("takes the whole stack when starting only what crashed failed", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = await started(options)
+    running(w, "core")?.exit(1)
+    options.failToStart = "core"
+    expect(await main(["heal"], w.deps)).toBe(1)
+    expect(names(w)).toEqual(["gate", "web"])
+    delete options.failToStart
+    await w.deps.clock.sleep(MINUTE)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.builds()).toBe(2)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+  })
+
+  it("waits longer each time for a process that keeps crashing after it starts, until it stays up", async () => {
+    const w = await started()
+    const crashAndHeal = async () => {
+      running(w, "core")?.exit(1)
+      await main(["heal"], w.deps)
+      return running(w, "core") !== undefined
+    }
+    expect(await crashAndHeal()).toBe(true)
+    expect(await crashAndHeal()).toBe(false)
+    await w.deps.clock.sleep(MINUTE)
+    expect(await crashAndHeal()).toBe(true)
+    await w.deps.clock.sleep(MINUTE)
+    expect(await crashAndHeal()).toBe(false)
+    await w.deps.clock.sleep(MINUTE)
+    expect(await crashAndHeal()).toBe(true)
+    // Up for 15 minutes: the next crash is a first one again.
+    await w.deps.clock.sleep(15 * MINUTE)
+    await main(["heal"], w.deps)
+    expect(w.files.has(HEAL)).toBe(false)
+    expect(await crashAndHeal()).toBe(true)
+  })
+
+  it("stack:stop and a start by the owner end what heal still owed", async () => {
+    const w = await started()
+    w.files.set(HEAL, JSON.stringify({ attempts: 3, at: 0, pending: true }))
+    await main(["stop"], w.deps)
+    expect(w.files.has(HEAL)).toBe(false)
+    w.files.set(HEAL, JSON.stringify({ attempts: 3, at: 0, pending: true }))
+    await main(["prod", "--background"], w.deps)
+    expect(w.files.has(HEAL)).toBe(false)
+  })
+
+  it("still owes a restart when its file was cut short", async () => {
+    const w = world()
+    w.files.set(HEAL, "")
+    await w.deps.clock.sleep(MINUTE)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+  })
+})
+
+describe("pid files older than the last boot", () => {
+  /** A background stack after a restart: its processes are gone, and `args` is what its pids run now. */
+  const rebooted = async (args: string | undefined) => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    for (const p of w.procs) p.exit(null)
+    w.deps.bootedAt = () => 10 * MINUTE
+    const signalled: number[] = []
+    const { exec } = w.deps
+    w.deps.exec = (command, given) =>
+      command !== "ps"
+        ? exec(command, given)
+        : Promise.resolve(
+            args === undefined
+              ? { code: 1, stdout: "", stderr: "" }
+              : { code: 0, stdout: `${args}\n`, stderr: "" }
+          )
+    // Another program's process group holds each number.
+    w.deps.groupAlive = () => true
+    w.deps.signalGroup = (pid) => signalled.push(pid)
+    w.out.length = 0
+    return { ...w, signalled }
+  }
+
+  it.each([
+    ["another program runs under them", "/usr/libexec/other"],
+    ["only another program's process group has them", undefined],
+  ])("are not taken for the stack, nor signalled, when %s", async (_, args) => {
+    const w = await rebooted(args)
+    const config = configFor(w.deps, "prod", "localhost")
+    expect(await isRunning(w.deps, config, "web")).toBe(false)
+    await stopAll(w.deps, config, ["gate", "core", "web"])
+    const left = "pid now belongs to another program; left alone"
+    expect(w.out).toEqual([
+      `web: ${left} (pid 1002)`,
+      `core: ${left} (pid 1001)`,
+      `gate: ${left} (pid 1000)`,
+    ])
+    expect(w.signalled).toEqual([])
+  })
+
+  it("still name the running stack when the clock was wrong at boot and jumped forward later", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    // The boot time is read off the clock, so it moves with it.
+    await w.deps.clock.sleep(24 * 60 * MINUTE)
+    w.deps.bootedAt = () => 24 * 60 * MINUTE - 5 * MINUTE
+    w.out.length = 0
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.out).toEqual([])
+    expect(w.procs).toHaveLength(3)
+    expect(await main(["stop"], w.deps)).toBe(0)
+    expect(w.out.slice(0, 3)).toEqual([
+      "web: stopped (pid 1002)",
+      "core: stopped (pid 1001)",
+      "gate: stopped (pid 1000)",
+    ])
+    expect(names(w)).toEqual([])
   })
 })
 
@@ -611,6 +833,8 @@ describe("restart", () => {
       if (w.agentLoaded() && left-- === 0) await main(["boot"], w.deps)
     }
   }
+  const KEPT =
+    "Kept the version that was running (gate, core, web). Fix that, then run pnpm stack:update again."
 
   it("stops the stack and loads the login agent again, whose boot starts the new code", async () => {
     const w = world()
@@ -620,15 +844,127 @@ describe("restart", () => {
     bootsAfter(w, 3)
     expect(await main(["restart"], w.deps)).toBe(0)
     // It returned only once the agent's boot had started all three on the new build.
-    expect(w.procs.filter((p) => p.alive).map((p) => p.spec.name)).toEqual([
-      "gate",
-      "core",
-      "web",
-    ])
-    expect(w.launchctlCalls).toContain("bootout gui/501/com.eido.stack")
-    expect(w.launchctlCalls.at(-1)).toBe(`bootstrap gui/501 ${PLIST}`)
-    expect(w.builds()).toBe(2)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+    expect(
+      w.launchctlCalls.filter((call) => !call.startsWith("print"))
+    ).toEqual(["bootout gui/501/com.eido.stack", `bootstrap gui/501 ${PLIST}`])
+    // Once before the old version stops, and once by the boot, from the build cache.
+    expect(w.builds()).toBe(3)
     expect(w.err).toEqual([])
+  })
+
+  it("builds the new version while the old one still runs", async () => {
+    const w = world()
+    await main(["prod", "--background"], w.deps)
+    const { build } = w.deps
+    let during: string[] = []
+    w.deps.build = () => {
+      during = names(w)
+      return build()
+    }
+    expect(await main(["restart"], w.deps)).toBe(0)
+    expect(during).toEqual(["gate", "core", "web"])
+    expect(w.procs.slice(0, 3).some((p) => p.alive)).toBe(false)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+    // The web app being served is replaced only once its process has stopped.
+    expect(w.webBuild).toEqual(["stage", "swap", "stage", "swap"])
+    expect(w.launchctlCalls.some((c) => c.startsWith("bootstrap"))).toBe(false)
+  })
+
+  const untouched = (w: ReturnType<typeof world>) => {
+    expect(w.procs).toHaveLength(3)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+    expect(w.webBuild).toEqual(["stage", "swap"])
+    expect(w.launchctlCalls).toEqual([])
+  }
+
+  it("keeps the running version when the build fails", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = world(options)
+    await main(["prod", "--background"], w.deps)
+    w.files.set(PLIST, "<plist/>")
+    options.buildCode = 2
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: the build exited with code 2; nothing was replaced.",
+      KEPT,
+    ])
+    untouched(w)
+  })
+
+  it("keeps the running version when a check fails, naming the check and its fix", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = world(options)
+    await main(["prod", "--background"], w.deps)
+    options.tailscaleDown = true
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL tailscale: tailscale status failed: failed to connect to local tailscaled",
+      "     fix: open -a Tailscale",
+      KEPT,
+    ])
+    expect(w.builds()).toBe(1)
+    untouched(w)
+  })
+
+  it("keeps the running version when the new web build cannot be copied", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = world(options)
+    await main(["prod", "--background"], w.deps)
+    options.stageFails = "ENOSPC: no space left on device, copyfile"
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: ENOSPC: no space left on device, copyfile",
+      KEPT,
+    ])
+    untouched(w)
+  })
+
+  it("keeps the running version when another program holds one of its ports", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = world(options)
+    await main(["prod", "--background"], w.deps)
+    options.foreign = { 3000: "p5695\ncnode\n" }
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL ports: 3000 (web) is in use by pid 5695 (node)",
+      "     fix: kill 5695, or set EIDO_WEB_PORT in stack.env",
+      KEPT,
+    ])
+    untouched(w)
+  })
+
+  it("says nothing was running when there was no version to keep", async () => {
+    const w = world({ buildCode: 2 })
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(w.err.at(-1)).toBe(
+      "Nothing was running, and nothing was started. Fix that, then run pnpm stack:update again."
+    )
+    expect(w.procs).toEqual([])
+  })
+
+  it("ends as soon as launchd reports the boot failed, with the reason it logged and what is down", async () => {
+    const w = world({ agentExits: 1 })
+    expect(await main(["install"], w.deps)).toBe(0)
+    const errLog = "/home/u/Library/Logs/eido-dev/stack.err.log"
+    w.files.set(errLog, "FAIL: an older failure\n")
+    const { sleep } = w.deps.clock
+    w.deps.clock.sleep = async (ms) => {
+      await sleep(ms)
+      w.files.set(
+        errLog,
+        "FAIL: an older failure\nFAIL: web exited with code 1 before it answered; see /l/web.log\n"
+      )
+    }
+    const from = w.deps.clock.now()
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: web exited with code 1 before it answered; see /l/web.log",
+      "eido is down: gate, core, web do not answer.",
+      "Run pnpm stack:doctor to see what to fix.",
+      "The login agent keeps trying to start it.",
+    ])
+    expect(w.deps.clock.now() - from).toBeLessThan(10_000)
   })
 
   it("fails and names the logs when the agent's stack never answers", async () => {
@@ -637,17 +973,34 @@ describe("restart", () => {
     expect(await main(["restart"], w.deps)).toBe(1)
     expect(w.err).toEqual([
       "FAIL: gate did not answer within 5 minutes; see /home/u/Library/Logs/eido-dev/stack.err.log and /home/u/Library/Logs/eido-dev/stack.out.log",
+      "eido is down: gate, core, web do not answer.",
+      "Run pnpm stack:doctor to see what to fix.",
     ])
   })
 
-  it("starts prod in the background when no login agent is installed", async () => {
-    const w = world()
+  it("says what is down when the new version does not come up without the agent", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = world(options)
     await main(["prod", "--background"], w.deps)
-    expect(await main(["restart"], w.deps)).toBe(0)
-    expect(w.builds()).toBe(2)
-    expect(w.launchctlCalls.some((c) => c.startsWith("bootstrap"))).toBe(false)
-    const alive = w.procs.filter((p) => p.alive).map((p) => p.spec.name)
-    expect(alive).toEqual(["gate", "core", "web"])
+    options.failToStart = "web"
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(w.err).toEqual([
+      "FAIL: web exited with code 1 before it answered; see /home/u/Library/Logs/eido-dev/web.log",
+      "eido is down: gate, core, web do not answer.",
+      "Run pnpm stack:doctor to see what to fix.",
+    ])
+  })
+
+  it("starts the new version itself when launchd refuses the agent", async () => {
+    const w = world({ launchctlFails: "bootstrap" })
+    await main(["prod", "--background"], w.deps)
+    w.files.set(PLIST, "<plist/>")
+    expect(await main(["restart"], w.deps)).toBe(1)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+    expect(w.err).toEqual([
+      "FAIL: launchctl bootstrap: bootstrap failed: Input/output error",
+      "Starting eido without the login agent, so it will not start at login or after a crash until pnpm stack:install works.",
+    ])
   })
 })
 

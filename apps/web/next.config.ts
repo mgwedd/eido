@@ -27,6 +27,9 @@ const { version } = JSON.parse(readFileSync("./package.json", "utf8")) as {
 }
 
 const nextConfig: NextConfig = {
+  // The prod stack serves a copy of the build, so building again never empties what it serves
+  // (infra/stack/web-build.ts). Builds and `next dev` leave this unset and write `.next`.
+  distDir: process.env["EIDO_WEB_DIST_DIR"] || ".next",
   env: {
     NEXT_PUBLIC_APP_VERSION: version,
     NEXT_PUBLIC_BUILD_ID: buildId(),

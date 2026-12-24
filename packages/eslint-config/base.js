@@ -18,7 +18,7 @@ export const config = [
   {
     ignores: [
       "**/dist/**",
-      "**/.next/**",
+      "**/.next*/**",
       "**/out/**",
       "**/build/**",
       "**/coverage/**",
