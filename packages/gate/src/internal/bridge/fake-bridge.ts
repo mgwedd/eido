@@ -15,6 +15,15 @@ import type { AddressInfo, Server, Socket } from "node:net"
 // can check where a credential went on the wire. All mail and credentials in it are synthetic.
 // With `starttls` it starts in clear text, offers STARTTLS on both protocols (#197) and refuses
 // LOGIN and AUTH until the connection is upgraded, as Bridge's default ports do.
+//
+// COPY, MOVE, STORE and CREATE do what Bridge's source does with them:
+// - Two truths. `mailboxes` is Bridge's own view; `proton` is where Proton has each message. Labels
+//   add up and folders exclude each other. Bridge's view catches up on `news()`.
+// - A message already in the destination is first taken out of it, at Proton too.
+// - MOVE takes a message out of its source when the source is a label or the destination is not.
+// - A session acts on the messages it saw at its last SELECT or NOOP.
+// - COPYUID lists its sources and its new UIDs each sorted, and names every source asked for.
+// Two mailboxes hold the same message when they hold the same `raw` buffer and `flags` array.
 
 export type FakeMessage = {
   uid: number
@@ -22,6 +31,10 @@ export type FakeMessage = {
   flags: string[]
   /** The day it was received, for SEARCH SINCE; without it the message is always recent. */
   received?: string
+  /** The From list of its ENVELOPE, when the simple parser here would not get it right. */
+  envelopeFrom?: string
+  /** Bridge cannot open it: a FETCH that needs its headers answers NO with this. */
+  broken?: string
   /** Override RFC822.SIZE to emulate a Bridge that underreports the actual bytes. */
   reportedSize?: number
 }
@@ -32,6 +45,20 @@ export type FakeMailbox = {
   /** Extra LIST flags, such as \Noselect. */
   listFlags?: string[]
 }
+/**
+ * What goes wrong with one command:
+ * - drop-before, drop-after: the connection breaks before or after Bridge acted
+ * - no: Bridge answers NO and nothing changed
+ * - no-half: Proton took the first half of the change, then Bridge answers NO and shows the old state
+ * - no-copyuid, short-copyuid: OK, without the new UIDs, or naming all but one of them
+ */
+export type Mishap =
+  | "drop-before"
+  | "drop-after"
+  | "no-half"
+  | "no-copyuid"
+  | "short-copyuid"
+  | { no: string }
 export type SentMail = { from: string; to: string[]; data: string }
 
 export type FakeBridgeOptions = {
@@ -46,6 +73,12 @@ export type FakeBridgeOptions = {
   mailboxes?: Record<string, FakeMailbox>
   /** Leave RFC822.SIZE out of FETCH answers, as a Bridge that does not report sizes. */
   omitSize?: boolean
+  /** How many labels and how many folders the plan has room for. Defaults to any number. */
+  labelLimit?: number
+  /** Called with each IMAP command as recorded in `imapCommands`. */
+  mishap?: (command: string) => Mishap | undefined
+  /** Tell every FETCH of headers of a change of flags too, as another session's STORE does. */
+  flagNews?: boolean
   /** Delay every UID FETCH answer, so concurrent sessions overlap. */
   fetchDelayMs?: number
   /** Answer RCPT for these addresses with a refusal. */
@@ -68,6 +101,8 @@ type FakeState = Pick<
   | "smtpLines"
   | "sent"
   | "imapSessions"
+  | "proton"
+  | "takenOutFirst"
 >
 
 export type FakeBridge = {
@@ -82,6 +117,20 @@ export type FakeBridge = {
   imapLines: string[]
   smtpLines: string[]
   sent: SentMail[]
+  /** The mailboxes a message is in at Proton, by its `raw` buffer. */
+  proton: Map<Buffer, Set<string>>
+  /**
+   * Messages Bridge took out of a mailbox to put them there again. Each is one failure away from
+   * being in no folder, so a sorter leaves this empty.
+   */
+  takenOutFirst: { raw: Buffer; path: string }[]
+  /** Bridge asks Proton for news: its mailboxes now show what Proton has. */
+  news: () => void
+  /** The owner does this in Proton's own app; Bridge shows it at once. */
+  owner: {
+    move: (raw: Buffer, to: string) => void
+    label: (raw: Buffer, label: string, on: boolean) => void
+  }
   /** IMAP sessions open now and the most that were open at once. */
   imapSessions: { open: number; peak: number }
   close: () => Promise<void>
@@ -105,8 +154,13 @@ export function rawMessage(fields: {
    * the way a host prepends them. A line may be folded with CRLF and a leading space.
    */
   received?: readonly string[]
+  /** The id Bridge puts above every header the message came with. */
+  protonId?: string
 }): Buffer {
   const lines = [
+    ...(fields.protonId === undefined
+      ? []
+      : [`X-Pm-Internal-Id: ${fields.protonId}`]),
     ...(fields.received ?? []),
     `From: ${fields.from ?? "Sender <sender@example.invalid>"}`,
     `To: ${fields.to ?? "Owner <owner@example.invalid>"}`,
@@ -201,21 +255,65 @@ function header(raw: Buffer, name: string): string | undefined {
   return undefined
 }
 
-/** Message UIDs in a set such as `1,4:6,9:*`, as RFC 3501 reads it for UIDs. */
-function inSet(set: string, messages: readonly FakeMessage[]): FakeMessage[] {
-  const max = messages.reduce((top, message) => Math.max(top, message.uid), 0)
-  const wanted = new Set<number>()
+/** The header lines of these names, in the message's order, repeated ones included. */
+function headerFields(raw: Buffer, names: readonly string[]): string {
+  const end = raw.indexOf(`${CRLF}${CRLF}`)
+  const head = raw.subarray(0, end === -1 ? raw.length : end).toString("utf8")
+  const wanted = new Set(names.map((name) => name.toLowerCase()))
+  let kept = ""
+  for (const line of head.split(/\r\n(?![ \t])/)) {
+    const name = line.slice(0, line.indexOf(":")).toLowerCase()
+    if (wanted.has(name)) kept += `${line}${CRLF}`
+  }
+  return `${kept}${CRLF}`
+}
+
+/**
+ * The messages in a set such as `1,4:6,9:*`, in mailbox order. As RFC 3501 reads it, a range may
+ * be written backwards and `*` is the last message. With `places` the set names sequence numbers.
+ */
+function inSet(
+  set: string,
+  messages: readonly FakeMessage[],
+  places = false
+): FakeMessage[] {
+  const number = (message: FakeMessage, index: number) =>
+    places ? index + 1 : message.uid
+  const max = messages.reduce(
+    (top, message, index) => Math.max(top, number(message, index)),
+    0
+  )
+  const single = new Set<number>()
+  const ranges: [number, number][] = []
   for (const part of set.split(",")) {
     const [low = "", high = low] = part.split(":")
     const a = low === "*" ? max : Number(low)
     const b = high === "*" ? max : Number(high)
-    for (const message of messages) {
-      if (message.uid >= Math.min(a, b) && message.uid <= Math.max(a, b)) {
-        wanted.add(message.uid)
-      }
-    }
+    if (a === b) single.add(a)
+    else ranges.push([Math.min(a, b), Math.max(a, b)])
   }
-  return messages.filter((message) => wanted.has(message.uid))
+  return messages.filter((message, index) => {
+    const at = number(message, index)
+    return single.has(at) || ranges.some(([a, b]) => at >= a && at <= b)
+  })
+}
+
+const isLabel = (path: string) => path.startsWith("Labels/")
+
+/** 1,2,3,7 as IMAP writes it: 1:3,7. */
+function compressed(uids: readonly number[]): string {
+  const sorted = [...uids].sort((a, b) => a - b)
+  const parts: string[] = []
+  for (let at = 0; at < sorted.length; at += 1) {
+    const first = sorted[at] ?? 0
+    let last = first
+    while (sorted[at + 1] === last + 1) {
+      last += 1
+      at += 1
+    }
+    parts.push(first === last ? `${first}` : `${first}:${last}`)
+  }
+  return parts.join(",")
 }
 
 /** An IMAP address list, `((name NIL mailbox host) ...)`, from a header such as `A <a@b>, c@d`. */
@@ -232,13 +330,13 @@ function addresses(value: string | undefined): string {
   return `(${list.join("")})`
 }
 
-function envelope(raw: Buffer): string {
+function envelope({ raw, envelopeFrom }: FakeMessage): string {
   const value = (name: string) => {
     const found = header(raw, name)
     return found === undefined ? "NIL" : quote(found)
   }
   const list = (name: string) => addresses(header(raw, name))
-  return `(${value("date")} ${value("subject")} ${list("from")} ${list("sender")} ${list("reply-to")} ${list("to")} ${list("cc")} NIL ${value("in-reply-to")} ${value("message-id")})`
+  return `(${value("date")} ${value("subject")} ${envelopeFrom ?? list("from")} ${list("sender")} ${list("reply-to")} ${list("to")} ${list("cc")} NIL ${value("in-reply-to")} ${value("message-id")})`
 }
 
 type Session = {
@@ -246,8 +344,11 @@ type Session = {
   buffer: Buffer
   /** Bytes still to read for an APPEND literal, and where they go. */
   literal?: { tag: string; box: string; flags: string[]; size: number }
-  selected?: { path: string; readOnly: boolean }
+  /** `seen` is what the session last saw of the mailbox. */
+  selected?: { path: string; readOnly: boolean; seen: FakeMessage[] }
   authenticated: boolean
+  /** Set by `drop-after`: no answer leaves any more. */
+  muted: boolean
   /** True once STARTTLS has upgraded the connection. */
   upgraded: boolean
 }
@@ -293,40 +394,64 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
     options.starttls !== undefined && !session.upgraded
       ? `${baseCapabilities} STARTTLS LOGINDISABLED`
       : baseCapabilities
+  const send = (session: Session, bytes: string | Buffer) => {
+    if (!session.muted) session.socket.write(bytes)
+  }
   const write = (session: Session, line: string) =>
-    session.socket.write(`${line}${CRLF}`)
+    send(session, `${line}${CRLF}`)
 
-  function fetch(session: Session, tag: string, args: string[]) {
-    const box = fake.mailboxes.get(session.selected?.path ?? "")
-    if (box === undefined) return write(session, `${tag} BAD no mailbox`)
+  const fail = (session: Session, tag: string, text: string) =>
+    write(session, `${tag} NO ${text}`)
+
+  function fetch(
+    session: Session,
+    tag: string,
+    args: string[],
+    places: boolean
+  ) {
+    const seen = session.selected?.seen
+    if (seen === undefined) return write(session, `${tag} BAD no mailbox`)
     const items = (args[1] ?? "").replace(/^\(|\)$/g, "").toUpperCase()
-    for (const message of inSet(args[0] ?? "", box.messages)) {
-      const seq = box.messages.indexOf(message) + 1
+    const fields = /BODY\.PEEK\[HEADER\.FIELDS \(([^)]*)\)\]/.exec(items)?.[1]
+    const at = new Map(seen.map((message, index) => [message, index + 1]))
+    for (const message of inSet(args[0] ?? "", seen, places)) {
+      if (message.broken !== undefined && items.includes("BODY.PEEK["))
+        return fail(session, tag, message.broken)
+      const seq = at.get(message) ?? 0
+      if (options.flagNews === true && fields !== undefined)
+        write(
+          session,
+          `* ${seq} FETCH (UID ${message.uid} FLAGS (${message.flags.join(" ")}))`
+        )
       const parts = [`UID ${message.uid}`]
       if (items.includes("FLAGS"))
         parts.push(`FLAGS (${message.flags.join(" ")})`)
       if (items.includes("RFC822.SIZE") && options.omitSize !== true)
         parts.push(`RFC822.SIZE ${message.reportedSize ?? message.raw.length}`)
+      if (items.includes("INTERNALDATE"))
+        parts.push(
+          `INTERNALDATE "${message.received ?? "19-Oct-2026"} 09:00:00 +0000"`
+        )
       if (items.includes("ENVELOPE"))
-        parts.push(`ENVELOPE ${envelope(message.raw)}`)
-      if (items.includes("BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]")) {
-        const id = header(message.raw, "message-id")
-        const block = `${id === undefined ? "" : `Message-ID: ${id}${CRLF}`}${CRLF}`
+        parts.push(`ENVELOPE ${envelope(message)}`)
+      if (fields !== undefined) {
+        const block = headerFields(message.raw, fields.split(" "))
         write(
           session,
-          `* ${seq} FETCH (${parts.join(" ")} BODY[HEADER.FIELDS (MESSAGE-ID)] {${Buffer.byteLength(block)}}${CRLF}${block})`
+          `* ${seq} FETCH (${parts.join(" ")} BODY[HEADER.FIELDS (${fields})] {${Buffer.byteLength(block)}}${CRLF}${block})`
         )
       } else if (items.includes("BODY.PEEK[]")) {
-        session.socket.write(
+        send(
+          session,
           `* ${seq} FETCH (${parts.join(" ")} BODY[] {${message.raw.length}}${CRLF}`
         )
-        session.socket.write(message.raw)
-        session.socket.write(`)${CRLF}`)
+        send(session, message.raw)
+        send(session, `)${CRLF}`)
       } else {
         write(session, `* ${seq} FETCH (${parts.join(" ")})`)
       }
     }
-    write(session, `${tag} OK UID FETCH completed`)
+    write(session, `${tag} OK FETCH completed`)
   }
 
   function search(session: Session, tag: string, args: string[]) {
@@ -355,35 +480,130 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
     write(session, `${tag} OK UID SEARCH completed`)
   }
 
-  function move(session: Session, tag: string, args: string[]) {
-    const source = fake.mailboxes.get(session.selected?.path ?? "")
-    const target = fake.mailboxes.get(args[1] ?? "")
+  /** Brings what the session saw up to date and tells it, as NOOP and MOVE do. */
+  function flush(session: Session) {
+    const { selected } = session
+    if (selected === undefined) return
+    const now = fake.mailboxes.get(selected.path)?.messages ?? []
+    const left = new Set(now.map((message) => message.uid))
+    const before = selected.seen
+    for (let at = before.length - 1; at >= 0; at -= 1)
+      // The server's own untagged EXPUNGE response, not a client EXPUNGE command.
+      if (!left.has(before[at]?.uid ?? 0)) write(session, `* ${at + 1} EXPUNGE`)
+    if (now.length !== before.length) write(session, `* ${now.length} EXISTS`)
+    selected.seen = [...now]
+  }
+
+  function transfer(
+    session: Session,
+    tag: string,
+    args: string[],
+    moving: boolean,
+    mishap: Mishap | undefined
+  ) {
+    const { selected } = session
+    const to = decodeMailboxPath(args[1] ?? "")
+    const source = fake.mailboxes.get(selected?.path ?? "")
+    const target = fake.mailboxes.get(to)
     if (
+      selected === undefined ||
       source === undefined ||
       target === undefined ||
-      session.selected?.readOnly
-    ) {
-      return write(session, `${tag} NO [TRYCREATE] cannot move`)
-    }
-    const moving = inSet(args[0] ?? "", source.messages)
-    const from: number[] = []
-    const to: number[] = []
-    for (const message of moving) {
-      from.push(message.uid)
-      to.push(target.uidNext)
-      target.messages.push({ ...message, uid: target.uidNext })
-      target.uidNext += 1
-    }
-    write(
-      session,
-      `* OK [COPYUID ${target.uidValidity} ${from.join(",")} ${to.join(",")}] moved`
+      selected.readOnly
     )
-    for (const message of moving) {
-      // The server's own untagged EXPUNGE response to MOVE, not a client EXPUNGE command.
-      write(session, `* ${source.messages.indexOf(message) + 1} EXPUNGE`)
-      source.messages.splice(source.messages.indexOf(message), 1)
+      return fail(session, tag, "[TRYCREATE] no such mailbox")
+    const asked = inSet(args[0] ?? "", selected.seen)
+    const messages = asked.map((message) => message.raw)
+    const there = new Set(target.messages.map((message) => message.raw))
+    for (const raw of messages)
+      if (there.has(raw)) {
+        whereAtProton(fake, raw).delete(to)
+        fake.takenOutFirst.push({ raw, path: to })
+        if (mishap !== "no-half")
+          target.messages = target.messages.filter((one) => one.raw !== raw)
+      }
+    const here = new Set(source.messages.map((message) => message.raw))
+    const acted = moving
+      ? asked.filter((message) => here.has(message.raw))
+      : asked
+    for (const message of acted) labelAtProton(fake, message.raw, to)
+    if (mishap === "no-half")
+      return fail(
+        session,
+        tag,
+        "[TRYCREATE] unlabeling messages: failed to unlabel messages: Message is busy (Code=2501, Status=0)"
+      )
+    const leaves = moving && (isLabel(selected.path) || !isLabel(to))
+    const added = acted.map((message) => {
+      const uid = target.uidNext
+      target.uidNext += 1
+      target.messages.push({ ...message, uid })
+      return uid
+    })
+    if (leaves) {
+      const gone = new Set(acted.map((message) => message.raw))
+      for (const raw of gone)
+        if (selected.path !== to) whereAtProton(fake, raw).delete(selected.path)
+      source.messages = source.messages.filter((one) => !gone.has(one.raw))
     }
-    write(session, `${tag} OK UID MOVE completed`)
+    const named =
+      mishap === "short-copyuid"
+        ? { from: asked.slice(1), to: added.slice(1) }
+        : { from: asked, to: added }
+    const copyUid =
+      added.length === 0 || mishap === "no-copyuid"
+        ? ""
+        : `[COPYUID ${target.uidValidity} ${compressed(named.from.map((message) => message.uid))} ${compressed(named.to)}]`
+    if (moving) {
+      if (copyUid !== "") write(session, `* OK ${copyUid} moved`)
+      flush(session)
+      return write(session, `${tag} OK UID MOVE completed`)
+    }
+    write(session, `${tag} OK ${copyUid} UID COPY completed`)
+  }
+
+  function store(session: Session, tag: string, args: string[]) {
+    const { selected } = session
+    const change = /^([+-])FLAGS(?:\.SILENT)?$/i.exec(args[1] ?? "")
+    if (selected === undefined || selected.readOnly || change === null)
+      return fail(session, tag, "cannot store")
+    const flags = (args[2] ?? "").replace(/^\(|\)$/g, "").split(" ")
+    for (const { flags: own } of inSet(args[0] ?? "", selected.seen))
+      for (const flag of flags) {
+        const at = own.indexOf(flag)
+        if (change[1] === "+" && at === -1) own.push(flag)
+        if (change[1] === "-" && at !== -1) own.splice(at, 1)
+      }
+    write(session, `${tag} OK UID STORE completed`)
+  }
+
+  function create(session: Session, tag: string, path: string) {
+    const [parent = "", ...names] = path.split("/")
+    const name = names.at(-1) ?? ""
+    const own = [...fake.mailboxes.keys()].filter((other) =>
+      /^(Labels|Folders)\//.test(other)
+    )
+    if (fake.mailboxes.has(path))
+      return fail(session, tag, "a mailbox with that name already exists")
+    if (!/^(Labels|Folders)$/.test(parent) || name === "")
+      return fail(session, tag, "invalid mailbox name: operation not allowed")
+    // Proton keeps one set of names for labels and folders, whatever their capitals.
+    const taken = own.some(
+      (other) =>
+        other.slice(other.lastIndexOf("/") + 1).toLowerCase() ===
+        name.toLowerCase()
+    )
+    const full =
+      own.filter((other) => other.startsWith(`${parent}/`)).length >=
+      (options.labelLimit ?? Number.POSITIVE_INFINITY)
+    if (taken || full)
+      return fail(
+        session,
+        tag,
+        `422 POST https://mail.example.invalid/core/v4/labels: ${taken ? "Name is taken" : "Limit reached"} (Code=2011, Status=422)`
+      )
+    fake.mailboxes.set(path, emptyMailbox(1800000000 + fake.mailboxes.size))
+    write(session, `${tag} OK CREATE completed`)
   }
 
   function select(
@@ -398,8 +618,9 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
       session.selected = undefined
       return write(session, `${tag} NO no such mailbox`)
     }
-    session.selected = { path: decodedPath, readOnly }
+    session.selected = { path: decodedPath, readOnly, seen: [...box.messages] }
     write(session, "* FLAGS (\\Seen \\Draft \\Flagged)")
+    write(session, "* OK [PERMANENTFLAGS (\\Seen \\Flagged)] flags")
     write(session, `* ${box.messages.length} EXISTS`)
     write(session, `* OK [UIDVALIDITY ${box.uidValidity}] UIDs valid`)
     write(session, `* OK [UIDNEXT ${box.uidNext}] next`)
@@ -417,14 +638,33 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
       name = `UID ${(rest[0] ?? "").toUpperCase()}`
       args = rest.slice(1)
     }
-    fake.imapCommands.push(
+    const recorded =
       name === "LOGIN"
         ? "LOGIN <redacted>"
         : `${name} ${line
             .split(" ")
             .slice(name.startsWith("UID ") ? 3 : 2)
             .join(" ")}`.trim()
-    )
+    fake.imapCommands.push(recorded)
+    const mishap = options.mishap?.(recorded)
+    if (mishap === "drop-before") return session.socket.destroy()
+    if (typeof mishap === "object") return fail(session, tag, mishap.no)
+    if (mishap === "drop-after") {
+      session.muted = true
+      run(session, line, tag, name, args, mishap)
+      return session.socket.destroy()
+    }
+    return run(session, line, tag, name, args, mishap)
+  }
+
+  function run(
+    session: Session,
+    line: string,
+    tag: string,
+    name: string,
+    args: string[],
+    mishap: Mishap | undefined
+  ) {
     const capabilities = capabilitiesFor(session)
     if (name === "CAPABILITY") {
       write(session, `* CAPABILITY ${capabilities}`)
@@ -468,7 +708,10 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
       session.socket.end()
       return
     }
-    if (name === "NOOP") return write(session, `${tag} OK NOOP completed`)
+    if (name === "NOOP") {
+      flush(session)
+      return write(session, `${tag} OK NOOP completed`)
+    }
     if (!session.authenticated) return write(session, `${tag} BAD log in first`)
     if (name === "LIST" && args[1] === "") {
       // The hierarchy delimiter request (RFC 3501 6.3.8).
@@ -497,13 +740,21 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
     if (name === "SELECT" || name === "EXAMINE") {
       return select(session, tag, args[0] ?? "", name === "EXAMINE")
     }
-    if (name === "UID FETCH") {
-      if (options.fetchDelayMs === undefined) return fetch(session, tag, args)
-      setTimeout(() => fetch(session, tag, args), options.fetchDelayMs)
+    if (name === "UID FETCH" || name === "FETCH") {
+      const places = name === "FETCH"
+      if (options.fetchDelayMs === undefined)
+        return fetch(session, tag, args, places)
+      setTimeout(() => fetch(session, tag, args, places), options.fetchDelayMs)
       return
     }
     if (name === "UID SEARCH") return search(session, tag, args)
-    if (name === "UID MOVE") return move(session, tag, args)
+    if (name === "UID MOVE" || name === "UID COPY")
+      return transfer(session, tag, args, name === "UID MOVE", mishap)
+    if (name === "UID STORE") return store(session, tag, args)
+    if (name === "CREATE")
+      return create(session, tag, decodeMailboxPath(args[0] ?? ""))
+    if (name === "SUBSCRIBE")
+      return write(session, `${tag} OK SUBSCRIBE completed`)
     if (name === "APPEND") {
       const size = /\{(\d+)\}$/.exec(line)
       const box = args[0] ?? ""
@@ -560,9 +811,12 @@ function imapServer(fake: FakeState, options: FakeBridgeOptions): Server {
       socket,
       buffer: Buffer.alloc(0),
       authenticated: false,
+      muted: false,
       upgraded: false,
     }
     socket.on("error", () => undefined)
+    // Many short lines each way: without this every command waits for a delayed ACK.
+    socket.setNoDelay(true)
     fake.imapSessions.open += 1
     fake.imapSessions.peak = Math.max(
       fake.imapSessions.peak,
@@ -720,6 +974,50 @@ function closeServer(server: Server): Promise<void> {
   })
 }
 
+/** Where Proton has a message; what a test put into the mailboxes counts as in step with it. */
+function whereAtProton(
+  fake: Pick<FakeState, "proton" | "mailboxes">,
+  raw: Buffer
+): Set<string> {
+  const known = fake.proton.get(raw)
+  if (known !== undefined) return known
+  const where = new Set<string>()
+  for (const [path, box] of fake.mailboxes)
+    if (box.messages.some((message) => message.raw === raw)) where.add(path)
+  fake.proton.set(raw, where)
+  return where
+}
+
+/** A label is added; a folder or system mailbox takes the place of the one before. */
+function labelAtProton(
+  fake: Pick<FakeState, "proton" | "mailboxes">,
+  raw: Buffer,
+  to: string
+) {
+  const where = whereAtProton(fake, raw)
+  if (!isLabel(to))
+    for (const path of [...where]) if (!isLabel(path)) where.delete(path)
+  where.add(to)
+}
+
+function catchUp(fake: Pick<FakeState, "proton" | "mailboxes">) {
+  const known = new Map<Buffer, FakeMessage>()
+  for (const box of fake.mailboxes.values())
+    for (const message of box.messages) known.set(message.raw, message)
+  for (const [path, box] of fake.mailboxes) {
+    box.messages = box.messages.filter(
+      ({ raw }) => fake.proton.get(raw)?.has(path) !== false
+    )
+    const has = new Set(box.messages.map(({ raw }) => raw))
+    for (const [raw, where] of fake.proton) {
+      const message = known.get(raw)
+      if (!where.has(path) || has.has(raw) || message === undefined) continue
+      box.messages.push({ ...message, uid: box.uidNext })
+      box.uidNext += 1
+    }
+  }
+}
+
 /** Starts the fake IMAP and SMTP listeners. */
 export async function startFakeBridge(
   options: FakeBridgeOptions
@@ -741,6 +1039,8 @@ export async function startFakeBridge(
     smtpLines: [],
     sent: [],
     imapSessions: { open: 0, peak: 0 },
+    proton: new Map(),
+    takenOutFirst: [],
   }
   const sockets = new Set<Socket>()
   const track = (server: Server) => {
@@ -754,6 +1054,18 @@ export async function startFakeBridge(
   const smtp = track(smtpServer(state, options))
   return {
     ...state,
+    news: () => catchUp(state),
+    owner: {
+      move: (raw, to) => {
+        labelAtProton(state, raw, to)
+        catchUp(state)
+      },
+      label: (raw, label, on) => {
+        if (on) labelAtProton(state, raw, label)
+        else whereAtProton(state, raw).delete(label)
+        catchUp(state)
+      },
+    },
     host,
     imapPort: await listenOn(imap, host, options.imapPort ?? 0),
     smtpPort: await listenOn(smtp, host, options.smtpPort ?? 0),

@@ -396,6 +396,17 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'mail.read.flags', 'apple.read.list_calendars', 'apple.read.list_events',
      'apple.read.list_reminder_lists', 'apple.read.list_reminders', 'files.list', 'files.read',
      'drive.list', 'drive.read', 'things.read.items.not_found', 'egress_allowed');`,
+  // The same index without the reads of who a Proton folder's messages are from: a large inbox
+  // takes dozens of them.
+  `DROP INDEX audit_log_actions;
+   CREATE INDEX audit_log_actions ON audit_log (seq) WHERE action NOT IN (
+     'things.read.lists', 'things.read.items', 'things.read.projects', 'things.read.areas',
+     'things.read.tags', 'messages.read.sync', 'messages.read.present',
+     'messages.read.conversations', 'mail.read.folders', 'mail.read.state', 'mail.read.messages',
+     'mail.read.flags', 'mail.read.entries', 'apple.read.list_calendars',
+     'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
+     'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
+     'egress_allowed');`,
 ]
 
 function userVersion(db: DatabaseSync): number {
