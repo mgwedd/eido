@@ -1310,17 +1310,26 @@ describe("POST /replies/draft for a text conversation that owes no reply", () =>
   })
 
   test("a conversation that closes while another call for it runs is refused", async () => {
-    const { gate, handle, answer } = await setup()
+    await syncTexts(db, entityId, [text("n", "2030-03-01T10:00:00Z", NEWS)])
+    const gate = gateWith()
+    const answer = createReplyDrafter(await drafterDeps([], gate))
     const { propose } = gate
-    let second: Promise<Response> | undefined
+    let second: ReturnType<typeof answer> | undefined
     gate.propose = async (proposal) => {
-      second ??= post(handle, { chat: MIRA_CHAT, body: "Another" })
+      // The conversation is still open when this one is accepted; it waits for the first.
+      second ??= answer({ chat: MIRA_CHAT, body: "Another" })
       await syncTexts(db, entityId, [], [TOBIN_CHAT])
       return propose(proposal)
     }
-    expect((await answer(MIRA_CHAT)).status).toBe(201)
-    if (second === undefined) throw new Error("the gate was not asked")
-    expect((await errorOf(await second)).code).toMatch(/no_draft|not_found/u)
+    expect(await answer({ chat: MIRA_CHAT, body: TEXT })).toMatchObject({
+      ok: true,
+      status: 201,
+    })
+    expect(await second).toEqual({
+      ok: false,
+      code: "no_draft",
+      message: "the conversation is no longer indexed",
+    })
     expect(gate.proposals).toHaveLength(1)
     // What was proposed before it closed is the gate's to refuse; nothing of it is kept here.
     expect(everyRow(db)).not.toContain("5555550123")
