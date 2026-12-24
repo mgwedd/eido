@@ -1,14 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, test } from "vitest"
 import {
-  consumeAskFocus,
-  goShortcuts,
+  GO_KEYS,
   isInteractiveTarget,
   isShortcutEvent,
   isTypingTarget,
-  keysOf,
-  legendGroups,
-  requestAskFocus,
+  LEGEND,
 } from "../lib/shortcuts"
 
 afterEach(() => {
@@ -104,26 +101,21 @@ describe("isShortcutEvent", () => {
 })
 
 describe("the key map", () => {
-  test("keysOf splits a sequence", () => {
-    expect(keysOf("g t")).toEqual(["g", "t"])
-    expect(keysOf("/")).toEqual(["/"])
-  })
-
-  test("go-to keys match the design's sidebar", () => {
-    expect(goShortcuts()).toEqual([
-      { key: "t", href: "/", label: "Today" },
-      { key: "q", href: "/queue", label: "Queue" },
-      { key: "l", href: "/ledger", label: "Ledger" },
-      { key: "a", href: "/activity", label: "Activity" },
-      { key: "d", href: "/documents", label: "Documents" },
-      { key: "s", href: "/settings", label: "Settings" },
-      { key: "p", href: "/profile", label: "Profile" },
+  test("the go-to keys are the ones the old pages had", () => {
+    expect(GO_KEYS.map(({ key, kind }) => `${key} ${kind}`)).toEqual([
+      "t day",
+      "q waiting",
+      "l bills",
+      "d documents",
+      "a done",
+      "p you",
+      "s look",
     ])
   })
 
-  test("the legend lists the queue keys that are built, edit included", () => {
-    const queue = legendGroups().find((group) => group.title === "Queue")
-    expect(queue?.items.map((item) => item.keys.join(" "))).toEqual([
+  test("the legend lists the approval keys that are built, edit included", () => {
+    const waiting = LEGEND.find((group) => group.title === "Waiting for you")
+    expect(waiting?.items.map((item) => item.keys.join(" "))).toEqual([
       "j",
       "k",
       "Enter",
@@ -137,29 +129,27 @@ describe("the key map", () => {
 })
 
 test("the legend lists the theme key under Anywhere", () => {
-  const anywhere = legendGroups().find((group) => group.title === "Anywhere")
+  const anywhere = LEGEND.find((group) => group.title === "Anywhere")
   expect(
     anywhere?.items.map((item) => `${item.keys.join(" ")}: ${item.label}`)
-  ).toEqual(["/: Focus Ask", "?: Show shortcuts", "d: Toggle theme"])
-})
-
-test("the legend lists the Replies owed keys", () => {
-  const replies = legendGroups().find((group) => group.title === "Replies owed")
-  expect(
-    replies?.items.map((item) => `${item.keys.join(" ")}: ${item.label}`)
   ).toEqual([
-    "j: Next reply",
-    "k: Previous reply",
-    "Enter: Open the thread",
-    "d: Draft reply",
+    "/: Type a message",
+    "↵: Send",
+    "⇧ ↵: New line",
+    "Esc: Leave the box, or full size",
+    "?: Show shortcuts",
+    "d: Toggle theme",
   ])
 })
 
-describe("ask focus request", () => {
-  test("is consumed once", () => {
-    expect(consumeAskFocus()).toBe(false)
-    requestAskFocus()
-    expect(consumeAskFocus()).toBe(true)
-    expect(consumeAskFocus()).toBe(false)
-  })
+test("the legend lists the Replies you owe keys", () => {
+  const replies = LEGEND.find((group) => group.title === "Replies you owe")
+  expect(
+    replies?.items.map((item) => `${item.keys.join(" ")}: ${item.label}`)
+  ).toEqual([
+    "j: Next",
+    "k: Previous",
+    "Enter: Open the thread",
+    "d: Draft reply",
+  ])
 })

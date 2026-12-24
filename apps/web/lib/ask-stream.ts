@@ -12,6 +12,20 @@ export type AskStreamEnd =
   | { status: "ready"; value: CoreApiAskResponse }
   | { status: "error"; reason: AskFailure }
 
+/** Something the search found, sent before the words about it. */
+export type FoundItem = {
+  documentId: string
+  source: string
+  title?: string
+  occurredAt?: string
+}
+
+/** What a streamed answer says before it is whole. */
+export type AskHearing = {
+  onText: (delta: string) => void
+  onFound?: (items: readonly FoundItem[]) => void
+}
+
 type ServerEvent = { event: string; data: string }
 
 /** One `event:` / `data:` block of a server-sent event stream; a block with no data is skipped. */
@@ -40,6 +54,35 @@ function deltaText(data: string): string | undefined {
   return typeof payload.text === "string" ? payload.text : undefined
 }
 
+const FOUND_LIMIT = 5
+
+function foundItem(value: unknown): FoundItem[] {
+  if (typeof value !== "object" || value === null) return []
+  if (!("documentId" in value) || !("source" in value)) return []
+  const { documentId, source } = value
+  if (typeof documentId !== "string" || typeof source !== "string") return []
+  const title = "title" in value ? value.title : undefined
+  const occurredAt = "occurredAt" in value ? value.occurredAt : undefined
+  return [
+    {
+      documentId,
+      source,
+      ...(typeof title === "string" ? { title } : {}),
+      ...(typeof occurredAt === "string" ? { occurredAt } : {}),
+    },
+  ]
+}
+
+/** The items of a `found` event. One that cannot be read shows nothing and never ends the answer. */
+function foundItems(data: string): FoundItem[] {
+  const payload = parseJson(data)
+  if (typeof payload !== "object" || payload === null || !("items" in payload))
+    return []
+  return Array.isArray(payload.items)
+    ? payload.items.flatMap(foundItem).slice(0, FOUND_LIMIT)
+    : []
+}
+
 /** What a core error body says: its busy answer, or any other. */
 export function failureOf(body: unknown): AskFailure {
   const checked = validateCoreApiError(body)
@@ -50,14 +93,14 @@ const other: AskStreamEnd = { status: "error", reason: "other" }
 const dropped: AskStreamEnd = { status: "error", reason: "network" }
 
 /**
- * Reads core's `POST /ask` event stream. `onText` hears each `delta`; the text is provisional,
- * and the `final` event's checked answer is what the page keeps. A stream that ends without a
+ * Reads core's `POST /ask` event stream. `onFound` hears what the search found, `onText` each
+ * `delta`; the text is provisional, and the `final` event's checked answer is what the page keeps. A stream that ends without a
  * valid `final` (an `error` event, a dropped connection, a payload that fails the schema) is an
  * error, with its reason: the text shown so far is not an answer.
  */
 export async function readAskStream(
   body: ReadableStream<Uint8Array>,
-  onText: (delta: string) => void
+  { onText, onFound }: AskHearing
 ): Promise<AskStreamEnd> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -78,6 +121,9 @@ export async function readAskStream(
           const text = deltaText(parsed.data)
           if (text === undefined) return other
           onText(text)
+        } else if (parsed.event === "found") {
+          const items = foundItems(parsed.data)
+          if (items.length > 0) onFound?.(items)
         } else if (parsed.event === "final") {
           const checked = validateCoreApiAskResponse(parseJson(parsed.data))
           return checked.ok ? { status: "ready", value: checked.value } : other

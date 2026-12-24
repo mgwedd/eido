@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import {
   CircleCheck,
   CircleHelp,
@@ -13,33 +12,20 @@ import {
 } from "lucide-react"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { Field, FieldLabel } from "@eido/ui/components/field"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupText,
-  InputGroupTextarea,
-} from "@eido/ui/components/input-group"
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
-import { useRefreshQueueCount } from "@/components/queue-count"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { MODEL_DOWN_TEXT } from "@/lib/ask"
-import { rejectionSeed, setAskSeed } from "@/lib/ask-seed"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
-import { useTextDraft } from "@/lib/text-draft"
 import {
   proposalOutcome,
   proposedMessage,
   proposeTodo,
-  REQUEST_MAX_LENGTH,
   requestProposals,
   type ProposalPicks,
   type ProposeResult,
 } from "@/lib/proposals"
+import { thingHref } from "@/lib/things"
 import { describeKind } from "@/lib/today"
-
-const REQUEST_INPUT_ID = "request-box-input"
 
 export type RequestOutcome = Exclude<
   ProposeResult,
@@ -91,11 +77,11 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
             </span>
           </TraceLine>
           <Link
-            href={intent.activityHref}
-            aria-label={`Open action ${String(index + 1)} in Activity`}
+            href={thingHref("done", { intent: intent.intentId })}
+            aria-label={`Open action ${String(index + 1)} in What eido did`}
             className="-my-2.5 inline-flex min-h-11 shrink-0 items-center text-sm underline underline-offset-4"
           >
-            Activity
+            Details
           </Link>
         </li>
       ))}
@@ -105,7 +91,7 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
 
 /**
  * Core's `refused`: it stopped before the model gave a usable reply, so the gate was never asked.
- * The request box sends no seed, so `prompt_too_large` is the reason it can get.
+ * A request carries no seed, so `prompt_too_large` is the reason it can get.
  */
 export function refusedMessage(reason: string | undefined): string {
   return reason === "prompt_too_large"
@@ -177,6 +163,19 @@ function canKeepAsTodo(outcome: RequestOutcome): boolean {
   return ["empty", "rejected", "refused"].includes(outcome.response.status)
 }
 
+function KeepAsTodoButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      className="min-h-11 self-start"
+      onClick={onClick}
+    >
+      Add it to Things as written
+    </Button>
+  )
+}
+
 export function Outcome({
   outcome,
   onChoose,
@@ -191,14 +190,7 @@ export function Outcome({
     <>
       <OutcomeBody outcome={outcome} onChoose={onChoose} />
       {canKeepAsTodo(outcome) ? (
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11 self-start"
-          onClick={onKeepAsTodo}
-        >
-          Add it to Things as written
-        </Button>
+        <KeepAsTodoButton onClick={onKeepAsTodo} />
       ) : null}
     </>
   )
@@ -301,108 +293,38 @@ function OutcomeBody({
   }
 }
 
-/** The request box: a prompt input with its counter and Propose, and the reply under it. */
-export function RequestScreen({
-  state,
-  text,
-  onText,
-  onSubmit,
-  onChoose,
-  onKeepAsTodo,
-}: {
-  state: RequestState
-  text: string
-  onText: (text: string) => void
-  onSubmit: () => void
-  /** Sends the request again with the mail connector, calendar or list the owner picked. */
-  onChoose: (pick: ProposalPicks) => void
-  /** Proposes the request as a Things to-do, word for word, without the model. */
-  onKeepAsTodo: () => void
-}) {
-  const busy = state.status === "proposing"
-  return (
-    <section aria-label="Request" className="flex flex-col gap-3">
-      <form
-        aria-label="Ask Eido"
-        onSubmit={(event) => {
-          event.preventDefault()
-          onSubmit()
-        }}
-      >
-        <Field>
-          <FieldLabel htmlFor={REQUEST_INPUT_ID}>
-            Ask Eido to do something
-          </FieldLabel>
-          <InputGroup>
-            <InputGroupTextarea
-              id={REQUEST_INPUT_ID}
-              rows={2}
-              maxLength={REQUEST_MAX_LENGTH}
-              value={text}
-              readOnly={busy}
-              aria-busy={busy}
-              enterKeyHint="send"
-              className="max-h-40 min-h-16 p-3 text-base md:text-base"
-              onChange={(event) => onText(event.target.value)}
-              onKeyDown={(event) => {
-                // Shift+Enter starts a new line, and Enter while an input method composes only picks a word.
-                if (
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault()
-                  event.currentTarget.form?.requestSubmit()
-                }
-              }}
-            />
-            <InputGroupAddon align="block-end">
-              <InputGroupText className="font-mono text-xs tabular-nums">
-                {`${String(text.length)} / ${String(REQUEST_MAX_LENGTH)}`}
-              </InputGroupText>
-              <InputGroupButton
-                type="submit"
-                variant="default"
-                size="sm"
-                className="ml-auto min-h-11 md:min-h-8"
-                disabled={busy || text.trim() === ""}
-              >
-                {busy ? "Proposing…" : "Propose"}
-              </InputGroupButton>
-            </InputGroupAddon>
-          </InputGroup>
-        </Field>
-      </form>
-      {busy ? <RunningLine label="Proposing…" /> : null}
-      {state.status === "done" ? (
-        <Outcome
-          outcome={state.outcome}
-          onChoose={onChoose}
-          onKeepAsTodo={onKeepAsTodo}
-        />
-      ) : null}
-    </section>
-  )
-}
+/** Hears every reply core gave to a request, with the request it answers. */
+export type OnProposed = (
+  request: string,
+  response: CoreApiProposalResponse
+) => void
 
 /**
- * Sends requests to core and holds the reply. `onAnswered` runs for every reply core gave, with
- * the request it answers. A session that ended goes to unlock.
+ * Sends requests to core and holds the reply. `first` is a request made elsewhere and, when core
+ * answered it, its reply. A session that ended goes to unlock.
  */
 export function useProposalRequest(
-  onAnswered: (request: string, response: CoreApiProposalResponse) => void
+  onAnswered: OnProposed,
+  first?: { request: string; response?: CoreApiProposalResponse }
 ): {
   state: RequestState
   submit: (text: string, pick?: ProposalPicks) => void
   /** Proposes the last request as a to-do, word for word, without the model. */
   keepAsTodo: () => void
 } {
-  const [state, setState] = React.useState<RequestState>({ status: "idle" })
+  const [state, setState] = React.useState<RequestState>(
+    first?.response === undefined
+      ? { status: "idle" }
+      : {
+          status: "done",
+          outcome: { status: "answered", response: first.response },
+        }
+  )
   const lock = React.useRef(false)
   const pending = React.useRef<AbortController | null>(null)
   // The request core asked about, and what the owner picked so far: a pick answers that request,
-  // not what the box holds now, and a request core asks about twice keeps its earlier picks.
-  const asked = React.useRef("")
+  // whatever was asked since, and a request core asks about twice keeps its earlier picks.
+  const asked = React.useRef(first?.request ?? "")
   const picked = React.useRef<ProposalPicks>({})
   React.useEffect(() => () => pending.current?.abort(), [])
 
@@ -446,57 +368,71 @@ export function useProposalRequest(
   }
 }
 
-/**
- * Sends the request to core. After a proposal, `onProposed` lets the queue below reload, at the
- * first proposal that waits when there is one, and the nav count recounts.
- */
-export function RequestBox({
+/** What a request in the chat came to, with core's question about where it goes when it has one. */
+export function ProposalReply({
+  request,
+  response,
   onProposed,
 }: {
-  onProposed: (waitingId?: string) => void
+  request: string
+  response: CoreApiProposalResponse
+  onProposed: OnProposed
 }) {
-  const refreshQueueCount = useRefreshQueueCount()
-  const router = useRouter()
-  const { text, setText, sent, keep } = useTextDraft("request")
-  const { state, submit, keepAsTodo } = useProposalRequest(
-    (request, response) => {
-      if (response.status !== "proposed") return
-      setText("")
-      onProposed(
-        response.intents.find((intent) => intent.state === "pending")?.intentId
-      )
-      refreshQueueCount()
-      // The gate refused every intent: Ask explains why. Anything else stays here.
-      const seed = rejectionSeed(request, response)
-      if (seed === undefined) return
-      setAskSeed(seed)
-      router.push("/ask")
-    }
-  )
-
-  // A reply that left the request in the box keeps it: a failure, a question or a refusal.
-  const keepText = React.useEffectEvent(keep)
-  React.useEffect(() => {
-    if (state.status === "done") keepText()
-  }, [state])
-
+  const { state, submit, keepAsTodo } = useProposalRequest(onProposed, {
+    request,
+    response,
+  })
   return (
-    <RequestScreen
+    <RequestOutcomeView
       state={state}
-      text={text}
-      onText={setText}
-      onSubmit={() => {
-        sent()
-        submit(text)
-      }}
-      onChoose={(pick) => {
-        sent()
-        submit(text, pick)
-      }}
-      onKeepAsTodo={() => {
-        sent()
-        keepAsTodo()
-      }}
+      onChoose={(pick) => submit(request, pick)}
+      onKeepAsTodo={keepAsTodo}
+    />
+  )
+}
+
+/** Offers the owner's words as a to-do, for when no model could read them. */
+export function KeepAsTodo({
+  request,
+  onProposed,
+}: {
+  request: string
+  onProposed: OnProposed
+}) {
+  const { state, submit, keepAsTodo } = useProposalRequest(onProposed, {
+    request,
+  })
+  return state.status === "idle" ? (
+    <KeepAsTodoButton onClick={keepAsTodo} />
+  ) : (
+    <RequestOutcomeView
+      state={state}
+      onChoose={(pick) => submit(request, pick)}
+      onKeepAsTodo={keepAsTodo}
+    />
+  )
+}
+
+/** The request on its way, then what it came to. */
+export function RequestOutcomeView({
+  state,
+  onChoose,
+  onKeepAsTodo,
+}: {
+  state: RequestState
+  /** Sends the request again with the mail connector, calendar or list the owner picked. */
+  onChoose: (pick: ProposalPicks) => void
+  /** Proposes the request as a Things to-do, word for word, without the model. */
+  onKeepAsTodo: () => void
+}) {
+  if (state.status === "idle") return null
+  return state.status === "proposing" ? (
+    <RunningLine label="Proposing…" />
+  ) : (
+    <Outcome
+      outcome={state.outcome}
+      onChoose={onChoose}
+      onKeepAsTodo={onKeepAsTodo}
     />
   )
 }

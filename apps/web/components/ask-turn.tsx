@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { BookOpenText, Library, Search, TriangleAlert } from "lucide-react"
 import type { CoreApiAskResponse } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
@@ -34,6 +35,7 @@ import {
 } from "@/lib/ask"
 import { INJECTION_CHIP_LABEL, isInjectionSuspected } from "@/lib/injection"
 import { phishingChipLabel } from "@/lib/mail-signals"
+import { isThingKind, thingHref, thingOf } from "@/lib/things"
 
 type Citation = CoreApiAskResponse["citations"][number]
 
@@ -63,6 +65,32 @@ export function QuestionBubble({ question }: { question: string }) {
   )
 }
 
+// How core writes where a change is made: the name, then the address of the card.
+const CARD_ADDRESS = /\(\/\?open=([a-z-]+)\)/
+
+/** An answer's words, where the address of a card is a link that opens it. Nothing else is one. */
+function AnswerText({ text }: { text: string }) {
+  // Split on a group: every second piece is what it matched.
+  return text.split(CARD_ADDRESS).map((piece, index) => {
+    if (index % 2 === 0)
+      return <React.Fragment key={index}>{piece}</React.Fragment>
+    if (!isThingKind(piece)) return `(/?open=${piece})`
+    return (
+      <React.Fragment key={index}>
+        (
+        <Link
+          href={thingHref(piece)}
+          aria-label={`Open ${thingOf(piece).title}`}
+          className="underline underline-offset-4"
+        >
+          Open
+        </Link>
+        )
+      </React.Fragment>
+    )
+  })
+}
+
 /** Eido's turn as text alone: a chat reply, or an answer core stored without its sources. */
 export function PlainReply({
   text,
@@ -76,7 +104,7 @@ export function PlainReply({
       <MessageContent className="gap-3">
         <article aria-label="Eido's answer">
           <p className="text-base leading-relaxed whitespace-pre-wrap">
-            {text}
+            <AnswerText text={text} />
           </p>
         </article>
         {children}
@@ -347,7 +375,7 @@ function SearchReply({
                   const citation =
                     part.tag === undefined ? undefined : byTag.get(part.tag)
                   return citation === undefined ? (
-                    <React.Fragment key={index}>{part.text}</React.Fragment>
+                    <AnswerText key={index} text={part.text} />
                   ) : (
                     <React.Fragment key={index}>
                       <InlineCitation

@@ -83,7 +83,7 @@ describeStates("Retry request designed states", [
     state: "proposed one action",
     render: () => render(done({ status: "answered", response: proposedOne })),
     role: "status",
-    message: "1 sent to the Queue",
+    message: "1 sent for your approval",
   },
   {
     state: "refused again by policy, its row",
@@ -92,7 +92,7 @@ describeStates("Retry request designed states", [
     role: "status",
     selector: "li",
     message:
-      "Email · SendEido couldn't tell which mail connector to use for this email.Activity",
+      "Email · SendEido couldn't tell which mail connector to use for this email.Details",
   },
   {
     state: "rejected",

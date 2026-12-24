@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AskView } from "../components/ask-view"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
+import { clearUserCaches } from "../lib/clear-user-caches"
 import { answered } from "./fixtures/ask"
 import {
   conversation as searchConversation,
@@ -19,6 +20,13 @@ import {
 } from "./fixtures/ask-threads"
 import { withAskThreads } from "./ask-threads-stub"
 
+vi.mock("../components/things", async () => ({
+  THING_COMPONENTS: {
+    ...(await import("./fake-things")).THING_COMPONENTS,
+    chats: (await import("../components/things/chats")).default,
+  },
+}))
+
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
@@ -26,7 +34,7 @@ import { withAskThreads } from "./ask-threads-stub"
 let container: HTMLElement
 let root: Root
 beforeEach(() => {
-  window.history.replaceState(null, "", "/ask")
+  window.history.replaceState(null, "", "/?open=chats")
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -34,6 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  clearUserCaches()
   vi.unstubAllGlobals()
 })
 
@@ -75,15 +84,22 @@ function stubAsk(reply: unknown = answered, threadsList = list) {
 
 const text = () => container.textContent ?? ""
 const rail = () => {
-  const found = container.querySelector('aside[aria-label="Threads"]')
-  if (!found) throw new Error("Thread rail missing")
+  const found = container.querySelector('ul[aria-label="Conversations"]')
+  if (!found) throw new Error("Conversation list missing")
   return found
 }
 function railButton(name: string): HTMLButtonElement {
   const found = [...rail().querySelectorAll("button")].find((button) =>
     button.textContent?.startsWith(name)
   )
-  if (!found) throw new Error(`Rail thread missing: ${name}`)
+  if (!found) throw new Error(`Conversation missing: ${name}`)
+  return found
+}
+function button(label: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent === label
+  )
+  if (!found) throw new Error(`Button missing: ${label}`)
   return found
 }
 const questionBox = () => {
@@ -93,7 +109,7 @@ const questionBox = () => {
 }
 const sendButton = () => {
   const found = container.querySelector<HTMLButtonElement>(
-    'button[aria-label="Send question"]'
+    'button[aria-label="Send"]'
   )
   if (!found) throw new Error("Send button missing")
   return found
@@ -105,8 +121,8 @@ async function mount() {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
   await waitUntil(
-    () => container.querySelector('aside[aria-label="Threads"] li') !== null,
-    "the thread rail never rendered"
+    () => container.querySelector('ul[aria-label="Conversations"] li') !== null,
+    "the conversations never showed"
   )
 }
 async function settle() {
@@ -152,14 +168,14 @@ test(
     await mount()
     const rows = [...rail().querySelectorAll("li button")]
     expect(
-      rows.map((row) => row.firstElementChild?.firstElementChild?.textContent)
-    ).toEqual(["Main thread", "Rental taxes", "Old lease"])
-    expect(railButton("Main thread").textContent).toContain("All documents")
+      rows.map((row) => row.querySelector("span > span")?.textContent)
+    ).toEqual(["Main chat", "Rental taxes", "Old lease"])
+    expect(railButton("Main chat").textContent).toContain("All documents")
     expect(railButton("Rental taxes").textContent).toContain("14 documents")
     expect(railButton("Old lease").textContent).toContain("1 document")
     expect(railButton("Old lease").textContent).toContain("Archived")
     expect(railButton("Rental taxes").textContent).not.toContain("Archived")
-    expect(railButton("Main thread").getAttribute("aria-current")).toBe("true")
+    expect(railButton("Main chat").getAttribute("aria-current")).toBe("true")
     expect(railButton("Rental taxes").hasAttribute("aria-current")).toBe(false)
   },
   WAITING_TEST_TIMEOUT_MS
@@ -174,8 +190,6 @@ test(
     await openThread("Rental taxes", "The roofer charged 3,250.")
     expect(text()).toContain("What did the roofer charge?")
     expect(text()).toContain("Searching Rental taxes · 14 documents")
-    expect(railButton("Rental taxes").getAttribute("aria-current")).toBe("true")
-    expect(railButton("Main thread").hasAttribute("aria-current")).toBe(false)
     expect(text()).not.toContain("Ask about your mail, calendar and files.")
     expect(questionBox().disabled).toBe(false)
   },
@@ -208,38 +222,14 @@ test(
     await openThread("Rental taxes", "The roofer charged 3,250.")
     expect(text()).not.toContain("The invoice was paid")
     expect(text()).not.toContain("Find invoice")
-  },
-  WAITING_TEST_TIMEOUT_MS
-)
-
-test(
-  "the phone thread bar switches threads",
-  async () => {
-    stubAsk()
-    await mount()
-    const trigger = container.querySelector<HTMLElement>(
-      '[aria-label="Switch thread"]'
-    )
-    if (!trigger) throw new Error("Thread bar missing")
-    expect(trigger.textContent).toContain("Main thread")
+    // The cards of the main chat stay there, and come back with it.
+    expect(container.querySelector("[data-thing]")).toBeNull()
     await act(async () => {
-      trigger.click()
+      button("Back to the main chat").click()
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
-    const option = [
-      ...document.body.querySelectorAll<HTMLElement>('[role="option"]'),
-    ].find((candidate) => candidate.textContent?.includes("Rental taxes"))
-    if (!option) throw new Error("Rental taxes option missing")
-    await act(async () => {
-      option.click()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    await waitUntil(
-      () => text().includes("The roofer charged 3,250."),
-      "the thread never opened"
-    )
-    expect(trigger.textContent).toContain("Rental taxes")
-    expect(railButton("Rental taxes").getAttribute("aria-current")).toBe("true")
+    expect(text()).not.toContain("Searching Rental taxes")
+    expect(rail()).toBeDefined()
   },
   WAITING_TEST_TIMEOUT_MS
 )
@@ -250,7 +240,7 @@ test(
     const asks = stubAsk()
     await mount()
     await openThread("Old lease", "The lease ended in March.")
-    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+    expect(container.querySelector('main [role="status"]')?.textContent).toBe(
       "This thread is archived and read-only."
     )
     expect(questionBox().disabled).toBe(true)
@@ -297,7 +287,7 @@ test(
 test(
   "?thread= opens that thread and its turns",
   async () => {
-    window.history.replaceState(null, "", "/ask?thread=conv-rental")
+    window.history.replaceState(null, "", "/?thread=conv-rental")
     stubAsk()
     await act(async () => {
       root.render(<AskView />)
@@ -307,7 +297,7 @@ test(
       () => text().includes("The roofer charged 3,250."),
       "the requested thread never opened"
     )
-    expect(railButton("Rental taxes").getAttribute("aria-current")).toBe("true")
+    expect(window.location.search).toBe("")
     expect(text()).toContain("Searching Rental taxes · 14 documents")
   },
   WAITING_TEST_TIMEOUT_MS
@@ -316,11 +306,11 @@ test(
 test(
   "?thread= naming an unknown thread falls back to Main",
   async () => {
-    window.history.replaceState(null, "", "/ask?thread=conv-gone")
+    window.history.replaceState(null, "", "/?thread=conv-gone")
     stubAsk()
-    await mount()
+    act(() => root.render(<AskView />))
     await settle()
-    expect(railButton("Main thread").getAttribute("aria-current")).toBe("true")
+    await settle()
     expect(text()).not.toContain("Searching")
     expect(text()).toContain("Ask about your mail, calendar and files.")
   },
@@ -330,7 +320,7 @@ test(
 test(
   "?thread= naming an archived thread opens it read-only",
   async () => {
-    window.history.replaceState(null, "", "/ask?thread=conv-old")
+    window.history.replaceState(null, "", "/?thread=conv-old")
     stubAsk()
     await act(async () => {
       root.render(<AskView />)
@@ -408,13 +398,15 @@ test(
         return Promise.resolve(new Response(null, { status: 404 }))
       if (url.startsWith("/api/core/mail/"))
         return Promise.resolve(Response.json({ signals: [] }))
+      if (url === "/api/gate/passkey/status")
+        return Promise.resolve(new Response(null, { status: 404 }))
       asked(url, init?.body)
       return Promise.resolve(Response.json(answered))
     })
     await mount()
     expect(
       [...rail().querySelectorAll("li button")].map((row) =>
-        row.textContent?.startsWith("Main thread")
+        row.textContent?.startsWith("Main chat")
       )
     ).toEqual([true])
     await ask("Find invoice")
@@ -429,7 +421,7 @@ test(
 test(
   "a search result from a bound thread carries that thread's name, one from Main carries none",
   async () => {
-    window.history.replaceState(null, "", "/ask?search=roof")
+    window.history.replaceState(null, "", "/?open=chats&search=roof")
     vi.stubGlobal(
       "fetch",
       withAskThreads(
@@ -459,20 +451,51 @@ test(
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     await waitUntil(
-      () => container.querySelectorAll("ul a").length === 2,
+      () =>
+        container.querySelectorAll("ul button[type=button].text-left")
+          .length === 2,
       "the results never showed"
     )
     await waitUntil(
       () =>
         container
-          .querySelector("ul a")
+          .querySelector("ul button[type=button].text-left")
           ?.textContent?.includes("Rental taxes") === true,
       "the thread chip never showed"
     )
-    const rows = [...container.querySelectorAll("ul a")]
+    const rows = [
+      ...container.querySelectorAll("ul button[type=button].text-left"),
+    ]
     expect(rows[0]?.textContent).toContain("Rental taxes")
     expect(rows[1]?.textContent).not.toContain("Rental taxes")
-    expect(rows[1]?.textContent).not.toContain("Main thread")
+    expect(rows[1]?.textContent).not.toContain("Main chat")
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a thread made after the chat was opened is found by reading the list again",
+  async () => {
+    let known = listOf(mainListed)
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      withAskThreads(() => Promise.reject(new Error("unexpected fetch")), {
+        list: known,
+        conversations,
+      })(input, init)
+    )
+    await mount()
+    known = list
+    const link = document.createElement("a")
+    link.href = "/ask?thread=conv-rental"
+    container.querySelector("section")?.append(link)
+    await act(async () => {
+      link.click()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    await waitUntil(
+      () => text().includes("The roofer charged 3,250."),
+      "the new thread never opened"
+    )
   },
   WAITING_TEST_TIMEOUT_MS
 )

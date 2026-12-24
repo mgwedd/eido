@@ -20,10 +20,20 @@ const TitleContext = React.createContext<(title: string | null) => void>(
   () => undefined
 )
 
+const ActiveContext = React.createContext(true)
+
 /** Around the chat: what opening a thing does. */
 export const OpenThingProvider = OpenContext.Provider
 /** Around one card: who draws its title. */
 export const ThingTitleProvider = TitleContext.Provider
+
+/** Around one card: whether single-key shortcuts are its own (`hooks/use-keydown.ts` asks). */
+export const ThingActiveProvider = ActiveContext.Provider
+
+/** True for the card the owner opened or touched last, and outside any card. */
+export function useThingActive(): boolean {
+  return React.useContext(ActiveContext)
+}
 
 /** Opens another thing from inside a card. */
 export function useOpenThing(): Open {

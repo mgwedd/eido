@@ -5,8 +5,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type { CoreApiConversationGet } from "@eido/schemas"
 import { AskView } from "../components/ask-view"
 import { ReachabilityProvider } from "../components/reachability"
-import AskPage from "../app/(shell)/ask/page"
-import { consumeAskFocus, requestAskFocus } from "../lib/shortcuts"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 import {
@@ -25,6 +23,8 @@ import { clearUserCaches } from "../lib/clear-user-caches"
 import { readDraft } from "../lib/file-roots-draft"
 import { readTextDraft } from "../lib/text-draft"
 import { withAskThreads } from "./ask-threads-stub"
+
+vi.mock("../components/things", () => import("./fake-things"))
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -108,11 +108,9 @@ async function click(text: string) {
   })
 }
 
-test("page renders an empty working form, no samples or suggestions", async () => {
-  await flush(() => {
-    root.render(AskPage())
-  })
-  expect(container.querySelector("h1")?.textContent).toBe("Ask Eido")
+test("the chat opens with a working box and no samples or suggestions", async () => {
+  await render()
+  expect(container.querySelector("h1")?.textContent).toBe("eido")
   expect(
     container.querySelector('button[type="submit"]')?.hasAttribute("disabled")
   ).toBe(true)
@@ -225,9 +223,9 @@ test("a running question is locked against duplicate submits and aborts on unmou
   await send(true)
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(input.disabled).toBe(true)
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Thinking…"
-  )
+  expect(
+    container.querySelector('[role="log"] [role="status"]')?.textContent
+  ).toBe("Thinking…")
   act(() => root.unmount())
   mounted = false
   expect(requestSignal?.aborted).toBe(true)
@@ -381,8 +379,8 @@ test("retry resends the failed question; a later failure keeps the earlier turn 
 })
 
 test.each([
-  ["approval", "/queue", "Open Queue"],
-  ["auto", "/activity", "Open Activity"],
+  ["approval", "/?open=waiting", "Waiting for you"],
+  ["auto", "/?open=done", "What eido did"],
 ])(
   "a %s proposal links to its returned tier without claiming execution",
   async (tier, href, link) => {
@@ -473,13 +471,13 @@ test("a failed proposal stays visible and does not report success", async () => 
   await send()
   await click("Archive matching emails")
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not confirm the proposal. Check Activity before trying again."
+    "Could not confirm the proposal. Check What eido did before trying again."
   )
   expect(
     container
       .querySelector('[aria-label="Follow-up proposals"] a')
       ?.getAttribute("href")
-  ).toBe("/activity")
+  ).toBe("/?open=done")
   const button = [...container.querySelectorAll("button")].find(
     (button) => button.textContent === "Archive matching emails"
   )
@@ -606,24 +604,8 @@ test("Cmd+Enter with an empty field sends nothing", async () => {
   expect(fetcher).not.toHaveBeenCalled()
 })
 
-test("a pending focus request from the / shortcut focuses the field on mount", async () => {
-  requestAskFocus()
-  await render()
-  expect(container.querySelector<HTMLTextAreaElement>("#ask-question")).toBe(
-    document.activeElement
-  )
-  expect(consumeAskFocus()).toBe(false)
-})
-
-test("without a focus request the field is not focused on mount", async () => {
-  await render()
-  expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")
-  ).not.toBe(document.activeElement)
-})
-
 test(
-  "a tool-limit card signs the proposed table with the passkey, and a re-pin card links to Connectors",
+  "a tool-limit card signs the proposed table with the passkey, and a re-pin card links to Connections",
   async () => {
     const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
     const fetcher = vi.fn<typeof fetch>((url) =>
@@ -643,8 +625,8 @@ test(
     await send()
     const cards = () =>
       container.querySelector('[aria-label="Settings proposals"]')
-    expect(cards()?.querySelector("a")?.getAttribute("href")).toBe(
-      "/connectors"
+    expect(cards()?.querySelector("a")?.getAttribute("href")).toMatch(
+      /^\/\?open=connections&connector=.+/
     )
     expect(cards()?.textContent).toContain("manifest.pin")
     await click("Sign with passkey")
@@ -693,9 +675,7 @@ test(
     const cards = () =>
       container.querySelector('[aria-label="Settings proposals"]')
     const link = cards()?.querySelector("a")
-    expect(link?.getAttribute("href")).toBe(
-      "/settings/folders/review?list=edited"
-    )
+    expect(link?.getAttribute("href")).toBe("/?open=folders-review&list=edited")
     expect(link?.textContent).toBe("Review and sign")
     link?.addEventListener("click", (event) => {
       event.preventDefault()
@@ -776,10 +756,7 @@ test("Cancel stops the turn, puts the question back in the box and sends no answ
   expect(requestSignal?.aborted).toBe(true)
   expect(input.value).toBe("Find invoice")
   expect(input.disabled).toBe(false)
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Ask about your mail, calendar and files."
-  )
-  expect(container.querySelector('[role="log"]')).toBeNull()
+  expect(container.querySelector('[aria-label="Your question"]')).toBeNull()
 })
 
 test("offline, the question box is off and nothing is sent", async () => {
@@ -795,11 +772,8 @@ test("offline, the question box is off and nothing is sent", async () => {
     )
   })
   await waitUntil(
-    () => container.querySelector('[role="alert"]') !== null,
+    () => container.textContent?.includes("Can't reach Eido.") === true,
     "the offline notice never appeared"
-  )
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Ask needs a connection to the Mac."
   )
   expect(
     container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
@@ -876,6 +850,8 @@ function dropEveryQuestion(turns: StoredTurn[]): () => number {
           digest: null,
         } satisfies CoreApiConversationGet)
       )
+    if (url === "/api/gate/passkey/status")
+      return Promise.resolve(new Response(null, { status: 404 }))
     asked += 1
     return Promise.reject(new TypeError("Load failed"))
   })

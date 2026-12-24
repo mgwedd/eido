@@ -7,7 +7,6 @@ import {
   flaggedSources,
   isChatReply,
   loadAnswer,
-  screenState,
   sourceCountLabel,
   submitFollowUp,
 } from "../lib/ask"
@@ -73,9 +72,9 @@ describe("Ask HTTP client", () => {
     vi.stubGlobal("fetch", fetcher)
     const heard: string[] = []
     expect(
-      await loadAnswer("Find the invoice", signal(), (delta) =>
-        heard.push(delta)
-      )
+      await loadAnswer("Find the invoice", signal(), {
+        onText: (delta) => void heard.push(delta),
+      })
     ).toEqual({ status: "ready", value: answered })
     expect(heard).toEqual(["The invoice ", "was paid."])
     const headers = new Headers(fetcher.mock.calls[0]?.[1]?.headers)
@@ -96,9 +95,9 @@ describe("Ask HTTP client", () => {
     )
     const heard: string[] = []
     expect(
-      await loadAnswer("Find the invoice", signal(), (delta) =>
-        heard.push(delta)
-      )
+      await loadAnswer("Find the invoice", signal(), {
+        onText: (delta) => void heard.push(delta),
+      })
     ).toEqual({ status: "error", reason: "network" })
     expect(heard).toEqual(["The inv"])
   })
@@ -109,9 +108,9 @@ describe("Ask HTTP client", () => {
     )
     const heard: string[] = []
     expect(
-      await loadAnswer("Find the invoice", signal(), (delta) =>
-        heard.push(delta)
-      )
+      await loadAnswer("Find the invoice", signal(), {
+        onText: (delta) => void heard.push(delta),
+      })
     ).toEqual({ status: "ready", value: answered })
     expect(heard).toEqual([])
   })
@@ -167,11 +166,11 @@ describe("follow-up proposal handoff", () => {
     args: { messageIds: ["gm-invoice"] },
   }
   test.each([
-    ["approval", "pending", "/queue"],
-    ["auto", "executed", "/activity"],
+    ["approval", "pending", "waiting"],
+    ["auto", "executed", "done"],
   ])(
-    "uses the returned %s tier for the proposed link",
-    async (tier, state, href) => {
+    "uses the returned %s tier for the card it opens",
+    async (tier, state, opens) => {
       const fetcher = vi.fn<typeof fetch>(() =>
         Promise.resolve(
           Response.json({ id: "proposal-1", tier, state }, { status: 201 })
@@ -180,7 +179,7 @@ describe("follow-up proposal handoff", () => {
       vi.stubGlobal("fetch", fetcher)
       expect(await submitFollowUp(intent, signal())).toEqual({
         status: "proposed",
-        href,
+        opens,
       })
       expect(fetcher.mock.calls).toMatchObject([
         [
@@ -293,41 +292,9 @@ test("non-answer states suppress even schema-valid stale suggestions", () => {
   expect(actionableFollowUps(answered)).toEqual(answered.followUps)
 })
 
-describe("Ask transcript state", () => {
-  test("no turns and nothing pending is the idle screen", () => {
-    expect(screenState([], undefined)).toEqual({
-      history: [],
-      state: { status: "idle" },
-    })
-  })
-
-  test("the last finished turn is the latest; earlier ones are history", () => {
-    const first = { question: "one", result: answered }
-    const second = { question: "two", result: noMatch }
-    expect(screenState([first, second], undefined)).toEqual({
-      history: [first],
-      state: { status: "ready", question: "two", result: noMatch },
-    })
-  })
-
-  test("a pending turn is the latest and every finished turn stays history", () => {
-    const first = { question: "one", result: answered }
-    expect(
-      screenState([first], { status: "running", question: "two", text: "So" })
-    ).toEqual({
-      history: [first],
-      state: { status: "running", question: "two", text: "So" },
-    })
-    expect(
-      screenState([first], { status: "error", question: "two", reason: "busy" })
-        .state
-    ).toEqual({ status: "error", question: "two", reason: "busy" })
-  })
-
-  test("only a chat route is a chat reply; search, a missing route and the rest are not", () => {
-    expect(isChatReply(chatReply)).toBe(true)
-    expect(isChatReply(answered)).toBe(false)
-    expect(isChatReply({ ...answered, route: "search" })).toBe(false)
-    expect(isChatReply({ ...answered, route: "read" })).toBe(false)
-  })
+test("only a chat route is a chat reply; search, a missing route and the rest are not", () => {
+  expect(isChatReply(chatReply)).toBe(true)
+  expect(isChatReply(answered)).toBe(false)
+  expect(isChatReply({ ...answered, route: "search" })).toBe(false)
+  expect(isChatReply({ ...answered, route: "read" })).toBe(false)
 })

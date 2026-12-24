@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import type { NextConfig } from "next"
+import { oldAddressRedirects } from "./lib/old-addresses"
 import { securityHeaders } from "./lib/security-headers"
 
 // Local-first: no Next.js telemetry. Set here (not in package.json scripts) so it works on every shell.
@@ -11,8 +12,8 @@ process.env["NEXT_TELEMETRY_DISABLED"] = "1"
 // reloads when opened at https://<host>.ts.net:8443. Only the hostname is matched, not the port.
 const tailnetHost = process.env["EIDO_TAILNET_HOST"]
 
-// About on the Settings page: the package version and the build id (the git commit). Without git no
-// id is baked in and the page omits the row. The stack's web names the commit it was started from
+// About in "Is eido healthy": the package version and the build id (the git commit). Without git no
+// id is baked in and the card omits the row. The stack's web names the commit it was started from
 // instead (EIDO_RUNNING_COMMIT, lib/settings.ts): a build from turbo's cache bakes in an older one.
 function buildId(): string {
   try {
@@ -44,9 +45,19 @@ const nextConfig: NextConfig = {
   experimental: { authInterrupts: true, agentUpgrade: "security" },
   transpilePackages: ["@eido/ui"],
   allowedDevOrigins: tailnetHost ? [tailnetHost] : [],
+  // Every page the chat replaced. They run before the proxy, so signing in returns to the card.
+  redirects: () => Promise.resolve(oldAddressRedirects()),
   headers() {
     return Promise.resolve([
       { source: "/:path*", headers: securityHeaders() },
+      // The chat page is rendered per request but holds nothing of the owner's, so the service
+      // worker may keep it to open eido offline. Next's own header would forbid that.
+      {
+        source: "/",
+        headers: [
+          { key: "Cache-Control", value: "private, no-cache, must-revalidate" },
+        ],
+      },
       {
         source: "/:file(sw\\.js|sw-routing\\.js)",
         headers: [
