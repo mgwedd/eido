@@ -61,17 +61,22 @@ test("it is one card for everything found, with a way to each item and never the
     [PATH]: json(
       200,
       passwordNotice({
-        count: 2,
+        count: 3,
         items: [
           { documentId: "doc/1", source: "gmail", title: "Garden papers" },
-          { documentId: "doc-2", source: "imessage" },
+          {
+            documentId: "doc-2",
+            source: "messages",
+            occurredAt: "2030-01-06T09:00:00.000Z",
+          },
+          { documentId: "doc-3", source: "things", title: "" },
         ],
       })
     ),
   })
   await show(<PasswordNoticeOnToday />)
   expect(container.querySelector("h2")?.textContent).toBe(
-    "A password is written down in 2 items"
+    "A password is written down in 3 items"
   )
   expect(
     [...container.querySelectorAll("a")].map((link) => [
@@ -80,7 +85,8 @@ test("it is one card for everything found, with a way to each item and never the
     ])
   ).toEqual([
     ["/documents/doc%2F1?from=%2F", "Garden papers"],
-    ["/documents/doc-2?from=%2F", "imessage"],
+    ["/documents/doc-2?from=%2F", "Messages · Jan 6"],
+    ["/documents/doc-3?from=%2F", "Things"],
   ])
   expect(container.textContent).toContain(
     "A password manager is a safer place for it."

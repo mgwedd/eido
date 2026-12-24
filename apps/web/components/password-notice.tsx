@@ -8,9 +8,23 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { answerPasswordNotice, loadPasswordNotice } from "@/lib/access/api"
+import { formatDocumentDate, formatSourceLabel } from "@/lib/documents"
 import { buildViewerUrl } from "@/lib/viewer-url"
 
 type Answer = PasswordNoticeAnswer["answer"]
+
+/** An item by its title, or by where it is and its day: a conversation has no title of its own. */
+const nameOf = ({
+  title = "",
+  source,
+  occurredAt,
+}: PasswordNotice["items"][number]): string =>
+  title !== ""
+    ? title
+    : [
+        formatSourceLabel(source),
+        ...(occurredAt === undefined ? [] : [formatDocumentDate(occurredAt)]),
+      ].join(" · ")
 
 /**
  * One calm reminder that a password someone wrote down is safer in a password manager. It names
@@ -49,9 +63,7 @@ export function PasswordNoticeCard({
                 )}
                 className="flex min-h-11 items-center truncate underline underline-offset-4"
               >
-                {item.title === undefined || item.title === ""
-                  ? item.source
-                  : item.title}
+                {nameOf(item)}
               </Link>
             </li>
           ))}
