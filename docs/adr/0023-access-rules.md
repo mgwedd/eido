@@ -22,7 +22,7 @@ A decision has three parts:
 
 - **How much gets through** (`see`, 0 to 100).
 - **What is hidden from it** (`hide`): numbers, sensitive subjects, contact details, amounts, people, places and dates.
-- **What the party may do** (`act`): 0 look only, 1 asks every time, 2 asks when it matters.
+- **What the party may do** (`act`): 0 look only, 1 asks before every change, 2 makes some changes without asking and asks for the rest.
 
 The scale has steps where the content changes, and is continuous inside "a summary":
 
@@ -85,7 +85,7 @@ The main dial sets where every party starts, before any line. It has six setting
 | Open            | most       | summary    | most       | most       | every word | every word | numbers and sensitive; four in texts                |
 | Relay           | every word | every word | every word | every word | every word | every word | numbers                                             |
 
-What it may do starts at "look only" in texts, money and documents at every setting. It asks every time in the calendar from Guarded up. In email it asks every time from Guarded and "when it matters" from Open. In to-dos it asks every time from Privacy gateway and "when it matters" from Balanced. `ACCESS_EDITIONS` in `model.ts` is the record; a test holds its hash.
+What it may do starts at "look only" in texts, money and documents at every setting. It asks before every change in the calendar from Guarded up. In email it asks before every change from Guarded, and makes some without asking from Open. In to-dos it asks before every change from Privacy gateway, and makes some without asking from Balanced. `ACCESS_EDITIONS` in `model.ts` is the record; a test holds its hash.
 
 A set of defaults is an **edition**, and an edition never changes once it has shipped, because the owner signed the dial of the edition their rules name. Better defaults are a new edition. Rules that name an edition this eido does not have open nothing.
 
@@ -136,7 +136,7 @@ If the stored rules do not verify, nobody outside the Mac gets anything, and eid
 
 ### 9. A tap or the passkey
 
-`KIND_ACCESS` lists every kind of change eido can make: its area, how strong a yes it needs, and which party may run it unasked at "asks when it matters". A new kind does not compile until it is listed.
+`KIND_ACCESS` lists every kind of change eido can make: its area, how strong a yes it needs, and which party may run it unasked where a rule lets some changes go without asking. A new kind does not compile until it is listed.
 
 - **A tap** (a press inside the signed-in app) is enough where nobody else is told and eido keeps a working undo, or where nothing runs at all: the six changes to Things, an email draft, labels, archiving, marking read, creating, renaming or moving a file, and confirming a field eido read. Several of them can be approved with one tap (`POST /intents/tap`), but not an answer about a field, and nothing whose material tried to give eido orders: each of those has to be read by itself.
 - **The passkey** is needed for everything others see or that cannot be taken back: sending, replying, forwarding, trashing mail, texts, every calendar event that waits, Apple reminders, deleting a file.
@@ -145,7 +145,7 @@ If the stored rules do not verify, nobody outside the Mac gets anything, and eid
 
 A tap is stored in its own table (`tap_approvals`), never as a signed approval. The executor works out the strength again from the kind when it runs the change, so a tap on record cannot run a kind that needs the passkey. Undoing a step that took a tap takes a tap.
 
-At "asks when it matters", this may go without asking:
+Where a rule lets some changes go without asking, these are the ones:
 
 - **To-dos** of the remote assistant run at once, however many there are and whatever words they hold. There is no hourly limit and nothing waits because of how many there are. When a party makes a hundred changes within ten minutes, the owner gets one alert for that run, however long it goes on. It says who, how many and where, and opens the run in Activity (`phone/many-changes.ts`). Activity shows a run by one party as one line with one undo for all of it (`POST /executions/undo`), names what cannot be undone, and lists every change in it. Stopping the party there is a closing: a tap on its line for to-dos.
 - **A change never destroys the owner's words.** What a to-do held is kept with the change, field by field, and one that would replace a title, notes or tags that cannot be read first is not made. An undo puts back each field that still reads as eido left it, and names the ones it leaves (ADR 0019, `things/things-undo.ts`).
@@ -202,7 +202,7 @@ No engine was adopted. An engine answers yes or no, and eido needs how much, wit
 - **What was read cannot be taken back.** Closing stops the next answer. A remote assistant and its provider keep what they already got, under their own terms.
 - **Raw content can now leave the Mac.** At "every word", mail, texts, transactions and documents go to the remote assistant as they are, less what is hidden. This is a real change of boundary. It happens only where the owner signed it, or under the first rules for to-dos and the calendar.
 - **The session is worth more than before.** Someone holding the owner's signed-in session, without the passkey, can approve what a tap approves, undo it, close access, remove a connector or a model key, and stop eido. They cannot open access, send anything, delete anything or add a device. The owner gets back what was closed by signing.
-- **A mistaken or misled assistant** can change every to-do it may act on at "asks when it matters", without a limit. The owner hears of it after a hundred changes in ten minutes. Activity's undo for the whole run is the way back. It cannot put back what Things does not let a script set: a time of day is lost, and This Evening comes back as Today.
+- **A mistaken or misled assistant** can change every to-do its rules let it change without asking, without a limit. The owner hears of it after a hundred changes in ten minutes. Activity's undo for the whole run is the way back. It cannot put back what Things does not let a script set: a time of day is lost, and This Evening comes back as Today.
 - **A search can miss an item.** Words that stand only in a summary are found once that summary is written, and one search has at most ten written for the next. `look` goes through the newest 300 items of an area, or as many as it reads in twelve seconds, and does not say when it stopped there.
 - **Time still tells a little.** An item whose date is hidden leaves a list on the day it drops out of the longest window. An answer takes longer when more than a first page of items had to be left out.
 - **Only email and texts name people.** The gate reads the title, time and place of an event, and of the guests only whether there are any. A line for a person or company does not hide an event with them, a payment to them, a file from them or a to-do about them. A line for the area or for one item does, one for sensitive subjects does where its words are on the list, and one that closes a kind of sender closes every event with guests. A line that closes a topic in the calendar or in to-dos closes everything the assistant lists there, because nobody judged what those are about, and one that opens a topic there opens nothing.

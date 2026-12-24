@@ -211,7 +211,7 @@ export function decideStep(
   return least ?? { act: 0, actFrom: "dial" }
 }
 
-/** Whether a kind of change may run without asking for a party at "asks when it matters". */
+/** Whether a kind of change may run without asking for a party where its rule has `act` 2. */
 export function unaskedKind(
   kind: Intent["kind"],
   party: string

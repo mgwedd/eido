@@ -1183,7 +1183,7 @@ A Theme choice: three buttons that set the theme on this device only. Pressing D
 
 ### Notifications
 
-A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, or that a recovery started. They never say which or what.
+A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what.
 
 ### Devices and passkeys
 
