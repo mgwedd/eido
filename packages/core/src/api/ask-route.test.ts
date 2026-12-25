@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
+import { validateCoreApiAskReaders } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import { ask } from "../ask/ask"
 import type { Scripted } from "../ask/ask.test-support"
@@ -18,6 +19,7 @@ import {
 } from "../conversation/index"
 import {
   CONVERSATION_COLLECTION_SQL,
+  CONVERSATION_TURN_READERS_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
   CONVERSATION_SCHEMA_SQL,
 } from "../conversation/schema"
@@ -141,6 +143,7 @@ describe("POST /ask", () => {
     db.exec(CONVERSATION_SCHEMA_SQL)
     db.exec(CONVERSATION_COLLECTION_SQL)
     db.exec(CONVERSATION_TURN_ROUTE_SQL)
+    db.exec(CONVERSATION_TURN_READERS_SQL)
     const conversations = createConversationStore({
       db,
       index: openConversationIndex(":memory:"),
@@ -166,11 +169,38 @@ describe("POST /ask", () => {
     expect(seen).toEqual(["ask", thread.id])
   })
 
+  test("says whether the question was spoken, as JSON and as a stream", async () => {
+    const seen: boolean[] = []
+    const h = createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      ask: (_question, { spoken }) => {
+        seen.push(spoken)
+        return Promise.resolve(RESULT)
+      },
+    })
+    await post({ question: "Paid?" }, h)
+    await post({ question: "Paid?", spoken: true }, h)
+    const streamed = await h(
+      new Request("http://core.test/ask", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+        body: JSON.stringify({ question: "Paid?", spoken: true }),
+      })
+    )
+    await streamed.text()
+    expect(seen).toEqual([false, true, true])
+  })
+
   describe("a thread whose collection is archived", () => {
     async function archivedThread() {
       db.exec(CONVERSATION_SCHEMA_SQL)
       db.exec(CONVERSATION_COLLECTION_SQL)
       db.exec(CONVERSATION_TURN_ROUTE_SQL)
+      db.exec(CONVERSATION_TURN_READERS_SQL)
       const conversations = createConversationStore({
         db,
         index: openConversationIndex(":memory:"),
@@ -512,4 +542,29 @@ describe("POST /ask event stream over the real pipeline", () => {
     })
     fileDb.close()
   }, 30_000)
+})
+
+describe("GET /ask/readers", () => {
+  const get = (
+    askReaders: { apple: boolean } | undefined,
+    method = "GET"
+  ): Promise<Response> =>
+    createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      ...(askReaders === undefined ? {} : { askReaders }),
+    })(new Request("http://core.test/ask/readers", { method }))
+
+  test("says whether Apple's model can be asked, and takes nothing else", async () => {
+    for (const apple of [true, false]) {
+      const response = await get({ apple })
+      expect(response.status).toBe(200)
+      expect(validateCoreApiAskReaders(await response.json())).toEqual({
+        ok: true,
+        value: { apple },
+      })
+    }
+    expect((await get({ apple: true }, "POST")).status).toBe(405)
+    expect((await get(undefined)).status).toBe(404)
+  })
 })

@@ -5,6 +5,7 @@ import {
   validateGateAuditPageRequest,
 } from "@eido/schemas"
 import type {
+  GateAccessGroup,
   GateAuditActor,
   GateAuditPage,
   GatePasskeyList,
@@ -13,7 +14,13 @@ import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { listPasskeys } from "../credentials"
 import { readBackupStatus } from "../backup-status"
-import { describeIntent, describeTransition } from "../audit-description"
+import { accessLayers } from "../access/layers"
+import {
+  describeCall,
+  describeIntent,
+  describeTransition,
+} from "../audit-description"
+import type { StoredCall } from "../audit-description"
 import { UNDOABLE_KINDS } from "../decisions/places"
 import { isUnsafeInverse } from "../executor"
 import { sessionCredential, sessionToken } from "../sessions"
@@ -87,19 +94,25 @@ const COLUMNS = `a.seq, a.ts, a.actor, a.action, a.target, a.detail_hash,
        ELSE 'none' END AS undo,
   e.inverse_op AS inverse_op, i.payload_json AS payload_json, i.payload_hash AS payload_hash,
   v.to_state AS to_state, v.reason AS reason,
-  n.kind AS named_kind, n.payload_json AS named_payload, n.payload_hash AS named_hash, c.audit_seq AS change_seq`
+  n.kind AS named_kind, n.payload_json AS named_payload, n.payload_hash AS named_hash, c.audit_seq AS change_seq,
+  q.party AS call_party, q.outcome AS call_outcome, q.items AS call_items,
+  q.hidden AS call_hidden, q.rules AS call_rules, q.started_seq AS call_started,
+  w.outcome AS call_end`
 
 /**
  * The records of an execution (`e`) and of an intent's state change that a row (`a`) belongs to, and
  * the intent the row is about (`n`), with where it was carried out (`c`), whatever the row says
- * happened to it.
+ * happened to it. Then the question to an outside AI that the row stands for (`q`), and how that
+ * one ended (`w`).
  */
 const RECORDS = `LEFT JOIN execution_undos u ON u.intent_id = e.intent_id
   LEFT JOIN execution_attempts t ON t.intent_id = e.intent_id AND t.direction = 'undo'
   LEFT JOIN intents i ON i.id = e.intent_id
   LEFT JOIN intent_events v ON v.audit_seq = a.seq
   LEFT JOIN intents n ON n.id = a.target
-  LEFT JOIN executions c ON c.intent_id = a.target`
+  LEFT JOIN executions c ON c.intent_id = a.target
+  LEFT JOIN inference_remote_calls q ON q.audit_seq = a.seq
+  LEFT JOIN inference_remote_calls w ON w.started_seq = a.seq`
 
 const LOG = `audit_log a LEFT JOIN executions e ON e.audit_seq = a.seq ${RECORDS}`
 
@@ -181,9 +194,41 @@ function undoState(
   return state === "available" && undoAlwaysRefused(row) ? "none" : state
 }
 
+/** The question to an outside AI a row stands for; none for one from before the access rules. */
+function callOf(row: Record<string, unknown>): StoredCall | undefined {
+  const party = row["call_party"]
+  const end = row["call_end"]
+  return typeof party !== "string"
+    ? undefined
+    : {
+        party,
+        outcome: String(row["call_outcome"]),
+        items: Number(row["call_items"]),
+        hidden: Number(row["call_hidden"]),
+        rules: String(row["call_rules"]),
+        isEnd: row["call_started"] !== null,
+        end: typeof end === "string" ? end : undefined,
+      }
+}
+
+/**
+ * Who a row is by, as the owner reads it. A question goes to an outside AI only when they typed
+ * one, so it is never something eido did on its own; that it was refused is the gate's doing.
+ */
+function displayActorOf(
+  actor: GateAuditActor,
+  approved: boolean,
+  call: StoredCall | undefined
+): GateAuditPage["entries"][number]["displayActor"] {
+  if (call === undefined) return gateAuditDisplayActor(actor, approved)
+  return call.isEnd || call.outcome.startsWith("refused:") ? "gate" : "you"
+}
+
 function auditEntry(
-  row: Record<string, unknown>
+  row: Record<string, unknown>,
+  groups: () => readonly GateAccessGroup[]
 ): GateAuditPage["entries"][number] {
+  const call = callOf(row)
   const actor = auditActor(String(row["actor"]))
   const action = String(row["action"])
   const payload = row["payload_json"]
@@ -195,12 +240,14 @@ function auditEntry(
         : undefined
       : action === "intent.transition" && typeof toState === "string"
         ? describeTransition(toState, actor, row["reason"])
-        : undefined
+        : call === undefined
+          ? undefined
+          : describeCall(call, groups)
   return {
     seq: Number(row["seq"]),
     ts: String(row["ts"]),
     actor,
-    displayActor: gateAuditDisplayActor(actor, Number(row["approved"]) === 1),
+    displayActor: displayActorOf(actor, Number(row["approved"]) === 1, call),
     action,
     target: String(row["target"]),
     detailHash: String(row["detail_hash"]),
@@ -229,6 +276,9 @@ export function auditPage(state: PhoneState, request: GateRequest): Reply {
   if (asked !== undefined && view !== "all") return invalid()
   const entries: GateAuditPage["entries"] = []
   const finder = runFinder(state.db, CHANGE_QUERY)
+  let known: readonly GateAccessGroup[] | undefined
+  const groups = () =>
+    (known ??= accessLayers(state.db).flatMap((layer) => layer.groups))
   const rows =
     asked === undefined
       ? state.db
@@ -244,7 +294,7 @@ export function auditPage(state: PhoneState, request: GateRequest): Reply {
   // One row past the page says whether there is another page. Rows are read one at a time because
   // an undo the executor always refuses is only found here, and `automatic` leaves it out.
   for (const row of rows) {
-    const entry = auditEntry(row)
+    const entry = auditEntry(row, groups)
     if (view === "automatic" && entry.undo === "none") continue
     if (entries.length === limit) {
       hasMore = true

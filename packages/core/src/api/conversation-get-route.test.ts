@@ -163,6 +163,20 @@ describe("GET /conversations/:id", () => {
     ])
   })
 
+  it("returns who outside eido was sent items for a turn", async () => {
+    const readBy = { party: "openai", model: "example-model", items: 3 }
+    const alsoAsked = [{ party: "apple", items: 2 }]
+    await fixture.store.appendTurn("c3", rawTurn(7, "hi"))
+    await fixture.store.appendTurn("c3", rawTurn(8, "Two.", { readBy }))
+    await fixture.store.appendTurn("c3", rawTurn(9, "Three.", { alsoAsked }))
+    const { turns } = await getConversation("/conversations/c3")
+    expect(turns.map((turn) => [turn.readBy, turn.alsoAsked])).toEqual([
+      [undefined, undefined],
+      [readBy, undefined],
+      [undefined, alsoAsked],
+    ])
+  })
+
   it("returns 404 with core error shape for an unknown id", async () => {
     const response = await get("/conversations/unknown-id")
     expect(response.status).toBe(404)

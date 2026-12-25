@@ -201,6 +201,7 @@ describe("permissionsFor", () => {
     ["POST", "/conversations", ["ask:query"]],
     ["PATCH", "/conversations", []],
     ["GET", "/things/todos", ["approval:decide"]],
+    ["GET", "/ask/readers", ["approval:decide"]],
     ["POST", "/access/try", ["approval:decide"]],
     ["GET", "/password-notice", ["approval:decide"]],
     ["POST", "/password-notice", ["approval:decide"]],

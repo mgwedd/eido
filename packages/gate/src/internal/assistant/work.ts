@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type {
+  GateAccessInForce,
   GateAccessRules,
   GateAssistantWorkPoll,
   SensitiveWords,
@@ -44,7 +45,7 @@ export type WorkOptions = {
    * Read for every poll answer, with the time the read began; `undefined` leaves core with what it
    * last heard.
    */
-  access?: (asOf: string) => WorkAccess | undefined
+  access?: (asOf: string) => GateAccessInForce | undefined
   /** How long a poll waits for a job before it answers with none. */
   pollWaitMs?: number
   /** How long a job waits for core's answer. */
@@ -68,13 +69,12 @@ export const MAX_ANSWER_BYTES = 64 * 1024
  */
 export const MAX_TEXTS_BYTES = 8 * 1024 * 1024
 
-export type WorkAccess = NonNullable<GateAssistantWorkPoll["access"]>
-
 /** What the poll's schema takes of the owner's words. */
 const MAX_SUBJECTS = 50
 const MAX_WORDS = 1000
 const MAX_SUBJECT_LENGTH = 100
 const MAX_WORD_LENGTH = 200
+/** And of their patterns. */
 const MAX_PATTERNS = 50
 const MAX_PATTERN_LENGTH = 1000
 
@@ -86,8 +86,8 @@ const MAX_PATTERN_LENGTH = 1000
 export function workAccess(
   layers: readonly GateAccessRules[],
   { terms, flags }: SensitiveWords,
-  unasked?: WorkAccess["unasked"]
-): WorkAccess {
+  unasked?: GateAccessInForce["unasked"]
+): GateAccessInForce {
   const fits = (text: string, most: number): boolean =>
     text !== "" && text.length <= most
   return {
@@ -109,7 +109,7 @@ export function workAccess(
 }
 
 /** What makes the rules news to core. The time of the list alone does not. */
-const newsIn = ({ unasked, ...access }: WorkAccess): string =>
+const newsIn = ({ unasked, ...access }: GateAccessInForce): string =>
   JSON.stringify([access, unasked?.mails])
 
 const NO_JOBS: Reply = { status: 200, body: { jobs: [] } }
@@ -152,7 +152,7 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     return jobs
   }
 
-  const accessNow = (): WorkAccess | undefined =>
+  const accessNow = (): GateAccessInForce | undefined =>
     options.access?.(new Date().toISOString())
 
   /** An answer to a poll, with the rules in force; a gate that stops has none to read. */

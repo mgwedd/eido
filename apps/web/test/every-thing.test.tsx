@@ -26,7 +26,7 @@ import {
   preparedFor as preparedFolders,
   signedRoots,
 } from "./fixtures/file-roots"
-import { capabilities, routes } from "./fixtures/inference"
+import { capabilities } from "./fixtures/inference"
 import { bill, businesses, NOW, PROPERTY, reply } from "./fixtures/ledger"
 import {
   entries as conversations,
@@ -190,8 +190,8 @@ const ANSWERS: Answers = {
   "/api/core/connectors/accounts": { accounts: [gmailAccount] },
   "/api/gate/admin/models": modelList,
   "/api/gate/admin/stack": stackAvailable(running),
-  "/api/gate/inference/routes": routes,
   "/api/gate/inference/capabilities": capabilities,
+  "/api/core/ask/readers": { apple: false },
   "/api/gate/passkeys": {
     passkeys: [activePasskey, currentPasskey, deviceKey, revokedPasskey],
   },
@@ -338,7 +338,7 @@ const MORE: readonly [ThingKind, string][] = [
   ["money", "3 more"],
   ["connections", "2 more"],
   ["you", "Addresses and businesses"],
-  ["model", "All models, routes and keys"],
+  ["model", "All models on your Mac"],
   ["devices", "Alerts, recovery and revoked keys"],
   ["look", "23 more shortcuts"],
   ["health", "all checks and version"],

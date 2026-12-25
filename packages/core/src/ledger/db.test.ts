@@ -3,6 +3,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { describe, expect, test } from "vitest"
+import {
+  CONVERSATION_TURN_READERS_SQL,
+  CONVERSATION_TURN_ROUTE_SQL,
+} from "../conversation/schema"
 import { ingestBatch } from "../index/ingest"
 import { MIGRATIONS, openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/store"
@@ -305,11 +309,13 @@ describe("migrations", () => {
     db.close()
   })
 
-  test("a turn stored before the route column loads after the upgrade, with no route", () => {
+  /** A file as it was before `migration`, holding one reply. */
+  function databaseBefore(migration: string): string {
     const path = tempPath()
     const old = openIndex(path)
-    const last = LEDGER_MIGRATIONS.length - 1
-    for (const [i, sql] of LEDGER_MIGRATIONS.slice(0, last).entries()) {
+    const at = LEDGER_MIGRATIONS.indexOf(migration)
+    expect(at).toBeGreaterThan(0)
+    for (const [i, sql] of LEDGER_MIGRATIONS.slice(0, at).entries()) {
       old.exec(sql)
       old
         .prepare(
@@ -329,14 +335,44 @@ describe("migrations", () => {
       )
       .run()
     old.close()
+    return path
+  }
 
-    const db = openDataDb(path)
-    expect(ledgerVersion(db)).toBe(LEDGER_SCHEMA_VERSION)
-    expect(
-      db.prepare("SELECT id, text, route FROM conversation_turns").all()
-    ).toEqual([{ id: "t1", text: "An old reply.", route: null }])
-    db.close()
-  })
+  test.each<[string, string, string[]]>([
+    ["route", CONVERSATION_TURN_ROUTE_SQL, ["route"]],
+    [
+      "outside readers'",
+      CONVERSATION_TURN_READERS_SQL,
+      ["read_by_json", "also_asked_json"],
+    ],
+  ])(
+    "a turn stored before the %s column loads after the upgrade, with nothing in it",
+    (_name, migration, columns) => {
+      const path = databaseBefore(migration)
+      const old = new DatabaseSync(path)
+      expect(() =>
+        old.prepare(`SELECT ${columns.join(", ")} FROM conversation_turns`)
+      ).toThrow(/no such column/)
+      old.close()
+
+      const db = openDataDb(path)
+      expect(ledgerVersion(db)).toBe(LEDGER_SCHEMA_VERSION)
+      expect(
+        db
+          .prepare(
+            `SELECT id, text, ${columns.join(", ")} FROM conversation_turns`
+          )
+          .all()
+      ).toEqual([
+        {
+          id: "t1",
+          text: "An old reply.",
+          ...Object.fromEntries(columns.map((column) => [column, null])),
+        },
+      ])
+      db.close()
+    }
+  )
 
   test("the backfill trigger allows only entity_id NULL -> known entity", async () => {
     const path = tempPath()

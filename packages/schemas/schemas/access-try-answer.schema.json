@@ -130,6 +130,14 @@
     },
     "summarized": {
       "type": "boolean"
+    },
+    "when": {
+      "$ref": "access-when.schema.json"
+    },
+    "sends": {
+      "type": "string",
+      "maxLength": 40000,
+      "description": "For an AI model that eido can ask: the item exactly as it would be sent, with a stand-in for each detail that is put back into the answer. Nothing was sent."
     }
   },
   "required": [

@@ -163,7 +163,7 @@ const byTrying = (rules: GateAccessRules, using: FakeModel) =>
   tryAccess(
     { area: "texts", who: MIRA, text: SAID, party: "claude", rules },
     using,
-    { terms: {}, flags: [] },
+    { terms: {}, flags: [], current: true },
     reader.senders,
     never
   )

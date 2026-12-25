@@ -1,6 +1,7 @@
 import type {
   AccessArea,
   AccessHide,
+  AccessWhen,
   GateAccessGroup,
 } from "../generated/types"
 import { groupAreas, parseThing } from "./decide"
@@ -8,6 +9,8 @@ import {
   ACCESS_AREAS,
   ACCESS_HIDES,
   ACCESS_PARTIES,
+  isModelParty,
+  LEAST_TO_ASK,
   mostAct,
   SENDER_KINDS,
 } from "./model"
@@ -44,6 +47,13 @@ function listInWords(items: readonly string[]): string {
   if (items.length < 2) return last
   const joined = last.includes(" and ") ? ", " : " and "
   return `${items.slice(0, -1).join(", ")}${joined}${last}`
+}
+
+/** When eido asks an AI model outside it, as a choice. */
+export const WHEN_WORDS: Readonly<Record<AccessWhen, string>> = {
+  fails: "Only when my Mac’s answer isn’t good enough",
+  first: "Before my Mac, which answers if it can’t",
+  only: "In place of my Mac, even if it can’t answer",
 }
 
 /** "account numbers and names", most harmful first. */
@@ -226,7 +236,7 @@ const hasSenders = (area: AccessArea): boolean =>
 
 /** What the owner can change in a rule's sentence. */
 export type RuleBlank =
-  "party" | "see" | "area" | "topic" | "who" | "hide" | "act"
+  "party" | "see" | "area" | "topic" | "who" | "hide" | "act" | "when"
 
 /** One stretch of a rule's sentence. A blank left empty says that it means any. */
 export type RulePart =
@@ -263,6 +273,40 @@ function areasNamed(
       ? { empty: true as const }
       : {}),
   }
+}
+
+/** A kind of sender reads on from the words before it. */
+const midSentence = (group: GateAccessGroup): string =>
+  group.kind === "sender"
+    ? group.name.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase())
+    : group.name
+
+/**
+ * What decided, for a line of the log: a rule by what it is drawn from, never by what it says. The
+ * log names no single item, so a rule for one is `item:` and its area. `groups` is what the owner
+ * has now, and the rule may be older.
+ */
+export function thingWords(
+  thing: string,
+  groups: readonly GateAccessGroup[]
+): string {
+  if (thing === "dial") return "the main dial"
+  const parsed = parseThing(thing.replace(/^(item:[a-z]+)$/, "$1:"))
+  if (parsed === undefined) return "an earlier rule"
+  const where = parsed.area === undefined ? "" : AREA_IN_WORDS[parsed.area]
+  if (parsed.kind === "area") return `your rule for ${where}`
+  if (parsed.kind === "item") return `your rule for one item in ${where}`
+  const named = parsed.ids.map((id) => groups.find((group) => group.id === id))
+  const [topic, who] = [true, false].map((is) =>
+    named.find(
+      (group) => group !== undefined && (group.kind === "topic") === is
+    )
+  )
+  if (named.includes(undefined)) return "an earlier rule"
+  const name = [topic?.name, who === undefined ? undefined : midSentence(who)]
+    .filter((part) => part !== undefined)
+    .join(" from ")
+  return `your rule for ${name}${where === "" ? "" : ` in ${where}`}`
 }
 
 /**
@@ -319,12 +363,7 @@ export function ruleSentence(
         { text: " from " },
         {
           blank: "who",
-          text:
-            who.kind === "sender"
-              ? who.name.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) =>
-                  letter.toLowerCase()
-                )
-              : who.name,
+          text: midSentence(who),
         }
       )
     else if (counts.length === 0 || counts.some(hasSenders))
@@ -344,7 +383,23 @@ export function ruleSentence(
       { text: " hidden" }
     )
   const acts = counts.filter((area) => mostAct(rule.party, area) > 0)
-  if (acts.length > 0)
+  if (isModelParty(rule.party)) {
+    // A count answers nothing, so a model that gets no more is never asked, whatever its line says.
+    if (rule.see > 0 && rule.see < LEAST_TO_ASK)
+      parts.push({ text: ", and eido doesn’t ask it" })
+    else if (rule.see > 0)
+      parts.push(
+        { text: ", and eido asks it " },
+        {
+          blank: "when",
+          text: {
+            fails: "only when my Mac’s answer isn’t good enough",
+            first: "before my Mac, which answers if it can’t",
+            only: "in place of my Mac",
+          }[rule.when ?? "fails"],
+        }
+      )
+  } else if (acts.length > 0)
     parts.push(
       { text: rule.act === 0 ? ", and may " : ", and " },
       {

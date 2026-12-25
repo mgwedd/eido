@@ -113,7 +113,13 @@ export function StoredTranscript({ turns }: { turns: readonly StoredTurn[] }) {
           {turn.role === "user" ? (
             <QuestionBubble question={turn.text} />
           ) : (
-            <PlainReply text={turn.text} />
+            <PlainReply
+              text={turn.text}
+              cites={turn.cites}
+              route={turn.route}
+              readBy={turn.readBy}
+              alsoAsked={turn.alsoAsked}
+            />
           )}
         </MessageScrollerItem>
       ))}

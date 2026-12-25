@@ -28,7 +28,7 @@ Not known: tapbacks, which the reader does not return, and whether a message of 
 
 After each reply sync, core prepares every open owed reply on the local model, urgent rows first and then the newest, at most 10 threads per run. Answered, dismissed and waiting-on rows are not prepared. A preparation holds a one to three sentence summary, what is asked, a deadline when the mail states one, related items and one to three drafts. A plain question gets one draft; a mail that needs a decision gets two or three with different outcomes.
 
-- The task kind is `reply.prepare`. It is not on the remote-eligible list, so no signed assignment can send it off the Mac (ADR 0012).
+- The task kind is `reply.prepare`. It runs on the models on the Mac only: an AI outside eido is asked nothing but a question you typed (ADR 0012).
 - Code sets the recipient and the thread from the mail headers. The model only writes text.
 - Related items come from the index, from the same entity, and each says why it is listed: `same_reference`, `same_subject`, `same_person` or `search_match`. A person's mail and texts are matched by the same address, or by a phone number written in their mail. Messages are listed for a mail reply but never used to write a mail draft.
 - A draft is refused when it holds a link, or an address, number or day that is not in the material. Something the owner must fill in is marked `[[what is needed]]`.

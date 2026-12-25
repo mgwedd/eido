@@ -4,6 +4,7 @@ import {
   ASK_LEANINGS_RESET_SQL,
   CONVERSATION_COLLECTION_SQL,
   CONVERSATION_SCHEMA_SQL,
+  CONVERSATION_TURN_READERS_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
 } from "../conversation/schema"
 import { TRIAGE_SCHEMA_SQL } from "../triage/schema"
@@ -299,6 +300,8 @@ BEGIN SELECT RAISE(ABORT, 'links are immutable'); END;
   ASK_LEANINGS_RESET_SQL,
   // The prepared reply of each thread with an open owed reply (#1417).
   REPLY_PREPARATIONS_SQL,
+  // The AIs outside eido that were sent items for an assistant turn (ADR 0012).
+  CONVERSATION_TURN_READERS_SQL,
 ]
 
 export const LEDGER_SCHEMA_VERSION = LEDGER_MIGRATIONS.length

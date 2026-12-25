@@ -1,4 +1,5 @@
 import type { AccessHide } from "../generated/types"
+import { escapeRegex } from "./exact"
 import { maskText, maskedText, sensitiveText } from "./mask"
 import type { AccessSegment, MaskOptions, SensitiveWords } from "./mask"
 
@@ -48,6 +49,8 @@ export type AccessItem = {
   /** Every name eido knows on it, for hiding them in the text. */
   names?: readonly string[]
   when?: string
+  /** Where it is. Nobody is shown it by itself: it is what is taken out of its words with its time. */
+  place?: string
   /** Its subject or title. */
   about?: string
   /** Its whole text, and a summary of it within `summaryCap`. */
@@ -70,13 +73,59 @@ export type AccessItemView = {
   withheld?: true
 }
 
+/** A date or a time as eido stores one: what `when` in gate-outside-request.schema.json takes. */
+const DATE =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/
+
+/** The longest place that is looked for: what `place` in gate-outside-request.schema.json takes. */
+export const MOST_PLACE = 1_000
+/** A shorter line of a place can be any word. */
+const PLACE_LINE = 4
+/** Scripts that write no space between words, so a place there has no end to look for. */
+const UNSPACED =
+  /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmr}\p{scx=Mymr}]/u
+
+/**
+ * An event's words without its place, however its spaces and lines stand there, or a whole line of
+ * it. Part of a line, or the place in other words, stays: finding it is a best effort. One longer than
+ * `MOST_PLACE` takes too long to look for, so nothing is told of a text that may hold it.
+ */
+export function withoutPlace(text: string, place: string): string {
+  if (place.length > MOST_PLACE)
+    return text.trim() === "" ? text : maskedText([{ hidden: "when" }])
+  const lines = place.split(/[\r\n]+/u)
+  const alone =
+    lines.length > 1
+      ? new Set(lines.filter((line) => line.trim().length >= PLACE_LINE))
+      : []
+  return [place, ...alone].reduce((rest, one) => {
+    const words = one.split(/\s+/u).filter((word) => word !== "")
+    const [first = "", last = first] = [words[0], words.at(-1)]
+    if (first === "") return rest
+    const before = UNSPACED.test([...first][0] ?? "")
+      ? ""
+      : "(?<![\\p{L}\\p{N}])"
+    const after = UNSPACED.test([...last].at(-1) ?? "")
+      ? ""
+      : "(?![\\p{L}\\p{N}])"
+    return rest.replace(
+      new RegExp(before + words.map(escapeRegex).join("\\s+") + after, "giu"),
+      maskedText([{ hidden: "when" }])
+    )
+  }, text)
+}
+
 const hiddenWhole = (
   hide: readonly AccessHide[],
   kind: AccessHide,
   value: string,
   options: MaskOptions
 ): AccessSegment[] =>
-  hide.includes(kind) ? [{ hidden: kind }] : maskText(value, options)
+  !hide.includes(kind)
+    ? maskText(value, options)
+    : options.standIn === undefined
+      ? [{ hidden: kind }]
+      : [{ text: options.standIn("name", value) }]
 
 /** The first `most` characters. Cut after masking: what tells that a number is a code may be last. */
 function cut(segments: readonly AccessSegment[], most: number) {
@@ -98,7 +147,7 @@ function cut(segments: readonly AccessSegment[], most: number) {
 export function viewItem(
   item: AccessItem,
   level: { see: number; hide: readonly AccessHide[] },
-  words: SensitiveWords & Pick<MaskOptions, "given">
+  words: SensitiveWords & Pick<MaskOptions, "given" | "standIn">
 ): AccessItemView | "count" | undefined {
   const zone = seeZone(level.see)
   if (zone === "nothing") return undefined
@@ -107,14 +156,32 @@ export function viewItem(
     ...(item.names ?? []),
     ...(item.who === undefined ? [] : [item.who]),
   ]
+  // A password that only one part gives away is hidden in all of them.
+  const { who = "", about = "" } = item
   const options: MaskOptions = {
     hide: level.hide,
     names,
     ...words,
     item: [
-      { text: item.about ?? "" },
-      { text: item.text ?? item.summary ?? "", under: item.about ?? "" },
+      { text: who },
+      { text: about, under: who },
+      { text: item.text ?? item.summary ?? "", under: `${who}\n${about}` },
     ],
+  }
+  // `when` stands for dates and places.
+  const { place = "" } = item
+  /** A password goes first: with a place taken out of it, nobody could tell the rest for one. */
+  const shown = (text: string, part: MaskOptions): AccessSegment[] => {
+    const kept = level.hide.includes("when") ? withoutPlace(text, place) : text
+    return maskText(
+      kept === text
+        ? text
+        : withoutPlace(
+            maskedText(maskText(text, { ...part, hide: [] })),
+            place
+          ),
+      part
+    )
   }
   if (
     level.hide.includes("sensitive") &&
@@ -127,19 +194,22 @@ export function viewItem(
   const view: AccessItemView = { id: item.id }
   if (item.who !== undefined)
     view.who = hiddenWhole(level.hide, "people", item.who, options)
-  if (item.when !== undefined)
+  // It is shown as it is, so it may be nothing but a date.
+  if (item.when !== undefined && DATE.test(item.when))
     view.when = level.hide.includes("when")
       ? [{ hidden: "when" }]
       : [{ text: item.when }]
   if (zone === "who") return view
-  if (item.about !== undefined) view.about = maskText(item.about, options)
-  if (zone === "about") return view
-  const body: MaskOptions = {
+  // A part stands under the ones above it, and any of them can say that a number is a code.
+  const under = (...above: (string | undefined)[]): MaskOptions => ({
     ...options,
-    ...(item.about === undefined ? {} : { under: item.about }),
-  }
+    under: above.flatMap((text) => text ?? []).join("\n"),
+  })
+  if (item.about !== undefined) view.about = shown(item.about, under(item.who))
+  if (zone === "about") return view
+  const body = under(item.who, item.about)
   if (zone === "every") {
-    if (item.text !== undefined) view.text = maskText(item.text, body)
+    if (item.text !== undefined) view.text = shown(item.text, body)
     return view
   }
   if (item.summary !== undefined) {
@@ -147,7 +217,7 @@ export function viewItem(
       level.see,
       item.length ?? (item.text ?? item.summary).length
     )
-    view.text = cut(maskText(item.summary, body), cap)
+    view.text = cut(shown(item.summary, body), cap)
     view.summarized = true
   }
   return view

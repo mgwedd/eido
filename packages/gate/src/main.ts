@@ -73,7 +73,7 @@ import {
 import type { Handler, Log, LoopbackHost } from "./internal/http"
 import { headroomAddress } from "./internal/inference/headroom"
 import type { HeadroomAddress } from "./internal/inference/headroom"
-import { createRemoteInference } from "./internal/inference/proxy"
+import { createOutsideInference } from "./internal/inference/outside"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
 import { executeUnasked } from "./internal/phone/approvals"
@@ -104,19 +104,19 @@ import {
 import type {
   ApnsEnvironment,
   AssistantSetting,
+  InferenceVendor,
   PassManager,
 } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
+import { accessInForce } from "./internal/access/in-force"
 import { accessState } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
-import { createAssistantWork, workAccess } from "./internal/assistant/work"
-import { mailsSentUnasked } from "./internal/mail-unasked"
-import { sensitiveWords } from "./internal/sensitivity"
+import { createAssistantWork } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -338,15 +338,15 @@ export type GateConfig = {
   /** The stack supervisor's socket (#659); absent outside the stack, so the admin routes answer 503. */
   supervisorSocketPath?: string
   /**
-   * Where Headroom answers for the buckets that set `headroomProxy` (#1056): loopback TCP or a
-   * Unix socket, never another host, or `gateConfig` throws. Unused by buckets without it.
+   * Where the owner's own Headroom answers (ADR 0012): loopback TCP or a Unix socket, never
+   * another host, or `gateConfig` throws. Absent, calls go straight to the provider.
    */
-  headroom?: HeadroomAddress
+  headroom?: HeadroomAddress | undefined
   /** The owner's pinned password manager commands (ADR 0021); a manager without one is off. */
   passCommands?: PassCommands
   /** The Bitwarden server `bws` signs in to; absent for Bitwarden's own. */
   bitwardenServerUrl?: string
-  /** The gate vault the Admin page's connector secret routes seal into (#661). */
+  /** The gate vault the web app's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /**
    * The remote assistant relay the gate dials out to (#1186, ADR 0018): its loopback agent port
@@ -1188,24 +1188,25 @@ export async function runGate(
             onUnreachable: (host) => log("proton_drive_unreachable", { host }),
           })
     const driveReader = drive
-    const inference = createRemoteInference({
+    const findKey = (vendor: InferenceVendor) =>
+      vendorKey(
+        {
+          db: gate.db,
+          ...(secretVault === undefined ? {} : { vault: secretVault }),
+          ...(pass === undefined ? {} : { pass }),
+        },
+        vendor
+      )
+    const outside = createOutsideInference({
       db: gate.db,
-      vendorKey: (vendor) =>
-        vendorKey(
-          {
-            db: gate.db,
-            ...(secretVault === undefined ? {} : { vault: secretVault }),
-            ...(pass === undefined ? {} : { pass }),
-          },
-          vendor
-        ),
-      ...(secretVault === undefined ? {} : { vault: secretVault }),
+      vendorKey: findKey,
       sensitivity: () => gate.policy.sensitivity,
-      headroom: config.headroom ?? headroomAddress({}),
+      headroom: config.headroom,
       log,
     })
     const state = () => ({
-      inference,
+      vendorKey: findKey,
+      outside,
       probes,
       ...(messages === undefined ? {} : { messages }),
       ...(google === undefined ? {} : { google }),
@@ -1309,12 +1310,7 @@ export async function runGate(
       assistantWork = createAssistantWork({
         access: (asOf) => {
           const { db: current, policy } = state()
-          const mails = mailsSentUnasked(current)
-          return workAccess(
-            accessState(current).layers,
-            sensitiveWords(policy.sensitivity),
-            mails === undefined ? undefined : { asOf, mails }
-          )
+          return accessInForce(current, policy.sensitivity, asOf)
         },
       })
     const dataPlaneRoutes = dataPlaneHandler(

@@ -308,6 +308,31 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
 })
 
+test("a link that names only who opens on everything they get", async () => {
+  openGate(
+    accessView({
+      rules: accessRules({
+        lines: [
+          { party: "lumo", thing: "area:docs", see: 45, hide: ["numbers"] },
+        ],
+      }),
+    })
+  )
+  const node = (id: string) =>
+    container.querySelector(`[data-node="${id}"]`)?.getAttribute("aria-label")
+  await show({ party: "lumo" })
+  // The first area that gives it something, and the graph asks what it gets.
+  expect(sentence()).toMatch(/^Proton Lumo gets a short summary of documents/)
+  expect(node("area:docs")).toBe("Documents, A short summary")
+  expect(node("area:email")).toBe("Email, Nothing")
+  act(() => root.render(null))
+  await show({ party: "gemini" })
+  expect(sentence()).toMatch(/^Gemini gets nothing from email/)
+  act(() => root.render(null))
+  await show({ party: "nobody" })
+  expect(sentence()).toMatch(/^Claude gets/)
+})
+
 test.each(["card", "full"] as const)(
   "a link to a rule opens that rule at %s size, and the new defaults stay a press away",
   async (size) => {
@@ -326,6 +351,14 @@ test.each(["card", "full"] as const)(
     expect(sentence()).toMatch(/^Claude gets every word of to-dos/)
   }
 )
+
+test("a link that names only who opens on them too while new defaults wait", async () => {
+  openGate(due)
+  await show({ party: "lumo" })
+  expect(sentence()).toMatch(/^Proton Lumo gets/)
+  expect(container.querySelector("li label")).toBeNull()
+  expect(button("See the new defaults")).toBeDefined()
+})
 
 test("a change is drawn with an arrow and read aloud from what is to what will be", async () => {
   openGate({

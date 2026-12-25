@@ -3,7 +3,10 @@
 import * as React from "react"
 
 import {
+  ACCESS_AREAS,
   accessOffers,
+  areaThing,
+  widest,
   type GateAccessValue,
   type GateAccessView,
 } from "@eido/schemas"
@@ -12,7 +15,11 @@ import {
   STALE_NOTICE,
   type BarNotice,
 } from "@/components/access/access-bar"
-import { AccessEditor, savedNotice } from "@/components/access/access-editor"
+import {
+  AccessEditor,
+  savedNotice,
+  type AccessEditorProps,
+} from "@/components/access/access-editor"
 import { AccessReview } from "@/components/access/access-review"
 import { ReadProblem } from "@/components/day-section"
 import { PasswordRemindersOff } from "@/components/password-notice"
@@ -33,21 +40,31 @@ import {
   tryAccess,
   type AccessLoad,
 } from "@/lib/access/api"
-import { partiesOf, partsOf, type AccessPair } from "@/lib/access/draft"
+import { partiesOf, partsOf } from "@/lib/access/draft"
 import { keepAccessDraft, readAccessDraft } from "@/lib/access/kept-draft"
 import { startDraft } from "@/lib/access/state"
 
 type Load = AccessLoad | { status: "loading" }
 
-/** The rule a link names, when these rules have it. */
+/**
+ * The rule a link names, when these rules have it. A link that names only who opens on everything
+ * they get, at the first area that gives them something.
+ */
 function startAt(
   { rules }: GateAccessView,
   { thing, party }: Readonly<Record<string, string>>
-): AccessPair | undefined {
-  if (thing === undefined || partsOf(rules, thing) === undefined)
-    return undefined
+): AccessEditorProps["start"] {
   const known = partiesOf(rules).find((one) => one.id === (party ?? "claude"))
-  return known === undefined ? undefined : { thing, party: known.id }
+  if (known === undefined) return undefined
+  if (thing !== undefined)
+    return partsOf(rules, thing) === undefined
+      ? undefined
+      : { thing, party: known.id }
+  if (party === undefined) return undefined
+  const area = ACCESS_AREAS.find(
+    (one) => widest([rules], one, known.id).see > 0
+  )
+  return { thing: areaThing(area ?? "email"), party: known.id, by: "party" }
 }
 
 /** What to say over the rules this tab kept unsaved. Undefined when they are what is in force. */
@@ -73,7 +90,8 @@ function unsavedNotice(
 /**
  * Who gets what, on its own: a card in the chat, or full size on its page. `params.review` "1"
  * opens the list of what the newest defaults would open; `params.thing` and `params.party` open
- * the editor on one rule, also while new defaults wait. It says no title, because what holds it does.
+ * the editor on one rule, and `params.party` alone on that party, also while new defaults wait. It
+ * says no title, because what holds it does.
  */
 export default function AccessCard({
   params,
@@ -268,7 +286,7 @@ export default function AccessCard({
             }
             onRetry={() => {
               setLoad({ status: "loading" })
-              setAttempt((n) => n + 1)
+              readAgain()
             }}
           />
         </div>

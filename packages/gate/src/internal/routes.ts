@@ -58,7 +58,8 @@ import type { DriveReader } from "./proton-drive/reader"
 import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
 import { inferenceRoute } from "./inference/routes"
-import type { RemoteInference } from "./inference/proxy"
+import type { InferenceVendor } from "@eido/schemas"
+import type { OutsideInference } from "./inference/outside"
 import { messagesRoute } from "./messages/routes"
 import type { MessagesReader } from "./messages/reader-client"
 import { messagesSendRefusal } from "./messages/refusal"
@@ -66,6 +67,7 @@ import type { MessagesSendRefusalCode } from "./messages/refusal"
 import type { SupervisorClient } from "./supervisor-client"
 import type { Vault } from "./vault/vault"
 import type { WebAuthnConfig } from "./webauthn"
+import { accessInForce } from "./access/in-force"
 import type { AssistantWork } from "./assistant/work"
 
 // The gate's routes. The data-plane listener serves the intent API (propose, and three
@@ -92,8 +94,10 @@ export type GateState = {
   google?: GoogleConnect
   /** The vault that holds the vendor keys (#1056); the control listener sets and removes them. */
   vault?: Vault
-  /** `POST /inference/remote` (#1056); absent, the route answers 503. */
-  inference?: RemoteInference
+  /** Finds a vendor's key for one call: in the vault, or where the owner signed it is. */
+  vendorKey?: (vendor: InferenceVendor) => Promise<string | undefined>
+  /** `POST /inference/outside` (ADR 0012); absent, the route answers 503. */
+  outside?: OutsideInference
   /** The Messages reader client (#1147); absent, the Messages routes answer 503. */
   messages?: MessagesReader
   /** The stack supervisor's client (ADR 0009); `GET /settings/stack` reads through it. */
@@ -516,6 +520,16 @@ export function dataPlaneHandler(
     if (messagesReply !== undefined) return messagesReply
     const settingsReply = await settingsDataRoute(request, state)
     if (settingsReply !== undefined) return settingsReply
+    // What core goes by when it gathers a question's items for an AI outside eido (ADR 0012).
+    if (request.method === "GET" && request.path === "/access/rules")
+      return {
+        status: 200,
+        body: accessInForce(
+          state.db,
+          state.policy.sensitivity,
+          new Date().toISOString()
+        ),
+      }
     if (request.method === "POST" && request.path === "/intents") {
       return proposeRoute(request, state, execute)
     }

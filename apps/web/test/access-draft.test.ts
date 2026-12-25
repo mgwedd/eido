@@ -1,11 +1,14 @@
 import { describe, expect, test } from "vitest"
 import {
   ACCESS_AREAS,
+  ACCESS_WHENS,
+  accessRulesProblem,
   decide,
   groupAreas,
   opensAccess,
   validateGateAccessRules,
   type AccessArea,
+  type AccessWhen,
   type GateAccessRules,
 } from "@eido/schemas"
 import { adviceFor } from "../lib/access/advice"
@@ -16,6 +19,7 @@ import {
   closePair,
   decidedBy,
   drawLine,
+  graphParties,
   levelAt,
   levelText,
   lineOf,
@@ -28,11 +32,13 @@ import {
   saveStrength,
   setAct,
   setReading,
+  setWhen,
   shownExtras,
   sourceWords,
   stillGives,
   stopArea,
   toggleArea,
+  whenLimit,
   withSuggestion,
 } from "../lib/access/draft"
 import { nextDraft, startDraft } from "../lib/access/state"
@@ -232,7 +238,8 @@ describe("places and names", () => {
 
   test("eido shows only what it may do, and a party nobody listed is one outside", () => {
     const rules = accessRules({ lines: [{ ...EMAIL, party: "other", act: 1 }] })
-    const [eido, claude, other] = partiesOf(rules)
+    const [eido, claude, ...rest] = partiesOf(rules)
+    const other = rest.at(-1)
     expect(other).toEqual({
       id: "other",
       name: "other",
@@ -246,6 +253,176 @@ describe("places and names", () => {
     expect(
       claude && levelText(claude, levelAt(rules, place, "claude"), "todos")
     ).toBe("Every word · some without asking")
+  })
+})
+
+describe("a model eido can ask", () => {
+  const ON_EMAIL = { thing: "area:email", party: "anthropic" }
+  const asked = (when?: AccessWhen, see = 45): GateAccessRules =>
+    accessRules({
+      lines: [
+        {
+          ...ON_EMAIL,
+          see,
+          hide: ["numbers"],
+          ...(when === undefined ? {} : { when }),
+        },
+      ],
+    })
+
+  test("invariant: no line drawn, closed or changed for one says that it may act, and only such a line says when", () => {
+    const drawn = drawLine(bare(0), ON_EMAIL, "email")
+    expect(lineOf(drawn, ON_EMAIL)).toEqual({
+      ...ON_EMAIL,
+      see: 15,
+      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+    })
+    const closed = closePair(asked("first"), ON_EMAIL, true)
+    expect(lineOf(closed, ON_EMAIL)).toEqual({
+      ...ON_EMAIL,
+      see: 0,
+      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+    })
+    expect(setAct(asked("only"), ON_EMAIL, 2, "email")).toEqual(asked("only"))
+    expect(setWhen(bare(), EMAIL, "first", "email")).toEqual(bare())
+    const claude = setReading(
+      bare(),
+      EMAIL,
+      { see: 60, hide: [], when: "first" },
+      "email"
+    )
+    for (const rules of [drawn, closed, claude])
+      expect(accessRulesProblem(rules)).toBeUndefined()
+  })
+
+  test("when it is asked stays through every other change of its line", () => {
+    const more = setReading(
+      asked("only"),
+      ON_EMAIL,
+      { see: 80, hide: [] },
+      "email"
+    )
+    expect(lineOf(more, ON_EMAIL)).toEqual({
+      ...ON_EMAIL,
+      see: 80,
+      hide: [],
+      when: "only",
+    })
+    expect(resetPart(asked("only"), ON_EMAIL, "act")).toEqual(asked("only"))
+    expect(resetPart(asked("only"), ON_EMAIL, "reading").lines).toEqual([])
+  })
+
+  test("the usual choice is written as nothing at all", () => {
+    expect(setWhen(asked("first"), ON_EMAIL, "fails", "email")).toEqual(asked())
+  })
+
+  test("a closer line starts from when it is asked on screen", () => {
+    const pair = { thing: "group:garden", party: "anthropic" }
+    const closer = setReading(
+      asked("first"),
+      pair,
+      { see: 30, hide: [] },
+      "email"
+    )
+    expect(lineOf(closer, pair)).toMatchObject({ see: 30, when: "first" })
+  })
+
+  test("invariant: a sender anyone can be never has it asked sooner", () => {
+    const rules = saveGroup(asked(), NEW)
+    const pair = { thing: "group:new", party: "anthropic" }
+    expect(whenLimit(rules, pair, "email")).toEqual({
+      choices: ["fails"],
+      why: "The rest are off. Anyone can be this, so it’s asked no more than your Email rule says.",
+    })
+    expect(
+      lineOf(setWhen(rules, pair, "only", "email"), pair)
+    ).not.toHaveProperty("when")
+    expect(whenLimit(rules, ON_EMAIL, "email")).toEqual({
+      choices: ["fails", "first", "only"],
+    })
+  })
+
+  test("invariant: for a sender anyone can be, exactly the choices that stay as picked are on", () => {
+    const pair = { thing: "group:new", party: "anthropic" }
+    const on = { fails: 1, first: 2, only: 3 }
+    for (const area of ACCESS_WHENS) {
+      const rules = saveGroup(asked(area), NEW)
+      const { choices, why } = whenLimit(rules, pair, "email")
+      expect(choices).toHaveLength(on[area])
+      expect(why === undefined).toBe(area === "only")
+      for (const when of ACCESS_WHENS) {
+        const next = setWhen(rules, pair, when, "email")
+        const { when: now = "fails" } = levelAt(
+          next,
+          placeOf(next, pair.thing, "email"),
+          pair.party
+        )
+        expect(now === when, `${when} under ${area}`).toBe(
+          choices.includes(when)
+        )
+        // It never opens anything, so no choice there takes the passkey.
+        expect(saveStrength({ verified: true }, changesOf(rules, next))).toBe(
+          "tap"
+        )
+      }
+    }
+  })
+
+  test("a change of when alone is signed when it is asked more, and a tap when less", () => {
+    const comesTo = (from: AccessWhen, to: AccessWhen) =>
+      changesOf(asked(from), asked(to)).map((change) =>
+        saveStrength({ verified: true }, [change])
+      )
+    expect(comesTo("fails", "first")).toEqual(["passkey"])
+    // In place of the Mac it is asked every time. Before it, a chat that goes on stays on the Mac.
+    expect(comesTo("first", "only")).toEqual(["passkey"])
+    expect(comesTo("fails", "only")).toEqual(["passkey"])
+    expect(comesTo("only", "first")).toEqual(["tap"])
+    expect(comesTo("first", "fails")).toEqual(["tap"])
+    expect(comesTo("first", "first")).toEqual([])
+  })
+
+  test("stopping an area closes every rule of one, says nothing of acting, and ends no one else's to-dos", () => {
+    const rules = accessRules({
+      lines: [
+        { ...ON_EMAIL, see: 45, hide: [], when: "first" },
+        { ...ON_GARDEN, ...{ party: "anthropic" }, see: 100, hide: [] },
+        { ...EMAIL, see: 45, hide: [], act: 1 },
+      ],
+    })
+    const stopped = stopArea(rules, { party: "anthropic", area: "email" })
+    const closed = {
+      party: "anthropic",
+      see: 0,
+      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+    }
+    expect(stopped.lines).toEqual([
+      { ...closed, thing: "area:email" },
+      { party: "anthropic", thing: "group:garden", see: 100, hide: [] },
+      { ...EMAIL, see: 45, hide: [], act: 1 },
+      { ...closed, thing: "group:email/garden" },
+    ])
+    expect(accessRulesProblem(stopped)).toBeUndefined()
+    // It changes nothing anyway, so a stop to its changes is no change of the rules.
+    const todos = { party: "anthropic", area: "todos" as const }
+    expect(
+      stopArea(rules, todos, { what: "changes", carried: true })
+    ).toMatchObject({ lines: rules.lines })
+    expect(stopArea(rules, todos, { carried: true })).not.toHaveProperty(
+      "linesOnly"
+    )
+  })
+
+  test("is on the graph once something names it, opens to it or picks it", () => {
+    const drawn = (layers: GateAccessRules[], selected = "claude"): string[] =>
+      graphParties(partiesOf(...layers), layers, selected).map(({ id }) => id)
+    expect(drawn([bare()])).toEqual(["eido", "claude"])
+    expect(drawn([bare()], "gemini")).toEqual(["eido", "claude", "gemini"])
+    // Closed in the draft and open in what is in force, or the other way round.
+    expect(drawn([asked(), bare()])).toContain("anthropic")
+    expect(drawn([bare(), asked("fails", 0)])).toContain("anthropic")
+    const widest = { ...bare(5), edition: 2 }
+    expect(drawn([widest])).toEqual(["eido", "claude", "apple"])
   })
 })
 
@@ -502,6 +679,27 @@ describe("advice", () => {
     // That it leaves the Mac is said beside the passkey.
     ["a summary of mail", "area:email", "claude", 45, undefined],
     ["a sender that only takes away", "group:new", "claude", 45, undefined],
+    [
+      "a model eido can ask, as for anyone outside",
+      "area:docs",
+      "openai",
+      100,
+      undefined,
+    ],
+    [
+      "other people's words, for such a model",
+      "area:texts",
+      "openai",
+      45,
+      "These are other people’s words too. It’s your choice.",
+    ],
+    [
+      "Apple's model, which may be on the Mac and may not",
+      "area:texts",
+      "apple",
+      45,
+      "These are other people’s words too. It’s your choice.",
+    ],
   ])("%s", (_, thing, party, see, text) => {
     const rules = saveGroup(bare(), NEW)
     expect(adviceFor(rules, { thing, party }, { see })).toBe(text)

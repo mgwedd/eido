@@ -165,11 +165,15 @@ export function noMatchLabel(
   return `No match found for "${term}" in ${thread.name} (${documentsLabel(thread.scope.documentCount)}).`
 }
 
+type CoreTurn = CoreApiConversationGet["turns"][number]
+
 /** A turn read back from core: its text only, since a stored turn keeps no citations or counts. */
-export type StoredTurn = {
+export type StoredTurn = Pick<CoreTurn, "route" | "readBy" | "alsoAsked"> & {
   id: string
   role: "user" | "assistant"
   text: string
+  /** It was answered from the owner's own items. */
+  cites: boolean
 }
 
 export function storedTurns(
@@ -178,7 +182,19 @@ export function storedTurns(
   return conversation.turns.flatMap((turn) =>
     turn.role === "summary"
       ? []
-      : [{ id: turn.id, role: turn.role, text: turn.text }]
+      : [
+          {
+            id: turn.id,
+            role: turn.role,
+            text: turn.text,
+            cites: turn.sources.length > 0,
+            ...(turn.route === undefined ? {} : { route: turn.route }),
+            ...(turn.readBy === undefined ? {} : { readBy: turn.readBy }),
+            ...(turn.alsoAsked === undefined
+              ? {}
+              : { alsoAsked: turn.alsoAsked }),
+          },
+        ]
   )
 }
 

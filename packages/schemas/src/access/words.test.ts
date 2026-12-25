@@ -6,6 +6,7 @@ import {
   ACCESS_HIDES,
   dialLevel,
   KIND_ACCESS,
+  LEAST_TO_ASK,
   mostAct,
 } from "./model"
 import {
@@ -19,6 +20,7 @@ import {
   shortLevelWords,
   seeWords,
   sentenceText,
+  thingWords,
 } from "./words"
 
 const group = (
@@ -45,6 +47,57 @@ const say = (
   )
 
 describe("ruleSentence", () => {
+  it("says when an AI model is asked, and never that it may change something", () => {
+    const say = (when?: "fails" | "first" | "only", see = 100) =>
+      sentenceText(
+        ruleSentence(
+          {
+            party: "anthropic",
+            thing: "area:email",
+            see,
+            hide: ["numbers"],
+            act: 0,
+            ...(when === undefined ? {} : { when }),
+          },
+          []
+        )
+      )
+    expect(say()).toBe(
+      "Anthropic gets every word of email about any topic from anyone, with account numbers hidden, and eido asks it only when my Mac’s answer isn’t good enough."
+    )
+    expect(say("fails")).toBe(say())
+    expect(say("first")).toMatch(/before my Mac, which answers if it can’t\.$/)
+    expect(say("only")).toMatch(/in place of my Mac\.$/)
+    expect(say("first", 0)).toBe(
+      "Anthropic gets nothing from email about any topic from anyone."
+    )
+  })
+
+  it("never says that a model which gets only a count is asked", () => {
+    const parts = (see: number) =>
+      ruleSentence(
+        {
+          party: "openai",
+          thing: "area:email",
+          see,
+          hide: [],
+          act: 0,
+          when: "only",
+        },
+        []
+      )
+    const count = parts(LEAST_TO_ASK - 1)
+    expect(sentenceText(count)).toBe(
+      "OpenAI gets only a count of email about any topic from anyone, with nothing else hidden, and eido doesn’t ask it."
+    )
+    expect(count.some((part) => "blank" in part && part.blank === "when")).toBe(
+      false
+    )
+    expect(sentenceText(parts(LEAST_TO_ASK))).toMatch(
+      /and eido asks it in place of my Mac\.$/
+    )
+  })
+
   it.each([
     [
       "area:email",
@@ -264,5 +317,37 @@ describe("short words", () => {
     expect(hideInWords(["amounts", "numbers"])).toBe(
       "account numbers and amounts"
     )
+  })
+})
+
+describe("words", () => {
+  const group = (rest: Partial<GateAccessGroup>): GateAccessGroup => ({
+    id: "bank",
+    kind: "company",
+    name: "The bank",
+    match: ["bank.example"],
+    about: "",
+    areas: [],
+    ...rest,
+  })
+  const groups = [
+    group({}),
+    group({ id: "boats", kind: "topic", name: "Boats", match: [] }),
+    group({ id: "new", kind: "sender", name: "Someone new" }),
+  ]
+
+  it.each([
+    ["dial", "the main dial"],
+    ["area:docs", "your rule for documents"],
+    ["item:email", "your rule for one item in email"],
+    ["item:email:message-1", "your rule for one item in email"],
+    ["group:bank", "your rule for The bank"],
+    ["group:email/bank", "your rule for The bank in email"],
+    ["group:email/boats+new", "your rule for Boats from someone new in email"],
+    ["group:gone", "an earlier rule"],
+    ["group:boats+gone", "an earlier rule"],
+    ["area:elsewhere", "an earlier rule"],
+  ])("name what decided, %s, as %s", (thing, words) => {
+    expect(thingWords(thing, groups)).toBe(words)
   })
 })

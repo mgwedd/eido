@@ -15,6 +15,7 @@ import {
   summaryKey,
   topicsIn,
   unitNamesSensitive,
+  wordsOf,
 } from "./rules"
 import type { AccessLayers } from "./rules"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
@@ -333,13 +334,7 @@ export function createAhead(deps: AheadDeps): Ahead {
 
   return {
     learn(access) {
-      if ("terms" in access)
-        words = {
-          terms: Object.fromEntries(
-            access.terms.map((one) => [one.subject, one.words])
-          ),
-          flags: access.patterns ?? [],
-        }
+      if ("terms" in access) words = wordsOf(access)
       const told = JSON.stringify([access.layers, words])
       if (told === known) return
       known = told

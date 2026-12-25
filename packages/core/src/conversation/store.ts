@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { AskRoute } from "@eido/schemas"
+import { validateAskReader } from "@eido/schemas"
+import type { AskReader, AskRoute } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { deriveDigestFingerprint, fingerprintTurns } from "./fingerprint"
 import type { SummaryStart } from "./compact"
@@ -37,7 +38,7 @@ export interface ConversationStore {
   getConversation(conversationId: string): ConversationInfo | undefined
   /**
    * Add a raw turn, once. It is never edited or deleted. Creates the conversation on its first
-   * turn. An assistant turn may carry the `route` Ask took.
+   * turn. An assistant turn may carry the `route` Ask took, who wrote it and who else was sent items for it.
    */
   appendTurn(conversationId: string, turn: RawTurn): Promise<void>
   /** The raw turns of a conversation in order; empty when it does not exist. */
@@ -105,8 +106,22 @@ const ROUTES = [
   "chat",
 ] as const satisfies readonly AskRoute[]
 
+function reader(value: unknown): AskReader[] {
+  const checked = validateAskReader(value)
+  return checked.ok ? [checked.value] : []
+}
+
+/** The readers a column holds, one or a list of them. */
+function readReaders(json: unknown): AskReader[] {
+  if (typeof json !== "string") return []
+  const parsed: unknown = JSON.parse(json)
+  return Array.isArray(parsed) ? parsed.flatMap(reader) : reader(parsed)
+}
+
 function toTurn(row: Record<string, unknown>): RawTurn {
   const route = ROUTES.find((r) => r === row["route"])
+  const [readBy] = readReaders(row["read_by_json"])
+  const alsoAsked = readReaders(row["also_asked_json"])
   return {
     id: String(row["id"]),
     role: row["role"] === "assistant" ? "assistant" : "user",
@@ -114,10 +129,13 @@ function toTurn(row: Record<string, unknown>): RawTurn {
     at: String(row["at"]),
     sources: readSources(String(row["sources_json"])),
     ...(route === undefined ? {} : { route }),
+    ...(readBy === undefined ? {} : { readBy }),
+    ...(alsoAsked.length === 0 ? {} : { alsoAsked }),
   }
 }
 
-const TURN_COLUMNS = "id, role, text, at, sources_json, route"
+const TURN_COLUMNS =
+  "id, role, text, at, sources_json, route, read_by_json, also_asked_json"
 
 function toConversation(row: Record<string, unknown>): ConversationInfo {
   const collectionId = row["collection_id"]
@@ -276,7 +294,7 @@ export function createConversationStore(
             .get(conversationId)?.["next"] ?? 0
         )
         db.prepare(
-          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json, route) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json, route, read_by_json, also_asked_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).run(
           turn.id,
           conversationId,
@@ -285,7 +303,9 @@ export function createConversationStore(
           turn.text,
           turn.at,
           JSON.stringify(turn.sources),
-          turn.route ?? null
+          turn.route ?? null,
+          turn.readBy === undefined ? null : JSON.stringify(turn.readBy),
+          turn.alsoAsked === undefined ? null : JSON.stringify(turn.alsoAsked)
         )
         db.prepare(
           "UPDATE conversations SET last_activity_at = ? WHERE id = ?"

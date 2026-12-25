@@ -11,6 +11,7 @@ import {
   areasInWords,
   AREA_WORDS,
   groupAreas,
+  isModelParty,
   mostAct,
   parseThing,
   possibleAreas,
@@ -306,7 +307,8 @@ function RuleDetails({
     <>
       {party.reads ? (
         <AccessBench
-          key={`${selection.thing} ${area}`}
+          // Another party's answer never shows under this one's name.
+          key={`${party.id} ${selection.thing} ${area}`}
           rules={draft}
           thing={selection.thing}
           area={area}
@@ -493,9 +495,11 @@ export function AccessGuide({
   const party = parties.find((one) => one.id === pick.party) ?? props.party
   const title =
     TITLES[step - 1] ??
-    (party.reads
-      ? `How much should ${party.name} get, and do?`
-      : `What may ${party.name} do?`)
+    (isModelParty(party.id)
+      ? `How much should ${party.name} get, and when?`
+      : party.reads
+        ? `How much should ${party.name} get, and do?`
+        : `What may ${party.name} do?`)
   const topics = draft.groups.filter((group) => group.kind === "topic")
   // Where a party neither gets nor does anything, there would be nothing to set.
   const areas = ACCESS_AREAS.filter(

@@ -138,6 +138,13 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/ask\/leanings\/reset$/,
     anyOf: ["ask:query"],
   },
+  // Which AIs outside eido can be asked is shown beside the rules that open something to them, and
+  // both are the owner's.
+  {
+    methods: ["GET"],
+    path: /^\/ask\/readers$/,
+    anyOf: ["approval:decide"],
+  },
   // A voice turn is an ask: it runs no write, and its proposals still need the owner's signature.
   { methods: ["POST"], path: /^\/voice\/turn$/, anyOf: ["ask:query"] },
   { methods: ["POST"], path: /^\/replies\/draft$/, anyOf: ["draft:create"] },

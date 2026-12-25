@@ -73,6 +73,12 @@ export type MaskOptions = Pick<SensitiveWords, "terms"> & {
   /** The owner's own patterns, by name. */
   patterns?: Readonly<Record<string, string>>
   /**
+   * What to write for a detail found whole, so that it can be put back into an answer. Without it,
+   * and for a password, a code or a guess at where something starts and ends, the reader gets only
+   * the kind of thing that was there.
+   */
+  standIn?: (label: PrivateLabel, value: string) => string
+  /**
    * A hidden amount or date gets its label only where this asks for it: those are mostly left out,
    * and a reader who needs them back asks.
    */
@@ -543,6 +549,18 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
     if (stretch.at > at) out.push({ text: text.slice(at, stretch.at) })
     const last = out.at(-1)
     if (
+      options.standIn !== undefined &&
+      stretch.label !== undefined &&
+      stretch.kind !== "secret" &&
+      stretch.kind !== "sensitive"
+    )
+      out.push({
+        text: options.standIn(
+          stretch.label,
+          stretch.given?.value ?? stretch.value
+        ),
+      })
+    else if (
       last === undefined ||
       !("hidden" in last) ||
       last.hidden !== stretch.kind

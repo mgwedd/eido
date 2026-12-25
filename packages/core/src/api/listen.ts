@@ -127,6 +127,8 @@ export type CoreApiOptions = {
   mail?: MailDeps
   /** The access test bench behind `POST /access/try`; unset without a local model. */
   tryAccess?: ApiDeps["tryAccess"]
+  /** Which AIs outside eido core can ask, behind `GET /ask/readers`. */
+  askReaders?: ApiDeps["askReaders"]
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
   collections?: CollectionDeps
   /**
@@ -204,6 +206,9 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       ...(options.tryAccess === undefined
         ? {}
         : { tryAccess: options.tryAccess }),
+      ...(options.askReaders === undefined
+        ? {}
+        : { askReaders: options.askReaders }),
       ...(options.collections === undefined
         ? {}
         : { collections: options.collections }),

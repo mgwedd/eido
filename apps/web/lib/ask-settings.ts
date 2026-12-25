@@ -1,18 +1,13 @@
 import {
-  validateGateInferenceRoutes,
-  validateGateInferenceRoutesPrepared,
-  validateGateInferenceRoutesSaved,
   validateGateSettingsTools,
   validateGateSettingsToolsPrepared,
   validateGateSettingsToolsSaved,
   type AccessConfirm,
   type AskSettingsProposal,
-  type GateInferenceRoutes,
   type GateSettingsTools,
   type GateSettingsToolsPrepared,
 } from "@eido/schemas"
 import { canonicalize, sha256 } from "@/lib/approval/canonical"
-import { checkedRoutes } from "@/lib/admin/inference"
 import { controlChallenge, submitControl } from "@/lib/admin/control"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import {
@@ -24,25 +19,17 @@ import {
   type NarrowTarget,
   type NarrowValues,
 } from "@/lib/narrow"
-import {
-  routeChanges,
-  toolChanges,
-  type SettingChange,
-} from "@/lib/settings-changes"
+import { toolChanges, type SettingChange } from "@/lib/settings-changes"
 
 // Settings proposals from the Ask panel (issues 1163 and 1192, ADR 0015). Core only proposes; this
 // device runs the ceremony. A tool-limit change is a `policy.set` on target `settings-tools` over
-// the whole table, and an inference route change one on target `inference-routes` over the whole
-// bucket list: each is prepared by the gate, checked here, and signed with the passkey. A folder
+// the whole table: prepared by the gate, checked here, and signed with the passkey. A folder
 // change is reviewed and signed on the folder review page, which shows the folders the Mac finds;
 // a manifest re-pin is signed on the Connections card. Both already run those ceremonies.
 
 const TOOLS_PATH = "/permissions/tools"
-const ROUTES_PATH = "/inference/routes"
 const TOOLS_PREPARE_PATH = "/permissions/tools/prepare"
 const TOOLS_COMPLETE_PATH = "/permissions/tools/complete"
-const ROUTES_PREPARE_PATH = "/inference/routes/prepare"
-const ROUTES_COMPLETE_PATH = "/inference/routes/complete"
 
 /**
  * What saving a setting came to. `closed`: it only took something away and is in force, unsigned.
@@ -115,45 +102,14 @@ export async function signToolLimits(
   return failedOutcome(saved)
 }
 
-/** The same for the proposed bucket list. */
-export async function signInferenceRoutes(
-  payload: GateInferenceRoutes,
-  replaces: string
-): Promise<ToolLimitOutcome> {
-  const prepared = await callGate(
-    ROUTES_PREPARE_PATH,
-    validateGateInferenceRoutesPrepared,
-    { method: "POST", body: { routes: payload, replaces } }
-  )
-  if (prepared.kind !== "ok") return failedOutcome(prepared)
-  if (!(await checkedRoutes(payload, prepared.value)))
-    return { status: "mismatch" }
-  const routes = prepared.value.routes
-  const saved = await submitControl(
-    prepared.value,
-    ROUTES_COMPLETE_PATH,
-    validateGateInferenceRoutesSaved,
-    () => ({ routes }),
-    "authorization"
-  )
-  if (saved.kind === "ok") return { status: "saved" }
-  if (saved.kind === "cancelled") return { status: "cancelled" }
-  return failedOutcome(saved)
-}
-
 type Ceremony = AskSettingsProposal["ceremony"]
 
-/** A ceremony this card signs itself: the ones it can check whole on this device. */
-export type CardCeremony = Extract<
-  Ceremony,
-  { target: "settings-tools" | "inference-routes" }
->
+/** A ceremony this card signs itself: the one it can check whole on this device. */
+export type CardCeremony = Extract<Ceremony, { target: "settings-tools" }>
 
 export function signedOnCard(ceremony: Ceremony): ceremony is CardCeremony {
   return (
-    ceremony.purpose === "policy.set" &&
-    (ceremony.target === "settings-tools" ||
-      ceremony.target === "inference-routes")
+    ceremony.purpose === "policy.set" && ceremony.target === "settings-tools"
   )
 }
 
@@ -184,46 +140,24 @@ export type ProposalChange =
   | { status: "same" }
   | { status: "unread"; outcome: ToolLimitOutcome }
 
-async function changeFrom<T>(
-  now: GateOutcome<T>,
-  replaces: string,
-  compare: (inForce: T) => {
-    changes: readonly SettingChange[]
-    strength: AccessConfirm
-  }
-): Promise<ProposalChange> {
-  if (now.kind !== "ok")
-    return { status: "unread", outcome: failedOutcome(now) }
-  if ((await settingHash(now.value)) !== replaces) return { status: "stale" }
-  const change = compare(now.value)
-  return change.changes.length === 0
-    ? { status: "same" }
-    : { status: "ready", ...change }
-}
-
 /** Reads the list in force and compares the card's payload with it, never what core says of it. */
 export async function proposalChange(
   ceremony: CardCeremony,
   signal?: AbortSignal
 ): Promise<ProposalChange> {
-  if (ceremony.target === "settings-tools") {
-    const { target, payload, replaces } = ceremony
-    const now = await callGate(TOOLS_PATH, validateGateSettingsTools, {
-      signal,
-    })
-    return changeFrom(now, replaces, (inForce) => ({
-      changes: toolChanges(inForce, payload),
-      strength: changeStrength(target, inForce, payload),
-    }))
-  }
   const { target, payload, replaces } = ceremony
-  const now = await callGate(ROUTES_PATH, validateGateInferenceRoutes, {
-    signal,
-  })
-  return changeFrom(now, replaces, (inForce) => ({
-    changes: routeChanges(inForce, payload),
-    strength: changeStrength(target, inForce, payload),
-  }))
+  const now = await callGate(TOOLS_PATH, validateGateSettingsTools, { signal })
+  if (now.kind !== "ok")
+    return { status: "unread", outcome: failedOutcome(now) }
+  if ((await settingHash(now.value)) !== replaces) return { status: "stale" }
+  const changes = toolChanges(now.value, payload)
+  return changes.length === 0
+    ? { status: "same" }
+    : {
+        status: "ready",
+        changes,
+        strength: changeStrength(target, now.value, payload),
+      }
 }
 
 /**
@@ -237,13 +171,9 @@ export async function signProposal(
   const now = await proposalChange(ceremony)
   if (now.status === "unread") return now.outcome
   if (now.status !== "ready") return { status: "stale" }
-  if (ceremony.target === "settings-tools")
-    return strength === "tap"
-      ? closeSetting(ceremony.target, ceremony.payload, ceremony.replaces)
-      : signToolLimits(ceremony.payload, ceremony.replaces)
   return strength === "tap"
     ? closeSetting(ceremony.target, ceremony.payload, ceremony.replaces)
-    : signInferenceRoutes(ceremony.payload, ceremony.replaces)
+    : signToolLimits(ceremony.payload, ceremony.replaces)
 }
 
 /** The outcome for a gate answer that was not a save. Shared with the pages of signed settings. */

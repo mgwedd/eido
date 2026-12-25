@@ -6,7 +6,7 @@ import { openIndex } from "../index/schema"
 import { ask } from "./ask"
 import { answerReply, planReply, scripted } from "./ask.test-support"
 import type { Scripted } from "./ask.test-support"
-import type { AskDeps } from "./types"
+import type { AskDeps, AskOutside } from "./types"
 
 // Synthetic threads only; the model is a scripted stub server and the digest service a fake that
 // returns the digest each test stores.
@@ -107,6 +107,40 @@ describe("a broad question over a thread with a digest", () => {
     // A summary is context only: nothing but a raw passage carries a citable tag.
     expect(prompt).toContain("not quotable")
     expect(prompt).not.toContain("\n[M2] gmail")
+  })
+
+  test("asks nobody outside ahead of the Mac when it has a digest line, which is in no item", async () => {
+    thread()
+    const asked: string[] = []
+    const outside: AskOutside = {
+      open: () =>
+        Promise.resolve({
+          before: () => {
+            asked.push("before")
+            return Promise.resolve(undefined)
+          },
+          after: () => {
+            asked.push("after")
+            return Promise.resolve(undefined)
+          },
+          sent: [],
+        }),
+    }
+    const askWith = async (digest: Digest | { status: "absent" }) => {
+      asked.length = 0
+      model = await scripted([planReply(PLAN), answerReply("No match found.")])
+      await ask(
+        "Summarize the deposit discussion",
+        deps(model, digest, { outside })
+      )
+      await model.server.close()
+      model = undefined
+      return [...asked]
+    }
+    expect(
+      await askWith(storedDigest("Crew scheduling was discussed", "z-m0"))
+    ).toEqual(["after"])
+    expect(await askWith({ status: "absent" })).toEqual(["before", "after"])
   })
 
   test("an existence-style question puts raw passages ahead of a digest that says never", async () => {

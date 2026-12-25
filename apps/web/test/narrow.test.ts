@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { GateInferenceRoutes, GatePassSettings } from "@eido/schemas"
+import type { GatePassSettings } from "@eido/schemas"
 import { changeStrength } from "@/lib/narrow"
 
 const folder = (id: string, name = id) => ({ id, name, token: "TOKEN1" })
@@ -88,21 +88,5 @@ describe("changeStrength", () => {
     expect(
       strength({ ...before, keys: [{ ...key("lumo"), field: "other" }] })
     ).toBe("passkey")
-  })
-
-  it("does not call a reordered route list closing", () => {
-    const bucket = (
-      name: string,
-      kind: "ask.plan" | "ask.answer"
-    ): GateInferenceRoutes["buckets"][number] => ({
-      name,
-      kinds: [kind],
-      provider: "local",
-    })
-    const [a, b] = [bucket("a", "ask.plan"), bucket("b", "ask.answer")]
-    const strength = (buckets: GateInferenceRoutes["buckets"]) =>
-      changeStrength("inference-routes", { buckets: [a, b] }, { buckets })
-    expect(strength([b])).toBe("tap")
-    expect(strength([b, a])).toBe("passkey")
   })
 })

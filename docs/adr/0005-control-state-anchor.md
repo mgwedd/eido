@@ -59,7 +59,7 @@ Taking access away no longer needs a passkey. This relaxes "verify a fresh owner
 - **The snapshot** covers the rows in a field that is present only when there is one, so records written before this keep their hashes.
 - **What fails.** A row the gate did not write, one that is gone while its audit row says it was written, one tied to an older signature, or one whose value or hash changed does not verify. The target is then as closed as a value whose signature does not verify. A restored older database is refused, as for signed values.
 - **What ends it.** A new signature on the target deletes its row in the same transaction. A signature may drop only the row of the target it signs.
-- **Targets.** `access-rules`, `file-roots`, `messages-conversations`, `inference-routes`, `settings-tools`, `proton-drive` and `proton-pass`. A target takes part only when its code says what "less" means; every other one still needs a signature for any change.
+- **Targets.** `access-rules`, `file-roots`, `messages-conversations`, `settings-tools`, `proton-drive` and `proton-pass`. A target takes part only when its code says what "less" means; every other one still needs a signature for any change.
 - **Approvals are apart.** A tap that approves one change to a to-do or a file is in `tap_approvals`. It is not control state and gives no authority over any other change.
 - **A newer database is refused.** From here on, an eido older than the database does not open it, because it would not know what was closed. The eido from before this amendment has no such check. It reads a record that covers a closing or signed rules as one that does not match, and gives nobody anything.
 

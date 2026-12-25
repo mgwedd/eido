@@ -2,7 +2,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { decide } from "@eido/schemas"
+import { decide, MODEL_PARTIES } from "@eido/schemas"
 import type { AccessArea, GateAccessLine, GateAccessRules } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { append } from "../audit"
@@ -606,6 +606,11 @@ describe("partiesIn", () => {
   it("names the parties eido knows and every one with a line", () => {
     expect(
       partiesIn([rules([line("area:docs", { act: 0 }, "vendor:one")])])
-    ).toEqual(["eido", "claude", "vendor:one"])
+    ).toEqual([
+      "eido",
+      "claude",
+      ...MODEL_PARTIES.map(({ id }) => id),
+      "vendor:one",
+    ])
   })
 })

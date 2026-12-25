@@ -33,9 +33,9 @@ export const PROPOSAL_ANSWER = "Review the proposed change below."
 // Nouns of the settings the toolkit reads or proposes changes to, or names the place to change,
 // and verbs that change one.
 const SETTINGS_NOUN =
-  /\b(?:settings_read|stack_settings_read|inference_capabilities_read|model_profiles_read|tool_limit_prepare|connector_pin_prepare|inference_routes_read|inference_route_prepare|file_roots_read|file_root_prepare|settings?|connectors?|manifests?|re-?pin(?:ned|ning)?|passkeys?|device keys?|push (?:notifications?|subscriptions?)|permission tiers?|permissions|tool limits?|approval levels?|settings tools?|inference(?: routes?| buckets?)?|routing|model routes?|buckets?|local model|model profiles?|remote models?|file roots?|allowed folders?|approved folders?|stack\.env|api keys?|vendor keys?|client secrets?|app passwords?|recovery (?:code|kit|phrase)s?)\b/iu
+  /\b(?:settings_read|stack_settings_read|inference_capabilities_read|model_profiles_read|tool_limit_prepare|connector_pin_prepare|file_roots_read|file_root_prepare|settings?|connectors?|manifests?|re-?pin(?:ned|ning)?|passkeys?|device keys?|push (?:notifications?|subscriptions?)|permission tiers?|permissions|tool limits?|approval levels?|settings tools?|inference|local model|model profiles?|(?:remote|outside) (?:ais?|models?)|file roots?|allowed folders?|approved folders?|stack\.env|api keys?|vendor keys?|client secrets?|app passwords?|recovery (?:code|kit|phrase)s?)\b/iu
 const SETTINGS_VERB =
-  /\b(?:turn (?:on|off)|switch (?:on|off)|enabled?|disabled?|enabling|disabling|re-?pin|change|configure|set|update|rotate|replace|add|allow|remove|move|route)\b/iu
+  /\b(?:turn (?:on|off)|switch (?:on|off)|enabled?|disabled?|enabling|disabling|re-?pin|change|configure|set|update|rotate|replace|add|allow|remove|move)\b/iu
 const SETTINGS_QUESTION =
   /\b(?:what does|what is|how do i|how can i|which|why is|is)\b/iu
 /**

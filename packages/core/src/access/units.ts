@@ -1,9 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  MOST_PLACE,
   SPELLED_FROM,
   searchWords,
   secretsOf,
   soundex,
+  withoutPlace,
   wordsHeld,
 } from "@eido/schemas"
 import type { AccessArea } from "@eido/schemas"
@@ -84,6 +86,7 @@ export interface AccessUnit {
   who?: string
   /** Every name known on it, for hiding them. */
   names: readonly string[]
+  /** Its date. A to-do has none: the day it is due stands in its text. */
   when?: string
   /** Its whole title. No more than `MAX_ABOUT` of it is given to anyone. */
   about?: string
@@ -93,11 +96,15 @@ export interface AccessUnit {
   length: number
   /** `text` is only the start of a very long one. */
   cut: boolean
+  /** When a to-do is due or an event takes place, as `text` begins with it. */
+  facts?: string
   /**
    * An event as its tool gives it, without its notes: its place, or nothing when that is not known.
    * Set for every event and for nothing else.
    */
   place?: string
+  /** An event whose place eido cannot tell from its notes: one stored before it could, or too long. */
+  placeUnknown?: true
   /**
    * The ids of what it is kept in: the calendar of an event. Undefined when that is not known, as for
    * a to-do: Things names its project and its area, and the index holds neither.
@@ -164,7 +171,7 @@ export interface UnitReader {
    * and after it in the same conversation. They are for hiding them in other items, and go nowhere
    * else.
    */
-  passwordsOf: (unit: StoredUnit) => readonly string[]
+  passwordsOf: (unit: Pick<StoredUnit, "ref">) => readonly string[]
   /**
    * Where the newest items are, a few more than `limit`. With `about`, only those whose own words
    * or names hold one of its words. That is said of each item by itself: what any other item holds
@@ -246,6 +253,31 @@ function safeText(
   return { text, length: cut ? raw.length : text.length, cut }
 }
 
+/**
+ * An event's words where its place is hidden with its time. Undefined when eido cannot tell which
+ * of them are the place: then none of them may be told.
+ */
+export function wordsWithoutPlace({
+  text,
+  place = "",
+  placeUnknown,
+}: Pick<AccessUnit, "text" | "place" | "placeUnknown">): string | undefined {
+  if (placeUnknown === true) return undefined
+  if (place === "") return text
+  const kept = withoutPlace(text, place)
+  return kept === text ? undefined : kept
+}
+
+/** When a to-do is due or an event takes place, as a line that its own words do not hold. */
+function factLine(facts: Row | undefined): string {
+  const due = string(facts?.["due_date"])
+  if (due !== undefined) return `Due: ${due}\n`
+  const start = string(facts?.["start_at"])
+  const end = string(facts?.["end_at"])
+  if (start === undefined || end === undefined) return ""
+  return `Time: ${start} to ${end}${facts?.["all_day"] === 1 ? ", all day" : ""}\n`
+}
+
 /** As many of these people as fit, each of them whole. */
 function fitting(people: readonly string[]): string {
   let all = people[0] ?? ""
@@ -272,8 +304,8 @@ export const accountName = (name: string): string =>
     )
     .trim()
 
-/** A name an address may give away ("dana.whitlock@…"), so hiding names hides it too. */
-function addressNames(address: string): string[] {
+/** The names an address may give away ("dana.whitlock@…"), so hiding names hides them too. */
+export function addressNames(address: string): string[] {
   if (!address.includes("@") || looksLikeRoleSender(address)) return []
   const local = address.slice(0, address.lastIndexOf("@"))
   return local.split(/[._+-]/u).filter((part) => /^\p{L}{3,}$/u.test(part))
@@ -363,9 +395,20 @@ export function createUnitReader(
     }
   }
 
-  const eventFacts = db.prepare(
-    "SELECT event_id, calendar_id, has_attendees, location FROM calendar_event_facts WHERE sha256 = ?"
+  const todoFacts = db.prepare(
+    "SELECT todo_id AS id, due_date FROM things_todo_facts WHERE sha256 = ?"
   )
+  const eventFacts = db.prepare(
+    `SELECT event_id AS id, calendar_id, start_at, end_at, all_day, has_attendees, details_known,
+       location
+     FROM calendar_event_facts WHERE sha256 = ?`
+  )
+  const factsIn = (area: AccessArea, sha256: string): Row | undefined =>
+    area === "todos"
+      ? todoFacts.get(sha256)
+      : area === "calendar"
+        ? eventFacts.get(sha256)
+        : undefined
   const placeOf = (sha256: string): string =>
     string(eventFacts.get(sha256)?.["location"]) ?? ""
 
@@ -428,18 +471,7 @@ export function createUnitReader(
     return [...new Set(all.flatMap(passwordsIn))]
   }
 
-  function ownId(area: AccessArea, row: Row): string {
-    const sha256 = String(row["sha256"])
-    const facts =
-      area === "todos"
-        ? db
-            .prepare(
-              "SELECT todo_id AS id FROM things_todo_facts WHERE sha256 = ?"
-            )
-            .get(sha256)
-        : area === "calendar"
-          ? { id: eventFacts.get(sha256)?.["event_id"] }
-          : undefined
+  function ownId(row: Row, facts: Row | undefined): string {
     const id = string(facts?.["id"])
     return id !== undefined && id.length <= MAX_ID
       ? id
@@ -476,22 +508,24 @@ export function createUnitReader(
       people = within?.people
     }
     if (people === undefined) return undefined
-    const calendar = string(eventFacts.get(sha256)?.["calendar_id"])
+    const facts = factsIn(area, sha256)
+    const line = factLine(facts)
+    const calendar = string(facts?.["calendar_id"])
     return {
       area,
-      id: ownId(area, row),
+      id: ownId(row, facts),
       // No line can name an id that is longer.
       ...(calendar === undefined
         ? {}
         : { keptIn: [calendar].filter((one) => one.length <= MAX_ID) }),
-      version: sha256,
+      version: line === "" ? sha256 : sha256Hex(`${sha256}\0${line}`),
       ref: { kind: "document", sha256 },
       sources: [sha256],
       addresses: people.addresses,
       others: people.others,
       // Nobody is named on an event, but one with guests may be anyone's, as in the gate.
       senderKinds:
-        area === "calendar" && eventFacts.get(sha256)?.["has_attendees"] !== 0
+        area === "calendar" && facts?.["has_attendees"] !== 0
           ? undefined
           : people.senderKinds,
       ...(within === undefined ? {} : { within }),
@@ -518,19 +552,33 @@ export function createUnitReader(
     const given = passwordsWith(row)
     const safe = itemWithoutSecrets({ title, text: body }, item, given)
     const about = safe.title.trim()
+    const facts = factsIn(placed.area, sha256)
+    const line = factLine(facts)
+    const { text, length, cut } = safeText(body, safe.text)
     return {
       ...factsOnly(placed),
       names,
       ...(who === undefined ? {} : { who }),
       ...(within === undefined ? {} : { within }),
       ...(placed.area === "calendar"
-        ? { place: withoutSecrets(place, { under: title, item }) }
+        ? {
+            // Hidden in as it is in the text, where it stands under the title.
+            place: withoutSecrets(place, { under: title, item }),
+            ...(facts?.["details_known"] === 1 && place.length <= MOST_PLACE
+              ? {}
+              : { placeUnknown: true as const }),
+          }
         : {}),
-      when: String(row["occurred_at"] ?? row["ingested_at"]),
+      // The date stored with a to-do is when it was last changed, which it does not say of itself.
+      ...(placed.area === "todos"
+        ? {}
+        : { when: String(row["occurred_at"] ?? row["ingested_at"]) }),
       ...(about === "" ? {} : { about }),
-      ...safeText(body, safe.text),
+      ...(line === "" ? {} : { facts: line.trimEnd() }),
+      text: `${line}${text}`,
+      length: line.length + length,
       // What it is about cannot be told without its text.
-      ...(row["mime"] === UNREAD_MIME ? { cut: true } : {}),
+      cut: cut || row["mime"] === UNREAD_MIME,
       material:
         placed.area !== "email"
           ? "document"

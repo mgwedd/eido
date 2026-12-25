@@ -155,12 +155,8 @@ unix("createSettingsClient", () => {
 
   test("reads the inference capabilities and rejects a reply that carries a key", async () => {
     const capabilities = {
-      remoteEligibleKinds: ["digest.summarize"],
-      vendors: ["anthropic"],
-      protonMailVendors: [],
-      keys: [{ vendor: "anthropic", set: true }],
-      maxBuckets: 16,
-      maxEscalationSteps: 2,
+      providers: [{ vendor: "anthropic", key: true }],
+      ended: [],
     }
     const good = await gate((_entry, res) => json(res, 200, capabilities))
     expect(
@@ -174,7 +170,7 @@ unix("createSettingsClient", () => {
     const leaky = await gate((_entry, res) =>
       json(res, 200, {
         ...capabilities,
-        keys: [{ vendor: "anthropic", set: true, key: "PLANTED" }],
+        providers: [{ vendor: "anthropic", key: true, value: "PLANTED" }],
       })
     )
     await expect(

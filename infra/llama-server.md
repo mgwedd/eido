@@ -411,7 +411,7 @@ Any change of a model file or of the llama.cpp build:
 
 ## Outbound allowlist
 
-The gate is the only process that holds credentials and talks to outside services, so it is the one whose outbound traffic is default-deny. The gate user (`_eidogate`, from the plane split in `infra/plane-split.md`) may open TCP on port 443 to the hosts below and to the loopback ports below (the Proton Bridge ports and Headroom's default port), and nothing else: every other new TCP connection and all UDP from that user is blocked. Core is fenced separately by the plane anchor and `core.sb`. Your own user, llama-server and the rest of the Mac are not limited by this.
+The gate is the only process that holds credentials and talks to outside services, so it is the one whose outbound traffic is default-deny. The gate user (`_eidogate`, from the plane split in `infra/plane-split.md`) may open TCP on port 443 to the hosts below and to the loopback ports below (the Proton Bridge ports, and Headroom's when you set it up), and nothing else: every other new TCP connection and all UDP from that user is blocked. Core is fenced separately by the plane anchor and `core.sb`. Your own user, llama-server and the rest of the Mac are not limited by this.
 
 ### Why pf and not LuLu
 
@@ -438,32 +438,32 @@ The gate is the only process that holds credentials and talks to outside service
 | `api.push.apple.com`                          | APNs push to the native app, production (`APNS_HOSTS`, `@eido/schemas`; gate `push-apns.ts`)                                                             |
 | `api.sandbox.push.apple.com`                  | APNs push to the native app, development builds (same list)                                                                                              |
 | `beta-bridge.simplefin.org`                   | SimpleFIN setup-token claim (gate `connect/simplefin-claim.ts`)                                                                                          |
-| `api.anthropic.com`                           | Remote inference, Anthropic (`INFERENCE_VENDOR_HOSTS`, `@eido/schemas`; gate `inference/proxy.ts`)                                                       |
-| `api.openai.com`                              | Remote inference, OpenAI (same list)                                                                                                                     |
-| `generativelanguage.googleapis.com`           | Remote inference, Gemini (same list)                                                                                                                     |
-| `lumo-api.proton.me`                          | Remote inference, Lumo (same list)                                                                                                                       |
+| `api.anthropic.com`                           | AI outside eido, Anthropic (`INFERENCE_VENDOR_HOSTS`, `@eido/schemas`; gate `inference/outside.ts`)                                                      |
+| `api.openai.com`                              | AI outside eido, OpenAI (same list)                                                                                                                      |
+| `generativelanguage.googleapis.com`           | AI outside eido, Gemini (same list)                                                                                                                      |
+| `lumo-api.proton.me`                          | AI outside eido, Lumo (same list)                                                                                                                        |
 | `pass-api.proton.me`                          | Proton Pass, only when you set up `pass-cli` (gate `pass/pass-cli.ts`, ADR 0021)                                                                         |
 | `my.1password.com`                            | 1Password, only when you set up `op`; `EIDO_OP_ACCOUNT_HOST` names another (`passManagerHosts` in `egress.ts`, ADR 0021)                                 |
 | `api.bitwarden.com`, `identity.bitwarden.com` | Bitwarden, only when you set up `bws`; `EIDO_BWS_SERVER_URL` names one other server instead (same function)                                              |
 | `drive-api.proton.me`                         | Proton Drive, only when you add a folder (`packages/proton-drive`, ADR 0022). File content comes from other `.proton.me` hosts, see docs/proton-drive.md |
 | `127.0.0.1:1025`, `:1143`                     | Proton Bridge SMTP and IMAP (Proton Mail manifest `egress.local`)                                                                                        |
-| `127.0.0.1:8787`                              | Headroom (`headroomProxy`): the default, or the `EIDO_HEADROOM_URL` port (`headroomLocal` in `egress.ts`)                                                |
+| the `EIDO_HEADROOM_URL` port                  | Headroom, only when that setting is there (`headroomLocal` in `egress.ts`)                                                                               |
 
 The list is the output of `egressTargets` for the manifests on `main`; the infra tests pin it. A new connector manifest adds its hosts the next time you run the plan.
 
 ### Headroom in front of the vendors
 
-A bucket whose provider sets `headroomProxy` (ADR 0012, amendment for #1056) sends its vendor request to Headroom on loopback, which compresses it and forwards it to the vendor. This is the gate's only use of Headroom, and it adds a local process that sees the vendor key header and the prompt text.
+With `EIDO_HEADROOM_URL` or `EIDO_HEADROOM_SOCKET` set, the gate sends its requests to an AI provider to Headroom on this Mac, which compresses them and forwards them to the provider (ADR 0012). With neither set it is off. This is the gate's only use of Headroom, and it adds a local process that sees the vendor key header and the prompt text.
 
-- Where: the gate dials `http://127.0.0.1:8787` by default. `EIDO_HEADROOM_URL` names another loopback address, and `EIDO_HEADROOM_SOCKET` an absolute Unix socket path; setting both, a non-loopback host, `https`, a path, a query or credentials stops the gate at startup. Both settings go in `stack.env`: `host plane` reads them from there (or the environment) for the pf rule and gives the gate daemon the same values, through the one reader `parseHeadroomSetting` in `@eido/schemas`, so the port pf opens is the port the gate dials. A different port takes effect with the next `host plane` run; a value the gate would refuse stops the plan. A Unix socket is not TCP and needs no pf rule, so the plan opens no loopback port for it.
+- Where: `EIDO_HEADROOM_URL` names a loopback address, such as Headroom's own default `http://127.0.0.1:8787`, and `EIDO_HEADROOM_SOCKET` an absolute Unix socket path; setting both, a non-loopback host, `https`, a path, a query or credentials stops the gate at startup. Both settings go in `stack.env`: `host plane` reads them from there (or the environment) for the pf rule and gives the gate daemon the same values, through the one reader `parseHeadroomSetting` in `@eido/schemas`, so the port pf opens is the port the gate dials. A different port takes effect with the next `host plane` run; a value the gate would refuse stops the plan. A Unix socket is not TCP and needs no pf rule, so the plan opens no loopback port for it.
 - Outbound: Headroom's own calls to the vendor go to the Anthropic, OpenAI and Gemini hosts above. When Headroom runs as the gate user they fall under the allowlist, so no other host is added for it. A Headroom that runs as another user is not limited by this anchor.
 - Start it yourself. The gate never starts, stops or restarts Headroom, and the stack supervisor does not manage it. When nothing answers, the gate sends the request directly with the same checks, and the audit row says `headroom: unavailable`.
 - Allowed flags: the gate sends one non-streaming request and reads one reply.
   - Any compression mode that keeps the reply a plain vendor reply: the defaults, or `--lossless`, or `--no-ccr` (no retrieval markers are emitted).
   - With the defaults, a reply can hold a retrieval marker (`<<ccr:HASH,...>>`). The gate resolves it with `GET /v1/retrieve/{hash}` on the same loopback address and accepts the original only if it is text the gate itself sent (so a hash it did not send is refused). That needs a TCP address: Headroom answers retrieval only to a loopback TCP peer, so with a Unix socket the gate cannot resolve a marker and resends directly.
-  - `--ccr-inline-resolve` makes Headroom resolve markers itself. It supports Anthropic and OpenAI only, not Gemini (Headroom 0.45.0), so leave it off for a Gemini bucket.
+  - `--ccr-inline-resolve` makes Headroom resolve markers itself. It supports Anthropic and OpenAI only, not Gemini (Headroom 0.45.0), so leave it off if you use Gemini.
   - Not allowed: anything that makes Headroom stream the reply, call a tool or serve MCP to the gate. The gate does not use them.
-- Headroom 0.45.0 has a route for Anthropic, OpenAI and Gemini. It has none for Lumo, so the gate refuses `headroomProxy` on a Lumo provider. Compression changes what the vendor receives; the audit's request hash is of the text the gate checked, before compression.
+- Headroom 0.45.0 has a route for Anthropic, OpenAI and Gemini. It has none for Lumo, so the gate sends to Lumo directly. Compression changes what the vendor receives; the audit's request hash is of the text the gate checked, before compression.
 
 ### Apply
 

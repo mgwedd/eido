@@ -23,6 +23,10 @@
       "maxLength": 36,
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
       "description": "The caller's own id for this question, a random UUID. POST /ask/stop names it to stop the question."
+    },
+    "spoken": {
+      "type": "boolean",
+      "description": "The owner spoke the question and hears the answer. A spoken answer has no place to say who read an item, so no AI outside eido is asked (ADR 0012)."
     }
   },
   "required": ["question"],

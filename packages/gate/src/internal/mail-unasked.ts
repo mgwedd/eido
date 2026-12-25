@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { GateAccessInForce } from "@eido/schemas"
 import { approvedRecipients, plainAddress } from "./assistant/email-rules"
-import type { WorkAccess } from "./assistant/work"
 import { intactIntent } from "./stored-intent"
 
 // The mail that eido sent without asking the owner (ADR 0023). It lands in their sent folder like
@@ -8,7 +8,7 @@ import { intactIntent } from "./stored-intent"
 // went under a rule could so put its own recipient among those the owner has written to, and be
 // given their mail. Core is told which mails those are and leaves them out.
 
-export type UnaskedMails = NonNullable<WorkAccess["unasked"]>["mails"]
+export type UnaskedMails = NonNullable<GateAccessInForce["unasked"]>["mails"]
 
 /** What the poll's schema takes. With more, core is told nothing and then counts nobody as known. */
 const MAX_UNASKED_MAILS = 2000

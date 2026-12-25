@@ -24,9 +24,10 @@ final class AskModel {
         /// The text written so far, not yet checked. Replaced by the answer, or dropped by a failure.
         case streaming(String)
         case answered(AskAnswer)
-        /// An answer read back from a stored thread: its text only. Core keeps no citations or
-        /// counts with a stored turn, so none are shown.
-        case restored(String)
+        /// An answer read back from a stored thread: its text, and the line that says who read the
+        /// owner's items for it. Core keeps no citations or counts with a stored turn, so none are
+        /// shown.
+        case restored(String, readers: String? = nil)
         case failed(Failure)
 
         /// Waiting for the answer, with or without text to show.
@@ -52,6 +53,8 @@ final class AskModel {
         let id = UUID()
         let question: String
         var state: State
+        /// The owner asked it out loud. It stays so when it is asked again.
+        var spoken = false
         /// The state of each follow-up of an answered turn, by its position in the answer.
         var proposals: [Int: Proposal] = [:]
     }
@@ -121,7 +124,9 @@ final class AskModel {
                 question = turn.text
             case .assistant:
                 guard let asked = question else { continue }
-                restored.append(Entry(question: asked, state: .restored(turn.text)))
+                restored.append(Entry(
+                    question: asked,
+                    state: .restored(turn.text, readers: AskPresentation.readers(of: turn))))
                 question = nil
             case .summary:
                 continue
@@ -143,7 +148,7 @@ final class AskModel {
     /// cancelled before it was answered.
     func sendSpoken(_ question: String) async -> State? {
         guard !isPending, !question.isEmpty, question.count <= Self.maxQuestionLength else { return nil }
-        let entry = Entry(question: question, state: .pending)
+        let entry = Entry(question: question, state: .pending, spoken: true)
         entries.append(entry)
         run(entry.id)
         await task?.value
@@ -200,12 +205,16 @@ final class AskModel {
     }
 
     private func run(_ id: Entry.ID) {
-        guard let question = entries.first(where: { $0.id == id })?.question else { return }
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
+        let question = entry.question
+        let spoken = entry.spoken
         let threadId = threadId
         task = Task { [core] in
             let state: State
             do {
-                state = .answered(try await core.ask(question, conversationId: threadId) { [weak self] text in
+                state = .answered(try await core.ask(
+                    question, conversationId: threadId, spoken: spoken
+                ) { [weak self] text in
                     self?.append(text, to: id)
                 })
             } catch is CancellationError {

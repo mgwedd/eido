@@ -128,10 +128,13 @@ private struct EntryView: View {
             case .answered(let answer):
                 AnswerView(answer: answer)
                 FollowUpsView(entry: entry, answer: answer, ask: ask, model: model)
-            case .restored(let text):
-                Text(text)
-                    .padding(12)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+            case .restored(let text, let readers):
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(text)
+                    if let readers { ReadersLine(text: readers) }
+                }
+                .padding(12)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
             case .failed(let failure):
                 VStack(alignment: .leading, spacing: 8) {
                     Text(AskPresentation.message(for: failure)).foregroundStyle(.red)
@@ -177,6 +180,7 @@ private struct AnswerView: View {
                     SourceRow(citation: citation)
                 }
             }
+            if let readers = AskPresentation.readers(of: answer) { ReadersLine(text: readers) }
         }
         .padding(12)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
@@ -260,6 +264,15 @@ private struct FollowUpsView: View {
             Label("Open \(destination.title) in Eido", systemImage: "safari")
         }
         .buttonStyle(.borderedProminent)
+    }
+}
+
+/// Who read the owner's items for an answer: an AI outside eido, or the Mac alone.
+struct ReadersLine: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(.secondary)
     }
 }
 

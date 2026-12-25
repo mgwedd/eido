@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { canonicalize, payloadHash } from "../canonical"
 import type { GateRequest, Reply } from "../http"
-import { getInferenceCapabilities } from "../inference/routes"
+import { getInferenceCapabilities } from "../inference/models"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import {
   auditRows,
@@ -368,13 +368,15 @@ describe("a vendor read from Pass", () => {
     expect(status(await passCheckRoute(state))).toBe(503)
   })
 
-  it("is offered for a bucket, though the vault holds nothing for it", async () => {
+  it("counts as a key, though the vault holds nothing for it", async () => {
     await vault.delete(vendorKeyEntry("lumo"))
     const reply = await getInferenceCapabilities({ db: env.db, vault })
     const parsed = validateGateInferenceCapabilities(reply.body)
     if (!parsed.ok) throw new Error(parsed.errors.join("; "))
     expect(
-      parsed.value.keys.filter((entry) => entry.set).map((e) => e.vendor)
+      parsed.value.providers
+        .filter(({ key }) => key)
+        .map(({ vendor }) => vendor)
     ).toEqual(["lumo"])
   })
 

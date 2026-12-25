@@ -1,8 +1,8 @@
 import type { InferenceTaskKind } from "@eido/schemas"
 import { connectModelClient, readContextTokens } from "./client"
 import { InferenceError } from "./errors"
-import { ReplyRejectedError, checkReply, reasonOf } from "./router"
-import type { RouteLog } from "./router"
+import { ReplyRejectedError, checkReply, reasonOf } from "./reply"
+import type { ReplyLog } from "./reply"
 import type { CompleteOptions, ModelClient, ModelServerConfig } from "./types"
 
 /**
@@ -65,7 +65,7 @@ export interface PairedModelsDeps {
   /** How long the small model may take before the main one is asked. */
   timeoutMs: number
   /** Hears that the main model answered in the small one's place, and why: never prompt text. */
-  log?: RouteLog
+  log?: ReplyLog
 }
 
 /**

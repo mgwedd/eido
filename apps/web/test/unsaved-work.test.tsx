@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AccessEditor } from "../components/access/access-editor"
+import { KeyForm } from "../components/inference-key-form"
 import { ProtonDriveView } from "../components/proton-drive-view"
 import { QueueEditForm } from "../components/queue-edit-sheet"
 import { UnsavedWorkProvider } from "../components/things/context"
@@ -112,4 +113,24 @@ test("a settings form that something was typed in, a secret too", async () => {
   expect(unsaved.size).toBe(0)
   type('input[type="password"]', "own words")
   expect(unsaved.size).toBe(1)
+})
+
+test("a provider's key, until it was sent and the field is empty again", async () => {
+  await show(
+    <KeyForm
+      vendor="openai"
+      busy={false}
+      problemId={undefined}
+      onSign={() => Promise.resolve()}
+      onCancel={() => undefined}
+    />
+  )
+  expect(unsaved.size).toBe(0)
+  type('input[type="password"]', "example-key-0000")
+  expect(unsaved.size).toBe(1)
+  await act(async () => {
+    container.querySelector("form")?.requestSubmit()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  expect(unsaved.size).toBe(0)
 })

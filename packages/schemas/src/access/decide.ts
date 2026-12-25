@@ -1,5 +1,6 @@
 import type {
   AccessArea,
+  AccessWhen,
   GateAccessGroup,
   GateAccessLine,
   GateAccessRules,
@@ -8,6 +9,7 @@ import {
   ACCESS_AREAS,
   ACCESS_HIDES,
   dialLevel,
+  isModelParty,
   NO_ACCESS,
   SENDER_KINDS,
 } from "./model"
@@ -97,18 +99,40 @@ export function parseThing(thing: string): AccessThing | undefined {
   return area === undefined ? undefined : { kind, area, ids }
 }
 
-type Reading = Pick<AccessLevel, "see" | "hide">
+type Reading = Pick<AccessLevel, "see" | "hide" | "when">
+
+const whenOf = ({ when = "fails" }: Reading): AccessWhen => when
+/**
+ * How often the model is asked, seldom first. In a conversation that is under way, one that goes
+ * first is asked after the Mac, and one in its place is asked every time.
+ */
+const ASKED: Readonly<Record<AccessWhen, number>> = {
+  fails: 0,
+  first: 1,
+  only: 2,
+}
+const asked = (one: Reading): number => ASKED[whenOf(one)]
+
+const readingOf = ({ see, hide, when }: Reading): Reading => ({
+  see,
+  hide,
+  ...(when === undefined ? {} : { when }),
+})
 
 const reading = (line: GateAccessLine): Reading | undefined =>
-  line.see === undefined ? undefined : { see: line.see, hide: line.hide ?? [] }
+  line.see === undefined
+    ? undefined
+    : readingOf({ ...line, see: line.see, hide: line.hide ?? [] })
 
 /** Both, the more private of the two in every respect. */
 export function joinReading(a: Reading, b: Reading): Reading {
+  const { when } = asked(a) < asked(b) ? a : b
   return {
     see: Math.min(a.see, b.see),
     hide: ACCESS_HIDES.filter(
       (hide) => a.hide.includes(hide) || b.hide.includes(hide)
     ),
+    ...(when === undefined ? {} : { when }),
   }
 }
 
@@ -116,7 +140,9 @@ export function joinReading(a: Reading, b: Reading): Reading {
 export function noWider(a: Reading, b: Reading): boolean {
   return (
     a.see === 0 ||
-    (a.see <= b.see && b.hide.every((hide) => a.hide.includes(hide)))
+    (a.see <= b.see &&
+      b.hide.every((hide) => a.hide.includes(hide)) &&
+      asked(a) <= asked(b))
   )
 }
 
@@ -314,7 +340,7 @@ function decideOne({ start, lines }: Prepared, place: AccessPlace) {
   const item = found.find(({ drawn }) => drawn.item !== undefined)?.drawn.line
   const others = found.filter(({ drawn }) => drawn.item === undefined)
 
-  let read: Reading = { see: start.see, hide: start.hide }
+  let read = readingOf(start)
   let readFrom = "dial"
   const says = (list: readonly Matched[]) =>
     list.filter(({ drawn }) => drawn.line.see !== undefined)
@@ -466,7 +492,13 @@ export function heldTo<Level extends Reading>(
   if (!KEPT_AREAS.includes(place.area)) return level
   return itemLines(layers, place, keptIn).reduce((least, { line }) => {
     const own = reading(line)
-    return own === undefined ? least : { ...least, ...joinReading(least, own) }
+    if (own === undefined) return least
+    const { when, ...joined } = joinReading(least, own)
+    const kept = { ...least, ...joined }
+    // Left out it means that the model is asked last, so one that is there must not stay.
+    if (when === undefined) delete kept.when
+    else kept.when = when
+    return kept
   }, level)
 }
 
@@ -555,7 +587,7 @@ export type AccessChange = {
 const sameLevel = (a: AccessLevel, b: AccessLevel): boolean =>
   a.see === b.see &&
   a.act === b.act &&
-  (a.see === 0 || (noWider(a, b) && noWider(b, a)))
+  (a.see === 0 || (noWider(a, b) && noWider(b, a) && whenOf(a) === whenOf(b)))
 
 /** Groups that mean something else after the change, so other items may fall in or out. */
 function redefined(before: GateAccessRules, after: GateAccessRules): string[] {
@@ -581,10 +613,8 @@ const says = (drawn: Drawn, half: Half) => drawn.line[half] !== undefined
 /** Whether `a` gives more than `b` in this half. */
 function gives(half: Half, a: GateAccessLine, b: GateAccessLine): boolean {
   if (half === "act") return (a.act ?? 0) > (b.act ?? 0)
-  return !noWider(
-    { see: a.see ?? 0, hide: a.hide ?? [] },
-    { see: b.see ?? 0, hide: b.hide ?? [] }
-  )
+  const nothing: Reading = { see: 0, hide: [] }
+  return !noWider(reading(a) ?? nothing, reading(b) ?? nothing)
 }
 
 /** Whether every item `b` is about is one `a` is about too: `a` leaves each blank empty or the same. */
@@ -607,8 +637,8 @@ function opened(
   const found = new Map<string, Half[]>()
   const from = prepareOne(before, area, party)
   const to = prepareOne(after, area, party)
-  const start = ({ start: { see, hide, act } }: Prepared): Drawn => ({
-    line: { party, thing: "dial", see, hide: [...hide], act },
+  const start = ({ start: { hide, ...level } }: Prepared): Drawn => ({
+    line: { party, thing: "dial", ...level, hide: [...hide] },
     own: false,
     kind: false,
     closes: false,
@@ -669,8 +699,10 @@ function opened(
       if (
         is.some(
           (one) =>
-            !under(one, old) &&
-            (one.item === undefined || old.item === undefined) &&
+            (one.item === undefined || old.item === undefined
+              ? !under(one, old)
+              : // The one that is left may be about something kept in this one (`heldTo`).
+                half === "see" && KEPT_AREAS.includes(area)) &&
             gives(half, one.line, old.line)
         )
       )
@@ -885,6 +917,14 @@ export function accessRulesProblem(
       return "a line sets how much gets through without what is hidden"
     if (line.see === undefined && line.act === undefined)
       return "a line sets nothing"
+    if (line.when !== undefined && line.see === undefined)
+      return "a line says when a model may read without how much"
+    if (
+      isModelParty(line.party) ? (line.act ?? 0) > 0 : line.when !== undefined
+    )
+      return isModelParty(line.party)
+        ? "a line lets a model change something, and it can only read"
+        : "a line says when to ask someone that eido cannot ask"
     const thing = parseThing(line.thing)
     if (thing === undefined)
       return "a line starts at an area eido does not have"

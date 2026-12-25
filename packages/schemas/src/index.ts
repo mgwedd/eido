@@ -66,19 +66,16 @@ export {
   validateGateFileRootsPrepared,
   validateGateFileRootsCompletion,
   validateGateFileRootsSaved,
-  validateGateInferenceRoutes,
-  validateGateInferenceRoutesPrepared,
-  validateGateInferenceRoutesRequest,
-  validateGateInferenceRoutesCompletion,
-  validateGateInferenceRoutesSaved,
-  validateGateInferenceRemoteRequest,
-  validateGateInferenceRemoteReply,
   validateGateInferenceKeyPrepare,
   validateGateInferenceKeySet,
   validateGateInferenceKeyRemove,
   validateGateInferenceKeySaved,
   validateGateInferenceCapabilities,
-  validateInferenceBucket,
+  validateGateInferenceModelSet,
+  validateGateInferenceModels,
+  validateGateInferenceModelsRequest,
+  validateGateOutsideReply,
+  validateGateOutsideRequest,
   validateInferenceTaskKind,
   validateInferenceVendor,
   validateGateEditRequest,
@@ -97,6 +94,7 @@ export {
   validateGateAccessSuggestionAnswer,
   validateGateAccessSwitchedOn,
   validateGateAccessValue,
+  validateGateAccessInForce,
   validateGateAccessView,
   validateGateAssistantLookFacts,
   validateGateAssistantLookTexts,
@@ -289,6 +287,8 @@ export {
   validateAskCoverage,
   validateAskCitation,
   validateAskFound,
+  validateAskReader,
+  validateCoreApiAskReaders,
   validateStackDoctorReport,
   validateStackError,
   validateStackJobRequest,
@@ -407,17 +407,23 @@ export {
   ACCESS_EDITIONS,
   ACCESS_HIDES,
   ACCESS_PARTIES,
+  ACCESS_WHENS,
   ASSISTANT_KINDS,
   CLOSED_RULES,
   KIND_ACCESS,
   LATEST_EDITION,
+  MODEL_PARTIES,
   SENDER_KINDS,
   confirmFor,
+  dialLevel,
+  isModelParty,
+  LEAST_TO_ASK,
   mostAct,
 } from "./access/model"
 export type {
   AccessAct,
   AccessConfirm,
+  AccessLevel,
   AccessParty,
   AccessZone,
   DialTick,
@@ -465,6 +471,13 @@ export type {
   MaskedItem,
   SensitiveWords,
 } from "./access/mask"
+export {
+  MOST_GIVEN,
+  givenAway,
+  placesOfSigns,
+  signsOf,
+  withoutGiven,
+} from "./access/given"
 export { readsAsAddress } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
 export {
@@ -484,11 +497,14 @@ export {
   seeZone,
   summaryCap,
   viewItem,
+  withoutPlace,
+  MOST_PLACE,
 } from "./access/view"
-export type { AccessItem, AccessItemView } from "./access/view"
+export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {
   AREA_WORDS,
   HIDE_WORDS,
+  WHEN_WORDS,
   actInWords,
   actTip,
   actShort,
@@ -502,8 +518,22 @@ export {
   seeInWords,
   seeWords,
   sentenceText,
+  thingWords,
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
+export {
+  APPLE_PROMPT_BYTES,
+  OUTSIDE_ANSWER_TOKENS,
+  OUTSIDE_PROMPT_BYTES,
+  OUTSIDE_SYSTEM,
+  createStandIns,
+  outsideItem,
+  partsHoldSecret,
+  outsidePrompt,
+  putBack,
+  standInsIn,
+} from "./access/outside"
+export type { OutsideItem, StandIns } from "./access/outside"
 export { unreadApps } from "./unread-apps"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"

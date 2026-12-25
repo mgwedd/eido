@@ -177,6 +177,7 @@ export type DraftWords = {
   /** "Balanced → Open". */
   dial?: string
   opens: readonly ChangeRow[]
+  /** What it closes. */
   closes: readonly ChangeRow[]
   /** Rules in force that it takes out. */
   gone: readonly string[]

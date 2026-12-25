@@ -74,7 +74,7 @@ Not confirmed, and not relied on: the `chat.style` values for direct (45) and gr
 
 #1420. Core finds approved conversations that wait for the owner's answer and prepares drafts for them (`docs/reply-tracking.md`). This applies the decisions above and changes none.
 
-- **Local only (7).** The task kind is `reply.prepare`, which is not on the remote-eligible list, and message text is fenced as `"message"`. A mail draft can leave the Mac, so message text is still kept out of the prompt that writes one.
+- **Local only (7).** A reply is prepared by the models on the Mac alone, whatever the access rules say, and message text is fenced as `"message"`. A mail draft can leave the Mac, so message text is still kept out of the prompt that writes one.
 - **Sending (8).** A prepared draft is text in eido-data.db. The owner's pick is the asking: only then is one `messages.send` proposed, at the approval tier, with its conversation, recipient and service from the synced messages. The gate's checks and the passkey are unchanged.
 - **Groups (9).** A group's drafts are for copying. Core refuses to propose one.
 - **Deletion (6).** A preparation records every message it was written from, and is deleted when one of them is unsent, deleted or edited, or its conversation leaves the signed list. The owner's messages without text are kept as a guid, a conversation and a time, under the same rule for the signed list.
@@ -82,7 +82,7 @@ Not confirmed, and not relied on: the `chat.style` values for direct (45) and gr
 
 ## Amendment: the access rules (ADR 0023)
 
-- **Decision 7 changes.** Texts still never go to a remote model. They can now reach a party outside the Mac when the owner's access rules open the area "texts" to it: a count, who and when, a summary, or every word. The area is closed until the owner opens it, and these are other people's words, so the screen says so once when the line is drawn. One item is one day of one conversation. Passwords and codes are hidden in it whatever the rules say, on top of what the reader already leaves out (decision 4).
+- **Decision 7 changes.** Texts can now reach a party outside the Mac, an assistant or an AI model, when the owner's access rules open the area "texts" to it: a count, who and when, a summary, or every word. The area is closed until the owner opens it, and these are other people's words, so the screen says so once when the line is drawn. One item is one day of one conversation. Passwords and codes are hidden in it whatever the rules say, on top of what the reader already leaves out (decision 4).
 - **The signed list still comes first (5).** Only conversations on it are read at all, so no access rule can open one that is not. Taking a conversation off the list takes a tap; adding one is signed.
 - **Sending stands (8, 9, 10).** `messages.send` always needs the passkey, for every party and at every setting. The remote assistant has no tool that proposes one.
 - **The remote assistant.** `reply_tracking` still counts mail only. `look` and `ask_local` can draw on texts, as far as the rules open them.

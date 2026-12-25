@@ -4,7 +4,7 @@ import type { Server, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { validateGateAssistantLookFacts } from "@eido/schemas"
-import type { GateAssistantWorkPoll } from "@eido/schemas"
+import type { GateAccessInForce, GateAssistantWorkPoll } from "@eido/schemas"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { layer, line, topicGroup } from "./access/access.test-support"
 import type { UnaskedMail } from "./access/senders"
@@ -25,6 +25,12 @@ import type { DataPlane } from "./main"
 
 type Poll = Omit<GateAssistantWorkPoll, "jobs"> & {
   jobs?: GateAssistantWorkPoll["jobs"]
+}
+
+/** Rules that open every mail to a reader that has a key and a model. */
+const EVERYTHING_OPEN: GateAccessInForce = {
+  layers: [layer([line("area:email", 100, [], "anthropic")])],
+  terms: [],
 }
 
 let dir: string
@@ -70,17 +76,15 @@ async function startGate() {
         response.end("{}")
         return
       }
-      if (path === "/inference/routes") {
-        // A signed assignment for every kind the access work names, which it must not use.
+      if (path === "/access/rules") {
+        response.end(JSON.stringify(EVERYTHING_OPEN))
+        return
+      }
+      if (path === "/inference/capabilities") {
         response.end(
           JSON.stringify({
-            buckets: [
-              {
-                name: "all",
-                kinds: ["digest.summarize", "extraction.document_type"],
-                provider: { vendor: "anthropic", model: "model-a" },
-              },
-            ],
+            providers: [{ vendor: "anthropic", key: true, model: "model-a" }],
+            ended: [],
           })
         )
         return
@@ -253,8 +257,8 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
   })
   expect(run.model.completions()).toHaveLength(2)
   expect(small?.completions()).toEqual([])
-  // A signed assignment names these kinds, and still nothing went to it.
-  expect(run.gate.seen).not.toContain("POST /inference/remote")
+  // The rules let another AI read all of it, and still none was asked to judge or sum it up.
+  expect(run.gate.seen).not.toContain("POST /inference/outside")
 }, 30_000)
 
 it("counts a mail in the sent folder as the owner's only once the gate says it is", async () => {

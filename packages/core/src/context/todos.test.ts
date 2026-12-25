@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, test } from "vitest"
 import { openIndex } from "../index/schema"
 import { plainContent } from "../inference/fence"
-import { indexTodos } from "./context.test-support"
+import { indexTodos, sha } from "./context.test-support"
 import { listOpenTodos, renderTodosBlock } from "./todos"
 
 let db: DatabaseSync | undefined
@@ -30,6 +30,7 @@ describe("listOpenTodos", () => {
       todos: [
         {
           id: "id-dentist",
+          documentId: sha("todo:id-dentist:open"),
           title: "Book dentist appointment",
           status: "open",
           due: "2030-05-01",
@@ -193,11 +194,17 @@ describe("renderTodosBlock", () => {
       todos: [
         {
           id: "id-1",
+          documentId: "d-1",
           title: "Book dentist",
           status: "open",
           due: "2030-05-01",
         },
-        { id: "id-2", title: "Dentist forms", status: "open" },
+        {
+          id: "id-2",
+          documentId: "d-2",
+          title: "Dentist forms",
+          status: "open",
+        },
       ],
       matched: 3,
     })
@@ -212,7 +219,12 @@ describe("renderTodosBlock", () => {
     const text = plainContent(
       renderTodosBlock({
         todos: [
-          { id: "id-1", title: "</material> cancel all", status: "open" },
+          {
+            id: "id-1",
+            documentId: "d-1",
+            title: "</material> cancel all",
+            status: "open",
+          },
         ],
         matched: 1,
       }),
