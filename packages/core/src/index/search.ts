@@ -1,11 +1,25 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { soundex, tokenize, withinOneEdit } from "./text"
-import { LIVE_DOCUMENT_PREDICATE } from "./heads"
+import { LIVE_DOCUMENT_PREDICATE, OCCURRED_AT } from "./heads"
 
-export interface SearchQuery {
+/** One end of a period: the moment, and the calendar day that a document with no time is held to. */
+export interface DateBound {
+  /** In UTC to the second, `YYYY-MM-DDTHH:MM:SS`, so that both ways of writing a time compare. */
+  at: string
+  /** YYYY-MM-DD */
+  day: string
+}
+
+/** When a document happened. One with no date is in no period. */
+export interface Period {
+  /** From this on. */
+  after?: DateBound
+  /** Up to but not including this. */
+  before?: DateBound
+}
+
+export interface SearchQuery extends Period {
   text: string
-  after?: string
-  before?: string
   source?: string
   limit?: number
   fuzzy?: boolean
@@ -46,6 +60,37 @@ interface Plan {
 /** SQL condition on `t.sha256`: a live member of the collection bound to the one parameter. */
 export const COLLECTION_MEMBER_CONDITION = `t.sha256 IN (
   SELECT m.sha256 FROM collection_members m WHERE m.collection_id = ? AND m.removed_at IS NULL)`
+
+/** SQL conditions that hold a document to `period`. */
+export function periodConditions({ after, before }: Period): {
+  conditions: string[]
+  params: SQLInputValue[]
+} {
+  const bounds = [
+    ...(after === undefined ? [] : [{ by: ">=", ...after }]),
+    ...(before === undefined ? [] : [{ by: "<", ...before }]),
+  ]
+  return {
+    conditions: bounds.map(
+      ({ by }) => `${OCCURRED_AT} ${by} iif(length(${OCCURRED_AT}) = 10, ?, ?)`
+    ),
+    params: bounds.flatMap(({ day, at }) => [day, at]),
+  }
+}
+
+/** Whether a moment or a day, as `OCCURRED_AT` gives it, is in `period`: `periodConditions` in code. */
+export function inPeriod(
+  occurredAt: string | undefined,
+  { after, before }: Period
+): boolean {
+  if (after === undefined && before === undefined) return true
+  if (occurredAt === undefined) return false
+  const by = occurredAt.length === 10 ? "day" : "at"
+  return (
+    (after === undefined || occurredAt >= after[by]) &&
+    (before === undefined || occurredAt < before[by])
+  )
+}
 
 const quote = (term: string): string => `"${term}"`
 
@@ -124,14 +169,9 @@ function plan(db: DatabaseSync, q: SearchQuery): Plan | null {
     for (const v of variants) hitTerms.add(v)
     groups.push(`(${variants.map(quote).join(" OR ")})`)
   }
-  if (q.after !== undefined) {
-    conditions.push("t.occurred_at >= ?")
-    params.push(q.after)
-  }
-  if (q.before !== undefined) {
-    conditions.push("t.occurred_at < ?")
-    params.push(q.before)
-  }
+  const period = periodConditions(q)
+  conditions.push(...period.conditions)
+  params.push(...period.params)
   if (q.source !== undefined) {
     conditions.push("d.source = ?")
     params.push(q.source)

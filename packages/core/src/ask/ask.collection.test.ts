@@ -50,6 +50,7 @@ function fakeClient(script: string[]): {
 
 function deps(client: ModelClient, extra: Partial<AskDeps> = {}): AskDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue: createInferenceQueue(client),
     budgetTokens: 3000,
