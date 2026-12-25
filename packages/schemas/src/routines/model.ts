@@ -3,7 +3,7 @@ import type {
   GateRoutinePeople,
   GateRoutineStep,
 } from "../generated/types"
-import { isPersonalDomain } from "../access/domains"
+import { isOpenDomain } from "../access/domains"
 import { groupsOf, matchEntry } from "../access/groups"
 import type { AccessFacts } from "../access/groups"
 import { isCalendarDate } from "../local-time"
@@ -33,16 +33,32 @@ export const FIRST_ROUTINES: readonly GateRoutine[] = [BRIEF_ROUTINE]
 const makesBrief = (routine: GateRoutine): boolean =>
   routine.steps.some((step) => step.do === "brief")
 
-function peopleProblem(people: GateRoutinePeople): string | undefined {
-  for (const text of people.match) {
-    const entry = matchEntry(text)
-    if (entry === undefined || "phone" in entry)
-      return `${text} is no mail address or domain`
-    if ("domain" in entry && isPersonalDomain(entry.domain))
-      return `anyone can have an address at ${entry.domain}, so name the whole address`
-  }
-  return undefined
+const ATOM = "[a-z0-9!#$%&'*+/=?^_`{|}~-]+"
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+/** One address or domain and nothing else, in the letters it is matched in. */
+const BARE = new RegExp(
+  `^(?:${ATOM}(?:\\.${ATOM})*@)?(?:${LABEL}\\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$`
+)
+const PRINTABLE = /^[ -~]+$/
+
+/**
+ * Why eido cannot listen for mail from an address or a domain, or undefined. The owner reads the
+ * entry as it is matched, so one that has to be tidied up first is refused, and one that holds
+ * letters they may not see or take for others is not repeated.
+ */
+export function mailEntryProblem(text: string): string | undefined {
+  const entry = matchEntry(text)
+  if ((entry === undefined || "phone" in entry) && PRINTABLE.test(text))
+    return `${text} is no mail address or domain`
+  if (!BARE.test(text))
+    return "write whose mail it is as a bare address such as name@example.com, or a domain, in plain small letters"
+  return !text.includes("@") && isOpenDomain(text)
+    ? `anyone can have an address at ${text}, so name the whole address`
+    : undefined
 }
+
+const peopleProblem = ({ match }: GateRoutinePeople): string | undefined =>
+  match.map(mailEntryProblem).find((problem) => problem !== undefined)
 
 function whenProblem({ when }: GateRoutine): string | undefined {
   switch (when.type) {

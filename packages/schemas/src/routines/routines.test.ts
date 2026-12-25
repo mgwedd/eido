@@ -9,7 +9,9 @@ import {
   routineProblem,
   routinesProblem,
 } from "./model"
+import { datesOnEarth } from "../local-time"
 import {
+  dueEverywhere,
   endedBy,
   lastRun,
   nextRun,
@@ -211,6 +213,36 @@ test("a routine ends after its last date or its last run", () => {
   expect(endedBy({}, { date: "2099-01-01", runs: 1e6 })).toBe(undefined)
 })
 
+test("the dates it is now somewhere on earth", () => {
+  expect(datesOnEarth(new Date("2027-02-01T11:59:00Z"))).toEqual({
+    earliest: "2027-01-31",
+    latest: "2027-02-02",
+  })
+  expect(datesOnEarth(new Date("2027-02-01T09:59:00Z")).latest).toBe(
+    "2027-02-01"
+  )
+  expect(datesOnEarth(new Date("2027-02-01T12:00:00Z")).earliest).toBe(
+    "2027-02-01"
+  )
+})
+
+test("a time that has come everywhere on earth has come at UTC-12", () => {
+  const daily = weekly([1, 2, 3, 4, 5, 6, 7])
+  // 9:00 on February 2 at UTC-12.
+  expect(dueEverywhere(daily, new Date("2027-02-02T20:59:00Z"))).toBe(
+    "2027-02-01"
+  )
+  expect(dueEverywhere(daily, new Date("2027-02-02T21:00:00Z"))).toBe(
+    "2027-02-02"
+  )
+  expect(
+    dueEverywhere(
+      weekly([1], { from: "2027-03-01" }),
+      new Date("2027-02-02T21:00:00Z")
+    )
+  ).toBe(undefined)
+})
+
 test("a slot says what started the run and passes its schema", () => {
   const sha = "a".repeat(64)
   for (const [slot, parsed] of [
@@ -224,7 +256,9 @@ test("a slot says what started the run and passes its schema", () => {
     expect(validateGateRoutineSlot(slot).ok).toBe(true)
     expect(parseSlot(slot)).toEqual(parsed)
   }
-  expect(validateGateRoutineSlot("mail:../../x").ok).toBe(false)
+  // One bill has one name, so a second one cannot start a second run.
+  for (const slot of ["mail:../../x", "bill:012:2027-02-03"])
+    expect(validateGateRoutineSlot(slot).ok).toBe(false)
 })
 
 describe("blanks", () => {
@@ -253,6 +287,72 @@ describe("blanks", () => {
     expect(blanksProblem("{due}", false)).toBe("eido can’t fill in {due}")
     expect(blanksProblem("{due} and {date}", true)).toBe(undefined)
     expect(() => fill("{due}")).toThrow(RangeError)
+  })
+})
+
+describe("whose mail a routine listens for", () => {
+  const HOW =
+    "write whose mail it is as a bare address such as name@example.com, or a domain, in plain small letters"
+  const problems = (entry: string) => {
+    const people = { name: "Rowan", match: ["rowan@hill.example", entry] }
+    return [
+      routineProblem({
+        ...note,
+        when: { type: "mail", answers: false, people },
+      }),
+      routineProblem({ ...note, ends: { type: "mail", people } }),
+    ]
+  }
+
+  test.each([
+    "ada@lake.example",
+    "ada.lake+rent@mail.lake.example",
+    "o'neil_{1}@lake.example",
+    "lake.example",
+    "mail.lake.co.uk",
+    "rowan.github.io",
+  ])("%s is one address or domain", (entry) => {
+    expect(problems(entry)).toEqual([undefined, undefined])
+  })
+
+  test.each([
+    ["a name beside the address", "Ada <ada@lake.example>"],
+    ["angle brackets", "<ada@lake.example>"],
+    ["capitals", "Ada@Lake.example"],
+    ["a capital in a domain", "Lake.example"],
+    ["an @ before a domain", "@lake.example"],
+    ["spaces", " ada@lake.example"],
+    ["a space inside", "ada @lake.example"],
+    ["a dot at the end", "ada@lake.example."],
+    ["a character nobody sees", "ada\u200B@lake.example"],
+    ["a wide letter", "\uFF41da@lake.example"],
+    ["a letter of another alphabet", "\u0430da@lake.example"],
+    ["a domain in another alphabet", "ada@l\u0430ke.example"],
+    ["two addresses", "bo@hill.example,ada@lake.example"],
+    ["a quoted name with an address in it", '"bo@hill.example"@lake.example'],
+    ["an ending no domain has", "ada@lake.exa-mple"],
+  ])("%s is not one, and is not repeated", (_what, entry) => {
+    expect(problems(entry)).toEqual([HOW, HOW])
+  })
+
+  test.each([
+    "gmail.com",
+    "co.uk",
+    "com.au",
+    "co.nz",
+    "github.io",
+    "xn--lke-0na.example",
+  ])("%s is a domain that anyone can be at", (entry) => {
+    const problem = `anyone can have an address at ${entry}, so name the whole address`
+    expect(problems(entry)).toEqual([problem, problem])
+  })
+
+  test("text that is neither is named", () => {
+    expect(problems("my landlord")).toEqual([
+      "my landlord is no mail address or domain",
+      "my landlord is no mail address or domain",
+    ])
+    expect(problems("my\u200B landlord")).toEqual([HOW, HOW])
   })
 })
 

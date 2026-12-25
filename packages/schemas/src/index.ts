@@ -470,7 +470,11 @@ export type {
   AccessPlace,
   AccessThing,
 } from "./access/decide"
-export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
+export {
+  PERSONAL_DOMAINS,
+  isOpenDomain,
+  isPersonalDomain,
+} from "./access/domains"
 export {
   TOPIC_UNJUDGED,
   groupsOf,
@@ -529,6 +533,7 @@ export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"
 export {
   addDays,
+  datesOnEarth,
   daysBetween,
   isCalendarDate,
   localInstant,
@@ -540,12 +545,14 @@ export {
   BRIEF_ROUTINE,
   FIRST_ROUTINES,
   fromPeople,
+  mailEntryProblem,
   routineProblem,
   routinesProblem,
 } from "./routines/model"
 export { blanksProblem, dateInWords, fillBlanks } from "./routines/blanks"
 export type { BlankFacts } from "./routines/blanks"
 export {
+  dueEverywhere,
   endedBy,
   lastRun,
   nextRun,

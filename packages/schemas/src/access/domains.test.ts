@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isPersonalDomain } from "./domains"
+import { isOpenDomain, isPersonalDomain } from "./domains"
 
 describe("isPersonalDomain", () => {
   it.each([
@@ -32,4 +32,31 @@ describe("isPersonalDomain", () => {
       expect(isPersonalDomain(domain)).toBe(false)
     }
   )
+})
+
+describe("isOpenDomain", () => {
+  it.each([
+    "gmail.com",
+    "co.uk",
+    "org.uk",
+    "com.au",
+    "com.br",
+    "co.jp",
+    "github.io",
+    "pages.dev",
+    "uk.com",
+  ])("counts %s as one anybody can have an address under", (domain) => {
+    expect(isOpenDomain(domain)).toBe(true)
+  })
+
+  it.each([
+    "example.com",
+    "hill.co.uk",
+    "co.example",
+    "rowan.github.io",
+    "acme.co",
+    "acme.de",
+  ])("counts %s as somebody's own", (domain) => {
+    expect(isOpenDomain(domain)).toBe(false)
+  })
 })

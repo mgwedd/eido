@@ -1,6 +1,6 @@
-// Which mail domains belong to a person rather than a business (ADR 0019, ADR 0023). The gate asks
-// before an email goes unasked, and core asks before it calls a sender a business: one list, so the
-// two never disagree.
+// Which mail domains belong to a person rather than a business (ADR 0019, ADR 0023), and which belong
+// to nobody in particular (ADR 0026). The gate asks before an email goes unasked, and core asks
+// before it calls a sender a business: one list, so the two never disagree.
 
 /**
  * Mail providers anyone can open a mailbox at, and services that hide the real address. A
@@ -91,3 +91,28 @@ export function isPersonalDomain(domain: string): boolean {
     domain.split(".").some((label) => label.startsWith("xn--"))
   )
 }
+
+/** What a country sells names under, in front of its own two letters: co.uk, com.au, ne.jp. */
+const COUNTRY_SUFFIX =
+  /^(?:ac|asn|co|com|ed|edu|firm|gen|go|gob|gouv|gov|id|ind|info|ltd|me|mil|ne|net|nom|or|org|plc|sch|web)\.[a-z]{2}$/
+
+/** Companies that give anyone a name of their own under theirs. */
+const OPEN_SUFFIXES: ReadonlySet<string> = new Set(
+  `br.com cn.com co.com de.com eu.com gb.net jpn.com ru.com sa.com uk.com uk.net us.com za.com
+  eu.org appspot.com azurewebsites.net blogspot.com cloudfront.net ddns.net duckdns.org
+  firebaseapp.com fly.dev github.io gitlab.io glitch.me herokuapp.com myshopify.com neocities.org
+  netlify.app ngrok.app ngrok.io no-ip.org onrender.com pages.dev readthedocs.io surge.sh
+  vercel.app web.app weebly.com wixsite.com wordpress.com workers.dev`.split(
+    /\s+/
+  )
+)
+
+/**
+ * Whether anybody can have an address at a domain or under it, so that it says nothing about who
+ * wrote: a personal one, or one that names are given out under. A name under such a one, like
+ * `hill.co.uk`, is somebody's own. No such list is complete either.
+ */
+export const isOpenDomain = (domain: string): boolean =>
+  isPersonalDomain(domain) ||
+  COUNTRY_SUFFIX.test(domain) ||
+  OPEN_SUFFIXES.has(domain)

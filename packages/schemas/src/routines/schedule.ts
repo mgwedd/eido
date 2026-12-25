@@ -1,5 +1,6 @@
 import type { GateRoutine, GateRoutineWhen } from "../generated/types"
 import {
+  LAST_ZONE,
   addDays,
   daysBetween,
   localInstant,
@@ -63,6 +64,13 @@ export function lastRun(
   }
   return undefined
 }
+
+/**
+ * The last date whose time has come in every time zone. The gate does not know the owner's zone: a
+ * run for an earlier date than this one is out of date wherever they are.
+ */
+export const dueEverywhere = (when: TimeWhen, now: Date): string | undefined =>
+  lastRun(when, LAST_ZONE, now, new Date(0))?.date
 
 /** The next run after `now`. */
 export function nextRun(
