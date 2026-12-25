@@ -2,7 +2,7 @@
 
 import * as React from "react"
 
-import { dateInWords, type BlankFacts } from "@eido/schemas"
+import { dateInWords, stepInWords, type BlankFacts } from "@eido/schemas"
 import { Exact } from "@/components/exact"
 import type { Step } from "@/lib/routines/edit"
 import { textPieces } from "@/lib/routines/shown"
@@ -51,20 +51,35 @@ function Line({
   )
 }
 
-/** An email of a routine as it would stand on the day of a run. */
-export function RoutinePaper({
-  step,
-  facts,
-}: {
-  step: Step<"email">
-  facts: BlankFacts
-}) {
-  const label = `As it would be on ${dateInWords(facts.date)}`
-  return (
-    <figure className="flex flex-col gap-1.5">
-      <figcaption className="text-sm text-muted-foreground">{label}</figcaption>
-      <div className="rounded-xl border">
-        <dl className="divide-y">
+type Shown = Step<"email" | "todo" | "ask" | "write">
+
+/** Whether the sentence already says all of a step: no more words, no dates to fill in. */
+function saidWhole(step: Shown, facts: BlankFacts): boolean {
+  const said = (text: string) =>
+    stepInWords(step).includes(text) &&
+    textPieces(text, facts).every(({ date }) => date === undefined)
+  switch (step.do) {
+    case "email":
+      return false
+    case "todo":
+      return (
+        step.notes === undefined &&
+        step.dueInDays === undefined &&
+        said(step.title)
+      )
+    case "ask":
+      return said(step.question)
+    case "write":
+      return said(step.request)
+  }
+}
+
+function Lines({ step, facts }: { step: Shown; facts: BlankFacts }) {
+  const filled = (text: string) => <Filled text={text} facts={facts} />
+  switch (step.do) {
+    case "email":
+      return (
+        <>
           <Line label="To">
             <Addresses list={step.to} />
           </Line>
@@ -73,13 +88,59 @@ export function RoutinePaper({
               <Addresses list={step.cc} />
             </Line>
           )}
-          <Line label="Subject">
-            <Filled text={step.subject} facts={facts} />
-          </Line>
+          <Line label="Subject">{filled(step.subject)}</Line>
+        </>
+      )
+    case "todo":
+      return (
+        <>
+          <Line label="To-do">{filled(step.title)}</Line>
+          {step.dueInDays === undefined ? null : (
+            <Line label="Due">
+              {filled(
+                step.dueInDays === 0
+                  ? "{date}"
+                  : `{date+${String(step.dueInDays)}}`
+              )}
+            </Line>
+          )}
+        </>
+      )
+    case "ask":
+      return <Line label="Look up">{filled(step.question)}</Line>
+    case "write":
+      return <Line label="Write">{filled(step.request)}</Line>
+  }
+}
+
+/** A step of a routine as it would stand on the day of a run, when the sentence leaves some out. */
+export function RoutinePaper({
+  step,
+  facts,
+}: {
+  step: Shown
+  facts: BlankFacts
+}) {
+  if (saidWhole(step, facts)) return null
+  const label = `As it would be on ${dateInWords(facts.date)}`
+  const text =
+    step.do === "email"
+      ? step.body
+      : step.do === "todo"
+        ? step.notes
+        : undefined
+  return (
+    <figure className="flex flex-col gap-1.5">
+      <figcaption className="text-sm text-muted-foreground">{label}</figcaption>
+      <div className="rounded-xl border">
+        <dl className="divide-y">
+          <Lines step={step} facts={facts} />
         </dl>
-        <p className="border-t px-3.5 py-2.5 [overflow-wrap:anywhere] whitespace-pre-wrap">
-          <Filled text={step.body} facts={facts} />
-        </p>
+        {text === undefined ? null : (
+          <p className="border-t px-3.5 py-2.5 [overflow-wrap:anywhere] whitespace-pre-wrap">
+            <Filled text={text} facts={facts} />
+          </p>
+        )}
       </div>
     </figure>
   )

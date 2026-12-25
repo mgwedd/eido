@@ -256,6 +256,38 @@ describe("one routine", () => {
     expect(paper?.textContent).toContain("Rent for February 2027")
   })
 
+  test("shows in full what the sentence cuts or leaves out, and nothing twice", async () => {
+    const question = `What came in about ${"the roof and ".repeat(8)}the lease?`
+    let view = routinesView()
+    const papers = async (steps: GateRoutine["steps"]) => {
+      view = routinesView([{ ...rentNote, steps }])
+      await page.comeBack()
+      return [...page.el().querySelectorAll("figure")].map(
+        (one) => one.textContent
+      )
+    }
+    serve(undefined, { "/api/gate/routines": () => view })
+    await show({ routine: rentNote.id })
+    expect(
+      await papers([
+        { do: "ask", question },
+        { do: "todo", title: "Call Rowan", notes: "Ask why", dueInDays: 3 },
+        { do: "write", request: "a to-do for {month}" },
+      ])
+    ).toEqual([
+      expect.stringContaining(question),
+      expect.stringMatching(/Call Rowan.*January 4, 2027.*Ask why/),
+      expect.stringContaining("a to-do for January 2027"),
+    ])
+    expect(
+      await papers([
+        { do: "ask", question: "What came in?" },
+        { do: "todo", title: "Call Rowan" },
+        { do: "write", request: "a to-do" },
+      ])
+    ).toEqual([])
+  })
+
   test("a past run says what became of it, and opens it in full", async () => {
     serve()
     await show({ routine: rentNote.id })

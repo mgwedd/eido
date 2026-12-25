@@ -219,7 +219,7 @@ export function RoutineBody({
       )}
       <Notes routine={routine} />
       {routine.steps.map((step, at) =>
-        step.do !== "email" ||
+        step.do === "brief" ||
         // A try shows it as the gate would hold it.
         (trial?.status === "done" && trial.steps[at]?.intent !== undefined) ||
         samePlace(place, { blank: "do", step: at }) ? null : (
