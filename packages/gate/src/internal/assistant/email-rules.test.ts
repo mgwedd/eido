@@ -127,9 +127,7 @@ describe("what a text looks to be about", () => {
 
 describe("the note on a card", () => {
   it("drops the reason to wait once the owner edited the email", () => {
-    expect(saidBefore(`From Claude. ${HOLD_WORDS.secret}`)).toBe(
-      "From Claude."
-    )
+    expect(saidBefore(`From Claude. ${HOLD_WORDS.secret}`)).toBe("From Claude.")
     expect(saidBefore(DRAFT_HOLD_WORDS)).toBeUndefined()
     expect(saidBefore("From Claude.")).toBe("From Claude.")
     expect(saidBefore(null)).toBeUndefined()
