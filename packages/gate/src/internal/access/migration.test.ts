@@ -212,21 +212,41 @@ const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
     ),
 }
 
+/**
+ * What eido can do since the recording, as the update shows it: a connector there was none of, off
+ * and not set up. Anything else about it, on or read from, fails here.
+ */
+const SINCE: Readonly<Record<string, (recorded: unknown) => unknown>> = {
+  connector_health: (recorded) => ({
+    // Listed after the three that are set up, by name.
+    connectors: [
+      ...listOf(fields(recorded)["connectors"]).slice(0, 3),
+      { name: "messages", enabled: false, health: "not_set_up" },
+      ...listOf(fields(recorded)["connectors"]).slice(3),
+    ],
+  }),
+}
+
 describe("invariant: the update opens nothing for anyone", () => {
-  it.each(CALLS)("claude: $tool $args", async ({ tool, args, before }) => {
-    expect(guard.denied()).toBeUndefined()
-    const after = await claude(tool, args)
-    if (typeof before === "string") {
-      expect(FREEDOM).toContain(after)
-      expect(FREEDOM.indexOf(String(after))).toBeLessThanOrEqual(
-        FREEDOM.indexOf(before)
-      )
-    } else if (after !== "not offered")
-      expect([...leaves(before), ...leaves(NARROWER[tool]?.(before))]).toEqual(
-        expect.arrayContaining(leaves(after))
-      )
-    expect(after).toEqual(NARROWER[tool]?.(before) ?? before)
-  })
+  it.each(CALLS)(
+    "claude: $tool $args",
+    async ({ tool, args, before: recorded }) => {
+      expect(guard.denied()).toBeUndefined()
+      const before = SINCE[tool]?.(recorded) ?? recorded
+      const after = await claude(tool, args)
+      if (typeof before === "string") {
+        expect(FREEDOM).toContain(after)
+        expect(FREEDOM.indexOf(String(after))).toBeLessThanOrEqual(
+          FREEDOM.indexOf(before)
+        )
+      } else if (after !== "not offered")
+        expect([
+          ...leaves(before),
+          ...leaves(NARROWER[tool]?.(before)),
+        ]).toEqual(expect.arrayContaining(leaves(after)))
+      expect(after).toEqual(NARROWER[tool]?.(before) ?? before)
+    }
+  )
 
   it.each(OWN)("eido: $kind", ({ kind, before }) => {
     // The owner had eido ask before it archives. Rules speak of an area, so it asks about all mail.

@@ -13,7 +13,7 @@ import type { AlteredRefusal } from "../altered-approval"
 import { issueNonce } from "../approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { messagesSendRefusal } from "../messages/refusal"
+import { sendRefusalNow } from "../messages/proposal"
 import type { MessagesSendRefusalCode } from "../messages/refusal"
 import { prepared } from "./approvals"
 import { invalid, jsonBody } from "./shared"
@@ -103,9 +103,10 @@ export async function resendAltered(
     // The conversation may have changed since they approved it, as for a new proposal.
     try {
       if (state.messages === undefined) throw new Error("no reader")
-      messagesRefusal = messagesSendRefusal(
-        intent.args,
-        await state.messages.conversations()
+      messagesRefusal = await sendRefusalNow(
+        state.db,
+        state.messages,
+        intent.args
       )
     } catch {
       return apiError(

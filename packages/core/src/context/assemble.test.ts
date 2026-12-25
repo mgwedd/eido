@@ -458,6 +458,7 @@ describe("assembleContext for Messages", () => {
       client: {
         sync: () =>
           Promise.resolve({
+            choice: "a".repeat(64),
             conversations: [chat],
             messages: [
               {
@@ -474,7 +475,6 @@ describe("assembleContext for Messages", () => {
             nextCursor: { rowid: 1, changedAt: "0" },
             more: false,
           }),
-        present: (req) => Promise.resolve({ present: [...req.guids] }),
       },
       entities: { getDefaultEntityId: () => Promise.resolve(null) },
     })

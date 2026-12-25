@@ -7,11 +7,18 @@ import {
   MIRA_CHAT,
   TOBIN,
   TOBIN_CHAT,
+  chatWith,
+  everyRow,
+  nameMira,
+  namePeople,
   own,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
+import { DEFAULT_BRIEF_CONFIG, generateBrief } from "../brief/index"
 import { ledgerFixture } from "../ledger/ledger.test-support"
+import { DEFAULT_TRIAGE_CONFIG } from "../triage/config"
+import { scanLedgerEvents } from "../triage/scan"
 import {
   isDirectChat,
   looksLikePerson,
@@ -40,6 +47,16 @@ const store = (
 ): Promise<void> => syncTexts(db, entityId, messages, conversations)
 const run = (now = NOW, excludeSenders: string[] = []) =>
   syncTextObligations(now, { db, ownerName: "Bram Oster", excludeSenders })
+
+const briefLines = async (now: Date): Promise<string[]> => {
+  const timezone = "Etc/UTC"
+  await scanLedgerEvents(db, now, { ...DEFAULT_TRIAGE_CONFIG, timezone })
+  const brief = await generateBrief(db, now, {
+    ...DEFAULT_BRIEF_CONFIG,
+    timezone,
+  })
+  return brief.lines.map((line) => line.text)
+}
 
 /** Every text reply row, oldest first, by the message it was made from. */
 const rows = (): string[] =>
@@ -77,6 +94,9 @@ describe("textAsks", () => {
     "On my way",
     "can you believe this weather?",
     "https://shop.example.invalid/item?id=4",
+    "Liked \u201cCan you come?\u201d",
+    'Questioned "Can you come?"',
+    "Reacted \u{1F44D} to \u201cDinner on Saturday?\u201d",
   ])("%j does not", (body) => {
     expect(textAsks(body)).toBe(false)
   })
@@ -101,6 +121,19 @@ test("a second sender makes a chat a group whatever its id says", () => {
   expect(isDirectChat(MIRA_CHAT, [MIRA, MIRA])).toBe(true)
   expect(isDirectChat(MIRA_CHAT, [MIRA, TOBIN])).toBe(false)
   expect(isDirectChat(GROUP_CHAT, [MIRA])).toBe(false)
+})
+
+test("the people the gate named decide over the chat's id", () => {
+  const mira = { handle: MIRA, name: null }
+  expect(isDirectChat("any;x;1", [], { group: false, people: [mira] })).toBe(
+    true
+  )
+  expect(isDirectChat(MIRA_CHAT, [MIRA], { group: true, people: [mira] })).toBe(
+    false
+  )
+  expect(
+    isDirectChat(MIRA_CHAT, [MIRA], { group: false, people: [mira, mira] })
+  ).toBe(false)
 })
 
 describe("what is owed", () => {
@@ -140,8 +173,8 @@ describe("what is owed", () => {
       text("q", HOUR_AGO, "Can you make it? Reply YES to confirm"),
     ],
     [
-      "a text older than three days",
-      text("q", "2030-02-26T11:59:00Z", "Can you call me?"),
+      "a text older than fourteen days",
+      text("q", "2030-02-15T11:59:00Z", "Can you call me?"),
     ],
     [
       "a text dated in the future",
@@ -266,10 +299,12 @@ describe("what settles it", () => {
     expect(rows()).toEqual(["q done replied", "q2 open"])
   })
 
-  test("three days without an answer", async () => {
+  test("fourteen days without an answer", async () => {
     await store([question()])
     await run()
-    await run(later(3 * 24 * 60))
+    await run(later(13 * 24 * 60))
+    expect(rows()).toEqual(["q open"])
+    await run(later(14 * 24 * 60))
     expect(rows()).toEqual(["q dismissed"])
   })
 
@@ -343,4 +378,98 @@ test("it does not run inside another write", async () => {
   db.exec("BEGIN")
   await expect(run()).rejects.toThrow("transaction is active")
   db.exec("ROLLBACK")
+})
+
+describe("the action line", () => {
+  const action = (): unknown =>
+    db.prepare("SELECT action FROM obligations").get()?.["action"]
+
+  test("names the person beside the handle and follows the contacts", async () => {
+    await store([question()])
+    nameMira(db)
+    await run()
+    expect(action()).toBe(`Reply to Mira Holt (${MIRA})`)
+    nameMira(db, "Mira Vale")
+    await run()
+    expect(action()).toBe(`Reply to Mira Vale (${MIRA})`)
+  })
+
+  test("once the conversation closes, no table says who it was with, stored briefs included", async () => {
+    await store([
+      question(),
+      question({ guid: "t", chat: TOBIN_CHAT, sender: TOBIN }),
+    ])
+    nameMira(db)
+    await run()
+    expect(await briefLines(NOW)).toContainEqual(
+      expect.stringContaining("Mira Holt")
+    )
+    // One is done already: what is settled is forgotten too.
+    db.exec("UPDATE obligations SET status = 'done' WHERE id = 1")
+    await store([], [TOBIN_CHAT])
+    await run()
+
+    const stored = everyRow(db)
+    expect(stored).not.toContain("Mira")
+    expect(stored).not.toContain("5555550123")
+    expect(await briefLines(NOW)).toEqual(
+      expect.arrayContaining([
+        "Reply in a closed conversation",
+        expect.stringContaining(TOBIN),
+      ])
+    )
+  })
+
+  test("the party stays the handle, also when the contact is named like someone else's number", async () => {
+    await store([question()])
+    namePeople(db, [chatWith(MIRA_CHAT, { [MIRA]: "+1 (555) 555-0199" })])
+    await run()
+    expect(db.prepare("SELECT party, action FROM obligations").get()).toEqual({
+      party: MIRA,
+      action: `Reply to ${MIRA}`,
+    })
+  })
+})
+
+describe("an old question", () => {
+  const OLD = "2030-02-21T10:00:00Z"
+  const dueAt = (): unknown =>
+    db.prepare("SELECT due_at FROM obligations").get()?.["due_at"]
+  // The texts were stored a moment ago, so a brief of today would list a new row; one of the day
+  // the texts are from would list an overdue one.
+  test.each([
+    ["new", () => new Date()],
+    ["overdue", () => NOW],
+  ])(
+    "is owed without a due date, and is not %s in a brief",
+    async (_name, day) => {
+      await store([question({ sentAt: OLD })])
+      await run()
+      expect(rows()).toEqual(["q open"])
+      expect(dueAt()).toBeNull()
+      expect(await briefLines(day())).toEqual([])
+    }
+  )
+
+  test("a question that grows old loses its date, and can still be answered", async () => {
+    await store([question()])
+    await run()
+    expect(dueAt()).toBe("2030-03-02")
+    await run(later(3 * 24 * 60))
+    expect(dueAt()).toBeNull()
+    await store([own("mine", "2030-03-05T10:00:00Z", "Yes")])
+    await run(later(5 * 24 * 60))
+    expect(rows()).toEqual(["q done replied"])
+  })
+})
+
+test("a question that comes back with its reopened conversation is owed again", async () => {
+  await store([question()])
+  await run()
+  await store([], [TOBIN_CHAT])
+  await run()
+  await run()
+  await store([question()])
+  await run()
+  expect(rows()).toEqual(["q dismissed", "q open"])
 })

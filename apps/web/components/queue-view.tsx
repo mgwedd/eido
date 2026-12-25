@@ -8,7 +8,7 @@ import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { goToUnlock } from "@/components/approval-parts"
 import { ReadProblem } from "@/components/day-section"
-import { Exact } from "@/components/exact"
+import { Exact, ExactTitle } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import { ApprovalCard, type Decision } from "@/components/queue-approval"
@@ -205,7 +205,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
     <div data-decided={intent.id} className="flex flex-col gap-2 py-1.5">
       <ThingRow
         mark={<Dot mark={mark} />}
-        title={<Exact>{decision.title}</Exact>}
+        title={<ExactTitle>{decision.title}</ExactTitle>}
         detail={
           <span role={latest ? (alert ? "alert" : "status") : undefined}>
             <Exact>{text}</Exact>
@@ -280,7 +280,7 @@ function WaitingRow({
         <Dot mark="waits" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span data-row-title className="font-medium break-words">
-            <Exact>{title}</Exact>
+            <ExactTitle>{title}</ExactTitle>
           </span>
           {detail === "" ? null : (
             <span className="text-sm break-words text-muted-foreground">

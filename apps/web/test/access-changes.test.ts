@@ -85,6 +85,7 @@ describe("what a change does, one line for each rule", () => {
       "- Documents for eido: may change nothing",
       "+ Email for Claude: sends without asking to businesses you’ve emailed before, and asks for the rest",
       "+ Rowan Hale in email for Claude: sends to them without asking, and asks for the rest",
+      "+ Rowan Hale in texts for Claude: may ask to make changes",
       "+ Calendar for Claude: may ask to make changes",
       "+ To-dos for Claude: changes them without asking",
     ])

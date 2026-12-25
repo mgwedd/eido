@@ -483,6 +483,25 @@ describe("propose_email", () => {
     await expect(m.email({ subject: "One more" })).rejects.toThrow("Too many")
   })
 
+  it("lets ten wait at once, and says no more of them than that", async () => {
+    const m = await made()
+    const ids: string[] = []
+    for (let i = 0; i < 10; i++)
+      ids.push((await m.email({ subject: `Note ${String(i)}` })).id)
+    vi.setSystemTime(START + 2 * HOUR)
+    await expect(m.email({ subject: "One more" })).rejects.toThrow(
+      "10 emails you proposed already wait for the owner"
+    )
+    expect(pendingIntents(m.s.db)).toHaveLength(10)
+    // One that waits already is still answered with, and eido's own do not count.
+    expect(await m.email({ subject: "Note 3" })).toMatchObject({
+      id: ids[3],
+      duplicate: true,
+    })
+    decidePending(m.s.db, ids[0] ?? "", "rejected", "approver", {})
+    expect((await m.email({ subject: "One more" })).state).toBe("pending")
+  })
+
   it("asks which account when both can send, and refuses when none can", async () => {
     const m = await made()
     m.state.senders = [

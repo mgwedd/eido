@@ -6,6 +6,7 @@ import type {
   GateAccessRules,
 } from "@eido/schemas"
 import { accessHash, accessState, closeAccess } from "../access/layers"
+import { CHAT_A } from "../messages/fake-messages-reader.test-support"
 import { sensitiveWords } from "../sensitivity"
 import { auditRows, loggedText, setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
@@ -18,7 +19,13 @@ import {
   TEXT_MOST,
   TEXTS_TIMEOUT_MS,
 } from "./look"
-import { contextOf, lookAnswer, reported, workOf } from "./rules.test-support"
+import {
+  contextOf,
+  lookAnswer,
+  openConversations,
+  reported,
+  workOf,
+} from "./rules.test-support"
 import type { CoreItem } from "./rules.test-support"
 import type { ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
@@ -132,6 +139,57 @@ describe("a line for a kind of sender", () => {
     expect(await seen(0, 100, undefined, "written")).toEqual([])
     expect(await seen(0, 100, ["written"], "written")).toHaveLength(1)
     expect(await seen(20, 100, ["bulk"])).toEqual(await seen(20, 20, []))
+  })
+})
+
+describe("which conversations are open", () => {
+  it("invariant: gives no text when the owner changed that while core answered", async () => {
+    const rules = { lines: [line("area:texts", 100)] }
+    const counted = { lines: [line("area:texts", 5)] }
+    const chat = item("t1", {}, { addresses: ["+15555550123"] })
+    expect(await looked(rules, [chat], { area: "texts" })).toMatchObject({
+      items: [{ who: "Ada Byron" }],
+    })
+    const change = (s: Setup) =>
+      openConversations(s.db, { conversations: [CHAT_A] })
+    // In the last answer core gives of it, whether that is its text or only that it is there.
+    for (const [open, kind] of [
+      [rules, "look"],
+      [rules, "look_texts"],
+      [counted, "look"],
+    ] as const) {
+      const { context, s } = made(open, [chat])
+      const { work } = context
+      const changing = {
+        ...context,
+        work: workOf(async (job, options) => {
+          const answer = await work?.ask(job, options)
+          if (job.kind === kind) change(s)
+          return answer
+        }),
+      }
+      expect(await look({ area: "texts" }, changing), kind).toMatchObject({
+        outcome: "failed",
+      })
+      expect(auditRows(s.db).map(({ action }) => action)).not.toContain(
+        "assistant.looked.texts"
+      )
+    }
+  })
+
+  it("invariant: asks core for no text while the owner's choice does not verify", async () => {
+    const { s, jobs, context } = made({ lines: [line("area:texts", 100)] }, [
+      item("t1"),
+    ])
+    openConversations(s.db, { conversations: [CHAT_A] })
+    s.db
+      .prepare("UPDATE approved_messages_conversations SET payload_json = '{}'")
+      .run()
+    expect(await look({ area: "texts" }, context)).toMatchObject({
+      outcome: "failed",
+    })
+    expect(jobs).toEqual([])
+    expect((await look({ area: "email" }, context)).outcome).not.toBe("failed")
   })
 })
 

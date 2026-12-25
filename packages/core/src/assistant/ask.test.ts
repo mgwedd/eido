@@ -51,6 +51,7 @@ const ask = (
     {
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      textsCurrent: () => true,
       model: fakeModel(),
       budgetTokens: 3000,
       stepMs: 1,
@@ -359,11 +360,8 @@ describe("assistantAsk yields the model", () => {
     const client: ModelClient = {
       complete: (_req: InferenceRequest, opts?: CompleteOptions) => {
         signals.push(opts?.signal)
-        return new Promise((_resolve, reject) => {
-          opts?.signal?.addEventListener("abort", () => {
-            reject(new Error("cut off"))
-          })
-        })
+        // A provider that ignores its signal: the question ends at the deadline all the same.
+        return new Promise(() => undefined)
       },
     }
     await expect(

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateMessagesSyncRequest",
-  "description": "Body of POST /messages/sync on the gate's data-plane socket (ADR 0017, decision 6). The gate reads only the conversations on the owner-signed allowlist; core never names one.",
+  "description": "Body of POST /messages/sync on the gate's data-plane socket (ADR 0017, decision 6). The gate reads only the conversations the owner's signed choice opens. only narrows a read to some of them, so core can read a newly opened conversation from its start; a guid the choice does not open is ignored, never read.",
   "type": "object",
   "properties": {
     "cursor": {
@@ -18,6 +18,17 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 500
+    },
+    "only": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[\\x21-\\x7e]+$"
+      }
     }
   },
   "required": ["cursor", "limit"],

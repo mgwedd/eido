@@ -288,6 +288,30 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a topic the model did not judge can close an item and never open one",
   ],
   [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: waits for the passkey under the widest rules there are",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: says one and the same thing of every item no text can go to",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: a core that lies about who it goes to gets no further than a person the rules let it text",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: names nobody, no number and no words in any answer or log",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: finds texts by someone's name only for who may see names",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: who a conversation is with, at every setting of the dial",
+  ],
+  [
     "packages/gate/src/internal/inference/masking.test.ts",
     "invariant: a password or a code never goes: %s",
   ],
@@ -416,6 +440,56 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/things/things-undo.test.ts",
     "invariant: a change that would replace the owner's words is not made while they cannot be kept",
+  ],
+  // What nobody can learn of the texts of a conversation or a person the owner closed.
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: changes nothing in the answer, at any limit and for any words (%s)",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: opens a person's own conversation with their line, and no group they are in",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: closes a group for someone who only reads along",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: a hidden name or number is confirmed by no search (%i at a time)",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: no line of a text reads as if somebody else had written it",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: makes a proposal of its own for each item, so that none tells that two are with one person",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: says of a text that did not go only that, and never why",
+  ],
+  // A closed conversation is given to nobody, also before core has removed it.
+  [
+    "packages/core/src/main.access.test.ts",
+    "invariant: gives no text until a sync ran under the choice the gate says is in force",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: are given by no job, from the start or once that changed while core answered",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: are read by no question, and their answer is held back when that changed meanwhile",
+  ],
+  [
+    "packages/core/src/connectors/messages/runtime.test.ts",
+    "invariant: says which choice the texts are of only after a whole sync under it",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: gives no text when the owner changed that while core answered",
   ],
 ]
 

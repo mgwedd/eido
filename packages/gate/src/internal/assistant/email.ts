@@ -24,8 +24,11 @@ import { holdsUnseen, withoutEmoji } from "../unseen"
 
 export const EMAIL_PER_HOUR = 10
 export const MAX_RECIPIENTS = 20
+/** How many emails, and how many texts, of one party may wait for the owner at once. */
+export const MOST_WAITING = 10
 const MAX_LIST = 10
-const DAY_MS = 86_400_000
+/** How long the same proposal counts as one that was already made. */
+export const TWIN_MS = 86_400_000
 
 const ADDRESS_LIST = {
   type: "array",
@@ -69,7 +72,7 @@ const GAP = /(?:[^\S\n]*\n){6}|[^\S\n]{21}/u
 const STACKED = /\p{M}{4}/u
 
 /** Refuses text the owner would not see on the card as it is sent. */
-function visible(key: string, text: string): string {
+export function visible(key: string, text: string): string {
   const plain = withoutEmoji(text)
   if (holdsUnseen(plain.replaceAll("\n", "")))
     throw new ArgumentError(
@@ -160,7 +163,13 @@ function chosenSender(
 const WAITS =
   "It waits for the owner, who sees all of it in eido and can change it before they approve it with their passkey. It has not been sent. Check proposal_status for what became of it."
 
-const NEVER_AGAIN =
+/** Says how much of the party's own waits, and nothing else. */
+export const tooManyWaiting = (what: "emails" | "texts"): ToolResult => ({
+  outcome: "refused",
+  message: `${String(MOST_WAITING)} ${what} you proposed already wait for the owner, and no more can until they decide on one; nothing was proposed`,
+})
+
+export const NEVER_AGAIN =
   "Do not propose it again: check proposal_status, and ask the owner if the outcome stays unknown."
 
 /** Whether the executor turned an approved email away before it claimed the send. */
@@ -224,7 +233,7 @@ export async function proposeEmail(
     context.db,
     intent,
     context.party,
-    new Date(context.now() - DAY_MS).toISOString()
+    new Date(context.now() - TWIN_MS).toISOString()
   )
   if (twin !== undefined)
     return {
@@ -244,7 +253,10 @@ export async function proposeEmail(
     party: context.party,
     ...(context.execute === undefined ? { waits: true as const } : {}),
     rationale: tool.rationale,
+    mostWaiting: MOST_WAITING,
   })
+  if (!result.ok && result.code === "too_many_waiting")
+    return tooManyWaiting("emails")
   if (!result.ok)
     return result.code === "invalid_payload"
       ? {

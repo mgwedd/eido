@@ -41,9 +41,9 @@ const APPLE = validateConnectorManifest(
 )
 if (!APPLE.ok) throw new Error("no Apple manifest")
 
-/** Every tool the owner could switch off before there were rules: all but the one newer than them. */
+/** Every tool the owner could switch off before there were rules: all but the two newer than them. */
 const OLD_TOOLS = ASSISTANT_TOOLS.map((tool) => tool.name).filter(
-  (name) => name !== "look"
+  (name) => name !== "look" && name !== "propose_text"
 )
 const switchOff = (names: readonly string[]) => ({
   tools: OLD_TOOLS.map((name) => ({ name, enabled: !names.includes(name) })),

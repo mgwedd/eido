@@ -39,6 +39,8 @@ export type CardField = {
   todo?: true
   /** Something the owner should know about the value, in the card's own words. */
   remark?: string
+  /** The Contacts name signed with a text's recipient; shown beside `value`, never alone. */
+  name?: string
 }
 
 export type CardView = {
@@ -370,6 +372,26 @@ export function firstOf(value: unknown): string {
   return `${all[0] ?? ""}${more}`
 }
 
+/** The signed Contacts name of a text's recipient; undefined for any other kind or none. */
+function recipientName(kind: string, args: Args): string | undefined {
+  const name = args["name"]
+  return kind === "messages.send" && typeof name === "string" && name !== ""
+    ? name
+    : undefined
+}
+
+/**
+ * "Sam Rivera (+15555550101)": a text goes to the handle, so the name never stands without it. The
+ * name is isolated, so that one written right to left cannot move the number after it.
+ */
+export const textRecipient = (name: string | undefined, to: string): string =>
+  name === undefined ? to : `\u2068${name}\u2069 (${to})`
+
+/** Whether a text's conversation id says no more than its service and who it goes to. */
+const saysNoMore = ({ conversation, service, to }: Args): boolean =>
+  typeof to === "string" &&
+  [`any;-;${to}`, `${String(service)};-;${to}`].includes(String(conversation))
+
 const fileName = (args: Args): string =>
   plain(args["path"] ?? "")
     .split("/")
@@ -403,7 +425,9 @@ function titleFor(kind: string, args: Args): string {
     case "email.forward":
       return to ? `Forward to ${to}` : "Forward"
     case "messages.send":
-      return to ? `Text to ${to}` : "Text"
+      return to
+        ? `Text to ${textRecipient(recipientName(kind, args), to)}`
+        : "Text"
     case "email.label":
       return `Label ${messages(args)}`
     case "email.archive":
@@ -550,11 +574,15 @@ function fieldsOf(
   const when = whenText(kind, args)
   // One line stands for the three.
   const inWhen = when === undefined ? [] : ["end", "allDay"]
+  // The recipient's name is on its handle's row, so it has none of its own.
+  const name = args["to"] === undefined ? undefined : recipientName(kind, args)
+  const inTo = name === undefined ? [] : ["name"]
+  const inConversation =
+    kind === "messages.send" && saysNoMore(args) ? ["conversation"] : []
   const keys = Object.keys(args).filter(
     (key) =>
       !Object.hasOwn(NOT_SHOWN, key) &&
-      !inWhen.includes(key) &&
-      !drawn.includes(key)
+      ![...inWhen, ...inTo, ...inConversation, ...drawn].includes(key)
   )
   keys.sort((a, b) => {
     const ia = ORDER.indexOf(a)
@@ -595,6 +623,7 @@ function fieldsOf(
       ...(source ? { source } : {}),
       ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
       ...(remark === undefined ? {} : { remark }),
+      ...(key === "to" && name !== undefined ? { name } : {}),
     }
   }
   const recipients = keys.filter((key) => RECIPIENTS.includes(key))
@@ -624,8 +653,9 @@ export const accountIn = (kind: string, payload: string): string | null =>
 /**
  * The card as a pure function of the stored payload text: a fixed title per kind and one labelled
  * field per part of the payload, the ones beside `args` included. Nothing is interpreted as markup
- * and nothing is left out but `NOT_SHOWN`, so what is shown is what is signed. A kind or a field
- * this version does not know is shown under the name the payload gives it.
+ * and nothing is left out but `NOT_SHOWN` and what another row says already, so what is shown is
+ * what is signed. A kind or a field this version does not know is shown under the name the payload
+ * gives it.
  * Returns undefined when the payload cannot be read, so the card cannot be approved.
  */
 export function buildCard(

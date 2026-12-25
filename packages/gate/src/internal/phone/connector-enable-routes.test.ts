@@ -318,6 +318,8 @@ describe("the Messages reader state on /connector-settings (#1248)", () => {
     sync: () => Promise.reject(new Error("not used")),
     present: () => Promise.reject(new Error("not used")),
     tail: () => Promise.reject(new Error("not used")),
+    names: () => Promise.reject(new Error("not used")),
+    askContacts: () => Promise.reject(new Error("not used")),
   })
 
   it("is not_configured without a reader", async () => {
@@ -332,5 +334,41 @@ describe("the Messages reader state on /connector-settings (#1248)", () => {
       ),
     }
     expect(await settings()).toBe("ready")
+  })
+})
+
+describe("the Messages setup routes on the phone listener", () => {
+  it("need a session, and answer the setup state with one", async () => {
+    const calls = [
+      ["GET", "/messages/setup"],
+      ["POST", "/messages/setup/contacts"],
+      ["POST", "/messages/setup/sending"],
+    ] as const
+    expect(calls.map(([, path]) => tierOf(path))).toEqual([
+      "session",
+      "session",
+      "session",
+    ])
+    let checks = 0
+    state = {
+      ...state,
+      messagesSendingCheck: () => {
+        checks += 1
+        return Promise.resolve()
+      },
+    }
+    for (const [method, path] of calls)
+      expect((await call(path, { method, body: {} })).status).toBe(401)
+    expect(checks).toBe(0)
+    const cookie = await signIn()
+    for (const [method, path] of calls) {
+      const reply = await call(path, { method, cookie, body: {} })
+      expect(reply.status).toBe(200)
+      expect(reply.body).toMatchObject({
+        reader: "not_installed",
+        sending: "not_checked",
+      })
+    }
+    expect(checks).toBe(1)
   })
 })

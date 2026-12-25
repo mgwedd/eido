@@ -124,14 +124,15 @@ export async function runDigestSweep(
       continue
     }
     deps.failures.delete(conversationId)
-    await store.putDigest(
+    const stored = await store.putDigest(
       conversationId,
       summarized.text,
       fingerprint,
       deps.now().toISOString(),
       { summary: summarized.summary, coveredTurns: turns.length }
     )
-    result.built.push(conversationId)
+    // One whose turns changed meanwhile is still due, so the next sweep builds it.
+    if (stored !== undefined) result.built.push(conversationId)
   }
   return result
 }

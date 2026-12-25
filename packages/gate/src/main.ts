@@ -40,7 +40,11 @@ import { watchThings } from "./internal/things/things-settled"
 import { createSessionBridge } from "./internal/session-bridge/client"
 import { sessionBridgeConfig } from "./internal/session-bridge/config"
 import { messagesReaderConfig } from "./internal/messages/config"
-import { directSenderFor } from "./internal/messages/direct-send"
+import {
+  directMessagesSender,
+  runsMessagesScripts,
+} from "./internal/messages/direct-send"
+import { createSendingCheck } from "./internal/messages/sending-check"
 import type { MessagesReaderConfig } from "./internal/messages/config"
 import { createMessagesReader } from "./internal/messages/reader-client"
 import { approvedMessagesAllowlist } from "./internal/messages/allowlist"
@@ -48,7 +52,9 @@ import {
   MESSAGES_WRITER,
   createMessagesTransport,
 } from "./internal/messages/send"
-import { MESSAGES_CONNECTOR, messagesProbe } from "./internal/messages/routes"
+import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
+import { messagesProbe } from "./internal/messages/routes"
+import { choiceInForce } from "./internal/messages/scope"
 import type { SessionBridgeConfig } from "./internal/session-bridge/config"
 import {
   THINGS_WRITERS,
@@ -1204,10 +1210,15 @@ export async function runGate(
       headroom: config.headroom ?? headroomAddress({}),
       log,
     })
+    const messagesScripts = runsMessagesScripts(config)
+    const messagesSendingCheck = messagesScripts
+      ? createSendingCheck(gate.db)
+      : undefined
     const state = () => ({
       inference,
       probes,
       ...(messages === undefined ? {} : { messages }),
+      ...(messagesSendingCheck === undefined ? {} : { messagesSendingCheck }),
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       ...(bridge === undefined ? {} : { bridge }),
@@ -1257,9 +1268,9 @@ export async function runGate(
     const appleTransport = createAppleTransport(appleRunner)
     const messagesTransport = createMessagesTransport({
       bridge: sessionBridge,
-      direct: directSenderFor(config),
+      direct: messagesScripts ? directMessagesSender() : undefined,
       reader: messages,
-      allowlist: () => approvedMessagesAllowlist(db).conversations,
+      allowlist: () => approvedMessagesAllowlist(db),
     })
     const executor = createExecutor(
       db,
@@ -1310,10 +1321,14 @@ export async function runGate(
         access: (asOf) => {
           const { db: current, policy } = state()
           const mails = mailsSentUnasked(current)
+          const messages = choiceInForce(current)
           return workAccess(
             accessState(current).layers,
             sensitiveWords(policy.sensitivity),
-            mails === undefined ? undefined : { asOf, mails }
+            {
+              ...(mails === undefined ? {} : { unasked: { asOf, mails } }),
+              ...(messages === undefined ? {} : { messages }),
+            }
           )
         },
       })
@@ -1416,6 +1431,9 @@ export async function runGate(
                       },
                     }),
               }),
+            ...(current.messages === undefined
+              ? {}
+              : { messages: current.messages }),
             ...(assistantWork === undefined ? {} : { work: assistantWork }),
             now: () => now().getTime(),
           }

@@ -54,13 +54,15 @@ public func runningBinarySHA256() -> String? {
 }
 
 /// Hashes the executable and starts listening. A failure stops the start.
-public func startReader(_ options: ReaderOptions, buildSHA256: String? = runningBinarySHA256())
-  throws -> ReaderServer
-{
+public func startReader(
+  _ options: ReaderOptions, buildSHA256: String? = runningBinarySHA256(),
+  contacts: ContactsDirectory = ContactsDirectory(source: SystemContacts())
+) throws -> ReaderServer {
   guard let buildSHA256 else { throw ReaderStartError.buildHashUnavailable }
   let server = ReaderServer(
     path: options.socket, gateUID: options.gateUID,
-    handler: ReaderHandler(databasePath: options.database, buildSHA256: buildSHA256))
+    handler: ReaderHandler(
+      databasePath: options.database, buildSHA256: buildSHA256, contacts: contacts))
   try server.start()
   return server
 }

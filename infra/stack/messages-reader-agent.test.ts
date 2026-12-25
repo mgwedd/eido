@@ -7,6 +7,8 @@ import {
   loginReaderPlist,
   loginReaderPaths,
   readerAccess,
+  readerAgentIsCurrent,
+  readerContacts,
 } from "./messages-reader-agent.ts"
 import type { ReaderReply } from "./messages-reader-client.ts"
 
@@ -74,6 +76,15 @@ describe("the login stack's reader agent", () => {
     ])
   })
 
+  it("knows its own plist from a missing or different one", async () => {
+    const d = deps()
+    expect(readerAgentIsCurrent(d.value, STACK)).toBe(false)
+    const { plist } = await loadMessagesReaderAgent(d.value, STACK)
+    expect(readerAgentIsCurrent(d.value, STACK)).toBe(true)
+    d.files.set(plist, "<plist/>")
+    expect(readerAgentIsCurrent(d.value, STACK)).toBe(false)
+  })
+
   it("refuses a stack directory too deep for a Unix socket, before loading anything", async () => {
     const d = deps()
     await expect(
@@ -126,5 +137,29 @@ describe("readerAccess", () => {
     ["no socket", { kind: "absent" }, "unreachable"],
   ] as const)("reads %s", (_name, answer, access) => {
     expect(readerAccess(answer)).toBe(access)
+  })
+})
+
+describe("readerContacts", () => {
+  const reply = (body: unknown): ReaderReply => ({ kind: "reply", body })
+  const counts = { chats: 1, messages: 2, handles: 3, attachments: 4 }
+  const doctor = { fullDiskAccess: true, counts }
+
+  it.each([
+    [
+      "a doctor answer",
+      reply({ ok: true, result: { ...doctor, contacts: "denied" } }),
+      "denied",
+    ],
+    [
+      "an ask_contacts answer",
+      reply({ ok: true, result: { contacts: "granted" } }),
+      "granted",
+    ],
+    ["an older reader", reply({ ok: true, result: doctor }), undefined],
+    ["a refusal", reply({ ok: false, code: "invalid_request" }), undefined],
+    ["no socket", { kind: "absent" }, undefined],
+  ] as const)("reads %s", (_name, answer, contacts) => {
+    expect(readerContacts(answer)).toBe(contacts)
   })
 })

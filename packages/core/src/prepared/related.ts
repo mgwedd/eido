@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiReplyPreparation } from "@eido/schemas"
+import { messageSender } from "../context/assemble"
 import { compactMessage } from "../context/compact"
 import type { ThreadKey } from "../digest/thread"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
@@ -15,6 +16,8 @@ export type RelatedReason = CoreApiReplyPreparation["related"][number]["reason"]
 export type RelatedItem = CoreApiReplyPreparation["related"][number] & {
   /** The passage around what matched, for the prompt. Never served. */
   excerpt: string
+  /** Who wrote it, for the prompt of a text; undefined for a document. Never served. */
+  from: string | undefined
 }
 
 const MAX_RELATED = 5
@@ -115,6 +118,23 @@ function reader(
   }
 }
 
+/** Reads who wrote an item: a mail's address, or the name of who texted, never their number. */
+function writerReader(
+  db: DatabaseSync
+): (item: Candidate) => string | undefined {
+  const mail = db.prepare(
+    "SELECT address AS writer FROM mail_addresses WHERE sha256 = ? AND role = 'from' ORDER BY position LIMIT 1"
+  )
+  const message = db.prepare(
+    `SELECT CASE f.from_me WHEN 1 THEN 'owner' ELSE coalesce(p.name, 'someone else') END AS writer
+     FROM message_facts f LEFT JOIN message_people p
+       ON p.chat = f.chat AND lower(p.handle) = lower(f.sender) WHERE f.sha256 = ?`
+  )
+  return ({ source, sha256 }) =>
+    text((source === "messages" ? message : mail).get(sha256)?.["writer"]) ??
+    undefined
+}
+
 /** The start of the text, or the part around the first place `near` appears. */
 function excerptOf(item: Candidate, near: string): string {
   const body =
@@ -189,6 +209,7 @@ export function findRelated(
   about?: readonly string[]
 ): RelatedItem[] {
   const read = reader(db, key.entityId)
+  const writerOf = writerReader(db)
   const own = {
     refs: new Set(mails.map((mail) => mail.sourceRef)),
     messageIds: new Set(mails.map((mail) => mail.messageId)),
@@ -223,11 +244,17 @@ export function findRelated(
     items.push({
       documentId: item.sha256,
       source: item.source,
-      title: item.title?.slice(0, MAX_TITLE) ?? null,
+      // A text has no subject; who wrote it says what it is.
+      title:
+        (item.source === "messages"
+          ? messageSender(db, item.sha256)
+          : item.title
+        )?.slice(0, MAX_TITLE) ?? null,
       date: item.date,
       reason,
       detail: detail.slice(0, MAX_DETAIL),
       excerpt: excerptOf(item, detail),
+      from: writerOf(item),
     })
   }
 

@@ -16,6 +16,7 @@ const READS = {
   "messages.read.sync": "Messages",
   "messages.read.present": "which texts are still in Messages",
   "messages.read.conversations": "the conversation list in Messages",
+  "messages.read.people": "who your open conversations are with",
   "mail.read.folders": "Proton Mail folders",
   "mail.read.state": "Proton Mail for new mail",
   "mail.read.messages": "Proton Mail messages",
@@ -119,6 +120,17 @@ const LABELS = {
   "changes.many": "Many changes in a few minutes, so you were alerted",
   "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
+  "messages.sending_check.imessage":
+    "Checked sending texts: iMessage is signed in",
+  "messages.sending_check.sms": "Checked sending texts: SMS is set up",
+  "messages.sending_check.imessage_sms":
+    "Checked sending texts: iMessage and SMS are set up",
+  "messages.sending_check.not_allowed":
+    "Checked sending texts: the Mac does not allow it",
+  "messages.sending_check.no_account":
+    "Checked sending texts: Messages has no account signed in",
+  "messages.sending_check.failed":
+    "Checked sending texts: the check did not finish",
   "inference.routes.changed": "You changed which AI models are used",
   "inference.key.set": "You saved an AI model key",
   "inference.key.remove": "You removed an AI model key",

@@ -5,6 +5,7 @@ import type {
   AccessTopicMatches,
   GateAssistantLookFacts,
   GateAssistantLookTexts,
+  GateAssistantTextTarget,
   GateAssistantWorkPoll,
   SensitiveWords,
 } from "@eido/schemas"
@@ -16,6 +17,7 @@ import {
   viewItem,
 } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
+import { conversationKey, textTarget } from "../prepared/conversation"
 import type { WantedUnit } from "./ahead"
 import { readSummary } from "./cache"
 import { factsOf } from "./facts"
@@ -44,10 +46,17 @@ import type { AccessUnit, PlacedUnit, UnitReader, UnitRef } from "./units"
 // summary that is not written yet is said to come later. A search goes by what the reader is given
 // of each item and nothing else. It asks no model and answers on a whole step (`pace.ts`), so
 // neither its answer nor its time says what was left out.
+//
+// `text_target` says who a text about one item would go to. Core knows the conversation, so it
+// names it, and decides nothing: the gate, the Messages reader and the owner each check it.
+//
+// None of them gives anything of a text while the texts that are stored may be of a conversation
+// the owner has closed (`textsCurrent`).
 
 type Job = GateAssistantWorkPoll["jobs"][number]["job"]
 type LookJob = Extract<Job, { kind: "look" }>
 type LookTextsJob = Extract<Job, { kind: "look_texts" }>
+type TextTargetJob = Extract<Job, { kind: "text_target" }>
 type Fact = GateAssistantLookFacts["items"][number]
 type Text = GateAssistantLookTexts["items"][number]
 
@@ -73,6 +82,8 @@ export interface LookDeps {
   model: () => Promise<AccessModel>
   /** Whether the owner's rules, as last heard, give anyone anything in an area. */
   opensArea: (area: AccessArea) => boolean
+  /** Whether the texts that are stored are those of the conversations the owner has open now. */
+  textsCurrent: () => boolean
   /** Items somebody just asked for whose judgement or summary was not ready. */
   wanted: (
     unit: WantedUnit,
@@ -107,6 +118,10 @@ export interface Look {
     job: LookTextsJob,
     signal: AbortSignal
   ) => Promise<GateAssistantLookTexts>
+  target: (
+    job: TextTargetJob,
+    signal: AbortSignal
+  ) => Promise<GateAssistantTextTarget>
 }
 
 /** Where a version of an item that a look reported is, and when it last was. */
@@ -170,6 +185,9 @@ export function createLook(deps: LookDeps): Look {
     model,
     signal,
   })
+
+  const isOpen = (area: AccessArea): boolean =>
+    (area !== "texts" || deps.textsCurrent()) && deps.opensArea(area)
 
   const modelSoon = (signal: AbortSignal): Promise<AccessModel | undefined> =>
     within(MODEL_WAIT_MS, signal, (deadline) =>
@@ -545,12 +563,15 @@ export function createLook(deps: LookDeps): Look {
     look: async (job, signal) => {
       forget()
       // The gate asks only about what is open. A mistake there must not get the owner's texts.
-      if (!deps.opensArea(job.area)) return { items: [], more: false }
+      const nothing = { items: [], more: false }
+      if (!isOpen(job.area)) return nothing
       const found =
         searchWords(job.about).length > 0
           ? await search(job, signal)
           : await list(job, signal)
       signal.throwIfAborted()
+      // What was closed while the model read it is not given.
+      if (!isOpen(job.area)) return nothing
       for (const { unit } of found.items)
         reported.set(versionKey(unit), { ref: unit.ref, at: now() })
       return { items: found.items.map(({ fact }) => fact), more: found.more }
@@ -564,6 +585,7 @@ export function createLook(deps: LookDeps): Look {
           ? await orNothing(deps.model(), deadline)
           : undefined
         const items: Text[] = []
+        const areas = new Map<string, AccessArea>()
         const passwords = new Set<string>()
         for (const asked of job.items) {
           await breathe()
@@ -572,7 +594,8 @@ export function createLook(deps: LookDeps): Look {
           // Not reported, or gone since: there is nothing to say about it.
           if (known === undefined || unit === undefined) continue
           // Closed since it was reported.
-          if (!deps.opensArea(unit.area)) continue
+          if (!isOpen(unit.area)) continue
+          areas.set(unit.id, unit.area)
           // Something else than what the gate decided on. The next look judges it as it is now.
           if (unit.version !== asked.version) {
             items.push({ id: asked.id, later: true })
@@ -581,13 +604,39 @@ export function createLook(deps: LookDeps): Look {
           for (const word of reader.passwordsOf(unit)) passwords.add(word)
           items.push(await textOf(asked, unit, model, deadline))
         }
+        const fit = await fitted(
+          withoutPasswords(items, [...passwords]),
+          new Map(job.items.map(({ id, hide }) => [id, hide]))
+        )
         signal.throwIfAborted()
+        // Nor is what was closed while the model wrote.
         return {
-          items: await fitted(
-            withoutPasswords(items, [...passwords]),
-            new Map(job.items.map(({ id, hide }) => [id, hide]))
-          ),
+          items: fit.filter(({ id }) => {
+            const area = areas.get(id)
+            return area !== undefined && isOpen(area)
+          }),
         }
+      }),
+    target: ({ item, party, layers }, signal) =>
+      within(deadlineMs, signal, async (deadline) => {
+        const unit = isOpen("texts") ? reader.ofTexts(item) : undefined
+        if (unit === undefined) return {}
+        const { conversation, to, service } = textTarget(db, {
+          key: conversationKey({ entityId: "", chat: unit.ref.chat }),
+          anchorSha256: unit.sources.at(-1) ?? unit.id,
+        })
+        const needed = judgementsFor(layers, unit, party, 1)
+        if (to === null || service === null || needed === undefined) return {}
+        const model = await orNothing(deps.model(), deadline)
+        const judged = await judge(unit, needed, model, deadline)
+        signal.throwIfAborted()
+        const fact = factOf(
+          unit,
+          matchesOf(topicsIn(layers, unit.area), judged)
+        )
+        return isOpen("texts")
+          ? { target: { item: fact, conversation, to, service } }
+          : {}
       }),
   }
 }

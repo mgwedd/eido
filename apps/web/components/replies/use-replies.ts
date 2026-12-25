@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import type { CoreApiReplyDraftRequest } from "@eido/schemas"
 import { goToUnlock } from "@/components/approval-parts"
 import {
   approvalText,
@@ -23,7 +24,7 @@ import {
   type Kind,
   type Phase,
 } from "@/lib/replies/phase"
-import type { Waiter } from "@/lib/replies/waiter"
+import type { Answerable, Waiter } from "@/lib/replies/waiter"
 import {
   forgetWritten,
   NOTHING_WRITTEN,
@@ -45,21 +46,26 @@ interface Intent {
 }
 
 export interface Replies {
-  phaseOf: (waiter: Waiter) => Phase
-  writtenOf: (waiter: Waiter) => Written
-  choose: (waiter: Waiter, choice: number) => void
-  edit: (waiter: Waiter, text: string) => void
+  phaseOf: (waiter: Answerable) => Phase
+  writtenOf: (waiter: Answerable) => Written
+  choose: (waiter: Answerable, choice: number) => void
+  edit: (waiter: Answerable, text: string) => void
   /** Proposes the text, and signs it when the gate holds just that. */
-  send: (waiter: Waiter, to: string, text: string, from: string | null) => void
+  send: (
+    waiter: Answerable,
+    to: string,
+    text: string,
+    from: string | null
+  ) => void
   /** Keeps the text as a draft in the mailbox; without one, eido writes it. */
   save: (waiter: Waiter, text?: string) => void
   /** Signs the reply the gate holds, as it is on screen. */
-  approve: (waiter: Waiter, intentId: string, held: Held) => void
+  approve: (waiter: Answerable, intentId: string, held: Held) => void
   /** Reads what the gate holds. */
-  read: (waiter: Waiter, intent: Intent) => void
-  discard: (waiter: Waiter, intent: Intent) => void
+  read: (waiter: Answerable, intent: Intent) => void
+  discard: (waiter: Answerable, intent: Intent) => void
   /** Back to writing after a reply that did not go out. */
-  again: (waiter: Waiter, intentId: string) => void
+  again: (waiter: Answerable, intentId: string) => void
 }
 
 /** One that went out, or is in the mailbox as a draft: the words are no longer only here. */
@@ -72,11 +78,11 @@ const isDelivered = (phase: Phase): boolean =>
  * runs after what the gate holds may have changed.
  */
 export function useReplies(
-  waiters: readonly Waiter[],
+  waiters: readonly Answerable[],
   onChanged: () => void
 ): Replies {
   const [steps, setSteps] = React.useState<
-    ReadonlyMap<string, { phase: Phase; seen: Waiter }>
+    ReadonlyMap<string, { phase: Phase; seen: Answerable }>
   >(new Map())
   const written = useWritten()
   // Outside the render, so a second press in the same tick finds the first one running.
@@ -86,19 +92,19 @@ export function useReplies(
     latest.current = waiters
   })
 
-  const setPhase = (waiter: Waiter, phase: Phase) => {
+  const setPhase = (waiter: Answerable, phase: Phase) => {
     if (isDelivered(phase)) forgetWritten(waiter.id)
     const seen = latest.current.find(({ id }) => id === waiter.id) ?? waiter
     setSteps((current) => new Map(current).set(waiter.id, { phase, seen }))
   }
-  const phaseOf = (waiter: Waiter): Phase => {
+  const phaseOf = (waiter: Answerable): Phase => {
     const step = steps.get(waiter.id)
     return phaseNow(
       step && { phase: step.phase, reread: step.seen !== waiter },
       waiter.live
     )
   }
-  const writtenOf = ({ id }: Waiter) => written.get(id) ?? NOTHING_WRITTEN
+  const writtenOf = ({ id }: Answerable) => written.get(id) ?? NOTHING_WRITTEN
   // Sent from another card or another device.
   const delivered = waiters
     .filter((waiter) => written.has(waiter.id) && isDelivered(phaseOf(waiter)))
@@ -108,17 +114,17 @@ export function useReplies(
     if (delivered !== "") delivered.split(" ").forEach(forgetWritten)
   }, [delivered])
 
-  const once = (waiter: Waiter, action: () => Promise<void>) => {
+  const once = (waiter: Answerable, action: () => Promise<void>) => {
     if (busy.current.has(waiter.id)) return
     busy.current.add(waiter.id)
     void action().finally(() => busy.current.delete(waiter.id))
   }
   /** One that asks the gate for something, so what waits or was done can be another after it. */
-  const change = (waiter: Waiter, action: () => Promise<void>) =>
+  const change = (waiter: Answerable, action: () => Promise<void>) =>
     once(waiter, () => action().finally(onChanged))
 
   /** The gate no longer waits for this one; its history says what became of it. */
-  const decided = (waiter: Waiter, { intentId, kind }: Intent) =>
+  const decided = (waiter: Answerable, { intentId, kind }: Intent) =>
     setPhase(waiter, {
       step: "done",
       intentId,
@@ -128,7 +134,7 @@ export function useReplies(
     })
 
   const readInto = async (
-    waiter: Waiter,
+    waiter: Answerable,
     { intentId, kind }: Intent,
     note: string | null
   ) => {
@@ -156,7 +162,7 @@ export function useReplies(
 
   /** Signs what `shown` says and nothing else. */
   const sign = async (
-    waiter: Waiter,
+    waiter: Answerable,
     intentId: string,
     shown: Message,
     /** What is on screen, when that is the gate's own text. */
@@ -201,14 +207,11 @@ export function useReplies(
 
   /** Proposes, and gives the intent to go on with when one now waits. */
   const propose = async (
-    waiter: Waiter,
-    request: { body?: string; send?: boolean },
+    waiter: Answerable,
+    request: CoreApiReplyDraftRequest,
     undone: "sent" | "saved"
   ): Promise<Intent | null> => {
-    const answer = await replySource.propose({
-      obligationId: waiter.obligationId,
-      ...request,
-    })
+    const answer = await replySource.propose(request)
     if (!answer.ok) {
       if (answer.reason === "unauthenticated") goToUnlock()
       else if (answer.live === undefined)
@@ -295,7 +298,13 @@ export function useReplies(
           label: "Checking…",
           held: null,
         })
-        const intent = await propose(waiter, { body: text, send: true }, "sent")
+        const intent = await propose(
+          waiter,
+          waiter.obligationId === null
+            ? { chat: waiter.text.chat, body: text }
+            : { obligationId: waiter.obligationId, body: text, send: true },
+          "sent"
+        )
         if (intent !== null)
           await sign(
             waiter,
@@ -311,9 +320,12 @@ export function useReplies(
           label: "Saving the draft…",
           held: null,
         })
+        const { obligationId } = waiter
         const intent = await propose(
           waiter,
-          text === undefined ? {} : { body: text, send: false },
+          text === undefined
+            ? { obligationId }
+            : { obligationId, body: text, send: false },
           "saved"
         )
         // The gate wants the owner to see this one first.

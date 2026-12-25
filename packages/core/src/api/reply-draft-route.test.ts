@@ -12,6 +12,11 @@ import {
   GROUP_CHAT,
   MIRA,
   MIRA_CHAT,
+  TOBIN,
+  TOBIN_CHAT,
+  chatWith,
+  everyRow,
+  namePeople,
   own,
   syncTexts,
   text,
@@ -204,12 +209,6 @@ async function errorOf(response: Response): Promise<{
 }
 
 function storedDrafts(): Record<string, unknown>[] {
-  const table = db
-    .prepare(
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reply_drafts'"
-    )
-    .get()
-  if (table === undefined) return []
   return db
     .prepare("SELECT thread_key, obligation_id, intent_id FROM reply_drafts")
     .all()
@@ -1209,5 +1208,248 @@ describe("POST /replies/draft for a text conversation", () => {
     const response = await post(handle, { obligationId: id, body: TEXT })
     expect(await errorOf(response)).toEqual({ code, message })
     expect(storedDrafts()).toEqual([])
+  })
+})
+
+describe("POST /replies/draft for a text conversation that owes no reply", () => {
+  const NEWS = "The hall is booked"
+  const TEXT = "Great, see you there"
+  const setup = async (
+    over: Parameters<typeof text>[3] = {},
+    script: GateAnswer[] = [],
+    maxPerHour?: number
+  ) => {
+    await syncTexts(db, entityId, [
+      text("n", "2030-03-01T10:00:00Z", NEWS, over),
+    ])
+    const gate = gateWith(script)
+    const handle = handlerFor(await drafterDeps([], gate, maxPerHour))
+    const answer = (chat: string, body = TEXT) => post(handle, { chat, body })
+    return { gate, handle, answer }
+  }
+
+  test("the owner's text becomes one messages.send to the one person and service of the synced conversation", async () => {
+    const { gate, answer } = await setup({ service: "SMS" })
+    const response = await answer(MIRA_CHAT)
+    expect(response.status).toBe(201)
+    const body: unknown = await response.json()
+    expect(validateCoreApiReplyDraftResponse(body).ok).toBe(true)
+    expect(body).toMatchObject({
+      kind: "messages.send",
+      state: "pending",
+      created: true,
+    })
+    expect(gate.proposals.map(({ intent }) => intent)).toEqual([
+      {
+        kind: "messages.send",
+        args: {
+          conversation: MIRA_CHAT,
+          to: MIRA,
+          service: "SMS",
+          text: TEXT,
+        },
+      },
+    ])
+    expect(validateGateIntentProposal(gate.proposals[0]).ok).toBe(true)
+    // The approval card shows the conversation as the source, and no model wrote anything.
+    expect(gate.proposals[0]?.sources?.documentIds).toHaveLength(1)
+    expect(server?.completions()).toEqual([])
+  })
+
+  test("the recipient is the participant the gate named, not who the text says it is from", async () => {
+    const { gate, answer } = await setup({ chat: TOBIN_CHAT, sender: MIRA })
+    namePeople(db, [chatWith(TOBIN_CHAT, { [TOBIN]: "Tobin Reyes" })])
+    expect((await answer(TOBIN_CHAT)).status).toBe(201)
+    expect(gate.proposals[0]?.intent).toMatchObject({
+      args: { conversation: TOBIN_CHAT, to: TOBIN },
+    })
+  })
+
+  test.each<[string, Parameters<typeof text>[3], string]>([
+    [
+      "a group",
+      { chat: GROUP_CHAT },
+      "a group conversation cannot be sent to; copy the text",
+    ],
+    [
+      "a conversation on RCS",
+      { service: "RCS" },
+      "only iMessage and SMS conversations can be sent to; copy the text",
+    ],
+  ])("%s is refused with the reason", async (_name, over = {}, message) => {
+    const { gate, answer } = await setup(over)
+    const response = await answer(over.chat ?? MIRA_CHAT)
+    expect(response.status).toBe(422)
+    expect(await errorOf(response)).toEqual({ code: "no_draft", message })
+    expect(gate.proposals).toEqual([])
+    expect(storedDrafts()).toEqual([])
+  })
+
+  test("a direct conversation someone else joined is refused as a group", async () => {
+    const { gate, answer } = await setup()
+    namePeople(db, [chatWith(MIRA_CHAT, { [MIRA]: null, [TOBIN]: null })])
+    expect((await errorOf(await answer(MIRA_CHAT))).message).toContain("group")
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("one that core does not know, that closed, or that nobody wrote in is not found", async () => {
+    const { gate, answer } = await setup()
+    const expectNone = async (chat: string) => {
+      const response = await answer(chat)
+      expect(response.status).toBe(404)
+      expect(await errorOf(response)).toEqual({
+        code: "not_found",
+        message: "no such conversation",
+      })
+    }
+    await expectNone("iMessage;-;+15555550166")
+    await expectNone(TOBIN_CHAT)
+    await syncTexts(db, entityId, [], [TOBIN_CHAT])
+    await expectNone(MIRA_CHAT)
+    expect(gate.proposals).toEqual([])
+  })
+
+  test("a conversation that closes while another call for it runs is refused", async () => {
+    await syncTexts(db, entityId, [text("n", "2030-03-01T10:00:00Z", NEWS)])
+    const gate = gateWith()
+    const answer = createReplyDrafter(await drafterDeps([], gate))
+    const { propose } = gate
+    let second: ReturnType<typeof answer> | undefined
+    gate.propose = async (proposal) => {
+      // The conversation is still open when this one is accepted; it waits for the first.
+      second ??= answer({ chat: MIRA_CHAT, body: "Another" })
+      await syncTexts(db, entityId, [], [TOBIN_CHAT])
+      return propose(proposal)
+    }
+    expect(await answer({ chat: MIRA_CHAT, body: TEXT })).toMatchObject({
+      ok: true,
+      status: 201,
+    })
+    expect(await second).toEqual({
+      ok: false,
+      code: "no_draft",
+      message: "the conversation is no longer indexed",
+    })
+    expect(gate.proposals).toHaveLength(1)
+    // What was proposed before it closed is the gate's to refuse; nothing of it is kept here.
+    expect(everyRow(db)).not.toContain("5555550123")
+  })
+
+  test.each<[string, object, string]>([
+    ["neither", { body: TEXT }, "obligationId"],
+    ["both", { obligationId: 1, chat: MIRA_CHAT, body: TEXT }, "chat"],
+    ["no text", { chat: MIRA_CHAT }, "body"],
+    ["a way to only save it", { chat: MIRA_CHAT, body: TEXT, send: false }, ""],
+    ["a recipient", { chat: MIRA_CHAT, body: TEXT, to: TOBIN }, ""],
+    ["a blank text", { chat: MIRA_CHAT, body: "  " }, "body"],
+    ["an open gap", { chat: MIRA_CHAT, body: "At [[time]]" }, "body"],
+  ])("a request with %s is invalid", async (_name, request, field) => {
+    const { gate, handle } = await setup()
+    const response = await post(handle, request)
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "invalid",
+        fields: field === "" ? (expect.any(Array) as unknown) : [{ field }],
+      },
+    })
+    expect(gate.proposals).toEqual([])
+    expect(server?.completions()).toEqual([])
+  })
+
+  test("a second text is refused with the one that waits, also once a reply is owed there", async () => {
+    const { gate, handle, answer } = await setup()
+    await answer(MIRA_CHAT)
+    gate.states.set("int_1", "pending")
+    const live = { intentId: "int_1", kind: "messages.send", state: "pending" }
+    const again = await answer(MIRA_CHAT, "Another")
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({
+      error: { code: "draft_exists", live },
+    })
+    await syncTexts(db, entityId, [
+      text("q", "2030-03-01T11:00:00Z", "What time?"),
+    ])
+    await syncTextObligations(new Date("2030-03-01T12:00:00.000Z"), {
+      db,
+      ownerName: "Bram Oster",
+      excludeSenders: [],
+    })
+    const owed = db.prepare("SELECT id FROM obligations").get()?.["id"]
+    const asOwed = await post(handle, { obligationId: owed, body: "At 5" })
+    expect(await asOwed.json()).toMatchObject({
+      error: { code: "draft_exists", live },
+    })
+    expect(gate.proposals).toHaveLength(1)
+  })
+
+  test("two presses at once propose one text", async () => {
+    const { gate, answer } = await setup()
+    const statuses = (
+      await Promise.all([answer(MIRA_CHAT), answer(MIRA_CHAT)])
+    ).map(({ status }) => status)
+    expect(statuses).toEqual([201, 409])
+    expect(gate.proposals).toHaveLength(1)
+  })
+
+  test.each<[string, Parameters<typeof own>[2]]>([
+    ["its text", TEXT],
+    ["a photo", { kind: "none" }],
+  ])(
+    "a sent one holds the conversation until %s of the owner's is synced, then the next can go",
+    async (_name, content) => {
+      const { gate, answer } = await setup()
+      await answer(MIRA_CHAT)
+      gate.states.set("int_1", "executed")
+      // What the owner wrote before it says nothing of it.
+      await syncTexts(db, entityId, [
+        own("early", "2030-03-01T11:59:00Z", "Hello"),
+      ])
+      expect((await errorOf(await answer(MIRA_CHAT))).code).toBe("draft_exists")
+      await syncTexts(db, entityId, [
+        own("sent", "2030-03-01T12:01:00Z", content),
+        text("n2", "2030-03-01T12:30:00Z", "Bring a chair"),
+      ])
+      expect((await answer(MIRA_CHAT, "Will do")).status).toBe(201)
+      expect(gate.proposals).toHaveLength(2)
+    }
+  )
+
+  test("the hourly limit counts it", async () => {
+    const { gate, answer } = await setup({}, [], 1)
+    await syncTexts(db, entityId, [
+      text("b", "2030-03-01T10:00:00Z", "The boat is sold", {
+        chat: TOBIN_CHAT,
+        sender: TOBIN,
+      }),
+    ])
+    expect((await answer(TOBIN_CHAT)).status).toBe(201)
+    expect((await errorOf(await answer(MIRA_CHAT))).code).toBe("busy")
+    expect(gate.proposals).toHaveLength(1)
+  })
+
+  test("says why the gate refused, and keeps nothing", async () => {
+    const { answer } = await setup({}, [
+      {
+        id: "int_1",
+        tier: "forbidden",
+        state: "rejected",
+        reason: "participants_changed",
+      },
+    ])
+    expect(await errorOf(await answer(MIRA_CHAT))).toEqual({
+      code: "no_draft",
+      message: "the people in the conversation have changed",
+    })
+    expect(storedDrafts()).toEqual([])
+  })
+
+  test("once the conversation closes, no table says who the reply was for", async () => {
+    const { answer } = await setup()
+    await answer(MIRA_CHAT)
+    expect(storedDrafts()).toMatchObject([{ obligation_id: null }])
+    await syncTexts(db, entityId, [], [TOBIN_CHAT])
+    expect(storedDrafts()).toEqual([])
+    expect(everyRow(db)).not.toContain("5555550123")
   })
 })

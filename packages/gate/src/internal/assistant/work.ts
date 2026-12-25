@@ -64,7 +64,7 @@ export const MAX_PER_POLL = 4
 export const MAX_ANSWER_BYTES = 64 * 1024
 /**
  * The answer that holds the text of up to 20 items, which only the gate reads. It fits the longest
- * answer the schema allows: about 57,000 characters an item, each at most six bytes as JSON.
+ * answer the schema allows: about 69,000 characters an item, each at most six bytes as JSON.
  */
 export const MAX_TEXTS_BYTES = 8 * 1024 * 1024
 
@@ -82,11 +82,12 @@ const MAX_PATTERN_LENGTH = 1000
  * The rules in force and what makes a text sensitive to the owner, as every poll answer carries
  * them, so core can prepare only what some party could be given. Core decides nothing by them. What
  * the schema cannot take is left out, since one long word must not stop core from taking jobs.
+ * `messages` names the choice of conversations in force (`choiceInForce`).
  */
 export function workAccess(
   layers: readonly GateAccessRules[],
   { terms, flags }: SensitiveWords,
-  unasked?: WorkAccess["unasked"]
+  { unasked, messages }: Pick<WorkAccess, "unasked" | "messages"> = {}
 ): WorkAccess {
   const fits = (text: string, most: number): boolean =>
     text !== "" && text.length <= most
@@ -104,6 +105,7 @@ export function workAccess(
     patterns: flags
       .filter((pattern) => fits(pattern, MAX_PATTERN_LENGTH))
       .slice(0, MAX_PATTERNS),
+    ...(messages === undefined ? {} : { messages }),
     ...(unasked === undefined ? {} : { unasked }),
   }
 }

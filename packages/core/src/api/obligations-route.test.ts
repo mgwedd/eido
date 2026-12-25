@@ -315,9 +315,6 @@ describe("GET /obligations", () => {
       })
 
     function storeDraft(threadKey: string, intentId: string): void {
-      db.exec(
-        "CREATE TABLE IF NOT EXISTS reply_drafts (thread_key TEXT PRIMARY KEY, obligation_id INTEGER NOT NULL, intent_id TEXT NOT NULL, created_at TEXT NOT NULL)"
-      )
       db.prepare(
         "INSERT INTO reply_drafts (thread_key, obligation_id, intent_id, created_at) VALUES (?, 1, ?, '2026-01-01T00:00:00Z')"
       ).run(threadKey, intentId)
@@ -373,7 +370,7 @@ describe("GET /obligations", () => {
       expect(got.get(waiting)).toBe(false)
     })
 
-    test("a database without reply_drafts lists false without asking the gate", async () => {
+    test("with no stored draft it lists false without asking the gate", async () => {
       const row = await owed("thread-a")
       expect((await flags(withDrafts())).get(row)).toBe(false)
       expect(asked).toEqual([])

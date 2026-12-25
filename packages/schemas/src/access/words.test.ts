@@ -79,7 +79,7 @@ describe("ruleSentence", () => {
     [
       "area:texts",
       { see: 25 },
-      "Claude gets who, when and the gist of texts about any topic from anyone, with account numbers hidden.",
+      "Claude gets who, when and the gist of texts about any topic from anyone, with account numbers hidden, and asks before every change.",
     ],
     [
       "area:money",

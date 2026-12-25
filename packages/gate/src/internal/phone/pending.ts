@@ -9,7 +9,7 @@ import { markUnseen } from "../unseen"
 
 type Summary = GatePendingIntentList["intents"][number]
 
-/** The list schema's limit on `title`. */
+/** The list schema's limit on `title` and `subtitle`. */
 const MAX_TITLE_CHARS = 300
 
 /** What the payload itself calls the item, on one line, or undefined when it names none. */
@@ -87,6 +87,15 @@ function peopleOf(args: {
 }
 
 /**
+ * Who a text goes to: the handle, after the name when there is one. The name is isolated, so that
+ * one written right to left cannot move the number after it.
+ */
+const recipientOf = ({ name, to }: { name?: string; to: string }): string =>
+  name === undefined
+    ? shortName(to)
+    : `\u2068${shortName(name)}\u2069 (${shortName(to)})`
+
+/**
  * Who an email or text goes to, or the name a file has before the change, in the words of its
  * approval. Never a subject or any of the text: those are read in the approval, whole.
  */
@@ -104,8 +113,7 @@ function reachOf(intent: Intent): string | undefined {
     case "email.forward":
       return about("Forward to", peopleOf(intent.args))
     case "messages.send":
-      // A phone number or an address: the payload holds no name.
-      return about("Text to", shortName(intent.args.to))
+      return about("Text to", recipientOf(intent.args))
     case "file.create":
       return about("Create", file(intent.args.path))
     case "file.rename":
@@ -153,11 +161,10 @@ const ASKED_AT = `WITH RECURSIVE made (id, edited_from, created_at) AS (
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits, who a waiting email or text goes to, which file it is, when a new event would be, and the hash
- * of each payload, which a tap on several names;
- * and, for any kind, that a remote assistant proposed it. An edited one keeps its place and the time
- * it was first asked for. Only the phone listener adds them: its
- * session can already read each full payload.
+ * what waits, who a waiting email or text goes to, which file it is, when a new event would be, and
+ * the hash of each payload, which a tap on several names; and, for any kind, that a remote assistant
+ * proposed it. An edited one keeps its place and the time it was first asked for. Only the phone
+ * listener adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {

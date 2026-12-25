@@ -447,6 +447,19 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
    CREATE TRIGGER altered_resends_decided AFTER UPDATE OF state ON intents WHEN NEW.state IN ('approved', 'rejected') BEGIN DELETE FROM approved_payloads WHERE intent_id IN (SELECT original_id FROM altered_resends WHERE intent_id = NEW.id); END;
    CREATE TRIGGER altered_resends_no_update BEFORE UPDATE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;
    CREATE TRIGGER altered_resends_no_delete BEFORE DELETE ON altered_resends BEGIN SELECT RAISE(ABORT, 'altered_resends is append-only'); END;`,
+  // The same index without the reads of who the open conversations are with, which follow every
+  // Messages sync, and one that finds the last check of sending without scanning the log.
+  `DROP INDEX audit_log_actions;
+   CREATE INDEX audit_log_actions ON audit_log (seq) WHERE action NOT IN (
+     'things.read.lists', 'things.read.items', 'things.read.projects', 'things.read.areas',
+     'things.read.tags', 'messages.read.sync', 'messages.read.present',
+     'messages.read.conversations', 'messages.read.people', 'mail.read.folders',
+     'mail.read.state', 'mail.read.messages', 'mail.read.flags', 'apple.read.list_calendars',
+     'apple.read.list_events', 'apple.read.list_reminder_lists', 'apple.read.list_reminders',
+     'files.list', 'files.read', 'drive.list', 'drive.read', 'things.read.items.not_found',
+     'egress_allowed');
+   CREATE INDEX audit_log_sending_check ON audit_log (seq)
+     WHERE action GLOB 'messages.sending_check.*';`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */

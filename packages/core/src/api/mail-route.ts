@@ -25,7 +25,7 @@ import { senderKey, setSenderMark } from "../mail/marks"
 import { mailThread } from "../mail/view"
 import { owedThreads } from "../prepared/thread"
 import { emptyContextPack } from "../propose/empty-pack"
-import { liveIntents } from "./reply-draft-live"
+import { liveIntents, liveRow } from "./reply-draft-live"
 
 // The Mail page's routes (#1425). The list, the count and the thread read only what is indexed. A
 // mark changes only core's own data; an archive is a proposal that waits for the owner.
@@ -88,17 +88,7 @@ export async function mailListRoute(
   const live = await liveIntents(deps.db, deps.gate, replyKeys, deps.liveWaitMs)
   const needsReply = list.needsReply.map((row, index) => {
     const status = live.get(replyKeys[index] ?? "")
-    return status === undefined
-      ? row
-      : {
-          ...row,
-          live: {
-            intentId: status.id,
-            kind: status.kind,
-            tier: status.tier,
-            state: status.state,
-          },
-        }
+    return status === undefined ? row : { ...row, live: liveRow(status) }
   })
   return {
     ok: true,

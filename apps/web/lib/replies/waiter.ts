@@ -7,20 +7,35 @@ import { daysTo } from "@/lib/bill-line"
 import type { ObligationItem } from "@/lib/ledger"
 import { mailAccountLabel } from "@/lib/connectors"
 import { oneLine } from "@/lib/replies/plain"
+import type { LooseText, WaitingText } from "@/lib/replies/texts"
 
 export type Channel = CoreApiMailRow["kind"]
 
-/** Someone who waits for the owner's answer, by mail or by text: one per conversation. */
-export interface Waiter {
-  /** Stays the same while the reply is owed, also when a newer message comes. */
+/** A conversation with a box for the owner's answer. */
+export interface Answering {
+  /** Stays the same while it waits, also when a newer message comes. */
   id: string
   channel: Channel
-  /** The newest message, which opens the conversation. */
+  /** The message that opens the conversation. */
   doc: string
-  /** The messages an answer is owed to, for an address that names one of them. */
+  /** The messages that wait for the answer, for an address that names one of them. */
   docs: readonly string[]
   who: string
+  /** The one person a reply goes to, when one is known. */
   address: string | null
+  /** Why eido cannot send here: the text can only be copied. */
+  copyOnly: "group" | "service" | null
+  /** What the gate already holds for this conversation. */
+  live: CoreApiMailLiveIntent | null
+}
+
+/** Whatever can be answered: an owed reply, or a text conversation that owes none. */
+export type Answerable = Waiter | LooseText
+
+/** Someone who waits for the owner's answer, by mail or by text: one per conversation. */
+export interface Waiter extends Answering {
+  /** The id of a text conversation; null for mail. */
+  chat: string | null
   about: string
   /** When the oldest unanswered message came. */
   since: string | null
@@ -38,10 +53,8 @@ export interface Waiter {
   /** Core has prepared a reply, is at it, or could not. */
   prepared: "ready" | "preparing" | "failed"
   outOfDate: boolean
-  /** Why eido cannot send here: the text can only be copied. */
-  copyOnly: "group" | "service" | null
-  /** What the gate already holds for this conversation. */
-  live: CoreApiMailLiveIntent | null
+  /** The conversation as `GET /texts/waiting` has it; null for mail, and where that has no word. */
+  text: WaitingText | null
 }
 
 export const partyName = ({
@@ -83,6 +96,7 @@ export function waiterOf(
   return {
     id: String(Math.min(...obligationIds)),
     channel: row.kind,
+    chat: row.chat ?? null,
     doc: row.documentId,
     docs: [row.documentId, ...sources.map(({ documentId }) => documentId)],
     who: partyName(row.sender),
@@ -99,12 +113,15 @@ export function waiterOf(
     outOfDate: rest.outOfDate,
     copyOnly: rest.copyOnly,
     live: rest.live,
+    text: null,
   }
 }
 
 /** Whoever has waited longest first; a message without a date goes last. */
-export function longestFirst(waiters: readonly Waiter[]): Waiter[] {
-  const at = ({ since }: Waiter) => {
+export function longestFirst<T extends Pick<Waiter, "since">>(
+  waiters: readonly T[]
+): T[] {
+  const at = ({ since }: T) => {
     const time = since === null ? NaN : Date.parse(since)
     return Number.isNaN(time) ? Infinity : time
   }
@@ -114,11 +131,13 @@ export function longestFirst(waiters: readonly Waiter[]): Waiter[] {
   )
 }
 
-const personKey = ({ address, who }: Waiter) =>
+type Person = Pick<Waiter, "address" | "who">
+
+const personKey = ({ address, who }: Person) =>
   (address ?? who).trim().toLowerCase()
 
 /** The card's title: people, since one can wait in two conversations. */
-export function waitingTitle(waiting: readonly Waiter[]): string {
+export function waitingTitle(waiting: readonly Person[]): string {
   const people = new Set(waiting.map(personKey)).size
   if (people === 0) return "You owe no replies"
   return people === 1

@@ -125,6 +125,14 @@ const refused = (): never => {
   throw new Error("control approval refused")
 }
 
+/** The approval was never used, and a newer one or a closing of the same setting ended it. */
+export class ApprovalSuperseded extends Error {
+  constructor() {
+    super("control approval refused")
+    this.name = "ApprovalSuperseded"
+  }
+}
+
 /** Verifies at the mutation boundary; no caller-supplied "verified" object can authorize a write. */
 export function withControlApproval<T>(
   db: DatabaseSync,
@@ -149,10 +157,10 @@ export function withControlApproval<T>(
       row["target"] !== target ||
       row["payload_hash"] !== hash ||
       row["nonce"] !== signed.nonce ||
-      row["used_at"] !== null ||
-      row["superseded_at"] !== null
+      row["used_at"] !== null
     )
       return refused()
+    if (row["superseded_at"] !== null) throw new ApprovalSuperseded()
     const assertion = signed.assertion
     const authBytes = fromBase64url(assertion.authenticatorData)
     const clientBytes = fromBase64url(assertion.clientDataJSON)

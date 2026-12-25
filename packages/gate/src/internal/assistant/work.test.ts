@@ -139,6 +139,32 @@ describe("the owner's rules on each poll", () => {
     expect((await waiting).body).toEqual({ jobs: [] })
   })
 
+  it("name the choice of conversations in force, and wake core for another one", async () => {
+    let messages: string | undefined = "a".repeat(64)
+    const work = createAssistantWork({
+      pollWaitMs: 60_000,
+      access: () =>
+        workAccess(
+          layers,
+          { terms: {}, flags: [] },
+          messages === undefined ? {} : { messages }
+        ),
+    })
+    const heard = async () => {
+      const reply = await routed(work, request("GET", "/assistant/work"))
+      const checked = validateGateAssistantWorkPoll(reply.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value.access
+    }
+    expect((await heard())?.messages).toBe(messages)
+    messages = "b".repeat(64)
+    expect((await heard())?.messages).toBe(messages)
+    // One that does not verify is not named, and then core gives no text.
+    messages = undefined
+    expect(await heard()).toEqual({ layers, terms: [], patterns: [] })
+    work.stop()
+  })
+
   it("say since when they hold each time, and wake core only for another mail", async () => {
     const asked: string[] = []
     const mails: { at: string; ref: string }[] = []
@@ -149,7 +175,7 @@ describe("the owner's rules on each poll", () => {
         return workAccess(
           layers,
           { terms: {}, flags: [] },
-          { asOf, mails: [...mails] }
+          { unasked: { asOf, mails: [...mails] } }
         )
       },
     })
@@ -221,7 +247,7 @@ describe("the size of an answer", () => {
       items: Array.from({ length: 20 }, () => ({
         id: "\u0001".repeat(200),
         who: "\u0001".repeat(300),
-        names: Array<string>(60).fill("\u0001".repeat(200)),
+        names: Array<string>(120).fill("\u0001".repeat(200)),
         when: "\u0001".repeat(40),
         about: "\u0001".repeat(500),
         text: "\u0001".repeat(40_000),

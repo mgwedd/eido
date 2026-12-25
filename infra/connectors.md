@@ -333,23 +333,19 @@ A connector disabled for `automation_denied` is enabled again for the check, and
 
 ## Messages
 
-Messages has no credential: the gate reads it through the Messages reader on the Mac (ADR 0017), which needs Full Disk Access. On the login stack, from the main checkout:
+Messages has no credential: the gate reads it through the Messages reader on the Mac (ADR 0017), which needs Full Disk Access. Names beside numbers come from Contacts, which is optional. On the login stack, from the main checkout:
 
 1. Run `pnpm install:messages-reader`. It builds the reader, installs it at `<stack dir>/messages-reader/eido-messages-reader`, loads its LaunchAgent (`com.eido.messages.reader`), restarts the stack and opens the Full Disk Access pane.
-2. Turn on `eido-messages-reader` there. The command waits up to five minutes, then runs `connect messages` itself.
-3. In the app, choose the conversations Eido may read and confirm with your passkey. Until then nothing is read. Taking one off later takes a tap.
-4. At the first approved send, macOS asks whether `node` may control Messages. Allow it (ADR 0017, "Amendment: the login stack").
+2. Turn on `eido-messages-reader` there. The command waits up to five minutes.
+3. macOS asks whether the reader may use Contacts. Allow it to see names beside numbers; the command goes on whatever you answer, and runs `connect messages` itself. Only names leave the reader, matched to the numbers and addresses the gate asks about.
+4. In the app, choose the people whose texts Eido may read and confirm with your passkey. Until then nothing is read. Taking one off later takes a tap.
+5. Press Check sending there. macOS asks whether `node` may control Messages. Allow it (ADR 0017, "Amendment: the login stack"). Nothing is sent.
 
-There is nothing to type into `stack.env`. Running the command again is safe: an unchanged build keeps the installed binary and its grant. A changed build replaces it, and Full Disk Access must be granted again. On the plane split the reader comes from the plane plan (`infra/plane-split.md`, `--messages-reader`) instead.
+There is nothing to type into `stack.env`. Running the command again is safe: an unchanged build keeps the installed binary and its grants, and a reader that already runs is not restarted. A changed build replaces it, and Full Disk Access must be granted again; macOS may ask for Contacts again too. On the plane split the reader comes from the plane plan (`infra/plane-split.md`, `--messages-reader`) instead.
 
-`pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader and names the fix. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
+`pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader and names the fix, and says whether names are on. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
 
-The Messages card says why it is not connected, from `messagesReader` on `GET /connector-settings` (#1248), which holds only a state, never message content:
-
-- `not_configured`: the gate has no reader (`EIDO_MESSAGES_READER_SOCKET` is not set);
-- `unreachable`: the reader's `status` op failed or did not answer within 3 seconds;
-- `no_full_disk_access`: the reader answered but cannot open `chat.db`; grant it Full Disk Access in System Settings, Privacy & Security;
-- `ready`: the reader can read; the card shows the connector's own health.
+The Messages card shows each step in order, from `GET /messages/setup`, and one thing to do for the first that is missing: the command to run, the switch to turn on, or a button. The Connections list says why Messages is not connected, from `messagesReader` on `GET /connector-settings` (#1248). Both hold only states and counts, never message content.
 
 ## Extraction backfill
 

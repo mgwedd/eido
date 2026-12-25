@@ -1138,20 +1138,43 @@ describe("the messages reader (#1147)", () => {
     expect(m.readerAsked).toEqual([SOCKET])
   })
 
-  it("reports the four row counts when the reader can read chat.db, and nothing else", async () => {
+  it("reports the four row counts and the names when the reader can read chat.db, and nothing else", async () => {
     const { checks } = await readerCheck(
-      answer({ fullDiskAccess: true, counts })
+      answer({ fullDiskAccess: true, counts, contacts: "granted" })
     )
     expect(checks).toEqual([
       {
         id: "ports",
         status: "ok",
         summary:
-          "messages reader: ok; 12 chats, 3456 messages, 7 handles, 89 attachments",
+          "messages reader: ok; 12 chats, 3456 messages, 7 handles, 89 attachments; names from Contacts",
         platforms: ["darwin"],
       },
     ])
   })
+
+  it.each([
+    ["denied", "single", "Privacy & Security > Contacts"],
+    ["not_asked", "single", "run pnpm install:messages-reader to allow"],
+    ["not_asked", "split", "in the app's Messages setup"],
+    [undefined, "single", "older than this checkout; run pnpm install"],
+    [undefined, "split", "older than this checkout; run the plane plan"],
+  ])(
+    "stays ok without names when Contacts is %s (%s)",
+    async (contacts, plane, text) => {
+      const { check } = await readerCheck(
+        answer({
+          fullDiskAccess: true,
+          counts,
+          ...(contacts === undefined ? {} : { contacts }),
+        }),
+        { plane }
+      )
+      expect(check?.status).toBe("ok")
+      expect(check?.summary).toContain("(optional)")
+      expect(check?.summary).toContain(text)
+    }
+  )
 
   it("only warns when it was never installed, since reading Messages is opt in", async () => {
     const { check } = await readerCheck({ kind: "absent" })

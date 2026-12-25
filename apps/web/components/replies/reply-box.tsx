@@ -17,7 +17,7 @@ import {
   RowLink,
 } from "@/components/list-parts"
 import { Note, Said } from "@/components/replies/parts"
-import { usePrepared } from "@/components/replies/use-conversation"
+import { usePrepared, type Read } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
 import { FlowLine, ThingRow, ThingRows } from "@/components/things/marks"
 import { useSecondPressOver, useStillFirst } from "@/hooks/use-second-press"
@@ -33,7 +33,7 @@ import {
   oneLine,
   plain,
 } from "@/lib/replies/plain"
-import { dayText, type Waiter } from "@/lib/replies/waiter"
+import { dayText, type Answerable, type Waiter } from "@/lib/replies/waiter"
 import { thingHref } from "@/lib/things"
 import { documentParams } from "@/lib/viewer-url"
 
@@ -91,14 +91,19 @@ export function ApproveButton({
   )
 }
 
-const returnTo = ({ doc }: Waiter) => thingHref("replies", { doc })
+const returnTo = ({ doc }: Answerable) => thingHref("replies", { doc })
 
 /** Who it goes to, always the address and not only a name. */
-function To({ children }: { children: string }) {
+function To({ name, address }: { name?: string; address: string }) {
   return (
     <p className="text-sm [overflow-wrap:anywhere]">
       <span className="text-muted-foreground">To </span>
-      <bdi>{children}</bdi>
+      {name === undefined ? null : (
+        <>
+          <bdi className="font-medium">{name}</bdi>{" "}
+        </>
+      )}
+      <bdi>{address}</bdi>
     </p>
   )
 }
@@ -149,7 +154,7 @@ function CopyButton({ text, disabled }: { text: string; disabled: boolean }) {
   )
 }
 
-/** The prepared text, editable, with what can be done with it. */
+/** The prepared text or an empty box, editable, with what can be done with it. */
 function WriteReply({
   waiter,
   replies,
@@ -162,7 +167,7 @@ function WriteReply({
   cameUp,
   done,
 }: {
-  waiter: Waiter
+  waiter: Answerable
   replies: Replies
   phase: Extract<Phase, { step: "write" | "working" }>
   prepared: PreparedReply | null
@@ -187,6 +192,9 @@ function WriteReply({
   const gaps = gapsIn(text)
   const notReady = working || isUnfinished(text)
   const note = prepared === null ? null : preparedNote(prepared)
+  /** Only mail has drafts to save, and there a reply is always owed. */
+  const mail =
+    waiter.obligationId !== null && waiter.channel === "mail" ? waiter : null
   // Not the text in the box: that changes only by the owner's own hand.
   const pressable = useSecondPressOver(
     JSON.stringify([to, from, options.map(({ body }) => body)]),
@@ -194,7 +202,6 @@ function WriteReply({
   )
   // eido can be asked for a draft again only where it could write one.
   const canDraft =
-    waiter.channel === "mail" &&
     preparation === null &&
     prepared?.state === "failed" &&
     prepared.failure?.reason !== "no_reply_address"
@@ -215,13 +222,18 @@ function WriteReply({
           onChange={(value) => replies.choose(waiter, Number(value))}
         />
       ) : null}
-      {copyOnly !== null ? (
-        <Note>{COPY_ONLY[copyOnly]}</Note>
-      ) : to === null ? (
+      {copyOnly === "group" ? null : to === null ? (
         <Note alert>This message names no address to answer.</Note>
       ) : (
-        <To>{exact(to)}</To>
+        <To
+          address={exact(to)}
+          // A number says nothing of who it is; a mail address mostly does.
+          {...(waiter.channel === "mail" || waiter.who === to
+            ? {}
+            : { name: waiter.who })}
+        />
       )}
+      {copyOnly === null ? null : <Note>{COPY_ONLY[copyOnly]}</Note>}
       {copyOnly !== null || from === null || !namesFrom ? null : (
         <p className="text-sm [overflow-wrap:anywhere]">
           <span className="text-muted-foreground">From </span>
@@ -287,22 +299,22 @@ function WriteReply({
             }}
           />
         )}
-        {full && waiter.channel === "mail" ? (
+        {full && mail !== null ? (
           <Button
             variant="outline"
             className={ACTION}
             disabled={notReady || to === null || signing.offline || !pressable}
-            onClick={() => replies.save(waiter, text)}
+            onClick={() => replies.save(mail, text)}
           >
             Save as draft
           </Button>
         ) : null}
-        {canDraft && text === "" ? (
+        {mail !== null && canDraft && text === "" ? (
           <Button
             variant="outline"
             className={ACTION}
             disabled={working || signing.offline}
-            onClick={() => replies.save(waiter)}
+            onClick={() => replies.save(mail)}
           >
             Let eido draft it
           </Button>
@@ -323,7 +335,7 @@ function HeldReply({
   onApprove,
   onDiscard,
 }: {
-  waiter: Waiter
+  waiter: Answerable
   held: Held
   note: React.ReactNode
   signing: Signing
@@ -337,7 +349,7 @@ function HeldReply({
   return (
     <Folds>
       <InjectionFlag injection={injection} />
-      <To>{recipients(message)}</To>
+      <To address={recipients(message)} />
       {message.subject === null ? null : (
         <p className="text-sm [overflow-wrap:anywhere]">
           <span className="text-muted-foreground">Subject </span>
@@ -393,7 +405,7 @@ function Outcome({
   replies,
   phase,
 }: {
-  waiter: Waiter
+  waiter: Answerable
   replies: Replies
   phase: Extract<Phase, { step: "done" }>
 }) {
@@ -499,27 +511,14 @@ function Related({
   )
 }
 
-/** One reply, from the prepared text to what the gate says became of it. */
-export function ReplyBox({
-  waiter,
-  replies,
-  signing,
-  full,
-  from,
-  namesFrom,
-  cameUp,
-  done,
-  now,
-  children,
-}: {
-  waiter: Waiter
+interface ReplyBoxProps {
   replies: Replies
   signing: Signing
   full: boolean
-  /** The account the answer goes out from, when it is known. */
-  from: string | null
+  /** The mail account the answer goes out from, when it is known. */
+  from?: string | null
   /** The owner has more than one, so it is said. */
-  namesFrom: boolean
+  namesFrom?: boolean
   /** The conversation opened by itself. */
   cameUp: boolean
   /** The button that closes this without an answer. */
@@ -527,10 +526,28 @@ export function ReplyBox({
   now: Date
   /** The conversation, between the line and the reply. */
   children: React.ReactNode
+}
+
+/** One reply, from the prepared text to what the gate says became of it. */
+export function ReplyBox({
+  waiter,
+  prepared,
+  replies,
+  signing,
+  full,
+  from = null,
+  namesFrom = false,
+  cameUp,
+  done,
+  now,
+  children,
+}: ReplyBoxProps & {
+  waiter: Answerable
+  /** What core prepared, for a reply that is owed. */
+  prepared?: { read: Read<PreparedReply>; retry: () => void }
 }) {
-  const [prepared, retry] = usePrepared(waiter)
-  const preparation =
-    full && prepared.status === "ready" ? prepared.value.preparation : null
+  const ready = prepared?.read.status === "ready" ? prepared.read.value : null
+  const preparation = full ? (ready?.preparation ?? null) : null
   const phase = replies.phaseOf(waiter)
   /** False for a reply that had gone before this opened. */
   const [waited] = React.useState(() => markOf(phase) === "waits")
@@ -538,7 +555,9 @@ export function ReplyBox({
   const step =
     phase.step !== "working" ? phase.step : phase.held ? "held" : "write"
   const opened = useStillFirst(
-    prepared.status === "loading" ? undefined : `${step} ${prepared.status}`
+    prepared?.read.status === "loading"
+      ? undefined
+      : `${step} ${prepared?.read.status ?? "none"}`
   )
   const comesUp = cameUp || !opened
   const reply = React.useRef<HTMLDivElement>(null)
@@ -584,21 +603,21 @@ export function ReplyBox({
             cameUp={comesUp}
           />
         ) : phase.step === "write" || phase.step === "working" ? (
-          prepared.status === "loading" ? (
+          prepared?.read.status === "loading" ? (
             <LoadingRows label="Loading the prepared reply…" rows={2} />
           ) : (
             <>
-              {prepared.status === "failed" ? (
+              {prepared?.read.status === "failed" ? (
                 <ReadProblem
                   text="Couldn't load the prepared reply."
-                  onRetry={retry}
+                  onRetry={prepared.retry}
                 />
               ) : null}
               <WriteReply
                 waiter={waiter}
                 replies={replies}
                 phase={phase}
-                prepared={prepared.status === "ready" ? prepared.value : null}
+                prepared={ready}
                 signing={signing}
                 full={full}
                 from={from}
@@ -660,4 +679,10 @@ export function ReplyBox({
       )}
     </>
   )
+}
+
+/** A reply that is owed, with what core prepared for it. */
+export function OwedReplyBox(props: ReplyBoxProps & { waiter: Waiter }) {
+  const [read, retry] = usePrepared(props.waiter)
+  return <ReplyBox {...props} prepared={{ read, retry }} />
 }

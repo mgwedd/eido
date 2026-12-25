@@ -56,6 +56,7 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
 }
 
 const PAGE = {
+  choice: "a".repeat(64),
   conversations: [CHAT_A],
   messages: [textMessage(3, CHAT_A, "invented text")],
   nextCursor: { rowid: 3, changedAt: "8" },
@@ -89,6 +90,37 @@ unix("createMessagesClient", () => {
     ])
   })
 
+  test("asks who the open conversations are with, naming none of them", async () => {
+    const people = [
+      {
+        conversation: CHAT_A,
+        group: false,
+        title: null,
+        service: "iMessage",
+        participants: [{ handle: "ada@example.invalid", name: "Ada Example" }],
+      },
+    ]
+    const { socketPath, seen } = await gate((_entry, res) =>
+      json(res, 200, { people, names: "known" })
+    )
+    expect(await createMessagesClient({ socketPath }).people()).toEqual({
+      people,
+      names: "known",
+    })
+    expect(seen).toEqual([
+      { method: "POST", path: "/messages/people", body: {} },
+    ])
+  })
+
+  test("rejects people without a word on whether their names are known", async () => {
+    const { socketPath } = await gate((_entry, res) =>
+      json(res, 200, { people: [] })
+    )
+    await expect(
+      createMessagesClient({ socketPath }).people()
+    ).rejects.toBeInstanceOf(GateRequestError)
+  })
+
   test("rejects a reply outside the contract", async () => {
     const { socketPath } = await gate((_entry, res) =>
       json(res, 200, { ...PAGE, more: "no" })
@@ -100,6 +132,7 @@ unix("createMessagesClient", () => {
     await expect(client.present({ guids: ["msg-1"] })).rejects.toBeInstanceOf(
       GateRequestError
     )
+    await expect(client.people()).rejects.toBeInstanceOf(GateRequestError)
   })
 
   test("passes the gate's refusal through with its status and code", async () => {

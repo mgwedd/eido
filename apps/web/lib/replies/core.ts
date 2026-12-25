@@ -6,6 +6,8 @@ import {
   validateCoreApiMailThread,
   validateCoreApiPreparedReplies,
   validateCoreApiReplyDraftResponse,
+  validateCoreApiTextsClearResponse,
+  validateCoreApiTextsWaiting,
   type CoreApiError,
   type CoreApiMailArchiveRequest,
   type CoreApiMailArchiveResponse,
@@ -17,6 +19,9 @@ import {
   type CoreApiPreparedReplies,
   type CoreApiReplyDraftRequest,
   type CoreApiReplyDraftResponse,
+  type CoreApiTextsClearRequest,
+  type CoreApiTextsClearResponse,
+  type CoreApiTextsWaiting,
 } from "@eido/schemas"
 import { tracedFetch } from "@/lib/traced-fetch"
 
@@ -165,6 +170,21 @@ export const replySource: ReplySource = {
     }),
 }
 
+/** The text conversations that wait for the owner, also those that ask nothing. */
+export const loadWaitingTexts = (
+  signal: AbortSignal
+): Promise<Answer<CoreApiTextsWaiting>> =>
+  call("/texts/waiting", validateCoreApiTextsWaiting, { signal })
+
+/** Sorts text conversations in eido, or takes that back. Nothing in Messages changes. */
+export const clearTexts = (
+  request: CoreApiTextsClearRequest
+): Promise<Answer<CoreApiTextsClearResponse>> =>
+  call("/texts/clear", validateCoreApiTextsClearResponse, {
+    method: "POST",
+    body: request,
+  })
+
 /** Marks a sender as not important, or takes the mark off. */
 export const markSender = (
   request: CoreApiMailSenderRequest
@@ -184,7 +204,7 @@ export const proposeArchive = (
   })
 
 /** What a refused step would have done. Sending and archiving also need the owner's signature. */
-type Undone = "sent" | "archived" | "saved" | "changed"
+type Undone = "sent" | "archived" | "saved" | "changed" | "cleared"
 
 /** The line for something core or the gate did not take. */
 export function refusalText(reason: Refusal, undone: Undone): string {

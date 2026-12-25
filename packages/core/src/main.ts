@@ -30,7 +30,10 @@ import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
 import { createProtonDriveSync } from "./connectors/proton-drive/sync"
-import { createMessagesSyncRuntime } from "./connectors/messages"
+import {
+  createMessagesChoice,
+  createMessagesSyncRuntime,
+} from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
 import {
   FILES_TICK_INTERVAL_MS,
@@ -1620,6 +1623,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             modelId,
             contextTokens: model.getContextTokens(),
             ownerName: owner?.displayName ?? "",
+            excludeSenders: mailOwner().excludeSenders,
           }
         }, log)
   // What a remote agent may be given of an item is judged and summed up by the local model
@@ -1632,6 +1636,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     return { queue, modelId, contextTokens: model.getContextTokens() }
   }
   let unaskedMail: UnaskedMail | undefined
+  const messagesChoice = createMessagesChoice(() => messagesTimer?.runNow())
   const accessItems = createUnitReader(
     db,
     () => ownerAddresses(db, ownAccounts()),
@@ -1648,6 +1653,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     reader: accessItems,
     model: accessModel,
     opensArea: ahead.opensArea,
+    textsCurrent: messagesChoice.current,
     words: ahead.words,
     wanted: ahead.want,
   })
@@ -1929,7 +1935,11 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             gate: syncGate,
             client: createMessagesClient({ socketPath: config.gateSocket }),
             entities: profile,
-            onBatchCommitted,
+            onBatchCommitted: () => {
+              conversation?.refreshIndex()
+              onBatchCommitted()
+            },
+            onChoice: messagesChoice.synced,
             log,
           }),
           MESSAGES_SYNC_INTERVAL_MS
@@ -2023,6 +2033,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       socketPath: config.gateSocket,
       onAccess: (access) => {
         unaskedMail = access.unasked
+        messagesChoice.heard(access.messages)
         ahead.learn(access)
       },
     }),
@@ -2046,6 +2057,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           return look.look(job, signal)
         case "look_texts":
           return look.texts(job, signal)
+        case "text_target":
+          return look.target(job, signal)
         case "ask": {
           // Local model only (#1338): the question came from outside, and the answer leaves. It
           // stops at the gate's deadline, or when core stops.
@@ -2060,6 +2073,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               db,
               reader: accessItems,
+              textsCurrent: messagesChoice.current,
               model: local,
               wanted: ahead.want,
               queue: local.queue,
@@ -2330,14 +2344,19 @@ export async function serveDataPlane(
             ...(collectionId === null ? {} : { collectionId }),
             ...turn,
           })
-          await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
-            role: "assistant",
-            text: result.answer,
-            at: new Date().toISOString(),
-            sources: result.citations.map((citation) => citation.tag),
-            ...(result.route === undefined ? {} : { route: result.route }),
-          })
+          // Refused, as any answer whose source went meanwhile is, when a text it cites was removed.
+          await conversation.appendTurn(
+            conversationId,
+            {
+              id: randomUUID(),
+              role: "assistant",
+              text: result.answer,
+              at: new Date().toISOString(),
+              sources: result.citations.map((citation) => citation.tag),
+              ...(result.route === undefined ? {} : { route: result.route }),
+            },
+            result.citations.map((citation) => citation.documentId)
+          )
           return result
         }
   // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).
@@ -2480,6 +2499,16 @@ export async function serveDataPlane(
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
+    texts: {
+      db: plane.db,
+      rules: async () => ({
+        ownerName: (await plane.profile.getProfile())?.displayName ?? "",
+        excludeSenders: plane.mailOwner().excludeSenders,
+      }),
+      prepares: config.modelBaseUrl !== undefined,
+      gate: plane.gate,
+      changed: plane.scheduleReplyObligations,
+    },
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),
     ...(proposeFromText === undefined
       ? {}

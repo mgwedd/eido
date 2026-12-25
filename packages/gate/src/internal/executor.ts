@@ -39,8 +39,10 @@ import { appleDestination } from "./apple/destinations"
 import { APPLE_CONNECTOR } from "./apple/apple-routes"
 import { thingsDestination } from "./things/destinations"
 import { THINGS_CONNECTOR } from "./things/things-routes"
-import { MESSAGES_SEND_DESTINATION } from "./messages/destinations"
-import { MESSAGES_CONNECTOR } from "./messages/routes"
+import {
+  MESSAGES_CONNECTOR,
+  MESSAGES_SEND_DESTINATION,
+} from "./messages/destinations"
 
 /** Provider representation before the gate takes an immutable canonical snapshot. */
 export type UpstreamRequest = { method: string; url: string; body: unknown }

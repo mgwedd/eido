@@ -45,7 +45,7 @@ import {
   type Waiting,
 } from "@/lib/queue/batch-stop"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
-import { exact } from "@/lib/replies/plain"
+import { exactTitle } from "@/lib/replies/plain"
 import { describeKind, pendingLabel, type PendingIntent } from "@/lib/today"
 
 type Review = {
@@ -167,7 +167,7 @@ function QueueBatch({
       if (code === "unauthenticated") return onUnauthenticated()
       const intent = intents.find((i) => i.id === prepared.intentId)
       const name = intent
-        ? exact(pendingLabel(intent, now, todos).title)
+        ? exactTitle(pendingLabel(intent, now, todos).title)
         : "One"
       return setPhase({
         step: "selecting",
