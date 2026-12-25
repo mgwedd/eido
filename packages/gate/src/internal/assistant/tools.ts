@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  filedAs,
   hideSecrets,
   validateGateAppleCalendarList,
   validateGateAppleEventList,
@@ -270,26 +271,29 @@ function sensitive(
 /**
  * Every part of an item, also the notes a tool does not give: they can say that a word in its
  * title is a password, and so can the name of what it is in. `under` is what its title stands
- * under, `names` are the other names shown with it.
+ * under, `names` are what it is in and its tags.
  */
 const wholeItem = (
   title: string,
   notes: readonly (string | null | undefined)[],
-  { under = "", names = [] }: { under?: string; names?: readonly string[] } = {}
+  {
+    under = "",
+    names = [],
+  }: { under?: string; names?: readonly (string | null | undefined)[] } = {}
 ): MaskedItem => [
   { text: title, under },
   ...notes.map((text) => ({ text: text ?? "", under: `${under}\n${title}` })),
-  ...[...under.split("\n"), ...names].map((text) => ({ text })),
+  ...names.map((text) => ({ text: text ?? "" })),
 ]
 
 /** What a to-do is filed under: in a project named "Passwords", its title may be one. */
 const filedUnder = (item: { project?: string | null; area?: string | null }) =>
-  `${item.project ?? ""}\n${item.area ?? ""}`
+  filedAs(item.project, item.area)
 
 const wholeTodo = (item: GateThingsTodoItem): MaskedItem =>
   wholeItem(item.name, [item.notes], {
     under: filedUnder(item),
-    names: item.tags,
+    names: [item.project, item.area, ...item.tags],
   })
 
 type CalendarEvent = GateAppleEventList["events"][number]
@@ -679,14 +683,15 @@ async function remindersList(
     for (const reminder of items.value.reminders) {
       if (reminder.completed) continue
       const whole = wholeItem(reminder.title, [reminder.notes], {
-        under: list.title,
+        under: filedAs(list.title),
+        names: [list.title],
       })
       reminders.push(
         sensitive(context, [reminder.title, list.title])
           ? { id: reminder.id, withheld: true }
           : {
               id: reminder.id,
-              title: hideIn(reminder.title, whole, list.title),
+              title: hideIn(reminder.title, whole, filedAs(list.title)),
               due: reminder.due,
               list: hideIn(list.title, whole),
               listId: list.id,
@@ -1300,7 +1305,10 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
             if (sensitive(context, [project.name, project.area ?? ""]))
               return { id: project.id, withheld: true }
             const under = filedUnder({ area: project.area })
-            const whole = wholeItem(project.name, [project.notes], { under })
+            const whole = wholeItem(project.name, [project.notes], {
+              under,
+              names: [project.area],
+            })
             return {
               id: project.id,
               title: hideIn(project.name, whole, under),

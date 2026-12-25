@@ -1,12 +1,9 @@
-import { findSecrets, secretsOf } from "./mask-secrets"
+import { HIDDEN, findSecrets, secretsOf } from "./mask-secrets"
 import type { MaskedItem } from "./mask-secrets"
 import { foldKeepingPlace, foldText } from "./mask-text"
 
-export { askedFor, secretsOf } from "./mask-secrets"
+export { askedFor, filedAs } from "./mask-secrets"
 export type { MaskedItem } from "./mask-secrets"
-
-/** What stands where a password was. */
-const HIDDEN = "[hidden]"
 
 /**
  * The text without the passwords, sign-in codes and keys that can be found in it: for whatever goes

@@ -14,7 +14,7 @@ import type { ReplyDirection } from "../index/counterparty"
 export const MAX_THREADS = 25
 const MAX_SUBJECT = 200
 /** As much of a mail as is read for what it says of its subject. */
-const MAX_BODY = 120_000
+const MAX_BODY = 40_000
 const DAY_MS = 86_400_000
 
 type Tally = GateAssistantReplyTracking["owed"]

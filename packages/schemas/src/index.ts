@@ -3,7 +3,7 @@
 export const SCHEMA_VERSION = 0
 
 export * from "./generated/types"
-export { askedFor, hideSecrets, secretsOf } from "./access/mask"
+export { askedFor, filedAs, hideSecrets } from "./access/mask"
 export type { MaskedItem } from "./access/mask"
 export {
   INTENT_KINDS,

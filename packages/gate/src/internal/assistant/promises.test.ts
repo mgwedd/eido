@@ -61,7 +61,8 @@ const todo = (
 
 const TODOS = [
   todo("t0", "Reset the bank password", {
-    notes: "Do it before Friday, then tell Ada.",
+    notes:
+      "Do it before Friday 14:30, then tell Ada: https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWx/edit",
     project: "Change passwords",
     area: "Home",
     tags: ["errand"],
@@ -301,7 +302,7 @@ describe("what a remote assistant is given", () => {
         project: "Change passwords",
         area: "Home",
         tags: ["errand"],
-        notes: "Do it before Friday, then tell Ada.",
+        notes: TODOS[0]?.notes,
       },
     })
   })
