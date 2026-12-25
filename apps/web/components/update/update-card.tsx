@@ -240,7 +240,7 @@ function BlockedNote({
   return problem === undefined ? null : (
     <div data-region="blocked" className="flex flex-col gap-3 text-sm">
       <div className="flex flex-col gap-1">
-        <p className="flex items-baseline gap-2.5">
+        <p className="flex items-start gap-2.5">
           <Bullet mark="waits" />
           {problem.says}
         </p>
@@ -341,7 +341,7 @@ function Offer({
           </h4>
           <ul className="flex flex-col gap-1.5">
             {offer.macSteps.map((step) => (
-              <li key={step} className="flex items-baseline gap-2.5">
+              <li key={step} className="flex items-start gap-2.5">
                 <Bullet mark="waits" />
                 {step}
               </li>

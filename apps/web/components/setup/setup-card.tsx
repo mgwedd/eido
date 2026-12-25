@@ -177,7 +177,7 @@ function StepView({
           Done
         </p>
       ) : elsewhere ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <p className="flex items-start gap-2 text-sm text-muted-foreground">
           <Bullet mark="waits" />
           eido notices when this is done.
         </p>
@@ -337,7 +337,7 @@ function Overview({
   return (
     <div className="flex flex-col gap-4">
       {finished === null ? null : (
-        <p className="flex items-center gap-2.5 text-sm">
+        <p className="flex items-start gap-2.5 text-sm">
           <Bullet mark="so" />
           <span className="min-w-0">Done: {finished}</span>
         </p>
