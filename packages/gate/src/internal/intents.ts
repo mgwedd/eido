@@ -1399,19 +1399,34 @@ export function lapseFor(
   return until < lapse.at ? { at: until, reason: "lapsed_approval_old" } : lapse
 }
 
-/** Why an intent has lapsed by `now` on its own time, or undefined while it has not. */
+/**
+ * Whether a run of an intent has begun, in SQL. From then on it neither lapses nor is let go, however
+ * long it takes. A kind of write that notes its start in another table is named here as well.
+ */
+const BEGUN = `EXISTS (
+  SELECT 1 FROM execution_attempts t WHERE t.intent_id = intents.id AND t.direction = 'execute')`
+
+/**
+ * Why an intent has lapsed by `now` on its own time, or undefined while it has not, or once it has
+ * begun to run.
+ */
 export function lapsedBy(
   db: DatabaseSync,
   intentId: string,
   now: number
 ): GateLapseReason | undefined {
   const lapse = lapseFor(db, intentId)
-  return lapse !== undefined && lapse.at <= now ? lapse.reason : undefined
+  return lapse !== undefined &&
+    lapse.at <= now &&
+    db
+      .prepare(`SELECT 1 FROM intents WHERE id = ? AND ${BEGUN}`)
+      .get(intentId) === undefined
+    ? lapse.reason
+    : undefined
 }
 
 /** Approved, and no run has claimed it: nothing of it was sent. A field's answer never runs. */
-const NOT_BEGUN = `state = 'approved' AND kind <> 'confirm.field' AND NOT EXISTS (
-  SELECT 1 FROM execution_attempts t WHERE t.intent_id = intents.id AND t.direction = 'execute')`
+const NOT_BEGUN = `state = 'approved' AND kind <> 'confirm.field' AND NOT ${BEGUN}`
 
 /** Everything that waits, for the owner's yes or, once they gave it, for a chance to run. */
 export function unfinished(db: DatabaseSync): string[] {

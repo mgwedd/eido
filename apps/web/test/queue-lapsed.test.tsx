@@ -355,6 +355,13 @@ describe("what lapsed, below what waits", () => {
     await show({ params: { intent: "old-1" }, size: "full" })
     expect(openCard()).toBe("card-todo-1")
     expect(lapsedRows()).toHaveLength(1)
+    // Nobody went to that one, so it takes no press at first.
+    await waitUntil(
+      () => page.find("Add to-do").length === 1,
+      "the change that waits never came"
+    )
+    expect(page.find("Add to-do")[0]?.hasAttribute("disabled")).toBe(true)
+    await enabled("Add to-do")
   })
 })
 

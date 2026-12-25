@@ -26,6 +26,7 @@ import {
   expireLapsed,
   intentHistory,
   intentStatus,
+  lapsedBy,
   lapsedIntent,
   pendingByKind,
   pendingIntents,
@@ -553,6 +554,7 @@ describe("invariant: an approval counts for a day", () => {
         "INSERT INTO execution_attempts (intent_id, direction, started_at) VALUES (?, 'execute', ?)"
       )
       .run(id, new Date().toISOString())
+    expect(lapsedBy(s.db, id, Date.now() + 30 * DAY)).toBeUndefined()
     expect(expireLapsed(s.db, id, Date.now() + 30 * DAY)).toBeUndefined()
     expect(stateOf(id)).toBe("approved")
   })
