@@ -7,7 +7,8 @@ import type { GateRoutine } from "@eido/schemas"
 import { sha } from "../context/context.test-support"
 import { MIGRATIONS, openIndex } from "../index/schema"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
-import { createMailReader, mailEvents, billEvents } from "./events"
+import { billEvents, createMailReader, mailEvents, takeTurns } from "./events"
+import type { RoutineEvent } from "./events"
 import {
   DAILY,
   EMAIL,
@@ -105,6 +106,7 @@ describe("mail that arrives", () => {
     gate.routines = [inForce(routine({ when: ANSWERS, steps: [TODO] }))]
     send(db, entityId, "2027-01-10T15:00:00.000Z", {
       id: "mine",
+      to: ["Ada <Ada@lake.example>", ROWAN],
       date: "2027-01-10T14:00:00.000Z",
     })
     const mine = "<mine@example.invalid>"
@@ -119,6 +121,44 @@ describe("mail that arrives", () => {
     arrives({ id: "away", inReplyTo: mine, autoSubmitted: "auto-replied" })
     await tick()
     expect(slots()).toEqual(["m1", "m2", "m3"].map((id) => `mail:${sha(id)}`))
+  })
+
+  test("an answer counts only from who that mail went to, or a colleague of theirs", async () => {
+    gate.routines = [inForce(routine({ when: ANSWERS, steps: [TODO] }))]
+    send(db, entityId, "2027-01-10T15:00:00.000Z", {
+      id: "mine",
+      from: "me@shore.example",
+      to: [
+        ROWAN,
+        "ada@gmail.com",
+        "bo@agency.co.uk",
+        "cy@co.uk",
+        OWNER,
+        "undisclosed-recipients:;",
+      ],
+      date: "2027-01-10T14:00:00.000Z",
+    })
+    const answer = (from: string) =>
+      arrives({ id: from, from, inReplyTo: "<mine@example.invalid>" })
+    const yes = [
+      ROWAN,
+      "office@hill.example",
+      "ada@gmail.com",
+      "di@agency.co.uk",
+      "cy@co.uk",
+    ]
+    const no = [
+      EVE,
+      "eve@gmail.com",
+      "eve@co.uk",
+      "eve@other.co.uk",
+      "eve@mail.hill.example",
+      // A colleague of the owner, who the mail only went to as a copy.
+      `eve@${OWNER.split("@")[1] ?? ""}`,
+    ]
+    for (const from of [...no, ...yes]) answer(from)
+    await tick()
+    expect(slots()).toEqual(yes.map((from) => `mail:${sha(from)}`))
   })
 
   test("an answer is still found when the mail it answers is read from the sent folder later", async () => {
@@ -197,7 +237,11 @@ describe("mail that arrives", () => {
 
   test("runs 20 times a day, tells once that it was more, and starts again the next day", async () => {
     const day = (from: number, to: number) => {
-      for (let n = from; n <= to; n += 1) arrives({ id: `m${String(n)}` })
+      for (let n = from; n <= to; n += 1)
+        arrives({
+          id: `m${String(n)}`,
+          from: `desk${String(n % 6)}@hill.example`,
+        })
     }
     day(1, 22)
     await tick()
@@ -242,6 +286,47 @@ describe("mail that arrives", () => {
   })
 })
 
+describe("whose turn it is", () => {
+  /** The events that get a run, each written as its sender and a number: `a1` is the first of `a`. */
+  const turns = (waiting: string[], today: string[] = []) =>
+    takeTurns(
+      waiting.map((slot): RoutineEvent => ({
+        slot,
+        at: new Date(NOON),
+        ...(slot.startsWith("-") ? {} : { sender: slot.charAt(0) }),
+      })),
+      today.map((sender) => (sender === "-" ? undefined : sender))
+    ).map(({ slot }) => slot)
+  const many = (sender: string, count: number) =>
+    Array.from({ length: count }, (_, n) => `${sender}${String(n + 1)}`)
+  const ran = (sender: string, count: number) =>
+    Array.from({ length: count }, () => sender)
+
+  test("one sender has five a day, the first to come before the others", () => {
+    expect(turns(many("a", 9))).toEqual(many("a", 5))
+    expect(turns(many("a", 9), ran("a", 3))).toEqual(["a1", "a2"])
+    expect(turns(many("a", 9), ran("a", 5))).toEqual([])
+  })
+
+  test("there are twenty a day, and what has no sender counts among them", () => {
+    expect(turns(many("-", 30))).toEqual(many("-", 20))
+    expect(turns(many("-", 9), [...ran("-", 13), ...ran("a", 5)])).toEqual([
+      "-1",
+      "-2",
+    ])
+    expect(turns(["a1"], ran("-", 21))).toEqual([])
+  })
+
+  test("whoever had the fewest goes first when not all can", () => {
+    const today = [...ran("a", 4), ...ran("b", 2), ...ran("-", 13)]
+    expect(turns(["a1", "b1", "b2", "c1"], today)).toEqual(["c1"])
+    expect(turns(["a1", "b1", "b2"], today)).toEqual(["b1"])
+    expect(
+      turns([...many("a", 5), ...many("b", 5), "c1"], ran("-", 15))
+    ).toEqual(["a1", "a2", "b1", "b2", "c1"])
+  })
+})
+
 describe("mail that got no run on the day it came", () => {
   const entry = {
     routine: routine({ when: FROM_ROWAN, steps: [TODO] }),
@@ -252,7 +337,8 @@ describe("mail that got no run on the day it came", () => {
   /** A look that writes down a run for the first so many mails and leaves the others. */
   function look(at: string, runs: number): string[] {
     const reader = createMailReader(db, () => new Set([OWNER]))
-    const { slots: found, watch } = mailEvents(db, reader, entry, new Date(at))
+    const { events, watch } = mailEvents(db, reader, entry, new Date(at))
+    const found = events.map(({ slot }) => slot)
     writeWatch(db, entry.routine.id, version, watch)
     for (const slot of found.slice(0, runs))
       insertRun(db, {
@@ -265,15 +351,18 @@ describe("mail that got no run on the day it came", () => {
   }
   const named = (...ids: string[]) => ids.map((id) => `mail:${sha(id)}`)
 
-  test("is found again, oldest first, for as many days as it takes", () => {
-    arrives({ id: "late", date: "2027-01-10T16:59:00.000Z" })
-    arrives({ id: "early", date: "2027-01-10T09:00:00.000Z" })
-    arrives({ id: "middle", date: "2027-01-10T12:00:00.000Z" })
-    expect(look(NOON, 1)).toEqual(named("early", "middle", "late"))
-    expect(look("2027-01-13T17:00:00.000Z", 1)).toEqual(named("middle", "late"))
+  test("is found again, in the order it came, for as many days as it takes", () => {
+    arrives({ id: "first-in", date: "2027-01-10T16:59:00.000Z" })
+    // Whatever date a mail gives itself.
+    arrives({ id: "second", date: "2027-01-10T09:00:00.000Z" })
+    arrives({ id: "third", date: "2027-01-10T12:00:00.000Z" })
+    expect(look(NOON, 1)).toEqual(named("first-in", "second", "third"))
+    expect(look("2027-01-13T17:00:00.000Z", 1)).toEqual(
+      named("second", "third")
+    )
     arrives({ id: "new" }, "2027-01-16T17:00:00.000Z")
-    expect(look("2027-01-20T17:00:00.000Z", 0)).toEqual(named("new", "late"))
-    expect(look("2027-01-20T17:01:00.000Z", 2)).toEqual(named("new", "late"))
+    expect(look("2027-01-20T17:00:00.000Z", 0)).toEqual(named("third", "new"))
+    expect(look("2027-01-20T17:01:00.000Z", 2)).toEqual(named("third", "new"))
     expect(look("2027-01-20T17:02:00.000Z", 0)).toEqual([])
   })
 
@@ -295,6 +384,69 @@ describe("mail that got no run on the day it came", () => {
     look("2027-01-13T17:02:00.000Z", 1)
     look("2027-01-13T17:03:00.000Z", 0)
     expect(scanned()).toBe(place("m2"))
+  })
+})
+
+describe("a routine whose last day is over", () => {
+  beforeEach(() => {
+    gate.routines = [
+      inForce(
+        routine({
+          when: FROM_ROWAN,
+          steps: [TODO],
+          ends: { type: "date", date: "2027-01-10" },
+        })
+      ),
+    ]
+  })
+  /** Five minutes to midnight in New York on the last day. */
+  const EVENING = "2027-01-11T04:55:00.000Z"
+
+  test("still runs for the mail that came before, found after midnight or a night's sleep", async () => {
+    const h = scheduled(db, gate, "2027-01-11T04:54:00.000Z")
+    await h.settled()
+    // As many as one sender has runs for in a day, and none of them takes one.
+    for (const id of ["1", "2", "3", "4", "5"])
+      arrives(
+        { id: `after-${id}`, date: "2027-01-11T05:00:10.000Z" },
+        "2027-01-11T05:00:30.000Z"
+      )
+    arrives({ id: "m1", date: EVENING }, "2027-01-11T05:00:30.000Z")
+    await h.at("2027-01-11T05:01:00.000Z")
+    expect(slots()).toEqual([`mail:${sha("m1")}`])
+    arrives({ id: "m2", date: EVENING }, "2027-01-11T14:00:00.000Z")
+    await h.at("2027-01-11T14:01:00.000Z")
+    expect(slots()).toEqual([`mail:${sha("m1")}`, `mail:${sha("m2")}`])
+    expect(gate.alerts).toEqual([])
+  })
+
+  test("is over for good when the day after it is", async () => {
+    arrives({ id: "m1", date: EVENING }, "2027-01-12T04:58:00.000Z")
+    const h = scheduled(db, gate, "2027-01-12T05:00:00.000Z")
+    await h.settled()
+    expect(slots()).toEqual([])
+  })
+
+  test("still runs for a bill whose time came that day", async () => {
+    gate.routines = [
+      inForce(
+        routine({
+          when: { type: "bill", daysBefore: 3, time: "09:00" },
+          steps: [TODO],
+          ends: { type: "date", date: "2027-01-10" },
+        })
+      ),
+    ]
+    receive(db, entityId, "2027-01-06T08:00:00.000Z", {
+      id: "water",
+      from: "billing@water.example",
+      date: "2027-01-06T08:00:00.000Z",
+    })
+    const due = await owe(db, entityId, sha("water"), "2027-01-13")
+    await owe(db, entityId, sha("water"), "2027-01-14")
+    const h = scheduled(db, gate, "2027-01-11T15:00:00.000Z")
+    await h.settled()
+    expect(slots()).toEqual([`bill:${String(due)}:2027-01-13`])
   })
 })
 
@@ -329,7 +481,7 @@ describe("a routine that ends with a mail", () => {
     await h.at("2027-01-10T17:06:00.000Z")
     expect(gate.proposals).toEqual([])
     expect(runsOf(db)).toEqual([
-      { slot: "2027-01-10", state: "skipped", steps: [] },
+      { slot: "2027-01-10", state: "skipped", leftOut: "ended", steps: [] },
     ])
   })
 
@@ -664,6 +816,24 @@ describe("a bill that comes due", () => {
     expect(slots()).toEqual([])
   })
 
+  test("runs first when its time came first, and five a day for one sender", async () => {
+    // The time to run is past for each, so it came when eido learnt of the bill: here the last first.
+    const ids: string[] = []
+    for (let hour = 16; hour >= 10; hour -= 1) {
+      const id = await bill(
+        "2027-01-11",
+        `2027-01-09T${String(hour)}:00:00.000Z`
+      )
+      ids.unshift(`bill:${String(id)}:2027-01-11`)
+    }
+    const mine = await owe(db, entityId, file("scan", "upload"), "2027-01-12")
+    await tick()
+    expect(slots()).toEqual([
+      ...ids.slice(0, 5),
+      `bill:${String(mine)}:2027-01-12`,
+    ])
+  })
+
   test("is found again until the day it is due, earliest due first", async () => {
     const [last, first, middle] = [
       await bill("2027-01-13"),
@@ -679,7 +849,7 @@ describe("a bill that comes due", () => {
         },
         "America/New_York",
         new Date(at)
-      )
+      ).map(({ slot }) => slot)
     const all = [
       `bill:${String(first)}:2027-01-11`,
       `bill:${String(middle)}:2027-01-12`,

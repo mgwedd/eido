@@ -440,7 +440,7 @@ describe("invariant: only what the receiving host itself wrote vouches for an au
       ["a header with no Received header of its own below", [own(PASS)]],
       [
         "headers that do not reach its Received header",
-        [own(PASS), "X-Note: 1", by(HOST)],
+        [own(NONE), `X-Note: ${HOST}; ${PASS}`, by(HOST)],
       ],
       [
         "headers of two hosts",

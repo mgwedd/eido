@@ -57,6 +57,7 @@ function sampleSlot(
       )
     case "mail": {
       const reader = createMailReader(db, own)
+      // By date: a first sync may have stored the newest mail first.
       const mail = reader
         .since(0, new Date(at.getTime() - LOOK_BACK_MS))
         .filter(
@@ -64,6 +65,7 @@ function sampleSlot(
             (when.people === undefined || reader.from(one, when.people)) &&
             (!when.answers || reader.answersOwner(one))
         )
+        .sort((a, b) => a.at.getTime() - b.at.getTime())
         .at(-1)
       return routineSlot.mail(mail?.sha256 ?? NO_MAIL)
     }

@@ -210,9 +210,10 @@ export function scheduled(
 
 /** What each run of a routine came to, newest first: its slot, state and step outcomes. */
 export const runsOf = (db: DatabaseSync, id = "rent-note") =>
-  history(db, id).map(({ slot, state, late, steps }) => ({
+  history(db, id).map(({ slot, state, late, leftOut, steps }) => ({
     slot,
     state,
+    ...(leftOut === undefined ? {} : { leftOut }),
     ...(late === undefined ? {} : { late }),
     steps: steps.map(({ outcome, why }: CoreApiRoutineRun["steps"][number]) =>
       why === undefined ? outcome : `${outcome}: ${why}`

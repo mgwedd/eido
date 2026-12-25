@@ -20,7 +20,6 @@ import {
 } from "./routines.test-support"
 import type { FakeRoutineGate } from "./routines.test-support"
 import { scheduleRoutines } from "./schedule"
-import { STEP_TRIES } from "./run"
 import { routinesState } from "./state"
 import { insertRun } from "./store"
 
@@ -78,7 +77,12 @@ describe("a routine with a time", () => {
     expect(gate.proposals).toEqual([])
     expect(gate.alerts).toEqual([])
     expect(runsOf(db)).toEqual([
-      { slot: "2027-02-04", state: "skipped", steps: [] },
+      {
+        slot: "2027-02-04",
+        state: "skipped",
+        leftOut: "asleep",
+        steps: [],
+      },
     ])
     await h.at("2027-02-05T14:00:00.000Z")
     expect(slots()).toEqual(["2027-02-05 0"])
@@ -207,16 +211,27 @@ describe("a routine whose end the owner changed", () => {
   const FROM = "2027-02-01T00:00:00.000Z"
   const CHANGED = "2027-02-05T15:00:00.000Z"
 
-  test.each<[string, GateRoutine["ends"], GateRoutine["ends"]]>([
+  test.each<
+    [string, GateRoutine["ends"], GateRoutine["ends"], string[], number]
+  >([
     [
       "its last date",
       { type: "date", date: "2027-02-02" },
       { type: "date", date: "2027-02-06" },
+      ["2027-02-06 0"],
+      1,
     ],
-    ["its last run", { type: "runs", runs: 2 }, { type: "runs", runs: 3 }],
+    [
+      // The number counts from the change, whatever ran before it.
+      "its last run",
+      { type: "runs", runs: 2 },
+      { type: "runs", runs: 2 },
+      ["2027-02-06 0", "2027-02-07 0"],
+      2,
+    ],
   ])(
     "goes on after %s, and not for what passed in between",
-    async (_what, before, after) => {
+    async (_what, before, after, slotsAfter, runs) => {
       gate.routines = [inForce(daily(before), FROM)]
       const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
       await h.settled()
@@ -225,11 +240,11 @@ describe("a routine whose end the owner changed", () => {
       gate.routines = [inForce(daily(after), FROM, CHANGED)]
       for (const at of ["05T15:01", "06T14:00", "07T14:00", "08T14:00"])
         await h.at(`2027-02-${at}:00.000Z`)
-      expect(slots()).toEqual(["2027-02-01 0", "2027-02-02 0", "2027-02-06 0"])
+      expect(slots()).toEqual(["2027-02-01 0", "2027-02-02 0", ...slotsAfter])
       expect(
         routinesState(db, gate.routines, NEW_YORK, new Date(CHANGED))
           .routines[0]?.runs
-      ).toBe(3)
+      ).toBe(runs)
     }
   )
 
@@ -308,17 +323,16 @@ describe("a step that does not run", () => {
     expect(runsOf(db)[0]?.steps).toEqual([`not_run: ${why}`])
   })
 
-  test("that policy turned away after storing it says so", async () => {
-    gate.propose = () =>
-      Promise.resolve({
-        id: "int_1",
-        tier: "forbidden",
-        state: "rejected",
-        reason: "connector_disabled",
-      })
+  test("is none that the owner turned down, or that was replaced, before core heard of it", async () => {
+    const propose = gate.propose
+    gate.propose = async (id, request) => ({
+      ...(await propose(id, request)),
+      state: "rejected",
+    })
     const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
     await h.settled()
-    expect(runsOf(db)[0]?.steps).toEqual(["not_run: connection"])
+    expect(runsOf(db)[0]).toMatchObject({ state: "done", steps: ["proposed"] })
+    expect(gate.alerts).toEqual([])
   })
 
   test("because the gate is down waits, and runs once when it is back", async () => {
@@ -361,6 +375,40 @@ describe("a step that does not run", () => {
       { slot: "2027-02-02", state: "done", steps: ["not_run: connection"] },
       { slot: "2027-02-01", state: "done", steps: ["not_run: connection"] },
     ])
+    // Each is told as any step that did not run, once the gate can.
+    expect(gate.alerts).toEqual(
+      ["2027-02-01", "2027-02-02"].map((slot) => ({
+        routineId: "rent-note",
+        slot,
+        about: "not_run",
+      }))
+    )
+  })
+
+  test("still waiting for the model when the next time comes is told, and what it did stays", async () => {
+    gate.routines = [
+      inForce(
+        routine({
+          when: DAILY,
+          steps: [TODO, { do: "ask", question: "What is new?" }],
+        }),
+        "2027-02-01T00:00:00.000Z"
+      ),
+    ]
+    const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z", {
+      model: () => Promise.reject(new Error("still loading")),
+    })
+    await h.settled()
+    expect(gate.alerts).toEqual([])
+    await h.at("2027-02-02T14:00:00.000Z")
+    expect(runsOf(db)[1]).toEqual({
+      slot: "2027-02-01",
+      state: "done",
+      steps: ["proposed", "not_run: model"],
+    })
+    expect(gate.alerts).toEqual([
+      { routineId: "rent-note", slot: "2027-02-01", about: "not_run" },
+    ])
   })
 
   test("for want of the model is tried for ten minutes and then told", async () => {
@@ -371,7 +419,7 @@ describe("a step that does not run", () => {
       model: () => Promise.reject(new Error("still loading")),
     })
     await h.settled()
-    for (let tries = 2; tries < STEP_TRIES; tries += 1)
+    for (let tries = 2; tries < 10; tries += 1)
       await h.at(`2027-02-01T14:${String(tries).padStart(2, "0")}:00.000Z`)
     expect(runsOf(db)[0]?.state).toBe("running")
     await h.at("2027-02-01T14:10:00.000Z")
@@ -504,6 +552,42 @@ test("stopping cuts off the model, and the step goes on after the start", async 
   expect(runsOf(db)[0]).toMatchObject({ state: "done", steps: ["nothing"] })
 })
 
+test("a run that is past its question is still with the worker that asked it", async () => {
+  gate.routines = [
+    inForce(
+      routine({ steps: [{ do: "ask", question: "What is new?" }, TODO] })
+    ),
+  ]
+  const { propose } = gate
+  let answer: () => void = () => undefined
+  const proposed = vi.fn()
+  gate.propose = async (id, request) => {
+    proposed()
+    await new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    return propose(id, request)
+  }
+  const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z", {
+    model: reached(
+      fakeModel({
+        reply: () => JSON.stringify({ terms: ["roof"], wants: "find" }),
+      })
+    ),
+  })
+  await vi.waitFor(() => expect(proposed).toHaveBeenCalled())
+  const list = vi.spyOn(gate, "list")
+  h.nudge("2027-02-01T14:01:00.000Z")
+  await vi.waitFor(() => expect(list).toHaveBeenCalled())
+  answer()
+  await h.settled()
+  expect(proposed).toHaveBeenCalledTimes(1)
+  expect(runsOf(db)[0]).toMatchObject({
+    state: "done",
+    steps: ["nothing", "proposed"],
+  })
+})
+
 test("uses the real clock and timer by default", async () => {
   gate.routines = []
   const s = scheduleRoutines(db, {
@@ -533,6 +617,7 @@ test("a run left open from before the last ones is not carried on beside them", 
   expect(runsOf(db)[1]).toEqual({
     slot: "2027-01-01",
     state: "skipped",
+    leftOut: "newer",
     steps: [],
   })
 })

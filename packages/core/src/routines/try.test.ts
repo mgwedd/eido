@@ -240,6 +240,12 @@ describe("what a try is about", () => {
         date: "2027-01-20T08:00:00.000Z",
         inReplyTo: "<mine@example.invalid>",
       },
+      // The newest is not always the last to be stored.
+      {
+        id: "m0",
+        date: "2027-01-15T08:00:00.000Z",
+        inReplyTo: "<mine@example.invalid>",
+      },
       { id: "m2", from: EVE, date: "2027-02-09T08:00:00.000Z" }
     )
     const { routes } = await routines()

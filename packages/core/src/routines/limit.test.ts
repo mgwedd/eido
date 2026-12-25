@@ -47,7 +47,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** So many mails, a second apart, all read at 12:00 in New York on January 10. */
+/** So many mails from six people in turn, all read at 12:00 in New York on January 10. */
 function arrive(count: number): void {
   receive(
     db,
@@ -55,6 +55,7 @@ function arrive(count: number): void {
     "2027-01-10T17:00:00.000Z",
     ...Array.from({ length: count }, (_, n) => ({
       id: `m${String(n + 1)}`,
+      from: `desk${String(n % 6)}@hill.example`,
       date: `2027-01-10T16:00:${String(n).padStart(2, "0")}.000Z`,
     }))
   )
@@ -78,6 +79,60 @@ test("what is too many for a day has no run then, and runs the next day, oldest 
   await h.at("2027-01-11T17:02:00.000Z")
   expect(slots()).toEqual(mails(1, 23))
   expect(h.errors).toEqual([])
+})
+
+test("one who writes 21 mails a day holds up no answer of another", async () => {
+  const h = scheduled(db, gate, "2027-01-10T16:59:00.000Z")
+  await h.settled()
+  // A minute later each day, so that the runs of the day before are a day old.
+  for (const [n, day] of ["10", "11", "12", "13"].entries()) {
+    receive(
+      db,
+      entityId,
+      `2027-01-${day}T17:00:00.000Z`,
+      ...Array.from({ length: 21 }, (_, at) => ({
+        id: `${day}-${String(at + 1)}`,
+        from: "news@hill.example",
+        date: `2027-01-${day}T16:00:00.000Z`,
+      }))
+    )
+    await h.at(`2027-01-${day}T17:0${String(n + 1)}:00.000Z`)
+  }
+  receive(db, entityId, "2027-01-13T17:04:30.000Z", {
+    id: "reply",
+    date: "2027-01-13T17:04:10.000Z",
+  })
+  await h.at("2027-01-13T17:05:00.000Z")
+  expect(slots()).toHaveLength(21)
+  expect(slots().at(-1)).toBe(`mail:${sha("reply")}`)
+  expect(slots().slice(0, 6)).toEqual(
+    ["10-1", "10-2", "10-3", "10-4", "10-5", "10-6"].map(
+      (id) => `mail:${sha(id)}`
+    )
+  )
+})
+
+test("what ran while the clock was ahead uses up no day before it", async () => {
+  arrive(21)
+  const ahead = scheduled(db, gate, "2027-01-20T17:00:00.000Z")
+  await ahead.settled()
+  ahead.s.stop()
+  expect(slots()).toHaveLength(20)
+  expect(gate.alerts).toHaveLength(1)
+  receive(
+    db,
+    entityId,
+    "2027-01-10T18:00:00.000Z",
+    ...Array.from({ length: 24 }, (_, n) => ({
+      id: `n${String(n + 1)}`,
+      from: `desk${String(n % 6)}@hill.example`,
+      date: "2027-01-10T17:59:00.000Z",
+    }))
+  )
+  const h = scheduled(db, gate, "2027-01-10T18:01:00.000Z")
+  await h.settled()
+  expect(slots()).toHaveLength(40)
+  expect(gate.alerts).toHaveLength(2)
 })
 
 test("the owner is told once that day, also when the gate cannot be reached at first", async () => {
@@ -164,7 +219,8 @@ test("invariant: mail that came while a routine had ended starts nothing when it
   arrive(3)
   const h = scheduled(db, gate, "2027-01-10T17:01:00.000Z")
   await h.settled()
-  until(9, "2027-01-10T18:00:00.000Z")
+  // The number counts again from the change.
+  until(1, "2027-01-10T18:00:00.000Z")
   await h.at("2027-01-10T18:01:00.000Z")
   expect(slots()).toEqual(mails(1, 1))
   receive(db, entityId, "2027-01-10T19:00:00.000Z", {
