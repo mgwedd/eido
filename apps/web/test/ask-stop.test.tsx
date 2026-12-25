@@ -269,3 +269,27 @@ test("leaving the chat ends the wait and its clocks", async () => {
   await answer("Buy paper", gotThrough)
   expect(errors).not.toHaveBeenCalled()
 })
+
+test("Stop gives the keyboard to the box, where the question is again, and a held key does not send it", async () => {
+  await send("Buy paper")
+  const [stop] = buttons("Stop")
+  stop?.focus()
+  await press("Stop")
+  expect(document.activeElement).toBe(box())
+  expect(box().value).toBe("Buy paper")
+  const enter = (repeat: boolean) =>
+    settle(() =>
+      box().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    )
+  await enter(true)
+  expect(asked).toHaveLength(1)
+  await enter(false)
+  expect(asked).toHaveLength(2)
+})
