@@ -88,8 +88,8 @@ describe("the parent of the runner", () => {
     expect(said.join("\n")).toContain("launchd said no")
     expect(waits.slice(0, 4)).toEqual([1_000, 1_000, 1_000, 1_000])
     expect(waits[4]).toBeGreaterThan(1_000)
-    expect(Math.max(...waits)).toBe(5 * 60_000)
-    expect(waits.at(-1)).toBe(5 * 60_000)
+    expect(Math.max(...waits)).toBe(60_000)
+    expect(waits.at(-1)).toBe(60_000)
     // The login agent takes it back later: then this one is done.
     expect(await watch(dies, 3)).toMatchObject({ code: 1, handedOver: 3 })
   })

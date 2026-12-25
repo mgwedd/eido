@@ -585,6 +585,21 @@ DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
 `,
 ]
 
+/** How long a statement waits for somebody else's lock. */
+const BUSY_MS = 5_000
+/**
+ * How long a migration waits for one. A backup reads the whole file and lets nothing be written for
+ * as long as that takes, and an update has stopped everything else by then (ADR 0025).
+ */
+export const MIGRATION_BUSY_MS = 5 * 60_000
+
+/** Runs migrations on an open database with the patience they need, and puts the usual limit back. */
+export function migrating(db: DatabaseSync, work: () => void): void {
+  db.exec(`PRAGMA busy_timeout = ${String(MIGRATION_BUSY_MS)}`)
+  work()
+  db.exec(`PRAGMA busy_timeout = ${String(BUSY_MS)}`)
+}
+
 /**
  * Open (or create) the index database and bring its schema to the current version. Idempotent.
  * One from a newer eido is refused before anything is written to it, so that eido can still use it.
@@ -596,7 +611,7 @@ export function openIndex(
 ): DatabaseSync {
   const db = new DatabaseSync(path)
   db.exec("PRAGMA foreign_keys = ON")
-  db.exec("PRAGMA busy_timeout = 5000")
+  db.exec(`PRAGMA busy_timeout = ${String(BUSY_MS)}`)
   const row = db.prepare("PRAGMA user_version").get()
   const version = Number(row?.["user_version"] ?? 0)
   if (version > SCHEMA_VERSION) {
@@ -612,16 +627,19 @@ export function openIndex(
     throw error
   }
   // Each migration and its version bump commit together, so a failure leaves the previous version.
-  for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
-    db.exec("BEGIN")
-    try {
-      db.exec(MIGRATIONS[next - 1] ?? "")
-      db.exec(`PRAGMA user_version = ${next}`)
-      db.exec("COMMIT")
-    } catch (error) {
-      db.exec("ROLLBACK")
-      throw error
+  migrating(db, () => {
+    for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
+      db.exec("BEGIN")
+      try {
+        db.exec(MIGRATIONS[next - 1] ?? "")
+        db.exec(`PRAGMA user_version = ${next}`)
+        db.exec("COMMIT")
+      } catch (error) {
+        // SQLite has rolled back by itself after some errors, such as a full disk.
+        if (db.isTransaction) db.exec("ROLLBACK")
+        throw error
+      }
     }
-  }
+  })
   return db
 }

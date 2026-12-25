@@ -519,6 +519,20 @@ export async function stopAll(
   }
 }
 
+/** The same for the parts one start started, whoever has written another pid file meanwhile. */
+export const stopStarted = (
+  deps: Deps,
+  config: StackConfig,
+  started: readonly { name: ProcessName; pid: number }[]
+): Promise<void> =>
+  stopAll(
+    deps,
+    config,
+    started
+      .filter(({ name, pid }) => readRecord(deps, config, name)?.pid === pid)
+      .map(({ name }) => name)
+  )
+
 /** What the checks may use, with every command bounded. */
 export function hostProbe(deps: Deps): HostProbe {
   return { ...deps, exec: bounded(deps.exec), now: deps.clock.now }
@@ -824,15 +838,13 @@ export async function launchInOrder(
   if (unnamed !== undefined && unnamed > 1) await controlOf(deps).kill(unnamed)
   // An update may have started its own parts meanwhile, and written its own pid files.
   const stopOwn = () =>
-    stopAll(
+    stopStarted(
       deps,
       config,
-      started
-        .filter(
-          ({ spec, launched }) =>
-            readRecord(deps, config, spec.name)?.pid === launched.pid
-        )
-        .map(({ spec }) => spec.name)
+      started.map(({ spec, launched }) => ({
+        name: spec.name,
+        pid: launched.pid,
+      }))
     )
   if (stopped === true) {
     deps.out("eido was stopped meanwhile, so nothing more is started.")

@@ -11,9 +11,11 @@ export function atomically<T>(db: DatabaseSync, work: () => T): T {
     db.exec(name === undefined ? "COMMIT" : `RELEASE ${name}`)
     return result
   } catch (error) {
-    db.exec(
-      name === undefined ? "ROLLBACK" : `ROLLBACK TO ${name}; RELEASE ${name}`
-    )
+    // SQLite has rolled back by itself after some errors, such as a full disk.
+    if (db.isTransaction)
+      db.exec(
+        name === undefined ? "ROLLBACK" : `ROLLBACK TO ${name}; RELEASE ${name}`
+      )
     throw error
   }
 }
@@ -27,6 +29,6 @@ export function rehearse<T>(db: DatabaseSync, work: () => T): T {
   try {
     return work()
   } finally {
-    db.exec("ROLLBACK")
+    if (db.isTransaction) db.exec("ROLLBACK")
   }
 }

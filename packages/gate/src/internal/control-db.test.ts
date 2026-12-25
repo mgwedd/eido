@@ -8,11 +8,12 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
 import { openControlDb } from "./control-db"
 import { MAIL_OPS, auditRows, manifest } from "./test-fixtures"
+import { atomically, rehearse } from "./transaction"
 
 // These tests open an on-disk SQLite file and run 15 migrations, each a durable commit.
 // On the windows-latest runner under load that took up to 9.4 s (issue #554) against
@@ -32,6 +33,36 @@ const version = (db: DatabaseSync) =>
   Number(db.prepare("PRAGMA user_version").get()?.["user_version"])
 
 describe("openControlDb", () => {
+  it("says what stopped a migration, also after SQLite rolled it back by itself", () => {
+    const { exec } = DatabaseSync.prototype
+    const spy = vi
+      .spyOn(DatabaseSync.prototype, "exec")
+      .mockImplementation(function (this: DatabaseSync, sql: string) {
+        if (sql !== "COMMIT") return exec.call(this, sql)
+        // What a full disk does.
+        exec.call(this, "ROLLBACK")
+        throw new Error("database or disk is full")
+      })
+    try {
+      expect(() => openControlDb(tempPath())).toThrow(
+        "database or disk is full"
+      )
+      const db = new DatabaseSync(":memory:")
+      expect(() => atomically(db, () => undefined)).toThrow(
+        "database or disk is full"
+      )
+      expect(() =>
+        rehearse(db, () => {
+          exec.call(db, "ROLLBACK")
+          throw new Error("database or disk is full")
+        })
+      ).toThrow("database or disk is full")
+      db.close()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it(
     "creates the schema, enables foreign keys and WAL",
     { timeout: DISK_TIMEOUT_MS },

@@ -455,7 +455,7 @@ describe("what a trial refuses", () => {
     expect(existsSync(join(dataDir, CONTROL_LOCK_FILE))).toBe(false)
   })
 
-  it("a database from a newer version, one that is no database, and a broken audit chain", async () => {
+  it("a migration that breaks the audit chain, but no chain that was broken before it", async () => {
     mkdirSync(dataDir, { recursive: true })
     const db = openControlDb(dbPath)
     for (let n = 0; n < 3; n++)
@@ -465,14 +465,33 @@ describe("what a trial refuses", () => {
         target: "permissions",
         detailHash: "0".repeat(64),
       })
-    db.exec(
+    const breaks =
       "DROP TRIGGER audit_log_no_update; UPDATE audit_log SET target = 'edited' WHERE seq = 2"
-    )
+    // The last migration of the version that is tried, which stands in for a bad one.
+    const { exec } = DatabaseSync.prototype
+    db.exec(`PRAGMA user_version = ${CONTROL_SCHEMA_VERSION - 1}`)
     db.close()
-    expect((await failsAs(base(), "database")).schema).toBe(
-      CONTROL_SCHEMA_VERSION
-    )
+    const spy = vi
+      .spyOn(DatabaseSync.prototype, "exec")
+      .mockImplementation(function (this: DatabaseSync, sql: string) {
+        exec.call(this, sql.includes("CREATE") ? breaks : sql)
+      })
+    try {
+      expect((await failsAs(base(), "database")).schema).toBe(
+        CONTROL_SCHEMA_VERSION
+      )
+    } finally {
+      spy.mockRestore()
+    }
     expect(logged()).toContain("prev_hash_mismatch")
+    // It is broken now, and the version that runs starts with it as well.
+    expect((await trial(base())).answer.ok).toBe(true)
+    await live(base())
+  })
+
+  it("a database from a newer version, and one that is none", async () => {
+    mkdirSync(dataDir, { recursive: true })
+    openControlDb(dbPath).close()
     const newer = new DatabaseSync(dbPath)
     newer.exec(`PRAGMA user_version = ${CONTROL_SCHEMA_VERSION + 1}`)
     newer.close()

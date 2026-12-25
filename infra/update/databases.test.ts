@@ -131,11 +131,11 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     // A proposal that waits, or that eido let go, changed nothing; anybody else's step on one counts.
     log(12, "intent.transition")
     log(13, "intent.transition", "policy")
+    // An email that was let go and never begun, which every start fails.
+    log(14, "intent.transition", "executor")
     expect(nothingDecided(path, "11:c:d")).toBe(true)
-    for (const [index, actor] of ["approver", "executor"].entries()) {
-      log(14 + index, "intent.transition", actor)
-      expect(nothingDecided(path, `${String(13 + index)}:c:d`)).toBe(false)
-    }
+    log(15, "intent.transition", "approver")
+    expect(nothingDecided(path, "14:c:d")).toBe(false)
   })
 
   it.each<[string, string, boolean]>([
@@ -493,6 +493,40 @@ describe.runIf(smallDisks)("a disk with room for two of three", () => {
   })
 })
 
+describe.runIf(smallDisks)("a disk without any room", () => {
+  it("does not make a runner think that another one is at work", () => {
+    const script = `
+      import { closeSync, openSync, writeSync } from "node:fs"
+      const { lockHeld, takeLock } =
+        await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "databases.ts")).href)})
+      const lock = process.argv[1] + "/lock"
+      takeLock(lock)?.()
+      const rest = openSync(process.argv[1] + "/rest", "w")
+      try { for (;;) writeSync(rest, "x".repeat(512)) } catch {}
+      closeSync(rest)
+      let said = "taken"
+      try { if (takeLock(lock, 0) === undefined) said = "held" } catch (error) { said = String(error) }
+      console.log(JSON.stringify({ said, held: lockHeld(lock) }))`
+    const done = onSmallDisk(200, [
+      process.execPath,
+      "--disable-warning=ExperimentalWarning",
+      "--import",
+      pathToFileURL(join(import.meta.dirname, "..", "ts-hooks.ts")).href,
+      "--input-type=module",
+      "-e",
+      script,
+      dir,
+    ])
+    expect(done.stderr).toBe("")
+    const { said, held } = JSON.parse(done.stdout) as {
+      said: string
+      held: boolean
+    }
+    expect(said).toMatch(/taken|full/)
+    expect(held).toBe(false)
+  })
+})
+
 describe.skipIf(process.platform === "win32")("the runner's lock", () => {
   it("is held by one, seen by all, and gone when that one ends", () => {
     const lock = join(dir, "lock")
@@ -504,6 +538,13 @@ describe.skipIf(process.platform === "win32")("the runner's lock", () => {
     release?.()
     expect(lockHeld(lock)).toBe(false)
     takeLock(lock, 0)?.()
+  })
+
+  it("is not taken for held when it cannot be taken for another reason", () => {
+    const lock = join(dir, "lock")
+    writeFileSync(lock, "this is no lock, however long it goes on")
+    expect(() => takeLock(lock, 0)).toThrow()
+    expect(lockHeld(lock)).toBe(false)
   })
 
   it("does not outlive a runner that was killed", async () => {

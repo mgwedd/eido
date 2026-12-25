@@ -172,6 +172,25 @@ describe("a trial", () => {
     }
   })
 
+  it("leaves the version alone that was put back while it was still busy", async () => {
+    const { w, run, orphaned } = setUp()
+    const theirs = JSON.stringify({
+      name: "gate",
+      pid: 4242,
+      marker: "src/main.ts",
+      mode: "prod",
+    })
+    const { launch } = w.deps
+    w.deps.launch = (spec, options) => {
+      const launched = launch(spec, options)
+      orphaned.now = true
+      queueMicrotask(() => w.files.set(`${RUN}/gate.pid`, theirs))
+      return launched
+    }
+    expect(await run()).toBe(1)
+    expect(w.files.get(`${RUN}/gate.pid`)).toBe(theirs)
+  })
+
   it("fails when a part exits, or never answers", async () => {
     const exits = setUp({ failToStart: "core" })
     expect(await exits.run()).toBe(1)

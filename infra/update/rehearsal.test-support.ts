@@ -134,6 +134,7 @@ createServer((req, res) => res.end(build)).listen(Number(process.argv[process.ar
 
 const PNPM = `#!/bin/sh
 set -e
+[ "$(cat "$HOME/held-back-packages" 2>/dev/null)" != "$(git rev-parse HEAD)" ] || { echo "no answer from the registry" >&2; exit 1; }
 case "$1" in
   install)
     mkdir -p node_modules infra/node_modules/@eido apps/web/node_modules/next/dist/bin
@@ -353,12 +354,13 @@ export async function createRehearsal() {
       { env, encoding: "utf8" }
     ).trim()
 
-  /** Changes a constant of the copied infra; it has to be there. */
+  /** Changes a constant of the copied infra; it has to be there. Returns what puts it back. */
   const change = (file: string, from: string, to: string) => {
     const path = join(checkout, "infra", file)
     const text = readFileSync(path, "utf8")
     if (!text.includes(from)) throw new Error(`${file} has no ${from}`)
     writeFileSync(path, text.replaceAll(from, to))
+    return () => writeFileSync(path, text)
   }
 
   mkdirSync(checkout, { recursive: true })
@@ -388,6 +390,7 @@ export async function createRehearsal() {
   // Its script only takes the branch without a stored passphrase here, which any shell runs.
   change("stack/keychain-unlock.ts", '"/bin/zsh"', '"/bin/bash"')
   change("stack/config.ts", "readyTimeoutMs: 30_000", "readyTimeoutMs: 8_000")
+  change("update/trial.ts", "MIGRATE_MS = 10 * 60_000", "MIGRATE_MS = 8_000")
   write(join(checkout, ".gitignore"), "node_modules\n.next\n.next-*\n.env*\n")
   write(
     join(checkout, "package.json"),
@@ -397,6 +400,10 @@ export async function createRehearsal() {
   for (const name of ["gate", "core"])
     write(join(checkout, "packages", name, "src", "ts-hooks.ts"), "export {}\n")
   write(join(checkout, "apps", "web", "next.txt"), WEB)
+  write(
+    join(checkout, "apps", "web", "package.json"),
+    JSON.stringify({ dependencies: { next: "0.0.0" } })
+  )
 
   /** Commits a version of the small eido to the checkout's main; its commit. */
   const commit = (
@@ -531,6 +538,26 @@ export async function createRehearsal() {
       readFileSync(join(home, "launchd.json"), "utf8").includes(
         "com.eido.stack"
       ),
+    change,
+    /** The registry has no packages for a commit, until it is called without one. */
+    holdPackages: (commit = "") =>
+      write(join(home, "held-back-packages"), commit),
+    /** A folder of the version that `current` names is gone, as after a clean-up of the disk. */
+    lose: (path: string) =>
+      rmSync(join(app, "current", path), { recursive: true }),
+    /** How long the checks before a start take, which ask Tailscale. */
+    slowTailscale: (seconds: number) => {
+      const path = join(bin, "tailscale")
+      const text = readFileSync(path, "utf8").replace(/^sleep .*\n/m, "")
+      write(path, text.replace("\n", `\nsleep ${String(seconds)}\n`), 0o755)
+    },
+    /** The phase the journal of an update is in. */
+    phase: (): string | undefined => {
+      const path = join(app, "update.json")
+      return existsSync(path)
+        ? /"phase":"([a-z-]+)"/.exec(readFileSync(path, "utf8"))?.[1]
+        : undefined
+    },
     /** Has the build of a commit, or the tidying after an update, wait until it is let go. */
     hold: (what: "build" | "tidy", commit = "") =>
       write(join(home, `held-${what}`), commit),
@@ -544,14 +571,24 @@ export async function createRehearsal() {
         "utf8"
       ),
     /** The commit whose build the web app serves; undefined when it does not answer. */
-    served: async (): Promise<string | undefined> => {
-      try {
-        const answer = await fetch(`http://127.0.0.1:${String(web)}/healthz`)
-        return (await answer.text()).trim()
-      } catch {
-        return undefined
-      }
-    },
+    served: (): Promise<string | undefined> =>
+      new Promise((resolve) => {
+        // On a connection of its own: one that is kept open belongs to the web app before.
+        const call = request(
+          { port: web, path: "/healthz", agent: false, timeout: 5_000 },
+          (response) => {
+            let text = ""
+            response.setEncoding("utf8")
+            response.on("data", (chunk: string) => {
+              text += chunk
+            })
+            response.on("end", () => resolve(text.trim()))
+          }
+        )
+        call.on("timeout", () => call.destroy())
+        call.on("error", () => resolve(undefined))
+        call.end()
+      }),
     /** Puts the owner's key where the gate keeps it. */
     enrol: (device: Device) => {
       const db = new DatabaseSync(databases.gate, { timeout: 5_000 })
@@ -640,13 +677,16 @@ export async function createRehearsal() {
 
 /** Waits until `done` holds; what it waited for is in the error. */
 export async function until(
-  what: string,
+  what: string | (() => string),
   limitMs: number,
   done: () => boolean | Promise<boolean>
 ): Promise<void> {
   const deadline = Date.now() + limitMs
   while (!(await done())) {
-    if (Date.now() > deadline) throw new Error(`${what} did not happen`)
+    if (Date.now() > deadline)
+      throw new Error(
+        `${typeof what === "string" ? what : what()} did not happen`
+      )
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
 }

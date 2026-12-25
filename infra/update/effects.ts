@@ -545,7 +545,12 @@ export function realMac(options: MacOptions): Mac {
       const base = config()
       await stopAll(stack, base, ["gate", "core", "web"])
       stack.files.remove(runFilePath(base, "heal.json"))
-      await stopStrays({ ...stack, ...stopDepsOf(stack) }, base, databases)
+      await stopStrays(
+        { ...stack, ...stopDepsOf(stack) },
+        base,
+        layout.versions,
+        databases
+      )
     },
     openElsewhere: (databases) => openElsewhere(stack.exec, databases),
     portsInUse: () => busyPorts(stack.exec, portsOf(config()), stack.platform),

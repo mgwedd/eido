@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { DEFAULT_DB_PATH, openIndex } from "../index/schema"
+import { DEFAULT_DB_PATH, migrating, openIndex } from "../index/schema"
 import { LedgerError } from "./errors"
 import { LEDGER_MIGRATIONS, LEDGER_SCHEMA_VERSION } from "./migration"
 
@@ -76,25 +76,27 @@ export function activateDataLedger(
   options: OpenDataDbOptions = {}
 ): void {
   assertKnownLedger(db)
-  for (
-    let next = ledgerVersion(db) + 1;
-    next <= LEDGER_SCHEMA_VERSION;
-    next++
-  ) {
-    db.exec("BEGIN IMMEDIATE")
-    try {
-      db.exec(LEDGER_MIGRATIONS[next - 1] ?? "")
-      if (next === 1) backfillDocumentEntities(db, options.defaultEntityId)
-      db.prepare(
-        `INSERT INTO ledger_schema (id, version) VALUES (1, ?)
-         ON CONFLICT (id) DO UPDATE SET version = excluded.version`
-      ).run(next)
-      db.exec("COMMIT")
-    } catch (error) {
-      if (db.isTransaction) db.exec("ROLLBACK")
-      throw error
+  migrating(db, () => {
+    for (
+      let next = ledgerVersion(db) + 1;
+      next <= LEDGER_SCHEMA_VERSION;
+      next++
+    ) {
+      db.exec("BEGIN IMMEDIATE")
+      try {
+        db.exec(LEDGER_MIGRATIONS[next - 1] ?? "")
+        if (next === 1) backfillDocumentEntities(db, options.defaultEntityId)
+        db.prepare(
+          `INSERT INTO ledger_schema (id, version) VALUES (1, ?)
+           ON CONFLICT (id) DO UPDATE SET version = excluded.version`
+        ).run(next)
+        db.exec("COMMIT")
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK")
+        throw error
+      }
     }
-  }
+  })
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { Server } from "node:http"
-import type { DatabaseSync } from "node:sqlite"
+import { existsSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
 import { trialReply } from "@eido/schemas"
 import type { StackTrial } from "@eido/schemas"
 import { verifyChain } from "./audit"
@@ -67,10 +68,12 @@ export async function tryGate(
     problem = "checkpoint"
     await input.unlock?.()
     problem = "database"
+    const wasBroken = chainIsBroken(input.dbPath)
     db = openControlDb(input.dbPath)
     schema = userVersion(db)
     const chain = verifyChain(db, { last: RECENT_AUDIT_ROWS })
-    if (!chain.ok) throw new Error(`the audit chain is broken: ${chain.reason}`)
+    if (!chain.ok && !wasBroken)
+      throw new Error(`the audit chain is broken: ${chain.reason}`)
     problem = "checkpoint"
     const detach =
       input.checkpoint === undefined
@@ -101,6 +104,25 @@ export async function tryGate(
     if (error instanceof ControlDbTooNew) schema = error.found
     onProblem(problem, error)
     return { ok: false, problem, schema }
+  } finally {
+    db?.close()
+  }
+}
+
+/**
+ * Whether the audit chain was broken already, before this version touched the database. The version
+ * before starts with it all the same and says so in the app (`activity.chain`), and so will this
+ * one: only a chain that a migration broke is a reason not to install it.
+ */
+function chainIsBroken(path: string): boolean {
+  if (!existsSync(path)) return false
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(path, { readOnly: true })
+    return !verifyChain(db, { last: RECENT_AUDIT_ROWS }).ok
+  } catch {
+    // Not a log this can read; what is wrong with it shows when it is opened.
+    return false
   } finally {
     db?.close()
   }

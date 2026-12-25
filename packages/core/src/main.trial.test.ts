@@ -213,6 +213,55 @@ describe("a trial of core", () => {
     db.close()
   })
 
+  it("waits for somebody who reads the whole database, such as a backup, instead of giving up", async () => {
+    const old = new DatabaseSync(dbPath)
+    old.exec(MIGRATIONS[0] ?? "")
+    old.exec("PRAGMA user_version = 1")
+    old.close()
+    const reader = spawn(
+      process.execPath,
+      [
+        "--disable-warning=ExperimentalWarning",
+        "--input-type=module",
+        "-e",
+        `import { DatabaseSync } from "node:sqlite"
+         const db = new DatabaseSync(process.argv[1], { readOnly: true })
+         db.exec("BEGIN")
+         db.prepare("SELECT count(*) FROM sqlite_master").get()
+         console.log("reading")
+         setTimeout(() => db.close(), 6_000)`,
+        dbPath,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] }
+    )
+    await once(reader.stdout, "data")
+    expect((await trial(base())).answer).toMatchObject({
+      ok: true,
+      schema: SCHEMA,
+    })
+  }, 30_000)
+
+  it("says what stopped a migration, also after SQLite rolled it back by itself", async () => {
+    const { exec } = DatabaseSync.prototype
+    const spy = vi
+      .spyOn(DatabaseSync.prototype, "exec")
+      .mockImplementation(function (this: DatabaseSync, sql: string) {
+        if (sql !== "COMMIT") return exec.call(this, sql)
+        // What a full disk does.
+        exec.call(this, "ROLLBACK")
+        throw new Error("database or disk is full")
+      })
+    try {
+      expect((await trial(base())).answer).toMatchObject({
+        ok: false,
+        problem: "database",
+      })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(logged()).toContain("database or disk is full")
+  })
+
   it("accepts a ledger that waits for a default entity, as a live start does", async () => {
     const db = openIndex(dbPath)
     db.prepare(

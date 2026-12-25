@@ -25,7 +25,7 @@ const view = async (): Promise<StackUpdate> => {
 /** The update that ran is over and the supervisor launchd runs answers again. */
 const over = (result: string) =>
   until(
-    `the end "${result}" (log: ${mac.log().slice(-1500)})`,
+    () => `the end "${result}" (log: ${mac.log().slice(-1500)})`,
     60_000,
     async () => {
       try {
@@ -94,6 +94,21 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
       mac.remove()
     }
   })
+
+  it("stops nothing for a first update while the version before cannot be made ready to go back to", async () => {
+    mac.commit({ schema: 2, gate: "fails" }, "fix: this would not start")
+    mac.holdPackages(first)
+    const refused = mac.stack("update")
+    mac.holdPackages()
+    expect(refused.code, refused.text).toBe(1)
+    expect(refused.text).toContain(
+      "the version before could not be made ready to go back to"
+    )
+    expect(refused.text).not.toContain("stopping eido")
+    expect(refused.text).toContain("Nothing was changed")
+    expect(await mac.served()).toBe(first)
+    expect(mac.current()).toBeUndefined()
+  }, 120_000)
 
   it("moves today's checkout over to versions, from the terminal", async () => {
     const second = mac.commit(
@@ -330,6 +345,73 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
     await until("nothing left", 5_000, () => mac.leftovers().length === 0)
   }, 120_000)
 
+  it("goes back to a version that lost its packages while it ran, by making it again", async () => {
+    const good = mac.current()
+    const schema = mac.query("gate", "PRAGMA user_version")
+    mac.lose("apps/web/node_modules")
+    const bad = mac.commit(
+      { schema: 4, gate: "fails", third: 7 },
+      "fix: worse again"
+    )
+    mac.checks.set(bad, "success")
+    expect((await approve()).answer.status).toBe(202)
+    await over("went_back")
+    expect(mac.log()).toContain("the version that runs lacks files")
+    expect(mac.current()).toBe(good)
+    expect(await mac.served()).toBe(good)
+    expect(mac.query("gate", "PRAGMA user_version")).toBe(schema)
+  }, 120_000)
+
+  it("stops a part of the trial that nothing says is running before it puts the databases back", async () => {
+    const good = mac.current()
+    const schema = mac.query("gate", "PRAGMA user_version")
+    // A launcher that dies between starting the gate and writing down its process.
+    const putBack = mac.change(
+      "stack/cli.ts",
+      "      unnamed = launched.pid\n",
+      '      if (spec.env["EIDO_TRIAL"] === "1") process.exit(1)\n'
+    )
+    const cut = mac.commit(
+      { schema: 4, gate: "hangs", third: 7 },
+      "fix: lost on the way"
+    )
+    putBack()
+    mac.checks.set(cut, "success")
+    expect((await approve()).answer.status).toBe(202)
+    await over("went_back")
+    expect(mac.log()).toContain("ran without a pid file")
+    expect(await mac.served()).toBe(good)
+    expect(mac.query("gate", "PRAGMA user_version")).toBe(schema)
+    expect(
+      mac.processes().filter((pid) => mac.commandLine(pid).includes(cut))
+    ).toEqual([])
+  }, 120_000)
+
+  it("lets no trial touch the databases once the runner that asked for it is gone", async () => {
+    const good = mac.current()
+    const slow = mac.commit(
+      { schema: 4, gate: "good", third: 7 },
+      "fix: slow to begin"
+    )
+    mac.checks.set(slow, "success")
+    expect((await approve()).answer.status).toBe(202)
+    await until("the end of the old eido", 30_000, () =>
+      ["stopping", "copying", "trying"].includes(mac.phase() ?? "")
+    )
+    mac.slowTailscale(4)
+    await until("the trial", 30_000, () => mac.phase() === "trying")
+    for (const pid of mac.processes())
+      if (mac.commandLine(pid).includes("--worker"))
+        process.kill(pid, "SIGKILL")
+    mac.slowTailscale(0)
+    await over("went_back")
+    // Longer than the trial needed to come to its first part.
+    await new Promise((resolve) => setTimeout(resolve, 5_000))
+    expect(await mac.served()).toBe(good)
+    expect(mac.query("gate", "PRAGMA user_version")).toBe(3)
+    expect(mac.query("core", "PRAGMA user_version")).toBe(3)
+  }, 120_000)
+
   it("goes on through the login agent when the runner dies again and again", async () => {
     const good = mac.current()
     const mute = mac.commit(
@@ -351,7 +433,7 @@ describe.skipIf(process.platform !== "linux")("a rehearsal", () => {
   }, 120_000)
 
   it("refuses a checkout that is older than what runs", () => {
-    mac.git("checkout", "--quiet", "HEAD~2")
+    mac.git("checkout", "--quiet", first)
     const refused = mac.stack("update")
     expect(refused.code).toBe(1)
     expect(refused.text).toContain("older than")

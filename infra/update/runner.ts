@@ -16,7 +16,7 @@ export const FRESH = "--fresh"
 export const WORKER = "--worker"
 const TRIES = 5
 const AGAIN_MS = 1_000
-const MAX_AGAIN_MS = 5 * 60_000
+const MAX_AGAIN_MS = 60_000
 const MAX_LOG_BYTES = 4 * 1024 * 1024
 
 /** Opens the update's log for adding to; a log that grew large starts over. */
@@ -31,6 +31,15 @@ export function openLog(path: string): number {
   return openSync(path, size > MAX_LOG_BYTES ? "w" : "a", 0o600)
 }
 
+/** The arguments of node for the runner of the code at `repoRoot`. */
+export const runnerArgs = (repoRoot: string, ...rest: string[]): string[] => [
+  "--disable-warning=ExperimentalWarning",
+  "--import",
+  join(repoRoot, "infra", "ts-hooks.ts"),
+  join(repoRoot, "infra", "update", "runner-main.ts"),
+  ...rest,
+]
+
 /** Starts the runner of the code at `repoRoot` and returns at once with its process id. */
 export function startRunner(options: {
   repoRoot: string
@@ -44,15 +53,10 @@ export function startRunner(options: {
   try {
     const child = spawn(
       options.nodePath,
-      [
-        "--disable-warning=ExperimentalWarning",
-        "--import",
-        join(repoRoot, "infra", "ts-hooks.ts"),
-        join(repoRoot, "infra", "update", "runner-main.ts"),
-        ...(fresh ? [FRESH] : []),
-      ],
+      runnerArgs(repoRoot, ...(fresh ? [FRESH] : [])),
       {
-        cwd: join(repoRoot, "infra"),
+        // Not in a version: the one this code is from may be made again.
+        cwd: options.layout.app,
         env: options.env,
         detached: true,
         stdio: ["ignore", log, log],
@@ -100,7 +104,9 @@ export async function watchWorker(options: {
     } catch (error) {
       options.out(`update: ${String(error)}`)
     }
-    await options.sleep(Math.min(AGAIN_MS * 2 ** tries, MAX_AGAIN_MS))
+    await options.sleep(
+      Math.min(AGAIN_MS * 2 ** Math.max(tries - TRIES + 1, 1), MAX_AGAIN_MS)
+    )
   }
 }
 

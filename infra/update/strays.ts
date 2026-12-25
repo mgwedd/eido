@@ -1,7 +1,7 @@
 // Parts of eido that run and that no pid file names any more, such as after a disk that was full or
 // a start that was killed halfway. An update puts databases back, and a process that still has one
 // open would write to a file that is gone, and take the new one's log of changes with it when it
-// ends. So they are looked for where they matter: on eido's ports and in its databases.
+// ends. So they are looked for by what started them, on eido's ports and in its databases.
 import { existsSync } from "node:fs"
 
 import type { Platform, ProcessSpec, StackConfig } from "../stack/config.ts"
@@ -51,6 +51,20 @@ async function groupOf(exec: Exec, pid: number): Promise<number | undefined> {
 }
 
 /**
+ * The groups whose leader is eido's starter from one of the versions in `versions`. One that was
+ * started a moment ago has no port and no database open yet, and is found by this alone.
+ */
+async function startedFrom(exec: Exec, versions: string): Promise<number[]> {
+  const run = await exec("ps", ["-axww", "-o", "pid=,args="])
+  return run.stdout.split("\n").flatMap((line) => {
+    const [, pid, args = ""] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? []
+    return args.includes(`${versions}/`) && args.includes(`/${STARTER} `)
+      ? [Number(pid)]
+      : []
+  })
+}
+
+/**
  * Stops what is eido's own among them, and leaves anybody else's program alone. On a port that takes
  * the program eido starts its parts by; a database of eido's is opened by its gate or core only.
  */
@@ -61,14 +75,15 @@ export async function stopStrays(
     out: (line: string) => void
   },
   config: Pick<StackConfig, "processes">,
+  versions: string,
   paths: readonly string[]
 ): Promise<void> {
   const stop = async (
     name: ProcessSpec["name"],
-    holders: readonly Listener[],
+    holders: readonly number[],
     marker: string
   ) => {
-    for (const { pid } of holders) {
+    for (const pid of holders) {
       const group = await groupOf(deps.exec, pid)
       if (group === undefined) continue
       // Of a group whose leader is gone, the process itself says whose it is.
@@ -78,12 +93,21 @@ export async function stopStrays(
         { name, pid: group, marker, mode: "prod" },
         deps
       )
-      deps.out(`${name}: ran without a pid file; ${outcome} (pid ${group})`)
+      deps.out(
+        `a part of eido ran without a pid file: ${outcome} (pid ${group})`
+      )
     }
   }
+  const pids = (listeners: readonly Listener[]) =>
+    listeners.map(({ pid }) => pid)
+  await stop("gate", await startedFrom(deps.exec, versions), STARTER)
   for (const { name, port } of config.processes)
-    await stop(name, await listenersOn(deps.exec, port, deps.platform), STARTER)
+    await stop(
+      name,
+      pids(await listenersOn(deps.exec, port, deps.platform)),
+      STARTER
+    )
   const marker = config.processes.find(({ name }) => name === "gate")?.marker
   if (marker !== undefined)
-    await stop("gate", await openedBy(deps.exec, paths), marker)
+    await stop("gate", pids(await openedBy(deps.exec, paths)), marker)
 }

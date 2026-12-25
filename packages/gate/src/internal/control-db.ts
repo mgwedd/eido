@@ -505,7 +505,8 @@ function migrate(db: DatabaseSync): void {
       }
       db.exec("COMMIT")
     } catch (error) {
-      db.exec("ROLLBACK")
+      // SQLite has rolled back by itself after some errors, such as a full disk.
+      if (db.isTransaction) db.exec("ROLLBACK")
       throw error
     }
   }

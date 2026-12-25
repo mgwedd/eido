@@ -31,13 +31,17 @@ afterEach(() => {
 })
 
 /** A process of its own group that has the database open, started by the program at `file`. */
-async function holder(file: string, port = 0): Promise<ChildProcess> {
+async function holder(
+  file: string,
+  port = 0,
+  opens = port === 0
+): Promise<ChildProcess> {
   mkdirSync(join(dir, file, ".."), { recursive: true })
   writeFileSync(
     join(dir, file),
     `import { DatabaseSync } from "node:sqlite"
      import { createServer } from "node:net"
-     const db = ${port === 0} ? new DatabaseSync(process.argv[2]) : undefined
+     const db = ${String(opens)} ? new DatabaseSync(process.argv[2]) : undefined
      db?.exec("INSERT INTO notes VALUES ('open')")
      createServer().listen(${String(port)}, "127.0.0.1", () => console.log("open"))
      setInterval(() => db, 1000)`
@@ -79,6 +83,7 @@ const stop = (port = 1) =>
         readyTimeoutMs: 1,
       })),
     },
+    join(dir, "app", "versions"),
     [path, join(dir, "never.db")]
   )
 
@@ -94,7 +99,7 @@ describe.skipIf(process.platform === "win32")(
       await stop()
       await gone(gate)
       expect(await openElsewhere(stack.exec, [path])).toEqual([])
-      expect(said.join("\n")).toContain("ran without a pid file; stopped")
+      expect(said.join("\n")).toContain("ran without a pid file: stopped")
     })
 
     it("is not somebody else's program, which is named and left alone", async () => {
@@ -104,6 +109,16 @@ describe.skipIf(process.platform === "win32")(
       expect((await openElsewhere(stack.exec, [path])).join()).toContain(
         String(other.pid)
       )
+    })
+
+    it("is found by what started it before it has a port or a database open", async () => {
+      const file = "infra/stack/log-pipe.ts"
+      const other = await holder(`elsewhere/${file}`, 0, false)
+      const gate = await holder(`app/versions/1/${file}`, 0, false)
+      await stop()
+      await gone(gate)
+      expect(other.exitCode).toBeNull()
+      expect(other.signalCode).toBeNull()
     })
 
     it("is found by its port when eido's own starter leads it, and only then", async () => {

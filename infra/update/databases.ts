@@ -251,12 +251,13 @@ const NOTICE = /^push\.[a-z_]*(?:sent|failed|gone|refused_egress|unavailable)\b/
 /**
  * The gate taking in what core suggests, by who wrote the row. A suggestion that still waits, or
  * was let go, never ran, and nobody decided it: core's database goes back too, so the version
- * before suggests it again. One that ran has rows of the executor, and one from outside this Mac
- * has a row that says so; neither is here.
+ * before suggests it again. The executor moves one on like this only when it never began it; what
+ * ran has an `execute` row besides, and what came from outside this Mac has a row that says so.
+ * Neither of those is here.
  */
 const SUGGESTING: Readonly<Record<string, readonly string[]>> = {
   "intent.proposed": ["data-plane"],
-  "intent.transition": ["policy", "system"],
+  "intent.transition": ["policy", "system", "executor"],
   "intent.tier_escalated": ["policy"],
   "intent.duplicate_proposal": ["policy"],
 } satisfies Partial<Record<GateAuditAction, readonly string[]>>
@@ -367,8 +368,17 @@ export function restoreDatabase(
   syncPath(dirname(path))
 }
 
+/** Whether SQLite refused because another process holds the lock, and for no other reason. */
+const isBusy = (error: unknown): boolean =>
+  error instanceof Error &&
+  "errcode" in error &&
+  typeof error.errcode === "number" &&
+  // SQLITE_BUSY, whatever its extended code.
+  (error.errcode & 0xff) === 5
+
 /**
- * The runner's lock. A transaction that is never ended holds a lock of the operating system on the
+ * The runner's lock; undefined while another runner has it. Any other failure, such as a full disk,
+ * throws: taken for a runner that is at work, it would leave the update to nobody. A transaction that is never ended holds a lock of the operating system on the
  * file, so it is gone the moment the process is, however it ends: no lock of a dead runner is ever
  * left, and no process number has to be guessed about.
  */
@@ -379,9 +389,10 @@ export function takeLock(
   const db = new DatabaseSync(path, { timeout: waitMs })
   try {
     db.exec("BEGIN EXCLUSIVE")
-  } catch {
+  } catch (error) {
     db.close()
-    return undefined
+    if (isBusy(error)) return undefined
+    throw error
   }
   return () => db.close()
 }
@@ -393,8 +404,9 @@ export function lockHeld(path: string): boolean {
   try {
     db.prepare("SELECT count(*) FROM sqlite_master").get()
     return false
-  } catch {
-    return true
+  } catch (error) {
+    // Whoever is told that nobody runs takes the lock itself before it does anything.
+    return isBusy(error)
   } finally {
     db.close()
   }

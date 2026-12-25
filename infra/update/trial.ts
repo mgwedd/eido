@@ -12,7 +12,7 @@ import {
   launchInOrder,
   preflight,
   resolveHost,
-  stopAll,
+  stopStarted,
   type Deps,
 } from "../stack/cli.ts"
 import { withKeychainUnlock } from "../stack/keychain-unlock.ts"
@@ -91,12 +91,15 @@ async function tryIt(
       deps
     )
   )
-  const stop = () =>
-    stopAll(
-      deps,
-      config,
-      specs.map((spec) => spec.name)
-    )
+  // Its own parts alone: once the runner that asked for this is gone, the next one may have put
+  // the version before back, under the same names.
+  const started: { name: ProcessSpec["name"]; pid: number }[] = []
+  const launch: Deps["launch"] = (spec, options) => {
+    const launched = deps.launch(spec, options)
+    started.push({ name: spec.name, pid: launched.pid })
+    return launched
+  }
+  const stop = () => stopStarted(deps, config, started)
   // The next runner puts the databases back, so a trial it does not know of must not go on.
   const watch = setInterval(() => {
     if (!deps.orphaned()) return
@@ -105,7 +108,7 @@ async function tryIt(
   }, ORPHAN_POLL_MS)
   try {
     const { failure } = await launchInOrder(
-      deps,
+      { ...deps, launch },
       config,
       specs,
       "prod",

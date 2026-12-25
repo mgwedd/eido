@@ -6,8 +6,9 @@ import { withStackSettings } from "../stack/cli.ts"
 import { logDirOf, stackDirOf } from "../stack/config.ts"
 import { stackEffects } from "../stack/effects.ts"
 import { realMac } from "./effects.ts"
-import { appLayout } from "./layout.ts"
-import { FRESH, watchWorker, work, WORKER } from "./runner.ts"
+import { appLayout, versionOf } from "./layout.ts"
+import { FRESH, runnerArgs, watchWorker, work, WORKER } from "./runner.ts"
+import { hasParts } from "./version.ts"
 
 const uid = process.getuid?.()
 if (process.platform === "win32" || uid === undefined) {
@@ -25,18 +26,18 @@ process.stdout.on("error", () => undefined)
 process.stderr.on("error", () => undefined)
 
 const abort = new AbortController()
-const theMac = () => {
-  const stack = withStackSettings(stackEffects())
-  return realMac({
-    stack,
-    layout: appLayout(
-      stackDirOf(stack.platform, stack.env, stack.home),
-      logDirOf(stack.platform, stack.env, stack.home)
-    ),
+const { platform, env, home, repoRoot } = stackEffects()
+const layout = appLayout(
+  stackDirOf(platform, env, home),
+  logDirOf(platform, env, home)
+)
+const theMac = () =>
+  realMac({
+    stack: withStackSettings(stackEffects()),
+    layout,
     uid,
     signal: abort.signal,
   })
-}
 
 if (process.argv.includes(WORKER)) {
   // A command that never ends would otherwise keep the process after the update is over.
@@ -52,12 +53,14 @@ process.exit(
       new Promise((resolve) => {
         worker = spawn(
           process.execPath,
-          [
-            ...process.execArgv,
-            process.argv[1] ?? "",
+          runnerArgs(
+            // Its own version may be half made again, and then `current` names a whole one.
+            versionOf(repoRoot) === undefined || hasParts(repoRoot)
+              ? repoRoot
+              : layout.current,
             WORKER,
-            ...(first ? [FRESH] : []),
-          ],
+            ...(first ? [FRESH] : [])
+          ),
           { stdio: "inherit" }
         )
         worker.once("error", () => resolve(1))
