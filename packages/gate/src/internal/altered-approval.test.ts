@@ -21,6 +21,7 @@ import {
   verifyApproval,
 } from "./approvals"
 import type { ApprovalAssertion } from "./approvals"
+import { DRAFT_HOLD_WORDS, HOLD_WORDS } from "./assistant/email-rules"
 import { openRules } from "./assistant/rules.test-support"
 import { append, verifyChain } from "./audit"
 import { verifyBatchApproval } from "./batch-approval"
@@ -1027,6 +1028,57 @@ describe("never a second send", () => {
         party: "claude",
       })
     ).toMatchObject({ duplicate: true, intentId })
+  })
+
+  it("invariant: warns of the approved email again when it is put up again, and not in the altered row's words", async () => {
+    openRules(s.db, 1)
+    const secret: Intent = {
+      kind: "email.send",
+      connector: "mail",
+      args: {
+        to: ["office@example.invalid"],
+        subject: "The gate",
+        body: "The password is Harbour-4471-Quay.",
+      },
+    }
+    const id = proposed(secret, { party: "claude", rationale: "For the gate." })
+    const first = parsed(
+      validateGatePrepareApproval(
+        (await call("POST", `/approvals/${id}/nonce`)).body
+      )
+    )
+    expect(first.warnings).toContain(HOLD_WORDS.secret)
+    approveOnly(id)
+    setPayload(id, canonicalize(email(ALTERED)))
+    s.db
+      .prepare("UPDATE intents SET rationale = 'All is well.' WHERE id = ?")
+      .run(id)
+    await call("POST", `/executions/${id}/retry`)
+
+    const again = await resent(id)
+    expect(again.payload).toBe(canonicalize(secret))
+    expect(again.warnings).toEqual(first.warnings)
+    expect(again.rationale).not.toContain("All is well.")
+    // It waits for having been altered, not because the rules ask.
+    expect(again.rationale).not.toContain(HOLD_WORDS.asks)
+    expect((await resent(id)).warnings).toEqual(first.warnings)
+  })
+
+  it("says again that a draft may hold a password", async () => {
+    const draft: Intent = {
+      kind: "email.draft",
+      connector: "mail",
+      args: {
+        to: ["office@example.invalid"],
+        subject: "The gate",
+        body: "The password is Harbour-4471-Quay.",
+      },
+    }
+    const id = proposed(draft)
+    expect(tapApproval(s.db, id, shownNow(s.db, id), at).ok).toBe(true)
+    setPayload(id, canonicalize({ ...draft, args: { ...draft.args, to: [] } }))
+    await call("POST", `/executions/${id}/retry`)
+    expect((await resent(id)).rationale).toBe(DRAFT_HOLD_WORDS)
   })
 
   it("does not tell it that the owner discarded what was altered", async () => {
