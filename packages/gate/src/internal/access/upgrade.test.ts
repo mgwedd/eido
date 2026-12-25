@@ -185,7 +185,7 @@ describe("a database from a newer eido", () => {
     expect(after.prepare("PRAGMA user_version").get()).toEqual({
       user_version: 99,
     })
-    after.exec("PRAGMA user_version = 38")
+    after.exec("PRAGMA user_version = 39")
     after.close()
     gate.start()
   })

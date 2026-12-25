@@ -898,9 +898,11 @@ export function createUnitReader(
     },
     passwordsOf(unit) {
       if (unit.ref.kind === "transaction") return []
-      if (unit.ref.kind === "texts")
-        return passwordsAround(unit.ref.chat, unit.ref.day)
-      const row = liveDocument(unit.ref.sha256)
+      // One text is read with its days: the one before it often says that it is a password.
+      const { ref } = placed(unit.ref) ?? unit
+      if (ref.kind === "texts") return passwordsAround(ref.chat, ref.day)
+      if (ref.kind !== "document") return []
+      const row = liveDocument(ref.sha256)
       return row === undefined ? [] : passwordsWith(row)
     },
   }

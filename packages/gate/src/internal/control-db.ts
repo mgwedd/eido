@@ -487,7 +487,8 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
   // with the routine's name as it was then and the hash of its steps; its request key is what makes a
   // step propose once only. subject is what a mail or a bill was about, NULL for a time. routine_alerts
   // holds each alert a run sent, by its kind. routine_suggestions holds what a remote assistant
-  // proposed: nothing reads it to run anything.
+  // proposed: nothing reads it to run anything. `audit_log_control` is built again, since a change to
+  // the routines moves control state too.
   `CREATE TABLE routine_intents (
      intent_id  TEXT PRIMARY KEY REFERENCES intents (id),
      routine_id TEXT NOT NULL,
@@ -517,7 +518,14 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      answer       TEXT CHECK (answer IN ('on', 'declined')),
      answered_at  TEXT,
      CHECK ((answer IS NULL) = (answered_at IS NULL))
-   ) STRICT;`,
+   ) STRICT;
+   DROP INDEX audit_log_control;
+   CREATE INDEX audit_log_control ON audit_log (seq) WHERE action IN (
+     'connector.pinned', 'policy.changed', 'policy.sensitivity.changed', 'files.roots.changed',
+     'inference.routes.changed', 'messages.conversations.changed', 'settings.tools.changed',
+     'assistant.access.changed', 'pass.settings.changed', 'drive.folders.changed',
+     'access.rules.changed', 'access.narrowed', 'routines.changed', 'credential.registered', 'credential.revoked',
+     'connector.disabled_unanchored', 'control.epoch_established');`,
 ]
 
 /** The database was last opened by a newer eido, so this one cannot tell what its rows mean. */

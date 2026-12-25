@@ -150,8 +150,8 @@ interface Chosen {
 /**
  * A focused pack: every hit becomes ranked units (the passages that hold a search term, when they
  * are materially smaller than the body, or else the whole document), and units join best first
- * while they fit. A document's passages share one member. The best unit is the seed: if it does
- * not fit, the request is refused, never truncated.
+ * while they fit. A document's passages share one member. The request is refused when none of them
+ * fits, or when the document it is about does not.
  */
 async function buildFocusedPack(
   db: DatabaseSync,
@@ -244,8 +244,12 @@ async function buildFocusedPack(
     used += added
     chosen.set(unit.sha256, { doc, passages, tokens })
   }
-  // One long document leaves out only itself.
-  if (chosen.size === 0 && tooLarge !== undefined)
+  // One long document leaves out only itself, unless the request is about it.
+  const withoutIt =
+    focus.about !== undefined &&
+    docs.has(focus.about) &&
+    !chosen.has(focus.about)
+  if (tooLarge !== undefined && (chosen.size === 0 || withoutIt))
     return {
       refused: true,
       reason: "seed_too_large",

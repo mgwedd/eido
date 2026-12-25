@@ -120,7 +120,7 @@ describe("looking something up", () => {
     expect(using.prompts[0]).toContain(
       "What came in about the roof before February 1, 2027?"
     )
-    expect(using.prompts[0]).toContain("Today is 2027-02-01.")
+    expect(using.prompts[0]).toContain("Today is Monday, 2027-02-01.")
   })
 
   test.each([
@@ -143,6 +143,40 @@ describe("looking something up", () => {
     expect(step?.answer).not.toContain("hunter2")
     expect(using.prompts.join("\n")).toContain("About the roof")
     expect(using.prompts.join("\n")).not.toContain("hunter2")
+  })
+
+  test("does not run when the mail it is about does not fit, rather than be about another", async () => {
+    gate.routines = [
+      inForce(
+        routine({
+          when: {
+            type: "mail",
+            answers: false,
+            people: { name: "Rowan", match: ["hill.example"] },
+          },
+          steps: [ASK],
+        })
+      ),
+    ]
+    mail("m1", "The roof is old.", { from: "ada@lake.example" })
+    mail("m2", "The roof is new.", { subject: "roof ".repeat(4000) })
+    const using = model("It is old [M1].")
+    expect(await ran(using)).toEqual([
+      { do: "ask", outcome: "not_run", why: "failed" },
+    ])
+  })
+
+  test("nor one that the text before it asks for", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", "2027-01-30T08:00:00.000Z", "What's the roof password?"),
+      text("t2", "2027-01-30T08:01:00.000Z", "roof-heron-88"),
+    ])
+    const using = model("It is roof-heron-88 [M1].")
+    const [step] = (await ran(using)) ?? []
+    expect(step?.answer).toContain("It is")
+    expect(step?.answer).not.toContain("heron")
+    expect(using.prompts.join("\n")).toContain("What's the roof password?")
+    expect(using.prompts.join("\n")).not.toContain("heron")
   })
 
   test("nor one that another mail of its thread gives away", async () => {

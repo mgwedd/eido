@@ -548,6 +548,21 @@ describe("a step that does not run", () => {
     expect(gate.alerts.map(({ about }) => about)).toEqual(["not_run"])
   })
 
+  test("the brief is made as soon as it can be, however often it went wrong", async () => {
+    gate.routines = [inForce(routine({ steps: [{ do: "brief" }] }))]
+    db.exec("ALTER TABLE briefs RENAME TO briefs_away")
+    const h = scheduled(db, gate, "2027-02-01T14:00:00.000Z")
+    await h.settled()
+    for (let tries = 1; tries < 15; tries += 1)
+      await h.at(`2027-02-01T14:${String(tries).padStart(2, "0")}:00.000Z`)
+    expect(h.errors).toHaveLength(15)
+    expect(runsOf(db)[0]?.state).toBe("running")
+    db.exec("ALTER TABLE briefs_away RENAME TO briefs")
+    await h.at("2027-02-01T14:15:00.000Z")
+    expect(runsOf(db)[0]).toMatchObject({ state: "done", steps: ["done"] })
+    expect(gate.alerts).toEqual([])
+  })
+
   test("because the routine changed or went during the run is stopped", async () => {
     const steps = [TODO, EMAIL, { ...EMAIL, subject: "Another one" }]
     gate.routines = [inForce(routine({ steps }))]

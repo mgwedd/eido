@@ -329,7 +329,7 @@ describe("the update that brings routines", () => {
     gate.stop()
     const db = new DatabaseSync(gate.dbPath)
     db.exec(`DROP TABLE routine_intents; DROP TABLE routine_alerts;
-      DROP TABLE routine_suggestions; PRAGMA user_version = 37;`)
+      DROP TABLE routine_suggestions; PRAGMA user_version = 38;`)
     db.close()
   }
 

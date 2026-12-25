@@ -27,6 +27,8 @@ Each change goes through `propose` like any other of eido's, and the access rule
 
 An email of a routine, and every change the model wrote, waits for the owner whatever the rules say. Approving one approves that one: each run makes a new proposal with an approval of its own.
 
+A question is answered on the Mac from what the owner has, without passwords and sign-in codes. One that any item found gives away is hidden in all of them and in the answer, as in what an assistant asks (ADR 0023). So an item that calls ordinary words passwords can blank them there, and the owner sees `[hidden]` in their place. A mail, bill or file that started the run and is too long to read ends the step: the answer is never about another one.
+
 ### 3. So a tap saves it
 
 Opening access takes the passkey (ADR 0023). A routine opens nothing, so turning one on, changing it, pausing and deleting it all take a tap in the owner's session. A passkey there would only teach the owner to sign without reading.
@@ -60,7 +62,7 @@ A run is named by what it is for: its date in the owner's time zone, the mail, o
 
 - A time follows the owner's time zone, and a day has one run even when its hour comes twice.
 - A run missed while the Mac slept happens once after it wakes, or is left out, as the routine says. Only the last one missed counts.
-- A step where something went wrong in the gate is asked for again, up to 10 times. The gate knows it by its name, so it is proposed once.
+- A step where something went wrong in the gate is asked for again, up to 10 times, and the brief until it is made. The gate knows it by its name, so it is proposed once.
 - A run written down while the clock was ahead holds up no date before its own, and its own date has no second one.
 - What is more than 20 in a day, or more than 5 from one company, has no run yet. A company is a domain that is somebody's own, with every name under it. At a mail provider each address counts for itself. The owner is told once that day, and it runs on the next: a bill until it is due, a mail until it has run. Mail goes in the order it reached eido, whatever date it gives itself, and the bill that is due first before the others. When there is not room for all, the owner's own files go first. Then come the senders, whoever had the fewest runs that day before the others, and for bills those that the owner has written to before those they have not. All that the owner has not written to share the 5 of one company, those first whose vouched mail eido has had for two weeks, so a flood of new senders holds up no bill of an old one. Their bills start no routine that ends after a number of runs, which its card says. A bill that is past due before it had a run is written down as left out.
 - Writing down what is due waits for nothing that a run does. Runs that need the model go one at a time, and those that do not go on beside them, so a slow model makes neither the brief nor another routine late.

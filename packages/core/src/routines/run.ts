@@ -199,7 +199,8 @@ async function attempt(
     const wrong = waits === undefined ? error : waits.cause
     if (wrong !== undefined) onError(wrong)
     const why = waits?.why ?? "failed"
-    const counts = waits?.gate !== true
+    // The brief is made as soon as it can be, however late: the owner waits for it.
+    const counts = waits?.gate !== true && step.do !== "brief"
     if (counts && tries >= STEP_TRIES) return { outcome: "not_run", why }
     await noteWait(db, id, run.slot, place, { why, counts })
     return undefined
