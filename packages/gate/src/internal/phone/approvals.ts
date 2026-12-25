@@ -1,8 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  noWider,
   validateGateDecisionRequest,
   validateGateEditRequest,
   validateGateResolveRequest,
+  validateIntent,
 } from "@eido/schemas"
 import type {
   GateDecisionResult,
@@ -13,9 +15,11 @@ import type {
 } from "@eido/schemas"
 import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { PreparedApproval, TapResult } from "../approvals"
+import { asIfSigned, givenOf, onceSent } from "../assistant/listening"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { EIDO } from "../decisions/places"
+import { stepRules } from "../decisions/step-rules"
 import type { ExecutionResult } from "../executor"
 import {
   approvalCard,
@@ -34,6 +38,28 @@ import type { NotRunOutcome } from "./execution-outcome"
 import { unaskedNow } from "./retry-tier"
 import { jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
+
+const ALL = { see: 100, hide: [] }
+
+/** The most the rules leave of the replies to an email that asks to hear them, when that is not all. */
+function repliesMost(
+  db: DatabaseSync,
+  party: string,
+  payload: string
+): Pick<GatePrepareApproval, "repliesMost"> {
+  const checked = validateIntent(JSON.parse(payload))
+  if (!checked.ok || checked.value.kind !== "email.send") return {}
+  const email = checked.value
+  const { replies } = email
+  if (replies === undefined) return {}
+  const { see, hide } = givenOf(
+    onceSent(stepRules(db), email),
+    asIfSigned(party, email, { ...replies, ...ALL })
+  )
+  return noWider(ALL, { see, hide })
+    ? {}
+    : { repliesMost: { see, hide: [...hide] } }
+}
 
 /** The prepare response for an intent issueNonce just prepared. */
 export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
@@ -66,6 +92,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
           ...(card.party === EIDO ? {} : { rationaleFrom: "gate" as const }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
+    ...repliesMost(state.db, card.party, approval.payload),
     confirm: card.confirm,
   }
   return { status: 200, body }

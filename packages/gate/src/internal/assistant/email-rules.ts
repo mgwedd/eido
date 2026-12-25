@@ -39,6 +39,8 @@ export type EmailHold =
   | "sent_before"
   | "turned_down"
   | "daily_limit"
+  | "hears_replies"
+  | "steered"
 
 export type EmailVerdict =
   { go: true; rule: EmailRule } | { go: false; hold: EmailHold }
@@ -553,6 +555,10 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "You turned down or changed an email to the same people with this subject before.",
   daily_limit:
     "The most emails you let go without asking in a day have gone already.",
+  hears_replies:
+    "It asks to hear the replies too, and your rules don’t give that much yet.",
+  steered:
+    "Claude read a reply in the last day that looks written to steer it.",
 }
 
 /** What the card tells the owner about a draft of eido's own that waits for what is in it. */

@@ -79,6 +79,27 @@
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
     },
+    "repliesMost": {
+      "title": "GateRepliesMost",
+      "type": "object",
+      "description": "For an email that asks to hear the replies: the most the owner's rules let through of a reply from the people it goes to, whatever is chosen on the card. Whoever hears them gets no more than this and the choice together allow. Absent when the rules take nothing away. With several people it is the most that any of them leaves, and a reply on a topic the owner closed can get less. Display-only.",
+      "properties": {
+        "see": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "hide": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "$ref": "access-hide.schema.json"
+          }
+        }
+      },
+      "required": ["see", "hide"],
+      "additionalProperties": false
+    },
     "confirm": {
       "type": "string",
       "enum": ["tap", "passkey"],

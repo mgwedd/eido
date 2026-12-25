@@ -567,7 +567,7 @@ test("a 401 on undo, or on the refresh after it, sends the owner to unlock", asy
 test("an intent's history lists entries in order with time, from to to, actor and reason", async () => {
   const fetchMock = serve(() => Response.json(history))
   await render(INTENT_ID)
-  expect(fetchMock.mock.calls[0]?.[0]).toBe(
+  expect(fetchMock.mock.calls.map(([url]) => url)).toContain(
     `/api/gate/approvals/${INTENT_ID}/history`
   )
   const items = [...container.querySelectorAll("ol > li")].map(

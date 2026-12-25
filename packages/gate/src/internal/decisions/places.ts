@@ -75,7 +75,7 @@ export function decideItem(
 }
 
 /** Every topic judged as not matching: what the rules say with the topics left out. */
-const noTopic = (layers: Layers): AccessTopicMatches => ({
+export const noTopic = (layers: Layers): AccessTopicMatches => ({
   topics: layers.flatMap((layer) =>
     layer.groups
       .filter((group) => group.kind === "topic")

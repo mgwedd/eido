@@ -1,14 +1,20 @@
+"use client"
+
 import { ArrowLeft } from "lucide-react"
 import Link from "next/link"
+import * as React from "react"
 
 import AccessCard from "@/components/access/access-card"
+import { AssistantListening } from "@/components/assistant-listening"
 
-/** The page around the card: where it is, and the way back. */
+/** The page around the card: where it is, the way back, and the email replies that are heard. */
 export function AccessView({
   params,
 }: {
   params: Readonly<Record<string, string>>
 }) {
+  /** Counts the saved changes: giving less of email ends what is heard. */
+  const [saves, setSaves] = React.useState(0)
   return (
     <>
       <header className="flex flex-col gap-1">
@@ -23,8 +29,13 @@ export function AccessView({
       </header>
       {/* On a phone the tab bar covers the foot of the page. */}
       <div className="rounded-xl border max-md:[--below-bar:calc(53px+env(safe-area-inset-bottom))]">
-        <AccessCard params={params} size="full" />
+        <AccessCard
+          params={params}
+          size="full"
+          onSaved={() => setSaves((n) => n + 1)}
+        />
       </div>
+      <AssistantListening readAgain={saves} />
     </>
   )
 }

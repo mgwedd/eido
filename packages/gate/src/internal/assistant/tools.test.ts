@@ -360,9 +360,9 @@ describe("offeredTools", () => {
     ).toEqual(["approvals_waiting", "proposal_status", "connector_health"])
   })
 
-  it("never offers a tool for money, deletes or files, nor one for mail but propose_email", () => {
+  it("never offers a tool for money, deletes or files, nor one for mail but propose_email and its replies", () => {
     for (const tool of ASSISTANT_TOOLS)
-      if (tool.name !== "propose_email")
+      if (!["propose_email", "email_replies"].includes(tool.name))
         expect(tool.name).not.toMatch(/mail|file|delete|pay|money|send/)
   })
 })

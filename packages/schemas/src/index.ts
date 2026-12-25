@@ -94,7 +94,10 @@ export {
   validateGateAccessSwitchedOn,
   validateGateAccessValue,
   validateGateAccessView,
+  validateGateAssistantListening,
+  validateGateAssistantListeningStop,
   validateGateAssistantLookFacts,
+  validateGateAssistantLookReplies,
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
@@ -419,6 +422,7 @@ export {
   accessChanges,
   accessRulesProblem,
   areaThing,
+  conversationThing,
   decide,
   groupAreas,
   groupThing,
@@ -455,6 +459,7 @@ export type {
   MaskedItem,
   SensitiveWords,
 } from "./access/mask"
+export { secretAsked } from "./access/answers"
 export { readsAsAddress } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
 export {
@@ -487,6 +492,7 @@ export {
   hideInWords,
   levelWords,
   possibleAreas,
+  repliesSentence,
   ruleSentence,
   seeInWords,
   seeWords,

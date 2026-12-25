@@ -65,7 +65,7 @@ export const MOST_SCANNED = 300
 const PAGING_MS = 12_000
 /** One item's text, and all of an answer's, in characters. */
 export const TEXT_MOST = 8_000
-const ANSWER_MOST = 60_000
+export const ANSWER_MOST = 60_000
 /** Core answers each job in 8 s; all of a call's end under the relay's 60 s. */
 export const FACTS_TIMEOUT_MS = 12_000
 export const TEXTS_TIMEOUT_MS = 20_000
@@ -103,7 +103,7 @@ export const LOOK_INPUT_SCHEMA = {
 
 const UNAVAILABLE = "eido cannot answer this right now"
 
-type Decided = { fact: Fact; level: AccessDecision; words: number }
+export type Decided = { fact: Fact; level: AccessDecision; words: number }
 
 const PARTS = {
   who: "who",
@@ -115,7 +115,7 @@ const PARTS = {
 /** Asks core, for no longer than the job may take or the call has left. */
 type AskCore = (job: WorkJob, timeoutMs: number) => Promise<unknown>
 
-function askCore(context: AssistantContext): AskCore {
+export function askCore(context: AssistantContext): AskCore {
   const ends = context.now() + CALL_MS
   return async (job, timeoutMs) => {
     const left = Math.min(timeoutMs, ends - context.now())
@@ -245,13 +245,30 @@ function withoutAddresses(text: string): string {
 const plainWords = (value: unknown): string =>
   typeof value === "string" ? value.replaceAll(HIDDEN, "\n") : ""
 
-function itemView(
+/**
+ * One item as the party gets it. What the model wrote was hidden from as the rules were when it was
+ * `asked`, so it is left out once they hide more. `answers` is what the item is an answer to.
+ */
+export function itemView(
   context: AssistantContext,
   { fact, level }: Pick<Decided, "fact" | "level">,
-  text: Text,
+  found: Text,
   words: readonly string[],
-  given: readonly string[]
+  {
+    asked,
+    area,
+    given,
+    answers = "",
+  }: {
+    asked: Pick<AccessDecision, "hide">
+    area: LookArea
+    given: readonly string[]
+    answers?: string
+  }
 ): Record<string, string | boolean> | undefined {
+  const text = level.hide.every((hide) => asked.hide.includes(hide))
+    ? found
+    : withoutModelText(area, found)
   const item: AccessItem = {
     id: fact.id,
     names: text.names ?? [],
@@ -262,6 +279,7 @@ function itemView(
       ? { when: text.when }
       : {}),
     ...(text.about === undefined ? {} : { about: text.about }),
+    ...(answers === "" ? {} : { answers }),
     ...(text.text === undefined ? {} : { text: text.text }),
     ...(text.summary === undefined ? {} : { summary: text.summary }),
   }
@@ -303,13 +321,18 @@ function itemView(
 }
 
 /** Every password one of these items gives away, for hiding it in all of them. */
-const passwordsIn = (texts: Iterable<Text>): string[] =>
-  [...texts].flatMap(({ about = "", text, summary }) =>
-    secretsOf([{ text: about }, { text: text ?? summary ?? "", under: about }])
+export const passwordsIn = (
+  texts: Iterable<Text & Pick<AccessItem, "answers">>
+): string[] =>
+  [...texts].flatMap(({ about = "", answers = "", text, summary }) =>
+    secretsOf([
+      { text: about },
+      { text: text ?? summary ?? "", under: `${about}\n${answers}`.trim() },
+    ])
   )
 
 /** What core reads of these items, only the parts the rules let through. */
-async function textsOf(
+export async function textsOf(
   core: AskCore,
   items: readonly Decided[]
 ): Promise<ReadonlyMap<string, Text> | undefined> {
@@ -401,11 +424,11 @@ export async function look(
       // Decided again: the owner may have closed it while core was writing.
       const level = decideFact(context, area, fact)
       if (found === undefined || level.see <= 10) continue
-      // What the model wrote was hidden from as the rules were when it was asked.
-      const text = level.hide.every((hide) => asked.hide.includes(hide))
-        ? found
-        : withoutModelText(area, found)
-      const view = itemView(context, { fact, level }, text, words, given)
+      const view = itemView(context, { fact, level }, found, words, {
+        asked,
+        area,
+        given,
+      })
       if (view === undefined) continue
       length += JSON.stringify(view).length
       if (length > ANSWER_MOST) {

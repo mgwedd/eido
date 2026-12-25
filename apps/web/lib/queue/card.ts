@@ -1,6 +1,12 @@
 import type { GateIntentHistory, GateRejectReason } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
+import {
+  repliesChoice,
+  repliesLess,
+  repliesWords,
+  type RepliesMost,
+} from "@/lib/queue/email-replies"
 import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
 
@@ -15,6 +21,8 @@ export type CardField = {
   todo?: true
   /** Something the owner should know about the value, in the card's own words. */
   remark?: string
+  /** What an assistant hears of the replies: the card has a control for it in place of this row. */
+  replies?: true
 }
 
 export type CardView = {
@@ -34,7 +42,12 @@ type Payload = {
   connector?: unknown
   from?: unknown
   recipientDomains?: unknown
+  replies?: unknown
+  answers?: unknown
 }
+
+/** Only the remote assistant asks to hear replies. */
+const REMOTE = "claude"
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -53,6 +66,8 @@ function parsePayload(payload: string): Payload | undefined {
     connector: parsed["connector"],
     from: parsed["from"],
     recipientDomains: parsed["recipientDomains"],
+    replies: parsed["replies"],
+    answers: parsed["answers"],
   }
 }
 
@@ -353,16 +368,56 @@ const domainFields = (payload: Payload): CardField[] =>
     value: `${domain}: ${DOMAIN_LABELS[kind]}`,
   }))
 
+/** What the gate says of a change beside its payload. */
+type Beside = { party?: string; repliesMost?: RepliesMost }
+
+/**
+ * What an assistant hears of the replies to an email, and the conversation the email goes on with.
+ * A choice this version cannot read is shown as it is written, since it is signed.
+ */
+function repliesFields(
+  { replies, answers }: Payload,
+  { party = REMOTE, repliesMost }: Beside
+): CardField[] {
+  const choice = repliesChoice(replies)
+  const less =
+    choice === undefined ? undefined : repliesLess(party, choice, repliesMost)
+  return [
+    ...(answers === undefined
+      ? []
+      : [
+          {
+            label: "Conversation",
+            value: "An answer in one whose replies Claude hears",
+          },
+        ]),
+    ...(replies === undefined
+      ? []
+      : choice === undefined
+        ? [{ label: "Replies", value: plain(replies) }]
+        : [
+            {
+              label: "Replies",
+              value: repliesWords(party, choice),
+              replies: true as const,
+              ...(less === undefined ? {} : { remark: less }),
+            },
+          ]),
+  ]
+}
+
 /**
  * The card as a pure function of the stored payload text: a fixed title per kind, the account an
- * email is from, and how Eido counts each domain it goes to, and one labelled field per payload argument. Nothing is interpreted as markup and
- * no argument is hidden (apart from message hashes), so what is shown is what is signed.
+ * email is from, how Eido counts each domain it goes to, what is heard of its replies, and one
+ * labelled field per payload argument. Nothing is interpreted as markup and no argument is hidden
+ * (apart from message hashes and ids), so what is shown is what is signed.
  * Returns undefined when the payload cannot be read, so the card has no Approve.
  */
 export function buildCard(
   kind: string,
   payload: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  beside: Beside = {}
 ): CardView | undefined {
   const parsed = parsePayload(payload)
   if (parsed === undefined) return undefined
@@ -396,6 +451,7 @@ export function buildCard(
       ...keys.filter((key) => RECIPIENTS.includes(key)).map(field),
       ...domainFields(parsed),
       ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
+      ...repliesFields(parsed, beside),
     ],
   }
 }

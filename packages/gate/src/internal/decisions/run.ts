@@ -19,7 +19,10 @@ export type StoredStep = {
 }
 
 /** Whether the owner signed this exact step with a passkey that is still theirs. */
-function signed(db: DatabaseSync, step: StoredStep): boolean {
+export function ownerSigned(
+  db: DatabaseSync,
+  step: Pick<StoredStep, "id" | "hash">
+): boolean {
   return (
     db
       .prepare(
@@ -60,7 +63,7 @@ export function ownerApproved(
   step: StoredStep,
   kind: Intent["kind"]
 ): boolean {
-  return signed(db, step) || tapped(db, step, kind)
+  return ownerSigned(db, step) || tapped(db, step, kind)
 }
 
 /** Why this step may not run now, or undefined when it may. */

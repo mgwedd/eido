@@ -1,6 +1,7 @@
 import type {
   AccessArea,
   AccessHide,
+  EmailRepliesChoice,
   GateAccessGroup,
 } from "../generated/types"
 import { groupAreas, parseThing } from "./decide"
@@ -325,6 +326,25 @@ export function ruleSentence(
       }
     )
   return [...parts, { text: "." }]
+}
+
+/**
+ * What a party gets of the replies to one email, in the words of a rule's sentence: "Claude gets a
+ * short summary of the replies, for 30 days after it is sent, with amounts hidden."
+ */
+export function repliesSentence(
+  party: string,
+  { see, hide }: Pick<EmailRepliesChoice, "see" | "hide">,
+  time: string
+): string {
+  const name = ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? party
+  const gets = `${name} gets ${seeInWords(see, "email")}`
+  if (seeZone(see) === "nothing") return `${gets} from the replies.`
+  const hidden =
+    seeZone(see) === "count" || hide.length === 0
+      ? ""
+      : `, with ${hideInWords(hide)} hidden`
+  return `${gets} of the replies, ${time}${hidden}.`
 }
 
 export const sentenceText = (parts: readonly RulePart[]): string =>

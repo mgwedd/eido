@@ -82,7 +82,7 @@ const reviewed = (
   prepared: GatePrepareApproval,
   now: Date
 ): Reviewed | undefined => {
-  const view = buildCard(prepared.kind, prepared.payload, now)
+  const view = buildCard(prepared.kind, prepared.payload, now, prepared)
   return view && { prepared, view }
 }
 

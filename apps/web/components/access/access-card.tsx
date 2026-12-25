@@ -73,9 +73,12 @@ function unsavedNotice(
 export default function AccessCard({
   params,
   size,
+  onSaved,
 }: {
   params: Readonly<Record<string, string>>
   size: "card" | "full"
+  /** Called once a change took effect. */
+  onSaved?: () => void
 }) {
   const [load, setLoad] = React.useState<Load>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
@@ -119,6 +122,7 @@ export default function AccessCard({
     sent.current += 1
     const outcome = await saveAccess(value, strength)
     sent.current += 1
+    if (outcome.status === "saved") onSaved?.()
     return outcome
   }
 

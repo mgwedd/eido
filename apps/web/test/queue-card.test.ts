@@ -519,3 +519,63 @@ test("each domain an email goes to is named beside its recipients, with how Eido
     ["Message", "Hello"],
   ])
 })
+
+describe("an email that asks to hear the replies", () => {
+  const card = (
+    whole: Record<string, unknown>,
+    beside?: Parameters<typeof buildCard>[3]
+  ) =>
+    buildCard(
+      "email.send",
+      JSON.stringify({
+        kind: "email.send",
+        args: { to: ["ada@example.com"] },
+        ...whole,
+      }),
+      new Date(),
+      beside
+    )?.fields.slice(1)
+  const replies = { see: 45, hide: ["amounts"], days: 30 }
+
+  test("says how much, for how long and what is hidden, as it is signed", () => {
+    expect(card({ replies })).toEqual([
+      {
+        label: "Replies",
+        value:
+          "Claude gets a short summary of the replies, for 30 days after it is sent, with amounts hidden.",
+        replies: true,
+      },
+    ])
+  })
+
+  test("says where the owner's rules leave less of it, and only there", () => {
+    expect(
+      card({ replies }, { party: "claude", repliesMost: { see: 5, hide: [] } })
+    ).toMatchObject([
+      {
+        remark:
+          "Your rules allow less. Claude gets only a count of the replies, for 30 days after it is sent.",
+      },
+    ])
+    expect(
+      card({ replies }, { repliesMost: { see: 60, hide: ["amounts"] } })?.[0]
+    ).not.toHaveProperty("remark")
+  })
+
+  test("shows one it cannot read as it is written", () => {
+    expect(card({ replies: { see: 45, hide: ["tone"], days: 30 } })).toEqual([
+      { label: "Replies", value: '{"see":45,"hide":["tone"],"days":30}' },
+    ])
+  })
+
+  test("says when it goes on with a conversation", () => {
+    expect(
+      card({ answers: { conversation: "x", messageId: "<a@b>" } })
+    ).toEqual([
+      {
+        label: "Conversation",
+        value: "An answer in one whose replies Claude hears",
+      },
+    ])
+  })
+})

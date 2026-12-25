@@ -66,6 +66,8 @@ A line can start from:
 - a topic together with who it is from;
 - one item.
 
+The gate draws one more by itself: the replies to an email that the owner approved together with hearing them ([ADR 0026](0026-hearing-replies.md)). It is not stored with the rules.
+
 General blanks are the point. "Anyone I've written to" stays right as the owner writes to more people, where a list of addresses would not.
 
 **Which line wins.**

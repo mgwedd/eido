@@ -245,7 +245,11 @@ describe("invariant: the update opens nothing for anyone", () => {
       .offers()
       .map(({ tool }) => tool.name)
     expect(names).toContain("propose_things_todo")
-    expect(names.filter((name) => !were.has(name))).toEqual(["proposal_status"])
+    // Neither gives anything but what became of the party's own proposals.
+    expect(names.filter((name) => !were.has(name))).toEqual([
+      "proposal_status",
+      "email_replies",
+    ])
     expect(
       assistant("somebody")
         .offers()

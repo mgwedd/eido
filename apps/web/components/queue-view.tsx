@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 
 import type {
+  EmailRepliesChoice,
   GateDecisionResult,
   GateIntentHistory,
   GatePrepareApproval,
@@ -60,6 +61,7 @@ import { QueueBatch } from "@/components/queue-batch"
 import { useRefreshQueueCount } from "@/components/queue-count"
 import { QueueContextUsed } from "@/components/queue-context-used"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
+import { RepliesChoice } from "@/components/replies-choice"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import { useReachability } from "@/components/reachability"
@@ -107,6 +109,7 @@ import {
   editableFields,
   hasEditForm,
 } from "@/lib/queue/edit"
+import { changedReplies, repliesIn } from "@/lib/queue/email-replies"
 import { NO_TODOS, settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import { isInteractiveTarget, isShortcutEvent } from "@/lib/shortcuts"
 import { formatWaiting } from "@/lib/relative-time"
@@ -408,6 +411,14 @@ function ApprovalCard({
     [isConfirm, payloadText]
   )
 
+  /** What the owner set for the replies on this card, before they approve it. */
+  const [picked, setPicked] = React.useState<EmailRepliesChoice>()
+  const proposed = React.useMemo(
+    () => (payloadText === undefined ? undefined : repliesIn(payloadText)),
+    [payloadText]
+  )
+  const replies = changedReplies(proposed, picked)
+
   const [isEditing, setIsEditing] = React.useState(false)
   const [customEditValue, setCustomEditValue] = React.useState<string | null>(
     null
@@ -451,7 +462,7 @@ function ApprovalCard({
 
   const view =
     card.status === "ready" && !isConfirm
-      ? buildCard(card.prepared.kind, card.prepared.payload, now)
+      ? buildCard(card.prepared.kind, card.prepared.payload, now, card.prepared)
       : undefined
   const todo = view?.todoId === undefined ? undefined : todos.get(view.todoId)
   const settled = settledNote(todo)
@@ -472,7 +483,8 @@ function ApprovalCard({
     now
   )
   const busy = action.status === "signing"
-  const held = busy || editOpen || rejectOpen || isEditing
+  const held =
+    busy || editOpen || rejectOpen || isEditing || replies !== undefined
   React.useEffect(() => {
     if (!held) return
     onHeld?.(true)
@@ -492,6 +504,8 @@ function ApprovalCard({
 
   const approve = async () => {
     if (card.status !== "ready") return
+    // What they set is a part of the email, so it is saved first and then signed with it.
+    if (replies !== undefined) return submitEdit({})
     const tapped = strength === "tap" ? intent.id : undefined
     setAction({ status: "signing" })
     const result = await confirm(card.prepared)
@@ -533,7 +547,7 @@ function ApprovalCard({
 
   const submitEdit = async (values: Record<string, string>) => {
     if (card.status !== "ready") return
-    const edited = buildEditedIntent(card.prepared.payload, values)
+    const edited = buildEditedIntent(card.prepared.payload, values, replies)
     if (edited === undefined) return
     setEditError(null)
     setAction({ status: "signing" })
@@ -548,7 +562,16 @@ function ApprovalCard({
         setEditOpen(false)
         return onDecided("Already decided")
       }
-      return setEditError(editRefusal(result.error))
+      const refusal = editRefusal(result.error)
+      // Set on the card and not in the form: the card says why.
+      if (!editOpen)
+        return setAction({
+          status: "error",
+          message: [refusal.message, refusal.detail]
+            .filter((part) => part !== undefined)
+            .join(" "),
+        })
+      return setEditError(refusal)
     }
     const signed = await confirm(result.value)
     if (!signed.ok && signed.error.code === "unauthenticated")
@@ -910,7 +933,20 @@ function ApprovalCard({
                   : settled}
               </OutcomeLine>
             ) : null}
-            <PayloadFields fields={view.fields} todos={todos} />
+            <PayloadFields
+              fields={view.fields.filter((field) => field.replies !== true)}
+              todos={todos}
+            />
+            {card.status === "ready" && proposed !== undefined ? (
+              <RepliesChoice
+                party={card.prepared.party}
+                value={picked ?? proposed}
+                changed={replies !== undefined}
+                most={card.prepared.repliesMost}
+                disabled={!canApprove}
+                onChange={setPicked}
+              />
+            ) : null}
           </>
         ) : null}
 
@@ -926,7 +962,8 @@ function ApprovalCard({
         ) : null}
         <ItemFooter className="flex-wrap text-xs text-muted-foreground">
           <span>{waiting}</span>
-          {card.status === "ready" ? (
+          {/* What they set is not in it yet: the changed email gets a hash of its own. */}
+          {card.status === "ready" && replies === undefined ? (
             <PayloadHash hash={card.prepared.payloadHash} />
           ) : null}
         </ItemFooter>

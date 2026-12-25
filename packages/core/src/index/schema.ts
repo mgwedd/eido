@@ -5,7 +5,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 28
+export const SCHEMA_VERSION = 29
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -595,6 +595,11 @@ CREATE TRIGGER mail_checks_no_delete BEFORE DELETE ON mail_checks
 BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
 UPDATE cursors SET cursor = '0'
   WHERE connector = 'proton' AND stream NOT LIKE 'sent-%';
+`,
+  // v29: whether a mail held characters that hide text (ADR 0026). They are taken out of the stored
+  // text, so only the sync that parsed the mail can tell. NULL is a mail stored before this.
+  `
+ALTER TABLE mail_message_facts ADD COLUMN hidden_text INTEGER CHECK (hidden_text IN (0, 1));
 `,
 ]
 

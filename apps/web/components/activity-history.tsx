@@ -6,6 +6,7 @@ import Link from "next/link"
 
 import { Button } from "@eido/ui/components/button"
 import { TraceIcon, TraceLine } from "@eido/ui/components/trace"
+import { AssistantListening } from "@/components/assistant-listening"
 import { HistoryRowsSkeleton } from "@/components/skeletons"
 import { OutcomeLine } from "@/components/trace-lines"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
@@ -154,6 +155,7 @@ function ActivityHistory({ intentId }: { intentId: string }) {
           {intentId}
         </p>
       </header>
+      <AssistantListening only={intentId} />
       <HistoryBody state={state} onRetry={retry} />
     </>
   )
