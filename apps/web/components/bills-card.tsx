@@ -21,6 +21,7 @@ import { LooksPaid } from "@/components/looks-paid"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { useLooksPaid } from "@/hooks/use-looks-paid"
 import { usePages } from "@/hooks/use-pages"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { nextBills } from "@/lib/bill-line"
 import { loadBills, type ObligationItem } from "@/lib/ledger"
 import { thingHref } from "@/lib/things"
@@ -35,23 +36,23 @@ export function BillsCard({
   entity?: string
   now?: Date
 }) {
-  const { state, retry } = usePages<ObligationItem, readonly ObligationItem[]>(
-    entity ?? "all",
-    async (_offset, signal) => {
-      const result = await loadBills(signal, now, entity)
-      return result.status === "ok"
-        ? {
-            status: "ok",
-            page: {
-              rows: result.open,
-              nextOffset: null,
-              extra: result.paidAhead,
-            },
-          }
-        : result
-    }
-  )
-  const actions = useLooksPaid()
+  const { state, retry, reload } = usePages<
+    ObligationItem,
+    readonly ObligationItem[]
+  >(entity ?? "all", async (_offset, signal) => {
+    const result = await loadBills(signal, now, entity)
+    return result.status === "ok"
+      ? {
+          status: "ok",
+          page: {
+            rows: result.open,
+            nextOffset: null,
+            extra: result.paidAhead,
+          },
+        }
+      : result
+  })
+  const actions = useLooksPaid(useWorkChanged(reload))
 
   if (state.status === "loading")
     return <LoadingRows label="Loading bills…" rows={3} />

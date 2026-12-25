@@ -14,6 +14,7 @@ import { useThingTitle } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   entryName,
   entryTitle,
@@ -126,10 +127,15 @@ function ActivityHistory({ intentId }: { intentId: string }) {
       : NONE
   const { refresh: readSteps } = history
   const { refresh: readRecord } = recent
-  const settled = React.useCallback(() => {
+  const read = React.useCallback(() => {
     readSteps()
     readRecord()
   }, [readSteps, readRecord])
+  const changed = useWorkChanged(read)
+  const settled = React.useCallback(() => {
+    read()
+    changed()
+  }, [read, changed])
   const notRun = useNotRun(settled)
   const deed = (["you", "auto", "gate"] as const).flatMap((actor) =>
     latestDeeds(

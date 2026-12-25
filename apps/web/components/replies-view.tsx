@@ -34,6 +34,7 @@ import { useCardKeys } from "@/hooks/use-card-keys"
 import { usePages } from "@/hooks/use-pages"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadConnectors, type Connector } from "@/lib/connectors"
 import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
 import {
@@ -317,8 +318,9 @@ export function RepliesView({
   )
   const page = state.status === "ready" ? state.page : null
   const waiters = page?.rows ?? []
-  const replies = useReplies(waiters)
-  const closing = useClosing()
+  const changed = useWorkChanged(reload)
+  const replies = useReplies(waiters, changed)
+  const closing = useClosing(changed)
 
   const waits = (waiter: Waiter) =>
     !isAnswered(replies.phaseOf(waiter)) &&
@@ -441,6 +443,7 @@ export function RepliesView({
                 if (found !== undefined) setOpened({ key: found.key })
               }
         }
+        onChanged={changed}
         onSaid={(next) => {
           setSaid(next)
           reload()

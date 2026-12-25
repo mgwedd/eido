@@ -24,6 +24,7 @@ import type { ThingSize } from "@/components/things/context"
 import { ThingRows } from "@/components/things/marks"
 import { useBusinesses } from "@/hooks/use-businesses"
 import { usePages } from "@/hooks/use-pages"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { threadHref } from "@/lib/things"
 import {
   formatSourceLabel,
@@ -120,6 +121,8 @@ export function DocumentsView({
       page: { rows: documents, nextOffset, extra: pending },
     }
   })
+  // A file that was to go to the trash went there, or stays.
+  useWorkChanged(reload)
 
   const rows = state.status === "ready" ? state.page.rows : []
   const shown = full ? rows : rows.slice(0, CARD_ROWS)

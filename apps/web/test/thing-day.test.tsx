@@ -15,6 +15,7 @@ import { briefWith, pendingIntents } from "./fixtures/today"
 import { emptyEventsReply, eventsReply } from "./fixtures/today-events"
 import { buttonOf, linksOf, sectionOf } from "./sections"
 import { serveAnswers, settled, type Answers } from "./thing-gate"
+import { waitUntil } from "./wait-until"
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }))
 
@@ -234,8 +235,10 @@ test("an approval decided in another card is no longer counted here", async () =
   expect(chips()[0]?.[0]).toBe("2 waiting for you")
   answers[APPROVALS] = { intents: [pendingIntents[0]] }
   await settled(recount)
-  await settled(() => undefined)
-  expect(chips()[0]?.[0]).toBe("1 waiting for you")
+  await waitUntil(
+    () => chips()[0]?.[0] === "1 waiting for you",
+    "the day still counts it"
+  )
 })
 
 test("full size has every part, each under its name", async () => {

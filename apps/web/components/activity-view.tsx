@@ -30,13 +30,13 @@ import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { RunningLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
-import { useQueueChange } from "@/hooks/use-queue-change"
 import { signedOut, useRead } from "@/hooks/use-read"
 import {
   useRefreshOnReturn,
   useRetryOnReturn,
 } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   ACTOR_LABEL,
   ROW_KIND_LABEL,
@@ -204,7 +204,13 @@ function useAuditList() {
     })
   }, [view])
   useRefreshOnReturn(state.status === "ready" ? refresh : retry)
-  return { state, retry, loadMore, refresh, view, show }
+  const changed = useWorkChanged(refresh)
+  /** Something was undone or settled here. */
+  const settled = React.useCallback(() => {
+    refresh()
+    changed()
+  }, [refresh, changed])
+  return { state, retry, loadMore, settled, view, show }
 }
 
 /** Whether the record of every step still holds, and the way to check it again. */
@@ -496,7 +502,10 @@ function useOpenEnds(onSettled: () => void) {
   const notRun = useNotRun(onSettled)
   const connectors = useRead(loadConnectors)
   const waiting = useRead(loadWaiting)
-  useQueueChange(waiting.refresh)
+  useWorkChanged(() => {
+    notRun.refresh()
+    waiting.refresh()
+  })
   const parts = [
     {
       name: "what did not run",
@@ -663,7 +672,7 @@ function Beads({ count }: { count: number }) {
 /** The short form: what stopped or waits, then the latest of what was done. */
 function DoneSummary() {
   const list = useAuditList()
-  const ends = useOpenEnds(list.refresh)
+  const ends = useOpenEnds(list.settled)
   const { state } = list
   return (
     <div className="flex flex-col gap-4">
@@ -676,7 +685,7 @@ function DoneSummary() {
           runs={state.runs}
           hasMore={state.cursor !== null}
           notRun={ends.notRun.rows.map(({ id }) => id)}
-          onUndoSettled={list.refresh}
+          onUndoSettled={list.settled}
         />
       ) : (
         <ListNotReady
@@ -694,7 +703,7 @@ function DoneSummary() {
 function ActivityList() {
   const chain = useChain()
   const list = useAuditList()
-  const ends = useOpenEnds(list.refresh)
+  const ends = useOpenEnds(list.settled)
   const reads = React.useId()
   return (
     <div className="flex flex-col gap-6">
@@ -722,7 +731,7 @@ function ActivityList() {
         onLoadMore={() => {
           if (list.state.status === "ready") list.loadMore(list.state)
         }}
-        onUndoSettled={list.refresh}
+        onUndoSettled={list.settled}
       />
     </div>
   )
@@ -735,6 +744,11 @@ function ActivityRunAlone({ runId, size }: { runId: string; size: ThingSize }) {
     [runId]
   )
   const { state, retry, refresh } = useRead(load)
+  const changed = useWorkChanged(refresh)
+  const settled = React.useCallback(() => {
+    refresh()
+    changed()
+  }, [refresh, changed])
   const { entries, run } =
     state.status === "ready" ? state : { entries: NO_ENTRIES, run: undefined }
   const todos = useThingsTodos(entries)
@@ -757,7 +771,7 @@ function ActivityRunAlone({ runId, size }: { runId: string; size: ThingSize }) {
             run={run}
             entries={entries}
             todos={todos}
-            onSettled={refresh}
+            onSettled={settled}
             onSignedOut={signedOut}
           />
         </div>
@@ -785,7 +799,7 @@ function ActivityRunAlone({ runId, size }: { runId: string; size: ThingSize }) {
               key={entry.seq}
               entry={entry}
               todos={todos}
-              onUndoSettled={refresh}
+              onUndoSettled={settled}
             />
           ))}
         </ul>

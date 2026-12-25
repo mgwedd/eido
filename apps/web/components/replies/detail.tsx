@@ -148,6 +148,7 @@ export function Detail({
   saving,
   onDone,
   onRead,
+  onChanged,
   onSaid,
 }: {
   item: Item
@@ -164,6 +165,8 @@ export function Detail({
   onDone?: (() => void) | undefined
   /** The messages an address led to, so the row they belong to can open. */
   onRead?: ((documentIds: readonly string[]) => void) | undefined
+  /** What the gate holds may have changed. */
+  onChanged: () => void
   onSaid: (said: Said) => void
 }) {
   const [read, retry] = useConversation(docOf(item))
@@ -227,6 +230,7 @@ export function Detail({
             owed.some(({ party }) => sameAddress(sender.address, party))
           }
           signing={signing}
+          onChanged={onChanged}
           onSaid={onSaid}
         />
       ) : null}
