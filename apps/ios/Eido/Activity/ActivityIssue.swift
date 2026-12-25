@@ -46,15 +46,15 @@ struct ActivityIssue: Equatable, Sendable {
         connection = reason?.needs == .connector ? item.connector : reason?.needs?.fixed
     }
 
-    /// The page of the web app with the rule that stopped it, for a change that a rule stopped.
-    static func rulePage(_ item: ActivityNotRun) -> String? {
+    /// The rule that stopped it, for a change that a rule stopped.
+    static func rule(_ item: ActivityNotRun) -> ThingRef? {
         guard ["closed", "asks_now"].contains(item.code), !item.isAltered, let area = accessArea(item.kind)
         else { return nil }
         // Only for these can Claude have asked, and it can have for each.
         let isClaudes = item.kind.hasPrefix("things.")
             || ["email.send", "apple.event_create", "apple.event_update", "apple.reminder_create",
                 "apple.reminder_complete"].contains(item.kind)
-        return "/?open=access&thing=area:\(area)&party=\(isClaudes ? "claude" : "eido")"
+        return ThingRef(.access, ["thing": "area:\(area)", "party": isClaudes ? "claude" : "eido"])
     }
 
     /// The part of the rules that decides about a kind of change.

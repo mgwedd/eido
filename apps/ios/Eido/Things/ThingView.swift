@@ -10,7 +10,7 @@ struct ThingView: View {
     let size: ThingSize
 
     /// The things that scroll by themselves at full size, some with buttons pinned under the text.
-    private static let scrolling: Set<ThingKind> = [.day, .waiting, .done, .clean, .connections]
+    private static let scrolling: Set<ThingKind> = [.day, .waiting, .done, .access, .clean, .connections]
 
     var body: some View {
         if size == .full, !Self.scrolling.contains(ref.kind) {
@@ -34,6 +34,7 @@ struct ThingView: View {
         case .done: DoneCard(session: session, intent: ref.params["intent"], run: ref.params["run"], size: size)
         case .chats: ChatsCard(
             session: session, search: ref.params["search"], conversation: ref.params["conversation"], size: size)
+        case .access: AccessCard(session: session, params: ref.params, size: size)
         case .clean: CleanCard(session: session, size: size)
         case .connections: ConnectionsCard(session: session, connector: ref.params["connector"], size: size)
         case .you: YouCard(session: session)

@@ -78,7 +78,7 @@ final class ActivityStop {
         if error is Unknown { return "No answer came back, so it is not known whether \(name) was stopped. Try again." }
         if LoadProblem(error) == .refused {
             _ = await refused()
-            return "Eido turned this down. \(name) was not stopped."
+            return "eido turned this down. \(name) was not stopped."
         }
         return LoadProblem(error) == .offline
             ? "Can't reach your Mac. \(name) was not stopped." : "\(name) was not stopped. Try again."
@@ -123,8 +123,8 @@ enum AccessRules {
         return rules == before ? nil : Closing(rules: .object(rules), replaces: hash)
     }
 
-    /// The page of the web app with the rule about a party's to-dos.
-    static func todosPage(party: String) -> String { "/?open=access&thing=\(todos)&party=\(CoreClient.encode(party))" }
+    /// The rule about a party's to-dos.
+    static func todosRule(party: String) -> ThingRef { ThingRef(.access, ["thing": todos, "party": party]) }
 }
 
 extension GateClient {

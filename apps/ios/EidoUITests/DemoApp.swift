@@ -88,6 +88,24 @@ struct DemoApp {
         try settle("the run at full size")
     }
 
+    /// Opens Claude's rule from "Who gets what", the last card in the chat, at full size.
+    func openRule() throws {
+        let row = app.buttons.matching(NSPredicate(format: "label == 'Claude, outside your Mac'")).firstMatch
+        try reach(row, "Claude, in Who gets what", in: app.scrollViews.firstMatch)
+        row.tap()
+        try expect(app.buttons["Close"], "Claude's rule at full size")
+        try settle("Claude's rule at full size")
+    }
+
+    /// Asks to close the open rule, which first shows what that does.
+    func stopRule() throws {
+        let stop = app.buttons["Stop email for Claude"].firstMatch
+        try reach(stop, "Stop email for Claude", in: app.scrollViews.firstMatch)
+        stop.tap()
+        try expect(app.buttons["Close now"], "what stopping it does")
+        try settle("what stopping it does")
+    }
+
     func close() throws {
         let button = app.buttons["Close"].firstMatch
         try expect(button, "Close")

@@ -41,10 +41,11 @@ targets:
     platform: iOS
     sources:
       - path: EidoTests
-      # The vectors the gate and the web app are tested with, so all three sign the same bytes.
+      # The vectors the gate and the web app are tested with, so all three sign the same bytes and read the
+      # access rules the same way.
       - path: ../../packages/schemas/vectors
         group: Vectors
-        includes: ["approval-*.json"]
+        includes: ["approval-*.json", "access-*.json"]
         buildPhase: resources
     dependencies:
       - target: Eido

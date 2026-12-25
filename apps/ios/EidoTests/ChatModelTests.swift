@@ -107,7 +107,7 @@ struct ChatModelTests {
 
     @Test("what the owner calls theirs opens the card", arguments: [
         ("My queue", ThingKind.waiting), ("my files", .documents), ("my history", .done), ("my chats", .chats),
-        ("My recovery key", .recovery),
+        ("My recovery key", .recovery), ("my permissions", .access), ("What can Claude see?", .access),
     ])
     func mine(message: String, kind: ThingKind) {
         #expect(Thing.matching(message)?.kind == kind)
@@ -119,7 +119,7 @@ struct ChatModelTests {
             == ["My day", "Waiting for you", "Bills and dates", "Replies you owe"])
         #expect(Thing.all.filter { $0.group == .find }.map(\.title)
             == ["Documents", "Money", "What eido did", "Past chats"])
-        #expect(Thing.all.filter { $0.group == .change }.map(\.title) == ["Clean a text", "Connections"])
+        #expect(Thing.all.filter { $0.group == .change }.map(\.title) == ["Who gets what", "Clean a text", "Connections"])
     }
 
     @Test("the search in Everything finds every word, across a thing's title, phrases and words")

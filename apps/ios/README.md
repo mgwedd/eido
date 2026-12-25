@@ -63,11 +63,13 @@ The simulator has no Secure Enclave and no Face ID. The tests use a software key
 
 ## What it does
 
-- **Cards.** A shortcut, the Everything list or a plain phrase ("what's waiting") opens a card without asking the model. `Things/Thing.swift` is the list of them, with the web app's names, groups, order and phrases. Who gets what, folders, collections, Messages, password managers, Proton Drive and AI models are in the web app only. Some cards also open over the chat at full size.
+- **Cards.** A shortcut, the Everything list or a plain phrase ("what's waiting") opens a card without asking the model. `Things/Thing.swift` is the list of them, with the web app's names, groups, order and phrases. Folders, collections, Messages, password managers, Proton Drive and AI models are in the web app only. Some cards also open over the chat at full size. A long list shows five rows in the chat and all of them there.
 - **Ask.** Type a question and watch the answer being written (`Accept: text/event-stream` on `POST /api/core/ask`). What the search found shows before the first word. The text is provisional: core checks the finished answer and sends it last, with its citations, coverage and counts, and it replaces the text. A chat reply (`route: "chat"`) shows only its text, because core searched nothing. Where eido names one of its own cards, the name opens that card; nothing else in an answer is a link.
 - **Stop and try again.** Stop ends the question on the Mac too (`POST /api/core/ask/stop`, by the `askId` it was sent with) and leaves it in the chat, since a change it asked for may have been made by then. When no clear answer comes back, the app says that it may have gone through and opens What eido did. "Try again" is offered only when nothing can have changed, and sends the same `askId`.
 - **Requests.** A question that asks for a change comes back with what was proposed, or with the one thing core has to know first, such as which list. The pick goes with your words to `POST /api/core/proposals`. A request that came to nothing can be kept as a to-do in your own words. "Propose this" under an answer sends a follow-up to `POST /api/core/intents`. Proposing never approves.
 - **Approvals.** A proposal is shown in full, as the message, event or change it is, and is approved, turned down or edited. Two to ten that the gate says go together can be approved at once (see Approving).
+- **Who gets what.** The access rules (ADR 0023) as a picture: pick a part of your life, a person or a topic, and see for each party how much it sees (a ring) and what it may change (dots). A row opens to its rule in a sentence, where you set how much, what is hidden and what may be done. The main dial is there too, and so is the list of new defaults (see Changing who gets what).
+- **Beside the day:** alerts that stopped on this iPhone, new defaults for Claude that wait for an answer, and a password someone wrote down.
 - **Everything else is a card too:** your day, bills and dates, replies you owe, documents, transactions, past chats, what eido did (with undo for one change or a whole run, stop, try again and settle), the text cleaner, connections, your profile, devices, look and alerts, recovery, setup, updates and health.
 - **The demo.** "Try the demo" on the setup screen opens the whole app on made-up data, answered inside the app by `Demo/DemoServer.swift`. It connects to nothing, says that it is a demo in the chat and at the top of everything opened over it at full size, every approval among them, and drops its data when you leave.
 - **"Ask Eido" in Siri and Shortcuts** speaks eido's answer to one question. It sends `readOnly: true` to `POST /api/core/voice/turn`, so a request to change something is answered in words only. The iPhone itself has to be unlocked, whatever an Apple Watch says, and the device key has to be there. Core is asked only after the gate's status (`GET /api/gate/passkey/status`) says that this iPhone's session is running. Otherwise, also when the gate can't be reached, the answer is "Open Eido to sign in, then ask again." It asks for no Face ID of its own.
@@ -121,7 +123,7 @@ Enrolment and recovery both end with one POST that hands the gate the new key. F
 - There is no software-key fallback. A device without a Secure Enclave and Face ID (the simulator) cannot enrol and says so.
 - The session is the gate's cookie pair, kept by `URLSession` in the system cookie storage. The app sends no bearer token. It reads the cookies only to sign out with them after it has deleted them. The system keeps them in the app's `Library` folder, which iOS backs up, so a backup of the iPhone may hold them until their session ends.
 - No redirect is followed. A 3xx is a failed request, so a server can't turn a harmless request into an approval or send it to another host.
-- `UserDefaults` holds the server address, whether the device is enrolled, why it is not (revoked, key lost, or an answer that was lost), whether you locked the app, and the light or dark look you chose. None of it is secret.
+- `UserDefaults` holds the server address, whether the device is enrolled, why it is not (revoked, key lost, or an answer that was lost), whether you locked the app, the light or dark look you chose, whether alerts were on here, and which new defaults you put off. None of it is secret.
 - The chat and every card live in memory and are dropped when the session ends or the app locks: `Session` holds them, and one is made per unlock. Nothing read from the Mac is written to disk, and the app writes no logs. The Siri intent keeps nothing: it hands the answer to Siri or the shortcut that asked.
 - The recovery key lives in memory on its own screen, until you confirm you stored it. The key typed for recovery stays in that screen's field; it is never stored, and the app keeps only the pending window's times.
 - Custom keyboards are refused in the whole app (`PushAppDelegate`), so no other developer's keyboard sees what is typed.
@@ -148,6 +150,17 @@ A change that was altered after it was approved never runs (ADR 0024). What eido
 Changes to eido's own settings go through `ControlApproval`: the gate prepares, the phone checks that the prepared change is the one asked for and computes the challenge `["eido.control.v1", purpose, target, id, payloadHash, nonce]` itself, and Face ID signs it.
 
 The three challenges are tested against `packages/schemas/vectors`, the same files the gate and the web app use.
+
+## Changing who gets what
+
+`Access/` reads `GET /api/gate/access` and changes the rules the way the web app does. The gate decides everything; the phone only asks.
+
+- A change is first shown whole: every line that opens and every line that closes, what is let go with it, and who outside the Mac gets more. The button stands under the last line.
+- Closing takes a press (`POST /access/close`), and the card says before it how many waiting changes that drops (`POST /access/close/drops`). When the gate finds that it opens something after all, it refuses, and the next press asks for Face ID.
+- Opening anything is a signed control change over the whole new rules and the hash of those they replace (`POST /access/prepare`, then `.../complete`, target `access-rules`). The gate sends no text of what it hashed, so the phone writes the canonical text itself, from the rules on screen, and signs only over that.
+- What a change opens is worked out on the phone, from the very rules it signs. For that `AccessDecide.swift` and `AccessWords.swift` are the shared `decide` and its words in Swift. They let nothing through. `packages/schemas/vectors/access-rules-vectors.json` holds them to the shared code: `apps/web/lib/access/vectors.test.ts` writes it and `AccessVectorTests` reads it.
+- Rules that hold anything this version does not know, such as newer defaults, are not drawn or changed: the card asks for a newer app. A change made over rules that were changed elsewhere meanwhile is put aside.
+- New rules, people and topics are made in the web app.
 
 ## Setup, updates and health
 

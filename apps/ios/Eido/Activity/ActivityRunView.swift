@@ -159,7 +159,7 @@ struct ActivityRunView: View {
                 Text("\(ActivityRunWords.party(stop.party)) can't change to-dos now.").foregroundStyle(Palette.ink)
             }
             .accessibilityElement(children: .combine)
-            ActivityRuleLink(session: session, page: AccessRules.todosPage(party: stop.party))
+            ActivityRuleLink(session: session, rule: AccessRules.todosRule(party: stop.party))
         } else if let problem = stop.problem {
             ProblemNote(text: problem)
         }
