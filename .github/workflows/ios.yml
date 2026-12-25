@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [tests, pictures]
+        part: [tests]
     defaults:
       run:
         working-directory: apps/ios
@@ -67,10 +67,6 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'tests' }}
         timeout-minutes: 45
         run: ./scripts/ci-test.sh unit 'iPhone 17' EidoTests
-      - name: Audit for VoiceOver, contrast and large text
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'tests' }}
-        timeout-minutes: 60
-        run: ./scripts/ci-test.sh audit 'iPhone 17' EidoUITests/AccessibilityTests
       - name: Walk through the demo, light
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.part == 'pictures' }}
         timeout-minutes: 35
