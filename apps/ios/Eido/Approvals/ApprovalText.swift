@@ -81,6 +81,10 @@ struct ApprovalClock: Equatable, Sendable {
 /// What a screen would not show, or would put out of sight, is written out instead: "[U+202E]",
 /// "[9 empty lines]", "[24 spaces]". What is drawn is all there is, and it looks the way it reads.
 /// The rule is the one the gate holds an assistant's email to (`assistant/email.ts`).
+///
+/// A text can be made to be slow: to Swift, a letter with a hundred thousand marks on it is one
+/// character, and comparing or cutting by characters goes over all of it each time. So everything here
+/// goes over the scalars once, and what comes out has no character of more than `mostInOne`.
 enum ApprovalText {
     /// A text of any length, such as a body or a note, with its own lines.
     static func visible(_ text: String) -> String { written(text, isLine: false) }
@@ -90,14 +94,20 @@ enum ApprovalText {
     static func line(_ text: String) -> String { written(text, isLine: true) }
 
     private static let lineBreak: Unicode.Scalar = "\n"
+    private static let carriageReturn: Unicode.Scalar = "\r"
     /// As many line breaks, or more than this many spaces, push what follows out of sight.
     private static let mostBreaks = 6
     private static let mostSpaces = 20
     /// More marks than this on one character draw over the text around it.
     private static let mostMarks = 3
+    /// No emoji has more pictures joined into one.
+    private static let mostPictures = 4
+    /// No script and no emoji needs more scalars than this for one character. A longer one is drawn as wide
+    /// as they are and has no place to break, so it would run off the screen.
+    private static let mostInOne = 12
 
     private static func written(_ text: String, isLine: Bool) -> String {
-        let scalars = Array(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars)
+        let scalars = Self.scalars(of: text)
         var out: [Unicode.Scalar] = []
         var marks = 0
         var index = 0
@@ -116,12 +126,40 @@ enum ApprovalText {
             } else {
                 marks = isMark(scalar) ? marks + 1 : 0
                 if marks > mostMarks || isUnseen(scalar) {
-                    out.append(contentsOf: "[U+\(String(format: "%04X", scalar.value))]".unicodeScalars)
+                    out.append(contentsOf: code(scalar))
                 } else {
                     out.append(scalar)
                 }
             }
             index = end
+        }
+        return bounded(string(out))
+    }
+
+    /// The scalars of a text, with a line break of two of them as one.
+    private static func scalars(of text: String) -> [Unicode.Scalar] {
+        var out: [Unicode.Scalar] = []
+        for scalar in text.unicodeScalars {
+            if scalar == lineBreak, out.last == carriageReturn { out.removeLast() }
+            out.append(scalar)
+        }
+        return out
+    }
+
+    /// "[U+202E]"
+    private static func code(_ scalar: Unicode.Scalar) -> String.UnicodeScalarView {
+        let digits = String(scalar.value, radix: 16, uppercase: true)
+        return "[U+\(String(repeating: "0", count: max(0, 4 - digits.utf8.count)))\(digits)]".unicodeScalars
+    }
+
+    /// The text with what is past `mostInOne` in a character written out.
+    private static func bounded(_ text: String) -> String {
+        guard !fitsBox(text) else { return text }
+        var out: [Unicode.Scalar] = []
+        for character in text {
+            let scalars = character.unicodeScalars
+            out.append(contentsOf: scalars.prefix(mostInOne))
+            for scalar in scalars.dropFirst(mostInOne) { out.append(contentsOf: code(scalar)) }
         }
         return string(out)
     }
@@ -132,34 +170,53 @@ enum ApprovalText {
 
     // MARK: Text in a box, which can't write it out
 
+    /// Whether a box can hold the text. It draws every character as it is, and one that is made of
+    /// thousands of scalars would hold up the whole form.
+    static func fitsBox(_ text: String) -> Bool { text.allSatisfy { $0.unicodeScalars.count <= mostInOne } }
+
     /// The text without what a person can't see in it.
-    static func withoutUnseen(_ text: String) -> String {
-        let scalars = Array(
-            text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\u{2028}", with: "\n")
-                .replacingOccurrences(of: "\u{2029}", with: "\n").unicodeScalars)
-        var out: [Unicode.Scalar] = []
-        var index = 0
-        while index < scalars.count {
-            let end = emojiEnd(scalars, index) ?? index + 1
-            if isBlank(scalars[index], isLine: false) || !isUnseen(scalars[index]) || joinsLetters(scalars, index) {
-                out.append(contentsOf: scalars[index..<end])
-            }
-            index = end
-        }
-        return string(out)
-    }
+    static func withoutUnseen(_ text: String) -> String { string(seen(scalars(of: text))) }
 
     /// The lines that hold something a person can't see, with it written out. Nil when none does.
     static func unseenLines(_ text: String) -> String? {
-        let found = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-            .filter { withoutUnseen($0) != $0 }
-        return found.isEmpty ? nil : found.map(visible).joined(separator: "\n")
+        let found = scalars(of: text).split(separator: lineBreak).map { Array($0) }.filter { seen($0) != $0 }
+        return found.isEmpty ? nil : found.map { visible(string($0)) }.joined(separator: "\n")
+    }
+
+    /// What a person can see of it. Of the marks on one character only the first few are: more of them
+    /// draw over the text around it.
+    private static func seen(_ scalars: [Unicode.Scalar]) -> [Unicode.Scalar] {
+        var out: [Unicode.Scalar] = []
+        var marks = 0
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            var end = index + 1
+            if let emoji = emojiEnd(scalars, index) {
+                end = emoji
+                marks = 0
+                out.append(contentsOf: scalars[index..<end])
+            } else if isMark(scalar), !isUnseen(scalar) {
+                marks += 1
+                if marks <= mostMarks { out.append(scalar) }
+            } else if [0x2028, 0x2029].contains(scalar.value) {
+                marks = 0
+                out.append(lineBreak)
+            } else if isBlank(scalar, isLine: false) || !isUnseen(scalar) {
+                marks = 0
+                out.append(scalar)
+            } else if joinsLetters(scalar, after: out.last) {
+                // Nor do marks start again after a joiner, which stands on the same character.
+                out.append(scalar)
+            }
+            index = end
+        }
+        return out
     }
 
     /// Persian, Hindi and other scripts past Latin, Greek and Cyrillic are spelled with joiners.
-    private static func joinsLetters(_ scalars: [Unicode.Scalar], _ index: Int) -> Bool {
-        guard [0x200C, 0x200D].contains(scalars[index].value), index > 0 else { return false }
-        let before = scalars[index - 1]
+    private static func joinsLetters(_ scalar: Unicode.Scalar, after before: Unicode.Scalar?) -> Bool {
+        guard [0x200C, 0x200D].contains(scalar.value), let before else { return false }
         return before.value >= 0x590 && !(0x1D00...0x1FFF).contains(before.value)
             && (before.properties.isAlphabetic || isMark(before))
     }
@@ -173,9 +230,12 @@ enum ApprovalText {
         if isKeycap(scalars[index].value), value(index + 1) == 0xFE0F, value(index + 2) == 0x20E3 { return index + 3 }
         guard isPicture(scalars[index]) else { return nil }
         var end = index + 1
+        var pictures = 1
         while true {
             if value(end) == 0xFE0F || isSkinTone(value(end)) { end += 1 }
-            guard value(end) == 0x200D, end + 1 < scalars.count, isPicture(scalars[end + 1]) else { return end }
+            guard pictures < mostPictures, value(end) == 0x200D, end + 1 < scalars.count, isPicture(scalars[end + 1])
+            else { return end }
+            pictures += 1
             end += 2
         }
     }
@@ -296,10 +356,10 @@ enum ApprovalText {
 
     /// The start of a long text, or nil when the text is short enough to show whole.
     static func excerpt(_ text: String, characters: Int = 420, lines: Int = 12) -> Excerpt? {
-        let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let all = text.unicodeScalars.split(separator: lineBreak, omittingEmptySubsequences: false)
         let count = text.unicodeScalars.count
         guard count > characters * 3 / 2 || all.count > lines + 4 else { return nil }
-        var start = all.prefix(lines).joined(separator: "\n")
+        var start = all.prefix(lines).map { String($0) }.joined(separator: "\n")
         if start.unicodeScalars.count > characters {
             start = String(start[..<end(of: start[...], within: characters)])
             if let space = start.lastIndex(where: \.isWhitespace),
@@ -311,18 +371,21 @@ enum ApprovalText {
         return Excerpt(start: start + "\u{2026}", left: count - start.unicodeScalars.count)
     }
 
-    /// How far `text` goes in `size` scalars without parting a character. One character can be made
-    /// of any number of scalars and be drawn as wide as they are, so they are what is counted.
+    /// How far `text` goes in `size` scalars. It parts a character only when that alone is longer: one
+    /// can be made of any number of scalars and be drawn as wide as they are, so they are what is counted.
     private static func end(of text: Substring, within size: Int) -> Substring.Index {
-        var end = text.startIndex
+        // One scalar more than fits is enough to see where the last character ends.
+        let near = Substring(text.unicodeScalars.prefix(size + 1))
+        var end = near.startIndex
         var left = size
-        while end < text.endIndex {
-            let next = text.index(after: end)
-            left -= text.unicodeScalars.distance(from: end, to: next)
+        while end < near.endIndex {
+            let next = near.index(after: end)
+            left -= near.unicodeScalars.distance(from: end, to: next)
             guard left >= 0 else { break }
             end = next
         }
-        return end
+        guard end == near.startIndex else { return end }
+        return near.unicodeScalars.index(end, offsetBy: size, limitedBy: near.endIndex) ?? near.endIndex
     }
 
     /// A long text in pieces small enough to draw one at a time, cut between lines. Only a single
@@ -336,14 +399,12 @@ enum ApprovalText {
             current = []
             size = 0
         }
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            var rest = line
-            var left = line.unicodeScalars.count
+        for line in text.unicodeScalars.split(separator: lineBreak, omittingEmptySubsequences: false) {
+            var rest = Substring(line)
+            var left = line.count
             if size + left > characters { close() }
             while left > characters {
-                let fits = end(of: rest, within: characters)
-                // A single character that is longer than a piece is a piece of its own.
-                let cut = fits > rest.startIndex ? fits : rest.index(after: fits)
+                let cut = end(of: rest, within: characters)
                 pieces.append(String(rest[..<cut]))
                 left -= rest.unicodeScalars.distance(from: rest.startIndex, to: cut)
                 rest = rest[cut...]
