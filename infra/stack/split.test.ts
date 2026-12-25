@@ -116,6 +116,7 @@ describe("EIDO_STACK_PLANE as a setting", () => {
     expect(await main(["status", "--no-serve"], w.deps)).toBe(1)
     expect(w.err).toEqual([
       `FAIL: ${SETTINGS}: EIDO_STACK_PLANE must be single or split, not "both"`,
+      "Next: pnpm stack:setup",
     ])
   })
 })
