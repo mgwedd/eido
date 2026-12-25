@@ -4,6 +4,7 @@ import {
   countDrops,
   declineSuggestion,
   loadAccess,
+  loadSwitchedOn,
   loadPasswordNotice,
   saveAccess,
   tryAccess,
@@ -261,6 +262,26 @@ test("what a closing would drop is counted over every party and area, or not sai
     "/access/close/drops": json(409, { code: "opens_access", message: "no" }),
   })
   expect(await countDrops(value)).toBeUndefined()
+})
+
+test("what a signature switches on again is asked about exactly those rules", async () => {
+  const value = { rules: accessRules(), replaces: ACCESS_HASH }
+  const path = "/access/prepare/tools"
+  const calls = stubOwnerGate({ [path]: json(200, { tools: ["ask_local"] }) })
+  expect(await loadSwitchedOn(value)).toEqual({
+    status: "ready",
+    tools: ["ask_local"],
+  })
+  expect(calls).toEqual([{ method: "POST", path, body: value }])
+  stubOwnerGate({ [path]: json(401, {}) })
+  expect(await loadSwitchedOn(value)).toEqual({ status: "expired" })
+  for (const answer of [
+    json(409, { code: "stale", message: "changed" }),
+    json(200, { tools: "all" }),
+  ]) {
+    stubOwnerGate({ [path]: answer })
+    expect(await loadSwitchedOn(value)).toEqual({ status: "error" })
+  }
 })
 
 describe("the test bench", () => {

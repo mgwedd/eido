@@ -18,11 +18,14 @@ import type {
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { reject } from "../approvals"
+import { payloadHash } from "../canonical"
 import type { Reply } from "../http"
 import { pinManifest, prepareManifestPin } from "../connectors"
 import { intentHistory, intentStatus, propose } from "../intents"
+import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
 import { ownerTable } from "../owner-table"
+import type { OwnerTable } from "../owner-table"
 import { passTokenKey } from "../pass/reader"
 import { passSettings } from "../pass/settings"
 import { phoneHandler } from "../phone-routes"
@@ -31,6 +34,7 @@ import { loadPolicy } from "../policy"
 import { saveLinks, storedLinks } from "../proton-drive/links"
 import { driveSettings } from "../proton-drive/settings"
 import { SESSION_COOKIE, startSession } from "../sessions"
+import { settingsTools } from "../settings-tools"
 import { manifest, sample, THINGS_OPS, WEBAUTHN } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
 import type { Vault } from "../vault/vault"
@@ -120,6 +124,7 @@ describe("the access routes", () => {
   it.each([
     ["GET", "/access"],
     ["POST", "/access/prepare"],
+    ["POST", "/access/prepare/tools"],
     ["POST", "/access/complete"],
     ["POST", "/access/close"],
     ["POST", "/access/close/drops"],
@@ -274,6 +279,7 @@ describe("closing over the routes", () => {
 
   it.each([
     ["/access/prepare", {}],
+    ["/access/prepare/tools", {}],
     ["/access/complete", {}],
     ["/access/close", {}],
     ["/access/close/drops", {}],
@@ -559,7 +565,23 @@ describe("what the screen says beside the rules", () => {
     const first = await view()
     expect(first.off).toEqual(["calendar_events", "reply_tracking"])
     expect(first.stopped).toBeUndefined()
-    expect(viewOf(await sign(email(20), first.hash)).off).toBeUndefined()
+    const told = (rules: GateAccessRules, replaces = first.hash) =>
+      call("POST", "/access/prepare/tools", { rules, replaces })
+    expect(await told(email(20))).toMatchObject({
+      status: 200,
+      body: { tools: ["reply_tracking"] },
+    })
+    // Asking changes nothing, and is refused for what a signature would be refused.
+    expect(await view()).toEqual(first)
+    expect(refused(await told(email(20), "0".repeat(64)))).toEqual([
+      409,
+      "stale",
+    ])
+    const signed = viewOf(await sign(email(20), first.hash))
+    expect(signed.off).toBeUndefined()
+    expect(await told(email(45), signed.hash)).toMatchObject({
+      body: { tools: [] },
+    })
   })
 })
 
@@ -618,13 +640,78 @@ describe("POST /control/narrow", () => {
     ).toEqual([409, "opens_access"])
   })
 
-  it.each<GateControlNarrow>([
-    { target: "file-roots", value: { roots: [] } },
-    { target: "inference-routes", value: { buckets: [] } },
-    { target: "settings-tools", value: { tools: [] } },
-    { target: "proton-drive", value: { folders: [] } },
-    { target: "proton-pass", value: { token: "remove", keys: [] } },
-  ])("answers for $target", async (change) => {
+  /** What a change sent from the setting in force names as what it replaces. */
+  const hashOf = <T>(table: OwnerTable<T>) =>
+    payloadHash(table.approved(gate.db))
+
+  it.each<[string, () => GateControlNarrow]>([
+    ["file-roots", () => ({ target: "file-roots", value: { roots: [] } })],
+    [
+      "inference-routes",
+      () => ({
+        target: "inference-routes",
+        value: { buckets: [] },
+        replaces: hashOf(inferenceRoutes),
+      }),
+    ],
+    [
+      "settings-tools",
+      () => ({
+        target: "settings-tools",
+        value: { tools: [] },
+        replaces: hashOf(settingsTools),
+      }),
+    ],
+    [
+      "proton-drive",
+      () => ({
+        target: "proton-drive",
+        value: { folders: [] },
+        replaces: hashOf(driveSettings),
+      }),
+    ],
+    [
+      "proton-pass",
+      () => ({
+        target: "proton-pass",
+        value: { token: "remove", keys: [] },
+        replaces: hashOf(passSettings),
+      }),
+    ],
+  ])("answers for %s", async (_target, make) => {
+    const change = make()
+    expect(await narrow(change)).toMatchObject({ status: 200, body: change })
+  })
+
+  it("refuses less than was in force once something else is, and changes nothing", async () => {
+    const [a, b, c] = ["one", "two", "three"].map((id) => ({
+      id,
+      name: id,
+      token: `TOKEN${id}`,
+    }))
+    if (a === undefined || b === undefined || c === undefined)
+      throw new Error("expected three folders")
+    gate.set(driveSettings, { folders: [a, b] })
+    // Seen with two folders, where taking one away left one. A third came since.
+    const change: GateControlNarrow = {
+      target: "proton-drive",
+      value: { folders: [a] },
+      replaces: hashOf(driveSettings),
+    }
+    gate.set(driveSettings, { folders: [a, b, c] })
+    expect(refused(await narrow(change))).toEqual([409, "stale"])
+    expect(driveSettings.approved(gate.db)).toEqual({ folders: [a, b, c] })
+  })
+
+  it("answers the same again for a change that is in force already", async () => {
+    const folder = { id: "one", name: "One", token: "TOKENone" }
+    gate.set(driveSettings, { folders: [folder] })
+    const change: GateControlNarrow = {
+      target: "proton-drive",
+      value: { folders: [] },
+      replaces: hashOf(driveSettings),
+    }
+    expect((await narrow(change)).status).toBe(200)
     expect(await narrow(change)).toMatchObject({ status: 200, body: change })
   })
 
@@ -650,6 +737,7 @@ describe("POST /control/narrow", () => {
         await narrow({
           target: "proton-drive",
           value: { folders: [folder("two")] },
+          replaces: hashOf(driveSettings),
         })
       ).status
     ).toBe(200)
@@ -686,6 +774,7 @@ describe("POST /control/narrow", () => {
     await narrow({
       target: "proton-pass",
       value: { token: "remove", keys: [] },
+      replaces: hashOf(passSettings),
     })
     expect(await vault.get(passTokenKey("proton_pass"))).toBeUndefined()
     expect(forgotten).toContain("proton_pass")
@@ -708,7 +797,11 @@ describe("POST /control/narrow", () => {
       gate.set(passSettings, before)
       expect(
         refused(
-          await narrow({ target: "proton-pass", value: { ...value, keys: [] } })
+          await narrow({
+            target: "proton-pass",
+            value: { ...value, keys: [] },
+            replaces: hashOf(passSettings),
+          })
         )
       ).toEqual([409, "opens_access"])
       expect(passSettings.approved(gate.db)).toEqual(before)
@@ -728,7 +821,13 @@ describe("POST /control/narrow", () => {
       folders: [{ id: "one", name: "One", token: "TOKENone" }],
     })
     expect(
-      refused(await narrow({ target: "proton-drive", value: { folders: [] } }))
+      refused(
+        await narrow({
+          target: "proton-drive",
+          value: { folders: [] },
+          replaces: hashOf(driveSettings),
+        })
+      )
     ).toEqual([503, "unavailable"])
     expect(driveSettings.approved(gate.db)).toEqual({ folders: [] })
   })

@@ -14,6 +14,7 @@ import {
   CheckInTerminal,
   TerminalCommand,
 } from "@/components/setup/terminal-command"
+import { ProblemLine } from "@/components/trace-lines"
 import { useLate } from "@/hooks/use-live"
 import { askRepair } from "@/lib/setup/setup"
 import { isThingKind, thingHref } from "@/lib/things"
@@ -100,11 +101,7 @@ function RepairButton({
         {line}
       </p>
       {late ? <CheckInTerminal /> : null}
-      {refusal === null ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          {refusal}
-        </p>
-      )}
+      {refusal === null ? null : <ProblemLine>{refusal}</ProblemLine>}
     </div>
   )
 }

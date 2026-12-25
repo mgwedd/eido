@@ -81,7 +81,7 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 40,
-      "description": "Tools of the assistant that the owner had switched off before there were rules. They stay off whatever `rules` says until the owner signs rules, and come back then where those open their area, so say so before the signature. Absent when there are none.",
+      "description": "Tools of the assistant that the owner had switched off before there were rules. They stay off whatever `rules` says until the owner signs rules. `POST /access/prepare/tools` says which of them those rules switch on again, so say so before the signature. Absent when there are none.",
       "items": {
         "type": "string",
         "minLength": 1,

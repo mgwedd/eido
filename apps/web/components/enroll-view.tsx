@@ -5,7 +5,6 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Loader2 } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { Input } from "@eido/ui/components/input"
@@ -15,6 +14,7 @@ import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
 import { TerminalCommand } from "@/components/setup/terminal-command"
+import { ProblemLine } from "@/components/trace-lines"
 import { passkeysSupported } from "@/lib/auth/passkey"
 import { checkEnvironment, loadCredentialStatus } from "@/lib/auth/unlock"
 import type { Environment } from "@/lib/auth/unlock"
@@ -120,13 +120,16 @@ function EnrollCard({
             )}
           </header>
 
-          <div role="status" className="flex items-center gap-2 text-sm">
+          <div
+            role="status"
+            className="flex items-center gap-2 text-sm empty:sr-only"
+          >
             {progress !== "" ? (
               <>
                 {state.status === "enrolled" ? null : (
                   <Loader2
                     aria-hidden
-                    className="size-4 animate-spin text-muted-foreground"
+                    className="size-4 text-muted-foreground motion-safe:animate-spin"
                   />
                 )}
                 <span>{progress}</span>
@@ -134,11 +137,7 @@ function EnrollCard({
             ) : null}
           </div>
 
-          {error !== null ? (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
+          {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
 
           {state.status === "rejected" && state.needsCode === true ? (
             <TerminalCommand

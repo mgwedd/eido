@@ -4,6 +4,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
+import { stood } from "./stood"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -316,6 +317,11 @@ describe("Edit before approving", () => {
       await press("e")
       expect(editButton()?.disabled).toBe(strength === null)
       expect(submitButton()?.dataset["strength"] ?? null).toBe(strength)
+      if (kind === "email.draft")
+        for (const place of ["article", "form"])
+          expect(document.querySelector(place)?.textContent).toContain(
+            "Takes effect at once. The draft stays until you delete it in your mail."
+          )
     }
   )
 
@@ -390,6 +396,16 @@ describe("Edit before approving", () => {
       "Edit saved. It has a warning now, so it still waits."
     )
     expect(document.activeElement?.id).toBe("card-intent-b")
+    // The warning is read before the next press counts.
+    await press("a")
+    expect(signApproval).not.toHaveBeenCalled()
+    await stood()
+    signApproval.mockResolvedValue({
+      ok: false,
+      error: { code: "cancelled", message: "x" },
+    })
+    await press("a")
+    expect(signApproval).toHaveBeenCalledTimes(1)
   })
 
   test("signs an edit that keeps the warning the card showed, which stands in the sheet too", async () => {
@@ -524,13 +540,9 @@ describe("Edit before approving", () => {
     await type("To", "nobody")
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
-    const alert = dialog()?.querySelector('[role="alert"]')
-    expect(alert?.querySelector('[data-slot="alert-title"]')?.textContent).toBe(
-      "eido could not accept this edit."
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "eido could not accept this edit. args.to: must be an address"
     )
-    expect(
-      alert?.querySelector('[data-slot="alert-description"]')?.textContent
-    ).toBe("args.to: must be an address")
   })
 
   test("an unreachable gate keeps the changes, and Retry sends the same values again", async () => {

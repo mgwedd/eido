@@ -8,6 +8,7 @@ import { useOpenThing } from "@/components/things/context"
 import { Bullet } from "@/components/setup/marks"
 import { ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
+import { ProblemLine } from "@/components/trace-lines"
 import { formatDateTime } from "@/lib/connectors"
 import {
   aboutInfo,
@@ -126,11 +127,7 @@ export function RecordRows({
                     ? unread(record.chain)
                     : chainSummary(chain)}
               </span>
-              {why === null ? null : (
-                <span role="alert" className="block text-destructive">
-                  {why}
-                </span>
-              )}
+              {why === null ? null : <ProblemLine>{why}</ProblemLine>}
             </>
           }
         >

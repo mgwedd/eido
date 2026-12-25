@@ -94,6 +94,10 @@ describe("InjectionFlag component", () => {
     )
     expect(chip).not.toBeNull()
     expect(chip?.textContent?.trim()).toBe("Possible injection")
+    // 24 px tall, with 11 more from inside its 1 px border above and below: 44 to press.
+    expect([...(chip?.classList ?? [])]).toEqual(
+      expect.arrayContaining(["relative", "h-6", "after:-inset-y-2.75"])
+    )
 
     // Open the panel
     act(() => {
@@ -133,6 +137,10 @@ describe("InjectionFlag component", () => {
     )
     expect(btn).not.toBeNull()
     expect(btn?.textContent?.trim()).toBe("!")
+    // 20 px, with 13 more from inside its 1 px border on every side: 44 to press.
+    expect([...(btn?.classList ?? [])]).toEqual(
+      expect.arrayContaining(["relative", "size-5", "after:-inset-3.25"])
+    )
 
     act(() => {
       btn?.dispatchEvent(new MouseEvent("click", { bubbles: true }))

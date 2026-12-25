@@ -93,7 +93,8 @@ describe("core sensitivity classifier", () => {
       "Immigration interview",
       "Call the debt collector",
     ])("find what no model looks at in a title: %s", (title) => {
-      for (const terms of lists) expect(sensitiveText(title, terms)).toBe(true)
+      for (const terms of lists)
+        expect(sensitiveText(title, { terms, flags: [] })).toBe(true)
     })
 
     it("leave ordinary titles alone", () => {
@@ -114,9 +115,9 @@ describe("core sensitivity classifier", () => {
         "Visual aids for the talk",
       ]
       for (const terms of lists)
-        expect(titles.filter((title) => sensitiveText(title, terms))).toEqual(
-          []
-        )
+        expect(
+          titles.filter((title) => sensitiveText(title, { terms, flags: [] }))
+        ).toEqual([])
     })
   })
 

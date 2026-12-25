@@ -40,7 +40,7 @@ That last check is repeated, because the new intent can wait for days: when the 
 ## Consequences
 
 - The gate holds an approved payload twice until the write is done. The gate deletes no intent payloads today; if it ever does, the copy goes with them.
-- The new intent leaves out the altered row's note, sources and context pack, which no signature covers. Its injection warning is kept, and a warning that cannot be read refuses the resend.
+- The new intent leaves out the altered row's note, sources and context pack, which no signature covers. Its injection warning is kept, and a warning that cannot be read refuses the resend. What the gate itself warns of in an email or a draft is worked out again from the approved text, as after an edit, never taken from the altered row. The altered card does not show such a warning, so it opens the new intent in "Waiting for you", where it is read before the passkey.
 - Discarding an altered email deletes its copy, so nothing says any more who it was for, and every email waits for the 30 days. After them, an email in other words like one whose record was altered may go without asking when the rules let it.
 - A change approved before this has no copy, and neither has one that ran without asking. Both can only be discarded and asked for again.
 - Someone who can rewrite the whole database, the audit chain included, could still make a false copy pass as the approved one. They cannot send it: the owner reads it on the card and signs it, or does not.

@@ -48,6 +48,7 @@ export {
   validateGateUndoRunRequest,
   validateGateUndoRunResult,
   validateGateTapDecisionRequest,
+  validateGateTapRequest,
   validateGateRetryResult,
   validateGateResolveRequest,
   validateGateResolveResult,
@@ -67,6 +68,7 @@ export {
   validateGateFileRootsSaved,
   validateGateInferenceRoutes,
   validateGateInferenceRoutesPrepared,
+  validateGateInferenceRoutesRequest,
   validateGateInferenceRoutesCompletion,
   validateGateInferenceRoutesSaved,
   validateGateInferenceRemoteRequest,
@@ -93,10 +95,10 @@ export {
   validateGateAccessPrepared,
   validateGateAccessSuggestion,
   validateGateAccessSuggestionAnswer,
+  validateGateAccessSwitchedOn,
   validateGateAccessValue,
   validateGateAccessView,
   validateGateAssistantLookFacts,
-  validateGateAssistantLookFound,
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
@@ -146,6 +148,7 @@ export {
   validateGateRecoveryKey,
   validateGateRecoveryKeyRequest,
   validateGateRecoveryWindow,
+  validateGateRepinPrepare,
   validateGateRepinPrepared,
   validateGateRepinRequest,
   validateGateRepinResult,
@@ -173,12 +176,14 @@ export {
   validateGateSettingsTools,
   validateGateSettingsToolsCompletion,
   validateGateSettingsToolsPrepared,
+  validateGateSettingsToolsRequest,
   validateGateSettingsToolsSaved,
   validateGateWebSessionKey,
   validateGatePassCheck,
   validateGatePassCompletion,
   validateGatePassItems,
   validateGatePassPrepared,
+  validateGatePassRequest,
   validateGatePassSaved,
   validateGatePassSettings,
   validateGatePassView,
@@ -189,6 +194,7 @@ export {
   validateGateProtonDriveListRequest,
   validateGateProtonDriveListing,
   validateGateProtonDrivePrepared,
+  validateGateProtonDriveRequest,
   validateGateProtonDriveReadRequest,
   validateGateProtonDriveSaved,
   validateGateProtonDriveSettings,
@@ -446,9 +452,12 @@ export {
   groupAreas,
   groupThing,
   itemThing,
+  heldTo,
+  itemLines,
   joinReading,
   noWider,
   parseThing,
+  seriesOf,
   opensAccess,
   widest,
 } from "./access/decide"
@@ -458,17 +467,23 @@ export { groupsOf, lacksCountryCode, matchEntry } from "./access/groups"
 export type { AccessFacts, AccessMatch } from "./access/groups"
 export {
   findPrivate,
-  flaggedText,
   foldText,
   askedFor,
   filedAs,
   holdsPassword,
+  mentionsSecret,
   maskText,
   maskedText,
   secretsOf,
   sensitiveText,
+  sentences,
 } from "./access/mask"
-export type { AccessSegment, MaskOptions, MaskedItem } from "./access/mask"
+export type {
+  AccessSegment,
+  MaskOptions,
+  MaskedItem,
+  SensitiveWords,
+} from "./access/mask"
 export { readsAsAddress } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
 export {
@@ -482,17 +497,23 @@ export {
   withinOneEdit,
   wordsHeld,
 } from "./access/find"
-export { plainView, seeZone, summaryCap, viewItem } from "./access/view"
+export {
+  datesShown,
+  plainView,
+  seeZone,
+  summaryCap,
+  viewItem,
+} from "./access/view"
 export type { AccessItem, AccessItemView } from "./access/view"
 export {
   AREA_WORDS,
   HIDE_WORDS,
   actInWords,
   actTip,
+  actShort,
   actWords,
   areasInWords,
   hideInWords,
-  hideWords,
   levelWords,
   shortLevelWords,
   possibleAreas,

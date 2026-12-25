@@ -4,13 +4,13 @@ import { tracedFetch } from "@/lib/traced-fetch"
 import { Copy, Pause, Play, RefreshCw } from "lucide-react"
 import * as React from "react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
 import { Group, LoadingRows, OpenFull } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   COPY_WINDOWS,
   copiedNotice,
@@ -355,16 +355,13 @@ function LogCard({
           ))}
         </ul>
       )}
-      {message === null ? null : (
+      {message === null ? null : message.role === "alert" ? (
+        <ProblemLine data-region="log">{message.text}</ProblemLine>
+      ) : (
         <p
-          role={message.role}
+          role="status"
           data-region="log"
-          className={cn(
-            "text-sm",
-            message.role === "alert"
-              ? "text-destructive"
-              : "text-muted-foreground"
-          )}
+          className="text-sm text-muted-foreground"
         >
           {message.text}
         </p>
@@ -518,11 +515,7 @@ export function DevBody({
       ) : (
         <>
           {summary.role === "alert" ? (
-            <Alert role="none" variant="destructive">
-              <AlertDescription role="alert" data-region="summary">
-                {summary.message}
-              </AlertDescription>
-            </Alert>
+            <ProblemLine data-region="summary">{summary.message}</ProblemLine>
           ) : (
             <p role="status" data-region="summary" className="text-sm">
               {summary.message}

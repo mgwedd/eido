@@ -689,7 +689,7 @@ describe("re-pin", () => {
     await render("simplefin")
     await click(panel(), "Approve with passkey")
     await settle()
-    expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.drift)
+    expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.update)
     expect(panel().textContent).toContain("Bank is working")
     expect(() => button(panel(), "Approve with passkey")).toThrow()
   })
@@ -701,19 +701,22 @@ describe("re-pin", () => {
     ])
     await render("proton-calendar")
     expect(
-      panel().querySelector(
-        '[aria-label="What changed, Proton Calendar (invitations via Bridge)"]'
-      )
+      panel().querySelector('[aria-label="What changed, Proton Calendar"]')
     ).not.toBeNull()
   })
 
   it("hides Connect on a drifted Things, which the gate would refuse", async () => {
     stubGate([
-      { ...things, enabled: false, drift: { added: ["x.y"], removed: [] } },
+      {
+        ...things,
+        enabled: false,
+        drift: { added: ["x.y"], removed: [] },
+        update: { manifestHash: "e".repeat(64), added: ["x.y"], removed: [] },
+      },
     ])
     await render("things")
     expect(button(panel(), "Approve with passkey")).toBeTruthy()
-    for (const name of ["Connect", "Reconnect", "Try again"])
+    for (const name of ["Connect", "Reconnect", "Retry"])
       expect(() => button(panel(), name)).toThrow()
   })
 })
@@ -806,7 +809,7 @@ describe("Proton Bridge", () => {
     expect(document.body.textContent).toContain(
       "DeletedThe Bridge password in the vault"
     )
-    await click(document.body, "Remove Proton Mail (Bridge)")
+    await click(document.body, "Remove Proton Mail")
     await settle()
     expect(countOf(gate, "/admin/connectors/proton-mail/remove")).toBe(1)
   })
@@ -890,7 +893,7 @@ describe("connections that take no credential", () => {
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Apple Calendar & Reminders did not pass its check. macOS does not let eido see Calendar and Reminders."
+      "Apple Calendar did not pass its check. macOS does not let eido see Calendar and Reminders."
     )
     expect(countOf(gate, "/connector-settings")).toBe(2)
   })
@@ -914,7 +917,7 @@ describe("connections that take no credential", () => {
     expect(countOf(gate, "/connector-settings")).toBe(1)
   })
 
-  it("offers Try again while it is paused and Reconnect once it stopped", async () => {
+  it("offers Retry while it is paused and Reconnect once it stopped", async () => {
     stubGate([
       { ...things, health: "degraded", lastError: "unavailable" },
       {
@@ -925,8 +928,8 @@ describe("connections that take no credential", () => {
       },
     ])
     await render("things")
-    expect(button(panel(), "Try again")).toBeTruthy()
-    await click(container, "Calendar Stopped")
+    expect(button(panel(), "Retry")).toBeTruthy()
+    await click(container, "Apple Calendar Stopped")
     expect(button(panel(), "Reconnect")).toBeTruthy()
   })
 })

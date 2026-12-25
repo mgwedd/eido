@@ -329,12 +329,12 @@ test("without the part that runs eido, nothing is called fine, and Terminal is t
   expect(rows(PARTS)).toEqual([])
 })
 
-test("when nothing answers, Try again asks both", async () => {
+test("when nothing answers, Retry asks both", async () => {
   const table: Table = { "/setup": offline, "/admin/stack": offline }
   await open(table)
   expect(card.alert()).toBe("eido is not answering on the Mac.")
   Object.assign(table, well)
-  await card.press("Try again")
+  await card.press("Retry")
   expect(card.region("health")).toBe("Everything works")
   expect(card.text()).toContain("All parts are running")
 })

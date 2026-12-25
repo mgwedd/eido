@@ -62,7 +62,7 @@ describe("connectorRow", () => {
     expect(
       connectorRow(protonMailOpen, problem === undefined ? [] : [problem], NOW)
     ).toEqual({
-      name: "Proton Mail (Bridge)",
+      name: "Proton Mail",
       mark: "stopped",
       status: "Stopped",
       detail: `${problem?.says ?? ""} ${problem?.means ?? ""}`,
@@ -133,12 +133,12 @@ describe("catalogConnectorRows", () => {
     expect(rows.map((row) => [row.name, row.status, row.action])).toEqual([
       ["Gmail", "Not connected", "Connect"],
       ["Google Drive", "Not connected", "Connect"],
-      ["Proton Mail (Bridge)", "Not connected", "Connect"],
-      ["Proton Calendar (invitations via Bridge)", "Not connected", "Connect"],
-      ["SimpleFIN", "Not connected", "Connect"],
-      ["Local folders", "Not connected", "Connect"],
+      ["Proton Mail", "Not connected", "Connect"],
+      ["Proton Calendar", "Not connected", "Connect"],
+      ["Bank", "Not connected", "Connect"],
+      ["Folders", "Not connected", "Connect"],
       ["Things", "Not connected", "Connect"],
-      ["Apple Calendar & Reminders", "Not connected", "Connect"],
+      ["Apple Calendar", "Not connected", "Connect"],
       ["Messages", "Not connected", null],
     ])
     expect(rows[0]).toMatchObject({
@@ -196,7 +196,7 @@ describe("stoppedConnections", () => {
         href: "/?open=connections&connector=gmail",
       },
       {
-        names: "Things and Apple Calendar & Reminders",
+        names: "Things and Apple Calendar",
         why: "Your Mac is signed out. Sign in there, and eido goes on.",
         href: "/?open=connections",
       },

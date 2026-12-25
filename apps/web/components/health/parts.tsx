@@ -11,6 +11,7 @@ import { Section } from "@/components/health/section"
 import type { ThingSize } from "@/components/things/context"
 import { Bullet } from "@/components/setup/marks"
 import { ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import type { Live } from "@/hooks/use-live"
 import {
   actable,
@@ -326,11 +327,7 @@ export function Parts({
           onAct={(verb, names) => void act(verb, names)}
         />
         {size === "full" ? <LoginItemRow onProblem={setProblem} /> : null}
-        {problem === null ? null : (
-          <p role="alert" className="text-sm text-destructive">
-            {problem}
-          </p>
-        )}
+        {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
       </div>
     </Section>
   )

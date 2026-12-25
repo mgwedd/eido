@@ -144,6 +144,32 @@ describe("decideStep", () => {
     expect(step(layers, sample("things.add_todo")).act).toBe(0)
   })
 
+  it("holds a step to the lines for what it puts something in", () => {
+    const shut = (thing: string): GateAccessRules => ({
+      edition: 1,
+      dial: 5,
+      groups: [],
+      lines: [{ party: "claude", thing, act: 0 }],
+    })
+    const act = (thing: string, kind: Intent["kind"], args: object) =>
+      decideStep({ layers: [shut(thing)] }, "claude", sample(kind, { ...args }))
+        .act
+    for (const [thing, kind, args, other] of [
+      ["todos:p1", "things.add_todo", { project: "p1" }, { project: "p2" }],
+      ["todos:a1", "things.add_project", { area: "a1" }, { area: "a2" }],
+      ["todos:l1", "apple.reminder_create", { listId: "l1" }, { listId: "l2" }],
+      [
+        "calendar:c1",
+        "apple.event_create",
+        { calendarId: "c1" },
+        { calendarId: "c2" },
+      ],
+    ] as const) {
+      expect(act(`item:${thing}`, kind, args), kind).toBe(0)
+      expect(act(`item:${thing}`, kind, other), kind).toBeGreaterThan(0)
+    }
+  })
+
   it.each([0, 1, 2] as const)(
     "makes a step wait where a topic's line at %s might be about it, and never refuses it for that",
     (act) => {
@@ -288,10 +314,12 @@ describe("how a kind is confirmed and whether it can run unasked", () => {
     expect(confirmedBy("email.draft", "{}", "original")).toBe("passkey")
   })
 
-  it("lists as undoable what a tap approves, and a file put in the trash", () => {
+  it("lists as undoable what a tap approves but a mail draft, and a file put in the trash", () => {
     expect([...UNDOABLE_KINDS].sort()).toEqual(
       [
-        ...KINDS.filter((kind) => confirmedBy(kind) === "tap"),
+        ...KINDS.filter(
+          (kind) => confirmedBy(kind) === "tap" && kind !== "email.draft"
+        ),
         "file.delete",
       ].sort()
     )

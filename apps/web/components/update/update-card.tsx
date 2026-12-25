@@ -22,6 +22,7 @@ import {
   type ThingSize,
 } from "@/components/things/context"
 import type { Mark } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useHeadingFocus } from "@/hooks/use-heading-focus"
 import { useLate } from "@/hooks/use-live"
 import { useUpdate } from "@/hooks/use-update"
@@ -571,15 +572,13 @@ function Standing({
           )}
         </Offer>
       )}
-      {line === null ? null : (
+      {line === null ? null : line.role === "alert" ? (
+        <ProblemLine data-region="outcome">{line.text}</ProblemLine>
+      ) : (
         <p
-          role={line.role}
+          role="status"
           data-region="outcome"
-          className={
-            line.role === "alert"
-              ? "text-sm text-destructive"
-              : "text-sm text-muted-foreground"
-          }
+          className="text-sm text-muted-foreground"
         >
           {line.text}
         </p>

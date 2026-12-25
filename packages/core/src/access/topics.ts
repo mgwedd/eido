@@ -10,6 +10,7 @@ import type {
   InferenceResult,
   ModelClient,
 } from "../inference/types"
+import { MAX_ABOUT, cutToWords } from "./text"
 
 // How sure the model on the Mac is that a text is about each of the owner's topics (ADR 0023).
 // The answer is a word per topic, and how sure it is comes from the probability of that word, not
@@ -293,20 +294,19 @@ export async function judgeTopics(
     item.text === "" ? (item.about ?? item.who ?? "") : item.text,
     partTokens(options.contextTokens)
   )
+  const about =
+    item.about === undefined ? undefined : cutToWords(item.about, MAX_ABOUT)
   const parts = sampled(all)
   const whole = parts.length === all.length && item.cut !== true
   const blocks = parts.map((part, i) =>
     fence(
-      toMaterial(
-        item.about === undefined ? part : `Subject: ${item.about}\n\n${part}`,
-        {
-          source: item.material,
-          ...(item.who === undefined ? {} : { from: item.who }),
-          ...(parts.length === 1
-            ? {}
-            : { part: `${String(i + 1)} of ${String(parts.length)}` }),
-        }
-      )
+      toMaterial(about === undefined ? part : `Subject: ${about}\n\n${part}`, {
+        source: item.material,
+        ...(item.who === undefined ? {} : { from: item.who }),
+        ...(parts.length === 1
+          ? {}
+          : { part: `${String(i + 1)} of ${String(parts.length)}` }),
+      })
     )
   )
   if (blocks.some(forged)) return judged

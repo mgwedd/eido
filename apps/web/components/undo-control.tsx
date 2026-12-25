@@ -6,6 +6,8 @@ import * as React from "react"
 import type { GateNotPutBack } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { NotPutBack } from "@/components/not-put-back"
+import { ProblemLine } from "@/components/trace-lines"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import {
   nextUndoState,
   requestUndo,
@@ -25,6 +27,7 @@ function UndoControl({
   executionId,
   name,
   projection,
+  cameUp = false,
   onSettled,
   onSignedOut,
 }: {
@@ -32,6 +35,8 @@ function UndoControl({
   /** What the change was about, so two Undo buttons can be told apart when read aloud. */
   name?: string
   projection: Projection
+  /** It comes up by itself, where something else was pressed just now. */
+  cameUp?: boolean
   onSettled: () => void
   onSignedOut: () => void
 }) {
@@ -56,6 +61,10 @@ function UndoControl({
     })
   }, [executionId, onSettled, onSignedOut])
 
+  const pressable = useSecondPressOver(
+    cameUp && projection === "available" ? executionId : null,
+    cameUp
+  )
   if (projection === "none") return null
   if (projection === "done" || state === "undone")
     return (
@@ -67,11 +76,11 @@ function UndoControl({
   if (state === "failed")
     return (
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-        <span role="alert" className="text-sm text-destructive">
+        <ProblemLine>
           {left === undefined
             ? "Couldn't undo."
             : "Changed again since, so not undone."}
-        </span>
+        </ProblemLine>
         {left === undefined ? null : <NotPutBack parts={left} />}
         <Button variant="outline" onClick={run} className="min-h-11">
           Retry
@@ -82,7 +91,7 @@ function UndoControl({
     <Button
       variant="outline"
       onClick={run}
-      disabled={state === "undoing"}
+      disabled={state === "undoing" || (cameUp && !pressable)}
       aria-label={
         state === "undoing" || name === undefined ? undefined : `Undo: ${name}`
       }

@@ -70,7 +70,7 @@ export const updates = defineFeature({
         "nothing-changed": {
           level: "note",
           says: "The last update stopped before it changed anything. {detail}",
-          fix: { ...seeUpdate, label: "Try again" },
+          fix: { ...seeUpdate, label: "Retry" },
         },
         "went-back": {
           level: "warn",

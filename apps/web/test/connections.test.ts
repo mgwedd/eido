@@ -41,7 +41,7 @@ describe("connectionsFrom", () => {
       ["simplefin", "Bank", "none", "Not connected"],
       ["files", "Folders", "none", "Not connected"],
       ["things", "Things", "none", "Not connected"],
-      ["apple-eventkit", "Calendar", "none", "Not connected"],
+      ["apple-eventkit", "Apple Calendar", "none", "Not connected"],
       ["messages", "Messages", "none", "Not connected"],
       ["password-manager", "Password manager", "none", "Not connected"],
       ["proton-drive", "Proton Drive", "none", "Not connected"],

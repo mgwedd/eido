@@ -28,6 +28,7 @@ import { ActionButton } from "@/components/setup/action-button"
 import { NoticeLine } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   APPLE,
   PROTON,
@@ -491,7 +492,7 @@ function MacAppPanel({
     mark === "none"
       ? "Connect"
       : mark === "stopped" && !needsYou
-        ? "Try again"
+        ? "Retry"
         : "Reconnect"
   return (
     <>
@@ -531,9 +532,7 @@ function FoldersPanel(props: PanelProps) {
       </Standing>
       <Review {...props} />
       {data.roots === null ? (
-        <p role="alert" className="text-sm">
-          The allowed folders could not be read.
-        </p>
+        <ProblemLine>The allowed folders could not be read.</ProblemLine>
       ) : null}
       <Options
         label="Allowed folders"
@@ -614,9 +613,7 @@ function MessagesPanel(props: PanelProps) {
         />
       ) : null}
       {load === null ? null : load.status !== "ready" ? (
-        <p role="alert" className="text-sm">
-          {CONVERSATION_FAILURES[load.status]}
-        </p>
+        <ProblemLine>{CONVERSATION_FAILURES[load.status]}</ProblemLine>
       ) : allowed.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
           No conversations allowed yet.

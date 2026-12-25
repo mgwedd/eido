@@ -8,6 +8,7 @@ import { QueueView } from "../components/queue-view"
 import { OpenThingProvider, type Open } from "../components/things/context"
 import { queued } from "./fixtures/queue"
 import { stubIphone } from "./platform"
+import { stood } from "./stood"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -387,6 +388,9 @@ describe("Queue card", () => {
     routed()
     await click("Read it again")
     expect(view.querySelector('[role="alert"]')).toBeNull()
+    // Another text than before, so the rest of a double press does not send it.
+    expect(button("Send")?.disabled).toBe(true)
+    await stood()
     expect(button("Send")?.disabled).toBe(false)
   })
 
@@ -560,10 +564,14 @@ describe("Queue card", () => {
 
   test("a 409 on reject removes the card as already decided", async () => {
     routed({ decision: 409 })
-    const view = await render()
+    const open = vi.fn<Open>()
+    const view = await render(open)
     await click("Turn down")
     await click("No reason")
     expect(view.textContent).toContain("Already decided")
+    // Often it is this device's own approval, whose answer was lost.
+    await click("What happened")
+    expect(open).toHaveBeenCalledWith("done", { intent: "intent-a" })
   })
 
   test("approve signs over the prepared approval and then says Approved", async () => {
@@ -628,6 +636,9 @@ describe("Queue card", () => {
         .querySelector("[data-decided] div[data-mark]")
         ?.getAttribute("data-mark")
     ).toBe("so")
+    expect(
+      view.querySelector("[data-decided] .motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(view.querySelector('[role="alert"]')).toBeNull()
   })
 
@@ -660,6 +671,12 @@ describe("Queue card", () => {
     })
     const view = await render()
     await click("Send")
+    // It slid under the finger: the rest of a double press takes nothing back.
+    await click("Undo")
+    expect(calls.map((c) => c.url)).not.toContain(
+      "/api/gate/executions/intent-a/undo"
+    )
+    await stood()
     await click("Undo")
     expect(calls.map((c) => c.url)).toContain(
       "/api/gate/executions/intent-a/undo"
@@ -689,6 +706,23 @@ describe("Queue card", () => {
         .map((b) => b.textContent)
         .slice(0, 3)
     ).toEqual(["Send with passkey", "Edit", "Turn down"])
+  })
+
+  test("in a narrow card the decision has a row to itself, and the others share the next", async () => {
+    routed()
+    await render()
+    const rows = [...document.querySelectorAll("article button")]
+      .slice(0, 3)
+      .map((b) => [
+        b.classList.contains("basis-full"),
+        b.classList.contains("flex-1"),
+        b.classList.contains("@md:flex-none"),
+      ])
+    expect(rows).toEqual([
+      [true, true, true],
+      [false, true, true],
+      [false, true, true],
+    ])
   })
 
   test("a second tap while signing does nothing", async () => {
@@ -873,7 +907,9 @@ describe("Queue card", () => {
     expect(nonces()).toBe(2)
     expect(view.textContent).not.toContain("wasn’t accepted")
     expect(view.textContent).toContain("Hello there")
+    await click("Send")
     expect(signApproval).toHaveBeenCalledTimes(1)
+    await stood()
     await click("Send")
     expect(signApproval).toHaveBeenCalledTimes(2)
   })
@@ -1088,6 +1124,7 @@ describe("The hint about swiping", () => {
     expect(hint()).toBeUndefined()
     routed()
     await click("Read it again")
+    await stood()
     expect(hint()).toBe("Swipe right to send, left to turn down")
   })
 })

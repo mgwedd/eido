@@ -24,7 +24,7 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   messages: "Messages",
   drive: "Google Drive",
   "proton-drive": "Proton Drive",
-  files: "Files",
+  files: "Folders",
   upload: "Uploads",
   "apple-eventkit": "Apple Calendar",
   things: "Things",
@@ -40,6 +40,7 @@ const TYPE_LABELS: Readonly<Record<string, string>> = {
   "application/x-eido-calendar-event": "Event",
   "application/x-eido-message": "Text message",
   "application/x-eido-proton-skipped": "Email, not read",
+  "application/x-eido-mail-not-read": "Email, not read",
   "message/rfc822": "Email",
   "application/pdf": "PDF",
 }
@@ -68,9 +69,16 @@ export function formatDocumentDate(isoString: string): string {
   }
 }
 
+/** The types a mail itself is stored under; any other came with one. */
+const MAIL_TYPES: ReadonlySet<string> = new Set([
+  "message/rfc822",
+  "application/x-eido-mail-not-read",
+  "application/x-eido-proton-skipped",
+])
+
 /** The source a document came from; a file that came with an email says so. */
 export function formatDocumentSource(source: string, mime: string): string {
-  if (mime !== "message/rfc822") {
+  if (!MAIL_TYPES.has(mime)) {
     if (source === "gmail") return "Gmail attachment"
     if (source === "proton") return "Proton attachment"
   }
@@ -211,7 +219,7 @@ export function parseFileLocation(
 
 export type ProposeTrashResult = { ok: true; intentId: string } | { ok: false }
 
-/** Proposes moving a local file to Eido Trash (file.delete intent). */
+/** Proposes moving a local file to eido trash (file.delete intent). */
 export async function proposeMoveToTrash(
   root: string,
   path: string,
@@ -256,8 +264,8 @@ export async function loadPendingTrashKeys(
       const slash = item.subtitle.indexOf("/")
       if (slash !== -1) keys.add(item.subtitle.slice(slash + 1))
     }
-    if (item.title?.startsWith("Move to Eido Trash: "))
-      keys.add(item.title.replace("Move to Eido Trash: ", ""))
+    if (item.title?.startsWith("Move to eido trash: "))
+      keys.add(item.title.replace("Move to eido trash: ", ""))
   }
   return keys
 }

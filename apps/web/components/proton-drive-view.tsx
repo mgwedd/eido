@@ -30,12 +30,14 @@ import {
   type Notice,
 } from "@/components/settings-parts"
 import { useUnsavedForm } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   closeSetting,
   outcomeMessage,
   type ToolLimitOutcome,
 } from "@/lib/ask-settings"
+import { settingHash } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
@@ -119,9 +121,9 @@ function FolderCard({
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {locked ? (
-          <p role="alert" className="text-sm text-destructive">
+          <ProblemLine>
             eido has no link to this folder. Remove it and add it again.
-          </p>
+          </ProblemLine>
         ) : null}
         <div className="flex flex-wrap gap-2">
           <Button
@@ -323,10 +325,9 @@ function useProtonDrive() {
     // A removed folder's card is gone, so its line is shown under the form.
     setNotice({ at: done ? "add" : at, ...outcomeMessage(outcome) })
     setBusy(false)
-    if (done) {
-      setAttempt((n) => n + 1)
-      connectionsChanged()
-    }
+    if (done) connectionsChanged()
+    // The folders in force are not the ones shown.
+    if (done || outcome.status === "stale") setAttempt((n) => n + 1)
   }
 
   return {
@@ -340,17 +341,21 @@ function useProtonDrive() {
       read: () => { key: string; password?: string }
     ) => {
       const id = folderId(folder.name, folders)
-      return save("add", "Signing…", () =>
-        signDrive({ folders: [...folders, { id, ...folder }] }, () => [
-          { id, ...read() },
-        ])
+      return save("add", "Signing…", async () =>
+        signDrive(
+          { folders: [...folders, { id, ...folder }] },
+          await settingHash({ folders }),
+          () => [{ id, ...read() }]
+        )
       )
     },
     onRemove: (id: string) =>
-      void save(id, "Removing…", () =>
-        closeSetting("proton-drive", {
-          folders: folders.filter((folder) => folder.id !== id),
-        })
+      void save(id, "Removing…", async () =>
+        closeSetting(
+          "proton-drive",
+          { folders: folders.filter((folder) => folder.id !== id) },
+          await settingHash({ folders })
+        )
       ),
     onLook: async (id: string) => {
       setBusy(true)
@@ -391,10 +396,10 @@ function ProtonDriveScreen(state: ReturnType<typeof useProtonDrive>) {
   return (
     <>
       {load.view.verified ? null : (
-        <p role="alert" className="text-sm text-destructive">
+        <ProblemLine>
           These folders could not be checked, so nothing is read from Proton
           Drive. Add them again.
-        </p>
+        </ProblemLine>
       )}
       {folders.map((folder) => (
         <FolderCard

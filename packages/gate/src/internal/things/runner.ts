@@ -343,28 +343,50 @@ export function parseTodoRow(raw: string): GateThingsTodoItem {
   }
 }
 
-/** The cells of a to-do's row, in the order the scripts write them. */
+/** The cells of each row, in the order the scripts write them. */
 const TODO_CELLS = 11
+const PROJECT_CELLS = 10
+const AREA_CELLS = 2
+const TAG_CELLS = 1
+/** An id of Things: letters and digits, and in its older databases hyphens. */
+const ROW_ID = /^[A-Za-z0-9-]+$/
+
+/**
+ * The rows of a list that are whole. A name or notes that hold a separator make more cells or more
+ * rows, and a row they made would give words of the owner's as if they were an id or a title.
+ */
+const wholeRows = (raw: string, cells: number): string[] =>
+  raw
+    .trim()
+    .split(RECORD_SEPARATOR)
+    .filter((row) => row.split(FIELD_SEPARATOR).length === cells)
+
+/** The items of a list whose rows are whole and start with an id. */
+const itemsIn = <T extends { id: string }>(
+  raw: string,
+  cells: number,
+  parse: (row: string) => T
+): T[] =>
+  wholeRows(raw, cells)
+    .map(parse)
+    .filter(({ id }) => ROW_ID.test(id))
+
+const isWholeRow = (raw: string, cells: number): boolean =>
+  !raw.includes(RECORD_SEPARATOR) && raw.split(FIELD_SEPARATOR).length === cells
 
 /**
  * Whether the answer about one to-do is one whole row. The scripts pass a title or notes on as they
  * are, so text that holds a separator makes more cells or more rows, and then no cell can be trusted
  * to be the one it stands for.
  */
-export function isWholeTodoRow(raw: string): boolean {
-  return (
-    !raw.includes(RECORD_SEPARATOR) &&
-    raw.split(FIELD_SEPARATOR).length === TODO_CELLS
-  )
-}
+export const isWholeTodoRow = (raw: string): boolean =>
+  isWholeRow(raw, TODO_CELLS)
+/** The same of a project. */
+export const isWholeProjectRow = (raw: string): boolean =>
+  isWholeRow(raw, PROJECT_CELLS)
 
 export function parseTodoList(raw: string): GateThingsTodoList {
-  const trimmed = raw.trim()
-  if (!trimmed) return { items: [] }
-  const rows = trimmed.split(RECORD_SEPARATOR)
-  return {
-    items: rows.map(parseTodoRow),
-  }
+  return { items: itemsIn(raw, TODO_CELLS, parseTodoRow) }
 }
 
 export function parseProjectRow(raw: string): GateThingsProjectItem {
@@ -403,20 +425,12 @@ export function parseProjectRow(raw: string): GateThingsProjectItem {
 }
 
 export function parseProjectList(raw: string): GateThingsProjectList {
-  const trimmed = raw.trim()
-  if (!trimmed) return { projects: [] }
-  const rows = trimmed.split(RECORD_SEPARATOR)
-  return {
-    projects: rows.map(parseProjectRow),
-  }
+  return { projects: itemsIn(raw, PROJECT_CELLS, parseProjectRow) }
 }
 
 export function parseAreaList(raw: string): GateThingsAreaList {
-  const trimmed = raw.trim()
-  if (!trimmed) return { areas: [] }
-  const rows = trimmed.split(RECORD_SEPARATOR)
   return {
-    areas: rows.map((row) => {
+    areas: itemsIn(raw, AREA_CELLS, (row) => {
       const [id, name] = row.split(FIELD_SEPARATOR)
       return { id: (id ?? "").trim(), name: name ?? "" }
     }),
@@ -424,10 +438,9 @@ export function parseAreaList(raw: string): GateThingsAreaList {
 }
 
 export function parseTagList(raw: string): GateThingsTagList {
-  const trimmed = raw.trim()
-  if (!trimmed) return { tags: [] }
-  const rows = trimmed.split(RECORD_SEPARATOR)
   return {
-    tags: rows.map((r) => r.trim()).filter((r) => r.length > 0),
+    tags: wholeRows(raw, TAG_CELLS)
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0),
   }
 }

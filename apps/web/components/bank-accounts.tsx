@@ -16,6 +16,7 @@ import { Skeleton } from "@eido/ui/components/skeleton"
 import { useOpenThing } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { whyNow } from "@/lib/connector-trouble"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   balanceLine,
   loadSimpleFinAccounts,
@@ -199,24 +200,18 @@ export function BankSyncRow({ onSynced }: { onSynced?: () => void }) {
       ) : null}
       {outcome?.status === "refused" &&
       outcome.reason === "connector_unavailable" ? (
-        <Alert variant="destructive">
-          <AlertDescription>{UNAVAILABLE_MESSAGE}</AlertDescription>
-        </Alert>
+        <ProblemLine>{UNAVAILABLE_MESSAGE}</ProblemLine>
       ) : null}
       {outcome?.status === "refused" && outcome.reason === "sync_failed" ? (
-        <Alert variant="destructive">
-          <AlertDescription>
-            {SYNC_FAILED_MESSAGE}
-            {why === undefined ? null : (
-              <span className="block text-xs">{why}</span>
-            )}
-          </AlertDescription>
-        </Alert>
+        <ProblemLine>
+          {SYNC_FAILED_MESSAGE}
+          {why === undefined ? null : (
+            <span className="block text-xs">{why}</span>
+          )}
+        </ProblemLine>
       ) : null}
       {outcome?.status === "failed" ? (
-        <Alert variant="destructive">
-          <AlertDescription>{REQUEST_FAILED_MESSAGE}</AlertDescription>
-        </Alert>
+        <ProblemLine>{REQUEST_FAILED_MESSAGE}</ProblemLine>
       ) : null}
     </div>
   )
@@ -308,11 +303,7 @@ export function BankAccounts({
       </p>
     )
   if (load.status === "error")
-    return (
-      <p role="alert" className="text-sm">
-        Could not read the bank accounts.
-      </p>
-    )
+    return <ProblemLine>Could not read the bank accounts.</ProblemLine>
 
   const { accounts, entities } = load
   const { label } = unassignedSummary(accounts)
@@ -349,9 +340,7 @@ export function BankAccounts({
         </p>
       )}
       {failedName === null ? null : (
-        <Alert variant="destructive">
-          <AlertDescription>{saveErrorMessage(failedName)}</AlertDescription>
-        </Alert>
+        <ProblemLine>{saveErrorMessage(failedName)}</ProblemLine>
       )}
       <ThingRows aria-label="Bank accounts">
         {shown.map((account) => (

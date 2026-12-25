@@ -2,8 +2,11 @@
 
 import { ChevronLeft, Plus } from "lucide-react"
 
-import type { GateInferenceCapabilities, InferenceVendor } from "@eido/schemas"
-import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
+import type {
+  GateInferenceCapabilities,
+  GateInferenceRoutes,
+  InferenceVendor,
+} from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { ReadProblem } from "@/components/day-section"
@@ -12,6 +15,7 @@ import { BucketList } from "@/components/inference-bucket-list"
 import { VendorKeys, type KeyNotice } from "@/components/inference-vendor-keys"
 import { InfoTip } from "@/components/info-tip"
 import { LoadingRows, UNREACHABLE } from "@/components/settings-parts"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   changedRows,
   listProblem,
@@ -32,6 +36,8 @@ export type SignState =
   | { phase: "idle" }
   | { phase: "signing" }
   | { phase: "refused"; message: string }
+  /** Another list came in force meanwhile. It is the one the edits are compared with now. */
+  | { phase: "stale" }
   | { phase: "saved" }
 
 export type KeyState = {
@@ -45,6 +51,8 @@ export type ReadyState = {
   status: "ready"
   capabilities: GateInferenceCapabilities
   /** The list as the gate holds it. */
+  inForce: GateInferenceRoutes
+  /** The same list as this page edits it. */
   saved: readonly DraftBucket[]
   /** The list as edited here, not live until saved. */
   draft: readonly DraftBucket[]
@@ -130,7 +138,7 @@ function SignBar({
         </strong>{" "}
         Not live until saved.
         {problem === undefined ? null : (
-          <span className="block text-destructive">{problem}</span>
+          <ProblemLine role={undefined}>{problem}</ProblemLine>
         )}
       </p>
       <Button
@@ -234,19 +242,18 @@ function Ready({
   return (
     <div className="@container flex flex-col gap-4">
       {state.sign.phase === "refused" ? (
-        <Alert role="none" variant="destructive">
-          <AlertDescription role="alert">{state.sign.message}</AlertDescription>
-          <AlertAction>
-            <Button
-              variant="outline"
-              className="min-h-11"
-              onClick={handlers.onSign}
-              disabled={problem !== undefined}
-            >
-              Retry
-            </Button>
-          </AlertAction>
-        </Alert>
+        <ReadProblem
+          text={state.sign.message}
+          onRetry={handlers.onSign}
+          disabled={problem !== undefined}
+        />
+      ) : null}
+      {state.sign.phase === "stale" ? (
+        <ProblemLine>
+          {dirty
+            ? "The routes changed somewhere else, so nothing was saved. Look at your change again."
+            : "The routes changed somewhere else. Your change is in them."}
+        </ProblemLine>
       ) : null}
       {state.sign.phase === "saved" && !dirty ? (
         <p role="status" className="rounded-xl border px-3 py-2 text-sm">

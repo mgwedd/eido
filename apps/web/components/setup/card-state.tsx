@@ -5,6 +5,7 @@ import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
 import { PRESS } from "@/components/setup/marks"
 import { CheckInTerminal } from "@/components/setup/terminal-command"
+import { ProblemLine } from "@/components/trace-lines"
 import { useLate, type LiveFailure } from "@/hooks/use-live"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 
@@ -39,9 +40,7 @@ function CardFailed({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <p role="alert" className="text-sm">
-        {SAYS[why]}
-      </p>
+      <ProblemLine>{SAYS[why]}</ProblemLine>
       {why === "expired" ? (
         <a
           href={expiredUnlockUrl(
@@ -55,7 +54,7 @@ function CardFailed({
         <>
           <CheckInTerminal />
           <Button variant="outline" onClick={onRetry} className={PRESS}>
-            Try again
+            Retry
           </Button>
         </>
       )}
@@ -70,9 +69,9 @@ function NotHeard({ since }: { since: number | null }) {
   const late = useLate(since, QUIET_MS)
   return late ? (
     <div className="flex flex-col gap-2 border-t pt-3">
-      <p role="alert" className="text-sm">
+      <ProblemLine>
         eido has not answered for a while. This shows the last it said.
-      </p>
+      </ProblemLine>
       <CheckInTerminal />
     </div>
   ) : null

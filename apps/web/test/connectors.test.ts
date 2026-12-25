@@ -119,12 +119,12 @@ describe("catalogRows", () => {
     expect(catalogRows([]).map((row) => row.name)).toEqual([
       "Gmail",
       "Google Drive",
-      "Proton Mail (Bridge)",
-      "Proton Calendar (invitations via Bridge)",
-      "SimpleFIN",
-      "Local folders",
+      "Proton Mail",
+      "Proton Calendar",
+      "Bank",
+      "Folders",
       "Things",
-      "Apple Calendar & Reminders",
+      "Apple Calendar",
       "Messages",
     ])
   })

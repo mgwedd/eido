@@ -6,6 +6,7 @@ import { Field, FieldError, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { PRESS } from "@/components/setup/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   readFields,
   refusedField,
@@ -136,9 +137,7 @@ function SettingForm({
         {line}
       </p>
       {state.status === "refused" && state.message !== undefined ? (
-        <p role="alert" className="text-sm text-destructive">
-          {state.message}
-        </p>
+        <ProblemLine>{state.message}</ProblemLine>
       ) : null}
     </form>
   )

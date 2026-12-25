@@ -3,7 +3,7 @@ import type { KeyObject } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
-import type { DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "node:sqlite"
 import { validateIntent } from "@eido/schemas"
 import type {
   GateAccessRules,
@@ -14,6 +14,7 @@ import type {
   GateFileRoots,
   Intent,
   GateAuditActor,
+  GateTapRequest,
 } from "@eido/schemas"
 import { accessHash, accessLayers, accessTable } from "./access/layers"
 import { issueNonce, verifyApproval } from "./approvals"
@@ -272,6 +273,20 @@ export function attendeeRecord(
  * A control DB with the mail, calendar, files and things fixtures pinned, and the policy loaded. The
  * sample event `evt-1` is stored with the owner as its only attendee.
  */
+let made: Uint8Array | undefined
+/** A new control database, copied from one: making each table again would take most of many tests. */
+function newControlDb(): DatabaseSync {
+  if (made === undefined) {
+    const first = openControlDb(":memory:")
+    made = first.serialize()
+    first.close()
+  }
+  const db = new DatabaseSync(":memory:")
+  db.deserialize(made)
+  db.exec("PRAGMA foreign_keys = ON")
+  return db
+}
+
 export function setup(
   connectors: readonly ConnectorManifest[] = [
     manifest("mail", MAIL_OPS),
@@ -282,7 +297,7 @@ export function setup(
   storedAttendees: StoredAttendees = attendeeRecord({ "evt-1": [OWNER] })
 ): Setup {
   const dataDir = mkdtempSync(join(tmpdir(), "eido-gate-"))
-  const db = openControlDb(":memory:")
+  const db = newControlDb()
   for (const connector of connectors) signedPin(db, connector)
   const options: PolicyOptions = {
     dataDir,
@@ -726,6 +741,15 @@ export function socketAddress(
     ? `\\\\.\\pipe\\eido-gate-${basename(dir)}-${name}`
     : join(dir, name)
 }
+
+/** What a tap on this step names while the owner has it on screen: the payload stored now. */
+export const shownNow = (db: DatabaseSync, id: string): GateTapRequest => ({
+  payloadHash: String(
+    db.prepare("SELECT payload_hash FROM intents WHERE id = ?").get(id)?.[
+      "payload_hash"
+    ] ?? "0".repeat(64)
+  ),
+})
 
 /** Enrols one passkey and answers with what signs an intent with it, as the owner's device does. */
 export function passkeyApprover(db: DatabaseSync): (id: string) => void {

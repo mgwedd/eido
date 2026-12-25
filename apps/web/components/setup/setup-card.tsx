@@ -17,6 +17,7 @@ import { Fold } from "@/components/setup/fold"
 import { Bullet, Headline, StepLine } from "@/components/setup/marks"
 import { useThingTitle, type ThingProps } from "@/components/things/context"
 import type { Mark } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useHeadingFocus } from "@/hooks/use-heading-focus"
 import { gentle, useLive } from "@/hooks/use-live"
 import { putDefaultsOff } from "@/hooks/use-access-review"
@@ -158,9 +159,9 @@ function StepView({
         )}
       </div>
       {undone === undefined ? null : (
-        <p role="alert" className="text-sm">
+        <ProblemLine>
           {undone.says} {undone.means}
-        </p>
+        </ProblemLine>
       )}
       {step.opens === undefined ? null : (
         <ul
@@ -527,11 +528,7 @@ export default function SetupCard({ params, size }: ThingProps) {
           }}
         />
       )}
-      {problem === null ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          {problem}
-        </p>
-      )}
+      {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
       <NotHeard since={live.missedSince} />
     </div>
   )

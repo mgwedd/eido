@@ -19,6 +19,7 @@ import {
   manifest,
   sample,
   setup,
+  shownNow,
   signedAccess,
   THINGS_OPS,
 } from "../test-fixtures"
@@ -77,6 +78,10 @@ const TODOS: Readonly<Record<string, string>> = {
 }
 
 function dataPlane(request: GateRequest): Promise<Reply> {
+  if (request.path === "/things/projects")
+    return Promise.resolve({ status: 200, body: { projects: [] } })
+  if (request.path === "/things/areas")
+    return Promise.resolve({ status: 200, body: { areas: [] } })
   const name = TODOS[request.path]
   const id = request.path.split("/").at(-1) ?? ""
   return Promise.resolve(
@@ -425,7 +430,9 @@ it("keeps a change that waited waiting once the owner edits it, where the rules 
   )
   expect(edited).toMatchObject({ ok: true, tier: "approval" })
   if (!edited.ok) throw new Error(edited.code)
-  expect(tapApproval(s.db, edited.intentId, new Date())).toMatchObject({
+  expect(
+    tapApproval(s.db, edited.intentId, shownNow(s.db, edited.intentId))
+  ).toMatchObject({
     ok: true,
   })
 })

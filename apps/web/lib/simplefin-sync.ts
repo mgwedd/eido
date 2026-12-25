@@ -123,7 +123,7 @@ export function syncLine(health: SimpleFinSyncHealth): string {
 }
 
 export const SYNC_OFFLINE_LINE = "Offline. Syncing needs your Mac."
-export const SYNCING_MESSAGE = "Syncing SimpleFIN…"
+export const SYNCING_MESSAGE = "Syncing…"
 
 export function syncedMessage(nextSyncAt: string | undefined): string {
   return nextSyncAt === undefined
@@ -138,7 +138,7 @@ export function dailyLimitMessage(nextSyncAt: string | undefined): string {
 }
 
 export const UNAVAILABLE_MESSAGE =
-  "SimpleFIN is paused or failing. Nothing was synced."
+  "Bank is paused or failing. Nothing was synced."
 export const SYNC_FAILED_MESSAGE = "Sync failed. Nothing was synced."
 export const REQUEST_FAILED_MESSAGE =
   "No answer from your Mac. Nothing was synced."

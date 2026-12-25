@@ -6,6 +6,7 @@ import {
   getAccess,
   narrowRoute,
   prepareAccessRoute,
+  switchedOnRoute,
 } from "./access/routes"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
@@ -273,6 +274,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
   { method: "GET", path: "/access", tier: "session" },
   { method: "POST", path: "/access/prepare", tier: "session" },
+  { method: "POST", path: "/access/prepare/tools", tier: "session" },
   { method: "POST", path: "/access/complete", tier: "signed" },
   { method: "POST", path: "/access/close", tier: "session" },
   { method: "POST", path: "/access/close/drops", tier: "session" },
@@ -571,6 +573,8 @@ function route(
       return getAccess(state, now)
     case "/access/prepare":
       return prepareAccessRoute(request, state)
+    case "/access/prepare/tools":
+      return switchedOnRoute(request, state)
     case "/access/complete":
       return completeAccessRoute(request, state, now)
     case "/access/close":

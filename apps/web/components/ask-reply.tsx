@@ -4,7 +4,6 @@ import * as React from "react"
 import Link from "next/link"
 import {
   Calendar,
-  CircleAlert,
   CircleCheck,
   FileText,
   Mail,
@@ -15,7 +14,6 @@ import type {
   AskSettingsProposal,
   GateFileRootsRequest,
 } from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import {
   Item,
@@ -28,11 +26,11 @@ import {
 import { Message, MessageContent } from "@eido/ui/components/message"
 import {
   Trace,
-  TraceDescription,
   TraceIcon,
   TraceLine,
   TraceTitle,
 } from "@eido/ui/components/trace"
+import { ChangeRows } from "@/components/access/access-bar"
 import { AskReply } from "@/components/ask-turn"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import {
@@ -40,8 +38,12 @@ import {
   ProposalReply,
   type OnProposed,
 } from "@/components/request-box"
-import { Dot } from "@/components/things/marks"
-import { RunningLine } from "@/components/trace-lines"
+import { ReadProblem } from "@/components/day-section"
+import { UNREACHABLE } from "@/components/settings-parts"
+import { Dot, type Mark } from "@/components/things/marks"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
+import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import {
   actionableFollowUps,
   MODEL_DOWN_TEXT,
@@ -51,14 +53,18 @@ import {
 import type { DroppedCheck } from "@/lib/ask-dropped"
 import {
   outcomeMessage,
-  proposalStrength,
+  proposalChange,
   signedOnCard,
+  type CardCeremony,
+  type ProposalChange,
   type SettingsProposalState,
+  type ToolLimitOutcome,
 } from "@/lib/ask-settings"
 import type { FoundItem } from "@/lib/ask-stream"
 import type { TurnState } from "@/lib/chat-log"
 import { formatSourceLabel } from "@/lib/documents"
 import { saveDraft } from "@/lib/file-roots-draft"
+import type { SettingChange } from "@/lib/settings-changes"
 import { thingHref, thingOf } from "@/lib/things"
 
 export type ProposalState = ProposalLoad | { status: "proposing" }
@@ -80,122 +86,231 @@ function ReviewFoldersLink({ request }: { request: GateFileRootsRequest }) {
 
 const LINK = "inline-flex min-h-11 items-center underline underline-offset-4"
 
-/**
- * How this change is confirmed; undefined until the setting in force was read. A change the gate
- * says opens something after all takes the passkey.
- */
-function useProposalStrength(
-  ceremony: AskSettingsProposal["ceremony"],
+const isDone = (
   state: SettingsProposalState | undefined
-): AccessConfirm | undefined {
-  const [strength, setStrength] = React.useState<AccessConfirm>()
+): state is Extract<ToolLimitOutcome, { status: "saved" | "closed" }> =>
+  state?.status === "saved" || state?.status === "closed"
+
+/**
+ * What the card's change does to the setting in force: undefined until that was read, then read
+ * again after anything that may have changed it. While the change is on its way and once it is
+ * made, what the owner confirmed stays.
+ */
+function useProposalChange(
+  ceremony: CardCeremony,
+  state: SettingsProposalState | undefined
+) {
+  const [change, setChange] = React.useState<ProposalChange>()
+  const [attempt, setAttempt] = React.useState(0)
+  const held = state?.status === "signing" || isDone(state)
+  const readAgain = () => setAttempt((n) => n + 1)
+  useSettingsChanged(readAgain)
+  useRefreshOnReturn(readAgain, { paused: held })
   React.useEffect(() => {
-    if (!signedOnCard(ceremony)) return
+    if (held) return
     const controller = new AbortController()
-    void proposalStrength(ceremony, controller.signal).then(
-      setStrength,
+    void proposalChange(ceremony, controller.signal).then(
+      (next) => {
+        if (!controller.signal.aborted) setChange(next)
+      },
       // Aborted on unmount; nothing to show.
       () => undefined
     )
     return () => controller.abort()
-  }, [ceremony])
-  return state?.status === "opens" ? "passkey" : strength
+  }, [ceremony, held, attempt])
+  return { change, readAgain }
 }
 
-/** A settings change waiting for the owner: a confirmation until it is signed, then a line that says so. */
+function Proposal({
+  title,
+  mark = "waits",
+  action,
+  footer,
+  children,
+}: {
+  title: string
+  mark?: Mark
+  action?: React.ReactNode
+  footer?: React.ReactNode
+  children?: React.ReactNode
+}) {
+  return (
+    <Item variant="outline" className="items-start">
+      <ItemMedia className="mt-1">
+        <Dot mark={mark} />
+      </ItemMedia>
+      <ItemContent className="min-w-0 basis-48 gap-2">
+        <ItemTitle className="line-clamp-none">
+          <h3 className="min-w-0 break-words">{title}</h3>
+        </ItemTitle>
+        {children}
+      </ItemContent>
+      {action && <ItemActions>{action}</ItemActions>}
+      {footer && <ItemFooter>{footer}</ItemFooter>}
+    </Item>
+  )
+}
+
+const CEREMONY_TITLES: Readonly<Record<CardCeremony["target"], string>> = {
+  "inference-routes": thingOf("model").title,
+  "settings-tools": "Settings tools",
+}
+
+/** What confirming the change came to, when it did not save it. */
+function endedLine(
+  state: SettingsProposalState | undefined,
+  changes: readonly SettingChange[]
+) {
+  if (state === undefined || state.status === "signing") return undefined
+  const { role, text } = outcomeMessage(state)
+  if (state.status === "opens")
+    return (
+      <ProblemLine>
+        {`This opens something, so it needs your passkey: ${changes.map(({ name }) => name).join(", ")}. Nothing changed.`}
+      </ProblemLine>
+    )
+  return role === "alert" ? (
+    <ProblemLine>{text}</ProblemLine>
+  ) : (
+    <OutcomeLine>{text}</OutcomeLine>
+  )
+}
+
+/**
+ * A settings change this card signs: a confirmation until it is made, then a line that says so.
+ * Its words come from the list to sign and the one in force, never from core, and nothing can be
+ * confirmed while either is not known or the one in force is not the one the change was made from.
+ */
 function SettingsConfirmation({
-  proposal,
+  ceremony,
   state,
   busy,
   onSign,
 }: {
-  proposal: AskSettingsProposal
+  ceremony: CardCeremony
   state: SettingsProposalState | undefined
   busy: boolean
   onSign: (strength: AccessConfirm) => void
 }) {
-  const { ceremony } = proposal
-  const strength = useProposalStrength(ceremony, state)
-  const ended =
-    state === undefined || state.status === "signing"
-      ? undefined
-      : outcomeMessage(state)
-  if ((state?.status === "saved" || state?.status === "closed") && ended)
+  const { change, readAgain } = useProposalChange(ceremony, state)
+  const title = CEREMONY_TITLES[ceremony.target]
+  const changes = change?.status === "ready" ? change.changes : []
+  const signing = state?.status === "signing"
+  if (isDone(state))
     return (
       <Trace>
         <TraceLine className="items-start">
           <TraceIcon className="mt-0.5">
             <CircleCheck />
           </TraceIcon>
-          <span className="flex min-w-0 flex-wrap gap-x-2">
-            <TraceTitle role={ended.role} className="text-foreground">
-              {ended.text}
+          <span className="flex min-w-0 flex-col gap-y-1">
+            <TraceTitle role="status" className="text-foreground">
+              {outcomeMessage(state).text}
             </TraceTitle>
-            <TraceDescription className="min-w-0 shrink text-muted-foreground">
-              {proposal.what}: {proposal.to}
-            </TraceDescription>
+            <div className="text-muted-foreground">
+              <ChangeRows rows={changes} />
+            </div>
           </span>
         </TraceLine>
       </Trace>
     )
+  if (state?.status === "stale" || change?.status === "stale")
+    return (
+      <Proposal title={title} mark="stopped">
+        <ProblemLine>This setting changed since. Ask again.</ProblemLine>
+      </Proposal>
+    )
+  switch (change?.status) {
+    case undefined:
+      return (
+        <Proposal title={title}>
+          <RunningLine label={signing ? "Signing…" : "Reading the setting…"} />
+        </Proposal>
+      )
+    case "same":
+      return (
+        <Proposal title={title} mark="so">
+          <OutcomeLine icon={<CircleCheck />}>It is so already.</OutcomeLine>
+        </Proposal>
+      )
+    case "unread":
+      return (
+        <Proposal title={title}>
+          <ReadProblem
+            text={
+              change.outcome.status === "expired"
+                ? outcomeMessage(change.outcome).text
+                : change.outcome.status === "unreachable"
+                  ? UNREACHABLE
+                  : "This setting could not be read."
+            }
+            onRetry={readAgain}
+          />
+        </Proposal>
+      )
+    case "ready": {
+      const strength = state?.status === "opens" ? "passkey" : change.strength
+      return (
+        <Proposal
+          title={title}
+          action={
+            <ConfirmButton
+              className="min-h-11"
+              strength={strength}
+              action={strength === "tap" ? "Turn off" : "Sign"}
+              disabled={busy}
+              busy={signing}
+              onConfirm={() => onSign(strength)}
+            />
+          }
+          footer={
+            signing ? (
+              <RunningLine
+                label={strength === "tap" ? "Saving…" : "Signing…"}
+              />
+            ) : (
+              endedLine(state, changes)
+            )
+          }
+        >
+          <ChangeRows rows={changes} />
+        </Proposal>
+      )
+    }
+  }
+}
+
+/** A settings change that is reviewed and signed where that setting lives. */
+function ProposalElsewhere({
+  proposal: { what, from, to },
+  ceremony,
+}: {
+  proposal: AskSettingsProposal
+  ceremony: Exclude<AskSettingsProposal["ceremony"], CardCeremony>
+}) {
   return (
-    <Item variant="outline" className="items-start">
-      <ItemMedia className="mt-1">
-        <Dot mark="waits" />
-      </ItemMedia>
-      <ItemContent className="min-w-0 basis-48 gap-2">
-        <ItemTitle className="line-clamp-none">
-          <h3 className="min-w-0 break-words">{proposal.what}</h3>
-        </ItemTitle>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-          <dt className="text-muted-foreground">From</dt>
-          <dd className="break-words">{proposal.from}</dd>
-          <dt className="text-muted-foreground">To</dt>
-          <dd className="break-words">{proposal.to}</dd>
-        </dl>
-      </ItemContent>
-      <ItemActions>
-        {ceremony.purpose === "manifest.pin" ? (
+    <Proposal
+      title={what}
+      action={
+        ceremony.purpose === "manifest.pin" ? (
           <Link
             href={thingHref("connections", { connector: ceremony.target })}
             className={LINK}
           >
             Review in {thingOf("connections").title}
           </Link>
-        ) : ceremony.target === "file-roots" ? (
-          <ReviewFoldersLink request={ceremony.payload} />
         ) : (
-          <ConfirmButton
-            className="min-h-11"
-            strength={strength ?? "passkey"}
-            action={strength === "tap" ? "Turn off" : "Sign"}
-            disabled={busy || strength === undefined}
-            busy={state?.status === "signing"}
-            onConfirm={() => onSign(strength ?? "passkey")}
-          />
-        )}
-      </ItemActions>
-      {(state?.status === "signing" || ended) && (
-        <ItemFooter>
-          {ended ? (
-            <TraceLine
-              role={ended.role}
-              status={ended.role === "alert" ? "error" : undefined}
-              className="items-start"
-            >
-              <TraceIcon className="mt-0.5">
-                <CircleAlert />
-              </TraceIcon>
-              <TraceTitle className="whitespace-normal">
-                {ended.text}
-              </TraceTitle>
-            </TraceLine>
-          ) : (
-            <RunningLine label={strength === "tap" ? "Saving…" : "Signing…"} />
-          )}
-        </ItemFooter>
-      )}
-    </Item>
+          <ReviewFoldersLink request={ceremony.payload} />
+        )
+      }
+    >
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="text-muted-foreground">From</dt>
+        <dd className="break-words">{from}</dd>
+        <dt className="text-muted-foreground">To</dt>
+        <dd className="break-words">{to}</dd>
+      </dl>
+    </Proposal>
   )
 }
 
@@ -246,14 +361,9 @@ function FollowUp({
       {proposal?.status === "proposing" && <RunningLine label="Proposing…" />}
       {proposal?.status === "error" && (
         <>
-          <TraceLine role="alert" status="error" className="items-start">
-            <TraceIcon className="mt-0.5">
-              <CircleAlert />
-            </TraceIcon>
-            <TraceTitle className="whitespace-normal">
-              Not sure this went through. Check before you ask again.
-            </TraceTitle>
-          </TraceLine>
+          <ProblemLine>
+            Not sure this went through. Check before you ask again.
+          </ProblemLine>
           <Link href={thingHref("done")} className={LINK}>
             {thingOf("done").title}
           </Link>
@@ -287,31 +397,33 @@ function Dropped({
   if (shown === "checking")
     return <RunningLine label="Connection dropped. Looking for the answer…" />
   return (
-    <Alert role={shown === "working" ? "status" : "alert"}>
-      <AlertDescription>
-        <p>{DROPPED_MESSAGE[shown]}</p>
-        <div className="flex flex-wrap gap-2">
-          {shown !== "missing" && (
-            <Button
-              variant="outline"
-              className="min-h-11"
-              disabled={offline}
-              onClick={onCheck}
-            >
-              Check again
-            </Button>
-          )}
+    <div className="flex flex-col gap-2">
+      {shown === "working" ? (
+        <OutcomeLine>{DROPPED_MESSAGE[shown]}</OutcomeLine>
+      ) : (
+        <ProblemLine>{DROPPED_MESSAGE[shown]}</ProblemLine>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {shown !== "missing" && (
           <Button
             variant="outline"
             className="min-h-11"
             disabled={offline}
-            onClick={onAskAgain}
+            onClick={onCheck}
           >
-            Ask again
+            Check again
           </Button>
-        </div>
-      </AlertDescription>
-    </Alert>
+        )}
+        <Button
+          variant="outline"
+          className="min-h-11"
+          disabled={offline}
+          onClick={onAskAgain}
+        >
+          Ask again
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -407,15 +519,24 @@ function AnswerActions({
           aria-label="Settings proposals"
           className="flex flex-col gap-3"
         >
-          {result.proposals.map((proposal, index) => (
-            <SettingsConfirmation
-              key={index}
-              proposal={proposal}
-              state={settings[index]}
-              busy={busy}
-              onSign={(strength) => onSign(index, strength)}
-            />
-          ))}
+          {result.proposals.map((proposal, index) => {
+            const { ceremony } = proposal
+            return signedOnCard(ceremony) ? (
+              <SettingsConfirmation
+                key={index}
+                ceremony={ceremony}
+                state={settings[index]}
+                busy={busy}
+                onSign={(strength) => onSign(index, strength)}
+              />
+            ) : (
+              <ProposalElsewhere
+                key={index}
+                proposal={proposal}
+                ceremony={ceremony}
+              />
+            )
+          })}
         </section>
       )}
       {followUps.length > 0 && (
@@ -483,22 +604,14 @@ export function TurnReply({
       return (
         <Message>
           <MessageContent>
-            <Alert variant="destructive">
-              <AlertDescription>
-                <p>
-                  {turn.reason === "busy"
-                    ? MODEL_DOWN_TEXT
-                    : "eido couldn't answer this."}
-                </p>
-                <Button
-                  variant="outline"
-                  className="min-h-11 self-start"
-                  onClick={onRetry}
-                >
-                  Retry
-                </Button>
-              </AlertDescription>
-            </Alert>
+            <ReadProblem
+              text={
+                turn.reason === "busy"
+                  ? MODEL_DOWN_TEXT
+                  : "eido couldn't answer this."
+              }
+              onRetry={onRetry}
+            />
             {/* The words may have been a request, and a to-do needs no model. */}
             <KeepAsTodo request={turn.question} onProposed={onProposed} />
           </MessageContent>

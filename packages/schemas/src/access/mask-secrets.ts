@@ -1,5 +1,22 @@
-import { MONTH, foldText, placesOf, sentences } from "./mask-text"
+import {
+  BARE_LINK,
+  MONTH,
+  foldText,
+  latinLetters,
+  placesOf,
+  sentences,
+} from "./mask-text"
 import type { Span } from "./mask-text"
+import {
+  ABROAD_WORD,
+  NAMES_SECRET,
+  askedFor,
+  namedElsewhere,
+  toldIn,
+} from "./mask-told"
+import type { Told } from "./mask-told"
+
+export { askedFor, filedAs } from "./mask-told"
 
 // Passwords, sign-in codes, keys and links that sign someone in (ADR 0023). They are found whatever
 // the owner set. Every pattern here runs on text anyone can send, so none may backtrack without a
@@ -25,7 +42,7 @@ const PASS_NAME = `(?:pass ?(?:word|code|phrase)s?|passwd|${ALONE}(?:pwd|pw))`
 const PHRASE_NAME = `${ALONE}(?:recovery|seed) (?:key|phrase|words?)`
 const KEY_NAME = `${ALONE}(?:pin|cvv2?|cvc2?|secret|token|(?:api|access|wi-?fi|network|security)[ _-]?key)`
 /** What stands between a password's name and the password. */
-const SIGN = `(?:\\s*(?:(?:is|are|was)(?![\\p{L}\\p{N}])|[:=|\\u2013\\u2014-])|['\\u2019]s(?=\\s)|(?:\\s+|(?<=\\s))(?:(?:will|should) be|(?:(?:is|was|has been|got) )?(?:set|reset|changed|updated) to)(?=\\s))`
+const SIGN = `(?:\\s*(?:(?:is|are|was)(?![\\p{L}\\p{N}])|[-=]{1,3}>|[:=|\\u2013\\u2014\\u2192\\u21D2\\u279C-])|['\\u2019]s(?=\\s)|(?:\\s+|(?<=\\s))(?:(?:will|should) be|(?:(?:is|was|has been|got) )?(?:set|reset|changed|updated) to)(?=\\s))`
 const saidIs = (names: string, before: string): RegExp =>
   new RegExp(
     `(?:${names})${ENDS}[*_"'\`]{0,3}(?:\\s+(?:${before})\\s+(?=\\S)[^\\n:=]{0,40}?)?${SIGN}{1,20}\\s*(?:(?:still|now|just|currently)\\s+)?(?=\\S)`,
@@ -110,7 +127,7 @@ const QUOTES: Readonly<Record<string, string>> = {
 const ABOUT_SECRET =
   /^(?:(?:the same|not (?:right|correct|working|valid|safe)|wrong|right|correct|incorrect|invalid|expired|required|needed|missing|different|safe|secure|weak|strong|reset|changed|gone|stored|saved|hidden|sent|kept|encrypted)(?:(?=\s{0,20}(?:[.,;:!?)]{1,20}(?:\s|$)|\n|$))|\s(?:to|by|for|in|on|at|with|every|when|before|after|until|from|again)(?=[\s.,;:!?)]|$))|(?:working|something|somewhere|what|whatever|never|about)(?=[.,;:!?)]{0,20}(?:$|\s{1,20}(?:$|(?:i|you|we|they|he|she|it|the|a|an|that|this|to|is|was|be|been|sent|shared|stored|shown|given|asked|else|like|and|but|or|as|again|now|yesterday|today)\b))))/iu
 /** The sign before a value says that it is one, whatever the word is. */
-const SAID_WITH_SIGN = /[:=|]\s*$/u
+const SAID_WITH_SIGN = /[:=|>\u2192\u21D2\u279C]\s*$/u
 
 const PASSWORD_WORD =
   /\b(?:pass ?(?:word|code|phrase)s?|passwd|pwd|pin|(?:recovery|seed) (?:key|phrase|words?)|log[- ]?in|combination)\b/iu
@@ -158,7 +175,7 @@ const KEYS: readonly RegExp[] = [
 export const HIDDEN = "[hidden]"
 const HIDDEN_BEFORE = /^\[hidden\](?=[\s.,;:!?)]|$)/u
 
-type Said = Span & { said: string; value: string }
+type Said = Told
 
 /** How much of `rest`, which starts with `word`, is the password that `said` points at. */
 function secretLength(said: string, rest: string, word: string): number {
@@ -193,8 +210,6 @@ function secretsSaid(text: string): Said[] {
       const start = index + match.length
       const rest = text.slice(start, start + 300)
       const [word = ""] = /^\S+/u.exec(rest) ?? []
-      // Hidden before, so what follows is not a part of it.
-      if (HIDDEN_BEFORE.test(rest)) return []
       if (
         (ABOUT_SECRET.test(rest) && !SAID_WITH_SIGN.test(match)) ||
         ((pattern === SAID_BESIDE || pattern === SAID_LISTED) &&
@@ -209,20 +224,26 @@ function secretsSaid(text: string): Said[] {
     })
   )
   const whole = [...SECRET_REST, ...SAID_BEFORE].flatMap((pattern) =>
-    [...text.matchAll(pattern)].flatMap(
-      ({ 0: match, 1: value = "", index }) => {
-        if (HIDDEN_BEFORE.test(value)) return []
-        const start =
-          index +
-          (SAID_BEFORE.includes(pattern)
-            ? match.indexOf(value)
-            : match.lastIndexOf(value))
-        return [{ start, end: start + value.length, said: match, value }]
-      }
-    )
+    [...text.matchAll(pattern)].map(({ 0: match, 1: value = "", index }) => {
+      const start =
+        index +
+        (SAID_BEFORE.includes(pattern)
+          ? match.indexOf(value)
+          : match.lastIndexOf(value))
+      return { start, end: start + value.length, said: match, value }
+    })
   )
   return said.concat(whole)
 }
+
+/**
+ * Every password a text tells, in one way or another. One that was hidden before is none, and what
+ * follows it is not a part of it.
+ */
+const tellings = (text: string, under: string): Said[] =>
+  [...secretsSaid(text), ...toldIn(text, under)].filter(
+    ({ start, end }) => !HIDDEN_BEFORE.test(text.slice(start, end))
+  )
 
 /** Keys in their own lines, each to its last line, or to the end of the text without one. */
 function keyBlocks(text: string): Span[] {
@@ -242,12 +263,19 @@ function keyBlocks(text: string): Span[] {
 
 /** Links to a page of something, which is opened by an account and not by its long id. */
 const PAGE_LINK =
-  /^https?:\/\/(?:(?:docs|drive|calendar|maps)\.google\.com|www\.google\.com\/(?:maps|search|travel|calendar)|maps\.app\.goo\.gl|claude\.ai|(?:gist\.)?github\.com|(?:www\.)?notion\.(?:so|com)|[a-z0-9-]{1,63}\.slack\.com\/archives|linear\.app|(?:www\.)?figma\.com|[a-z0-9-]{1,63}\.atlassian\.net|(?:www\.)?youtube\.com(?!\/redirect)|youtu\.be)[/?]/iu
+  /^(?:https?:\/\/)?(?:(?:docs|drive|calendar|maps)\.google\.com|www\.google\.com\/(?:maps|search|travel|calendar)|maps\.app\.goo\.gl|claude\.ai|(?:gist\.)?github\.com|(?:www\.)?notion\.(?:so|com)|[a-z0-9-]{1,63}\.slack\.com\/archives|linear\.app|(?:www\.)?figma\.com|[a-z0-9-]{1,63}\.atlassian\.net|(?:www\.)?youtube\.com(?!\/redirect)|youtu\.be)[/?]/iu
 /** What a link that signs someone in says of itself, also on one of those sites. */
 const SIGNS_IN =
-  /(?<![a-z])(?:sign[-_]?(?:in|on)(?!g)|log[-_]?(?:in|on)|reset|join\/)|verif|magic|passw|token(?!iz)|invit|activat|confirm|oauth|\/private-|^https?:\/\/[^/]+\/(?:auth|sso)\/|[?&#;][\w-]{0,30}(?:code|key|sig|signature|secret|auth|pwd|ot[pc]|tok|tk|ticket|jwt|sid|session(?:[-_]?id)?)=/iu
+  /(?<![a-z])(?:sign[-_]?(?:in|on)(?!g)|log[-_]?(?:in|on)|reset|join\/)|verif|magic|passw|token(?!iz)|invit|activat|confirm|oauth|\/private-|^(?:https?:\/\/)?[^/]+\/(?:auth|sso)\/|[?&#;][\w-]{0,30}(?:code|key|sig|signature|secret|auth|pwd|ot[pc]|tok|tk|ticket|jwt|sid|session(?:[-_]?id)?)=/iu
+
+/** The part of such a link before one that is too short to tell by itself. */
+const SIGN_IN_PART =
+  /^(?:reset|log-?in|sign-?in|signin|magic|verify|confirm|activate|auth|token|password)[\w-]{0,20}$/iu
 
 const LINK = /\bhttps?:\/\/[^\s<>"']+/giu
+/** Every link in a text, with "https://" or without. */
+const linksIn = (text: string): Span[] =>
+  [LINK, BARE_LINK].flatMap((pattern) => placesOf(text, pattern))
 const isPageLink = (link: string): boolean =>
   PAGE_LINK.test(link) && !SIGNS_IN.test(link) && !link.includes("|")
 
@@ -262,20 +290,25 @@ function isPageTitle(run: string): boolean {
   )
 }
 
-/** Links with a long random part, which sign someone in or reset something. */
+/** Whether a part of a link is random: long, or short after one that says what it is for. */
+const isRandomPart = (link: string, part: string, before: string): boolean =>
+  /\d/u.test(part) &&
+  ((part.match(/[\w-]{16,}/gu) ?? []).some(
+    (run) => SIGNS_IN.test(link) || !isPageTitle(run)
+  ) ||
+    (/^(?=.{0,80}\p{L})[\w-]{6,}$/u.test(part) && SIGN_IN_PART.test(before)))
+
+/** Links with a random part, which sign someone in or reset something. */
 const signInLinks = (text: string): Span[] =>
-  placesOf(text, LINK).filter(({ start, end }) => {
-    const link = text.slice(start, end)
+  linksIn(text).filter(({ start, end }) => {
+    // The dot after a link ends the sentence.
+    const link = text.slice(start, end).replace(/[.,;:!?)]{1,5}$/u, "")
     return (
       !isPageLink(link) &&
       link
         .split(/[/?&=]/u)
-        .some(
-          (part) =>
-            /\d/u.test(part) &&
-            (part.match(/[\w-]{16,}/gu) ?? []).some(
-              (run) => SIGNS_IN.test(link) || !isPageTitle(run)
-            )
+        .some((part, index, parts) =>
+          isRandomPart(link, part, parts[index - 1] ?? "")
         )
     )
   })
@@ -308,18 +341,20 @@ function secretsBeside(text: string, under: string): Span[] {
   for (const pattern of PLAIN_FIGURES)
     for (const { start, end } of placesOf(text, pattern))
       plain.fill(1, start, end)
-  for (const { start, end } of placesOf(text, LINK))
-    if (isPageLink(text.slice(start, end))) plain.fill(1, start, end)
+  // A word in the address of a page says nothing of the numbers beside it.
+  let words = text
+  for (const { start, end } of linksIn(text))
+    if (isPageLink(text.slice(start, end))) {
+      plain.fill(1, start, end)
+      words = words.slice(0, start) + " ".repeat(end - start) + words.slice(end)
+    }
   const titled = SECRET_WORD.test(under)
   // The value often stands on the line after the word.
   let before = false
   const codedAbove = CODE_WORD.test(under)
   let coded = codedAbove
   for (const { at, text: part } of parts) {
-    // A word in the address of a page says nothing of the numbers beside it.
-    const here = SECRET_WORD.test(
-      part.replace(LINK, (link) => (isPageLink(link) ? " " : link))
-    )
+    const here = SECRET_WORD.test(words.slice(at, at + part.length))
     const codedHere = codedAbove || CODE_WORD.test(part)
     if (titled || here || before)
       for (const { 0: match, index } of part.matchAll(SECRET_VALUE)) {
@@ -418,12 +453,18 @@ const itemValues = new WeakMap<MaskedItem, readonly string[]>()
 export function secretsOf(item: MaskedItem): readonly string[] {
   const known = itemValues.get(item)
   if (known !== undefined) return known
-  const values = item.flatMap(({ text, under = "" }) =>
-    // Folding can join a password to the word before it, so the text as given is read too.
-    [...new Set([foldText(text), text])].flatMap((form) =>
-      valuesOf(form, secretsIn(form, foldText(under)))
+  const values = item
+    .flatMap(({ text, under = "" }) =>
+      // Folding can join a password to the word before it, so the text as given is read too.
+      [...new Set([foldText(text), text])]
+        .map(latinLetters)
+        .flatMap((form) =>
+          valuesOf(form, secretsIn(form, latinLetters(foldText(under))))
+        )
     )
-  )
+    .concat(
+      namedElsewhere(item.map(({ text }) => latinLetters(foldText(text))))
+    )
   const each = [...new Set(values.map((value) => foldText(value)))]
   itemValues.set(item, each)
   return each
@@ -499,7 +540,7 @@ function repeats(
 /** Every secret a text gives away by itself, or under its title. They can overlap. */
 const secretsIn = (text: string, under: string): Span[] =>
   [
-    secretsSaid(text).flatMap((said) => readings(text, said)),
+    tellings(text, under).flatMap((said) => readings(text, said)),
     signInLinks(text),
     keyBlocks(text),
     ...KEYS.map((pattern) => placesOf(text, pattern)),
@@ -507,18 +548,20 @@ const secretsIn = (text: string, under: string): Span[] =>
   ].flat()
 
 /**
- * Every secret in a folded text, in order. Those that overlap or touch are one. `given` are the
+ * Every secret in a folded text, in order. Those that overlap or touch are one. `known` are the
  * passwords the rest of its item gives away.
  */
 export function findSecrets(
-  text: string,
-  under: string,
-  given: readonly string[] = []
+  given: string,
+  title: string,
+  known: readonly string[] = []
 ): Span[] {
+  const text = latinLetters(given)
+  const under = latinLetters(title)
   const found = secretsIn(text, under)
   const joined: Span[] = []
   for (const { start, end } of found
-    .concat(repeats(text, found, given))
+    .concat(repeats(text, found, known.map(latinLetters)))
     .sort((a, b) => a.start - b.start)) {
     const last = joined.at(-1)
     if (last !== undefined && start <= last.end)
@@ -528,39 +571,20 @@ export function findSecrets(
   return joined
 }
 
-const OTHER_CODES =
-  /\b(?:zip|area|post(?:al)?|country|dress|source) codes?\b|\bcode (?:review|freeze|change|base)s?\b/giu
+const NAMED = new RegExp(
+  `${SECRET_WORD.source}|${PASS_NAME}|(?:${KEY_NAME}|${ALONE}(?:private[ _-]?key|bearer))${ENDS}|${NAMES_SECRET}`,
+  "iu"
+)
 
 /**
- * What an answer stands under: the question, without the codes in it that are no secret. "What is
- * the wifi password?" over a bare word says that the word is one.
+ * Whether a text speaks of a password, a PIN, a code or a sign-in at all, given or only asked for,
+ * in any language the finder knows. What gives one away can stand in another text, or in words the
+ * finder does not know, so where a text must hold none this asks more than `findPrivate` does.
  */
-export const askedFor = (question: string): string =>
-  question.replace(OTHER_CODES, " ")
-
-/** A name such as "Passwords" or "Wifi codes", and not one such as "Change passwords". */
-const NAMES_SECRETS =
-  /^(?!(?:change|check|clean|fix|forgot|lost|migrate|move|new|reset|rotate|set|sort|update|zip|area|postal) )(?:[\p{L}\p{N}-]{1,20} ){0,2}(?:pass ?(?:word|code|phrase)s?|pins?|codes|logins|credentials)(?: (?:and )?(?:pass ?(?:word|code|phrase)s?|pins?|codes|logins))?$/iu
-
-/**
- * What the title of an item stands under, from the names it is filed under: in a list named
- * "Passwords" the title may be one, but not in "Okta login team".
- */
-export const filedAs = (
-  ...names: readonly (string | null | undefined)[]
-): string =>
-  names
-    .map((name) => foldText(name ?? "").trim())
-    .filter((name) =>
-      // "Dana's passwords (home)" is one as well.
-      NAMES_SECRETS.test(
-        name
-          .replace(/\([^()]{0,100}\)|['\u2019]s\b/gu, " ")
-          .replace(/[^\p{L}\p{N}-]+/gu, " ")
-          .trim()
-      )
-    )
-    .join("\n")
+export const mentionsSecret = (text: string): boolean =>
+  [text, foldText(text)].some((form) =>
+    NAMED.test(askedFor(latinLetters(form)))
+  )
 
 const PASSWORD_SAID =
   /\b(?:pass(?: ?(?:word|code|phrase)|wd)|pwd?|recovery (?:key|phrase)|seed phrase)\b/iu
@@ -581,10 +605,11 @@ const isAside = (said: string, value: string): boolean =>
  */
 export function holdsPassword(raw: string): boolean {
   return [...new Set([raw, foldText(raw)])]
-    .flatMap(secretsSaid)
+    .map(latinLetters)
+    .flatMap((text) => tellings(text, ""))
     .some(
       ({ said, value }) =>
-        PASSWORD_SAID.test(said) &&
+        (PASSWORD_SAID.test(said) || ABROAD_WORD.test(said)) &&
         !NOT_A_PASSWORD.test(value) &&
         !ABOUT_PASSWORDS.test(said) &&
         !isAside(said, value) &&

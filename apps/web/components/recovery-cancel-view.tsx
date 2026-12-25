@@ -16,6 +16,7 @@ import {
 } from "@/components/recovery-window"
 import { useThingTitle } from "@/components/things/context"
 import { Dot, ThingRow } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { loadCredentialStatus } from "@/lib/auth/unlock"
 import { RECOVERY_POLL_MS, cancelRecovery, recoveryPhase } from "@/lib/recovery"
@@ -101,11 +102,7 @@ function RecoveryCancelCard({
         ) : null}
       </div>
 
-      {error !== null ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
 
       {state.status === "failed" ? (
         <ReadProblem

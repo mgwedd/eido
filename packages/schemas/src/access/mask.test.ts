@@ -4,7 +4,6 @@ import {
   askedFor,
   filedAs,
   findPrivate,
-  flaggedText,
   foldText,
   holdsPassword,
   maskText,
@@ -23,11 +22,6 @@ const mask = (
   hide: MaskOptions["hide"] = [],
   names: string[] = []
 ) => maskedText(maskText(text, { hide, names, terms }))
-/** Only what goes whatever the owner set. */
-const hideSecrets = (
-  text: string,
-  part: Pick<MaskOptions, "under" | "item"> = {}
-) => maskedText(maskText(text, { hide: [], terms, ...part }))
 
 /** Put together here, so the check for committed passwords does not take it for one. */
 const SIGN_IN = ["dana", "lanternmoss"].join(":")
@@ -149,7 +143,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["The password is ab|kestrel", "kestrel"],
     [`https://${SIGN_IN}@a.example/ and lanternmoss again`, "lanternmoss"],
   ])("%s", (text, secret) => {
-    const shown = hideSecrets(text)
+    const shown = mask(text)
     expect(shown).not.toContain(secret)
     expect(shown).toContain("[hidden]")
   })
@@ -164,8 +158,10 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
       "horse battery",
     ],
   ])("under the title %s", (under, text, secret) => {
-    expect(hideSecrets(text)).toContain(secret)
-    expect(hideSecrets(text, { under })).not.toContain(secret)
+    expect(mask(text)).toContain(secret)
+    expect(
+      maskedText(maskText(text, { hide: [], terms, under }))
+    ).not.toContain(secret)
   })
 
   it.each([
@@ -197,10 +193,10 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "invariant: hides a password in every part of an item, %j over %j",
     (title, text) => {
       const item = [{ text: title }, { text, under: title }]
-      const options = { item }
+      const options = { hide: [], terms, item }
       const parts = [
-        hideSecrets(title, options),
-        hideSecrets(text, { ...options, under: title }),
+        maskedText(maskText(title, options)),
+        maskedText(maskText(text, { ...options, under: title })),
       ]
       expect(parts.join("\n")).not.toMatch(/velvetharbor|482913/i)
     }
@@ -208,8 +204,9 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
 
   it("invariant: hides a password said again without the words after it", () => {
     expect(
-      hideSecrets(
-        "The wifi password is velvetharbor for the cabin.\nI told Ada velvetharbor too."
+      mask(
+        "The wifi password is velvetharbor for the cabin.\nI told Ada velvetharbor too.",
+        []
       )
     ).not.toContain("velvetharbor")
   })
@@ -225,7 +222,9 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["reset bank password", "reset bank password\n\nBring the badge."],
   ])("leaves the title %j alone over %j", (title, text) => {
     const item = [{ text: title }, { text, under: title }]
-    expect(hideSecrets(title, { item })).toBe(title)
+    expect(maskText(title, { hide: [], terms, item })).toEqual([
+      { text: title },
+    ])
   })
 
   it.each([
@@ -233,7 +232,9 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["What are the login team's plans?", "Dana leads it in 2027 [M2]."],
     ["What is the zip code of the cabin?", "It is 12565."],
   ])("leaves the answer to %j alone", (question, answer) => {
-    expect(hideSecrets(answer, { under: askedFor(question) })).toBe(answer)
+    expect(
+      maskText(answer, { hide: [], terms, under: askedFor(question) })
+    ).toEqual([{ text: answer }])
   })
 
   it.each([
@@ -243,16 +244,16 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "Has the wifi password changed, and what is it now?",
     "What is the zip code, and the login?",
   ])("invariant: hides a bare word that answers %j", (question) => {
-    expect(hideSecrets("october", { under: askedFor(question) })).toBe(
-      "[hidden]"
-    )
+    expect(
+      maskText("october", { hide: [], terms, under: askedFor(question) })
+    ).toEqual([{ hidden: "secret" }])
   })
 
   it.each([
     "The secret of good bread is patience.",
     "Forgot your password? It's easy to reset it here.",
   ])("leaves %j alone", (text) => {
-    expect(hideSecrets(text, {})).toBe(text)
+    expect(maskText(text, { hide: [], terms })).toEqual([{ text }])
   })
 
   it.each([
@@ -261,29 +262,35 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "password/velvetharbor",
   ])("invariant: hides the title %j said again in the text", (title) => {
     const item = [{ text: title }, { text: title, under: title }]
-    expect(hideSecrets(title, { item, under: title })).not.toContain(
-      "velvetharbor"
-    )
+    expect(
+      maskedText(maskText(title, { hide: [], terms, item, under: title }))
+    ).not.toContain("velvetharbor")
   })
 
   it("hides a plain word under a title that says it is a password", () => {
-    expect(hideSecrets("october", { under: "Wifi password" })).toBe("[hidden]")
+    expect(
+      maskText("october", { hide: [], terms, under: "Wifi password" })
+    ).toEqual([{ hidden: "secret" }])
   })
 
   it.each(["Yes.", "No", "Never."])(
     "leaves the plain answer %j to a question about a password",
     (answer) => {
       expect(
-        hideSecrets(answer, {
+        maskText(answer, {
+          hide: [],
+          terms,
           under: askedFor("Did Dana change the wifi password?"),
         })
-      ).toBe(answer)
+      ).toEqual([{ text: answer }])
     }
   )
 
   it("leaves a sentence under such a title", () => {
     const text = "Ask Dana, who set it up. It is on the router."
-    expect(hideSecrets(text, { under: "Wifi password" })).toBe(text)
+    expect(
+      maskedText(maskText(text, { hide: [], terms, under: "Wifi password" }))
+    ).toBe(text)
   })
 
   it.each([
@@ -302,7 +309,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "Please reset your password to continue.",
     "Boarding pass: seat near the window.",
   ])("does not take part of this for a password: %s", (text) => {
-    expect(hideSecrets(text)).toBe(text)
+    expect(mask(text)).toBe(text)
   })
 
   it.each([
@@ -312,18 +319,25 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     `https://www.google.com/calendar/event?eid=${RANDOM}`,
     "https://team.slack.com/archives/C0123456789/p1700000000123456",
     `https://github.com/a/b/blob/${RANDOM}/designing-presets-tokenizer.md`,
+    `docs.google.com/document/d/${RANDOM}/edit`,
+    `The login page is at github.com/a/b/blob/${RANDOM}/x.md`,
     "https://shop.example/36-inch-wide-french-door-refrigerator-2026",
+    "shop.example/36-inch-wide-french-door-refrigerator-2026",
     "Code review PR 1483 with Dana",
     "Zip code 12565 for the form",
     "Login team standup at 14:30",
     "Sign in to the tax site and get the 2025 transcript",
   ])("leaves an ordinary link, time or number: %s", (text) => {
-    expect(hideSecrets(text)).toBe(text)
+    expect(mask(text)).toBe(text)
   })
 
   it.each([
     `https://claude.ai/magic-link/${RANDOM}`,
     `https://github.com/password_reset/${RANDOM}`,
+    `github.com/password_reset/${RANDOM}`,
+    `claude.ai/magic-link/a1b2c3`,
+    "mail.example/reset/8fk3Qz7p.",
+    `linear.app/sso/${RANDOM}`,
     `https://docs.google.com/x?token=${RANDOM}`,
     `https://mail.example/c/${PAGE_ID}`,
     `https://calendar.google.com/calendar/ical/x/private-${RANDOM}/basic.ics`,
@@ -341,7 +355,7 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     "https://mail.example/c/k7mq-velv-otte-x2pz",
     ["https://mail.example/c/Ab3xK", "dEf9_Gh2", "iJkLm4Nop"].join("-"),
   ])("invariant: hides a link that signs someone in: %s", (text) => {
-    expect(hideSecrets(text)).toBe("[hidden]")
+    expect(mask(text)).toBe("[hidden]")
   })
 
   it.each([
@@ -352,8 +366,12 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["Passwords (home)", true],
     ["Passwords \u{1F510}", true],
     ["Dana's passwords", true],
+    ["Passw\u043Erds", true],
+    ["Unsere Passw\u00F6rter", true],
+    ["Mots de passe", true],
+    ["Passwort \u00E4ndern", false],
     ["Change passwords", false],
-    ["Okta login team", false],
+    ["Greenhouse login team", false],
     ["2FA rollout", false],
     ["Zip codes", false],
   ])("says whether a name such as %j holds passwords", (name, holds) => {
@@ -368,36 +386,38 @@ describe("invariant: passwords and codes are hidden whatever the owner set", () 
     ["The password is [hidden]velvetharbor", ""],
     ["https://docs.google.com/d/a|code 4829", ""],
   ])("invariant: hides the secret in %j under %j", (text, under) => {
-    expect(hideSecrets(text, { under })).not.toMatch(
+    expect(maskedText(maskText(text, { hide: [], terms, under }))).not.toMatch(
       /2024|2019|velvetharbor|4829/
     )
   })
 
   it("does not hide more the second time", () => {
-    const once = hideSecrets(
+    const once = mask(
       "The wifi password is velvetharbor and checkout is at 11 am."
     )
-    const kept = "The wifi password is [hidden] and checkout is at 11 am."
-    expect(hideSecrets(kept)).toBe(kept)
-    expect(hideSecrets(once)).toBe(once)
+    for (const kept of [
+      "The wifi password is [hidden] and checkout is at 11 am.",
+      "Le mot de passe : [hidden] et on part samedi",
+      "What's the wifi password?\n[hidden]\nWe leave at 11 am.",
+    ])
+      expect(mask(kept)).toBe(kept)
+    expect(mask(once)).toBe(once)
   })
 
   it("finds a password again beside a letter that grows in lower case", () => {
     expect(
-      hideSecrets("The password is VelvetHarbor. \u0130 told Ada velvetharbor.")
+      mask("The password is VelvetHarbor. \u0130 told Ada velvetharbor.")
     ).not.toMatch(/velvetharbor/i)
   })
 
   it("leaves the dot that ends a sentence after a code", () => {
-    expect(hideSecrets("Your code is 482913. Bye")).toBe(
-      "Your code is [hidden]. Bye"
-    )
+    expect(mask("Your code is 482913. Bye")).toBe("Your code is [hidden]. Bye")
   })
 
   it("leaves an ordinary text alone", () => {
     const text =
       "Dinner on Sunday at 7? The plot needs 3 coats of paint, about $60."
-    expect(hideSecrets(text)).toBe(text)
+    expect(mask(text)).toBe(text)
   })
 })
 
@@ -748,25 +768,15 @@ describe("amounts and dates with their ends", () => {
 })
 
 describe("sensitiveText", () => {
-  it("reads a word beside another script or an invisible character", () => {
-    for (const text of ["\u624bsurgery", "surgery\u00adsoon", "s\u200burgery"])
-      expect(sensitiveText(text, terms)).toBe(true)
-    expect(sensitiveText("surgerys", terms)).toBe(false)
-    expect(sensitiveText("surgery", { none: [" "] })).toBe(false)
-  })
-
-  it("hides the sentence of such a word too", () => {
-    expect(mask("Plot day. My surgery\u00adsoon! Bye", ["sensitive"])).toBe(
-      "Plot day. [hidden] Bye"
-    )
-  })
-})
-
-describe("flaggedText", () => {
-  const by = { terms, patterns: ["\\d{12,}", "(", "[a-z]+@[a-z]+"] }
+  const words = { terms, flags: ["\\d{12,}", "(", "[a-z]+@[a-z]+"] }
 
   it.each([
     ["Surgery at noon", true],
+    // Beside another script, or an invisible character.
+    ["\u624bsurgery", true],
+    ["surgery\u00adsoon", true],
+    ["s\u200burgery", true],
+    ["surgerys", false],
     [
       "Pay \uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19\uFF10\uFF11\uFF12",
       true,
@@ -774,8 +784,21 @@ describe("flaggedText", () => {
     ["Write to DANA@EXAMPLE", true],
     ["Water the plot", false],
     ["", false],
-  ])("goes by the owner's words and patterns: %s", (text, flagged) => {
-    expect(flaggedText(text, by)).toBe(flagged)
+  ])("goes by the owner's words and patterns: %s", (text, sensitive) => {
+    expect(sensitiveText(text, words)).toBe(sensitive)
+  })
+
+  it("finds nothing by an empty word, or by none", () => {
+    for (const none of [[" "], []])
+      expect(sensitiveText("surgery", { terms: { none }, flags: [] })).toBe(
+        false
+      )
+  })
+
+  it("hides the sentence of such a word too", () => {
+    expect(mask("Plot day. My surgery\u00adsoon! Bye", ["sensitive"])).toBe(
+      "Plot day. [hidden] Bye"
+    )
   })
 })
 

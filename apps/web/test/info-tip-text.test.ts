@@ -119,7 +119,8 @@ test("every tip in the app is short, and its label says what it explains", () =>
       return why === null ? [] : [`${relative(web, path)}: ${why}: ${tip.text}`]
     })
   ).toEqual([])
-})
+  // It reads every source file of the app.
+}, 30_000)
 
 describe("the reader finds a tip however it is written", () => {
   const long = "x".repeat(MAX_CHARACTERS + 1)
