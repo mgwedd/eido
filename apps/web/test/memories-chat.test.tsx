@@ -11,7 +11,7 @@ import { withAskThreads } from "./ask-threads-stub"
 import { answered, chatReply, noMatch, refused } from "./fixtures/ask"
 import { noMatchRental, rentalListed } from "./fixtures/ask-threads"
 import { memory, rememberedNew } from "./fixtures/memories"
-import { needsCalendarReply } from "./fixtures/proposals"
+import { ambiguousReply, needsCalendarReply } from "./fixtures/proposals"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -134,6 +134,63 @@ describe("what a turn kept shows under every kind of answer", () => {
     )
     expect(container.textContent).toContain(says)
     expect(lines()).toEqual([KEPT])
+  })
+})
+
+const NOT_SAVED =
+  "I haven’t saved that as a memory. You can add it in Memories (/?open=memories)."
+
+describe("that a turn kept nothing is said, with a way to Memories, under every kind of answer", () => {
+  const said = (result: CoreApiAskResponse) => ({
+    ...result,
+    answer: `${result.answer}\n\n${NOT_SAVED}`,
+  })
+  const refusedWith = (reason: string) => ({
+    ...refused,
+    reason: `${reason}. ${NOT_SAVED}`,
+  })
+  test.each<[string, CoreApiAskResponse, Thread | undefined]>([
+    ["small talk", said(chatReply), MAIN_THREAD],
+    ["a search", said(answered), MAIN_THREAD],
+    ["a search that found nothing", said(noMatch), MAIN_THREAD],
+    ["a search of one collection", said(noMatchRental), rental],
+    ["a refusal", refusedWith("no room"), MAIN_THREAD],
+    [
+      "a request",
+      said({ ...answered, route: "propose", proposalResult: ambiguousReply }),
+      MAIN_THREAD,
+    ],
+    [
+      "a request the model could not work on",
+      {
+        ...refusedWith("prompt_too_large"),
+        route: "propose",
+        proposalResult: {
+          status: "refused",
+          intents: [],
+          reason: "prompt_too_large",
+        },
+      },
+      MAIN_THREAD,
+    ],
+  ])("%s", async (_, result, thread) => {
+    if (thread === undefined) throw new Error("no such conversation")
+    await settle(() =>
+      root.render(
+        <AskScreenAt
+          thread={thread}
+          turns={[{ status: "ready", question: "Remember tea", result }]}
+        />
+      )
+    )
+    expect(container.textContent).toContain(
+      "I haven’t saved that as a memory. You can add it in Memories (Open)."
+    )
+    expect(
+      container
+        .querySelector('[aria-label="Open Memories"]')
+        ?.getAttribute("href")
+    ).toBe("/?open=memories")
   })
 })
 

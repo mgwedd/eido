@@ -35,7 +35,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@eido/ui/components/trace"
-import { AskReply } from "@/components/ask-turn"
+import { AnswerText, AskReply } from "@/components/ask-turn"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { Remembered } from "@/components/memories/remembered"
 import {
@@ -46,6 +46,7 @@ import {
 import { RunningLine } from "@/components/trace-lines"
 import {
   actionableFollowUps,
+  addedNote,
   MODEL_DOWN_TEXT,
   type AskState,
   type ProposalLoad,
@@ -511,7 +512,8 @@ export function TurnReply({
       )
     case "ready": {
       const { proposalResult, remembered, route, status } = turn.result
-      if (proposalResult !== undefined)
+      if (proposalResult !== undefined) {
+        const note = addedNote(turn.result)
         return (
           <Message>
             <MessageContent className="gap-3">
@@ -520,10 +522,16 @@ export function TurnReply({
                 response={proposalResult}
                 onProposed={onProposed}
               />
+              {note !== "" && (
+                <p className="text-base leading-relaxed whitespace-pre-wrap">
+                  <AnswerText text={note} />
+                </p>
+              )}
               <Remembered items={remembered} />
             </MessageContent>
           </Message>
         )
+      }
       return (
         <AskReply
           result={turn.result}
