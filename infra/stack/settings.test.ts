@@ -285,11 +285,27 @@ describe("settingProblem", () => {
     ["EIDO_WEBAUTHN_ORIGIN", "https://other.example.com"],
     ["EIDO_WEBAUTHN_RP_ID", "other.example.com"],
     ["EIDO_TAILNET_HOST", "other.example.com"],
+    ["EIDO_EDGE_PORT", "9443"],
     ["EIDO_GATE_CONTROL_SOCKET", "/home/u/other.sock"],
   ])(
     "keeps %s, which an update's signature is checked against, out of the settings endpoint",
     (key, value) => {
       expect(apiSettingProblem(key, value)).toMatch(/cannot be changed through/)
+      expect(settingProblem(key, value)).toBeUndefined()
+    }
+  )
+
+  it.each([
+    ["EIDO_GATE_KEYCHAIN_PATH", "/home/u/other.keychain-db"],
+    ["EIDO_FILE_HELPER_PATH", "/home/u/bin/eido-file-helper"],
+    ["EIDO_FILE_HELPER_SHA256", "ab".repeat(32)],
+    ["EIDO_LLAMA_SERVER_BIN", "/home/u/bin/llama-server"],
+    ["EIDO_MODEL_LOCK", "/home/u/other.lock"],
+  ])(
+    "keeps %s, which says what runs or where the secrets are, out of the settings endpoint",
+    (key, value) => {
+      expect(apiSettingProblem(key, value)).toMatch(/cannot be changed through/)
+      expect(apiSettingProblem(key, "")).toMatch(/cannot be changed through/)
       expect(settingProblem(key, value)).toBeUndefined()
     }
   )
