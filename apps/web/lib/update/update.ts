@@ -16,8 +16,8 @@ export const loadUpdate = (
 ): Promise<GateOutcome<StackUpdate>> =>
   callGate("/update", validateStackUpdate, { signal })
 
-export const lookForUpdate = (): Promise<GateOutcome<unknown>> =>
-  callGate("/update/look", anyJson, { body: {} })
+export const lookForUpdate = (): Promise<GateOutcome<StackUpdate>> =>
+  callGate("/update/look", validateStackUpdate, { body: {} })
 
 /** Asks for the version eido went back from: it is offered once more. */
 export const offerAgain = (): Promise<GateOutcome<unknown>> =>

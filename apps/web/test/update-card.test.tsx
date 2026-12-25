@@ -121,6 +121,21 @@ test("Look for updates asks once, shows that it looks, and then what it found", 
   expect(card.button("Look again")).toBeDefined()
 })
 
+test("a look too soon after the last one says so, for nothing else would change", async () => {
+  const known = update({
+    lookedAt: "2026-12-24T08:00:00.000Z",
+    lookProblem: "checks_failed",
+  })
+  await open({
+    "/update": json(known),
+    "/update/look": () => Response.json(known, { status: 202 }),
+  })
+  await card.press("Look again")
+  expect(card.region("outcome")).toBe(
+    "eido looked less than a minute ago. Try again in a minute."
+  )
+})
+
 test("a look the Mac refused says why", async () => {
   await open({
     "/update": json(update()),
