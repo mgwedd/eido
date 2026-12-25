@@ -16,7 +16,15 @@ import {
   typedHint,
   type SetupFeature,
 } from "@/lib/setup/setup"
-import { feature, fresh, problem, setup, step } from "./fixtures/setup"
+import {
+  changed,
+  feature,
+  fresh,
+  problem,
+  settled,
+  setup,
+  step,
+} from "./fixtures/setup"
 
 /** The same setup with one step in another state. */
 const withStep = (
@@ -261,4 +269,33 @@ test("a problem whose next step waits in the setup is the setup's to tell", () =
   expect(broken(value).map(({ code }) => code)).toEqual(["dead", "other"])
   // Once nothing is left to set up, it counts.
   expect(broken({ ...value, forYou: [] })).toHaveLength(3)
+})
+
+test("a warning is not left out for a step that opens the same card for something else", () => {
+  const open = { kind: "open", thing: "recovery" } as const
+  const keep = step("key", { action: { ...open, label: "How it works" } })
+  const value = setup({
+    features: [feature("mail", "part", [keep])],
+    forYou: ["mail/key"],
+    problems: [problem({ fix: { ...open, label: "See the recovery" } })],
+  })
+  expect(broken(value)).toHaveLength(1)
+})
+
+test("what the person left for later is not brought up as broken", () => {
+  const later = (feature: string) => ({
+    ...settled,
+    problems: [problem({ feature })],
+  })
+  expect(broken(later("mail"))).toEqual([])
+  // Another feature with the same next step was not left for later.
+  expect(broken(later("calendar"))).toHaveLength(1)
+})
+
+test("of a feature that is finished, the list says so once", () => {
+  const at = startAt(changed)
+  expect(goOn(changed, at, "later").finished).toBeNull()
+  const list = goOn(changed, at, "done")
+  expect(list).toMatchObject({ key: null, finished: "Do connect" })
+  expect(goBack(changed, list).finished).toBeNull()
 })

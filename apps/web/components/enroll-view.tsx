@@ -17,6 +17,7 @@ import { RecoveryKeyCard } from "@/components/recovery-key-card"
 import { passkeysSupported } from "@/lib/auth/passkey"
 import { checkEnvironment, loadCredentialStatus } from "@/lib/auth/unlock"
 import type { Environment } from "@/lib/auth/unlock"
+import { recoveryKeySaved } from "@/lib/setup/recovery-step"
 
 type EnrollState =
   | { status: "checking" }
@@ -298,8 +299,10 @@ function EnrollView({ next }: { next: string }) {
       <RecoveryKeyCard
         recoveryKey={recoveryKey}
         onContinue={() => {
-          setRecoveryKey(null)
-          router.replace(next)
+          void recoveryKeySaved().then(() => {
+            setRecoveryKey(null)
+            router.replace(next)
+          })
         }}
       />
     )

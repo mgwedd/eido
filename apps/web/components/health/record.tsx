@@ -5,7 +5,8 @@ import * as React from "react"
 import { Button } from "@eido/ui/components/button"
 import { Group } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
-import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { Bullet } from "@/components/setup/marks"
+import { ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
 import { formatDateTime } from "@/lib/connectors"
 import {
@@ -84,10 +85,13 @@ function backupLine(load: RecordState["backup"]): {
 
 export function RecordRows({
   record,
+  backupTold,
   checking,
   onCheck,
 }: {
   record: RecordState
+  /** Something above says already how the backup stands. */
+  backupTold: boolean
   checking: boolean
   onCheck: () => void
 }) {
@@ -95,18 +99,22 @@ export function RecordRows({
   const chain = record.chain?.status === "ready" ? record.chain.value : null
   const why = chain === null ? null : chainReason(chain)
   return (
-    <ThingRows aria-label="Backup and record">
-      <li>
-        <ThingRow
-          mark={<Dot mark={backup.mark} />}
-          title="Backup"
-          detail={<span data-slot="backup">{backup.detail}</span>}
-        />
-      </li>
+    <ThingRows aria-label={backupTold ? "Record" : "Backup and record"}>
+      {backupTold ? null : (
+        <li>
+          <ThingRow
+            mark={<Bullet mark={backup.mark} />}
+            title="Backup"
+            detail={<span data-slot="backup">{backup.detail}</span>}
+          />
+        </li>
+      )}
       <li>
         <ThingRow
           mark={
-            <Dot mark={chain === null ? "past" : chain.ok ? "so" : "stopped"} />
+            <Bullet
+              mark={chain === null ? "past" : chain.ok ? "so" : "stopped"}
+            />
           }
           title="Record of every step"
           detail={

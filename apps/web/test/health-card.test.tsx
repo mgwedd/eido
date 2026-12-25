@@ -277,6 +277,28 @@ test("a model that was never set up does not open the list: nothing there can be
   expect(rows(PARTS)).toEqual([])
   await card.press("AI on this Mac is not set up")
   expect(rows(PARTS)[3]).toBe("AI on this MacNot set up")
+  // It did not stop, so nothing here is red.
+  expect(card.all('[data-mark="stopped"]')).toEqual([])
+})
+
+test("how the backup stands is told once: in its own row unless it is among the problems", async () => {
+  await open({
+    ...well,
+    "/setup": json(
+      setup({
+        problems: [
+          problem({
+            feature: "backup",
+            title: "Backup",
+            level: "note",
+            says: "Nothing backs up eido.",
+          }),
+        ],
+      })
+    ),
+  })
+  expect(card.text()).toContain("Nothing backs up eido.")
+  expect(card.all('[data-slot="backup"]')).toEqual([])
 })
 
 test("several parts away are counted", async () => {

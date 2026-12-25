@@ -8,7 +8,7 @@ const choose = {
 
 const install = {
   kind: "terminal",
-  label: "Set it up on this Mac",
+  label: "Set it up on the Mac",
   command: "pnpm --filter @eido/infra llama install",
 } as const
 

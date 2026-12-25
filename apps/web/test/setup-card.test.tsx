@@ -21,6 +21,7 @@ import {
   settled,
   setup,
   step,
+  terminal,
   type Action,
 } from "./fixtures/setup"
 
@@ -371,7 +372,10 @@ test("making room on the Mac says where, not what to switch on", async () => {
 
 test("when setup is done the list offers what is part on or off, and folds what is on", async () => {
   await open({
-    "/setup": json({ ...settled, problems: [problem()] }),
+    "/setup": json({
+      ...settled,
+      problems: [problem({ feature: "basics" })],
+    }),
   })
   expect(heading()).toEqual(["Setup is done"])
   expect(
@@ -392,6 +396,22 @@ test("when setup is done the list offers what is part on or off, and folds what 
   await card.press("Set up Example mail, 1 of 2")
   expect(heading()).toEqual(["Do connect"])
 })
+
+test.each([
+  ["Done", true],
+  ["Later", false],
+])(
+  "after the last step, pressed %s, the list says above it whether that was done",
+  async (button, told) => {
+    await open({
+      "/setup": json(only(terminal, true)),
+      "/setup/records": json({}),
+    })
+    await card.press(button)
+    expect(heading()).not.toEqual(["Do one"])
+    expect(card.text().includes("Done: Do one")).toBe(told)
+  }
+)
 
 test("full size shows everything at once", async () => {
   stubGate({ "/setup": json(settled) })
