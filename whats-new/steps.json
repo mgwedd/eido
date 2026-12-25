@@ -54,6 +54,12 @@
     "title": "Make your passkey"
   },
   {
+    "step": "passkeys/password-manager",
+    "version": 1,
+    "title": "Keep your passwords in a password manager",
+    "optional": true
+  },
+  {
     "step": "passkeys/recovery-key",
     "version": 1,
     "title": "Keep your recovery key somewhere safe"

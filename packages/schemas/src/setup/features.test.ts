@@ -137,6 +137,7 @@ const CARDS = [
   "messages",
   "model",
   "pass",
+  "passwords",
   "recovery",
   "setup",
   "update",

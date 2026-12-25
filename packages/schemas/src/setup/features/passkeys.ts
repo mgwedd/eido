@@ -29,6 +29,15 @@ export const passkeys = defineFeature({
       done: { check: "passkeys.count", codes: ["one", "several"] },
     },
     {
+      // Before the recovery key, which goes there too. Nothing can prove it, and it is only advice.
+      id: "password-manager",
+      version: 1,
+      title: "Keep your passwords in a password manager",
+      tip: "It makes a strong password for each site and fills it in only where it belongs. Any one will do, also the one in your browser or your phone.",
+      optional: true,
+      action: { kind: "open", label: "Open yours", thing: "passwords" },
+    },
+    {
       // Nothing can prove it: eido keeps no trace of whether the key was saved. So it is ticked.
       id: "recovery-key",
       version: 1,
