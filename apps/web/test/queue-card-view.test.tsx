@@ -351,27 +351,34 @@ describe("Queue card", () => {
     )
   })
 
-  test("a folded text can be opened full size, on the same approval", async () => {
+  test("an email to several counts them on the line and lists every one under it", async () => {
     const payload = JSON.stringify({
       args: {
-        body: "A sentence that goes on. ".repeat(60),
+        bcc: ["c@example.invalid"],
+        body: "Hello",
+        cc: ["b@example.invalid"],
         subject: "Hi",
-        to: ["x@example.invalid"],
+        to: ["a@example.invalid"],
       },
       kind: "email.reply",
+      recipientDomains: [{ domain: "example.invalid", kind: "business" }],
     })
-    const open = vi.fn()
     routed({
       payload,
       hash: createHash("sha256").update(payload).digest("hex"),
     })
-    await render(open)
-    await click("Full size")
-    expect(open).toHaveBeenCalledWith(
-      "waiting",
-      { intent: "intent-a" },
-      { full: true }
+    const view = await render()
+    expect(view.querySelector("article [data-mark=waits]")?.textContent).toBe(
+      "You3 people"
     )
+    expect(
+      [...view.querySelectorAll("article dd li")].map((li) => li.textContent)
+    ).toEqual([
+      "a@example.invalid · Business",
+      "b@example.invalid · Business",
+      "c@example.invalid · Business",
+    ])
+    expect(view.textContent).not.toContain("Domain")
   })
 
   test("a payload that did not match can be read again", async () => {

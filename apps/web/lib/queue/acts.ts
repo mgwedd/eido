@@ -21,9 +21,18 @@ type ActOf = (args: Args, account: string) => Omit<Act, "sends">
 const mailbox =
   (verb: string, done: string): ActOf =>
   (_args, account) => ({ verb, to: account || "Your mailbox", done })
+/** The one address, or how many people in all: the list under the line names each. */
+function everyone(...lists: readonly unknown[]): string {
+  const all = new Set(lists.flat().filter((one) => one !== undefined))
+  return all.size > 1 ? `${String(all.size)} people` : firstOf([...all])
+}
 const people =
   (verb: string, done: string): ActOf =>
-  (args) => ({ verb, to: firstOf(args["to"]), done })
+  (args) => ({
+    verb,
+    to: everyone(args["to"], args["cc"], args["bcc"]),
+    done,
+  })
 const place =
   (verb: string, to: string, done: string): ActOf =>
   () => ({ verb, to, done })
@@ -64,12 +73,12 @@ const ACTS = {
       ? { verb: "Add", to: CALENDAR, done: "Added" }
       : {
           verb: "Add and invite",
-          to: invites(args),
+          to: everyone(args["guests"]),
           done: `Invited ${invites(args)}`,
         },
   "calendar.edit": (args) => ({
     verb: "Change event",
-    to: invites(args) || CALENDAR,
+    to: everyone(args["guests"]) || CALENDAR,
     done: "Changed",
   }),
   "calendar.delete": place("Cancel event", CALENDAR, "Cancelled"),

@@ -40,12 +40,9 @@ export function goToUnlock() {
   )
 }
 
-/** How much room there is: full size shows long texts whole, a card can open full size. */
-const RoomContext = React.createContext<{
-  whole: boolean
-  openFull?: () => void
-}>({ whole: false })
-export const RoomProvider = RoomContext.Provider
+/** Whether there is room for long texts whole, as at full size. */
+const WholeContext = React.createContext(false)
+export const WholeProvider = WholeContext.Provider
 
 type FoldMap = ReadonlyMap<string, string>
 type SetFold = (id: string, text: string | null) => void
@@ -174,7 +171,7 @@ export function FoldedText({
   label: string
   pieces: readonly Piece[]
 }) {
-  const { whole, openFull } = React.useContext(RoomContext)
+  const whole = React.useContext(WholeContext)
   // Until the owner folds or opens it, it goes by the size the card has now.
   const [chosen, setChosen] = React.useState<boolean>()
   const shown = pieces.map((piece) => ({ ...piece, text: exact(piece.text) }))
@@ -195,23 +192,11 @@ export function FoldedText({
         <Pieces pieces={folded ? head.filter(({ text }) => text) : pieces} />
       </p>
       {fold === null ? null : (
-        <div className="flex flex-wrap items-center gap-x-4">
-          <FoldButton
-            label={label}
-            open={open}
-            onToggle={() => setChosen(!open)}
-          />
-          {openFull === undefined || open ? null : (
-            <Button
-              type="button"
-              variant="ghost"
-              className="min-h-11 text-muted-foreground @md:pointer-fine:min-h-8"
-              onClick={openFull}
-            >
-              Full size
-            </Button>
-          )}
-        </div>
+        <FoldButton
+          label={label}
+          open={open}
+          onToggle={() => setChosen(!open)}
+        />
       )}
     </>
   )
@@ -237,9 +222,11 @@ function LongText({ label, text }: { label: string; text: string }) {
 function ItemList({
   label,
   items,
+  notes = [],
 }: {
   label: string
   items: readonly string[]
+  notes?: CardField["notes"]
 }) {
   const [open, setOpen] = React.useState(false)
   const fold = foldList(items)
@@ -251,6 +238,9 @@ function ItemList({
         {(folded ? fold.head : items).map((item, index) => (
           <li key={`${item}-${String(index)}`} className="break-words">
             <Exact>{item}</Exact>
+            {notes[index] === undefined ? null : (
+              <span className="text-muted-foreground"> · {notes[index]}</span>
+            )}
           </li>
         ))}
       </ul>
@@ -412,7 +402,11 @@ export function PayloadFields({
           {short.map((field, index) => (
             <Fact key={`${field.label}-${String(index)}`} label={field.label}>
               {field.items ? (
-                <ItemList label={field.label} items={field.items} />
+                <ItemList
+                  label={field.label}
+                  items={field.items}
+                  notes={field.notes}
+                />
               ) : field.source ? (
                 <TargetName source={field.source} id={field.value} />
               ) : (

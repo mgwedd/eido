@@ -307,7 +307,7 @@ const DECIDED_ROWS = 3
 
 /**
  * Its title, and under it the rest with who asked and when. Once it is open, the approval under it
- * says who asked and shows the address whole.
+ * says who asked and shows the address whole, or for a reading the document and how sure eido is.
  */
 function rowWords(
   intent: PendingIntent,
@@ -322,6 +322,8 @@ function rowWords(
     read.get(intent.id)
   )
   const asked = askedText(intent, now)
+  if (open && intent.kind === "confirm.field")
+    return { title: read.get(intent.id) ?? title, asked, detail: "" }
   const detail = open
     ? about
     : [...(address === undefined ? [] : [address]), ...about, asked]

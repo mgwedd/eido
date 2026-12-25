@@ -15,11 +15,12 @@ describe("actOf", () => {
     Object.entries({
       "email.send": [
         "Send",
-        "dana@yard.example.invalid and 1 more",
+        // To, Cc and Bcc.
+        "4 people",
         "Sent",
         true,
       ],
-      "email.reply": ["Send", "office@yard.example.invalid", "Sent", true],
+      "email.reply": ["Send", "2 people", "Sent", true],
       "email.forward": ["Forward", "books@example.invalid", "Forwarded", true],
       "email.draft": ["Save draft", "Drafts", "Saved in Drafts", false],
       "email.label": ["Label", "Gmail", "Labelled", false],
@@ -88,6 +89,18 @@ describe("actOf", () => {
     ])
     expect(act("calendar.edit", { args: {} })[1]).toBe("Your calendar")
     expect(act("file.delete", { args: {} })[1]).toBe("Your folder")
+  })
+
+  test("the line counts each person once, and names one who is alone", () => {
+    const to = (args: object, kind = "email.send") => act(kind, { args })[1]
+    expect(to({ to: ["a@x.invalid"], cc: ["a@x.invalid"] })).toBe("a@x.invalid")
+    expect(to({ to: ["a@x.invalid"], bcc: ["b@x.invalid"] })).toBe("2 people")
+    expect(to({ to: "a@x.invalid" }, "messages.send")).toBe("a@x.invalid")
+    const guests = ["a@x.invalid", "b@x.invalid", "c@x.invalid"]
+    expect(act("calendar.create", { args: { guests } }).slice(1, 3)).toEqual([
+      "3 people",
+      "Invited a@x.invalid and 2 more",
+    ])
   })
 
   test("a kind this version does not know is approved by its own name", () => {

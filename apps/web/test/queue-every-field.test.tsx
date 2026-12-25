@@ -25,8 +25,8 @@ const KINDS = Object.keys(FULL_INTENTS) as Intent["kind"][]
 const READS_AS: Readonly<Record<string, string>> = {
   sensitivity: "MarkedSensitive",
   "email.send connector": "owner@example.invalid (Gmail)",
-  "email.send recipientDomains[0].kind": "yard.example.invalid: Business",
-  "email.send recipientDomains[1].kind": "mail.example.invalid: Personal",
+  "email.send recipientDomains[0].kind": "dana@yard.example.invalid · Business",
+  "email.send recipientDomains[1].kind": "copy@mail.example.invalid · Personal",
   "email.reply connector": "FromProton Mail",
   "email.reply args.replyAll": "Reply to allYes",
   "email.forward connector": "FromGmail",
@@ -112,7 +112,6 @@ async function openCard(kind: string, payload: string) {
                   kind,
                   tier: "approval",
                   state: "pending",
-                  party: "eido",
                   origin: "reactive",
                   createdAt: "2026-12-24T10:00:00.000Z",
                 },

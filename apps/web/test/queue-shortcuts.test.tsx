@@ -252,6 +252,7 @@ describe("Queue shortcuts", () => {
     await press("s")
     expect(openRow()).toBe("intent-b")
     expect(document.activeElement?.id).toBe("card-intent-b")
+    expect(document.querySelectorAll("[data-queue-row]")).toHaveLength(3)
     await press("s")
     await press("s")
     expect(openRow()).toBe("intent-a")
@@ -322,7 +323,8 @@ describe("Queue shortcuts", () => {
     expect(keyOf("Send")).toBe("a")
     expect(keyOf("Edit")).toBe("e")
     expect(keyOf("Turn down")).toBe("r")
-    expect(keyOf("Skip")).toBe("s")
+    // Another row opens with a tap, so passing one over is only a key.
+    expect(keyOf("Skip")).toBeUndefined()
   })
 
   test("with every row closed the action keys do nothing and j opens the first", async () => {
@@ -368,17 +370,10 @@ describe("Where a key counts", () => {
 })
 
 describe("Working through the queue", () => {
-  test("Skip shows the next intent and leaves this one waiting", async () => {
-    await render()
-    await click("Skip")
-    expect(openRow()).toBe("intent-b")
-    expect(document.activeElement?.id).toBe("card-intent-b")
-    expect(document.querySelectorAll("[data-queue-row]")).toHaveLength(3)
-  })
-
   test("a decision goes on to the next intent, not back to the one skipped", async () => {
     await render()
-    await click("Skip")
+    takeInHand()
+    await press("s")
     await click("Turn down")
     await click("No reason")
     expect(openRow()).toBe("intent-c")
@@ -387,7 +382,8 @@ describe("Working through the queue", () => {
     await click("Turn down")
     await click("No reason")
     expect(openRow()).toBe("intent-a")
-    expect(document.querySelector('button[aria-keyshortcuts="s"]')).toBeNull()
+    await press("s")
+    expect(openRow()).toBe("intent-a")
   })
 
   test("with one intent waiting, s does nothing", async () => {
