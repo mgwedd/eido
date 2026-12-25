@@ -5,6 +5,7 @@ import { blanksProblem, fillBlanks } from "./blanks"
 import {
   BRIEF_ROUTINE,
   FIRST_ROUTINES,
+  MOST_DAYS_BEFORE,
   fromPeople,
   routineProblem,
   routinesProblem,
@@ -373,6 +374,14 @@ describe("what the owner can save", () => {
     expect(validateGateRoutine(BRIEF_ROUTINE).ok).toBe(true)
     expect(validateGateRoutine(note).ok).toBe(true)
     expect(routinesProblem([...FIRST_ROUTINES, note])).toBe(undefined)
+  })
+
+  test("a bill at most as many days before as the constant says", () => {
+    const before = (daysBefore: number) =>
+      validateGateRoutine(withWhen({ type: "bill", daysBefore, time: "09:00" }))
+        .ok
+    expect(before(MOST_DAYS_BEFORE)).toBe(true)
+    expect(before(MOST_DAYS_BEFORE + 1)).toBe(false)
   })
 
   test.each<[string, GateRoutine, string]>([

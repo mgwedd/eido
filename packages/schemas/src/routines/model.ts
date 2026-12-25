@@ -33,6 +33,9 @@ export const FIRST_ROUTINES: readonly GateRoutine[] = [BRIEF_ROUTINE]
 /** The most runs of one routine that mail or bills can start in a day, and the most alerts it sends. */
 export const EVENT_RUNS_A_DAY = 20
 
+/** The most days before a bill is due that a routine can start, as the schema has it. */
+export const MOST_DAYS_BEFORE = 60
+
 const makesBrief = (routine: GateRoutine): boolean =>
   routine.steps.some((step) => step.do === "brief")
 
