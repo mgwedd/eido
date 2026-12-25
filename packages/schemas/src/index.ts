@@ -98,6 +98,7 @@ export {
   validateGateAccessSuggestionAnswer,
   validateGateAccessValue,
   validateGateAccessView,
+  validateGateAssistantChanges,
   validateGateAssistantLookFacts,
   validateGateAssistantLookFound,
   validateGateAssistantLookTexts,

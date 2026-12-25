@@ -153,7 +153,9 @@ function withApple(): readonly ConnectorManifest[] {
 }
 
 describe("offeredTools", () => {
-  const every = [...new Set(ASSISTANT_TOOLS.map((tool) => tool.surface))]
+  const every = [
+    ...new Set(ASSISTANT_TOOLS.flatMap((tool) => tool.surface ?? [])),
+  ]
   const names = (surfaces: AssistantSurface[], party = "claude") => {
     const s = current ?? setup(withApple())
     current = s
@@ -183,18 +185,23 @@ describe("offeredTools", () => {
     current = setup(withApple())
     openRules(current.db, 1)
     expect(names(["things"])).toEqual([
+      "changes_since",
       "things_list",
       "things_due",
       "things_todo",
       "things_projects",
       "things_areas_tags",
     ])
-    expect(names(["calendar"])).toEqual(["calendar_events", "calendar_list"])
+    expect(names(["calendar"])).toEqual([
+      "changes_since",
+      "calendar_events",
+      "calendar_list",
+    ])
     expect(names(["calendar_busy"])).toEqual(["calendar_busy"])
-    expect(names(["reminders"])).toEqual(["reminders_list"])
+    expect(names(["reminders"])).toEqual(["changes_since", "reminders_list"])
     expect(names(["replies"])).toEqual(["reply_tracking"])
     expect(names(["answers"])).toEqual(["ask_local"])
-    expect(names(["look"])).toEqual(["look"])
+    expect(names(["look"])).toEqual(["look", "changes_since"])
     expect(names(["proposals"])).toEqual([
       "proposal_status",
       "propose_things_todo",
@@ -220,7 +227,10 @@ describe("offeredTools", () => {
     )
   })
 
-  const opening = (lines: [area: string, see: number][]) => {
+  const opening = (
+    lines: [area: string, see: number][],
+    surfaces: AssistantSurface[] = ["answers"]
+  ) => {
     current = setup(withApple())
     const { db } = current
     signedAccess(db, {
@@ -232,8 +242,38 @@ describe("offeredTools", () => {
       })),
     })
     const access = { party: "claude", access: () => accessState(db) }
-    return offeredTools(db, ["answers"], access).map(advertisedDescription)
+    return offeredTools(db, surfaces, access)
+      .filter(({ tool }) => tool.namesAreas === true)
+      .map(advertisedDescription)
   }
+
+  it("offers the catch-up call for exactly the areas the tools it gathers read", () => {
+    const named = (
+      lines: [area: string, see: number][],
+      surfaces: AssistantSurface[]
+    ) => {
+      const [described] = opening(lines, surfaces)
+      current?.cleanup()
+      current = undefined
+      return described?.replace(/^.*open to you now: /, "")
+    }
+    const all: [string, number][] = [
+      ["email", 10],
+      ["money", 45],
+      ["calendar", 100],
+      ["todos", 100],
+    ]
+    expect(named(all, ["look", "things", "calendar"])).toBe(
+      "email, money, calendar, to-dos."
+    )
+    // Not past the ceiling on the Mac, nor through a tool that gives nothing at this level.
+    expect(named(all, ["look"])).toBe("email, money.")
+    expect(named(all, ["reminders"])).toBe("to-dos.")
+    expect(named([["calendar", 100]], ["calendar_busy", "things"])).toBe(
+      undefined
+    )
+    expect(named(all, ["status", "calendar_busy", "proposals"])).toBe(undefined)
+  })
 
   it("offers questions only where eido can answer from what is open, and names those areas", () => {
     // A payment is no document, so an answer never draws on one.
@@ -257,7 +297,7 @@ describe("offeredTools", () => {
     )
   })
 
-  it("offers no questions before the owner has rules of their own, though to-dos are open", () => {
+  it("offers no question and no catch-up call before the owner has rules of their own, though to-dos are open", () => {
     current = setup(withApple())
     const { db } = current
     expect(accessState(db).layers[0]?.lines).toContainEqual(
@@ -268,6 +308,8 @@ describe("offeredTools", () => {
       })
     )
     expect(names(["answers"])).toEqual([])
+    expect(names(["things"])).toContain("things_list")
+    expect(names(["things"])).not.toContain("changes_since")
     // Closing something, or taking none of the new defaults, takes no passkey and opens it to nobody.
     const rules = accessState(db).layers[0]
     if (rules === undefined) throw new Error("no rules")
@@ -279,6 +321,7 @@ describe("offeredTools", () => {
     expect(names(["answers"])).toEqual([])
     signedAccess(db, rules)
     expect(names(["answers"])).toEqual(["ask_local"])
+    expect(names(["things"])).toContain("changes_since")
   })
 
   it("offers no proposal in an area the owner closed to changes", () => {

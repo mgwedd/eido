@@ -87,3 +87,17 @@ Every proposing tool requires a `request_key`, made up by the client before its 
 A proposal lapses when nobody decides it in the time its kind has, when the event it changes begins, or when someone writes in the conversation it answers (`docs/gate-executor.md`). `proposal_status` says `lapsed` with a reason code, and `lapsesAt` for one that waits.
 
 What leaves the Mac by this: the time at which a proposal lapses, and that the conversation a party's own reply answers has moved on or that the event of its own change has begun. No content, and nothing about a proposal of another party. Rejected: keys the server makes up (a client that lost the answer never saw it), and matching by content alone (two like changes can both be wanted).
+
+## Amendment: one call after a break
+
+After the Mac or the connection was away, the assistant had to call every read tool to find out what it had missed, and could not tell what was new. `changes_since` (#1477) answers that in one call: each item that changed since the assistant's bookmark, once and as it is now.
+
+- **What it covers.** It opens nothing. It is offered while `look`, `things_list`, `reminders_list` or `calendar_events` gives the assistant anything, and answers for exactly the areas of those that do, under the same ceiling. Like questions to eido, it is a new way to read what other tools were given, so it waits until the owner has signed rules of their own. Each item has the fields that tool gives. The decision, the hiding and the cutting are the same code as in `look` and the list tools, decided once on the facts and again after the texts.
+- **Where it comes from.** Core keeps a list of what changed in mail, texts, money, documents and to-dos, with one place for each item. The work channel gains the job `changes`, which returns facts and no content, as `look` does; the texts are then asked for with `look_texts`. Events and reminders are not in core, so the gate reads them and compares each with what the assistant was given before.
+- **Bookmarks.** A bookmark is a random token, and the gate stores only its hash, with places in core's list and keyed hashes of what was seen: no id and no word of an item. A read does not use it up, so an answer that was lost can be asked for again. Each party has its own, and the newest 20 are kept. One the gate does not know, one of another party and one from before the index was rebuilt all get the same answer: everything of the last 30 days, with `startedOver`.
+- **Names for items.** An id can be a phone number, so an item is named by `ref`, a keyed hash that differs for each party. That an item is gone is said only of one the party was given, which the gate remembers for 90 days, also as that hash.
+- **What is closed.** It is left out, and the answer is the one a Mac without it would give. A page is filled past what was left out, so that no short page tells; `more`, the counts and the sources still syncing speak only of what is open. An area that is closed is not asked for, and its place waits. One that was opened since starts with the last 30 days.
+
+- **Dates that are hidden.** Items come in the order they changed, so those whose date is hidden come last, as in the lists. That one changed since the last call is what the call is for, and it is said of these too.
+
+The boundary changes: a keyed name for each item given, that an item given before is gone, and for each source that is still syncing in an open area its name and when it was last read, can now reach the assistant.

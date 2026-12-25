@@ -33,6 +33,8 @@ export type AssistantContext = {
   /** The work channel to core (#1337); absent, a tool that needs core fails. */
   work?: AssistantWork
   now: () => number
+  /** The tools on offer whose answers this call may gather, for a tool that does. */
+  gathers?: readonly string[]
   /** The name the client gave the proposal this call makes (request-key.ts). */
   requestKey?: RequestKey
 }

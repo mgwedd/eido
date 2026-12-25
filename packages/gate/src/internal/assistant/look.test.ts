@@ -672,6 +672,26 @@ describe("an item whose date the reader is not given", () => {
   })
 })
 
+describe("what someone waits for a reply to", () => {
+  it.each(["email", "texts"] as const)(
+    "is what core is asked for in %s, and the rules decide on it as on anything",
+    async (area) => {
+      const { jobs, context } = made(
+        {
+          groups: [group({ areas: [] })],
+          lines: [line(`area:${area}`, 100), line("group:g", 0)],
+        },
+        [item("m1"), item("m2", {}, { addresses: ["bea@example.org"] })]
+      )
+      const answer = value(await look({ area, owed: true }, context))
+      expect(jobs[0]).toMatchObject({ kind: "look", area, owed: true })
+      expect(answer["items"]).toHaveLength(1)
+      await look({ area, owed: false }, context)
+      expect(jobs.at(-2)).not.toHaveProperty("owed")
+    }
+  )
+})
+
 describe("limits, and core's answers", () => {
   it("gives at most the limit, each item once, and says there are more", async () => {
     const many = Array.from({ length: 12 }, (_, i) => item(`m${String(i)}`))
@@ -707,6 +727,9 @@ describe("limits, and core's answers", () => {
     [{ area: "email", days: 0 }],
     [{ area: "email", limit: LOOK_MOST + 1 }],
     [{ area: "email", from: "ada" }],
+    [{ area: "money", owed: true }],
+    [{ area: "docs", owed: true }],
+    [{ area: "email", owed: "yes" }],
   ])("refuses %j before asking core", async (args) => {
     const { jobs, context } = made(mail(100), [])
     await expect(look(args, context)).rejects.toThrow(ArgumentError)

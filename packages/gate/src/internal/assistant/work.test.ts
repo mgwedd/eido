@@ -7,6 +7,7 @@ import {
   MAX_ANSWER_BYTES,
   MAX_PENDING,
   MAX_PENDING_ASKS,
+  MAX_PENDING_CHANGES,
   MAX_TEXTS_BYTES,
   workAccess,
   WorkUnavailable,
@@ -74,6 +75,14 @@ const ASK: WorkJob = {
   question: "q",
   party: "claude",
   layers: [{ edition: 1, dial: 0, groups: [], lines: [] }],
+}
+
+const CHANGES: WorkJob = {
+  kind: "changes",
+  areas: [{ area: "email" }],
+  days: 30,
+  limit: 50,
+  topics: [],
 }
 
 describe("the owner's rules on each poll", () => {
@@ -205,7 +214,14 @@ describe("the size of an answer", () => {
       items: [{ id: "m1", part: "every", cap: 0, hide: [] }],
     })
     await answered({ kind: "reply_tracking" })
-    expect(limits).toEqual([MAX_TEXTS_BYTES, MAX_ANSWER_BYTES])
+    await answered(CHANGES)
+    await answered({ kind: "sources" })
+    expect(limits).toEqual([
+      MAX_TEXTS_BYTES,
+      MAX_ANSWER_BYTES,
+      MAX_TEXTS_BYTES,
+      MAX_ANSWER_BYTES,
+    ])
     const longest = JSON.stringify({
       items: Array.from({ length: 20 }, () => ({
         id: "\u0001".repeat(200),
@@ -295,6 +311,24 @@ describe("assistant work channel", () => {
       "ask",
       "ask",
       "reply_tracking",
+    ])
+    work.stop()
+    await Promise.all([...asks, other])
+  })
+
+  it("refuses a third catch-up request, but still takes other jobs", async () => {
+    const work = broker()
+    const asks = Array.from({ length: MAX_PENDING_CHANGES }, () =>
+      work.ask(CHANGES).catch(() => undefined)
+    )
+    await expect(work.ask(CHANGES)).rejects.toThrow(
+      "too many catch-up requests wait"
+    )
+    const other = work.ask({ kind: "sources" }).catch(() => undefined)
+    expect((await poll(work)).map((entry) => entry.job.kind)).toEqual([
+      "changes",
+      "changes",
+      "sources",
     ])
     work.stop()
     await Promise.all([...asks, other])

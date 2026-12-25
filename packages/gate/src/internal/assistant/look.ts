@@ -13,6 +13,7 @@ import {
 import type {
   AccessDecision,
   AccessItem,
+  AccessTopic,
   GateAssistantLookFacts,
   GateAssistantLookTexts,
 } from "@eido/schemas"
@@ -20,7 +21,14 @@ import { containsAddress } from "../address"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
-import { onlyKeys, optionalInteger, oneOf, optionalText } from "./args"
+import {
+  ArgumentError,
+  onlyKeys,
+  oneOf,
+  optionalBoolean,
+  optionalInteger,
+  optionalText,
+} from "./args"
 import type { Args } from "./args"
 import { datedFirst, datesIn, datesShown, factsOf, HIDDEN } from "./shown"
 import { NOT_FOR_YOU } from "./types"
@@ -36,9 +44,11 @@ import type { WorkJob } from "./work"
 // the owner hides, and checks the length and the words again.
 
 export const LOOK_AREAS = ["email", "texts", "money", "docs"] as const
-type LookArea = (typeof LOOK_AREAS)[number]
-type Fact = GateAssistantLookFacts["items"][number]
-type Text = GateAssistantLookTexts["items"][number]
+export type LookArea = (typeof LOOK_AREAS)[number]
+export type Fact = GateAssistantLookFacts["items"][number]
+export type Text = GateAssistantLookTexts["items"][number]
+/** Where core knows who waits for the owner's reply. */
+const OWED_AREAS: readonly LookArea[] = ["email", "texts"]
 
 export const LOOK_PER_HOUR = 60
 export const LOOK_MOST = 20
@@ -59,12 +69,14 @@ const PAGING_MS = 12_000
 const MOST_TOPICS = 300
 /** One item's text, and all of an answer's, in characters. */
 export const TEXT_MOST = 8_000
-const ANSWER_MOST = 60_000
+export const ANSWER_MOST = 60_000
+/** The most items one `look_texts` job may name. */
+export const TEXTS_PER_JOB = 20
 /** Core answers each job in 8 s; all of a call's end under the relay's 60 s. */
 export const FACTS_TIMEOUT_MS = 12_000
 export const FIND_TIMEOUT_MS = 10_000
 export const TEXTS_TIMEOUT_MS = 20_000
-const CALL_MS = 50_000
+export const CALL_MS = 50_000
 
 export const LOOK_INPUT_SCHEMA = {
   type: "object",
@@ -85,6 +97,12 @@ export const LOOK_INPUT_SCHEMA = {
       description:
         "How far back. Where the owner hides dates from you, it makes no difference",
     },
+    owed: {
+      type: "boolean",
+      default: false,
+      description:
+        "Only what someone still waits for the owner's reply to. For email and texts",
+    },
     limit: {
       type: "integer",
       minimum: 1,
@@ -96,9 +114,10 @@ export const LOOK_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-const UNAVAILABLE = "eido cannot answer this right now"
+export const UNAVAILABLE = "eido cannot answer this right now"
 
-type Decided = { fact: Fact; level: AccessDecision; words: number }
+export type Decided = { fact: Fact; level: AccessDecision }
+type Found = Decided & { words: number }
 
 const PARTS = {
   who: "who",
@@ -108,9 +127,9 @@ const PARTS = {
 } as const
 
 /** Asks core, for no longer than the job may take or the call has left. */
-type AskCore = (job: WorkJob, timeoutMs: number) => Promise<unknown>
+export type AskCore = (job: WorkJob, timeoutMs: number) => Promise<unknown>
 
-function askCore(context: AssistantContext): AskCore {
+export function askCore(context: AssistantContext): AskCore {
   const ends = context.now() + CALL_MS
   return async (job, timeoutMs) => {
     const left = Math.min(timeoutMs, ends - context.now())
@@ -124,7 +143,7 @@ function askCore(context: AssistantContext): AskCore {
   }
 }
 
-function decideFact(
+export function decideFact(
   context: AssistantContext,
   area: LookArea,
   fact: Fact
@@ -138,8 +157,32 @@ function decideFact(
   })
 }
 
+/**
+ * The topics of these areas for core to judge. An item no topic was judged for only closes, so
+ * leaving some out opens nothing.
+ */
+export function topicsIn(
+  context: AssistantContext,
+  areas: readonly LookArea[]
+): AccessTopic[] {
+  const topics = new Map(
+    context
+      .access()
+      .layers.flatMap((layer) => layer.groups)
+      .reverse()
+      .filter(
+        (group) =>
+          group.kind === "topic" &&
+          group.areas.some((area) => areas.some((own) => own === area))
+      )
+      .map(({ id, name, about }) => [id, { id, name, about }])
+  )
+  return [...topics.values()].slice(0, MOST_TOPICS)
+}
+
 type Search = {
   area: LookArea
+  owed: boolean
   days: number
   about: string | undefined
   /** Whether to stop once this many were let through; without it, all are gone through. */
@@ -151,19 +194,12 @@ type Search = {
 async function letThrough(
   context: AssistantContext,
   core: AskCore,
-  { area, days, about, enough, page }: Search
-): Promise<Decided[] | undefined> {
-  const topics = new Map(
-    context
-      .access()
-      .layers.flatMap((layer) => layer.groups)
-      .reverse()
-      .filter((group) => group.kind === "topic" && group.areas.includes(area))
-      .map(({ id, name, about }) => [id, { id, name, about }])
-  )
+  { area, owed, days, about, enough, page }: Search
+): Promise<Found[] | undefined> {
+  const topics = topicsIn(context, [area])
   const until = context.now() + PAGING_MS
   const seen = new Set<string>()
-  const found: Decided[] = []
+  const found: Found[] = []
   for (let skip = 0; ;) {
     const facts = validateGateAssistantLookFacts(
       await core(
@@ -174,8 +210,8 @@ async function letThrough(
           days,
           limit: page,
           ...(skip === 0 ? {} : { skip }),
-          // An item no topic was judged for only closes, so leaving some out opens nothing.
-          topics: [...topics.values()].slice(0, MOST_TOPICS),
+          ...(owed ? { owed } : {}),
+          topics,
         },
         FACTS_TIMEOUT_MS
       )
@@ -208,8 +244,8 @@ async function letThrough(
 async function holding(
   core: AskCore,
   about: string,
-  found: readonly Decided[]
-): Promise<Decided[] | undefined> {
+  found: readonly Found[]
+): Promise<Found[] | undefined> {
   const asked = found.filter(
     ({ fact, level }) =>
       seeZone(level.see) !== "count" &&
@@ -235,7 +271,7 @@ async function holding(
     for (const item of answer.value.items) words.set(item.id, item.words)
   }
   return asked
-    .flatMap((item): Decided[] => {
+    .flatMap((item): Found[] => {
       const held = words.get(item.fact.id)
       return held === undefined ? [] : [{ ...item, words: held }]
     })
@@ -272,7 +308,7 @@ const findable = (value: unknown): string =>
 
 function itemView(
   context: AssistantContext,
-  { fact, level }: Pick<Decided, "fact" | "level">,
+  { fact, level }: Decided,
   text: Text,
   words: readonly string[]
 ): Record<string, string | boolean> | undefined {
@@ -324,7 +360,7 @@ function itemView(
 }
 
 /** What core reads of these items, only the parts the rules let through. */
-async function textsOf(
+export async function textsOf(
   core: AskCore,
   items: readonly Decided[]
 ): Promise<ReadonlyMap<string, Text> | undefined> {
@@ -352,11 +388,28 @@ async function textsOf(
     : undefined
 }
 
+/** The item as the party gets it, decided again: the owner may have closed it while core wrote. */
+export function givenView(
+  context: AssistantContext,
+  area: LookArea,
+  { fact, level: asked }: Decided,
+  found: Text,
+  words: readonly string[] = []
+): Record<string, string | boolean> | undefined {
+  const level = decideFact(context, area, fact)
+  if (level.see <= 10) return undefined
+  // What the model wrote was hidden from as the rules were when it was asked.
+  const text = level.hide.every((hide) => asked.hide.includes(hide))
+    ? found
+    : withoutModelText(area, found)
+  return itemView(context, { fact, level }, text, words)
+}
+
 export async function look(
   args: Args,
   context: AssistantContext
 ): Promise<ToolResult> {
-  onlyKeys(args, ["area", "about", "days", "limit"])
+  onlyKeys(args, ["area", "about", "days", "limit", "owed"])
   const area = oneOf(args, "area", LOOK_AREAS, undefined)
   const about = optionalText(args, "about", {
     min: 1,
@@ -366,6 +419,9 @@ export async function look(
   })
   const days = optionalInteger(args, "days", 1, MOST_DAYS) ?? DEFAULT_DAYS
   const limit = optionalInteger(args, "limit", 1, LOOK_MOST) ?? DEFAULT_LIMIT
+  const owed = optionalBoolean(args, "owed") ?? false
+  if (owed && !OWED_AREAS.includes(area))
+    throw new ArgumentError(`owed is only for ${OWED_AREAS.join(" and ")}`)
   if (widest(context.access().layers, area, context.party).see === 0)
     return NOT_FOR_YOU
   const dates = datesIn(context, area)
@@ -374,6 +430,7 @@ export async function look(
   const search = words.length > 0 ? about : undefined
   const newest = await letThrough(context, core, {
     area,
+    owed,
     about: search,
     days: dates === "all" ? days : MOST_DAYS,
     // Its order says when an item without a date was, unless every one is without.
@@ -403,16 +460,9 @@ export async function look(
     onlyCounted += batch.length - readable.length
     const texts = await textsOf(core, readable)
     if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
-    for (const { fact, level: asked } of readable) {
-      const found = texts.get(fact.id)
-      // Decided again: the owner may have closed it while core was writing.
-      const level = decideFact(context, area, fact)
-      if (found === undefined || level.see <= 10) continue
-      // What the model wrote was hidden from as the rules were when it was asked.
-      const text = level.hide.every((hide) => asked.hide.includes(hide))
-        ? found
-        : withoutModelText(area, found)
-      const view = itemView(context, { fact, level }, text, words)
+    for (const item of readable) {
+      const found = texts.get(item.fact.id)
+      const view = found && givenView(context, area, item, found, words)
       if (view === undefined) continue
       length += JSON.stringify(view).length
       if (length > ANSWER_MOST) {
