@@ -1,3 +1,5 @@
+import { resolve } from "node:path"
+
 import { describe, expect, it } from "vitest"
 
 import {
@@ -15,9 +17,9 @@ import {
 import { ID, NEW, OLD } from "./test-support.ts"
 
 const states = {
-  gate: { path: "/g/gate.db", there: true, schema: "3", head: "9:x" },
-  core: { path: "/c/core.db", there: true, schema: "2.1" },
-  third: { path: "/g/third.db", there: false, schema: "0" },
+  gate: { path: resolve("/g/gate.db"), there: true, schema: "3", head: "9:x" },
+  core: { path: resolve("/c/core.db"), there: true, schema: "2.1" },
+  third: { path: resolve("/g/third.db"), there: false, schema: "0" },
 }
 const journal = (change: Partial<Journal> = {}): Journal => ({
   format: 1,
@@ -100,13 +102,15 @@ describe("the journal", () => {
       "a state that is none",
       { ...journal(), copied: { gate: 1, core: states.core } },
     ],
-    ...["eido.db", "/g/../x.db", 7].map((path): [string, unknown] => [
-      `a database at ${String(path)}`,
-      {
-        ...journal(),
-        copied: { ...states, third: { ...states.third, path } },
-      },
-    ]),
+    ...["eido.db", `${resolve("/g")}/../x.db`, 7].map(
+      (path): [string, unknown] => [
+        `a database at ${String(path)}`,
+        {
+          ...journal(),
+          copied: { ...states, third: { ...states.third, path } },
+        },
+      ]
+    ),
     [
       "a name that leads out of the directory of the copies",
       { ...journal(), copied: { ...states, "../x": states.core } },
