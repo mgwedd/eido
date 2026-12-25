@@ -26,7 +26,7 @@ export const things = defineFeature({
       id: "claude",
       version: 1,
       title: "Let Claude change your to-dos without asking",
-      tip: "Set what Claude may do there to: Asks when it matters. Then confirm with your passkey.",
+      tip: 'In the sentence there, change "asks before every change" to "changes to-dos without asking". Then confirm with your passkey.',
       opens: [
         "Claude can add, change, finish and cancel your to-dos and add projects, and eido does it at once.",
         "Each change is in What eido did, and most can be undone there.",
