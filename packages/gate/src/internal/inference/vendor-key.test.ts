@@ -290,6 +290,26 @@ describe("removing a key", () => {
     ).toMatchObject([{ actor: "owner", target: "openai" }])
   })
 
+  it("invariant: removing a key ends a set that was signed before it", async () => {
+    const state = newState()
+    const { authorization } = await prepareAndSign(state, "openai")
+    await control(state, "/inference/keys/remove", { vendor: "openai" })
+    const reply = await control(state, "/inference/keys/set", {
+      vendor: "openai",
+      key: KEY,
+      authorization,
+    })
+    expect(reply).toEqual({
+      status: 409,
+      body: {
+        code: "stale",
+        message:
+          "something changed after this was asked for, so it was not done; look at it and ask again",
+      },
+    })
+    expect(await stored(state.vault, "openai")).toBeUndefined()
+  })
+
   it.each([
     ["an unknown vendor", { vendor: "mistral" }],
     ["anything more than the vendor", { vendor: "openai", key: "x" }],

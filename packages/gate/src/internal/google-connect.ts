@@ -10,6 +10,8 @@ import type {
 } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
+import { connectStands, startConnect, storeWhile } from "./connect-start"
+import type { ConnectStart } from "./connect-start"
 import {
   authorizationUrl,
   DRIVE_READONLY_SCOPE,
@@ -30,7 +32,9 @@ import {
 } from "./connector-health"
 import {
   controlApprovalChallenge,
+  controlRefusal,
   prepareControlApproval,
+  signerOf,
   withControlApproval,
 } from "./control-approvals"
 import type { ControlAuthorization } from "./control-approvals"
@@ -43,7 +47,8 @@ import type { Vault, VaultClient, VaultKey } from "./vault/vault"
 // the `connect` command. A start is a signed control change on the phone listener (decision 7:
 // connector add and reconnect) and a local request on the control socket. The gate keeps the
 // PKCE verifier and the client secret in memory, under a random state, until the callback: each
-// flow is single-use and expires. The refresh token and a new client secret go to the vault only
+// flow is single-use and expires, and ends when its connector or the device that started it is
+// removed. The refresh token and a new client secret go to the vault only
 // after Google's answer checks out; none of them is sent back, logged or hashed into an audit row.
 
 export const GOOGLE_TARGETS = {
@@ -78,6 +83,7 @@ type Pending = {
   clientSecret: string
   /** The secret came with the request: sealed with the refresh token, after Google's answer. */
   newSecret: boolean
+  start: ConnectStart
   expiresAt: number
 }
 
@@ -98,7 +104,7 @@ export class GoogleFlows {
 
   begin(
     target: GoogleTarget,
-    secret: { clientSecret: string; newSecret: boolean },
+    begun: Pick<Pending, "clientSecret" | "newSecret" | "start">,
     now: number
   ): { state: string; flow: string; challenge: string } {
     this.#sweep(now)
@@ -115,7 +121,7 @@ export class GoogleFlows {
       flow,
       target,
       verifier: pkce.verifier,
-      ...secret,
+      ...begun,
       expiresAt,
     })
     this.#outcomes.set(flow, { status: "pending", expiresAt })
@@ -189,6 +195,12 @@ export type GoogleConnect = {
 }
 
 const controlTarget = (target: GoogleTarget) => `connector_oauth:${target}`
+
+/** What the signed start of each Google sign-in for this connector is a change to. */
+export const oauthTargets = (connector: string): string[] =>
+  (Object.keys(GOOGLE_TARGETS) as GoogleTarget[])
+    .filter((target) => GOOGLE_TARGETS[target].connector === connector)
+    .map(controlTarget)
 
 const controlPayload = (target: GoogleTarget, clientId: string) => ({
   action: "connector.oauth.start",
@@ -327,6 +339,7 @@ async function begin(
   target: GoogleTarget,
   clientSecret: string | undefined,
   now: number,
+  signedBy: string | undefined,
   authorize: (clientId: string) => void
 ): Promise<Reply> {
   const clientId = google.clientIds[target]
@@ -337,16 +350,23 @@ async function begin(
   if (secret === undefined) return SECRET_REQUIRED()
   try {
     authorize(clientId)
-  } catch {
-    return apiError(
-      403,
-      "verification_failed",
-      "the passkey signature was refused"
+  } catch (error) {
+    return controlRefusal(
+      error,
+      apiError(403, "verification_failed", "the passkey signature was refused")
     )
   }
   const started = google.flows.begin(
     target,
-    { clientSecret: secret, newSecret: stored === undefined },
+    {
+      clientSecret: secret,
+      newSecret: stored === undefined,
+      start: startConnect(
+        google.db,
+        GOOGLE_TARGETS[target].connector,
+        signedBy
+      ),
+    },
     now
   )
   const body: GateGoogleConnectStarted = {
@@ -372,16 +392,18 @@ export async function startGoogleConnect(
   },
   now: number
 ): Promise<Reply> {
-  return begin(google, input.target, input.clientSecret, now, (clientId) => {
+  const { target, clientSecret, authorization } = input
+  const signedBy = signerOf(authorization)
+  return begin(google, target, clientSecret, now, signedBy, (clientId) => {
     withControlApproval(
       google.db,
       "policy.set",
-      controlTarget(input.target),
-      payloadHash(controlPayload(input.target, clientId)),
-      input.authorization,
+      controlTarget(target),
+      payloadHash(controlPayload(target, clientId)),
+      authorization,
       () => ({
         result: undefined,
-        auditSeq: audit(google.db, "connector.oauth.started", input.target, {
+        auditSeq: audit(google.db, "connector.oauth.started", target, {
           via: "admin",
         }),
       })
@@ -395,8 +417,9 @@ export async function startLocalGoogleConnect(
   input: { target: GoogleTarget; clientSecret?: string },
   now: number
 ): Promise<Reply> {
-  return begin(google, input.target, input.clientSecret, now, () => {
-    audit(google.db, "connector.oauth.started", input.target, { via: "cli" })
+  const { target, clientSecret } = input
+  return begin(google, target, clientSecret, now, undefined, () => {
+    audit(google.db, "connector.oauth.started", target, { via: "cli" })
   })
 }
 
@@ -450,6 +473,8 @@ export async function googleCallback(
 ): Promise<Reply> {
   const pending = google.flows.take(query.get("state") ?? "", now())
   if (pending === undefined) return backToConnections(google, "error=expired")
+  const stands = () => connectStands(google.db, pending.start)
+  if (!stands()) return failed(google, pending, "removed", now())
   if (query.has("error")) return failed(google, pending, "denied", now())
   const code = query.get("code") ?? ""
   if (!CODE.test(code))
@@ -467,14 +492,11 @@ export async function googleCallback(
     scope: GOOGLE_TARGETS[pending.target].scope,
   })
   if (!exchanged.ok) return failed(google, pending, exchanged.reason, now())
-  await google.vault.set(
-    vaultKey(pending.target, "refresh_token"),
-    exchanged.refreshToken
-  )
-  await google.vault.set(
-    vaultKey(pending.target, "api_key"),
-    pending.clientSecret
-  )
+  const stored = await storeWhile(google.vault, stands, [
+    [vaultKey(pending.target, "refresh_token"), exchanged.refreshToken],
+    [vaultKey(pending.target, "api_key"), pending.clientSecret],
+  ])
+  if (!stored) return failed(google, pending, "removed", now())
   if (pending.newSecret)
     await google.vault.set(SHARED_GOOGLE_SECRET_KEY, pending.clientSecret)
   // A cached access token belongs to the old grant; the next call refreshes from the new one.

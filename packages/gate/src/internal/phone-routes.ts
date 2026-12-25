@@ -10,7 +10,6 @@ import {
 } from "./access/routes"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
-import { issueNonce } from "./approvals"
 import { adminRoute } from "./admin-routes"
 import { apiError, NOT_FOUND } from "./http"
 import type { GateRequest, Handler, Reply } from "./http"
@@ -63,6 +62,7 @@ import { NO_STORE, jsonBody } from "./phone/shared"
 import {
   loginRoute,
   stepUpStatus,
+  webSessionStatus,
   logoutRoute,
   credentialStatus,
   stepUpRoute,
@@ -83,7 +83,7 @@ import {
   history,
   retry,
   resolve,
-  prepared,
+  prepare,
   decision,
   edit,
   discardDraft,
@@ -99,7 +99,9 @@ import { batchDecision, tapMany } from "./phone/batch"
 import { undo, undoRun } from "./phone/undo"
 import { backupStatusRoute, auditPage, passkeyList } from "./phone/pages"
 import { namedPendingIntents } from "./phone/pending"
-import { pendingCount } from "./intents"
+import { again } from "./phone/again"
+import { lapsedIntents } from "./phone/lapsed"
+import { expireAllLapsed, pendingCount } from "./intents"
 import {
   repinPrepare,
   repinDecision,
@@ -145,6 +147,13 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import {
+  cleanDeleteRoute,
+  cleanFindRoute,
+  cleanRestoreRoute,
+  cleanSaveRoute,
+  cleanSavedRoute,
+} from "./clean/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -188,6 +197,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/auth/login/options", tier: "public" },
   { method: "POST", path: "/auth/login", tier: "public" },
   { method: "GET", path: "/auth/jwt-key", tier: "public" },
+  { method: "GET", path: "/auth/web-session", tier: "public" },
   { method: "POST", path: "/auth/logout", tier: "public" },
   { method: "POST", path: "/auth/step-up/options", tier: "session" },
   { method: "POST", path: "/auth/step-up", tier: "session" },
@@ -224,6 +234,8 @@ export const PHONE_ROUTES = [
   // A tap approves only what `confirmFor` says a tap is enough for; anything else is refused.
   { method: "POST", path: "/intents/:id/tap", tier: "session" },
   { method: "POST", path: "/intents/tap", tier: "session" },
+  // Only proposes: what it answers with is approved through the routes above.
+  { method: "POST", path: "/approvals/:id/again", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
   { method: "POST", path: "/executions/undo", tier: "session" },
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
@@ -279,6 +291,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/proton-drive/prepare", tier: "session" },
   { method: "POST", path: "/proton-drive/complete", tier: "signed" },
   { method: "POST", path: "/proton-drive/look", tier: "elevated" },
+  { method: "POST", path: "/clean/find", tier: "session" },
+  { method: "GET", path: "/clean/saved", tier: "session" },
+  { method: "POST", path: "/clean/save", tier: "session" },
+  { method: "POST", path: "/clean/delete", tier: "session" },
+  { method: "POST", path: "/clean/restore", tier: "session" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -378,6 +395,8 @@ function route(
         status: 200,
         body: { publicKey: getWebSessionPublicKey(state.db) },
       }
+    case "/auth/web-session":
+      return webSessionStatus(state, request, now)
     case "/auth/logout":
       return logoutRoute(state, request, elevations)
     case "/auth/step-up/options":
@@ -403,8 +422,11 @@ function route(
     case "/passkey/recover/cancel":
       return recoverCancelRoute(state, request, now)
     case "/approvals": {
+      const at = now().getTime()
+      expireAllLapsed(state.db, at)
       const list: GatePendingIntentList = {
         intents: namedPendingIntents(state.db),
+        lapsed: lapsedIntents(state.db, at),
         total: pendingCount(state.db),
       }
       return { status: 200, body: list }
@@ -432,17 +454,19 @@ function route(
     case "/approvals/:id/history":
       return history(state, matched.id)
     case "/approvals/:id/nonce":
-      return prepared(state, issueNonce(state.db, matched.id))
+      return prepare(state, matched.id, now)
     case "/approvals/batch/decision":
       return batchDecision(state, request, now, execute, batchReplyMs)
     case "/approvals/:id/decision":
       return decision(state, request, matched.id, now, execute)
     case "/approvals/:id/edit":
-      return edit(state, request, matched.id)
+      return edit(state, request, matched.id, now)
     case "/intents/:id/tap":
       return tap(state, request, matched.id, now, execute)
     case "/intents/tap":
       return tapMany(state, request, now, execute, batchReplyMs)
+    case "/approvals/:id/again":
+      return again(state, request, matched.id, now)
     case "/executions/undo":
       return undoRun(state, request, executeUndo, batchReplyMs)
     case "/executions/:id/undo":
@@ -602,6 +626,17 @@ function route(
       return prepareMessagesConversationsRoute(request, state)
     case "/messages/conversations/complete":
       return completeMessagesConversationsRoute(request, state)
+    // The text cleaner: finds a text's private details, and keeps the way back on this Mac.
+    case "/clean/find":
+      return cleanFindRoute(request, state)
+    case "/clean/saved":
+      return cleanSavedRoute(state)
+    case "/clean/save":
+      return cleanSaveRoute(request, state)
+    case "/clean/delete":
+      return cleanDeleteRoute(request, state)
+    case "/clean/restore":
+      return cleanRestoreRoute(request, state)
     case "/admin/stack":
     case "/admin/doctor":
     case "/admin/stack/start":
@@ -642,6 +677,15 @@ export type PhoneOptions = {
   batchReplyMs?: number
 }
 
+const SIGN_IN_AGAIN = apiError(
+  401,
+  "unauthenticated",
+  "sign in with your passkey"
+)
+
+/** Thrown by a body whose sender's session ended before the last of it came. */
+class SessionEnded extends Error {}
+
 /**
  * The reply that refuses a request for want of its route's tier, or undefined when the request
  * may go on. `signed` routes need the session here and verify their own assertion.
@@ -655,9 +699,7 @@ export function tierRefusal(
   now: Clock
 ): Reply | undefined {
   if (tier === "public") return undefined
-  if (sessionExpiry(db, token, now) === undefined) {
-    return apiError(401, "unauthenticated", "sign in with your passkey")
-  }
+  if (sessionExpiry(db, token, now) === undefined) return SIGN_IN_AGAIN
   if (tier === "elevated" && !useElevation(db, elevations, token, path, now)) {
     return apiError(403, "step_up_required", "confirm with your passkey")
   }
@@ -717,25 +759,43 @@ export function phoneHandler(options: PhoneOptions): Handler {
       return apiError(429, "busy", "too many attempts; try again shortly")
     }
     const state = options.gate()
+    const { tier } = matched.route
+    const token = sessionToken(request.headers.cookie)
     const refusal = tierRefusal(
-      matched.route.tier,
+      tier,
       matched.route.path,
       state.db,
       elevations,
-      sessionToken(request.headers.cookie),
+      token,
       options.now
     )
     if (refusal !== undefined) return refusal
-    return route(
-      state,
-      request,
-      matched,
-      options.now,
-      elevations,
-      options.execute,
-      options.undo,
-      options.batchReplyMs
-    )
+    // A body can take its time to arrive, so the session is looked at again once it is here.
+    const body: GateRequest["body"] = async (limit) => {
+      const read = await request.body(limit)
+      if (
+        tier !== "public" &&
+        sessionExpiry(state.db, token, options.now) === undefined
+      ) {
+        throw new SessionEnded()
+      }
+      return read
+    }
+    try {
+      return await route(
+        state,
+        { ...request, body },
+        matched,
+        options.now,
+        elevations,
+        options.execute,
+        options.undo,
+        options.batchReplyMs
+      )
+    } catch (error) {
+      if (error instanceof SessionEnded) return SIGN_IN_AGAIN
+      throw error
+    }
   }
   return async (request) => {
     const reply = await answer(request)

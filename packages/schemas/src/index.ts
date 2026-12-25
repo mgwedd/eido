@@ -34,6 +34,16 @@ export {
   validateGateConnectorConnectRequest,
   validateGateConnectorHealth,
   validateGateConnectorRemoved,
+  validateGateCleanFindRequest,
+  validateGateCleanFound,
+  validateGateCleanSaveRequest,
+  validateGateCleanShares,
+  validateGateCleanDeleteRequest,
+  validateGateCleanRestoreRequest,
+  validateGateCleanRestored,
+  validateCoreApiCleanNamesRequest,
+  validateCoreApiCleanNames,
+  validateGateCleanItem,
   validateGateConnectorSettings,
   validateGateControlDenyReason,
   validateGateControlNarrow,
@@ -102,6 +112,8 @@ export {
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
+  validatePasswordTidyRequest,
+  validatePasswordTidyResponse,
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
@@ -178,7 +190,9 @@ export {
   validateGateSettingsToolsPrepared,
   validateGateSettingsToolsRequest,
   validateGateSettingsToolsSaved,
+  validateGateWebSessionCheck,
   validateGateWebSessionKey,
+  validateGateWebSessionLive,
   validateGatePassCheck,
   validateGatePassCompletion,
   validateGatePassItems,
@@ -401,6 +415,18 @@ export type {
   LoggerOptions,
   RecordOptions,
 } from "./log/record"
+export { CLEAN_DIAL_MAX, CLEAN_KINDS, cleanDetails } from "./access/details"
+export type { CleanDetailOptions } from "./access/details"
+export {
+  PASSWORD_REMOVED,
+  cleanItems,
+  cleanText,
+  lettersApart,
+  newLetters,
+  restoreText,
+  standIn,
+} from "./access/stand-ins"
+export type { CleanTable, RestoredText } from "./access/stand-ins"
 export {
   ACCESS_AREAS,
   ACCESS_DIAL,
@@ -505,5 +531,13 @@ export {
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
 export { unreadApps } from "./unread-apps"
+export {
+  APPROVAL_LASTS_MS,
+  KIND_LIFETIME,
+  LAPSE_REASONS,
+  isLapseReason,
+  lapseOf,
+} from "./lifetimes"
+export type { Lifetime } from "./lifetimes"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"

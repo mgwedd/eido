@@ -18,6 +18,7 @@ import {
   controlTransaction,
 } from "../control-checkpoint"
 import { openControlDb } from "../control-db"
+import { consumeEnrolmentCode, issueEnrolmentCode } from "../enrolment"
 import type { Body, GateRequest, Handler, Reply } from "../http"
 import { phoneHandler } from "../phone-routes"
 import { clearGateSessionCookie, clearWebSessionCookie } from "../sessions"
@@ -287,6 +288,23 @@ describe("POST /passkeys/revoke", () => {
     ])
   })
 
+  it("ends the unused enrolment codes with the passkey", async () => {
+    enrol(owner)
+    enrol(spare)
+    const cookie = await signIn(owner)
+    const issued = issueEnrolmentCode(s.db, "admin", () => new Date())
+    if (!issued.ok) throw new Error(issued.code)
+    const prepared = await prepare(cookie, spare)
+    const reply = await call("POST", "/passkeys/revoke", {
+      cookie,
+      body: signed(prepared, owner, spare),
+    })
+    expect(reply.status).toBe(200)
+    expect(
+      consumeEnrolmentCode(s.db, "phone", issued.code, () => new Date())
+    ).toEqual({ ok: false, code: "superseded" })
+  })
+
   it("revokes the current passkey while another remains, and ends the session", async () => {
     enrol(owner)
     enrol(spare)
@@ -366,10 +384,7 @@ describe("POST /passkeys/revoke", () => {
       cookie,
       body: signed(stale, owner, spare),
     })
-    expect([superseded.status, code(superseded)]).toEqual([
-      403,
-      "verification_failed",
-    ])
+    expect([superseded.status, code(superseded)]).toEqual([409, "stale"])
     const used = await call("POST", "/passkeys/revoke", {
       cookie,
       body: signed(fresh, owner, spare),

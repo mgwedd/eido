@@ -21,6 +21,16 @@ export class BridgeError extends Error {
   }
 }
 
+/** A connection to Bridge that never came up: no command and no message went over it. */
+export class BridgeNotOpenedError extends BridgeError {}
+
+/** `error` as one that kept a connection from opening, unless Bridge answered in another way. */
+export function notOpened(error: BridgeError): BridgeError {
+  return error.code === "handshake_failed"
+    ? new BridgeNotOpenedError(error.code, error.message)
+    : error
+}
+
 function field(error: unknown, name: string): unknown {
   if (typeof error !== "object" || error === null) return undefined
   const value: unknown = Reflect.get(error, name)

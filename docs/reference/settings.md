@@ -352,12 +352,12 @@ The file the gate reads for the time of the last successful backup, shown in "Is
 
 ### `EIDO_CORE_ROLE_PUBLIC_KEY`
 
-The key core trusts to verify that a write came from the web app (ADR 0010).
+The key core trusts to verify a role assertion from the web app (ADR 0010).
 
-- Default: unset, so core does not enforce roles.
+- Default: unset, so the gate's passkey session is the only way in to core.
 - Values: base64 of an Ed25519 SPKI public key; set it together with `EIDO_WEB_ROLE_PRIVATE_KEY`.
 - Change: the local setup command only (the settings API refuses it).
-- Risk: high. Trusting or clearing it changes who may write to core.
+- Risk: high. Trusting or clearing it changes who may use core.
 
 ## Connectors: Google, Proton, SimpleFIN, Apple
 
@@ -1045,7 +1045,7 @@ The addresses that may sign in as an assistant.
 
 The key the web app signs core role assertions with (ADR 0010).
 
-- Default: unset, so core does not enforce roles.
+- Default: unset, so core goes by the gate's passkey session alone.
 - Values: base64 of an Ed25519 PKCS#8 DER private key. Set it together with core's `EIDO_CORE_ROLE_PUBLIC_KEY`. A set but invalid key makes startup throw. The assertion lasts 10 minutes and travels in the `eido_core_role` cookie.
 - Change: `apps/web/.env.local`; restart.
 - Risk: high. It is read by the web process only.

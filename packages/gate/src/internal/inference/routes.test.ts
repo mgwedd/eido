@@ -451,7 +451,7 @@ describe("the signed change over the control routes", () => {
       routes: change,
       authorization,
     })
-    expect([reply.status, errorCode(reply)]).toEqual([409, "already_decided"])
+    expect([reply.status, errorCode(reply)]).toEqual([409, "stale"])
     expect((await served(state)).body).toEqual({ buckets: [onDevice] })
   })
 

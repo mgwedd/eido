@@ -156,6 +156,20 @@ describe("sealBridgePassword", () => {
     })
   })
 
+  it("passes on why a change that waited has to be asked for again", async () => {
+    const gate = fakeGate({
+      ...routes(),
+      "POST /admin/secrets/bridge": () =>
+        json(409, { code: "stale", message: "ask for it again" }),
+    })
+    vi.stubGlobal("fetch", gate.fetch)
+    passkey()
+    expect(await sealBridgePassword(signer().signed, PIN, () => "x")).toEqual({
+      kind: "failed",
+      reason: "ask for it again",
+    })
+  })
+
   it("reports a closed passkey prompt as cancelled and sends no secret", async () => {
     const gate = fakeGate(routes())
     vi.stubGlobal("fetch", gate.fetch)
