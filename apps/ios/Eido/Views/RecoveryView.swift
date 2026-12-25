@@ -27,13 +27,16 @@ struct RecoveryView: View {
         .navigationTitle("Recover")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if server.isEmpty, let origin = model.recoveryOrigin ?? model.origin { server = origin.string } }
+        .onChange(of: model.recoveryNotice) { _, notice in
+            if let said = Self.message(notice) { AccessibilityNotification.Announcement(said).post() }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refreshRecovery() } }
         }
     }
 
     private func page(_ window: RecoveryWindow?, stage: RecoveryWindow.Stage?) -> some View {
-        FootedPage {
+        OpeningPage {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 14) {
                     if let message = problem(at: .page) { SetupTrouble(text: message) }

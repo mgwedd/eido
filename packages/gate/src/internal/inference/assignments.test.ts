@@ -7,6 +7,7 @@ import type { GateInferenceRoutes } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
+import { OwnerTableInvalid, OwnerTableUnverified } from "../owner-table"
 import {
   ControlStateError,
   MemoryControlStore,
@@ -15,7 +16,6 @@ import {
 import type { ControlCheckpoint } from "../control-checkpoint"
 import { openControlDb } from "../control-db"
 import { beginRegistration, registerCredential } from "../credentials"
-import { preparePolicyChange, setPolicyOverrides } from "../policy"
 import {
   WEBAUTHN,
   assertion,
@@ -23,18 +23,18 @@ import {
   controlAuthorization,
   registration,
   testAuthenticator,
+  preparePolicyChange,
+  setPolicyOverrides,
 } from "../test-fixtures"
 import type { TestAuthenticator } from "../test-fixtures"
 import {
   INFERENCE_ROUTES_TARGET,
-  InferenceRoutesInvalid,
   MAX_BUCKETS,
   MAX_ESCALATION_STEPS,
-  InferenceRoutesUnverified,
   PROTON_MAIL_VENDORS,
   REMOTE_ELIGIBLE_KINDS,
   approvedInferenceRoutes,
-  checkedInferenceRoutes,
+  inferenceRoutes,
   prepareInferenceRoutes,
   setInferenceRoutes,
 } from "./assignments"
@@ -106,18 +106,18 @@ describe("the Proton mail summary bucket", () => {
   it("is Lumo's alone, and the list cannot be changed at run time", () => {
     expect([...PROTON_MAIL_VENDORS]).toEqual(["lumo"])
     expect(Object.isFrozen(PROTON_MAIL_VENDORS)).toBe(true)
-    expect(checkedInferenceRoutes(mail())).toEqual(mail())
+    expect(inferenceRoutes.checked(mail())).toEqual(mail())
   })
 
   it.each(["anthropic", "openai", "gemini"])(
     "refuses %s for it, first or as an escalation step",
     (vendor) => {
       const other = { vendor, model: "example-model" }
-      expect(() => checkedInferenceRoutes(mail({ provider: other }))).toThrow(
+      expect(() => inferenceRoutes.checked(mail({ provider: other }))).toThrow(
         `assigns ${vendor} to digest.summarize`
       )
       expect(() =>
-        checkedInferenceRoutes(mail({ escalateTo: [other] }))
+        inferenceRoutes.checked(mail({ escalateTo: [other] }))
       ).toThrow(`assigns ${vendor} to digest.summarize`)
     }
   )
@@ -128,7 +128,7 @@ describe("the Proton mail summary bucket", () => {
       kinds: ["digest.summarize"],
       provider: LUMO,
     }
-    expect(() => checkedInferenceRoutes({ buckets: [unsourced] })).toThrow(
+    expect(() => inferenceRoutes.checked({ buckets: [unsourced] })).toThrow(
       "assigns lumo to digest.summarize, which may not leave the Mac"
     )
   })
@@ -141,15 +141,15 @@ describe("the Proton mail summary bucket", () => {
     "propose.intents",
   ])("refuses a source on a bucket that also takes %s", (kind) => {
     expect(() =>
-      checkedInferenceRoutes(mail({ kinds: ["digest.summarize", kind] }))
+      inferenceRoutes.checked(mail({ kinds: ["digest.summarize", kind] }))
     ).toThrow("names a source")
-    expect(() => checkedInferenceRoutes(mail({ kinds: [kind] }))).toThrow(
+    expect(() => inferenceRoutes.checked(mail({ kinds: [kind] }))).toThrow(
       "names a source"
     )
   })
 
   it("refuses a source on a bucket with no vendor, where it would mean nothing", () => {
-    expect(() => checkedInferenceRoutes(mail({ provider: "local" }))).toThrow(
+    expect(() => inferenceRoutes.checked(mail({ provider: "local" }))).toThrow(
       "names a source"
     )
   })
@@ -158,9 +158,9 @@ describe("the Proton mail summary bucket", () => {
     const plan = {
       buckets: [{ name: "plan", kinds: ["ask.plan"], provider: LUMO }],
     }
-    expect(checkedInferenceRoutes(plan)).toEqual(plan)
+    expect(inferenceRoutes.checked(plan)).toEqual(plan)
     expect(() =>
-      checkedInferenceRoutes({
+      inferenceRoutes.checked({
         buckets: [{ name: "x", kinds: ["ask.answer"], provider: LUMO }],
       })
     ).toThrow("assigns lumo to ask.answer")
@@ -168,14 +168,14 @@ describe("the Proton mail summary bucket", () => {
 
   it("refuses Lumo through Headroom, which has no route for it", () => {
     expect(() =>
-      checkedInferenceRoutes(
+      inferenceRoutes.checked(
         mail({ provider: { ...LUMO, headroomProxy: true } })
       )
     ).toThrow("Headroom")
   })
 })
 
-describe("checkedInferenceRoutes", () => {
+describe("inferenceRoutes.checked", () => {
   it.each([
     "ask.answer",
     "ask.chat",
@@ -189,6 +189,7 @@ describe("checkedInferenceRoutes", () => {
     "propose.sensitivity",
     "reply.prepare",
     "voice.turn",
+    "clean.names",
   ] as const)("refuses a vendor for %s and names the kind", (kind) => {
     const value = {
       buckets: [
@@ -199,8 +200,8 @@ describe("checkedInferenceRoutes", () => {
         },
       ],
     }
-    expect(() => checkedInferenceRoutes(value)).toThrow(InferenceRoutesInvalid)
-    expect(() => checkedInferenceRoutes(value)).toThrow(kind)
+    expect(() => inferenceRoutes.checked(value)).toThrow(OwnerTableInvalid)
+    expect(() => inferenceRoutes.checked(value)).toThrow(kind)
   })
 
   it("lets the local and Apple on-device providers take any kind", () => {
@@ -218,7 +219,7 @@ describe("checkedInferenceRoutes", () => {
         },
       ],
     }
-    expect(checkedInferenceRoutes(all)).toEqual(all)
+    expect(inferenceRoutes.checked(all)).toEqual(all)
   })
 
   it("accepts the anthropic, openai and gemini vendors for ask.plan", () => {
@@ -229,12 +230,12 @@ describe("checkedInferenceRoutes", () => {
         provider: { vendor, model: "example-model" },
       })),
     }
-    expect(checkedInferenceRoutes(value)).toEqual(value)
+    expect(inferenceRoutes.checked(value)).toEqual(value)
   })
 
   it("refuses a vendor that is not on the list", () => {
     expect(() =>
-      checkedInferenceRoutes({
+      inferenceRoutes.checked({
         buckets: [
           {
             name: "x",
@@ -266,12 +267,12 @@ describe("checkedInferenceRoutes", () => {
       },
     ],
   ])("refuses %s", (_, value) => {
-    expect(() => checkedInferenceRoutes(value)).toThrow(InferenceRoutesInvalid)
+    expect(() => inferenceRoutes.checked(value)).toThrow(OwnerTableInvalid)
   })
 
   it("refuses a repeated bucket name and a repeated kind in a bucket", () => {
     expect(() =>
-      checkedInferenceRoutes({
+      inferenceRoutes.checked({
         buckets: [
           { name: "same", kinds: ["ask.answer"], provider: "local" },
           { name: "same", kinds: ["digest.summarize"], provider: "local" },
@@ -279,7 +280,7 @@ describe("checkedInferenceRoutes", () => {
       })
     ).toThrow('bucket name "same" is used twice')
     expect(() =>
-      checkedInferenceRoutes({
+      inferenceRoutes.checked({
         buckets: [
           {
             name: "dup",
@@ -312,7 +313,7 @@ describe("escalation steps", () => {
         },
       ],
     }
-    expect(checkedInferenceRoutes(value)).toEqual(value)
+    expect(inferenceRoutes.checked(value)).toEqual(value)
   })
 
   it("refuses a vendor escalation step for a kind that may not leave the Mac, naming vendor and kind", () => {
@@ -326,15 +327,15 @@ describe("escalation steps", () => {
         },
       ],
     }
-    expect(() => checkedInferenceRoutes(value)).toThrow(InferenceRoutesInvalid)
-    expect(() => checkedInferenceRoutes(value)).toThrow(
+    expect(() => inferenceRoutes.checked(value)).toThrow(OwnerTableInvalid)
+    expect(() => inferenceRoutes.checked(value)).toThrow(
       'bucket "mail" assigns openai to digest.summarize'
     )
   })
 
   it("refuses the second escalation step when only it is a vendor", () => {
     expect(() =>
-      checkedInferenceRoutes({
+      inferenceRoutes.checked({
         buckets: [
           {
             name: "mail",
@@ -373,28 +374,28 @@ describe("escalation steps", () => {
     })
     // The exported limits are the schema's: one past each is refused, the limit itself is not.
     expect(() =>
-      checkedInferenceRoutes(
+      inferenceRoutes.checked(
         bucket(Array.from({ length: MAX_ESCALATION_STEPS + 1 }, () => "local"))
       )
-    ).toThrow(InferenceRoutesInvalid)
+    ).toThrow(OwnerTableInvalid)
     expect(() =>
-      checkedInferenceRoutes(
+      inferenceRoutes.checked(
         bucket(Array.from({ length: MAX_ESCALATION_STEPS }, () => "local"))
       )
     ).not.toThrow()
-    expect(() => checkedInferenceRoutes(bucket(["remote"]))).toThrow(
-      InferenceRoutesInvalid
+    expect(() => inferenceRoutes.checked(bucket(["remote"]))).toThrow(
+      OwnerTableInvalid
     )
     const many = Array.from({ length: MAX_BUCKETS + 1 }, (_, i) => ({
       name: `b${i}`,
       kinds: ["ask.answer"],
       provider: "local",
     }))
-    expect(() => checkedInferenceRoutes({ buckets: many })).toThrow(
-      InferenceRoutesInvalid
+    expect(() => inferenceRoutes.checked({ buckets: many })).toThrow(
+      OwnerTableInvalid
     )
     expect(() =>
-      checkedInferenceRoutes({ buckets: many.slice(0, MAX_BUCKETS) })
+      inferenceRoutes.checked({ buckets: many.slice(0, MAX_BUCKETS) })
     ).not.toThrow()
   })
 })
@@ -494,7 +495,7 @@ describe("a stored list edited outside a ceremony", () => {
     db.prepare(
       "UPDATE approved_inference_routes SET payload_json = ?, payload_hash = ?"
     ).run(canonicalize(OTHER), payloadHash(OTHER))
-    expect(() => approvedInferenceRoutes(db)).toThrow(InferenceRoutesUnverified)
+    expect(() => approvedInferenceRoutes(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -510,7 +511,7 @@ describe("a stored list edited outside a ceremony", () => {
       String(older?.["payload_hash"]),
       String(older?.["approval_id"])
     )
-    expect(() => approvedInferenceRoutes(db)).toThrow(InferenceRoutesUnverified)
+    expect(() => approvedInferenceRoutes(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 
@@ -522,7 +523,7 @@ describe("a stored list edited outside a ceremony", () => {
     db.prepare(
       "INSERT INTO approved_inference_routes (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?)"
     ).run(canonicalize(OTHER), payloadHash(OTHER), policy.id)
-    expect(() => approvedInferenceRoutes(db)).toThrow(InferenceRoutesUnverified)
+    expect(() => approvedInferenceRoutes(db)).toThrow(OwnerTableUnverified)
     db.close()
   })
 })

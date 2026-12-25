@@ -3,7 +3,6 @@
 import * as React from "react"
 import { DOCUMENT_TYPE_LABELS } from "@eido/schemas"
 import type { CoreApiDocumentType, DocumentTypeLabel } from "@eido/schemas"
-import { Badge } from "@eido/ui/components/badge"
 import {
   Select,
   SelectContent,
@@ -59,12 +58,9 @@ export function DocumentTypeControl({
 
   const shown = saving ?? type
   return (
-    <div className="flex flex-col gap-1.5 border-t border-border/50 pt-2">
-      <div className="flex flex-col gap-1 text-sm sm:flex-row sm:items-center sm:justify-between">
-        <span
-          id={labelId}
-          className="min-w-[120px] text-xs text-muted-foreground"
-        >
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <span id={labelId} className="text-muted-foreground">
           Type
         </span>
         <div className="flex flex-wrap items-center gap-2">
@@ -76,7 +72,7 @@ export function DocumentTypeControl({
             }}
           >
             <SelectTrigger
-              size="sm"
+              className="min-h-11"
               aria-labelledby={labelId}
               aria-invalid={failed || undefined}
             >
@@ -91,14 +87,12 @@ export function DocumentTypeControl({
             </SelectContent>
           </Select>
           {typeSource === "user" ? (
-            <Badge variant="outline" className="text-xs">
-              Set by you
-            </Badge>
+            <span className="text-muted-foreground">Set by you</span>
           ) : null}
         </div>
       </div>
       {failed ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-sm text-destructive">
           {documentTypeErrorMessage(type)}
         </p>
       ) : null}

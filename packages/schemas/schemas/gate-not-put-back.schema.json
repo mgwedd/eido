@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateNotPutBack",
+  "description": "One part of an item that an undo left as it is: it was changed again since, or eido has no way to put it back.",
+  "type": "object",
+  "properties": {
+    "field": {
+      "type": "string",
+      "enum": [
+        "title",
+        "notes",
+        "tags",
+        "deadline",
+        "place",
+        "time",
+        "project",
+        "status"
+      ],
+      "maxLength": 10,
+      "description": "place: the list or the day it was on. time: the time of day of that day. project: the project or area it was in."
+    },
+    "before": {
+      "type": "string",
+      "maxLength": 20000,
+      "description": "What stood there before eido changed it, for a title, notes, tags and a deadline (empty when nothing did)."
+    }
+  },
+  "required": ["field"],
+  "additionalProperties": false
+}

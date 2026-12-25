@@ -535,6 +535,32 @@ export function splitRendered(
   return pieces
 }
 
+/** How many `/tokenize` calls of one prompt run at once. */
+const TOKENIZE_AT_ONCE = 6
+
+/** Runs `calls`, at most `atOnce` together; their results in the order given. */
+async function inOrder<T>(
+  calls: readonly (() => Promise<T>)[],
+  atOnce: number
+): Promise<T[]> {
+  const results = new Array<T>(calls.length)
+  const waiting = [...calls.entries()]
+  const worker = async (): Promise<void> => {
+    for (let next = waiting.shift(); next; next = waiting.shift()) {
+      const [i, call] = next
+      try {
+        results[i] = await call()
+      } catch (error) {
+        // Nothing is sent, so the calls not yet made are pointless.
+        waiting.length = 0
+        throw error
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: atOnce }, worker))
+  return results
+}
+
 /**
  * The prompt as token ids. Trusted pieces (template, system prompt, owner words, block tags) are
  * tokenized with special tokens on; every material span alone with `parse_special: false`, so
@@ -552,25 +578,22 @@ async function promptTokens(
   spans: readonly string[],
   signal: AbortSignal | undefined
 ): Promise<number[]> {
-  const ids: number[] = []
   const markers = new Set<number>()
   const materialIds = new Set<number>()
-  for (const [i, piece] of pieces.entries()) {
-    if (i === 0 || piece !== "") {
-      for (const token of await tokenizePieces(
-        doFetch,
-        baseUrl,
-        piece,
-        { addSpecial: i === 0, parseSpecial: true },
-        signal
-      )) {
-        ids.push(token.id)
-        if (token.piece !== null && isMarkerPiece(token.piece))
-          markers.add(token.id)
-      }
-    }
-    const span = spans[i]
-    if (span === undefined || span === "") continue
+  const trusted = async (piece: string, first: boolean): Promise<number[]> => {
+    const tokens = await tokenizePieces(
+      doFetch,
+      baseUrl,
+      piece,
+      { addSpecial: first, parseSpecial: true },
+      signal
+    )
+    for (const token of tokens)
+      if (token.piece !== null && isMarkerPiece(token.piece))
+        markers.add(token.id)
+    return tokens.map((token) => token.id)
+  }
+  const material = async (span: string): Promise<number[]> => {
     const spanIds = await tokenize(
       doFetch,
       baseUrl,
@@ -579,8 +602,16 @@ async function promptTokens(
       signal
     )
     for (const id of spanIds) materialIds.add(id)
-    ids.push(...spanIds)
+    return spanIds
   }
+  const calls = pieces.flatMap((piece, i) => {
+    const span = spans[i]
+    return [
+      ...(i === 0 || piece !== "" ? [() => trusted(piece, i === 0)] : []),
+      ...(span === undefined || span === "" ? [] : [() => material(span)]),
+    ]
+  })
+  const ids = (await inOrder(calls, TOKENIZE_AT_ONCE)).flat()
   const found = [...materialIds].filter((id) => markers.has(id))
   if (found.length > 0)
     throw new MaterialMarkerError(found.sort((a, b) => a - b))

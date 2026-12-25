@@ -108,9 +108,9 @@ struct SettingsDevicesTests {
     }
 
     @Test("a Mac that can't send alerts is told apart from one that can", arguments: [
-        (503, #"{"error":{"code":"unavailable","message":"native push is not configured"}}"#, AlertSender.notSetUp),
-        (400, #"{"error":{"code":"invalid_request","message":"No."}}"#, .ready),
-        (502, "bad gateway", .unknown), (401, #"{"error":{"code":"unauthenticated","message":"No."}}"#, .unknown),
+        (503, #"{"code":"unavailable","message":"native push is not configured"}"#, AlertSender.notSetUp),
+        (400, #"{"code":"invalid_request","message":"No."}"#, .ready),
+        (502, "bad gateway", .unknown), (401, #"{"code":"unauthenticated","message":"No."}"#, .unknown),
     ])
     func alerts(status: Int, body: String, sender: AlertSender) {
         #expect(AlertSender.of(status: status, body: Data(body.utf8)) == sender)

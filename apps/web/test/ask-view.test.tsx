@@ -5,8 +5,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type { CoreApiConversationGet } from "@eido/schemas"
 import { AskView } from "../components/ask-view"
 import { ReachabilityProvider } from "../components/reachability"
-import AskPage from "../app/(shell)/ask/page"
-import { consumeAskFocus, requestAskFocus } from "../lib/shortcuts"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 import {
@@ -24,7 +22,9 @@ import { routesPrepared } from "./fixtures/inference"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { readDraft } from "../lib/file-roots-draft"
 import { readTextDraft } from "../lib/text-draft"
-import { withAskThreads } from "./ask-threads-stub"
+import { askedWith, withAskThreads } from "./ask-threads-stub"
+
+vi.mock("../components/things", () => import("./fake-things"))
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -108,11 +108,9 @@ async function click(text: string) {
   })
 }
 
-test("page renders an empty working form, no samples or suggestions", async () => {
-  await flush(() => {
-    root.render(AskPage())
-  })
-  expect(container.querySelector("h1")?.textContent).toBe("Ask Eido")
+test("the chat opens with a working box and no samples or suggestions", async () => {
+  await render()
+  expect(container.querySelector("h1")?.textContent).toBe("eido")
   expect(
     container.querySelector('button[type="submit"]')?.hasAttribute("disabled")
   ).toBe(true)
@@ -222,12 +220,15 @@ test("a running question is locked against duplicate submits and aborts on unmou
   stubFetch(fetcher)
   await render()
   const input = await fill()
+  act(() => input.focus())
   await send(true)
   expect(fetcher).toHaveBeenCalledTimes(1)
-  expect(input.disabled).toBe(true)
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Thinking…"
-  )
+  // Locked, not off: turned off, it would drop the keyboard onto the page.
+  expect([input.readOnly, input.disabled]).toEqual([true, false])
+  expect(document.activeElement).toBe(input)
+  expect(
+    container.querySelector('[role="log"] [role="status"]')?.textContent
+  ).toBe("Thinking…")
   act(() => root.unmount())
   mounted = false
   expect(requestSignal?.aborted).toBe(true)
@@ -373,16 +374,16 @@ test("retry resends the failed question; a later failure keeps the earlier turn 
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     "Eido couldn't answer this. Try again.Retry"
   )
-  expect(fetcher.mock.calls.map((call) => call[1]?.body)).toEqual([
-    '{"question":"Find invoice"}',
-    '{"question":"Find invoice"}',
-    '{"question":"Different question"}',
+  expect(fetcher.mock.calls.map((call) => askedWith(call[1]))).toEqual([
+    { question: "Find invoice" },
+    { question: "Find invoice" },
+    { question: "Different question" },
   ])
 })
 
 test.each([
-  ["approval", "/queue", "Open Queue"],
-  ["auto", "/activity", "Open Activity"],
+  ["approval", "/?open=waiting", "Waiting for you"],
+  ["auto", "/?open=done", "What eido did"],
 ])(
   "a %s proposal links to its returned tier without claiming execution",
   async (tier, href, link) => {
@@ -445,14 +446,14 @@ test("pending proposals lock every control and cannot be submitted twice", async
   expect(fetcher).toHaveBeenCalledTimes(2)
   expect(button.disabled).toBe(true)
   expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.readOnly
   ).toBe(true)
   expect(container.textContent).toContain("Proposing…")
   await flush(() => {
     complete(Response.json({ id: "p", tier: "approval", state: "pending" }))
   })
   expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
+    container.querySelector<HTMLTextAreaElement>("#ask-question")?.readOnly
   ).toBe(false)
   expect(
     container.querySelector('[aria-label="Follow-up proposals"]')?.textContent
@@ -473,13 +474,13 @@ test("a failed proposal stays visible and does not report success", async () => 
   await send()
   await click("Archive matching emails")
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not confirm the proposal. Check Activity before trying again."
+    "Could not confirm the proposal. Check What eido did before trying again."
   )
   expect(
     container
       .querySelector('[aria-label="Follow-up proposals"] a')
       ?.getAttribute("href")
-  ).toBe("/activity")
+  ).toBe("/?open=done")
   const button = [...container.querySelectorAll("button")].find(
     (button) => button.textContent === "Archive matching emails"
   )
@@ -606,24 +607,8 @@ test("Cmd+Enter with an empty field sends nothing", async () => {
   expect(fetcher).not.toHaveBeenCalled()
 })
 
-test("a pending focus request from the / shortcut focuses the field on mount", async () => {
-  requestAskFocus()
-  await render()
-  expect(container.querySelector<HTMLTextAreaElement>("#ask-question")).toBe(
-    document.activeElement
-  )
-  expect(consumeAskFocus()).toBe(false)
-})
-
-test("without a focus request the field is not focused on mount", async () => {
-  await render()
-  expect(
-    container.querySelector<HTMLTextAreaElement>("#ask-question")
-  ).not.toBe(document.activeElement)
-})
-
 test(
-  "a tool-limit card signs the proposed table with the passkey, and a re-pin card links to Connectors",
+  "a tool-limit card signs the proposed table with the passkey, and a re-pin card links to Connections",
   async () => {
     const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
     const fetcher = vi.fn<typeof fetch>((url) =>
@@ -633,7 +618,8 @@ test(
             ? settingsAnswered
             : url === "/api/gate/permissions/tools/prepare"
               ? toolLimitsPrepared
-              : { saved: true }
+              : // The limits in force cannot be read, so the change stays on the passkey.
+                { saved: true }
         )
       )
     )
@@ -643,8 +629,8 @@ test(
     await send()
     const cards = () =>
       container.querySelector('[aria-label="Settings proposals"]')
-    expect(cards()?.querySelector("a")?.getAttribute("href")).toBe(
-      "/connectors"
+    expect(cards()?.querySelector("a")?.getAttribute("href")).toMatch(
+      /^\/\?open=connections&connector=.+/
     )
     expect(cards()?.textContent).toContain("manifest.pin")
     await click("Sign with passkey")
@@ -658,6 +644,7 @@ test(
     expect(cards()?.querySelectorAll("button")).toHaveLength(0)
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       "/api/core/ask",
+      "/api/gate/permissions/tools",
       "/api/gate/permissions/tools/prepare",
       "/api/gate/permissions/tools/complete",
     ])
@@ -667,6 +654,47 @@ test(
     expect(
       [...(cards()?.querySelectorAll("button") ?? [])].map((b) => b.textContent)
     ).toEqual(["Sign with passkey"])
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a tool-limit card that only turns a tool off is a tap, and stays done",
+  async () => {
+    const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+    const fetcher = vi.fn<typeof fetch>((url) =>
+      Promise.resolve(
+        Response.json(
+          url === "/api/core/ask"
+            ? settingsAnswered
+            : url === "/api/gate/permissions/tools"
+              ? { tools: [] }
+              : {}
+        )
+      )
+    )
+    stubFetch(fetcher)
+    await render()
+    await fill("Turn off the settings_read tool")
+    await send()
+    const cards = () =>
+      container.querySelector('[aria-label="Settings proposals"]')
+    await waitUntil(
+      () => cards()?.querySelector("button")?.textContent === "Turn off",
+      "the card never offered the tap"
+    )
+    await click("Turn off")
+    await waitUntil(
+      () => cards()?.querySelector('[role="status"]')?.textContent === "Done.",
+      "the card never said it was done"
+    )
+    expect(get).not.toHaveBeenCalled()
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
+      "/api/core/ask",
+      "/api/gate/permissions/tools",
+      "/api/gate/control/narrow",
+    ])
+    expect(cards()?.querySelectorAll("button")).toHaveLength(0)
   },
   WAITING_TEST_TIMEOUT_MS
 )
@@ -682,7 +710,9 @@ test(
             ? routesAnswered
             : url === "/api/gate/inference/routes/prepare"
               ? routesPrepared(movedRoutes)
-              : { saved: true }
+              : url === "/api/gate/inference/routes"
+                ? { buckets: [] }
+                : { saved: true }
         )
       )
     )
@@ -694,7 +724,7 @@ test(
       container.querySelector('[aria-label="Settings proposals"]')
     const link = cards()?.querySelector("a")
     expect(link?.getAttribute("href")).toBe(
-      "/settings/folders/review?list=edited"
+      "/?open=folders-review&list=edited&full=1"
     )
     expect(link?.textContent).toBe("Review and sign")
     link?.addEventListener("click", (event) => {
@@ -715,6 +745,7 @@ test(
     expect(get).toHaveBeenCalledTimes(1)
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       "/api/core/ask",
+      "/api/gate/inference/routes",
       "/api/gate/inference/routes/prepare",
       "/api/gate/inference/routes/complete",
     ])
@@ -763,23 +794,41 @@ test("each turn joins the transcript, oldest first, and the box clears for the n
 })
 
 test("Cancel stops the turn, puts the question back in the box and sends no answer", async () => {
+  const sent: { url: unknown; body: unknown }[] = []
+  const askedBody = (init?: RequestInit): unknown =>
+    typeof init?.body === "string" ? JSON.parse(init.body) : undefined
   let requestSignal: AbortSignal | null | undefined
-  stubFetch((_url, init) => {
+  stubFetch((url, init) => {
+    sent.push({ url, body: askedBody(init) })
+    if (url === "/api/core/ask/stop")
+      return Promise.reject(new TypeError("the connection dropped"))
     requestSignal = init?.signal
     return new Promise<Response>(() => {})
   })
   await render()
   const input = await fill("Find invoice")
   await send()
-  expect(input.disabled).toBe(true)
+  expect(input.readOnly).toBe(true)
+  vi.useFakeTimers({ toFake: ["setTimeout"] })
   await click("Cancel")
+  // What had already reached the gate would still be told, for a moment.
+  expect(requestSignal?.aborted).toBe(false)
+  await flush(() => void vi.advanceTimersByTime(60_000))
+  vi.useRealTimers()
   expect(requestSignal?.aborted).toBe(true)
-  expect(input.value).toBe("Find invoice")
-  expect(input.disabled).toBe(false)
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    "Ask about your mail, calendar and files."
+  // A closed connection alone stops nothing in core: the stop names the question.
+  const askId: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/)
+  expect(sent).toEqual([
+    { url: "/api/core/ask", body: { question: "Find invoice", askId } },
+    { url: "/api/core/ask/stop", body: { askId } },
+  ])
+  const [asked, stopped] = sent.map(({ body }) =>
+    /"askId":"([^"]+)"/.exec(JSON.stringify(body))?.at(1)
   )
-  expect(container.querySelector('[role="log"]')).toBeNull()
+  expect(stopped).toBe(asked)
+  expect(input.value).toBe("Find invoice")
+  expect(input.readOnly).toBe(false)
+  expect(container.querySelector('[aria-label="Your question"]')).toBeNull()
 })
 
 test("offline, the question box is off and nothing is sent", async () => {
@@ -795,11 +844,8 @@ test("offline, the question box is off and nothing is sent", async () => {
     )
   })
   await waitUntil(
-    () => container.querySelector('[role="alert"]') !== null,
+    () => container.textContent?.includes("Can't reach Eido.") === true,
     "the offline notice never appeared"
-  )
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Ask needs a connection to the Mac."
   )
   expect(
     container.querySelector<HTMLTextAreaElement>("#ask-question")?.disabled
@@ -876,6 +922,8 @@ function dropEveryQuestion(turns: StoredTurn[]): () => number {
           digest: null,
         } satisfies CoreApiConversationGet)
       )
+    if (url === "/api/gate/passkey/status")
+      return Promise.resolve(new Response(null, { status: 404 }))
     asked += 1
     return Promise.reject(new TypeError("Load failed"))
   })

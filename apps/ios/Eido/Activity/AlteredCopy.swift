@@ -78,8 +78,11 @@ struct AlteredCopy: Equatable, Sendable {
         return approved.cut == altered.became.cut && approved.payload.utf8.elementsEqual(altered.became.payload.utf8)
     }
 
-    /// It was put up again and decided, so nothing is left to choose.
-    var isSettled: Bool { altered.next.map { $0.state != "pending" } ?? false }
+    /// It was put up again and turned down, so all that is left is to let it go.
+    private var wasTurnedDown: Bool { altered.next?.state == "rejected" }
+
+    /// It was put up again and approved, so nothing is left to choose.
+    var isSettled: Bool { altered.next.map { $0.state != "pending" } ?? false && !wasTurnedDown }
 
     /// Whether `approval` holds the approved text on screen, byte for byte, or as far as it was sent.
     func isApproved(_ approval: CheckedApproval) -> Bool {
@@ -115,6 +118,7 @@ struct AlteredCopy: Equatable, Sendable {
     private var note: String? {
         let ask = "Ask for it again if you still want it."
         if isSettled { return "This one is settled." }
+        if wasTurnedDown { return "It was put up again and turned down." }
         if altered.approvedAt == nil { return "It needed no approval. \(ask)" }
         switch altered.resend {
         case "available", "resent": return nil

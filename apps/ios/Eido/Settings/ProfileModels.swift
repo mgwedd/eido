@@ -89,6 +89,26 @@ struct AccountAssignment: Codable, Equatable, Sendable {
     let entityId: String
 }
 
+/// An account eido sends email from: a mail connection that is on and holds the sign-in it sends with.
+struct SendingAccount: Equatable, Identifiable, Sendable {
+    /// The connection.
+    let id: String
+    let address: String?
+    /// Newer rules wait for the owner, and until then it may not be able to send.
+    let waits: Bool
+
+    private var name: String { KnownConnector.of(id).name }
+    var title: String { address ?? name }
+    var detail: String { waits ? "\(name) waits for you before it can send" : "Sends your email with \(name)" }
+
+    static func all(in settings: ConnectorSettings) -> [SendingAccount] {
+        settings.connectors
+            .filter { ["gmail", "proton-mail"].contains($0.name) && $0.enabled }
+            .filter { $0.name != "gmail" || settings.googleTargets?["gmail"]?.credentialStored != false }
+            .map { SendingAccount(id: $0.name, address: $0.accountEmail, waits: $0.update != nil) }
+    }
+}
+
 /// Everything on the owner's card.
 struct OwnerPage: Equatable, Sendable {
     /// Nil until a name and a time zone were saved once.
@@ -99,11 +119,10 @@ struct OwnerPage: Equatable, Sendable {
     let accountsAreKnown: Bool
     /// Nil when core did not say; the default itself may be nil.
     let defaultBusiness: DefaultBusiness?
-    let sendFrom: SendFrom?
+    /// What eido sends email from. Nil when the gate did not say.
+    let sendsFrom: [SendingAccount]?
 
-    struct SendFrom: Decodable, Equatable, Sendable { let address: String? }
-
-    /// The profile, the businesses and the accounts are the card; the rest is left out when core
+    /// The profile, the businesses and the accounts are the card; the rest is left out when the Mac
     /// can't say.
     static func read(_ core: CoreClient) async throws -> OwnerPage {
         struct Profile: Decodable, Sendable { let profile: OwnerProfile? }
@@ -115,12 +134,13 @@ struct OwnerPage: Equatable, Sendable {
         async let assignments: Assignments = api.get("/api/core/entity-assignments")
         async let accounts: Accounts? = try? api.get("/api/core/connectors/accounts")
         async let standard: DefaultBusiness? = try? api.get("/api/core/default-entity")
-        async let sendFrom: SendFrom? = try? api.get("/api/core/connectors/send-from")
+        async let connections: ConnectorSettings? = try? api.get("/api/gate/connector-settings")
         let reported = await accounts?.accounts
         return OwnerPage(
             profile: try await profile.profile, businesses: try await businesses.entities,
             accounts: OwnedAccount.all(reported: reported, assigned: try await assignments.assignments),
-            accountsAreKnown: reported != nil, defaultBusiness: await standard, sendFrom: await sendFrom)
+            accountsAreKnown: reported != nil, defaultBusiness: await standard,
+            sendsFrom: await connections.map(SendingAccount.all))
     }
 }
 

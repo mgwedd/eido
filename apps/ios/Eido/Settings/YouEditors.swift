@@ -212,6 +212,8 @@ struct BusinessEditor: View {
                         Text(verbatim: owner(account) ?? account.label).font(.subheadline).foregroundStyle(Palette.muted)
                     }
                 }
+                // Darker than the form's own tint, which hides the white knob in the dark look.
+                .tint(Palette.line)
                 // An account belongs to one business: it is taken off there first.
                 .disabled(owner(account) != nil)
             }

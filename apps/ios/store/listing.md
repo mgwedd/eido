@@ -22,8 +22,8 @@ What App Store Connect asks for, ready to paste. Character limits are Apple's.
 > YOUR DAY
 > Your events on one line, where two of them overlap, what is due, and who is waiting for a reply.
 >
-> NOTHING GOES OUT WITHOUT YOU
-> When eido wants to send an email or invite someone, you see exactly what it will do: who gets it, every word, where it falls in your day. Change it, turn it down, or approve it with Face ID. An email always waits for you. Small things you ask for, such as a to-do or an event with no guests, can go straight in where your rules on your Mac allow it.
+> YOU SEE IT BEFORE IT GOES
+> When eido wants to send an email or invite someone, you see exactly what it will do: who gets it, every word, where it falls in your day. Change it, turn it down, or approve it with Face ID. An email waits for you, unless a rule you signed on your Mac lets it go to someone you already approved. Small things you ask for, such as a to-do or an event with no guests, can go straight in where your rules on your Mac allow it.
 >
 > CLEAN BEFORE YOU SHARE
 > Paste a text and slide the dial. Names, numbers and addresses turn into stand-ins, so you can ask another service about it. Paste the answer back and the real details return.
@@ -49,4 +49,4 @@ What App Store Connect asks for, ready to paste. Character limits are Apple's.
 
 **App privacy**: Data Not Collected.
 
-**Screenshots**: made from the demo by `EidoUITests/StorePictureTests`, at 1320 x 2868 and 1206 x 2622.
+**Screenshots**: six, made from the demo by `EidoUITests/StorePictureTests` at 1320 x 2868, the size of the largest iPhone. They are the pictures named `store-` in the `iphone-pictures` artifact of the `ios` workflow. App Store Connect scales them for smaller iPhones.

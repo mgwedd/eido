@@ -4,6 +4,9 @@ import {
   GateUnconfirmedError,
 } from "@eido/gate"
 import type {
+  AskFound,
+  AccessTryAnswer,
+  AccessTryRequest,
   CoreApiAccountList,
   CoreApiAssignmentList,
   CoreApiAskRequest,
@@ -15,13 +18,13 @@ import type {
   CoreApiError,
   CoreApiProfile,
   CoreApiProfileResponse,
-  CoreApiSendFrom,
   GateConnectorHealth,
   GateProposeResult,
   Logger,
   ProfileAccountAssignment,
 } from "@eido/schemas"
 import {
+  validateAccessTryRequest,
   validateCoreApiAskRequest,
   validateCoreApiCollectionMembersRequest,
   validateCoreApiCollectionRequest,
@@ -36,9 +39,16 @@ import {
   validateCoreApiConfirmCardRequest,
   validateGateIntentProposal,
   validateIntent,
+  validatePasswordNoticeAnswer,
 } from "@eido/schemas"
 import type { IntentClient, IntentProposal } from "@eido/gate"
-import type { AskResult } from "../ask/types"
+import {
+  PASSWORD_NOTICE_PATH,
+  answerPasswordNotice,
+  passwordNotice,
+} from "../access/passwords"
+import { ACCESS_TRY_PATH, AccessTryInvalid } from "../access/try"
+import type { AskDeps, AskResult } from "../ask/types"
 import {
   ASK_LEANINGS_PATH,
   ASK_LEANINGS_RESET_PATH,
@@ -46,6 +56,7 @@ import {
   askLeaningsRoute,
 } from "./ask-leanings-route"
 import { createAskOnce } from "./ask-once"
+import { ASK_STOP_PATH, askStopRoute, createAskStops } from "./ask-stops"
 import { assignableAccounts } from "../connectors/accounts"
 import type { KnownAccount } from "../connectors/accounts"
 import type { ObligationStateStore } from "../ledger/obligation-state"
@@ -147,6 +158,12 @@ import {
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
+import {
+  CLEAN_NAMES_BODY_BYTES,
+  CLEAN_NAMES_PATH,
+  cleanNamesRoute,
+} from "./clean-names-route"
+import type { CleanNamer } from "./clean-names-route"
 import { VOICE_TURN_PATH, voiceTurnRoute } from "./voice-turn-route"
 import type { VoiceTurner } from "./voice-turn-route"
 
@@ -170,8 +187,6 @@ export interface ApiDeps {
   connectorAccounts?: () => readonly KnownAccount[]
   /** Each connector's last sync outcome since core started. Absent: no sync has anything to report. */
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
-  /** The Proton account the assistant sends from. Absent: Proton is not configured. */
-  sendFrom?: string
   /**
    * Host header values core answers to, such as `127.0.0.1:8789`. A request with any other
    * Host gets 421. Core has no auth, so this stops a page that rebinds its own domain to the
@@ -194,6 +209,14 @@ export interface ApiDeps {
       role: "owner" | "assistant"
       /** Set for a streamed ask: hears the answer's provisional text as it is written. */
       onText?: (delta: string) => void
+      /** Set for a streamed ask: hears what the search found, before the answer's first word. */
+      onFound?: AskDeps["onFound"]
+      /**
+       * Aborts when the caller stops the question (`POST /ask/stop`), and when the caller of a
+       * plain JSON ask goes away. The ask then rejects and stores no answer, unless the gate had
+       * accepted a change it proposed: that one ends and is stored as any other.
+       */
+      signal: AbortSignal
       /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
       conversationId: string
       /** The question was said aloud, so a change proposed from it waits for the owner. */
@@ -227,6 +250,14 @@ export interface ApiDeps {
   obligations?: ObligationStateStore
   /** The data DB the Documents list and viewer, Today due-soon and morning brief read. When absent, none of them is served. */
   documents?: DocumentsDeps
+  /**
+   * The access test bench (ADR 0023): what a party would get of a text under rules the owner is
+   * editing. Nothing of it is kept. Absent, no model is configured, and the route answers busy.
+   */
+  tryAccess?: (
+    request: AccessTryRequest,
+    signal: AbortSignal
+  ) => Promise<AccessTryAnswer>
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
@@ -248,6 +279,8 @@ export interface ApiDeps {
    * task kind. When absent (no model configured), `/voice/turn` is not served.
    */
   voiceTurn?: VoiceTurner
+  /** Looks for the names in a text the owner is cleaning. Absent: `/clean/names` is not served. */
+  cleanNames?: CleanNamer
   /** Route-level events (`voice.turn` outcome). Absent: nothing is logged here. */
   log?: Logger
 }
@@ -286,6 +319,9 @@ const STATUS: Record<ErrorCode, number> = {
 /** Largest request body core reads. Profile and entity writes are a few KB at most. */
 export const MAX_BODY_BYTES = 64 * 1024
 
+/** A whole set of access rules, 300 groups and 1,000 lines, is the largest thing the bench sends. */
+export const MAX_TRY_BYTES = 1024 * 1024
+
 class HttpError extends Error {
   readonly code: ErrorCode
   constructor(code: ErrorCode, message: string) {
@@ -312,6 +348,9 @@ function wantsStream(request: Request): boolean {
 /**
  * The streamed answer to `POST /ask`, as server-sent events (one JSON object per event):
  *
+ * - `found`: `AskFound`, the best matches of a search in rank order, at most 5. Sent once, before
+ *   the first `delta`, and only for the owner's own search that matched something. The answer may
+ *   cite others, or none of them. A match whose text looks like an injection attempt has no title.
  * - `delta`: `{ text }`, provisional answer text, in order. It is never a citation tag or a count
  *   the model wrote itself. A client shows it as unchecked and replaces it on `final`.
  * - `final`: the checked `CoreApiAskResponse` (citations, coverage, figures). It is the last event
@@ -324,26 +363,34 @@ function wantsStream(request: Request): boolean {
  * Failures before the first byte (invalid input, no ask configured) are the ordinary JSON errors
  * with their status; once the stream has started the status is already 200, so a failure is an
  * `error` event, with no text from the cause.
+ *
+ * A question stopped with `POST /ask/stop` ends its stream with no further event, but for one that
+ * had already proposed a change or ended: its `final` still comes, since its answer is stored. A
+ * caller that only goes away stops nothing: a locked phone finds the answer in the thread.
  */
 function askEventStream(
-  run: (onText: (delta: string) => void) => Promise<AskResult>
+  signal: AbortSignal,
+  run: (
+    hears: Required<Pick<AskDeps, "onText" | "onFound">>
+  ) => Promise<AskResult>
 ): Response {
   const encoder = new TextEncoder()
   let open = true
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (event: string, data: unknown): void => {
-        if (open)
+      const send = (event: string, data: unknown, stored = false): void => {
+        if (open && (stored || !signal.aborted))
           controller.enqueue(
             encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
           )
       }
       const pump = async (): Promise<void> => {
         try {
-          const result: CoreApiAskResponse = await run((text) =>
-            send("delta", { text })
-          )
-          send("final", result)
+          const result: CoreApiAskResponse = await run({
+            onText: (text) => send("delta", { text }),
+            onFound: (items) => send("found", { items } satisfies AskFound),
+          })
+          send("final", result, true)
         } catch (error) {
           send("error", { error: askError(error) } satisfies CoreApiError)
         }
@@ -377,6 +424,12 @@ function askError(error: unknown): CoreApiError["error"] {
     ? gateError(error)
     : { code: "busy", message: "ask is temporarily unavailable" }
 }
+
+/**
+ * The answer to a request whose caller stopped it or went away: nobody reads it, so it is only
+ * what the request log shows, and it is not a failure.
+ */
+const stopped = (): Response => new Response(null, { status: 499 })
 
 function failure(
   code: ErrorCode,
@@ -424,7 +477,10 @@ function profileFailure(error: ProfileError): Response {
  * browser sends application/json cross-origin only after a CORS preflight, which core does not
  * answer.
  */
-async function readJson(request: Request): Promise<unknown> {
+async function readJson(
+  request: Request,
+  maxBytes: number = MAX_BODY_BYTES
+): Promise<unknown> {
   const type = request.headers.get("content-type") ?? ""
   if (!/^application\/json\s*(;|$)/i.test(type)) {
     throw new HttpError(
@@ -433,11 +489,11 @@ async function readJson(request: Request): Promise<unknown> {
     )
   }
   const declared = Number(request.headers.get("content-length") ?? 0)
-  if (declared > MAX_BODY_BYTES) {
+  if (declared > maxBytes) {
     throw new HttpError("payload_too_large", "request body too large")
   }
   const body = await request.text()
-  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
+  if (new TextEncoder().encode(body).length > maxBytes) {
     throw new HttpError("payload_too_large", "request body too large")
   }
   try {
@@ -472,6 +528,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
   const once = createAskOnce(
     (askId) => deps.conversations?.hasTurn(askId) ?? false
   )
+  const stops = createAskStops()
 
   async function route(request: Request): Promise<Response> {
     const url = new URL(request.url)
@@ -616,12 +673,6 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       return json(body)
     }
 
-    if (path === "/connectors/send-from") {
-      if (method !== "GET") return notAllowed("GET")
-      const body: CoreApiSendFrom = { address: deps.sendFrom ?? null }
-      return json(body)
-    }
-
     if (path === "/entities") {
       if (method === "GET") {
         const body: CoreApiEntityList = {
@@ -683,13 +734,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           return failure("invalid_transition", "the collection is archived")
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
-      const { askId } = validation.value
-      const caller = {
-        role,
-        conversationId,
-        spoken: validation.value.spoken === true,
-        ...(askId === undefined ? {} : { askId }),
-      }
+      const { askId, spoken = false } = validation.value
       const asked = { role, conversationId, question }
       const earlier =
         askId === undefined ? undefined : once.earlier(askId, asked)
@@ -697,28 +742,49 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         return failure("invalid", "invalid input", {
           fields: [{ field: "askId", message: "names another question" }],
         })
-      const ask = deps.ask
+      const { ask } = deps
+      // Stop ends the first one, whose answer a repeat waits for.
+      const stopping = stops.begin(earlier === undefined ? askId : undefined)
       const answered = (
-        onText?: (delta: string) => void
+        signal: AbortSignal,
+        hears: Partial<Pick<AskDeps, "onText" | "onFound">> = {}
       ): Promise<AskResult> => {
-        if (earlier !== undefined) return earlier
+        if (earlier !== undefined) return earlier.finally(stopping.end)
         const answer = ask(question, {
-          ...caller,
-          ...(onText === undefined ? {} : { onText }),
-        })
+          role,
+          conversationId,
+          spoken,
+          signal,
+          ...(askId === undefined ? {} : { askId }),
+          ...hears,
+        }).finally(stopping.end)
         if (askId !== undefined) once.remember(askId, asked, answer)
         return answer
       }
-      if (wantsStream(request)) return askEventStream(answered)
+      if (wantsStream(request)) {
+        const { signal } = stopping
+        return askEventStream(signal, (hears) => answered(signal, hears))
+      }
+      const signal = AbortSignal.any([stopping.signal, request.signal])
       let result: AskResult
       try {
-        result = await answered()
+        result = await answered(signal)
       } catch (error) {
+        if (signal.aborted) return stopped()
         const { code, message } = askError(error)
         return failure(code, message)
       }
       const body: CoreApiAskResponse = result
       return json(body)
+    }
+
+    if (path === ASK_STOP_PATH && deps.ask !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const result = askStopRoute(stops, await readJson(request))
+      if (result.ok) return new Response(null, { status: 204 })
+      return failure(result.code, "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
     }
 
     if (
@@ -744,15 +810,71 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         deps.voiceTurn,
         await readJson(request),
         (await deps.callerRole?.(request)) ?? "owner",
-        deps.log ?? (() => undefined)
+        deps.log ?? (() => undefined),
+        request.signal
       )
       if (result.ok) return json(result.body)
+      if (result.code === "stopped") return stopped()
       if (result.code === "busy") {
         return failure("busy", "voice is temporarily unavailable")
       }
       return failure("invalid", "invalid input", {
         fields: toFieldErrors(result.issues),
       })
+    }
+
+    if (path === CLEAN_NAMES_PATH && deps.cleanNames !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const result = await cleanNamesRoute(
+        deps.cleanNames,
+        await readJson(request, CLEAN_NAMES_BODY_BYTES)
+      )
+      if (result.ok) return json(result.body)
+      return failure("invalid", "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
+    }
+
+    if (path === ACCESS_TRY_PATH) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateAccessTryRequest(
+        await readJson(request, MAX_TRY_BYTES)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      if (deps.tryAccess === undefined)
+        return failure("busy", "the model is not ready")
+      try {
+        return json(await deps.tryAccess(validation.value, request.signal))
+      } catch (error) {
+        // The rules problem names a group the owner drew; the text itself is in no error.
+        if (error instanceof AccessTryInvalid)
+          return failure("invalid", "invalid rules", {
+            fields: [{ field: "rules", message: error.message.slice(0, 200) }],
+          })
+        return failure("busy", "the model is not ready")
+      }
+    }
+
+    if (path === PASSWORD_NOTICE_PATH && deps.documents !== undefined) {
+      if (method === "GET") return json(passwordNotice(deps.documents.db))
+      if (method !== "POST") return notAllowed("GET", "POST")
+      const validation = validatePasswordNoticeAnswer(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      return json(
+        await answerPasswordNotice(
+          deps.documents.db,
+          validation.value,
+          deps.now?.() ?? new Date()
+        )
+      )
     }
 
     if (path === REPLY_DRAFT_PATH && deps.draftReply !== undefined) {

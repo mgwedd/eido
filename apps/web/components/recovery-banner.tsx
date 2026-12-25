@@ -2,18 +2,20 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
 import { ShieldAlert } from "lucide-react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { loadCredentialStatus } from "@/lib/auth/unlock"
 import { RECOVERY_POLL_MS, recoveryPhase } from "@/lib/recovery"
-
-const RECOVERY_PAGE = "/settings/recovery"
+import { thingHref } from "@/lib/things"
 
 /** Tells a signed-in owner that someone started a recovery, with a link to cancel it. */
-function RecoveryBanner() {
-  const pathname = usePathname()
+function RecoveryBanner({
+  open,
+}: {
+  /** The Recovery card is what the owner is looking at, so the banner has nothing to add. */
+  open: boolean
+}) {
   const [pending, setPending] = React.useState(false)
 
   React.useEffect(() => {
@@ -41,7 +43,7 @@ function RecoveryBanner() {
     }
   }, [])
 
-  if (!pending || pathname === RECOVERY_PAGE) return null
+  if (!pending || open) return null
   return (
     <Alert
       role="alert"
@@ -51,7 +53,7 @@ function RecoveryBanner() {
       <ShieldAlert aria-hidden />
       <AlertDescription>
         Someone started a passkey recovery.{" "}
-        <Link href={RECOVERY_PAGE} className="font-medium underline">
+        <Link href={thingHref("recovery")} className="font-medium underline">
           Review and cancel
         </Link>
       </AlertDescription>

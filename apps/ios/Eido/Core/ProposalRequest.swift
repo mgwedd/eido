@@ -153,6 +153,12 @@ enum ProposalWords {
         }
     }
 
+    /// Said under what was proposed when the rest did not pass the Mac's checks.
+    static func rest(_ result: ProposalResult) -> String? {
+        result.status == "proposed" && result.reason == "part_failed"
+            ? "The rest of your request was not proposed. Ask for it again." : nil
+    }
+
     /// When no clear answer came back. Said beside a way to "What eido did", never beside "Try again".
     static let unclear = "This may have gone through. Look at What eido did before you ask again."
 

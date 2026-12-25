@@ -47,7 +47,8 @@ struct ActivityThingView: View {
                 discard: { kind in Task { await changes.discard(id, kind: kind) } })
         case .notRun(let item):
             ActivityNotRunView(
-                item: item, settled: ActivityWords.settled(story.todo), what: story.what, isIdle: isIdle, changes: changes,
+                session: session, item: item, settled: ActivityWords.settled(story.todo), what: story.what,
+                isIdle: isIdle, changes: changes,
                 connect: { session.chat.show(ThingRef(.connections, ["connector": $0])) })
         case .done, .undone:
             finished(story)
@@ -94,6 +95,7 @@ struct ActivityThingView: View {
 
 /// A change that did not complete: why, in plain words, and what can still be done.
 private struct ActivityNotRunView: View {
+    let session: Session
     let item: ActivityNotRun
     /// What became of the to-do in Things since, which can be the answer to whether it happened.
     let settled: String?
@@ -101,6 +103,7 @@ private struct ActivityNotRunView: View {
     let isIdle: Bool
     let changes: ActivityChanges
     let connect: (String) -> Void
+    @Environment(\.openURL) private var openURL
 
     private var issue: ActivityIssue { ActivityIssue(item) }
 
@@ -108,10 +111,22 @@ private struct ActivityNotRunView: View {
         ActivityLine(text: issue.label, detail: what, state: .stopped)
         Text(issue.text).foregroundStyle(Palette.ink)
         if let settled { Text(settled).foregroundStyle(Palette.ink) }
+        if let page = ActivityIssue.rulePage(item) { rule(page) }
         if let connection = issue.connection {
             Button("Open Connections") { connect(connection) }.buttonStyle(.outline)
         }
         if isIdle { remedy }
+    }
+
+    @ViewBuilder
+    private func rule(_ page: String) -> some View {
+        if session.isDemo {
+            Text("The rule is under Who gets what, in eido on your Mac.").font(.subheadline).foregroundStyle(Palette.muted)
+        } else if let address = session.origin.url(page) {
+            Button("See the rule", systemImage: "arrow.up.right") { openURL(address) }
+                .buttonStyle(.outline)
+                .accessibilityHint("Opens eido in your browser")
+        }
     }
 
     @ViewBuilder
@@ -164,10 +179,7 @@ struct ActivityChoices<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { content }
-            VStack(spacing: 10) { content }
-        }
+        RowOrStack { content }
     }
 }
 

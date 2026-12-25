@@ -33,4 +33,24 @@ export default [
       ],
     },
   },
+  {
+    // Everything that asks for the owner's passkey goes through one module (ADR 0023), so a new
+    // prompt cannot be added where nobody looks. test/passkey-sources.test.ts reads the files too.
+    files: ["**/*.{ts,tsx}"],
+    ignores: ["lib/auth/passkey.ts", "test/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "MemberExpression[property.name='credentials']",
+          "MemberExpression[property.value='credentials']",
+          "ObjectPattern > Property[key.name='credentials']",
+        ].map((selector) => ({
+          selector,
+          message:
+            "Use @/lib/auth/passkey: it is the one module that opens the passkey prompt (ADR 0023).",
+        })),
+      ],
+    },
+  },
 ]

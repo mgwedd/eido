@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import { GateUnconfirmedError } from "@eido/gate"
 import type { AppleClient, IntentClient } from "@eido/gate"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import type { AppleCalendarSelection } from "../connectors/apple-calendar/config"
+import { abortable } from "../inference/abortable"
 import type { InferenceQueue } from "../inference/queue"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
+import type { ProposalResult, ProposedIntent } from "../propose/propose"
 import type { EmailConnectorChoice } from "../propose/email-connectors"
 import type { ThingsListReader } from "../propose/things-list"
 import { activityHref } from "./reply-draft-route"
@@ -69,6 +72,11 @@ export interface ProposalPicks {
 export interface ProposerOptions {
   /** The owner said the text aloud, so whatever it proposes waits for them. */
   spoken?: boolean
+  /**
+   * A stopped request proposes nothing more. What the gate had accepted by then stays there, so the
+   * request ends with those intents; with none it rejects with the signal's reason.
+   */
+  signal?: AbortSignal
 }
 
 export type Proposer = (
@@ -77,15 +85,30 @@ export type Proposer = (
   options?: ProposerOptions
 ) => Promise<ProposalOutcome>
 
+/** `gate` that refuses to be asked once `signal` aborts. */
+function untilStopped(
+  gate: Pick<IntentClient, "propose">,
+  signal: AbortSignal
+): Pick<IntentClient, "propose"> {
+  return {
+    propose: async (...args) => {
+      signal.throwIfAborted()
+      return gate.propose(...args)
+    },
+  }
+}
+
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text, picks = {}, { spoken = false } = {}) => {
+  return async (text, picks = {}, { spoken = false, signal } = {}) => {
     const { connector, appleCalendar, appleReminderList, thingsList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
       if (!choices.some((choice) => choice.connector === connector))
         return { limited: false, unknownConnector: true }
     }
-    const result = await proposeIntents(
+    const queue = await deps.queue()
+    const accepted: ProposedIntent[] = []
+    const result: ProposalResult = await proposeIntents(
       {
         id: `proposal-${randomUUID()}`,
         text,
@@ -97,8 +120,9 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
       },
       {
         db: deps.db,
-        queue: await deps.queue(),
-        gate: deps.gate,
+        queue: signal === undefined ? queue : abortable(queue, signal),
+        gate:
+          signal === undefined ? deps.gate : untilStopped(deps.gate, signal),
         limiter: deps.limiter,
         config: {
           budgetTokens: deps.budgetTokens(),
@@ -111,8 +135,21 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
           ? {}
           : { emailConnectors: deps.emailConnectors }),
         ...(deps.now === undefined ? {} : { now: deps.now }),
+        onProposed: (intent) => accepted.push(intent),
       }
-    )
+    ).catch((error: unknown) => {
+      // Only the stop itself ends it well. When the gate gave no clear answer, one more may have run
+      // than the ones it accepted.
+      const cause = error instanceof GateUnconfirmedError ? error.cause : error
+      if (signal?.aborted !== true || accepted.length === 0) throw error
+      if (cause !== signal.reason) throw error
+      return {
+        status: "proposed",
+        intents: accepted,
+        retried: false,
+        limited: 0,
+      }
+    })
     if (result.status === "rate_limited") return { limited: true }
     const { status } = result
     const body: CoreApiProposalResponse = {

@@ -21,7 +21,7 @@ export const MESSAGES_STATUS_TIMEOUT_MS = 3_000
 /**
  * Why Messages can or cannot be read (#1248), from the reader's `status` op (ADR 0017): its build
  * hash and Full Disk Access flag only, never message content. A reader that does not answer in
- * time is unreachable, so a stuck socket never holds the Connectors page for the reader's 30 s.
+ * time is unreachable, so a stuck socket never holds the Connections card for the reader's 30 s.
  */
 type MessagesReaderState = NonNullable<GateConnectorSettings["messagesReader"]>
 

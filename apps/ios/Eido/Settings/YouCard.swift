@@ -69,8 +69,6 @@ struct YouCard: View {
                     SettingRow(title: "Sign-off", value: profile.signature.isEmpty ? "None" : profile.signature,
                                tip: "Added to the end of every draft eido writes for you.")
                     SettingRow(title: "Time zone", value: profile.timezone.replacingOccurrences(of: "_", with: " "))
-                    SettingRow(title: "Sends your invitations", value: sender(page.sendFrom),
-                               tip: "Invitations and drafts go out from this address through Proton Bridge.")
                 }
             } else {
                 Text("Add your name and time zone.").foregroundStyle(Palette.ink)
@@ -78,12 +76,28 @@ struct YouCard: View {
             Button(page.profile == nil ? "Set up" : "Edit") { edit(.you) }
                 .buttonStyle(.outline)
                 .accessibilityLabel(page.profile == nil ? "Set up your profile" : "Edit your name, sign-off and time zone")
+            ThingRows {
+                if let accounts = page.sendsFrom, !accounts.isEmpty {
+                    ForEach(accounts) { account in
+                        sender(account.title, detail: account.detail, opens: account.waits)
+                    }
+                } else {
+                    let isUnknown = page.sendsFrom == nil
+                    sender(
+                        isUnknown ? "Could not check what sends your email" : "No account sends your email", opens: true)
+                }
+            }
         }
     }
 
-    private func sender(_ sender: OwnerPage.SendFrom?) -> String {
-        guard let sender else { return "Could not be read" }
-        return sender.address ?? "Not set up"
+    /// One line on what sends email. It opens the connections where something is left to do there.
+    private func sender(_ title: String, detail: String? = nil, opens: Bool) -> some View {
+        ThingRow(
+            title: title, detail: detail, opens: opens,
+            action: opens ? { session.chat.show(ThingRef(.connections)) } : nil
+        ) {
+            Image(systemName: "paperplane").foregroundStyle(Palette.muted).accessibilityHidden(true)
+        }
     }
 
     // MARK: Addresses
@@ -157,6 +171,7 @@ struct YouCard: View {
                     ForEach(page.businesses) { Text(verbatim: $0.name).tag(String?.some($0.id)) }
                 }
                 .labelsHidden()
+                .frame(minHeight: 44)
                 .disabled(model.isSaving)
             }
         }
@@ -188,20 +203,12 @@ struct Stacked<Words: View, Control: View>: View {
     @ViewBuilder let control: Control
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                words
-                Spacer(minLength: 12)
-                control
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                words
-                control
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        RowOrStack(spacing: 36, stackSpacing: 4, spreads: true) {
+            words
+            control
         }
         .padding(.vertical, 8)
-        .frame(minHeight: 52)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
     }
 }
 

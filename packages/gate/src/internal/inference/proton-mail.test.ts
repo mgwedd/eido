@@ -173,6 +173,26 @@ describe("a Proton mail summary", () => {
   })
 })
 
+describe("a password or a sign-in code in Proton mail", () => {
+  it.each([
+    ["The wifi password is Maple7Lantern.", "Maple7Lantern"],
+    ["Password: correct horse battery", "correct horse"],
+    ["Your sign-in code is 482913.", "482913"],
+    ["Your code: QK7PZW", "QK7PZW"],
+    ["The password is $500k", "500k"],
+    ["Log in at https://example.com/in?t=Zk39dkQ82hdkQ81hdk", "Zk39dkQ82"],
+  ])(
+    "invariant: never reaches Lumo, masked or refused: %s",
+    async (text, secret) => {
+      const rigged = await keyed()
+      const reply = await rigged.call(request(`Hello there. ${text}`))
+      expect(rigged.sent.join()).not.toContain(secret)
+      if (reply.status !== 200)
+        expect(reply.body).toMatchObject({ reason: "sensitive" })
+    }
+  )
+})
+
 describe("everything that is not a Proton mail summary", () => {
   it("is refused for the same kind with no origin", async () => {
     const rigged = await keyed()

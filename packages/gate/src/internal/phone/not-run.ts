@@ -2,8 +2,9 @@ import { validateIntent } from "@eido/schemas"
 import type { GateNotRunList } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import type { Reply } from "../http"
+import { approvedCopy, isAsApproved } from "../altered-approval"
 import { intentBindings } from "../connectors"
-import { RESOLVED_NOT_HAPPENED } from "../resolve-unknown"
+import { ALTERED_DISCARDED, RESOLVED_NOT_HAPPENED } from "../intents"
 import type { Clock } from "../sessions"
 import { isExecuting } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
@@ -29,16 +30,18 @@ const ATTEMPT =
   "a.actor = 'executor' AND (a.action = 'execute' OR a.action LIKE 'execute.%' OR a.action = 'alert.hash_mismatch')"
 
 /**
- * Signed approvals no executor audit row exists for: the gate stopped between the approval and
+ * Approvals, by passkey or by tap, no executor audit row exists for: the gate stopped between the approval and
  * the write, which a batch waiting its turn can meet. `claimed` says the write had been claimed,
  * so it may have been sent; without a claim nothing was.
  */
 const NEVER_RECORDED = `SELECT i.id, i.kind, i.payload_json, p.decided_at AS ts,
    EXISTS (SELECT 1 FROM execution_attempts e
            WHERE e.intent_id = i.id AND e.direction = 'execute') AS claimed
- FROM intents i JOIN approvals p ON p.intent_id = i.id
- WHERE i.tier = 'approval' AND i.state = 'approved'
-   AND p.decision = 'approved' AND p.signature IS NOT NULL
+ FROM intents i JOIN (
+   SELECT intent_id, decided_at FROM approvals WHERE decision = 'approved' AND signature IS NOT NULL
+   UNION ALL SELECT intent_id, decided_at FROM tap_approvals
+ ) p ON p.intent_id = i.id
+ WHERE i.tier = 'approval' AND i.state = 'approved' AND i.kind <> 'confirm.field'
    AND NOT EXISTS (
      SELECT 1 FROM audit_log a WHERE a.target = i.id AND ${ATTEMPT})
  ORDER BY p.decided_at DESC LIMIT ?`
@@ -75,13 +78,28 @@ function connectorOf(
 }
 
 /**
+ * The payload a row is named by: the stored one while it is what was approved, else the kept copy
+ * of that, else none. An intent can be altered at any time, also after its write went out, and the
+ * owner is asked about this name whether it happened, so the list never repeats an alteration.
+ */
+function namedBy(db: DatabaseSync, row: Record<string, unknown>): string {
+  const id = String(row["id"])
+  const json = String(row["payload_json"])
+  if (isAsApproved(db, id, json)) return json
+  const copy = approvedCopy(db, id)
+  return copy.ok ? copy.json : ""
+}
+
+/**
  * Every write whose latest execution attempt did not complete, newest first: the approved ones,
  * and those of the last week that ran without asking. The latest attempt is read per intent from
  * the whole audit log, so the list does not depend on how far the audit page has been scrolled.
  * An intent that later executed has `executed` as its state and is left out, as is any intent
  * that is neither waiting to run again (`approved`) nor `failed`. An intent the owner answered
  * "it did not happen" for (#981) is `failed` with that answer on its history, so it is left out
- * too: the question is settled and nothing is waiting to run. A to-do, reminder or event is named as
+ * too: the question is settled and nothing is waiting to run. So is an altered intent the owner
+ * discarded, or whose approved version they put up again and that was decided: until then both
+ * stay, so a cancelled passkey prompt loses nothing. A to-do, reminder or event is named as
  * the pending list names it, since the owner has to know which one to look for.
  */
 export function notRunList(state: PhoneState, now: Clock): Reply {
@@ -95,7 +113,11 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
          AND i.state IN ('approved', 'failed')
          AND NOT EXISTS (
            SELECT 1 FROM intent_events e
-           WHERE e.intent_id = i.id AND e.reason = '${RESOLVED_NOT_HAPPENED}')
+           WHERE e.intent_id = i.id
+             AND e.reason IN ('${RESOLVED_NOT_HAPPENED}', '${ALTERED_DISCARDED}'))
+         AND NOT EXISTS (
+           SELECT 1 FROM altered_resends r JOIN intents n ON n.id = r.intent_id
+           WHERE r.original_id = i.id AND n.state <> 'pending')
          AND a.seq = (
            SELECT MAX(a.seq) FROM audit_log a
            WHERE a.target = i.id AND ${ATTEMPT})
@@ -109,7 +131,7 @@ export function notRunList(state: PhoneState, now: Clock): Reply {
     storedState: unknown
   ) => {
     const kind = String(row["kind"])
-    const payloadJson = String(row["payload_json"])
+    const payloadJson = namedBy(state.db, row)
     const connector = connectorOf(state.db, kind, payloadJson)
     items.push({
       id: String(row["id"]),

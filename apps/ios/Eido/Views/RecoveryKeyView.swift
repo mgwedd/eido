@@ -13,7 +13,7 @@ struct RecoveryKeyView: View {
         "Add a second device now, under Passkeys and devices. Should you lose every device, a one-time code made on the Mac itself still sets up a new one."
 
     var body: some View {
-        FootedPage {
+        OpeningPage {
             VStack(alignment: .leading, spacing: 20) {
                 Text(recoveryKey == nil ? "No recovery key arrived" : "Your recovery key")
                     .font(.title.weight(.semibold))

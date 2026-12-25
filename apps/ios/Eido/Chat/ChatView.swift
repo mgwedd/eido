@@ -87,11 +87,19 @@ struct ChatView: View {
             }
             .onChange(of: newest) { old, new in move(proxy, from: old, to: new) }
             .onChange(of: session.ask.entries.last) { old, new in
+                if let new { announce(new, after: old) }
                 // Words that arrive are kept in view without motion: they come faster than it would end.
                 guard old?.id == new?.id, let item = following.item else { return }
                 proxy.scrollTo(item, anchor: .bottom)
             }
         }
+    }
+
+    /// VoiceOver says what became of a question, once.
+    private func announce(_ entry: AskModel.Entry, after old: AskModel.Entry?) {
+        guard let said = AskPresentation.announcement(for: entry),
+              old?.id != entry.id || old.flatMap(AskPresentation.announcement) != said else { return }
+        AccessibilityNotification.Announcement(AttributedString(said)).post()
     }
 
     private func move(_ proxy: ScrollViewProxy, from old: Newest, to new: Newest) {
@@ -126,16 +134,16 @@ struct ChatView: View {
 
     private var header: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            RowOrStack(spacing: 12, stackSpacing: 0, spreads: true) {
                 HStack(spacing: 8) {
                     EidoMark()
                     Text("eido").font(.headline).foregroundStyle(Palette.ink)
                 }
-                .fixedSize()
+                .frame(minHeight: 44)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("eido")
                 .accessibilityAddTraits(.isHeader)
-                everything.frame(maxWidth: .infinity, alignment: .trailing)
+                everything
             }
             if session.isDemo { DemoNote() }
         }
@@ -144,25 +152,19 @@ struct ChatView: View {
         .overlay(alignment: .bottom) { edge }
         // The chat scrolls under the bars, and VoiceOver still reads them before and after it.
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("header")
         .accessibilitySortPriority(1)
     }
 
-    /// Its name goes, and only the symbol stays, where the text is too large for both.
     private var everything: some View {
         Button { session.chat.isEverythingShown = true } label: {
-            ViewThatFits(in: .horizontal) {
-                Label("Everything", systemImage: "square.grid.2x2").labelStyle(.titleAndIcon)
-                Label("Everything", systemImage: "square.grid.2x2").labelStyle(.iconOnly)
-            }
-            .font(.subheadline)
-            .foregroundStyle(Palette.secondary)
-            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-            .contentShape(Rectangle())
+            Label("Everything", systemImage: "square.grid.2x2")
+                .font(.subheadline)
+                .foregroundStyle(Palette.secondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.press)
-        .accessibilityLabel("Everything")
-        // Held down in the largest text sizes, it shows the name that had no room.
-        .accessibilityShowsLargeContentViewer { Label("Everything", systemImage: "square.grid.2x2") }
     }
 
     private var dock: some View {
@@ -176,6 +178,7 @@ struct ChatView: View {
         .background(.bar)
         .overlay(alignment: .top) { edge }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dock")
         .accessibilitySortPriority(-1)
     }
 
@@ -232,7 +235,8 @@ struct MyMessage: View {
             .background(Palette.well, in: RoundedRectangle(cornerRadius: 18))
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 40)
-            .accessibilityLabel("You: \(text)")
+            .accessibilityLabel("You")
+            .accessibilityValue(text)
     }
 }
 
@@ -272,6 +276,7 @@ private struct Composer: View {
         Button(action: action) { ComposerMark(symbol: symbol, isFilled: true) }
             .buttonStyle(.press)
             .accessibilityLabel(title)
+            .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }
 

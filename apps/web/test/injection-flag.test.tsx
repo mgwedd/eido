@@ -2,8 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { AskScreen } from "../components/ask-view"
-import { DocumentViewer } from "../components/document-viewer"
+import { AskScreenAt } from "./ask-screen"
 import { InjectionFlag } from "../components/injection-flag"
 import { QueueView } from "../components/queue-view"
 import { answered } from "./fixtures/ask"
@@ -12,7 +11,6 @@ import {
   cleanIntent,
   cleanPrepared,
   flaggedCitation,
-  flaggedDocumentView,
   flaggedIntent,
   flaggedPrepared,
 } from "./fixtures/injection"
@@ -168,7 +166,7 @@ describe("InjectionFlag component", () => {
 })
 
 describe("Approval card injection flag & actions", () => {
-  test("flagged intent shows chip and never disables Approve, Edit, or Reject", async () => {
+  test("flagged intent shows chip and never disables Send, Edit or Turn down", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL) => {
@@ -202,34 +200,30 @@ describe("Approval card injection flag & actions", () => {
     })
     await settle()
 
-    // Flag chip is present beside heading
+    // Flag chip is present
     const chip = container.querySelector('[data-slot="injection-flag"] button')
     expect(chip).not.toBeNull()
     expect(chip?.textContent?.trim()).toBe("Possible injection")
 
-    // Heading exists
-    const h2 = container.querySelector("article h2")
-    expect(h2).not.toBeNull()
-
-    // Acceptance criterion: The flag never disables Approve, Edit or Reject
-    const approveBtn = [...container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Approve")
+    // Acceptance criterion: The flag never disables Send, Edit or Turn down
+    const sendBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("Send")
     )
     const editBtn = [...container.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("Edit")
     )
-    const rejectBtn = [...container.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Reject")
+    const turnDownBtn = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Turn down")
     )
 
-    expect(approveBtn).toBeDefined()
-    expect(approveBtn?.disabled).toBe(false)
+    expect(sendBtn).toBeDefined()
+    expect(sendBtn?.disabled).toBe(false)
 
     expect(editBtn).toBeDefined()
     expect(editBtn?.disabled).toBe(false)
 
-    expect(rejectBtn).toBeDefined()
-    expect(rejectBtn?.disabled).toBe(false)
+    expect(turnDownBtn).toBeDefined()
+    expect(turnDownBtn?.disabled).toBe(false)
   })
 
   test("clean intent in queue shows no injection flag chip", async () => {
@@ -289,24 +283,14 @@ describe("Ask citation injection flag", () => {
 
     act(() => {
       root.render(
-        <AskScreen
-          state={{
-            status: "ready",
-            question: "Check invoice",
-            result: askResult,
-          }}
-          input=""
-          proposals={{}}
-          busy={false}
-          onInput={() => {}}
-          onSubmit={() => {}}
-          onRetry={() => {}}
-          onCheck={() => {}}
-          onCancel={() => {}}
-          onPropose={() => {}}
-          onSign={() => {}}
-          onOpenSearch={() => {}}
-          onOpenLeanings={() => {}}
+        <AskScreenAt
+          turns={[
+            {
+              status: "ready",
+              question: "Check invoice",
+              result: askResult,
+            },
+          ]}
         />
       )
     })
@@ -338,24 +322,14 @@ describe("Ask citation injection flag", () => {
 
     act(() => {
       root.render(
-        <AskScreen
-          state={{
-            status: "ready",
-            question: "Check email",
-            result: askResult,
-          }}
-          input=""
-          proposals={{}}
-          busy={false}
-          onInput={() => {}}
-          onSubmit={() => {}}
-          onRetry={() => {}}
-          onCheck={() => {}}
-          onCancel={() => {}}
-          onPropose={() => {}}
-          onSign={() => {}}
-          onOpenSearch={() => {}}
-          onOpenLeanings={() => {}}
+        <AskScreenAt
+          turns={[
+            {
+              status: "ready",
+              question: "Check email",
+              result: askResult,
+            },
+          ]}
         />
       )
     })
@@ -365,61 +339,5 @@ describe("Ask citation injection flag", () => {
       'li [data-slot="injection-flag"] button'
     )
     expect(flagButton).toBeNull()
-  })
-})
-
-describe("DocumentViewer mail detail injection flag", () => {
-  test("flagged mail detail renders Possible injection chip beside title", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(Response.json(flaggedDocumentView)))
-    )
-
-    act(() => {
-      root.render(
-        <DocumentViewer
-          sha256={flaggedDocumentView.document.sha256}
-          injectionSuspected
-          injectionReasons={["fence-tag"]}
-        />
-      )
-    })
-    await settle()
-
-    const heading = container.querySelector("h1")
-    expect(heading?.textContent).toContain(flaggedDocumentView.document.name)
-
-    const chip = container.querySelector('[data-slot="injection-flag"] button')
-    expect(chip).not.toBeNull()
-    expect(chip?.textContent?.trim()).toBe("Possible injection")
-
-    act(() => {
-      chip?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-    })
-    await settle()
-
-    const dialog = document.querySelector('[role="dialog"]')
-    expect(dialog?.textContent).toContain("Forged fence tag")
-  })
-
-  test("clean mail detail does not show injection chip", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(Response.json(flaggedDocumentView)))
-    )
-
-    act(() => {
-      root.render(
-        <DocumentViewer
-          sha256={flaggedDocumentView.document.sha256}
-          injectionSuspected={false}
-          injectionReasons={[]}
-        />
-      )
-    })
-    await settle()
-
-    const chip = container.querySelector('[data-slot="injection-flag"] button')
-    expect(chip).toBeNull()
   })
 })

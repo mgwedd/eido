@@ -10,7 +10,7 @@ eido can read and search folders you share with it from Proton Drive. It sees on
 
 ## 2. In eido
 
-Open Settings, Proton Drive.
+Open Proton Drive from Connections.
 
 1. Give the folder a name, paste the whole link, and add its password if it has one.
 2. Sign with your passkey. The part of the link after the `#` and the password go to the gate's vault.
@@ -24,4 +24,4 @@ Run the `host plane` plan again: it adds `drive-api.proton.me` to the hosts that
 
 ## Turning it off
 
-Remove the folder and sign. eido deletes the link and drops the files from search within five minutes. Then stop sharing the link in Proton Drive.
+Remove the folder. That takes a tap, not your passkey. eido deletes the link and drops the files from search within five minutes. Then stop sharing the link in Proton Drive.

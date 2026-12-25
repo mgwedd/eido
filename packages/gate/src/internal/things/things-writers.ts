@@ -9,7 +9,16 @@ import type {
 import { THINGS_CONNECTOR } from "./things-routes"
 import { thingsDestination } from "./destinations"
 import { todoWords } from "./todo-words"
-import { readItemState, restoreArgv, restoreFor } from "./things-undo"
+import {
+  keepsText,
+  partsOf,
+  readItemState,
+  restoreArgv,
+  restoreFor,
+  stillEidos,
+} from "./things-undo"
+import type { ItemState } from "./things-undo"
+import { payloadHash } from "../canonical"
 import { WriteRefusedError } from "../executor"
 import { SessionBridgeOutcomeUnknownError } from "../session-bridge/client"
 import type { ThingsScriptRunner } from "./runner"
@@ -110,22 +119,35 @@ function returnedId(output: string): string {
   return id
 }
 
-/** What `restore-item` prints when the item is no longer as the change left it. */
+/** What `restore-item` prints when the item is no longer as the gate read it. */
 export const THINGS_ITEM_CHANGED = "eido:item_changed"
 
+/**
+ * Puts back each field that still reads as eido left it, whatever else has changed, and names the
+ * rest. The script writes only while the item is as it was just read here.
+ */
 async function restore(
   runner: ThingsScriptRunner,
   inverse: ThingsRestore,
   idempotencyKey: string
 ): Promise<UpstreamResult> {
-  const output = await runner("restore-item", restoreArgv(inverse), {
-    idempotencyKey,
+  const now = await readItemState(runner, inverse.id, true)
+  if (now === undefined) throw new WriteRefusedError("item_unreadable")
+  const { put, kept } = stillEidos(inverse, now)
+  if (put === undefined) throw new WriteRefusedError("item_changed", kept)
+  const argv = restoreArgv(put)
+  const output = await runner("restore-item", argv, {
+    // The bridge answers a key it has seen from its journal. An Undo that found the item changed
+    // may be asked again, and then says something else.
+    idempotencyKey: `${idempotencyKey}:${payloadHash(argv).slice(0, 16)}`,
   })
-  if (output.trim() === THINGS_ITEM_CHANGED) {
-    throw new WriteRefusedError("item_changed")
-  }
+  if (output.trim() === THINGS_ITEM_CHANGED)
+    throw new WriteRefusedError("item_changed", partsOf(inverse))
   const id = returnedId(output)
-  return { upstreamRef: id, result: { id } }
+  return {
+    upstreamRef: id,
+    result: { id, ...(kept.length === 0 ? {} : { notPutBack: kept }) },
+  }
 }
 
 function createWriter(kind: ThingsKind): UpstreamWriter {
@@ -171,8 +193,11 @@ export function createThingsTransport(
       intent.kind === "things.schedule_todo" ||
       intent.kind === "things.complete_todo" ||
       intent.kind === "things.cancel_todo"
-        ? await readItemState(runner, intent.args.id)
+        ? await readItemState(runner, intent.args.id, true)
         : undefined
+    // It runs unasked, so what the owner wrote there must not be lost with it.
+    if (!keepsText(intent, before))
+      throw new WriteRefusedError("old_text_not_kept")
 
     let createdOrUpdatedId: string
     switch (intent.kind) {
@@ -283,13 +308,16 @@ async function gateInverse(
   runner: ThingsScriptRunner,
   intent: Intent,
   id: string,
-  before: Awaited<ReturnType<typeof readItemState>>
+  before: ItemState | undefined
 ): Promise<{ inverse?: ThingsRestore }> {
   const creates =
     intent.kind === "things.add_todo" || intent.kind === "things.add_project"
   if (!creates && before === undefined) return {}
-  const after = await readItemState(runner, id)
-  const inverse =
-    after === undefined ? undefined : restoreFor(intent, id, before, after)
+  const inverse = restoreFor(
+    intent,
+    id,
+    before,
+    await readItemState(runner, id)
+  )
   return inverse === undefined ? {} : { inverse }
 }

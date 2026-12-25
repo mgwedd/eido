@@ -21,35 +21,41 @@ import {
   submitControl,
   type SubmitOutcome,
 } from "@/lib/admin/control"
-import type { Signer } from "@/lib/admin/connectors"
+import type { Signer, Tapper } from "@/lib/admin/connectors"
+import { changeStrength, narrow, opensAfterAll } from "@/lib/narrow"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 
 const ROUTES_PATH = "/inference/routes"
 const CAPABILITIES_PATH = "/inference/capabilities"
 
 /**
- * Every task kind the gate's schema names. A record keyed by the schema's union, so a kind added
- * to the schema without an entry here fails to compile; the order is the order shown.
+ * What the owner calls each kind of work. A record keyed by the schema's union, so a kind added
+ * to the schema without a name here fails to compile; the order is the order shown.
  */
-const TASK_KIND_SET: Readonly<Record<InferenceTaskKind, true>> = {
-  "ask.plan": true,
-  "ask.answer": true,
-  "ask.settings": true,
-  "ask.route": true,
-  "ask.chat": true,
-  "choice.resolve": true,
-  "conversation.compact": true,
-  "digest.summarize": true,
-  "extraction.fields": true,
-  "extraction.document_type": true,
-  "propose.intents": true,
-  "propose.sensitivity": true,
-  "reply.prepare": true,
-  "voice.turn": true,
+export const KIND_NAMES: Readonly<Record<InferenceTaskKind, string>> = {
+  "ask.plan": "Planning a search",
+  "ask.answer": "Answering questions",
+  "ask.settings": "Questions about settings",
+  "ask.route": "Reading what you ask",
+  "ask.chat": "Small talk",
+  "choice.resolve": "Picking an account or calendar",
+  "conversation.compact": "Shortening long chats",
+  "digest.summarize": "Summaries",
+  "extraction.fields": "Facts in documents",
+  "extraction.document_type": "Document types",
+  "propose.intents": "Turning requests into steps",
+  "propose.sensitivity": "Spotting private words",
+  "reply.prepare": "Preparing replies",
+  "voice.turn": "Voice",
+  "clean.names": "Names in a text you clean",
 }
 
+/** "Planning a search, Voice": several kinds as the owner reads them. */
+export const kindNames = (kinds: Iterable<InferenceTaskKind>): string =>
+  [...kinds].map((kind) => KIND_NAMES[kind]).join(", ")
+
 export const TASK_KINDS: readonly InferenceTaskKind[] = Object.keys(
-  TASK_KIND_SET
+  KIND_NAMES
 ).flatMap((name) => {
   const kind = validateInferenceTaskKind(name)
   return kind.ok ? [kind.value] : []
@@ -297,7 +303,8 @@ export function bucketProblems(
   else if (others.some((other) => other.name === bucket.name))
     problems.name = "Another bucket already has this name."
 
-  if (bucket.kinds.length === 0) problems.kinds = "Pick at least one task kind."
+  if (bucket.kinds.length === 0)
+    problems.kinds = "Pick at least one kind of work."
 
   const limit = bucket.maxInputTokens.trim()
   if (limit !== "") {
@@ -313,12 +320,12 @@ export function bucketProblems(
 
   const blocked = localOnlyKinds(bucket.kinds, capabilities)
   if (blocked.length > 0 && vendorProviders(bucket).length > 0)
-    problems.provider ??= `A vendor cannot serve ${blocked.join(", ")}. Remove the kind or use a provider on this Mac.`
+    problems.provider ??= `Stays on this Mac: ${kindNames(blocked)}. Remove it or use a provider on this Mac.`
   const refused = vendorProviders(bucket).find(
     ({ vendor }) => !vendorsFor(bucket.kinds, capabilities).includes(vendor)
   )
   if (blocked.length === 0 && bucket.kinds.length > 0 && refused !== undefined)
-    problems.provider ??= `${VENDOR_LABELS[refused.vendor]} cannot serve ${bucket.kinds.join(", ")}. Pick another vendor or a provider on this Mac.`
+    problems.provider ??= `${VENDOR_LABELS[refused.vendor]} cannot take: ${kindNames(bucket.kinds)}. Pick another vendor or a provider on this Mac.`
   if (
     vendorProviders(bucket).some(
       ({ vendor, headroomProxy }) => vendor === "lumo" && headroomProxy
@@ -368,6 +375,32 @@ export function keyFlag(
     if (isVendor(step) && !keySet(step.vendor))
       return `No ${VENDOR_LABELS[step.vendor]} key. Step ${index + 1} is skipped.`
   return undefined
+}
+
+/** Where a signed list sends work outside this Mac. */
+export type OutsideUse = {
+  /** The vendors that can get work: named in the list, with a key. */
+  vendors: string[]
+  /** How many kinds of work can reach them. */
+  kinds: number
+  /** Named in the list but without a key, so their requests stay on the local model. */
+  noKey: string[]
+}
+
+export function outsideUse(
+  buckets: readonly DraftBucket[],
+  capabilities: Pick<GateInferenceCapabilities, "keys">
+): OutsideUse {
+  const vendors = new Set<string>()
+  const noKey = new Set<string>()
+  const kinds = new Set<InferenceTaskKind>()
+  for (const bucket of buckets)
+    for (const { vendor } of vendorProviders(bucket)) {
+      const set = capabilities.keys.some((k) => k.vendor === vendor && k.set)
+      ;(set ? vendors : noKey).add(VENDOR_LABELS[vendor])
+      if (set) for (const kind of bucket.kinds) kinds.add(kind)
+    }
+  return { vendors: [...vendors], kinds: kinds.size, noKey: [...noKey] }
 }
 
 // ---------------------------------------------------------------------------
@@ -464,8 +497,8 @@ function describeChange(before: DraftBucket, after: DraftBucket): string[] {
     out.push(`Name ${before.name} → ${after.name}`)
   const added = after.kinds.filter((kind) => !before.kinds.includes(kind))
   const dropped = before.kinds.filter((kind) => !after.kinds.includes(kind))
-  if (added.length > 0) out.push(`kinds ${added.join(", ")} added`)
-  if (dropped.length > 0) out.push(`kinds ${dropped.join(", ")} removed`)
+  if (added.length > 0) out.push(`${kindNames(added)} added`)
+  if (dropped.length > 0) out.push(`${kindNames(dropped)} removed`)
   if (before.maxInputTokens.trim() !== after.maxInputTokens.trim())
     out.push(
       `Max input ${limitText(before.maxInputTokens)} → ${limitText(after.maxInputTokens)}`
@@ -498,7 +531,7 @@ export function summarize(
         key: bucket.key,
         name: bucket.name,
         status: "added",
-        detail: `${providerLabel(bucket.provider)} · ${bucket.kinds.join(", ")}`,
+        detail: `${providerLabel(bucket.provider)} · ${kindNames(bucket.kinds)}`,
       }
     const parts = describeChange(before, bucket)
     const from = savedRank.indexOf(bucket.key)
@@ -568,6 +601,13 @@ export type SaveResult =
   | { kind: "expired" }
   | { kind: "refused"; reason: string }
 
+/** The gate's own words, with each kind of work under the name the owner knows. */
+const inPlainKinds = (message: string): string =>
+  TASK_KINDS.reduce(
+    (text, kind) => text.replaceAll(kind, `"${KIND_NAMES[kind]}"`),
+    message
+  )
+
 /** The gate's own words for a refusal, or ours when it gave none. */
 function reasonOf(
   outcome: Exclude<
@@ -582,7 +622,7 @@ function reasonOf(
     case "expired":
       return "the sign-in ended"
     case "step-up":
-      return "the gate asked for a fresh step-up"
+      return "the gate asked for your passkey again"
     case "invalid":
       return "the gate's answer was not understood"
     case "mismatch":
@@ -590,7 +630,9 @@ function reasonOf(
     case "refused":
       if (outcome.code === "verification_failed")
         return "the passkey signature was refused"
-      return outcome.message ?? `the gate refused it (${outcome.code})`
+      return outcome.message === undefined
+        ? `the gate refused it (${outcome.code})`
+        : inPlainKinds(outcome.message)
   }
 }
 
@@ -617,15 +659,26 @@ export async function checkedRoutes(
 }
 
 /**
- * Replaces the whole list. Prepares it, checks on this device that the gate bound exactly this
- * list, shows it for signing, and on Sign sends the list the gate prepared with the assertion.
+ * Replaces the whole list. A list that only takes routes away is stored on a tap. Any other is
+ * prepared, checked on this device to be exactly this list, shown for signing, and on Sign sent as
+ * the gate prepared it with the assertion.
  */
 export async function saveRoutes(
-  signed: Signer,
+  { signed, tapped }: { signed: Signer; tapped: Tapper },
+  saved: readonly DraftBucket[],
   draft: readonly DraftBucket[],
   fields: readonly (readonly [string, string])[]
 ): Promise<SaveResult> {
   const routes = toRoutes(draft)
+  if (changeStrength("inference-routes", toRoutes(saved), routes) === "tap") {
+    const closed = await tapped({ action: "Remove these routes", fields }, () =>
+      narrow("inference-routes", routes)
+    )
+    if (closed.kind === "ok") return { kind: "saved" }
+    if (closed.kind === "cancelled") return { kind: "cancelled" }
+    if (!opensAfterAll(closed))
+      return { kind: "refused", reason: reasonOf(closed, "list") }
+  }
   const prepared = await callGate(
     "/inference/routes/prepare",
     validateGateInferenceRoutesPrepared,
@@ -657,11 +710,11 @@ export async function saveRoutes(
 }
 
 /** What the key ceremony signs; the gate builds the same payload and the device compares. */
-function keyPayload(vendor: InferenceVendor, action: "set" | "remove") {
+function keyPayload(vendor: InferenceVendor) {
   return {
-    action: `inference.key.${action}`,
+    action: "inference.key.set",
     vendor,
-    ...(action === "set" && vendor === "gemini"
+    ...(vendor === "gemini"
       ? { notice: "use a billing-enabled (paid tier) key" }
       : {}),
   }
@@ -670,34 +723,33 @@ function keyPayload(vendor: InferenceVendor, action: "set" | "remove") {
 /** The text of a key, as the field holds it: nothing here keeps it. */
 export type KeyReader = () => string
 
-export async function changeKey(
+/** Seals a vendor's key in the gate's vault, signed with the passkey. */
+export async function setKey(
   signed: Signer,
   vendor: InferenceVendor,
-  action: "set" | "remove",
   readKey: KeyReader
 ): Promise<SaveResult> {
-  if (action === "set" && !KEY_PATTERN.test(readKey().trim()))
+  if (!KEY_PATTERN.test(readKey().trim()))
     return {
       kind: "refused",
       reason: "a key is 8–512 printable characters with no spaces",
     }
   const prepared = await prepareControl({
     preparePath: "/inference/keys/prepare",
-    prepareBody: { vendor, action },
+    prepareBody: { vendor, action: "set" },
     target: `inference_key:${vendor}`,
-    payload: keyPayload(vendor, action),
+    payload: keyPayload(vendor),
   })
   if (prepared.kind === "expired") return { kind: "expired" }
   if (prepared.kind !== "ok")
     return { kind: "refused", reason: reasonOf(prepared, "key change") }
-  const notice = action === "set" && vendor === "gemini"
   const outcome = await signed(
     {
-      action: `${action === "set" ? "Set" : "Remove"} the ${VENDOR_LABELS[vendor]} key`,
+      action: `Set the ${VENDOR_LABELS[vendor]} key`,
       fields: [
         ["Vendor", VENDOR_LABELS[vendor]],
         ["Host", vendorHost(vendor)],
-        ...(notice
+        ...(vendor === "gemini"
           ? [["Notice", "Use a billing-enabled (paid tier) key"] as const]
           : []),
       ],
@@ -706,13 +758,42 @@ export async function changeKey(
     () =>
       submitControl(
         prepared.value,
-        action === "set" ? "/inference/keys/set" : "/inference/keys/remove",
+        "/inference/keys/set",
         validateGateInferenceKeySaved,
-        () =>
-          action === "set" ? { vendor, key: readKey().trim() } : { vendor },
+        () => ({ vendor, key: readKey().trim() }),
         "authorization"
       )
   )
+  return keyResult(outcome)
+}
+
+/**
+ * Deletes a vendor's key from the gate's vault. It only takes something away, so it needs the
+ * session and no passkey (ADR 0023).
+ */
+export async function removeKey(
+  tapped: Tapper,
+  vendor: InferenceVendor
+): Promise<SaveResult> {
+  return keyResult(
+    await tapped(
+      {
+        action: `Remove the ${VENDOR_LABELS[vendor]} key`,
+        fields: [
+          ["Vendor", VENDOR_LABELS[vendor]],
+          ["Effect", "Deletes it from the gate's vault"],
+        ],
+      },
+      () =>
+        callGate("/inference/keys/remove", validateGateInferenceKeySaved, {
+          method: "POST",
+          body: { vendor },
+        })
+    )
+  )
+}
+
+function keyResult(outcome: SubmitOutcome<unknown>): SaveResult {
   if (outcome.kind === "ok") return { kind: "saved" }
   if (outcome.kind === "cancelled") return { kind: "cancelled" }
   return { kind: "refused", reason: reasonOf(outcome, "key change") }

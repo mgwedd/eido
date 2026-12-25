@@ -105,7 +105,7 @@ describeStates("Queue batch approval", [
     settle: opened,
     role: "status",
     selector: `${batch} [role=status]`,
-    message: "Choose 2 to 10",
+    message: "Choose 2 or more",
   },
   {
     state: "selecting",
@@ -124,10 +124,10 @@ describeStates("Queue batch approval", [
     },
     role: "status",
     selector: `${batch} [role=status]`,
-    message: "Choose 2 to 10",
+    message: "Choose 2 or more",
   },
   {
-    state: "loading the payloads",
+    state: "loading what was chosen",
     render: render({ nonce: "never" }),
     settle: async (container) => {
       await selected(container)
@@ -135,14 +135,14 @@ describeStates("Queue batch approval", [
     },
     role: "status",
     selector: `${batch} ul ~ [role=status]`,
-    message: "Loading the payloads…",
+    message: "Loading…",
   },
   {
     state: "gate unreachable",
     render: render({ nonce: "unreachable" }),
     settle: reviewRefused,
     role: "alert",
-    message: "Couldn't reach the gate. Nothing was approved.",
+    message: "No connection to your Mac. Nothing was approved.",
   },
   {
     state: "payload hash mismatch",
@@ -150,15 +150,15 @@ describeStates("Queue batch approval", [
     settle: reviewRefused,
     role: "alert",
     message:
-      "A payload hash does not match what the gate stored (Things · Add a to-do). Nothing was signed.",
+      "Things · Add a to-do does not match what Eido stored. Nothing was approved.",
   },
   {
     state: "reviewing",
     render: render(),
     settle: reviewing,
     role: "status",
-    selector: `${batch} h2`,
-    message: "Review 2 proposals",
+    selector: `${batch} ol h3`,
+    message: "Call the plumber",
   },
   {
     state: "signing",
@@ -172,7 +172,7 @@ describeStates("Queue batch approval", [
     render: render({}, () => Promise.resolve({ status: "cancelled" })),
     settle: signed,
     role: "status",
-    message: "Signing cancelled · nothing was sent",
+    message: "Cancelled. Nothing was approved.",
   },
   {
     state: "all approved and run",
@@ -201,7 +201,7 @@ describeStates("Queue batch approval", [
     settle: signed,
     role: "alert",
     message:
-      "A proposal was opened again after you reviewed it. Review it again. (Buy stamps) Nothing was approved.",
+      "Buy stamps was opened somewhere else, so nothing was approved yet.",
   },
   {
     state: "answer lost",
@@ -209,6 +209,6 @@ describeStates("Queue batch approval", [
     settle: signed,
     role: "alert",
     message:
-      "The gate's answer did not arrive, so the proposals may or may not be approved. Check the queue and Activity before trying again. Nothing runs twice.",
+      "No answer from your Mac, so these may or may not be approved. Look at the list and What eido did before you try again. Nothing runs twice.",
   },
 ])

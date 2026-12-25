@@ -4,6 +4,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
+import { OpenThingProvider, type Open } from "../components/things/context"
 import { queued } from "./fixtures/queue"
 import { stubIphone } from "./platform"
 
@@ -70,6 +71,8 @@ type Routes = {
   /** The id the pending intent was edited from. */
   editedFrom?: string
   decision?: number
+  /** What the gate says about undoing the write that just ran. */
+  undo?: "available" | "none"
 }
 
 // Fetches the stub has not answered yet; settle() waits for them.
@@ -92,10 +95,7 @@ function routed(routes: Routes = {}) {
     if (url.endsWith("/approvals"))
       return Promise.resolve(
         Response.json({
-          intents: queued.map((intent) => ({
-            ...intent,
-            ...(routes.editedFrom ? { editedFrom: routes.editedFrom } : {}),
-          })),
+          intents: queued,
         })
       )
     if (url.endsWith("/nonce"))
@@ -107,6 +107,7 @@ function routed(routes: Routes = {}) {
             routes.rationale,
             routes.kind
           ),
+          ...(routes.editedFrom ? { editedFrom: routes.editedFrom } : {}),
           ...(routes.rationaleFrom
             ? { rationaleFrom: routes.rationaleFrom }
             : {}),
@@ -140,6 +141,25 @@ function routed(routes: Routes = {}) {
                     ],
             })
       )
+    if (url.includes("/audit?"))
+      return Promise.resolve(
+        Response.json({
+          entries: [
+            {
+              seq: 9,
+              ts: "2026-10-18T08:01:00.000Z",
+              actor: "executor",
+              displayActor: "you",
+              undo: routes.undo ?? "none",
+              action: "intent.executed",
+              target: "intent-a",
+              detailHash: "a".repeat(64),
+            },
+          ],
+        })
+      )
+    if (url.endsWith("/undo"))
+      return Promise.resolve(Response.json({ id: "intent-a", undone: true }))
     return Promise.resolve(
       routes.decision === 409
         ? new Response(null, { status: 409 })
@@ -161,24 +181,35 @@ async function settle() {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
-    if (
-      inflight === 0 &&
-      !document.body.textContent?.includes("Loading the payload")
-    )
+    if (inflight === 0 && !document.body.textContent?.includes("Loading…"))
       return
   }
   throw new Error("fetches did not settle")
 }
 
-async function render(): Promise<HTMLElement> {
+async function render(open: Open = () => undefined): Promise<HTMLElement> {
   const container = document.createElement("div")
   document.body.appendChild(container)
   act(() => {
-    createRoot(container).render(<QueueView />)
+    createRoot(container).render(
+      <OpenThingProvider value={open}>
+        <QueueView />
+      </OpenThingProvider>
+    )
   })
   await settle()
   return container
 }
+
+/** Opens the fold under the approval: who asked, why it waits, the history and the hash. */
+async function unfold() {
+  await click("You asked")
+}
+
+/** The value beside a label in the fold or among the payload's fields. */
+const fact = (view: HTMLElement, label: string) =>
+  [...view.querySelectorAll("dt")].find((term) => term.textContent === label)
+    ?.nextElementSibling
 
 const button = (label: string) =>
   [...document.querySelectorAll("button")].find((b) =>
@@ -201,38 +232,62 @@ afterEach(() => {
 })
 
 describe("Queue card", () => {
-  test("shows the payload fields, the agent note apart and the short hash", async () => {
+  test("shows where it goes, the payload fields and the text, and folds the rest away", async () => {
     routed()
     const view = await render()
-    expect(view.querySelector("article h2")?.textContent).toBe(
+    expect(view.querySelector("article h3")?.textContent).toBe(
       "Reply to x@example.invalid"
     )
+    expect(view.querySelector("article [data-mark]")?.textContent).toBe(
+      "Youx@example.invalid"
+    )
+    expect(
+      view.querySelector("article [data-mark]")?.getAttribute("data-mark")
+    ).toBe("waits")
+    // Whom it goes to stands whole on the line above, so no row says it again.
     expect([...view.querySelectorAll("dt")].map((n) => n.textContent)).toEqual([
-      "To",
       "Subject",
-      "Message",
     ])
-    expect(view.textContent).toContain("Context used · 2 linked sources")
-    expect(view.textContent).toContain("The thread waited three days.")
-    expect(view.textContent).toContain(
-      `Payload hash · ${HASH.slice(0, 4)} ${HASH.slice(4, 8)}`
+    expect(
+      view.querySelector('section[aria-label="Message"]')?.textContent
+    ).toBe("Hello there")
+    expect(view.textContent).not.toContain("The thread waited three days.")
+    expect(view.textContent).not.toContain("Hash")
+  })
+
+  test("the fold holds why it waits, the model's note, the sources, the history and the hash", async () => {
+    routed()
+    const view = await render()
+    await unfold()
+    expect(fact(view, "Waits because")?.textContent).toBe(
+      "It goes to another person."
+    )
+    expect(fact(view, "Model's note")?.textContent).toBe(
+      "The thread waited three days.Not part of what you sign"
+    )
+    expect(fact(view, "Based on")?.textContent).toBe("2 sources")
+    expect(fact(view, "Hash")?.textContent).toBe(
+      `${HASH.slice(0, 4)} ${HASH.slice(4, 8)}`
     )
     expect(view.querySelector("time")?.getAttribute("title")).toBe(
       "2026-10-17T10:00:00.000Z"
     )
   })
 
-  test("an email names its account and every recipient, with the whole text", async () => {
+  test("an email names its account and every recipient, with the whole text, and says what is folded", async () => {
     const many = Array.from(
       { length: 20 },
       (_, n) => `person-${String(n)}@example.invalid`
     )
-    const body = `First line\n${"word ".repeat(3000)}\nLast line`
+    const body = Array.from(
+      { length: 30 },
+      (_, n) => `Line ${String(n + 1)} of the letter.`
+    ).join("\n")
     const payload = JSON.stringify({
       args: {
-        bcc: many.slice(15),
+        bcc: many.slice(17),
         body,
-        cc: many.slice(5, 15),
+        cc: many.slice(5, 17),
         subject: "Hi",
         to: many.slice(0, 5),
       },
@@ -246,76 +301,143 @@ describe("Queue card", () => {
       kind: "email.send",
     })
     const view = await render()
-    const shown = Object.fromEntries(
-      [...view.querySelectorAll("dt")].map((term) => [
-        term.textContent,
-        term.nextElementSibling,
-      ])
+    const people = (label: string) =>
+      [...(fact(view, label)?.querySelectorAll("li") ?? [])].map(
+        (item) => item.textContent
+      )
+    const letter = () =>
+      view.querySelector('section[aria-label="Message"] p')?.textContent
+    expect(fact(view, "From")?.textContent).toBe(
+      "owner@example.invalid (Gmail)"
     )
-    expect(Object.keys(shown)[0]).toBe("From")
-    expect(shown["From"]?.textContent).toBe("owner@example.invalid (Gmail)")
-    const lists = ["To", "Cc", "Bcc"].map((label) => shown[label])
-    expect(lists.map((cell) => cell?.textContent).join(", ")).toBe(
-      many.join(", ")
+    expect(people("To")).toEqual(many.slice(0, 5))
+    expect(people("Cc")).toEqual(many.slice(5, 10))
+    expect(people("Bcc")).toEqual(many.slice(17))
+    expect(letter()).toBe(body.split("\n").slice(0, 8).join("\n"))
+    expect(view.querySelector("[data-slot=not-shown]")?.textContent).toBe(
+      "Not shown above: Cc, 7 more; Message, 22 more lines"
     )
-    for (const cell of lists) expect(cell?.className).toBe("break-words")
-    expect(shown["Message"]?.textContent).toBe(body)
+
+    const showAll = async (label: string) => {
+      act(() =>
+        view
+          .querySelector<HTMLElement>(`[aria-label="Show all: ${label}"]`)
+          ?.click()
+      )
+      await settle()
+    }
+    // How much is folded is said once, beside the button.
+    expect(view.textContent?.match(/7 more/g)).toHaveLength(1)
+    await showAll("Cc")
+    expect(people("Cc")).toEqual(many.slice(5, 17))
+    await showAll("Message")
+    expect(letter()).toBe(body)
+    expect(view.querySelector("[data-slot=not-shown]")).toBeNull()
+
+    await click("Show less")
+    expect(view.querySelector("[data-slot=not-shown]")?.textContent).toBe(
+      "Not shown above: Cc, 7 more"
+    )
   })
 
-  test("the footer hash is computed from the payload bytes and changes with them", async () => {
+  test("a folded text can be opened full size, on the same approval", async () => {
+    const payload = JSON.stringify({
+      args: {
+        body: "A sentence that goes on. ".repeat(60),
+        subject: "Hi",
+        to: ["x@example.invalid"],
+      },
+      kind: "email.reply",
+    })
+    const open = vi.fn()
+    routed({
+      payload,
+      hash: createHash("sha256").update(payload).digest("hex"),
+    })
+    await render(open)
+    await click("Full size")
+    expect(open).toHaveBeenCalledWith(
+      "waiting",
+      { intent: "intent-a" },
+      { full: true }
+    )
+  })
+
+  test("a payload that did not match can be read again", async () => {
+    routed({ hash: "0".repeat(64) })
+    const view = await render()
+    routed()
+    await click("Read it again")
+    expect(view.querySelector('[role="alert"]')).toBeNull()
+    expect(button("Send")?.disabled).toBe(false)
+  })
+
+  test("the hash is computed from the payload bytes and changes with them", async () => {
     const changed = PAYLOAD.replace("Hello there", "Hello there!")
     const changedHash = createHash("sha256").update(changed).digest("hex")
     routed({ payload: changed, hash: changedHash })
     const view = await render()
-    expect(view.textContent).toContain(
-      `Payload hash · ${changedHash.slice(0, 4)} ${changedHash.slice(4, 8)}`
+    await unfold()
+    expect(fact(view, "Hash")?.textContent).toBe(
+      `${changedHash.slice(0, 4)} ${changedHash.slice(4, 8)}`
     )
   })
 
-  test("a payload_changed result at sign time shows the mismatch alert and no Approve", async () => {
+  test("a payload_changed result at sign time shows the mismatch alert and no way to approve", async () => {
     routed()
     signApproval.mockResolvedValue({
       ok: false,
       error: { code: "payload_changed", message: "x" },
     })
     const view = await render()
-    await click("Approve")
+    await click("Send")
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "The payload hash does not match what the gate stored. Nothing was signed or sent."
+      "This does not match what Eido stored. Nothing was done."
     )
-    expect(button("Approve")?.disabled).toBe(true)
+    expect(button("Send")?.disabled).toBe(true)
   })
 
-  test("a payload that does not match its hash shows the mismatch alert and no Approve", async () => {
+  test("a payload that does not match its hash shows the mismatch alert and no way to approve", async () => {
     routed({ hash: "0".repeat(64) })
     const view = await render()
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "The payload hash does not match what the gate stored. Nothing was signed or sent."
+      "This does not match what Eido stored. Nothing was done."
     )
-    expect(button("Approve")?.disabled).toBe(true)
+    expect(button("Send")?.disabled).toBe(true)
   })
 
-  test("history failure shows an alert and Retry reloads it", async () => {
+  test("history failure shows an alert and Try again reloads it", async () => {
     routed({ history: "fail" })
     const view = await render()
+    await unfold()
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not load history from the audit log."
+      "Couldn't load the history."
     )
     routed({ history: "ok" })
-    await click("Retry")
-    expect(view.textContent).toContain("proposed")
+    await click("Try again")
+    expect(fact(view, "History")?.textContent).toContain("proposed")
+  })
+
+  test("the history is read only once the fold opens", async () => {
+    const calls = routed()
+    await render()
+    const reads = () => calls.filter((c) => c.url.endsWith("/history")).length
+    expect(reads()).toBe(0)
+    await unfold()
+    expect(reads()).toBe(1)
   })
 
   test("empty history says so", async () => {
     routed({ history: "empty" })
     const view = await render()
-    expect(view.textContent).toContain("No history recorded")
+    await unfold()
+    expect(fact(view, "History")?.textContent).toBe("None")
   })
 
   test("reject with a reason sends the reason code and clears the queue", async () => {
     const calls = routed()
     const view = await render()
-    await click("Reject")
+    await click("Turn down")
     await click("Wrong tone")
     const decision = calls.find((c) => c.url.endsWith("/decision"))
     expect(JSON.parse(decision?.body ?? "{}")).toEqual({
@@ -323,69 +445,50 @@ describe("Queue card", () => {
       decision: "rejected",
       reasonCode: "wrong_tone",
     })
-    expect(view.textContent).toContain("Rejected · reason saved for evals")
-    expect(view.textContent).toContain("Queue clear")
+    expect(
+      view.querySelector('[data-decided] [role="status"]')?.textContent
+    ).toBe("Turned down. Nothing was sent.")
+    expect(view.textContent).toContain("Nothing is waiting")
   })
 
-  test("rejecting without a reason sends no reason", async () => {
+  test("turning down without a reason sends no reason", async () => {
     const calls = routed()
-    const view = await render()
-    await click("Reject")
-    await click("Reject without a reason")
+    await render()
+    await click("Turn down")
+    await click("No reason")
     const decision = calls.find((c) => c.url.endsWith("/decision"))
     expect(JSON.parse(decision?.body ?? "{}")).toEqual({
       intentId: "intent-a",
       decision: "rejected",
     })
-    expect(view.textContent).not.toContain("reason saved")
   })
 
-  test("after a decision focus moves to the Queue clear message", async () => {
+  test("after the last decision focus moves to the line that says nothing waits", async () => {
     routed()
     await render()
-    await click("Reject")
-    await click("Reject without a reason")
-    expect(document.activeElement?.textContent).toContain("Queue clear")
+    await click("Turn down")
+    await click("No reason")
+    expect(document.activeElement?.textContent).toContain("Nothing is waiting")
   })
 
-  test("the model's note is a region named by its heading", async () => {
-    routed()
+  test("the gate's own note is the reason it waits, and says Claude asked", async () => {
+    routed({
+      rationaleFrom: "gate",
+      rationale: "Proposed by Claude. It mentions money.",
+    })
     const view = await render()
-    const note = view.querySelector('section[aria-labelledby^="note-"]')
-    expect(note?.getAttribute("aria-labelledby")).toBe("note-intent-a")
-    expect(view.querySelector("#note-intent-a")?.textContent).toContain(
-      "Model's note · not part of the action"
+    await unfold()
+    expect(fact(view, "Waits because")?.textContent).toBe(
+      "Proposed by Claude. It mentions money."
     )
-  })
-
-  test("a note the gate wrote says it is from Eido, not from a model", async () => {
-    routed({ rationaleFrom: "gate" })
-    const view = await render()
-    const heading = view.querySelector("#note-intent-a")?.textContent
-    expect(heading).toContain("Note from Eido · not part of the action")
-    expect(heading).not.toContain("Model")
-  })
-
-  test("the note and the history each close, and the payload and the actions stay", async () => {
-    routed()
-    const view = await render()
-    const fields = view.querySelector("article dl")?.textContent
-    expect(fields).toBeTruthy()
-    for (const label of ["Model's note", "History"]) {
-      expect(button(label)?.getAttribute("aria-expanded")).toBe("true")
-      await click(label)
-      expect(button(label)?.getAttribute("aria-expanded")).toBe("false")
-    }
-    expect(view.querySelector("article dl")?.textContent).toBe(fields)
-    expect(button("Approve")?.hasAttribute("disabled")).toBe(false)
-    expect(button("Reject")?.hasAttribute("disabled")).toBe(false)
+    expect(fact(view, "Model's note")).toBeUndefined()
   })
 
   test("a 409 on reject removes the card as already decided", async () => {
     routed({ decision: 409 })
     const view = await render()
-    await click("Reject")
-    await click("Reject without a reason")
+    await click("Turn down")
+    await click("No reason")
     expect(view.textContent).toContain("Already decided")
   })
 
@@ -396,54 +499,100 @@ describe("Queue card", () => {
       value: { intentId: "intent-a", state: "approved" },
     })
     const view = await render()
-    await click("Approve")
+    await click("Send")
     expect(signApproval).toHaveBeenCalledWith(
       expect.objectContaining({ nonce: NONCE, payloadHash: HASH })
     )
-    expect(view.textContent).toContain("Approved")
+    expect(
+      view.querySelector('[data-decided] [role="status"]')?.textContent
+    ).toMatch(/^Approved, \d/)
   })
 
   test.each([
-    ["refused", "Approved, but the gate refused it. Nothing was sent."],
+    ["refused", "Approved, but Eido did not do it. Nothing was sent."],
     ["failed", "Approved, but it did not go through."],
     [
       "unknown",
       "Approved, but Eido can't tell whether the email was sent. Look in Sent before you try again.",
     ],
   ] as const)(
-    "approving an intent whose write is %s says so in an alert, not Approved, and links to Activity",
+    "approving an intent whose write is %s says so in an alert, stops the line and opens what eido did",
     async (execution, message) => {
       routed()
       signApproval.mockResolvedValue({
         ok: true,
         value: { intentId: "intent-a", state: "approved", execution },
       })
-      const view = await render()
-      await click("Approve")
+      const opened = vi.fn()
+      const view = await render(opened)
+      await click("Send")
       expect(view.querySelector('[role="alert"]')?.textContent).toBe(message)
       expect(
-        [...view.querySelectorAll('[role="status"]')].map((n) => n.textContent)
-      ).not.toContain("Approved")
-      expect(
-        [...view.querySelectorAll("a")].find(
-          (a) => a.textContent === "See in Activity"
-        )?.href
-      ).toContain("/activity")
+        view
+          .querySelector("[data-decided] div[data-mark]")
+          ?.getAttribute("data-mark")
+      ).toBe("stopped")
+      expect(button("Undo")).toBeUndefined()
+      await click("See why")
+      expect(opened).toHaveBeenCalledWith("done", { intent: "intent-a" })
     }
   )
 
-  test("approving an intent whose write ran says it is done and shows no outcome alert", async () => {
+  test("approving an intent whose write ran turns the line solid and says what happened", async () => {
     routed()
     signApproval.mockResolvedValue({
       ok: true,
       value: { intentId: "intent-a", state: "executed", execution: "executed" },
     })
     const view = await render()
-    await click("Approve")
-    expect(view.querySelector('[role="status"]')?.textContent).toBe(
-      "Approved and done"
-    )
+    await click("Send")
+    expect(
+      view.querySelector('[data-decided] [role="status"]')?.textContent
+    ).toMatch(/^Sent to x@example\.invalid, \d/)
+    expect(
+      view
+        .querySelector("[data-decided] div[data-mark]")
+        ?.getAttribute("data-mark")
+    ).toBe("so")
     expect(view.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  test.each([
+    ["available", true],
+    ["none", false],
+  ] as const)(
+    "a write whose undo is %s offers Undo: %s",
+    async (undo, offered) => {
+      routed({ undo })
+      signApproval.mockResolvedValue({
+        ok: true,
+        value: {
+          intentId: "intent-a",
+          state: "approved",
+          execution: "executed",
+        },
+      })
+      await render()
+      await click("Send")
+      expect(button("Undo") !== undefined).toBe(offered)
+    }
+  )
+
+  test("Undo asks the gate to undo that write and says it did", async () => {
+    const calls = routed({ undo: "available" })
+    signApproval.mockResolvedValue({
+      ok: true,
+      value: { intentId: "intent-a", state: "approved", execution: "executed" },
+    })
+    const view = await render()
+    await click("Send")
+    await click("Undo")
+    expect(calls.map((c) => c.url)).toContain(
+      "/api/gate/executions/intent-a/undo"
+    )
+    expect(view.querySelector("[data-decided]")?.textContent).toContain(
+      "Undone"
+    )
   })
 
   test("the signing line says passkey even on a device that unlocks with Face ID", async () => {
@@ -451,37 +600,39 @@ describe("Queue card", () => {
     routed()
     signApproval.mockReturnValue(new Promise(() => undefined))
     const view = await render()
-    await click("Approve")
+    await click("Send")
     const statuses = [...view.querySelectorAll('[role="status"]')].map((n) =>
       n.textContent?.trim()
     )
     expect(statuses).toContain("Waiting for your passkey")
   })
 
-  test("the buttons read Approve with passkey and Edit and approve", async () => {
+  test("the action is named by its verb and says it takes the passkey", async () => {
     routed()
     await render()
-    expect(button("Approve")?.textContent).toBe("Approve with passkeya")
-    expect(button("Edit")?.textContent).toBe("Edit and approvee")
+    expect(
+      [...document.querySelectorAll("article button")]
+        .map((b) => b.textContent)
+        .slice(0, 3)
+    ).toEqual(["Send with passkey", "Edit", "Turn down"])
   })
 
   test("a second tap while signing does nothing", async () => {
     routed()
     signApproval.mockReturnValue(new Promise(() => undefined))
     await render()
-    await click("Approve")
-    await click("Approve")
+    await click("Send")
+    await click("Send")
     expect(signApproval).toHaveBeenCalledTimes(1)
-    expect(button("Approve")?.disabled).toBe(true)
+    expect(button("Send")?.disabled).toBe(true)
   })
 
-  test("the footer shows how long the card has waited and nothing mentions expiry", async () => {
+  test("who asked and when is said once, and nothing mentions expiry", async () => {
     routed()
-    // The history's pending entry is 2026-10-17T10:01Z, so this clock is 22 h later.
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-10-18T08:01:30.000Z"))
     const view = await render()
-    expect(view.textContent).toContain("Waiting 22 h")
+    expect(view.textContent.match(/You asked, Yesterday, \d/g)).toHaveLength(1)
     expect(view.textContent).not.toMatch(/expir/i)
   })
 
@@ -492,13 +643,13 @@ describe("Queue card", () => {
       error: { code: "cancelled", message: "x" },
     })
     const view = await render()
-    await click("Approve")
+    await click("Send")
     const statuses = [...view.querySelectorAll('[role="status"]')].map((n) =>
       n.textContent?.trim()
     )
-    expect(statuses).toContain("Signing cancelled · nothing was sent")
+    expect(statuses).toContain("Cancelled. Nothing was done.")
     expect(view.querySelector('[role="alert"]')).toBeNull()
-    expect(button("Approve")?.disabled).toBe(false)
+    expect(button("Send")?.disabled).toBe(false)
   })
 
   test("on an iPhone the cancelled line is the same text, without naming Face ID", async () => {
@@ -509,8 +660,8 @@ describe("Queue card", () => {
       error: { code: "cancelled", message: "x" },
     })
     const view = await render()
-    await click("Approve")
-    expect(view.textContent).toContain("Signing cancelled · nothing was sent")
+    await click("Send")
+    expect(view.textContent).toContain("Cancelled. Nothing was done.")
     expect(view.textContent).not.toContain("did not complete")
   })
 
@@ -527,29 +678,30 @@ describe("Queue card", () => {
       rationale: "Rationale marker text",
     })
     const view = await render()
-    const fields = view.querySelector("dl")
     expect(view.querySelector("img")).toBeNull()
-    expect(fields?.textContent).toContain(hostile)
-    expect(fields?.textContent).not.toContain("Rationale marker text")
     expect(
-      view
-        .querySelector('section[aria-labelledby^="note-"]')
-        ?.textContent?.includes("Rationale marker text")
-    ).toBe(true)
+      view.querySelector('section[aria-label="Message"]')?.textContent
+    ).toBe(hostile)
+    expect(view.textContent).not.toContain("Rationale marker text")
+    await unfold()
+    expect(fact(view, "Model's note")?.textContent).toContain(
+      "Rationale marker text"
+    )
   })
 
   test("the history lists each entry in order with its transition, actor and timestamp", async () => {
     routed()
     const view = await render()
-    const rows = [
-      ...view.querySelectorAll('section[aria-label="History"] li'),
-    ].map((li) => ({
-      iso: li.querySelector("time")?.getAttribute("dateTime"),
-      text: li.textContent?.replace(
-        li.querySelector("time")?.textContent ?? "",
-        ""
-      ),
-    }))
+    await unfold()
+    const rows = [...(fact(view, "History")?.querySelectorAll("li") ?? [])].map(
+      (li) => ({
+        iso: li.querySelector("time")?.getAttribute("dateTime"),
+        text: li.textContent?.replace(
+          li.querySelector("time")?.textContent ?? "",
+          ""
+        ),
+      })
+    )
     expect(rows).toEqual([
       { iso: "2026-10-17T10:00:00.000Z", text: " · proposed · Agent" },
       {
@@ -562,7 +714,8 @@ describe("Queue card", () => {
   test("the history shows no payload text", async () => {
     routed()
     const view = await render()
-    const history = view.querySelector('section[aria-label="History"]')
+    await unfold()
+    const history = fact(view, "History")
     expect(history?.textContent).not.toContain("Hello there")
     expect(history?.textContent).not.toContain("x@example.invalid")
   })
@@ -570,7 +723,8 @@ describe("Queue card", () => {
   test("an edited intent's history names the intent it replaced", async () => {
     routed({ history: "edited", editedFrom: "intent-orig" })
     const view = await render()
-    const first = view.querySelector('section[aria-label="History"] li')
+    await unfold()
+    const first = fact(view, "History")?.querySelector("li")
     expect(first?.textContent).toContain("edited from intent-orig")
     expect(first?.textContent).not.toContain("edited from intent-orig edited")
   })
@@ -582,11 +736,12 @@ describe("Queue card", () => {
       value: { intentId: "intent-a", state: "approved" },
     })
     const view = await render()
+    await unfold()
     expect(
-      view.querySelector('section[aria-label="History"] [role="alert"]')
+      fact(view, "History")?.querySelector('[role="alert"]')
     ).not.toBeNull()
-    expect(button("Approve")?.disabled).toBe(false)
-    await click("Approve")
+    expect(button("Send")?.disabled).toBe(false)
+    await click("Send")
     expect(signApproval).toHaveBeenCalledTimes(1)
   })
 
@@ -599,7 +754,7 @@ describe("Queue card", () => {
     localStorage.clear()
     sessionStorage.clear()
     await render()
-    await click("Approve")
+    await click("Send")
     expect(localStorage.length).toBe(0)
     expect(sessionStorage.length).toBe(0)
   })
@@ -611,14 +766,60 @@ describe("Queue card", () => {
       error: { code: "verification_failed", message: "x" },
     })
     const view = await render()
-    await click("Approve")
+    await click("Send")
     expect(view.textContent).toContain(
-      "Signature refused. The gate logged this. Nothing was sent."
+      "Your passkey wasn’t accepted. Nothing was done."
+    )
+  })
+
+  test("after a refusal it is read again and shown, and signed only on a new press", async () => {
+    const calls = routed()
+    const nonces = () =>
+      calls.filter(({ url }) => url.endsWith("/nonce")).length
+    signApproval.mockResolvedValue({
+      ok: false,
+      error: { code: "verification_failed", message: "x" },
+    })
+    const view = await render()
+    await click("Send")
+    expect(nonces()).toBe(1)
+    // The nonce it was read with is spent: pressing again could only be refused again.
+    expect(button("Send")?.disabled).toBe(true)
+    await click("Read it again")
+    expect(nonces()).toBe(2)
+    expect(view.textContent).not.toContain("wasn’t accepted")
+    expect(view.textContent).toContain("Hello there")
+    expect(signApproval).toHaveBeenCalledTimes(1)
+    await click("Send")
+    expect(signApproval).toHaveBeenCalledTimes(2)
+  })
+
+  test("a step the rules have since closed is let go, not left as an error", async () => {
+    routed()
+    signApproval.mockResolvedValue({
+      ok: false,
+      error: { code: "forbidden", message: "x" },
+    })
+    const view = await render()
+    await click("Send with passkey")
+    expect(view.textContent).toContain(
+      "Not done. You closed this while it waited."
+    )
+    const rule = [...view.querySelectorAll("a")].find(
+      (link) => link.textContent === "See the rule"
+    )
+    expect(rule?.getAttribute("href")).toBe(
+      "/?open=access&thing=area%3Aemail&party=eido"
     )
   })
 })
 
-async function drag(article: Element, from: number, to: number) {
+async function drag(
+  article: Element,
+  from: number,
+  to: number,
+  pointerType = "touch"
+) {
   Object.assign(article, { setPointerCapture: () => undefined })
   for (const [type, x] of [
     ["pointerdown", from],
@@ -627,7 +828,12 @@ async function drag(article: Element, from: number, to: number) {
   ] as const) {
     await act(async () => {
       const event = new Event(type, { bubbles: true })
-      Object.assign(event, { clientX: x, pointerId: 1 })
+      Object.assign(event, {
+        clientX: x,
+        pointerId: 1,
+        isPrimary: true,
+        pointerType,
+      })
       article.dispatchEvent(event)
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
@@ -646,22 +852,57 @@ describe("Queue swipe", () => {
     expect(signApproval).toHaveBeenCalledTimes(1)
   })
 
+  test("a mouse drag selects text and never approves", async () => {
+    routed()
+    const view = await render()
+    await drag(view.querySelector("article")!, 0, 120, "mouse")
+    expect(signApproval).not.toHaveBeenCalled()
+  })
+
+  test("a second finger never decides, wherever it lands", async () => {
+    routed()
+    const view = await render()
+    const article = view.querySelector("article")!
+    Object.assign(article, { setPointerCapture: () => undefined })
+    for (const [type, clientX, pointerId] of [
+      ["pointerdown", 300, 1],
+      ["pointerdown", 50, 2],
+      ["pointermove", 301, 1],
+      ["pointermove", 200, 2],
+      ["pointerup", 301, 1],
+      ["pointerup", 200, 2],
+    ] as const)
+      await act(async () => {
+        const event = new Event(type, { bubbles: true })
+        Object.assign(event, {
+          clientX,
+          pointerId,
+          isPrimary: pointerId === 1,
+          pointerType: "touch",
+        })
+        article.dispatchEvent(event)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(document.body.textContent).not.toContain("Why?")
+  })
+
   test("a short swipe does nothing", async () => {
     routed()
     const view = await render()
     await drag(view.querySelector("article")!, 0, 60)
     expect(signApproval).not.toHaveBeenCalled()
-    expect(document.body.textContent).not.toContain("Why? You can skip this.")
+    expect(document.body.textContent).not.toContain("Why?")
   })
 
-  test("a swipe left past the threshold opens the reject sheet", async () => {
+  test("a swipe left past the threshold asks why", async () => {
     routed()
     const view = await render()
     await drag(view.querySelector("article")!, 200, 50)
-    expect(document.body.textContent).toContain("Why? You can skip this.")
+    expect(document.body.textContent).toContain("Why?")
   })
 
-  test("a swipe past the threshold signs the same prepared approval as the Approve button", async () => {
+  test("a swipe past the threshold signs the same prepared approval as the button", async () => {
     routed()
     signApproval.mockResolvedValue({
       ok: true,
@@ -676,6 +917,39 @@ describe("Queue swipe", () => {
   })
 })
 
+describe("A swipe that is not on the card", () => {
+  const approves = () =>
+    signApproval.mockResolvedValue({
+      ok: true,
+      value: { intentId: "intent-a", state: "approved" },
+    })
+
+  test.each(["Edit", "Turn down"])(
+    "inside the %s sheet decides nothing",
+    async (opener) => {
+      routed()
+      approves()
+      await render()
+      await click(opener)
+      const sheet = document.querySelector('[role="dialog"]')
+      if (sheet === null) throw new Error("no sheet")
+      await drag(sheet, 0, 200)
+      await drag(sheet, 200, 0)
+      expect(signApproval).not.toHaveBeenCalled()
+      expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+    }
+  )
+
+  test("nor on the card itself while a sheet is open over it", async () => {
+    routed()
+    approves()
+    const view = await render()
+    await click("Turn down")
+    await drag(view.querySelector("article")!, 0, 200)
+    expect(signApproval).not.toHaveBeenCalled()
+  })
+})
+
 describe("Queue swipe and the buttons in the card", () => {
   async function pointer(
     target: Element,
@@ -684,7 +958,12 @@ describe("Queue swipe and the buttons in the card", () => {
     for (const [type, clientX, buttons] of steps) {
       await act(async () => {
         const event = new Event(type, { bubbles: true })
-        Object.assign(event, { clientX, buttons, pointerId: 1 })
+        Object.assign(event, {
+          clientX,
+          buttons,
+          pointerId: 1,
+          isPrimary: true,
+        })
         target.dispatchEvent(event)
         await Promise.resolve()
       })
@@ -692,14 +971,14 @@ describe("Queue swipe and the buttons in the card", () => {
   }
 
   // A browser sends the click of a captured pointer to the capturing card, not to the button.
-  test("a press on Approve that barely moves leaves the pointer to the button", async () => {
+  test("a press on Send that barely moves leaves the pointer to the button", async () => {
     routed()
     const view = await render()
     const capture = vi.fn()
     Object.assign(view.querySelector("article")!, {
       setPointerCapture: capture,
     })
-    await pointer(button("Approve")!, [
+    await pointer(button("Send")!, [
       ["pointerdown", 100, 1],
       ["pointermove", 103, 1],
       ["pointerup", 103, 0],
@@ -751,7 +1030,7 @@ async function dragHold(article: Element, from: number, to: number) {
   ] as const) {
     await act(async () => {
       const event = new Event(type, { bubbles: true })
-      Object.assign(event, { clientX: x, pointerId: 1 })
+      Object.assign(event, { clientX: x, pointerId: 1, isPrimary: true })
       article.dispatchEvent(event)
       await new Promise((resolve) => setTimeout(resolve, 20))
     })

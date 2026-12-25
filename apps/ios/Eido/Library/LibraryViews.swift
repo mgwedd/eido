@@ -4,8 +4,16 @@ import SwiftUI
 struct LibrarySearchField: View {
     let prompt: String
     @Binding var text: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if typeSize.isAccessibilitySize { FieldPrompt(text: prompt) }
+            field
+        }
+    }
+
+    private var field: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted).accessibilityHidden(true)
             TextField(prompt, text: $text)
@@ -28,6 +36,15 @@ struct LibrarySearchField: View {
         .padding(.leading, 14)
         .background(Palette.control, in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.controlBorder) }
+    }
+}
+
+/// What a one-line field is for, over it where large text cuts its prompt off.
+struct FieldPrompt: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text).font(.subheadline).foregroundStyle(Palette.muted).accessibilityHidden(true)
     }
 }
 

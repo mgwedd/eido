@@ -212,10 +212,9 @@ describe("EnrollView", () => {
     })
     await render("/queue")
     expect(container.querySelector("[role=status]")?.textContent).toBe(
-      "This phone can now approve actions."
+      "This device can now approve actions."
     )
     expect(container.textContent).toContain("Passkey created")
-    expect(container.textContent).toContain("revoked from the Mac")
     expect(container.querySelector("input")).toBeNull()
   })
 
@@ -250,7 +249,9 @@ describe("EnrollView recovery key", () => {
     )
     expect(replace).not.toHaveBeenCalled()
     await act(async () => {
-      container.querySelector("label")?.click()
+      ;[...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
     })
     await act(async () => {
       ;[...container.querySelectorAll("button")]

@@ -121,10 +121,14 @@ struct ThingRow<Leading: View, Trailing: View>: View {
     var action: (() -> Void)?
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // At the largest text sizes a control beside the words would leave them no room.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
         // With a control of its own on the right, only the words are the button.
-        HStack(spacing: 12) {
+        layout {
             if let action {
                 Button(action: action) { words }.buttonStyle(.press)
             } else {
@@ -155,6 +159,7 @@ struct ThingRow<Leading: View, Trailing: View>: View {
         }
         // Keeps large text off the line between two rows.
         .padding(.vertical, 4)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([spokenState, title, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))

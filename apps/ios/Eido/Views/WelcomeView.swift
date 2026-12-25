@@ -6,7 +6,7 @@ struct WelcomeView: View {
     let go: (EnrolmentView.Step) -> Void
 
     var body: some View {
-        FootedPage(anchor: .center) {
+        OpeningPage(anchor: .center) {
             VStack(spacing: 12) {
                 RingMark().padding(.bottom, 8)
                 Text(verbatim: "eido")

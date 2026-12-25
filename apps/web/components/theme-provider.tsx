@@ -55,7 +55,11 @@ function ThemeHotkey() {
         return
       }
 
-      setTheme(resolvedTheme === "dark" ? "light" : "dark")
+      // This listener is the first to hear the key: "g d" is the documents card's, once it is heard.
+      setTimeout(() => {
+        if (!event.defaultPrevented)
+          setTheme(resolvedTheme === "dark" ? "light" : "dark")
+      }, 0)
     }
 
     window.addEventListener("keydown", onKeyDown)

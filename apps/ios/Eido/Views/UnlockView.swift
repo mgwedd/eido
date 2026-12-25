@@ -4,7 +4,7 @@ struct UnlockView: View {
     let model: AppModel
 
     var body: some View {
-        FootedPage(anchor: .center) {
+        OpeningPage(anchor: .center) {
             VStack(spacing: 16) {
                 RingMark().padding(.bottom, 8)
                 if let notice = model.lockNotice, let message = Self.message(notice) {
@@ -26,6 +26,9 @@ struct UnlockView: View {
                     .buttonStyle(.outlineWide)
                     .disabled(model.isBusy)
             }
+        }
+        .onChange(of: model.lockNotice) { _, notice in
+            if let said = Self.message(notice) { AccessibilityNotification.Announcement(said).post() }
         }
     }
 

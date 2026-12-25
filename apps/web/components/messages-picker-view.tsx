@@ -1,7 +1,6 @@
 "use client"
 
-import { ArrowLeft, Check, Info, RefreshCw } from "lucide-react"
-import Link from "next/link"
+import { Check, Info, RefreshCw } from "lucide-react"
 import * as React from "react"
 
 import {
@@ -10,7 +9,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@eido/ui/components/alert"
-import { Button, buttonVariants } from "@eido/ui/components/button"
+import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import {
@@ -23,18 +22,19 @@ import {
 } from "@eido/ui/components/table"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { cn } from "@eido/ui/lib/utils"
-import { AdminError } from "@/components/admin-shell"
 import {
   ChangeChip,
   ConversationName,
   ServiceChip,
   typeLabel,
 } from "@/components/messages-parts"
+import { useOpenThing } from "@/components/things/context"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import {
   useAuthenticatorLabel,
   type AuthenticatorLabel,
 } from "@/lib/authenticator"
+import { onConnectionsChanged } from "@/lib/connections"
 import {
   allowlistFrom,
   changeText,
@@ -43,8 +43,6 @@ import {
   handlesOf,
   listChange,
   loadConversations,
-  MESSAGES_PICKER_URL,
-  MESSAGES_REVIEW_URL,
   rowChange,
   signedGuids,
   type ConversationEntry,
@@ -79,7 +77,8 @@ const toUnlock = () =>
   )
 
 /** Reads the conversations and the signed flags; the edited list is the one kept for review. */
-function useMessagesPicker() {
+function useMessagesPicker(savedBefore: boolean) {
+  const open = useOpenThing()
   const [state, setState] = React.useState<PickerState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
 
@@ -100,19 +99,22 @@ function useMessagesPicker() {
       )
       const pending = draft !== undefined && differs(listChange(signed, edited))
       if (draft !== undefined && !pending) clearMessagesDraft()
-      const saved =
-        new URLSearchParams(window.location.search).get("saved") === "1"
-      if (saved) window.history.replaceState(null, "", MESSAGES_PICKER_URL)
       setState({
         status: "ready",
         entries: load.conversations,
         selected: pending ? edited : signed,
         pending,
-        saved,
+        saved: savedBefore && attempt === 0,
       })
     })
     return () => controller.abort()
-  }, [attempt])
+  }, [attempt, savedBefore])
+
+  // A list signed or cancelled in the review unlocks the rows here.
+  React.useEffect(
+    () => onConnectionsChanged(() => setAttempt((count) => count + 1)),
+    []
+  )
 
   const toggle = React.useCallback((guid: string) => {
     setState((current) => {
@@ -130,9 +132,11 @@ function useMessagesPicker() {
   }, [])
 
   const review = React.useCallback(() => {
-    if (state.status === "ready")
-      saveMessagesDraft(allowlistFrom(state.entries, state.selected))
-  }, [state])
+    if (state.status !== "ready") return
+    saveMessagesDraft(allowlistFrom(state.entries, state.selected))
+    setState({ ...state, pending: true })
+    open("messages-review", {}, { full: true })
+  }, [state, open])
 
   return { state, toggle, retry, review }
 }
@@ -159,14 +163,15 @@ function ReaderAlert({
   onAction,
 }: {
   title: string
-  children: React.ReactNode
+  children?: React.ReactNode
   actionLabel: string
   onAction: () => void
 }) {
   return (
     <Alert role="none" variant="destructive">
       <AlertDescription role="alert">
-        <strong>{title}</strong> {children}
+        <strong>{title}</strong>
+        {children === undefined ? null : <> {children}</>}
       </AlertDescription>
       <AlertAction>
         <Button size="sm" variant="outline" onClick={onAction}>
@@ -181,8 +186,6 @@ function ReaderAlert({
 const yourLabel = (label: AuthenticatorLabel) =>
   label === "passkey" ? "your passkey" : `your ${label}`
 
-const reviewLink = cn(buttonVariants(), "min-h-11 md:min-h-9")
-
 function PendingBanner({
   text,
   label,
@@ -195,18 +198,12 @@ function PendingBanner({
   return (
     <Alert role="status">
       <Info aria-hidden />
-      <AlertTitle>A change is waiting for {yourLabel(label)}</AlertTitle>
-      <AlertDescription>
-        {text}. Nothing changes until you sign.
-      </AlertDescription>
+      <AlertTitle>Waiting for {yourLabel(label)}</AlertTitle>
+      <AlertDescription>{text}</AlertDescription>
       <AlertAction>
-        <Link
-          href={MESSAGES_REVIEW_URL}
-          onClick={onReview}
-          className={reviewLink}
-        >
+        <Button className="min-h-11" onClick={onReview}>
           Review change
-        </Link>
+        </Button>
       </AlertAction>
     </Alert>
   )
@@ -241,7 +238,7 @@ function ConversationCard({
         aria-label={allowLabel(entry)}
         disabled={locked}
         onClick={() => onToggle(conversation.guid)}
-        className="flex min-h-16 w-full items-start gap-3 rounded-xl border bg-card p-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex min-h-16 w-full items-start gap-3 rounded-xl border p-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60"
       >
         <span
           aria-hidden
@@ -283,7 +280,7 @@ function ConversationTable({
 }) {
   const full = selected.size >= MAX_ALLOWED_CONVERSATIONS
   return (
-    <div className="rounded-xl border bg-card">
+    <div>
       <Table className="[&_td]:align-top [&_td]:whitespace-normal">
         <TableHeader>
           <TableRow>
@@ -370,15 +367,16 @@ function MessagesPickerBody({
           actionLabel="Check again"
           onAction={onRetry}
         >
-          The Messages reader cannot open the Messages database. Grant it on the
-          Mac in System Settings › Privacy &amp; Security.
+          Grant it to the Messages reader on the Mac, in System Settings ›
+          Privacy &amp; Security.
         </ReaderAlert>
       )
     case "unreachable":
       return (
-        <AdminError
-          message="Can't reach the Messages reader on the Mac."
-          onRetry={onRetry}
+        <ReaderAlert
+          title="The Messages reader on the Mac is not answering."
+          actionLabel="Try again"
+          onAction={onRetry}
         />
       )
     case "ready": {
@@ -434,19 +432,13 @@ function MessagesPickerBody({
               >
                 {text}
               </p>
-              {differs(change) ? (
-                <Link
-                  href={MESSAGES_REVIEW_URL}
-                  onClick={onReview}
-                  className={reviewLink}
-                >
-                  Review change
-                </Link>
-              ) : (
-                <Button disabled className="min-h-11 md:min-h-9">
-                  Review change
-                </Button>
-              )}
+              <Button
+                disabled={!differs(change)}
+                className="min-h-11"
+                onClick={onReview}
+              >
+                Review change
+              </Button>
             </div>
           )}
         </>
@@ -455,37 +447,28 @@ function MessagesPickerBody({
   }
 }
 
-function MessagesPickerView() {
-  const { state, toggle, retry, review } = useMessagesPicker()
+function MessagesPickerView({
+  saved = false,
+}: {
+  /** The owner just signed the list: says so once. */
+  saved?: boolean
+}) {
+  const { state, toggle, retry, review } = useMessagesPicker(saved)
   const label = useAuthenticatorLabel()
   const compact = useIsMobile()
   const [now] = React.useState(() => new Date())
   return (
-    <>
-      <header className="flex flex-col gap-1">
-        <Link
-          href="/admin/connectors"
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden className="size-4" />
-          Back to Connectors
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">
-          Allowed conversations
-        </h1>
-      </header>
-      <div className="flex flex-col gap-4">
-        <MessagesPickerBody
-          state={state}
-          compact={compact}
-          label={label}
-          now={now}
-          onToggle={toggle}
-          onRetry={retry}
-          onReview={review}
-        />
-      </div>
-    </>
+    <div className="flex flex-col gap-4">
+      <MessagesPickerBody
+        state={state}
+        compact={compact}
+        label={label}
+        now={now}
+        onToggle={toggle}
+        onRetry={retry}
+        onReview={review}
+      />
+    </div>
   )
 }
 

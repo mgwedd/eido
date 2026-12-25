@@ -2,11 +2,11 @@
 
 Symptom, cause and fix for the problems an owner meets when running the stack on the Mac.
 
-Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, Admin shows the same: the Status tab for processes and doctor checks, Connectors for connector health, and the Dev tab (only under `next dev`) for redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
+Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped) or `pnpm stack:status` (what runs). Each ends with one `Next: <command>` line when something is wrong. In the app, "Is eido healthy" shows the same: its parts and doctor checks. Connections has connector health, and Developer (only under `next dev`) has redacted logs. Setting names are explained in [settings.md](settings.md); behavior in [behavior.md](behavior.md).
 
 ## The stack is not running
 
-- Symptom: the app answers "Core and llama are not running.", Admin start, stop or restart answers `stack_not_running` ("the gate is not running; start the stack with pnpm stack:prod --background"), or `pnpm stack:status` lists no process.
+- Symptom: the app answers "Core and llama are not running.", turning a part on, off or restarting it answers `stack_not_running` ("the gate is not running; start the stack with pnpm stack:prod --background"), or `pnpm stack:status` lists no process.
 - Cause: the gate is not up. With the login agent installed, a process that crashed is started again within about a minute, and after a failed try again 1, 2, 5 and then every 15 minutes later (`heal:` lines in `supervisor.log` say what it did), so a stack that stays down was stopped on purpose or keeps failing to start. The supervisor controls only core and llama and refuses to act while the gate is down. A reboot also stops the stack on Windows and Linux (there is no login agent there, ADR 0013), and on a Mac when the login agent is not installed.
 - Fix: run `pnpm stack:prod --background`. To start the stack at login on a Mac, run `pnpm stack:install` (`pnpm stack:status` prints "login agent: not installed (pnpm stack:install starts the stack at login)", or "installed but not loaded; pnpm stack:install loads it"). If a process exits at start, the failure line ends with its log path; read that log (see [Log locations](#log-locations)).
 
@@ -30,7 +30,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 ## A connector is unpinned and skipped
 
-- Symptom: after a sign-in, Connectors shows "<name> signed in, but the gate has no valid reviewed manifest to pin, so it stays off."; sync for that connector never runs; the dev panel hint reads "The connector is not pinned in the gate. Connect it on /connectors; the gate pins its reviewed manifest when it does." (`connector_unknown`).
+- Symptom: after a sign-in, Connectors shows "<name> signed in, but the gate has no valid reviewed manifest to pin, so it stays off."; sync for that connector never runs; the dev panel hint reads "The connector is not pinned in the gate. Connect it in Connections; the gate pins its reviewed manifest when it does." (`connector_unknown`).
 - Cause: the gate has no pinned manifest for the connector, so every read would be refused. Core skips sync for a connector the gate has not pinned. The gate pins a connector the first time it is connected, from the manifest committed in `packages/schemas/manifests/` or one placed in `reviewed-manifests/`; it refuses a placed manifest that is invalid or names another connector. A manifest change disables the pin (`connector_disabled`).
 - Fix: connect the connector (`infra/connectors.md`). If it still stays off, remove or replace the placed file in `<EIDO_GATE_DATA_DIR>/reviewed-manifests/` with a valid manifest (`docs/gate-signed-control-changes.md`) and connect again.
 
@@ -38,10 +38,10 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 - Symptom: a Google or SimpleFIN connector shows an error carrying a code such as `connector_open` or `daily_limit` in its last error or in core's log.
 - Cause: the gate's read proxy refused the request. The codes and what they mean:
-  - `connector_unknown`: not pinned; connect it on `/connectors`, and the gate pins it.
-  - `connector_disabled`: the gate turned it off, usually after a manifest change; review and re-pin it on `/connectors`.
+  - `connector_unknown`: not pinned; connect it on the Connections card (`/?open=connections`), and the gate pins it.
+  - `connector_disabled`: the gate turned it off, usually after a manifest change; review and re-pin it on the Connections card.
   - `connector_open`: the gate stopped reads after repeated failures; it retries on its own after the backoff, and also when you approve or retry a write once the backoff is over. `connector_backoff` is the wait after one failure.
-  - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect the connector in Admin, Connectors (check the network first for `token_refresh_failed`).
+  - `credential_missing`, `credential_invalid`, `grant_revoked`, `token_refresh_failed`: the credential is absent, unusable, revoked by the provider, or could not be refreshed; reconnect it on the Connections card (check the network first for `token_refresh_failed`).
   - `control_state_unverified`: the control checkpoint does not verify, so nothing is routed; see `infra/control-checkpoint.md`.
   - `global_host_denied`, `connector_host_denied`, `connector_route_denied`, `operation_route_denied`: the host, method or path is outside the allowlist or the pinned manifest; re-pin after a manifest change. When SimpleFIN is refused this way and Eido's reviewed manifest is newer than the pin and covers the read, the gate turns the connector off as Needs review, and Review and re-pin on `/connectors` fixes it.
   - `write_operation_denied`: the request matches a write; the egress proxy serves reads only.
@@ -53,7 +53,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 - Symptom: starting llama from Admin answers "com.eido.llama-server is not installed; run pnpm --filter @eido/infra llama install", or "llama-server runs under launchd, on macOS only so far (#629)" on another platform.
 - Cause: the `com.eido.llama-server` LaunchAgent was never installed, or you are not on a Mac. Until a model is downloaded and the agent installed, inference is off and the stack starts without it.
-- Fix: run `pnpm --filter @eido/infra llama install`, then `pnpm --filter @eido/infra llama status`. Download and switch models from Admin, Model (or `llama fetch` and `llama use <id>`); the steps are in `infra/llama-server.md`. A model that has not passed the chat template check is refused.
+- Fix: run `pnpm --filter @eido/infra llama install`, then `pnpm --filter @eido/infra llama status`. Download and switch models on the AI model card (or `llama fetch` and `llama use <id>`); the steps are in `infra/llama-server.md`. A model that has not passed the chat template check is refused.
 
 ## Things does not answer
 
@@ -74,7 +74,7 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 
 ## The backup shows "No backup yet" or "Stale"
 
-- Symptom: Settings, Data shows "No backup yet", or a time marked Stale.
+- Symptom: "Is eido healthy" shows "No backup yet", or a time marked Stale.
 - Cause: the gate reads the `backup-last-success` stamp in `EIDO_BACKUP_LOG_DIR` (or `EIDO_BACKUP_STAMP_FILE`). It is missing before the first successful backup, and older than 36 hours means stale.
 - Fix: run the backup (`infra/backup-restore.md`); `EIDO_BACKUP_REPO` must name the restic repository on the backup drive. The stamp is written only on success.
 

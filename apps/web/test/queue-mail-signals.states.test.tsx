@@ -50,10 +50,22 @@ function route(signals: Signals) {
 const settled = (container: HTMLElement) =>
   waitUntil(() => {
     const approve = [...container.querySelectorAll("article button")].find(
-      (button) => button.textContent?.startsWith("Approve")
+      (button) => button.textContent?.startsWith("Send")
     )
     return approve !== undefined && !approve.hasAttribute("disabled")
   }, "approval card did not finish loading")
+
+/** The chip stands on a row that is closed; the open one shows the whole banner. */
+async function closed(container: HTMLElement) {
+  await settled(container)
+  act(() => container.querySelector<HTMLElement>("[data-queue-row]")?.click())
+  await waitUntil(
+    () =>
+      container.querySelectorAll('li [role="status"]').length > 1 &&
+      !container.textContent?.includes("Loading signals"),
+    "the closed row shows no signals"
+  )
+}
 
 const render = (signals: Signals) => () => {
   route(signals)
@@ -64,7 +76,13 @@ describeStates("Queue phishing signals", [
   {
     state: "flagged row, collapsed",
     render: render("flagged"),
-    settle: settled,
+    settle: async (container) => {
+      await closed(container)
+      await waitUntil(
+        () => container.querySelector('[data-slot="mail-signals"]') !== null,
+        "no chip"
+      )
+    },
     role: "status",
     selector: 'li [data-slot="mail-signals"] > [role="status"]',
     message: "Possible phishing · 4",
@@ -86,9 +104,9 @@ describeStates("Queue phishing signals", [
   {
     state: "clean row",
     render: render("clean"),
-    settle: settled,
+    settle: closed,
     role: "status",
-    selector: 'li [role="status"]',
+    selector: 'li [role="status"]:last-child',
     message: null,
   },
   {
@@ -96,7 +114,7 @@ describeStates("Queue phishing signals", [
     render: render("clean"),
     settle: settled,
     role: "status",
-    selector: 'article [data-slot="item"] > [role="status"]',
+    selector: 'article > [data-slot="injection-flag"] + [role="status"]',
     message: null,
   },
 ])
@@ -110,7 +128,7 @@ describe("Queue phishing signals decisions", () => {
   })
 
   test.each(["flagged", "clean", "failed", "gone"] as const)(
-    "%s signals leave Approve enabled and do not refresh the signing nonce",
+    "%s signals leave Send enabled and do not refresh the signing nonce",
     async (signals) => {
       const fetcher = route(signals)
       const container = document.createElement("div")
@@ -120,23 +138,18 @@ describe("Queue phishing signals decisions", () => {
       await settled(container)
       const approve = [
         ...container.querySelectorAll<HTMLButtonElement>("article button"),
-      ].find((button) => button.textContent?.startsWith("Approve"))
+      ].find((button) => button.textContent?.startsWith("Send"))
       expect(approve?.disabled).toBe(false)
       expect(
         fetcher.mock.calls.filter(([url]) => url.endsWith("/nonce"))
       ).toHaveLength(1)
       if (signals === "flagged") {
-        const rowChip = container.querySelector<HTMLButtonElement>(
-          "li button[aria-expanded]"
+        const banner = container.querySelector<HTMLButtonElement>(
+          '[data-slot="mail-signals"] button[aria-expanded]'
         )
-        expect(rowChip?.getAttribute("aria-expanded")).toBe("false")
-        expect(
-          container
-            .querySelector("article button[aria-expanded]")
-            ?.getAttribute("aria-expanded")
-        ).toBe("true")
-        act(() => rowChip?.click())
-        expect(rowChip?.getAttribute("aria-expanded")).toBe("true")
+        expect(banner?.getAttribute("aria-expanded")).toBe("true")
+        act(() => banner?.click())
+        expect(banner?.getAttribute("aria-expanded")).toBe("false")
         expect(
           fetcher.mock.calls.filter(([url]) => url.endsWith("/nonce"))
         ).toHaveLength(1)

@@ -14,8 +14,8 @@ export const ASSISTANT_SURFACES_ENV = "EIDO_ASSISTANT_SURFACES"
 /**
  * The groups of tools the connector can offer, narrowest first. `EIDO_ASSISTANT_SURFACES` is a
  * Mac-local ceiling: when set, only tools in the surfaces it names can be offered at all. Which
- * of those are on is the owner-signed assistant access table's choice (ADR 0019), where each
- * tool defaults by its sensitivity. Unset, every surface is within the ceiling.
+ * of those are on follows the owner's access rules (ADR 0023). Unset, every surface is within the
+ * ceiling.
  */
 export const ASSISTANT_SURFACES = [
   "status",
@@ -27,6 +27,7 @@ export const ASSISTANT_SURFACES = [
   "replies",
   "answers",
   "email",
+  "look",
 ] as const
 export type AssistantSurface = (typeof ASSISTANT_SURFACES)[number]
 export const DEFAULT_ASSISTANT_SURFACES: readonly AssistantSurface[] =

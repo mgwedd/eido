@@ -82,7 +82,6 @@ describe("authenticatorCopy", () => {
       waitingFor: "Face ID",
       signWith: "Face ID",
       subject: "Face ID",
-      createPasskey: "Create a passkey with Face ID",
     })
   })
 
@@ -92,7 +91,6 @@ describe("authenticatorCopy", () => {
       waitingFor: "your passkey",
       signWith: "your passkey",
       subject: "The passkey prompt",
-      createPasskey: "Create a passkey",
     })
   })
 })

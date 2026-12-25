@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAuditPage",
-  "description": "One page of audit_log rows, newest first, of the view that was asked for. Rows hold hashes and identifiers, not payload bodies or tokens (#9); a row about one of the owner's own to-dos, reminders or events also carries what it is called, read from the stored intent and never kept in the log. nextBefore is the cursor for the next page and is absent on the last page.",
+  "description": "One page of audit_log rows, newest first, of the view that was asked for, or the changes of one run. Rows hold hashes and identifiers, not payload bodies or tokens (#9); a row about one of the owner's own to-dos, reminders or events also carries what it is called, read from the stored intent and never kept in the log. nextBefore is the cursor for the next page and is absent on the last page.",
   "type": "object",
   "properties": {
     "entries": {
@@ -62,13 +62,19 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 300,
-            "description": "The title in the payload of the to-do, reminder or event the row is about, so the owner can tell which one. Absent for every other kind and when the payload has none."
+            "description": "What the to-do, reminder or event the row is about is called, so the owner can tell which one: the title in the payload, or, where that only names a to-do by its id, the one it had when it was changed. Absent for every other kind, and when eido knows none."
           },
           "thingsTodoId": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
             "description": "The Things to-do the row is about, for the to-do kinds that name one by id."
+          },
+          "run": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The run this row belongs to, by its id in `runs`: every row about a change in the run names it. Absent for a change on its own."
           }
         },
         "required": [
@@ -88,6 +94,132 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 9007199254740991
+    },
+    "runs": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Every run that a row on this page belongs to, whole, whatever page its other rows are on. Absent when there is none.",
+      "items": {
+        "title": "GateAuditRun",
+        "description": "Changes one party made one after another, each within a few minutes of the last: one line in Activity (ADR 0023). A long run is split into parts of at most 200 changes.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The intent id of its first change."
+          },
+          "party": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Who made them: eido, or a party of the access rules."
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 20,
+            "maxLength": 40
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 20,
+            "maxLength": 40
+          },
+          "changes": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 200
+          },
+          "kinds": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "title": "GateAuditRunKind",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                }
+              },
+              "required": ["kind", "count"],
+              "additionalProperties": false
+            },
+            "description": "What was changed, by kind, in the order each first came."
+          },
+          "undoIds": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "The changes that can be undone now, newest first: the body of POST /executions/undo."
+          },
+          "undone": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200,
+            "description": "How many were undone already."
+          },
+          "cannotUndo": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "title": "GateAuditRunKept",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                },
+                "titles": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "description": "What the newest few of them are called. Absent when eido knows none: it never kept the name of a to-do that a change only named by its id."
+                }
+              },
+              "required": ["kind", "count"],
+              "additionalProperties": false
+            },
+            "description": "Each kind of change that was made and that eido cannot take back, or cannot any more. Name these beside Undo."
+          }
+        },
+        "required": [
+          "id",
+          "party",
+          "from",
+          "to",
+          "changes",
+          "kinds",
+          "undoIds",
+          "undone",
+          "cannotUndo"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": ["entries"],

@@ -23,9 +23,10 @@ struct EnrolmentView: View {
                     }
                 }
         }
-        // The answer can come after the owner went back to the first screen.
         .onChange(of: model.enrolmentFailure) { _, failure in
+            // The answer can come after the owner went back to the first screen.
             if failure != nil, path.isEmpty { path = [.setup] }
+            if let said = Self.failureMessage(failure) { AccessibilityNotification.Announcement(said).post() }
         }
     }
 
@@ -84,7 +85,7 @@ private struct SetupForm: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            FootedPage {
+            OpeningPage {
                 VStack(alignment: .leading, spacing: 16) {
                     about.id(SetupPlace.page)
                     AddressField(text: $server, problem: problem(at: .address), focus: $focus)

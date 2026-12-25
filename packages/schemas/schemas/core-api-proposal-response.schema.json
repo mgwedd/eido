@@ -47,7 +47,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 300,
-            "pattern": "^/activity\\?intent="
+            "pattern": "^/\\?open=done&intent="
           },
           "reason": {
             "type": "string",

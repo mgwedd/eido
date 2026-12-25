@@ -17,7 +17,13 @@ import {
 } from "./gmail-writers"
 import { propose } from "./intents"
 import { dataPlaneHandler } from "./routes"
-import { MAIL_OPS, manifest, setup, signedPin } from "./test-fixtures"
+import {
+  MAIL_OPS,
+  manifest,
+  setup,
+  signedAccess,
+  signedPin,
+} from "./test-fixtures"
 import {
   assertion,
   deviceChallenge,
@@ -1821,7 +1827,7 @@ describe("Gmail draft discard through the phone approval flow", () => {
     "missing_message",
     "wrong_draft_id",
     "invalid_message",
-    "auto_trash",
+    "closed",
   ])("refuses %s sources without proposing Trash", async (scenario) => {
     const draftResult =
       scenario === "missing_message"
@@ -1863,8 +1869,10 @@ describe("Gmail draft discard through the phone approval flow", () => {
         .run(JSON.stringify({ id: "draft-1", messageId: "unrelated" }), id)
     if (scenario === "missing_receipt")
       f.db.prepare("DELETE FROM executions WHERE intent_id=?").run(id)
-    if (scenario === "auto_trash")
-      f.policy.shipped.tiers["email.trash"] = "auto"
+    if (scenario === "closed")
+      signedAccess(f.db, {
+        lines: [{ party: "eido", thing: "area:email", act: 0 }],
+      })
     const before = f.gmail.calls.length
     const response = await f.call(
       scenario === "unknown" ? "/executions/missing/discard-draft" : undefined

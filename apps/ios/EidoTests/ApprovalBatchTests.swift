@@ -128,14 +128,14 @@ struct ApprovalBatchTests {
             t.model.choose(["t-1", "t-2"])
             await t.model.read(t.items)
             if let answer {
-                t.gate.answerDecision(answer, #"{"code":"batch_refused","reason":"changed","intentId":"t-1","message":"No."}"#)
+                t.gate.answerDecision(answer, #"{"code":"batch_refused","reason":"duplicate","intentId":"t-1","message":"No."}"#)
             } else {
                 t.gate.loseDecision()
             }
             await t.model.approve()
             #expect(t.model.phase == .stopped(answer == nil
                 ? BatchRules.unconfirmed
-                : "One of them changed since you read it. Read them again. It was \u{201C}First\u{201D}. Nothing was approved."))
+                : "One of them was in the list twice. It was \u{201C}First\u{201D}. Nothing was approved."))
             #expect(t.gate.count("tap") == 1)
             #expect(t.signer.signCount == 0)
         }
@@ -188,15 +188,119 @@ struct ApprovalBatchTests {
         #expect(t.signer.signCount == 0)
     }
 
-    @Test("a refusal names the one at fault and says nothing was approved")
-    func refusal() async throws {
+    @Test("one that stopped the others is named, and they stay to be approved without it", arguments: [
+        ("stale", .reopened, "t-2"), ("changed", .changed, "t-2"), ("not_pending", .gone, nil),
+        ("not_found", .gone, nil), ("ineligible", .alone, nil),
+    ] as [(String, BatchStop.Why, String?)])
+    func refusal(reason: String, why: BatchStop.Why, look: String?) async throws {
         let t = try Self()
-        t.model.choose(["t-1", "t-2"])
-        await t.model.read(t.items)
-        t.gate.answerDecision(409, #"{"code":"batch_refused","reason":"stale","intentId":"t-2","message":"No."}"#)
+        try await t.stops(["t-1", "t-2"], reason: reason)
+        #expect(t.model.stop == BatchStop(id: "t-2", why: why, look: look))
+        #expect(t.model.going.map(\.id) == ["t-1"])
+        #expect(t.changes.value == 1)
+        // It says no more than the gate did, so the others wait for another press.
+        #expect(t.gate.count("decision") == 1)
+    }
+
+    /// Reads `ids` and has the gate refuse the approval over `t-2`.
+    private func stops(_ ids: [String], reason: String = "changed") async throws {
+        model.choose(ids)
+        await model.read(items)
+        gate.answerDecision(409, #"{"code":"batch_refused","reason":"\#(reason)","intentId":"t-2","message":"No."}"#)
+        await model.approve()
+    }
+
+    @Test("what became of the one that stopped the others comes from the list as it is now")
+    func finds() {
+        func waiting(_ id: String, from edited: String? = nil, batch: Bool = true) -> WaitingItem {
+            WaitingItem(
+                id: id, kind: "things.add_todo", origin: "task", createdAt: "2026-10-20T09:00:00Z", editedFrom: edited,
+                title: nil, subtitle: nil, rationale: nil, rationaleFrom: nil, injection: nil, batchEligible: batch,
+                thingsTodoId: nil, event: nil)
+        }
+        func find(_ named: String?, _ why: BatchStop.Why, _ items: [WaitingItem]?) -> BatchStop? {
+            BatchStop.find(among: ["a", "b"], named: named, why: why, in: items)
+        }
+        let a = waiting("a")
+        // An edit makes a new one in its place.
+        #expect(find("b", .gone, [a, waiting("c", from: "b")]) == BatchStop(id: "b", why: .changed, look: "c"))
+        #expect(find("b", .reopened, [a, waiting("b")]) == BatchStop(id: "b", why: .reopened, look: "b"))
+        #expect(find("b", .changed, [a, waiting("c", from: "b", batch: false)]) == BatchStop(id: "b", why: .alone))
+        #expect(find("b", .changed, [a]) == BatchStop(id: "b", why: .gone))
+        // The gate did not name it: it is the one that left the list, or nobody knows.
+        #expect(find(nil, .changed, [a]) == BatchStop(id: "b", why: .gone))
+        #expect(find(nil, .changed, [a, waiting("b")]) == nil)
+        #expect(find(nil, .changed, nil) == nil)
+    }
+
+    @Test("the others are prepared again, signed for together and approved, and the one left out is named")
+    func approvesRest() async throws {
+        let t = try Self()
+        t.gate.waits([("t-1", nil), ("t-2", nil), ("t-3", nil)])
+        try await t.stops(["t-1", "t-2", "t-3"])
+        t.gate.answerDecision(200, Self.results(["t-1", "t-3"]))
         await t.model.approve()
-        #expect(t.model.phase == .stopped(
-            "One of them was opened again after you read it. Read them again. It was \u{201C}Second\u{201D}. Nothing was approved."))
+        let body = try #require(t.gate.bodies("decision").last)
+        #expect(body["items"] as? [[String: String]] == [
+            ["intentId": "t-1", "nonce": "nonce-4"], ["intentId": "t-3", "nonce": "nonce-5"],
+        ])
+        guard case .done(let reads, _) = t.model.phase else {
+            Issue.record("the phase is \(t.model.phase)")
+            return
+        }
+        #expect(reads.map(\.id) == ["t-1", "t-3"])
+        #expect(t.model.left.map(\.id) == ["t-2"])
+    }
+
+    @Test("one of the others that is no longer what was read stops them again, and nothing is signed")
+    func restChanged() async throws {
+        let t = try Self()
+        try await t.stops(["t-1", "t-2", "t-3"])
+        t.gate.put(ApprovalScriptGate.Prepared(
+            id: "t-3", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Something else")))
+        await t.model.approve()
+        #expect(t.model.stop == BatchStop(id: "t-3", why: .changed, look: "t-3"))
+        #expect(t.signer.signCount == 1)
+        #expect(t.gate.count("decision") == 1)
+    }
+
+    @Test("the only one left is approved as one on its own")
+    func approvesLastOne() async throws {
+        let t = try Self()
+        try await t.stops(["t-1", "t-2"], reason: "not_pending")
+        t.gate.answerDecision(200, #"{"intentId":"t-1","state":"approved","execution":"executed"}"#)
+        await t.model.approve()
+        #expect(t.gate.transport.requests.last?.url?.path == "/api/gate/approvals/t-1/decision")
+        guard case .done(_, let results) = t.model.phase else {
+            Issue.record("the phase is \(t.model.phase)")
+            return
+        }
+        #expect(results == [BatchResult(intentId: "t-1", execution: "executed")])
+        // It is decided, so it does not wait any more.
+        #expect(t.model.left.isEmpty)
+    }
+
+    @Test("looking at the one that changed shows it as it is now, in its place, and all can go again")
+    func looks() async throws {
+        let t = try Self()
+        t.gate.waits([("t-1", nil), ("t-9", "t-2"), ("t-3", nil)])
+        t.gate.put(ApprovalScriptGate.Prepared(
+            id: "t-9", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second, edited")))
+        try await t.stops(["t-1", "t-2", "t-3"], reason: "not_pending")
+        #expect(t.model.stop == BatchStop(id: "t-2", why: .changed, look: "t-9"))
+        await t.model.look()
+        #expect(t.model.stop == nil)
+        #expect(t.model.renewed == "t-9")
+        #expect(t.model.going.map(\.id) == ["t-1", "t-9", "t-3"])
+        #expect(t.model.going[1].content.title.contains("Second, edited"))
+        #expect(t.gate.count("decision") == 1)
+    }
+
+    @Test("what stopped the others is said in a line")
+    func stopWords() {
+        #expect(BatchRules.stopped("Order rope", .changed) == "Order rope changed, so nothing was approved yet.")
+        #expect(BatchRules.stopped("Order rope", .alone)
+            == "Order rope has to be approved on its own, so nothing was approved yet.")
     }
 
     @Test("an answer that proves nothing is never read as approved or refused", arguments: [

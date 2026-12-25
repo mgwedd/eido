@@ -132,7 +132,7 @@ enum ActivityHistoryWords {
         switch step.to {
         case "proposed": return step.reason == "edited" ? "Your edit" : "Suggested"
         case "pending": return "Asked for your approval"
-        case "approved": return isYours ? "You approved it" : "Allowed by your settings"
+        case "approved": return isYours ? "You approved it" : "Allowed by your rules"
         case "rejected": return rejected(step.reason, isYours: isYours, actor: step.actor)
         case "executed":
             if step.reason == "undone" { return "Undone" }
@@ -143,6 +143,7 @@ enum ActivityHistoryWords {
             case "owner_resolved_not_happened": return "You said that it did not go through"
             case "hash_mismatch": return "Blocked, it had been altered"
             case "closed": return closed
+            case "already_again": return askedAgain
             default: return "Did not go through"
             }
         default: return step.to.prefix(1).uppercased() + step.to.dropFirst()
@@ -159,11 +160,14 @@ enum ActivityHistoryWords {
     }
 
     private static let closed = "Your rules no longer let this be done, so eido let it go"
+    private static let askedAgain = "Asked for again meanwhile, so eido let this one go"
 
     private static func rejected(_ reason: String?, isYours: Bool, actor: String) -> String {
         switch reason {
         case "edited": return "Replaced by your edit"
-        case "closed": return closed
+        // One that the rules never allowed did not wait first.
+        case "closed": return actor == "policy" ? "Not allowed by your rules" : closed
+        case "already_again": return askedAgain
         case "todo_completed": return "Already done in Things, so eido let it go"
         case "todo_canceled": return "Already cancelled in Things, so eido let it go"
         case "reminder_completed": return "Already done in Apple Reminders, so eido let it go"

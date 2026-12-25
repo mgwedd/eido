@@ -105,6 +105,14 @@ struct ChatModelTests {
         }
     }
 
+    @Test("what the owner calls theirs opens the card", arguments: [
+        ("My queue", ThingKind.waiting), ("my files", .documents), ("my history", .done), ("my chats", .chats),
+        ("My recovery key", .recovery),
+    ])
+    func mine(message: String, kind: ThingKind) {
+        #expect(Thing.matching(message)?.kind == kind)
+    }
+
     @Test("the cards have the web's names, groups and order")
     func names() {
         #expect(Thing.all.filter { $0.group == .now }.map(\.title)

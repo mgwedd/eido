@@ -16,8 +16,9 @@ export interface CachedTransactions {
   data: CoreApiTransactionList
 }
 
+// Reading `window.localStorage` itself throws where storage is blocked, so it is always in a try.
+
 export function loadCachedTransactions(): CachedTransactions | null {
-  if (typeof window === "undefined" || !window.localStorage) return null
   try {
     const raw = window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)
     if (!raw) return null
@@ -47,7 +48,6 @@ export function saveCachedTransactions(
   data: CoreApiTransactionList,
   now: Date = new Date()
 ): void {
-  if (typeof window === "undefined" || !window.localStorage) return
   try {
     const entry: CachedTransactions = {
       storedAt: now.toISOString(),
@@ -60,11 +60,10 @@ export function saveCachedTransactions(
 }
 
 export function clearCachedTransactions(): void {
-  if (typeof window === "undefined" || !window.localStorage) return
   try {
     window.localStorage.removeItem(TRANSACTIONS_CACHE_KEY)
   } catch {
-    // Storage disabled
+    // Storage is blocked, so nothing was kept.
   }
 }
 
@@ -155,20 +154,6 @@ export async function loadTransactions(
       message: error instanceof Error ? error.message : "Network error",
     }
   }
-}
-
-/** The page's own URL for a filter choice; the filters live in the query string. */
-export function transactionsPageUrl(entity: string, account: string): string {
-  const params = new URLSearchParams()
-  if (entity && entity !== "all") params.set("entity", entity)
-  if (account && account !== "all") params.set("account", account)
-  const query = params.toString()
-  return query ? `/ledger/transactions?${query}` : "/ledger/transactions"
-}
-
-/** Where a transaction's linked obligation opens: the ledger's Obligations tab, on that row. */
-export function linkedObligationUrl(obligationId: number): string {
-  return `/ledger?${new URLSearchParams({ obligation: String(obligationId) }).toString()}`
 }
 
 const MONTHS = [

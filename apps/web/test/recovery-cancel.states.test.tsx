@@ -43,7 +43,7 @@ describeStates("Recovery cancel states", [
     state: "empty: no recovery pending",
     render: card({ status: "none" }),
     role: "status",
-    message: "No recovery is pending.",
+    message: "No one is trying to recover this eido",
   },
   {
     state: "pending: shown with Cancel",
@@ -86,13 +86,7 @@ describeStates("Recovery cancel states", [
 describeStates("Recovery key card states", [
   {
     state: "shown once, nothing copied yet",
-    render: () => (
-      <RecoveryKeyCard
-        recoveryKey={KEY}
-        overline="Recovery cancelled"
-        onContinue={noop}
-      />
-    ),
+    render: () => <RecoveryKeyCard recoveryKey={KEY} onContinue={noop} />,
     role: "status",
     message: null,
   },

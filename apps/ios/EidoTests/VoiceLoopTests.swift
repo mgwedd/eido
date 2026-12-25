@@ -178,9 +178,9 @@ struct VoiceLoopTests {
         #expect(await waitUntil { t.loop.state == .thinking })
         t.loop.stop()
         #expect(t.loop.state == .idle)
-        #expect(t.ask.entries.isEmpty)
+        #expect(t.ask.entries.map(\.state) == [.stopped])
         gate.open()
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(await waitUntil { t.ask.entries.first?.state != .stopped })
         #expect(t.synthesizer.spoken.isEmpty)
         #expect(t.loop.state == .idle)
     }

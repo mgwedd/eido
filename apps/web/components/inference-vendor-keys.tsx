@@ -9,12 +9,14 @@ import { Button } from "@eido/ui/components/button"
 import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
 import { Field, FieldDescription, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import { InfoTip } from "@/components/info-tip"
 import {
   KEY_PATTERN,
   VENDOR_LABELS,
   vendorHost,
   type KeyReader,
 } from "@/lib/admin/inference"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
 
 /** What the key card last did: a line for the owner, and whether it is a failure. */
 export type KeyNotice = { role: "status" | "alert"; text: string }
@@ -61,23 +63,18 @@ function KeyForm({
       onSubmit={(event) => void submit(event)}
     >
       <Field data-invalid={invalid || undefined}>
+        <SavedAs name={`eido ${VENDOR_LABELS[vendor]} key`} />
         <FieldLabel htmlFor={id}>New {VENDOR_LABELS[vendor]} key</FieldLabel>
         <Input
           ref={input}
           id={id}
-          type="password"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          data-1p-ignore
-          data-lpignore="true"
+          {...SECRET_INPUT}
           autoFocus
           disabled={busy}
           aria-invalid={invalid || undefined}
         />
         <FieldDescription>
-          8–512 printable characters, no spaces. Cleared once signed.
+          Never shown again. Cleared once signed.
         </FieldDescription>
       </Field>
       <div className="flex flex-wrap gap-2">
@@ -128,17 +125,19 @@ function VendorKeys({
   return (
     <Card aria-label="Vendor keys">
       <CardHeader className="flex flex-row items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">Vendor keys</h2>
+        <span className="flex items-center gap-1">
+          <h3 className="font-medium">Vendor keys</h3>
+          <InfoTip label="Where vendor keys are kept">
+            Sealed in the gate&apos;s vault. A key leaves this Mac only for the
+            vendor&apos;s own host.
+          </InfoTip>
+        </span>
         <Badge variant="outline">
           <PenLine aria-hidden />
           Signed
         </Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <p className="text-sm text-muted-foreground">
-          Sealed in the gate vault. Never shown again, never leaves this Mac
-          except to the vendor&apos;s own host.
-        </p>
         <ul className="flex flex-col gap-3">
           {capabilities.vendors.map((vendor) => {
             const isSet =
@@ -162,7 +161,7 @@ function VendorKeys({
                     <>
                       <Button
                         type="button"
-                        size="sm"
+                        className="min-h-11"
                         variant="outline"
                         disabled={busy}
                         aria-label={`Replace ${VENDOR_LABELS[vendor]} key`}
@@ -172,7 +171,7 @@ function VendorKeys({
                       </Button>
                       <Button
                         type="button"
-                        size="sm"
+                        className="min-h-11"
                         variant="outline"
                         disabled={busy}
                         aria-label={`Remove ${VENDOR_LABELS[vendor]} key`}
@@ -184,7 +183,7 @@ function VendorKeys({
                   ) : (
                     <Button
                       type="button"
-                      size="sm"
+                      className="min-h-11"
                       variant="outline"
                       disabled={busy}
                       aria-label={`Set ${VENDOR_LABELS[vendor]} key`}

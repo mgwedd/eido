@@ -207,7 +207,7 @@ enum DemoApprovals {
             "id": .string(proposal.id), "kind": .string(proposal.kind), "tier": "approval", "state": "pending",
             "origin": "reactive", "createdAt": demoStamp(proposal.createdAt),
         ]
-        row["title"] = proposal.title.map(JSONValue.string)
+        row["title"] = (proposal.title ?? named(proposal)).map(JSONValue.string)
         row["editedFrom"] = proposal.editedFrom.map(JSONValue.string)
         row["thingsTodoId"] = proposal.todoId.map(JSONValue.string)
         row["rationaleFrom"] = proposal.isFromGate ? "gate" : nil
@@ -216,6 +216,14 @@ enum DemoApprovals {
         if proposal.isAlwaysSigned { row["confirm"] = "passkey" }
         if proposal.isBatchable { row["batchEligible"] = true }
         return .object(row)
+    }
+
+    /// An email by who it goes to, as the gate names it.
+    private static func named(_ proposal: Proposal) -> String? {
+        guard proposal.kind == "email.send",
+              let to = (try? StrictJSON.parse(proposal.payload))?["args"]?["to"]?.strings, let first = to.first
+        else { return nil }
+        return "Email to \(first)" + (to.count == 1 ? "" : " and \(to.count - 1) more")
     }
 
     /// Finds the proposal a path names, among those that still wait.

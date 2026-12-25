@@ -3,8 +3,12 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { ActivityView } from "../components/activity-view"
-import { ConnectorsView } from "../components/connectors-view"
-import { ExecOutcomeSection } from "../components/exec-outcome-section"
+import { AdminProvider } from "../components/admin-step-up"
+import { ConnectionsView } from "../components/connections-view"
+import {
+  ExecOutcomeSection,
+  useNotRun,
+} from "../components/exec-outcome-section"
 import { autoRow, chainOk, intentRow } from "./fixtures/activity"
 import { drive, gmail } from "./fixtures/connectors"
 import { failedRow } from "./fixtures/exec-outcome"
@@ -12,6 +16,22 @@ import { failedRow } from "./fixtures/exec-outcome"
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
+
+const noop = () => undefined
+/** The section with the list it reads. */
+function Listed({
+  onSettled,
+  ...props
+}: Omit<Parameters<typeof ExecOutcomeSection>[0], "state"> & {
+  onSettled: () => void
+}) {
+  return <ExecOutcomeSection state={useNotRun(onSettled)} {...props} />
+}
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => undefined }),
+  usePathname: () => "/",
+}))
 
 let container: HTMLElement
 let root: Root
@@ -74,29 +94,29 @@ test("Activity lists what happened while the owner was away, and loads after an 
   expect(rows()).toBe(2)
 })
 
-test("Connectors shows a repair made elsewhere, and keeps the cards when the gate is away", async () => {
+test("Connections shows a repair made elsewhere, and keeps what it shows when the gate is away", async () => {
   answers = { [CONNECTORS]: { connectors: [{ ...gmail, enabled: false }] } }
-  const card = (name: string) =>
-    [...container.querySelectorAll('[role="group"]')].find(
-      (group) => group.querySelector("h2")?.textContent === name
-    )?.textContent
-  await settled(() => root.render(<ConnectorsView />))
-  const broken = card("Gmail")
+  const gmailSays = () =>
+    container.querySelector('section[aria-label="Gmail"]')?.textContent
+  await settled(() =>
+    root.render(
+      <AdminProvider>
+        <ConnectionsView params={{ connector: "gmail" }} size="card" />
+      </AdminProvider>
+    )
+  )
+  expect(gmailSays()).toContain("Gmail is paused")
   answers = { [CONNECTORS]: { connectors: [gmail, drive] } }
   await comeBack()
-  const repaired = card("Gmail")
-  expect(repaired).toBeDefined()
-  expect(repaired).not.toBe(broken)
+  expect(gmailSays()).toContain("Gmail is working")
   answers = {}
   await comeBack()
-  expect(card("Gmail")).toBe(repaired)
+  expect(gmailSays()).toContain("Gmail is working")
 })
 
 test("a write that failed meanwhile appears under Did not run", async () => {
   answers = { [NOT_RUN]: { items: [] } }
-  await settled(() =>
-    root.render(<ExecOutcomeSection onSettled={() => undefined} />)
-  )
+  await settled(() => root.render(<Listed onSettled={noop} />))
   expect(container.querySelectorAll("li[data-outcome]")).toHaveLength(0)
   answers = { [NOT_RUN]: { items: [failedRow] } }
   await comeBack()

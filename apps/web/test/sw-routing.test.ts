@@ -5,6 +5,7 @@ import { TRACE_HEADER, isTraceId } from "@eido/schemas"
 import { describe, expect, test } from "vitest"
 import { REFRESH_MESSAGE } from "../hooks/use-refresh-on-return"
 import { QUEUE_TAG } from "../lib/queue/app-badge"
+import { openedThing, thingHref } from "../lib/things"
 
 type Kind = "static" | "navigation" | "api-read" | "network-only"
 type Request = {
@@ -28,7 +29,7 @@ const source = readFileSync(
   "utf8"
 )
 const exported: unknown = runInNewContext(
-  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, newTraceId, TRACE_HEADER, APPROVAL_QUEUE_URL, SIGN_IN_URL, ACTIVITY_URL, QUEUE_TAG })`,
+  `${source}\n({ classifyRequest, isCacheableResponse, notificationForPush, recordProbeReceipt, uploadProbeReceipts, newTraceId, TRACE_HEADER, QUEUE_TAG, ALERT_URLS, alertTarget, pageCacheKey })`,
   { URL, crypto }
 )
 const {
@@ -39,10 +40,10 @@ const {
   uploadProbeReceipts,
   newTraceId,
   TRACE_HEADER: SW_TRACE_HEADER,
-  APPROVAL_QUEUE_URL,
-  SIGN_IN_URL,
-  ACTIVITY_URL,
   QUEUE_TAG: SW_QUEUE_TAG,
+  ALERT_URLS,
+  alertTarget,
+  pageCacheKey,
 } = exported as {
   classifyRequest: (request: Request) => Kind
   isCacheableResponse: (response: Response) => boolean
@@ -65,10 +66,10 @@ const {
   ) => Promise<number>
   newTraceId: () => string
   TRACE_HEADER: string
-  APPROVAL_QUEUE_URL: string
-  SIGN_IN_URL: string
-  ACTIVITY_URL: string
   QUEUE_TAG: string
+  ALERT_URLS: readonly string[]
+  alertTarget: (url: unknown) => string
+  pageCacheKey: (url: string) => string
 }
 
 describe("trace id (issue 1194)", () => {
@@ -103,7 +104,7 @@ describe("classifyRequest", () => {
 
   test("page loads are navigations", () => {
     expect(classify("/", { mode: "navigate" })).toBe("navigation")
-    expect(classify("/queue", { mode: "navigate" })).toBe("navigation")
+    expect(classify("/", { mode: "navigate" })).toBe("navigation")
   })
 
   test("read API GETs are cacheable", () => {
@@ -115,9 +116,12 @@ describe("classifyRequest", () => {
       "/api/nonce",
       "/api/approvals/123",
       "/api/intents/123/approve",
+      "/api/gate/intents/123/tap",
       "/api/sign",
       "/api/passkeys/options",
       "/api/webauthn/challenge",
+      "/api/gate/access",
+      "/api/core/password-notice",
     ]) {
       expect(classify(p), p).toBe("network-only")
     }
@@ -189,14 +193,14 @@ describe("push notification routing", () => {
     expect(notificationForPush('{"v":1,"pending":2}')).toEqual({
       title: "Eido approval queue",
       body: "2 approvals are waiting for your review.",
-      url: "/queue",
+      url: "/?open=waiting",
       tag: "eido-queue",
       badge: 2,
     })
     expect(notificationForPush('{"v":1,"pending":1}')).toEqual({
       title: "Eido approval queue",
       body: "1 approval is waiting for your review.",
-      url: "/queue",
+      url: "/?open=waiting",
       tag: "eido-queue",
       badge: 1,
     })
@@ -245,12 +249,12 @@ describe("push notification routing", () => {
     ["failed", "A change did not go through. Tap to see why."],
     ["unknown", "Not sure a change went through. Tap to say whether it did."],
   ])(
-    "shows the %s execution alert with its own copy and the activity page",
+    "shows the %s execution alert with its own copy and what eido did",
     (outcome, body) => {
       expect(notificationForPush(`{"v":1,"execution":"${outcome}"}`)).toEqual({
         title: "Eido",
         body,
-        url: "/activity",
+        url: "/?open=done",
         tag: "eido-execution",
       })
     }
@@ -271,11 +275,11 @@ describe("push notification routing", () => {
     ).toBeNull()
   })
 
-  test("shows the stopped connector alert, without saying which, and the connectors page", () => {
+  test("shows the stopped connector alert, without saying which, and the connections", () => {
     expect(notificationForPush('{"v":1,"connector":"stopped"}')).toEqual({
       title: "Eido",
       body: "A connector stopped and needs you. Tap to fix it.",
-      url: "/connectors",
+      url: "/?open=connections",
       tag: "eido-connector",
     })
     for (const payload of [
@@ -286,235 +290,229 @@ describe("push notification routing", () => {
       expect(notificationForPush(payload), payload).toBeNull()
   })
 
-  test("notification clicks target the approval queue", () => {
-    expect(APPROVAL_QUEUE_URL).toBe("/queue")
-    expect(SIGN_IN_URL).toBe("/unlock")
-    expect(ACTIVITY_URL).toBe("/activity")
-  })
-
-  test("clicking an execution alert opens the activity page, and focuses it when already open", async () => {
-    const workerSource = readFileSync(
-      path.join(__dirname, "..", "public", "sw.js"),
-      "utf8"
+  test("shows who made many changes, how many and where, and opens their run", () => {
+    const run = "3f2a9c1e-7b4d-4e8a-9f06-1c2d3e4f5a6b"
+    const alert = (over: object) =>
+      notificationForPush(
+        JSON.stringify({ v: 1, changes: 100, party: "claude", run, ...over })
+      )
+    expect(alert({ area: "todos" })).toEqual({
+      title: "Eido",
+      body: "Claude changed 100 to-dos in the last 10 minutes.",
+      url: thingHref("done", { run }),
+      tag: "eido-changes",
+    })
+    expect(alert({ party: "eido" })?.body).toBe(
+      "Eido made 100 changes in the last 10 minutes."
     )
-    const listeners = new Map<string, (event: unknown) => void>()
-    const opened: string[] = []
-    const focused: string[] = []
-    const shown: { title: string; options: unknown }[] = []
-    let windows: {
-      url: string
-      focus: () => Promise<void>
-      postMessage: (message: unknown) => void
-    }[] = []
-    const worker = {
-      location: { origin: ORIGIN },
-      registration: {
-        showNotification: (title: string, options: unknown) => {
-          shown.push({ title, options })
-          return Promise.resolve()
-        },
-      },
-      clients: {
-        matchAll: () => Promise.resolve(windows),
-        openWindow: (url: string) => {
-          opened.push(url)
-          return Promise.resolve()
-        },
-      },
-      addEventListener: (name: string, listener: (event: unknown) => void) => {
-        listeners.set(name, listener)
-      },
-    }
-    runInNewContext(`${source}\n${workerSource}`, {
-      self: worker,
-      URL,
-      importScripts: () => undefined,
-    })
-    const push = listeners.get("push")
-    const click = listeners.get("notificationclick")
-    if (push === undefined || click === undefined)
-      throw new Error("push or click listener is missing")
-
-    let pushed: Promise<unknown> | undefined
-    push({
-      data: { text: () => '{"v":1,"execution":"unknown"}' },
-      waitUntil: (promise: Promise<unknown>) => {
-        pushed = promise
-      },
-    })
-    await pushed
-    expect(shown).toEqual([
-      {
-        title: "Eido",
-        options: {
-          body: "Not sure a change went through. Tap to say whether it did.",
-          tag: "eido-execution",
-          renotify: true,
-          data: { url: "/activity" },
-        },
-      },
+    for (const over of [
+      { v: 2 },
+      { changes: "100" },
+      { changes: 0 },
+      { party: "toString" },
+      { party: "Ana" },
+      { area: "__proto__" },
+      { run: "a/../queue" },
+      { run: undefined },
+      { titles: ["Pay Ana"] },
     ])
-
-    let waited: Promise<unknown> | undefined
-    const event = {
-      notification: { close: () => undefined, data: { url: "/activity" } },
-      waitUntil: (promise: Promise<unknown>) => {
-        waited = promise
-      },
-    }
-    click(event)
-    await waited
-    expect(opened).toEqual([`${ORIGIN}/activity`])
-
-    windows = [
-      {
-        url: `${ORIGIN}/activity`,
-        focus: () => {
-          focused.push("activity")
-          return Promise.resolve()
-        },
-        postMessage: (message) => focused.push(String(message)),
-      },
-    ]
-    click(event)
-    await waited
-    expect(focused).toEqual([REFRESH_MESSAGE, "activity"])
-    expect(opened).toEqual([`${ORIGIN}/activity`])
+      expect(alert(over), JSON.stringify(over)).toBeNull()
   })
 
-  test("clicking a recovery alert opens the sign-in page, not the queue", async () => {
+  test("only the addresses of alerts open, and each opens a card of the app or the sign-in page", () => {
+    const run = thingHref("done", { run: "run-1" })
+    expect(openedThing(run.slice(1))?.params).toEqual({ run: "run-1" })
+    expect([...ALERT_URLS]).toEqual([
+      thingHref("waiting"),
+      thingHref("done"),
+      thingHref("connections"),
+      "/unlock",
+    ])
+    for (const url of [...ALERT_URLS, run]) expect(alertTarget(url)).toBe(url)
+    for (const url of [
+      "https://elsewhere.invalid/",
+      "//elsewhere.invalid",
+      "/?open=dev",
+      `${run}&next=/x`,
+      `${run}/../x`,
+      "/?open=dev&run=run-1",
+      "/activity",
+      "toString",
+      ["/unlock"],
+      null,
+      undefined,
+    ])
+      expect(alertTarget(url), String(url)).toBe("/?open=waiting")
+  })
+
+  test("the chat is kept once, whatever its address asks for", () => {
+    expect(pageCacheKey(`${ORIGIN}/?open=document&id=abc`)).toBe("/")
+    expect(pageCacheKey(`${ORIGIN}/`)).toBe("/")
+    expect(pageCacheKey(`${ORIGIN}/unlock`)).toBe(`${ORIGIN}/unlock`)
+  })
+
+  describe("a tapped alert", () => {
     const workerSource = readFileSync(
       path.join(__dirname, "..", "public", "sw.js"),
       "utf8"
     )
-    const listeners = new Map<string, (event: unknown) => void>()
-    const opened: string[] = []
-    const shown: { title: string; options: unknown }[] = []
-    const worker = {
-      location: { origin: ORIGIN },
-      registration: {
-        showNotification: (title: string, options: unknown) => {
-          shown.push({ title, options })
-          return Promise.resolve()
+
+    /** Taps an alert with these windows open: what was opened, and what the windows were told. */
+    async function tap(data: unknown, windows: string[]) {
+      const listeners = new Map<string, (event: unknown) => void>()
+      const opened: string[] = []
+      const told: unknown[] = []
+      const worker = {
+        location: { origin: ORIGIN },
+        clients: {
+          matchAll: () =>
+            Promise.resolve(
+              windows.map((url) => ({
+                url,
+                focus: () => {
+                  told.push("focus")
+                  return Promise.resolve()
+                },
+                postMessage: (message: unknown) => told.push(message),
+              }))
+            ),
+          openWindow: (url: string) => {
+            opened.push(url)
+            return Promise.resolve()
+          },
         },
-      },
-      clients: {
-        matchAll: () => Promise.resolve([]),
-        openWindow: (url: string) => {
-          opened.push(url)
-          return Promise.resolve()
+        addEventListener: (
+          name: string,
+          listener: (event: unknown) => void
+        ) => {
+          listeners.set(name, listener)
         },
-      },
-      addEventListener: (name: string, listener: (event: unknown) => void) => {
-        listeners.set(name, listener)
-      },
+      }
+      runInNewContext(`${source}\n${workerSource}`, {
+        self: worker,
+        URL,
+        importScripts: () => undefined,
+      })
+      let waited: Promise<unknown> | undefined
+      listeners.get("notificationclick")?.({
+        notification: { close: () => undefined, data },
+        waitUntil: (promise: Promise<unknown>) => {
+          waited = promise
+        },
+      })
+      await waited
+      return { opened, told }
     }
-    runInNewContext(`${source}\n${workerSource}`, {
-      self: worker,
-      URL,
-      importScripts: () => undefined,
-    })
-    const push = listeners.get("push")
-    const click = listeners.get("notificationclick")
-    if (push === undefined || click === undefined)
-      throw new Error("push or click listener is missing")
 
-    let pushed: Promise<unknown> | undefined
-    push({
-      data: { text: () => '{"v":1,"recovery":"started"}' },
-      waitUntil: (promise: Promise<unknown>) => {
-        pushed = promise
-      },
-    })
-    await pushed
-    expect(shown).toHaveLength(1)
-    expect(shown[0]?.title).toBe("Eido recovery started")
-    expect(shown[0]?.options).toEqual({
-      body: undefined,
-      tag: "eido-recovery",
-      renotify: true,
-      data: { url: "/unlock" },
+    test.each([
+      "?open=waiting",
+      "?open=done",
+      "?open=done&run=run-1",
+      "?open=connections",
+    ])(
+      "opens %s in a new window, or in the chat already open",
+      async (search) => {
+        const url = `/${search}`
+        expect(await tap({ url }, [])).toEqual({
+          opened: [`${ORIGIN}${url}`],
+          told: [],
+        })
+        expect(await tap({ url }, [`${ORIGIN}/unlock`])).toEqual({
+          opened: [`${ORIGIN}${url}`],
+          told: [],
+        })
+        expect(await tap({ url }, [`${ORIGIN}/`])).toEqual({
+          opened: [],
+          told: [{ type: "eido:open", search }, REFRESH_MESSAGE, "focus"],
+        })
+      }
+    )
+
+    test("for recovery opens the sign-in page, and tells one already open no card", async () => {
+      expect(await tap({ url: "/unlock" }, [`${ORIGIN}/`])).toEqual({
+        opened: [`${ORIGIN}/unlock`],
+        told: [],
+      })
+      expect(await tap({ url: "/unlock" }, [`${ORIGIN}/unlock`])).toEqual({
+        opened: [],
+        told: [REFRESH_MESSAGE, "focus"],
+      })
     })
 
-    push({
-      data: { text: () => '{"v":1,"recovery":"other"}' },
-      waitUntil: () => {
-        throw new Error("an unknown shape must not show a notification")
-      },
-    })
-
-    let waited: Promise<unknown> | undefined
-    click({
-      notification: { close: () => undefined, data: { url: "/unlock" } },
-      waitUntil: (promise: Promise<unknown>) => {
-        waited = promise
-      },
-    })
-    await waited
-    expect(opened).toEqual([`${ORIGIN}/unlock`])
+    test.each([{ url: "https://elsewhere.invalid/" }, { url: 7 }, null])(
+      "with %j opens what waits",
+      async (data) => {
+        expect((await tap(data, [])).opened).toEqual([
+          `${ORIGIN}/?open=waiting`,
+        ])
+      }
+    )
   })
 
-  test("clicking focuses an open queue or opens that route when no queue is open", async () => {
+  test("a page load is kept under its key, and offline the chat stands in for it", async () => {
     const workerSource = readFileSync(
       path.join(__dirname, "..", "public", "sw.js"),
       "utf8"
     )
-    const listeners = new Map<string, (event: unknown) => void>()
-    const focused: string[] = []
-    const opened: string[] = []
-    let windows = [
-      {
-        url: `${ORIGIN}/queue`,
-        focus: () => {
-          focused.push("queue")
-          return Promise.resolve()
-        },
-        postMessage: (message: unknown) => focused.push(String(message)),
-      },
-    ]
-    const worker = {
-      location: { origin: ORIGIN },
-      clients: {
-        matchAll: () => Promise.resolve(windows),
-        openWindow: (url: string) => {
-          opened.push(url)
-          return Promise.resolve()
-        },
-      },
-      addEventListener: (name: string, listener: (event: unknown) => void) => {
-        listeners.set(name, listener)
-      },
+    const kept = new Map<unknown, unknown>()
+    let listener: ((event: unknown) => void) | undefined
+    let online = true
+    const page = {
+      status: 200,
+      type: "basic",
+      headers: { get: () => "private, no-cache, must-revalidate" },
+      clone: () => "the chat",
     }
     runInNewContext(`${source}\n${workerSource}`, {
-      self: worker,
-      URL,
-      importScripts: () => undefined,
-    })
-    const click = listeners.get("notificationclick")
-    if (click === undefined)
-      throw new Error("notification click listener is missing")
-    let waited: Promise<unknown> | undefined
-    let closed = 0
-    const event = {
-      notification: {
-        close: () => {
-          closed++
+      self: {
+        location: { origin: ORIGIN },
+        addEventListener: (name: string, added: (event: unknown) => void) => {
+          if (name === "fetch") listener = added
         },
       },
-      waitUntil: (promise: Promise<unknown>) => {
-        waited = promise
+      URL,
+      importScripts: () => undefined,
+      indexedDB: fakeIndexedDb().indexedDB,
+      setTimeout,
+      caches: {
+        open: () =>
+          Promise.resolve({
+            put: (key: unknown, copy: unknown) => {
+              kept.set(key, copy)
+              return Promise.resolve()
+            },
+          }),
+        match: (key: unknown) => Promise.resolve(kept.get(key)),
       },
+      fetch: () =>
+        online ? Promise.resolve(page) : Promise.reject(new Error("offline")),
+    })
+    const load = async (address: string) => {
+      const work: Promise<unknown>[] = []
+      let answer: Promise<unknown> | undefined
+      listener?.({
+        request: {
+          method: "GET",
+          url: `${ORIGIN}${address}`,
+          mode: "navigate",
+          headers: { has: () => false },
+        },
+        respondWith: (response: Promise<unknown>) => {
+          answer = response
+        },
+        waitUntil: (promise: Promise<unknown>) => work.push(promise),
+      })
+      const response = await answer
+      await Promise.all(work)
+      return response
     }
-    click(event)
-    await waited
-    // An open page is told to read again: a focus alone would leave what it showed before the push.
-    expect(focused).toEqual([REFRESH_MESSAGE, "queue"])
-    expect(opened).toEqual([])
-    windows = []
-    click(event)
-    await waited
-    expect(opened).toEqual([`${ORIGIN}/queue`])
-    expect(closed).toBe(2)
+    expect(await load("/?open=document&id=abc")).toBe(page)
+    expect([...kept.keys()]).toEqual(["/"])
+    online = false
+    expect(await load("/?open=bills")).toBe("the chat")
+    expect(await load("/forbidden")).toBe("the chat")
+    // Nothing of the sign-in page is kept, so the browser says itself that it is offline.
+    expect(await load("/unlock")).toBeUndefined()
   })
 })
 
@@ -538,11 +536,11 @@ const PROBE =
   '{"v":1,"probe":"0b9f3f3e-4a52-4b5b-9d3a-6f1d7f3c2a10","sentAt":1760000000000}'
 
 describe("push probe notification (#40)", () => {
-  test("shows a fixed line with no id, body or count, opening the queue", () => {
+  test("shows a fixed line with no id, body or count, opening what waits", () => {
     expect(notificationForPush(PROBE)).toEqual({
       title: "Eido push check",
       body: undefined,
-      url: APPROVAL_QUEUE_URL,
+      url: "/?open=waiting",
       tag: "eido-probe",
     })
   })
@@ -711,7 +709,6 @@ describe("service worker probe handling (#40)", () => {
     badge: (count: number) => Promise<void> = () => Promise.resolve()
   ) {
     const badges: number[] = []
-    const opened: string[] = []
     const workerSource = readFileSync(
       path.join(__dirname, "..", "public", "sw.js"),
       "utf8"
@@ -742,10 +739,6 @@ describe("service worker probe handling (#40)", () => {
       clients: {
         matchAll: () => Promise.resolve([]),
         claim: () => undefined,
-        openWindow: (url: string) => {
-          opened.push(url)
-          return Promise.resolve()
-        },
       },
       addEventListener: (name: string, listener: (event: unknown) => void) => {
         listeners.set(name, listener)
@@ -790,11 +783,7 @@ describe("service worker probe handling (#40)", () => {
     }
     const push = (payload: string) =>
       dispatch("push", { data: { text: () => payload } })
-    const click = (url: string) =>
-      dispatch("notificationclick", {
-        notification: { close: () => undefined, data: { url } },
-      })
-    return { db, shown, posts, badges, opened, push, click }
+    return { db, shown, posts, badges, push }
   }
 
   test("shows the probe, logs its receipt and uploads it to the gate with the session cookie", async () => {
@@ -808,7 +797,7 @@ describe("service worker probe handling (#40)", () => {
           body: undefined,
           tag: "eido-probe",
           renotify: true,
-          data: { url: "/queue" },
+          data: { url: "/?open=waiting" },
         },
       },
     ])
@@ -874,11 +863,5 @@ describe("service worker probe handling (#40)", () => {
     )
     await expect(w.push('{"v":1,"pending":1}')).resolves.toBeUndefined()
     expect(w.shown).toHaveLength(1)
-  })
-
-  test("clicking a stopped connector alert opens the connectors page", async () => {
-    const w = boot(() => true)
-    await w.click("/connectors")
-    expect(w.opened).toEqual([`${ORIGIN}/connectors`])
   })
 })

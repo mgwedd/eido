@@ -5,7 +5,9 @@ its control state in the gate user's own Keychain (account `eido.control-checkpo
 same Keychain file as the credential vault). Every authority read (pinned manifests, policy,
 sensitivity and file-root overlays, egress allowlist, passkey lookup) recomputes the state from the
 control database and refuses when it differs from the record. A pin or policy value counts only
-when the owner's signed assertion for it is retained in the record.
+when the owner's signed assertion for it is retained in the record. The one change of a setting that
+needs no signature only takes something away (ADR 0023): the record covers its row too, and a row
+the gate did not write, or one that went missing, does not match.
 
 The checkpoint is attached only when the gate runs with the Keychain vault. The file dev vault is
 unprotected and unenforced.
@@ -74,7 +76,8 @@ Exit 0 means the record verifies and matches the database. Exit 1 prints the rea
    `connector.disabled_unanchored`), supersedes unused approvals and writes a new record with no
    signed changes and a new epoch.
 4. Start the gate. Enrol a passkey again, then sign each connector pin and policy change afresh. A
-   connector re-enables only after a fresh signed re-pin.
+   connector re-enables only after a fresh signed re-pin. Until the access rules are signed again
+   (Settings, Who gets what), nobody outside the Mac gets anything and eido asks before every step.
 
 Only the audit log and the connector manifests survive; nothing signed before the reset counts.
 

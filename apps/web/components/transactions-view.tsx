@@ -1,9 +1,9 @@
 "use client"
 
-import Link from "next/link"
 import * as React from "react"
-import { Badge } from "@eido/ui/components/badge"
-import { Button, buttonVariants } from "@eido/ui/components/button"
+import Link from "next/link"
+import { Banknote } from "lucide-react"
+import { Button } from "@eido/ui/components/button"
 import {
   Select,
   SelectContent,
@@ -11,127 +11,66 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
-import { ListSkeleton } from "@/components/skeletons"
-import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@eido/ui/components/table"
-import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
-import { cn } from "@eido/ui/lib/utils"
+  BusinessFilter,
+  CardFoot,
+  ListNote,
+  LoadFailed,
+  LoadingRows,
+  LoadMore,
+  OpenButton,
+} from "@/components/list-parts"
+import type { ThingSize } from "@/components/things/context"
+import { ThingRow, ThingRows } from "@/components/things/marks"
+import { useBusinesses } from "@/hooks/use-businesses"
+import { usePages, type PageLoad, type PagesState } from "@/hooks/use-pages"
+import { thingHref } from "@/lib/things"
+import { moreDueText, type FilterEntity } from "@/lib/today-due-soon"
 import {
   formatAmount,
   formatPostedDate,
   formatStoredTimestamp,
-  linkedObligationUrl,
   loadCachedTransactions,
   loadTransactions,
   summarizeTransactions,
   TRANSACTIONS_PAGE_SIZE,
-  transactionsPageUrl,
   type TransactionAccount,
   type TransactionItem,
 } from "@/lib/transactions"
-import { loadEntities, type FilterEntity } from "@/lib/today-due-soon"
 
-export type TransactionsState =
-  | { status: "loading" }
-  | { status: "error" }
-  | { status: "offline" }
-  | {
-      status: "ready"
-      rows: readonly TransactionItem[]
-      nextOffset: number | null
-      /** Loading the next page: idle, in flight, or failed (the rows already shown stay). */
-      more: "idle" | "loading" | "error"
-      /** Set when the displayed rows are read from the device's offline cache. */
-      storedAt?: string
-    }
+const CARD_ROWS = 5
 
-export interface TransactionsViewProps {
-  initialEntity?: string
-  initialAccount?: string
-  now?: Date
+interface Extra {
+  /** Set when the rows are the ones kept on this device, since the Mac could not be asked. */
+  storedAt?: string
 }
 
-function amountClass(amountCents: number): string {
-  return amountCents > 0 ? "text-status-ok" : "text-foreground"
-}
-
-function EntityChip({ name }: { name: string }) {
-  return (
-    <Badge variant="outline" className="px-2 py-0.5 text-xs font-medium">
-      {name}
-    </Badge>
-  )
-}
-
-export function EntityFilter({
-  entities,
-  activeEntity,
-  onSelectEntity,
-}: {
-  entities: readonly FilterEntity[]
-  activeEntity: string
-  onSelectEntity: (entityId: string) => void
-}) {
-  return (
-    <ToggleGroup
-      aria-label="Filter by entity"
-      variant="outline"
-      spacing={1}
-      value={[activeEntity]}
-      onValueChange={(next) => onSelectEntity(next[0] ?? "all")}
-      className="flex-wrap"
-    >
-      <ToggleGroupItem
-        value="all"
-        className="min-h-11 rounded-full px-4 aria-pressed:bg-foreground aria-pressed:text-background"
-      >
-        All entities
-      </ToggleGroupItem>
-      {entities.map((entity) => (
-        <ToggleGroupItem
-          key={entity.id}
-          value={entity.id}
-          className="min-h-11 rounded-full px-4 aria-pressed:bg-foreground aria-pressed:text-background"
-        >
-          {entity.name}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  )
-}
+export type TransactionsState = PagesState<TransactionItem, Extra>
 
 function AccountFilter({
   accounts,
-  activeAccount,
-  onSelectAccount,
+  value,
+  onChange,
 }: {
   accounts: readonly TransactionAccount[]
-  activeAccount: string
-  onSelectAccount: (accountId: string) => void
+  value: string
+  onChange: (accountId: string) => void
 }) {
-  const items = React.useMemo(
-    () => ({
-      all: "All accounts",
-      ...Object.fromEntries(accounts.map((a) => [a.id, a.name])),
-    }),
-    [accounts]
-  )
+  if (accounts.length < 2 && value === "all") return null
+  const items: Record<string, string> = { all: "All accounts" }
+  for (const { id, name } of accounts) items[id] = name
   return (
     <Select
-      value={activeAccount}
+      value={value}
       items={items}
       onValueChange={(next) => {
-        if (typeof next === "string") onSelectAccount(next)
+        if (typeof next === "string") onChange(next)
       }}
     >
-      <SelectTrigger aria-label="Filter by account" className="min-h-11 px-4">
+      <SelectTrigger
+        aria-label="Account"
+        className="min-h-11 max-w-full rounded-full px-4"
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -146,471 +85,259 @@ function AccountFilter({
   )
 }
 
-function TransactionsTable({
-  rows,
-  now,
-}: {
-  rows: readonly TransactionItem[]
-  now: Date
-}) {
-  return (
-    <div className="hidden rounded-lg border border-border md:block">
-      <Table>
-        <TableHeader>
-          <TableRow className="border-b border-border bg-muted/30 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-            <TableHead scope="col" className="px-4 py-3">
-              Date
-            </TableHead>
-            <TableHead scope="col" className="px-4 py-3">
-              Description
-            </TableHead>
-            <TableHead scope="col" className="px-4 py-3 text-right">
-              Amount
-            </TableHead>
-            <TableHead scope="col" className="px-4 py-3">
-              Account
-            </TableHead>
-            <TableHead scope="col" className="px-4 py-3">
-              Entity
-            </TableHead>
-            <TableHead scope="col" className="px-4 py-3">
-              Linked obligation
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.id}>
-              <TableCell className="px-4 py-3 font-medium whitespace-nowrap text-foreground">
-                {formatPostedDate(row.postedAt, now)}
-              </TableCell>
-              <TableCell className="px-4 py-3 whitespace-normal text-foreground">
-                {row.description}
-              </TableCell>
-              <TableCell
-                className={cn(
-                  "px-4 py-3 text-right font-medium whitespace-nowrap tabular-nums",
-                  amountClass(row.amountCents)
-                )}
-              >
-                {formatAmount(row.amountCents, row.currency)}
-              </TableCell>
-              <TableCell className="px-4 py-3 text-muted-foreground">
-                {row.account.name}
-              </TableCell>
-              <TableCell className="px-4 py-3">
-                <EntityChip name={row.entity.name} />
-              </TableCell>
-              <TableCell className="px-4 py-3 whitespace-normal">
-                {row.linkedObligation ? (
-                  <Link
-                    href={linkedObligationUrl(row.linkedObligation.id)}
-                    className="text-foreground underline-offset-4 hover:underline"
-                  >
-                    {row.linkedObligation.action}
-                  </Link>
-                ) : (
-                  <span className="text-muted-foreground">—</span>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
-  )
-}
-
-/** A phone row's two lines; the second ends with the linked obligation when there is one. */
-function TransactionRowContent({
+function TransactionRow({
   row,
   now,
+  full,
 }: {
   row: TransactionItem
   now: Date
+  full: boolean
 }) {
+  const date = formatPostedDate(row.postedAt, now)
   return (
-    <>
-      <div className="flex items-start justify-between gap-3">
-        <span className="min-w-0 text-sm leading-snug font-medium break-words text-foreground">
-          {row.description}
-        </span>
-        <span
-          className={cn(
-            "shrink-0 text-sm font-medium tabular-nums",
-            amountClass(row.amountCents)
-          )}
-        >
+    <li>
+      <ThingRow
+        mark={
+          <Banknote
+            aria-hidden
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        }
+        title={row.description}
+        detail={
+          full ? (
+            <>
+              {`${date} · ${row.account.name} · ${row.entity.name}`}
+              {row.linkedObligation === null ? null : (
+                <>
+                  {" · "}
+                  <Link
+                    href={thingHref("bills", {
+                      obligation: String(row.linkedObligation.id),
+                    })}
+                    className="inline-block py-1 underline underline-offset-4"
+                  >
+                    {row.linkedObligation.action}
+                  </Link>
+                </>
+              )}
+            </>
+          ) : (
+            date
+          )
+        }
+      >
+        <span className="font-medium whitespace-nowrap tabular-nums">
           {formatAmount(row.amountCents, row.currency)}
         </span>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {formatPostedDate(row.postedAt, now)} · {row.entity.name} ·{" "}
-        {row.account.name}
-        {row.linkedObligation ? ` · ${row.linkedObligation.action}` : null}
-      </p>
-    </>
+      </ThingRow>
+    </li>
   )
 }
 
-function TransactionsList({
-  rows,
-  now,
-}: {
-  rows: readonly TransactionItem[]
-  now: Date
-}) {
-  return (
-    <ul className="flex flex-col divide-y divide-border rounded-lg border border-border px-3 md:hidden">
-      {rows.map((row) => (
-        <li key={row.id}>
-          {row.linkedObligation ? (
-            <Link
-              href={linkedObligationUrl(row.linkedObligation.id)}
-              className="flex flex-col gap-1 py-3"
-            >
-              <TransactionRowContent row={row} now={now} />
-            </Link>
-          ) : (
-            <div className="flex flex-col gap-1 py-3">
-              <TransactionRowContent row={row} now={now} />
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-/** The page's content for each state; no filter or fetch logic lives here. */
+/** The list for each state; no filter or fetch logic lives here. */
 export function TransactionsBody({
   state,
-  filtered,
+  size,
+  filters,
   now = new Date(),
   onRetry,
   onLoadMore,
   onClearFilters,
 }: {
   state: TransactionsState
-  /** An entity or account filter is active: an empty list is then "no match", not "no data". */
-  filtered: boolean
+  size: ThingSize
+  /** The filters in use: with one, an empty list is "no match", not "no data". */
+  filters: Readonly<Record<string, string>>
   now?: Date
   onRetry: () => void
   onLoadMore: () => void
   onClearFilters: () => void
 }) {
-  if (state.status === "loading") {
+  const full = size === "full"
+  if (state.status === "loading")
+    return <LoadingRows label="Loading transactions…" rows={full ? 6 : 3} />
+  if (state.status === "error")
     return (
-      <div className="flex flex-col gap-3">
-        <p role="status" className="sr-only">
-          Loading transactions…
-        </p>
-        <ListSkeleton />
-      </div>
+      <LoadFailed
+        message="Couldn't load your transactions."
+        onRetry={onRetry}
+      />
     )
-  }
-  if (state.status === "error") {
+  if (state.status === "offline")
     return (
-      <div
-        className="flex flex-col gap-3 rounded-lg border border-border p-4"
-        data-testid="transactions-error"
-      >
-        <p role="alert" className="text-sm text-destructive">
-          Could not load transactions.
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onRetry}
-          className="min-h-11 self-start"
+      <ListNote>Offline. No transactions are kept on this device.</ListNote>
+    )
+
+  const { rows, nextOffset, extra } = state.page
+  if (rows.length === 0)
+    return Object.keys(filters).length === 0 ? (
+      <ListNote>
+        No transactions yet.{" "}
+        <Link
+          href={thingHref("connections")}
+          className="underline underline-offset-4"
         >
-          Retry
+          Connect a bank
+        </Link>
+      </ListNote>
+    ) : (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ListNote>No transactions with these filters.</ListNote>
+        <Button variant="outline" className="min-h-11" onClick={onClearFilters}>
+          Clear filters
         </Button>
       </div>
     )
-  }
-  if (state.status === "offline") {
-    return (
-      <div
-        className="flex flex-col items-center gap-3 rounded-lg border border-border p-6 text-center"
-        data-testid="transactions-offline"
-      >
-        <p role="status" className="text-sm text-muted-foreground">
-          Offline. Transactions are not stored on this device.
-        </p>
-      </div>
-    )
-  }
-  if (state.rows.length === 0) {
-    return (
-      <div className="flex flex-col items-center gap-3 rounded-lg border border-border p-6 text-center">
-        <p role="status" className="text-sm text-muted-foreground">
-          {filtered
-            ? "No transactions match these filters."
-            : "No transactions yet. Transactions appear here once a bank account is connected."}
-        </p>
-        {filtered ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onClearFilters}
-            className="min-h-11"
-          >
-            Clear filters
-          </Button>
-        ) : null}
-      </div>
-    )
-  }
+
+  const shown = full ? rows : rows.slice(0, CARD_ROWS)
+  const hidden = rows.length - shown.length
   return (
-    <div className="flex flex-col gap-4">
-      {state.storedAt ? (
-        <div
-          className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground"
-          data-testid="transactions-offline-cached"
-        >
-          <span role="status">
-            Offline · Stored {formatStoredTimestamp(state.storedAt)}
-          </span>
-          <Badge
-            variant="outline"
-            className="text-[10px] font-semibold tracking-wider uppercase"
-          >
-            Cached
-          </Badge>
-        </div>
-      ) : null}
-      <TransactionsTable rows={state.rows} now={now} />
-      <TransactionsList rows={state.rows} now={now} />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p role="status" className="text-xs text-muted-foreground">
-          {summarizeTransactions(state.rows, now)}
-        </p>
-        {state.more === "error" ? (
-          <p role="alert" className="text-xs text-destructive">
-            Could not load more transactions.
+    <>
+      {extra.storedAt === undefined ? null : (
+        <ListNote>
+          Offline. Kept {formatStoredTimestamp(extra.storedAt)}.
+        </ListNote>
+      )}
+      <ThingRows aria-label="Transactions">
+        {shown.map((row) => (
+          <TransactionRow key={row.id} row={row} now={now} full={full} />
+        ))}
+      </ThingRows>
+      {full ? (
+        <>
+          <p role="status" className="text-sm text-muted-foreground">
+            {summarizeTransactions(rows, now)}
           </p>
-        ) : null}
-        {state.storedAt === undefined && state.nextOffset !== null ? (
-          <Button
-            variant="outline"
-            onClick={onLoadMore}
-            disabled={state.more === "loading"}
-            className="min-h-11 px-6"
-          >
-            {state.more === "loading" ? "Loading more…" : "Load more"}
-          </Button>
-        ) : null}
-      </div>
-    </div>
+          <LoadMore
+            more={state.more}
+            hasNext={extra.storedAt === undefined && nextOffset !== null}
+            onLoadMore={onLoadMore}
+          />
+        </>
+      ) : (
+        <CardFoot>
+          <OpenButton kind="money" params={filters}>
+            {hidden === 0
+              ? "All transactions"
+              : moreDueText(hidden, nextOffset !== null)}
+          </OpenButton>
+        </CardFoot>
+      )}
+    </>
   )
 }
 
+/** The rows kept on this device, for the filters in use, when the Mac cannot be asked. */
+function keptPage(
+  entity: string,
+  account: string
+): PageLoad<TransactionItem, Extra> {
+  const kept = loadCachedTransactions()
+  if (kept === null || kept.data.transactions.length === 0)
+    return { status: "offline" }
+  return {
+    status: "ok",
+    page: {
+      rows: kept.data.transactions.filter(
+        (row) =>
+          (entity === "all" || row.entity.id === entity) &&
+          (account === "all" || row.account.id === account)
+      ),
+      nextOffset: null,
+      extra: { storedAt: kept.storedAt },
+    },
+  }
+}
+
+/** The businesses of the rows kept on this device, for the filter while core cannot name them. */
+function keptBusinesses(): readonly FilterEntity[] {
+  const rows = loadCachedTransactions()?.data.transactions ?? []
+  return [
+    ...new Map(
+      rows.map(({ entity }): [string, FilterEntity] => [entity.id, entity])
+    ).values(),
+  ]
+}
+
+export interface TransactionsViewProps {
+  initialEntity?: string
+  initialAccount?: string
+  size?: ThingSize
+  now?: Date
+}
+
+/** The bank's transactions, newest first. Read only. */
 export function TransactionsView({
   initialEntity = "all",
   initialAccount = "all",
+  size = "full",
   now = new Date(),
 }: TransactionsViewProps) {
   const [entity, setEntity] = React.useState(initialEntity)
   const [account, setAccount] = React.useState(initialAccount)
-  const [entities, setEntities] = React.useState<FilterEntity[]>([])
-  const [accounts, setAccounts] = React.useState<TransactionAccount[]>([])
-  const [state, setState] = React.useState<TransactionsState>({
-    status: "loading",
-  })
-  const [refreshKey, setRefreshKey] = React.useState(0)
-  const retry = React.useCallback(() => setRefreshKey((k) => k + 1), [])
-  // Rows kept on this device stand in for a failed read, so they are read again too.
-  useRetryOnReturn(
-    state.status === "error" ||
-      state.status === "offline" ||
-      (state.status === "ready" && state.storedAt !== undefined),
-    retry
+  // Kept through a change of filter, so the choice keeps its name while the rows load.
+  const [accounts, setAccounts] = React.useState<readonly TransactionAccount[]>(
+    []
   )
-
-  React.useEffect(() => {
-    const controller = new AbortController()
-    void (async () => {
-      const res = await loadEntities(controller.signal)
-      if (res.status === "ok") {
-        setEntities(res.entities)
-      } else {
-        const cached = loadCachedTransactions()
-        if (cached) {
-          const map = new Map<string, FilterEntity>()
-          for (const t of cached.data.transactions) {
-            if (!map.has(t.entity.id)) {
-              map.set(t.entity.id, {
-                id: t.entity.id,
-                name: t.entity.name,
-                kind: t.entity.tag,
-                tag: t.entity.tag,
-              })
-            }
-          }
-          if (map.size > 0) setEntities(Array.from(map.values()))
-        }
-      }
-    })()
-    return () => controller.abort()
-  }, [refreshKey])
-
-  React.useEffect(() => {
-    const controller = new AbortController()
-    void (async () => {
-      setState({ status: "loading" })
-      const res = await loadTransactions(controller.signal, {
+  const businesses = useBusinesses()
+  const { state, retry, loadMore } = usePages<TransactionItem, Extra>(
+    `${entity} ${account}`,
+    async (offset, signal) => {
+      const result = await loadTransactions(signal, {
         entity,
         account,
         limit: TRANSACTIONS_PAGE_SIZE,
+        offset,
       })
-      if (res.status === "ok") {
-        setAccounts(res.data.accounts)
-        setState({
-          status: "ready",
-          rows: res.data.transactions,
-          nextOffset: res.data.nextOffset,
-          more: "idle",
-        })
-      } else if (res.status === "offline") {
-        const cached = loadCachedTransactions()
-        if (cached && cached.data.transactions.length > 0) {
-          setAccounts(cached.data.accounts)
-          let rows = cached.data.transactions
-          if (entity !== "all") {
-            rows = rows.filter((r) => r.entity.id === entity)
-          }
-          if (account !== "all") {
-            rows = rows.filter((r) => r.account.id === account)
-          }
-          setState({
-            status: "ready",
-            rows,
-            nextOffset: null,
-            more: "idle",
-            storedAt: cached.storedAt,
-          })
-        } else {
-          setState({ status: "offline" })
-        }
-      } else {
-        setState({ status: "error" })
+      if (result.status === "offline" && offset === 0) {
+        setAccounts(loadCachedTransactions()?.data.accounts ?? [])
+        return keptPage(entity, account)
       }
-    })()
-    return () => controller.abort()
-  }, [entity, account, refreshKey])
-
-  const replaceUrl = React.useCallback(
-    (nextEntity: string, nextAccount: string) => {
-      window.history.replaceState(
-        {},
-        "",
-        transactionsPageUrl(nextEntity, nextAccount)
-      )
-    },
-    []
+      if (result.status !== "ok") return result
+      const { transactions, nextOffset } = result.data
+      setAccounts(result.data.accounts)
+      return {
+        status: "ok",
+        page: { rows: transactions, nextOffset, extra: {} },
+      }
+    }
   )
-
-  const selectEntity = (next: string) => {
-    setEntity(next)
-    replaceUrl(next, account)
-  }
-  const selectAccount = (next: string) => {
-    setAccount(next)
-    replaceUrl(entity, next)
-  }
-  const clearFilters = () => {
-    setEntity("all")
-    setAccount("all")
-    replaceUrl("all", "all")
-  }
-
-  const loadMore = async () => {
-    if (state.status !== "ready" || state.nextOffset === null) return
-    if (state.more === "loading") return
-    const { rows, nextOffset } = state
-    setState({ status: "ready", rows, nextOffset, more: "loading" })
-    const res = await loadTransactions(new AbortController().signal, {
-      entity,
-      account,
-      limit: TRANSACTIONS_PAGE_SIZE,
-      offset: nextOffset,
-    })
-    setState(
-      res.status === "ok"
-        ? {
-            status: "ready",
-            rows: [...rows, ...res.data.transactions],
-            nextOffset: res.data.nextOffset,
-            more: "idle",
-          }
-        : { status: "ready", rows, nextOffset, more: "error" }
-    )
-  }
-
+  const stored =
+    state.status === "ready" && state.page.extra.storedAt !== undefined
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Transactions
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Bank transactions by entity. Read only.
-          </p>
+    <div className="@container flex flex-col gap-3">
+      {size === "full" ? (
+        <div className="flex flex-wrap gap-3">
+          <BusinessFilter
+            businesses={
+              stored && businesses.length === 0 ? keptBusinesses() : businesses
+            }
+            value={entity}
+            onChange={setEntity}
+          />
+          <AccountFilter
+            accounts={accounts}
+            value={account}
+            onChange={setAccount}
+          />
         </div>
-        <nav
-          aria-label="Ledger views"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {[
-            { href: "/ledger", label: "Obligations" },
-            { href: "/ledger/replies", label: "Replies owed" },
-            { href: "/ledger/transactions", label: "Transactions" },
-            { href: "/documents", label: "Documents" },
-          ].map(({ href, label }) => {
-            const current = href === "/ledger/transactions"
-            return (
-              <Link
-                key={href}
-                href={href}
-                aria-current={current ? "page" : undefined}
-                className={cn(
-                  buttonVariants({
-                    variant: current ? "secondary" : "ghost",
-                    size: "sm",
-                  }),
-                  "h-8 px-3 text-xs",
-                  href === "/documents" && "md:hidden"
-                )}
-              >
-                {label}
-              </Link>
-            )
-          })}
-        </nav>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <EntityFilter
-          entities={entities}
-          activeEntity={entity}
-          onSelectEntity={selectEntity}
-        />
-        <AccountFilter
-          accounts={accounts}
-          activeAccount={account}
-          onSelectAccount={selectAccount}
-        />
-      </div>
-
+      ) : null}
       <TransactionsBody
         state={state}
-        filtered={entity !== "all" || account !== "all"}
+        size={size}
+        filters={{
+          ...(entity === "all" ? {} : { entity }),
+          ...(account === "all" ? {} : { account }),
+        }}
         now={now}
         onRetry={retry}
-        onLoadMore={() => void loadMore()}
-        onClearFilters={clearFilters}
+        onLoadMore={loadMore}
+        onClearFilters={() => {
+          setEntity("all")
+          setAccount("all")
+        }}
       />
     </div>
   )

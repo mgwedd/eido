@@ -22,10 +22,9 @@ import {
 ).IS_REACT_ACT_ENVIRONMENT = true
 
 const replace = vi.fn()
-let pathname = "/"
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
-  usePathname: () => pathname,
+  usePathname: () => "/",
 }))
 vi.mock("next/link", () => ({
   default: ({
@@ -122,7 +121,9 @@ async function render(ui: React.ReactNode) {
 }
 
 async function type(value: string) {
-  const input = container.querySelector("input")
+  const input = container.querySelector<HTMLInputElement>(
+    "input[autocomplete$='password']"
+  )
   if (input === null) throw new Error("no input")
   await act(async () => {
     // React tracks the value through the instance, so the prototype setter is the way to change it from a test.
@@ -172,7 +173,6 @@ const alertText = () =>
 
 beforeEach(() => {
   replace.mockClear()
-  pathname = "/"
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(NOW)
   container = document.createElement("div")
@@ -191,11 +191,7 @@ afterEach(() => {
 describe("RecoveryKeyCard", () => {
   const onContinue = vi.fn()
   const card = () => (
-    <RecoveryKeyCard
-      recoveryKey={KEY}
-      overline="Set up this device"
-      onContinue={onContinue}
-    />
+    <RecoveryKeyCard recoveryKey={KEY} onContinue={onContinue} />
   )
 
   beforeEach(() => onContinue.mockClear())
@@ -207,11 +203,20 @@ describe("RecoveryKeyCard", () => {
     expect(group?.textContent).toContain("TVWX-YZ01-2345-6789")
     expect(button("Continue")?.disabled).toBe(true)
     await act(async () => {
-      container.querySelector("label")?.click()
+      ;[...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
     })
     expect(button("Continue")?.disabled).toBe(false)
     await click("Continue")
     expect(onContinue).toHaveBeenCalledOnce()
+  })
+
+  it("recommends a password manager, and names none", async () => {
+    await render(card())
+    expect(container.querySelector('[role="note"]')?.textContent).toBe(
+      "You see this key once. If your passkey is in the same password manager, keep a printed copy too."
+    )
   })
 
   it("copies the key and says so", async () => {
@@ -223,6 +228,32 @@ describe("RecoveryKeyCard", () => {
     await click("Copy key")
     expect(writeText).toHaveBeenCalledWith(KEY)
     expect(status()).toBe("Copied")
+  })
+
+  it("is a login a password manager can save, apart from any other on this address", async () => {
+    await render(card())
+    const form = container.querySelector("form")
+    const fields = [...(form?.querySelectorAll("input") ?? [])].map(
+      ({ autocomplete, type, value }) => ({ autocomplete, type, value })
+    )
+    expect(fields).toEqual([
+      { autocomplete: "username", type: "text", value: "eido recovery key" },
+      { autocomplete: "new-password", type: "password", value: KEY },
+    ])
+    await click("Save in password manager")
+    expect(status()).toBe(
+      "Accept the offer to save. If your password manager made none, copy the key and add it there yourself."
+    )
+    await type("something else")
+    expect(
+      form?.querySelector("input[autocomplete$='password']")
+    ).toHaveProperty("value", KEY)
+  })
+
+  it("does not take pressing Save as proof that the key was saved", async () => {
+    await render(card())
+    await click("Save in password manager")
+    expect(button("Continue")?.disabled).toBe(true)
   })
 
   it("points to the file when the browser refuses the clipboard", async () => {
@@ -289,6 +320,24 @@ describe("RecoverView", () => {
     expect(status()).toBe("")
   })
 
+  it("lets a password manager fill the key, and shows it only when asked", async () => {
+    setup(start(() => json(200, recoveryFixtures.pending)))
+    await render(<RecoverView />)
+    const field = () =>
+      container.querySelector("input[autocomplete$='password']")
+    expect(field()?.getAttribute("autocomplete")).toBe("current-password")
+    expect(field()?.hasAttribute("data-1p-ignore")).toBe(false)
+    expect(
+      container.querySelector("input[autocomplete=username]")
+    ).toHaveProperty("value", "eido recovery key")
+    expect(field()?.getAttribute("type")).toBe("password")
+    const toggle = container.querySelector<HTMLButtonElement>(
+      "button[aria-label='Show the key']"
+    )
+    await act(async () => toggle?.click())
+    expect(field()?.getAttribute("type")).toBe("text")
+  })
+
   it("keeps the key out of storage", async () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem")
     setup(start(() => json(200, recoveryFixtures.pending)))
@@ -304,7 +353,9 @@ describe("RecoverView", () => {
     await type(KEY)
     await submit()
     expect(alertText()).toBe("Key not accepted. Check the key and try again.")
-    expect(container.querySelector("input")?.value).toBe(KEY)
+    expect(
+      container.querySelector("input[autocomplete$='password']")
+    ).toHaveProperty("value", KEY)
     expect(button("Start recovery")?.disabled).toBe(false)
   })
 
@@ -342,9 +393,7 @@ describe("RecoverView", () => {
         }),
     })
     await render(<RecoverView />)
-    expect(status()).toBe(
-      "The wait is over. Create a new passkey on this phone."
-    )
+    expect(status()).toBe("The wait is over.")
     // The key is not kept across a reload, so it is asked for again.
     expect(button("Create new passkey")?.disabled).toBe(true)
     await type(KEY)
@@ -355,7 +404,9 @@ describe("RecoverView", () => {
     expect(container.textContent).not.toContain("ABCD")
     expect(replace).not.toHaveBeenCalled()
     await act(async () => {
-      container.querySelector("label")?.click()
+      ;[...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
     })
     await click("Continue")
     expect(replace).toHaveBeenCalledWith("/")
@@ -368,7 +419,7 @@ describe("RecoverView", () => {
         json(200, { ...SIGNED_OUT, recovery: recoveryFixtures.expired }),
     })
     await render(<RecoverView />)
-    expect(status()).toBe("This recovery ran out. Start again with your key.")
+    expect(status()).toBe("Start again with your key.")
     expect(button("Create new passkey")).toBeUndefined()
     await click("Start again")
     expect(container.querySelector("input")).not.toBeNull()
@@ -417,10 +468,27 @@ describe("RecoveryCancelView", () => {
     expect(JSON.parse(bodyText(cancelCall?.[1]))).toMatchObject({
       approval: { id: "cancel-1" },
     })
-    expect(container.textContent).toContain("Recovery cancelled")
+    expect(status()).toBe("The recovery is cancelled.")
     expect(container.querySelector('[role="group"]')?.textContent).toContain(
       "9876-5432-1ZYX-WVTS"
     )
+
+    // Closing the card or changing its size must not lose a key that is shown once.
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render(<RecoveryCancelView />)
+    expect(container.textContent).toContain("9876-5432-1ZYX-WVTS")
+    act(() =>
+      Array.from(container.querySelectorAll("label"))
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
+    )
+    await click("Done")
+    expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
+    act(() => root.unmount())
+    root = createRoot(container)
+    await render(<RecoveryCancelView />)
+    expect(container.textContent).not.toContain("9876-5432-1ZYX-WVTS")
   })
 
   it("keeps the recovery on screen when the gate refuses the cancel", async () => {
@@ -440,7 +508,7 @@ describe("RecoveryCancelView", () => {
   it("says nothing is pending when there is no recovery", async () => {
     setup({ "/passkey/status": () => json(200, SIGNED_IN) })
     await render(<RecoveryCancelView />)
-    expect(status()).toBe("No recovery is pending.")
+    expect(status()).toBe("No one is trying to recover this eido")
     expect(button("Cancel recovery")).toBeUndefined()
   })
 })
@@ -450,21 +518,21 @@ describe("RecoveryBanner", () => {
     "/passkey/status": () => json(200, { ...SIGNED_IN, recovery }),
   })
 
-  it("links a pending recovery to the page that cancels it", async () => {
+  it("links a pending recovery to the card that cancels it", async () => {
     setup(withRecovery(recoveryFixtures.pending))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(alertText()).toContain("Someone started a passkey recovery.")
     expect(container.querySelector("a")?.getAttribute("href")).toBe(
-      "/settings/recovery"
+      "/?open=recovery"
     )
   })
 
   it("says nothing without a pending recovery or once it ran out", async () => {
     setup(withRecovery(undefined))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(container.textContent).toBe("")
     setup(withRecovery(recoveryFixtures.expired))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open={false} />)
     expect(container.textContent).toBe("")
   })
 
@@ -478,7 +546,7 @@ describe("RecoveryBanner", () => {
           await vi.advanceTimersByTimeAsync(ms)
         })
       await act(async () => {
-        root.render(<RecoveryBanner />)
+        root.render(<RecoveryBanner open={false} />)
         await vi.advanceTimersByTimeAsync(0)
       })
       await later(60_000)
@@ -500,10 +568,9 @@ describe("RecoveryBanner", () => {
     }
   })
 
-  it("stays out of the way on the recovery page itself", async () => {
-    pathname = "/settings/recovery"
+  it("stays out of the way while the Recovery card is open", async () => {
     setup(withRecovery(recoveryFixtures.pending))
-    await render(<RecoveryBanner />)
+    await render(<RecoveryBanner open />)
     expect(container.textContent).toBe("")
   })
 })

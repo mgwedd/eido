@@ -5,6 +5,7 @@ import {
 } from "@eido/schemas"
 import { allowedCredentials, fromBase64url } from "@/lib/approval/challenge"
 import { toAssertion } from "@/lib/approval/sign"
+import { getPasskey } from "@/lib/auth/passkey"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 
 /** `GET /auth/step-up`: when the step-up on this session ends, or null when there is none. */
@@ -42,7 +43,7 @@ export async function stepUp(): Promise<StepUpOutcome> {
   if (options.kind !== "ok") return options
   let credential: Credential | null
   try {
-    credential = await navigator.credentials.get({
+    credential = await getPasskey({
       publicKey: {
         challenge: fromBase64url(options.value.challenge).buffer as ArrayBuffer,
         rpId: options.value.rpId,

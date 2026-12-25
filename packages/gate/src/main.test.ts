@@ -78,6 +78,8 @@ import {
 } from "./internal/test-fixtures"
 import { reloadPolicy } from "./internal/runtime"
 import { validateGatePrepareApproval } from "@eido/schemas"
+import type { WorkAccess } from "./internal/assistant/work"
+import { createAssistantWorkClient } from "./internal/work-client"
 import { FileVault } from "./internal/vault/file-vault"
 import { InMemoryVault } from "./internal/vault/vault"
 import { vapidPublicKey } from "./internal/push-crypto"
@@ -216,7 +218,7 @@ describe("gateConfig", () => {
       sha256: "a".repeat(64),
     })
   })
-  it("takes the Proton Pass CLI and its pin together, and only with a vault", () => {
+  it("takes a password manager's command and its pin together, and only with a vault", () => {
     const base = {
       EIDO_GATE_DATA_DIR: "/d",
       EIDO_GATE_SOCKET: "/d/gate.sock",
@@ -228,7 +230,25 @@ describe("gateConfig", () => {
     expect(() => gateConfig(base)).toThrow("must be set together")
     expect(() =>
       gateConfig({ ...base, EIDO_PASS_CLI_SHA256: "a".repeat(64) })
-    ).toThrow("needs a configured gate vault")
+    ).toThrow("EIDO_PASS_CLI_PATH needs a configured gate vault")
+    const vault = {
+      ...base,
+      EIDO_PASS_CLI_PATH: "",
+      EIDO_OP_CLI_PATH: "/opt/op",
+      EIDO_OP_CLI_SHA256: "b".repeat(64),
+      EIDO_DEV_VAULT: "1",
+      EIDO_GATE_VAULT_FILE: "/d/vault",
+      EIDO_BWS_SERVER_URL: "https://vault.bitwarden.eu",
+    }
+    expect(gateConfig(vault)).toMatchObject({
+      passCommands: {
+        onepassword: { path: "/opt/op", sha256: "b".repeat(64) },
+      },
+      bitwardenServerUrl: "https://vault.bitwarden.eu",
+    })
+    expect(() =>
+      gateConfig({ ...vault, EIDO_BWS_SERVER_URL: "http://example.invalid" })
+    ).toThrow("must be https")
   })
   it("takes the Google daily request budget from EIDO_GOOGLE_DAILY_REQUESTS and rejects anything but a positive integer", () => {
     const base = {
@@ -707,6 +727,28 @@ describe("Web Push configuration", () => {
   })
 })
 
+describe.skipIf(process.platform === "win32")("the work channel", () => {
+  it("tells a core that just started the rules in force and the owner's private words", async () => {
+    const vaultPath = join(dir, "assistant-vault.json")
+    const c: GateConfig = {
+      ...config(),
+      vault: { kind: "file", path: vaultPath, devFlag: true },
+      assistant: { host: "127.0.0.1", port: 9, surfaces: ["status"] },
+    }
+    const gate = await runGate(c)
+    const told: WorkAccess[] = []
+    const client = createAssistantWorkClient({
+      socketPath: c.socketPath,
+      onAccess: (access) => told.push(access),
+    })
+    expect(await client.next()).toEqual([])
+    expect(told).toHaveLength(1)
+    expect(told[0]?.layers[0]?.dial).toBe(0)
+    expect(told[0]?.terms.map(({ subject }) => subject)).toContain("health")
+    await gate.close()
+  }, 60_000)
+})
+
 describe("assistant relay configuration (#1186)", () => {
   const BASE = {
     EIDO_GATE_DATA_DIR: "/d",
@@ -730,7 +772,7 @@ describe("assistant relay configuration (#1186)", () => {
     ).toThrow("The assistant relay needs EIDO_GATE_KEYCHAIN_PATH")
   })
 
-  it("leaves every surface to the signed access table by default and narrows to the ones named", () => {
+  it("leaves every surface to the access rules by default and narrows to the ones named", () => {
     expect(
       gateConfig({
         ...BASE,
@@ -750,6 +792,7 @@ describe("assistant relay configuration (#1186)", () => {
         "replies",
         "answers",
         "email",
+        "look",
       ],
     })
     expect(
@@ -952,23 +995,35 @@ describe("runGate", () => {
     expect(copies(c.dataDir)).toEqual([])
   }, 60_000)
 
-  it("starts with Proton Pass off when its CLI no longer has the pinned bytes, and removes the copy it runs", async () => {
+  it("starts with a password manager off when its command no longer has the pinned bytes, and removes the copies it runs", async () => {
     const source = join(realpathSync.native(dir), "pass-cli")
     writeFileSync(source, "synthetic cli bytes", { mode: 0o700 })
-    const passCli = {
-      path: source,
-      sha256: createHash("sha256").update("synthetic cli bytes").digest("hex"),
+    const other = join(realpathSync.native(dir), "op")
+    writeFileSync(other, "synthetic op bytes", { mode: 0o700 })
+    const pinned = (path: string, bytes: string) => ({
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    })
+    const c: GateConfig = {
+      ...config(),
+      passCommands: {
+        proton_pass: pinned(source, "synthetic cli bytes"),
+        onepassword: pinned(other, "synthetic op bytes"),
+      },
     }
-    const c: GateConfig = { ...config(), passCli }
     const copies = () => readdirSync(join(c.dataDir, "proton-pass", "bin"))
+    const others = () => readdirSync(join(c.dataDir, "onepassword", "bin"))
     const gate = await runGate(c)
     expect(copies()).toHaveLength(1)
+    expect(others()).toHaveLength(1)
     await gate.close()
     expect(copies()).toEqual([])
+    expect(others()).toEqual([])
 
     writeFileSync(source, "an update of the cli")
     const again = await runGate(c)
     expect(copies()).toEqual([])
+    expect(others()).toHaveLength(1)
     await again.close()
   }, 60_000)
 

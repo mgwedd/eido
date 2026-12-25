@@ -8,7 +8,6 @@ import {
   checkProfileForm,
   createEntity,
   inUseMessage,
-  initialOf,
   loadProfilePage,
   removeEntity,
   saveDefaultEntity,
@@ -17,6 +16,7 @@ import {
   unassignAccount,
   updateEntity,
 } from "../lib/profile"
+import { connector } from "./fixtures/connections"
 import {
   calendarAccount,
   calendarToRental,
@@ -104,7 +104,7 @@ describe("form checks", () => {
       checkProfileForm({ displayName: " ", timezone: "", signature: "" })
     ).toEqual({
       displayName: "Enter a name.",
-      timezone: "Choose a timezone from the list.",
+      timezone: "Choose a time zone from the list.",
     })
   })
 })
@@ -125,7 +125,7 @@ describe("mutations", () => {
     expect(await saveProfile({ timezone: "Mars/Base" })).toEqual({
       status: "invalid",
       errors: {
-        timezone: "Choose a timezone from the list.",
+        timezone: "Choose a time zone from the list.",
         address: "This address is already listed.",
       },
     })
@@ -142,11 +142,11 @@ describe("mutations", () => {
       await createEntity({ kind: "company", name: "A", tag: "T" })
     ).toEqual({
       status: "invalid",
-      errors: { tag: "Another entity uses this tag." },
+      errors: { tag: "Another business uses this tag." },
     })
     expect(await updateEntity("x", { name: "A", tag: "T" })).toEqual({
       status: "invalid",
-      errors: { name: "Another entity uses this name." },
+      errors: { name: "Another business uses this name." },
     })
   })
 
@@ -240,8 +240,10 @@ describe("loadProfilePage", () => {
     "GET /default-entity": () => Response.json({ entityId: rental.id }),
     "GET /connectors/accounts": () =>
       Response.json({ accounts: [gmailAccount] }),
-    "GET /connectors/send-from": () =>
-      Response.json({ address: "a@x.invalid" }),
+    "GET /api/gate/connector-settings": () =>
+      Response.json({
+        connectors: [connector("gmail", { accountEmail: "a@x.invalid" })],
+      }),
   }
 
   test("returns what core served", async () => {
@@ -254,7 +256,7 @@ describe("loadProfilePage", () => {
         assignments: [gmailToPersonal],
         defaultEntityId: rental.id,
         accounts: [gmailAccount],
-        sendFrom: "a@x.invalid",
+        sendsFrom: [{ name: "Gmail", address: "a@x.invalid" }],
       },
     })
   })
@@ -280,12 +282,12 @@ describe("loadProfilePage", () => {
       ...ok,
       "GET /connectors/accounts": () =>
         failure(503, { code: "gate_unavailable", message: "x" }),
-      "GET /connectors/send-from": () =>
+      "GET /api/gate/connector-settings": () =>
         failure(500, { code: "internal", message: "x" }),
     })
     const load = await loadProfilePage(new AbortController().signal)
     expect(load.status === "ready" && load.data.accounts).toBeNull()
-    expect(load.status === "ready" && load.data.sendFrom).toBeUndefined()
+    expect(load.status === "ready" && load.data.sendsFrom).toBeNull()
   })
 
   test("an unreadable default entity leaves the page usable and marked unavailable", async () => {
@@ -314,15 +316,6 @@ describe("loadProfilePage", () => {
     })
     const load = await loadProfilePage(new AbortController().signal)
     expect(load.status === "ready" && load.data.defaultEntityId).toBeNull()
-  })
-
-  test("an unconfigured Proton keeps a null send-from", async () => {
-    core({
-      ...ok,
-      "GET /connectors/send-from": () => Response.json({ address: null }),
-    })
-    const load = await loadProfilePage(new AbortController().signal)
-    expect(load.status === "ready" && load.data.sendFrom).toBeNull()
   })
 })
 
@@ -423,10 +416,5 @@ describe("what the page shows", () => {
     expect(zones).toContain("UTC")
     expect(zones).toContain("Etc/Odd")
     expect(zones).toEqual([...zones].sort((a, b) => a.localeCompare(b)))
-  })
-
-  test("initialOf takes the first character, upper-cased", () => {
-    expect(initialOf("  sam")).toBe("S")
-    expect(initialOf("")).toBe("?")
   })
 })

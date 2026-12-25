@@ -24,14 +24,9 @@ function ForbiddenView({ reason }: { reason: ForbiddenReason | null }) {
       <p className="text-sm font-semibold tracking-wide">Eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
-          <header className="flex flex-col gap-1.5">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              403
-            </p>
-            <h1 className="text-xl font-semibold tracking-tight">
-              You don&apos;t have access
-            </h1>
-          </header>
+          <h1 className="text-xl font-semibold tracking-tight">
+            You don&apos;t have access
+          </h1>
           <Alert variant="destructive">
             <AlertDescription>
               {reason === null ? GENERIC : MESSAGES[reason]}

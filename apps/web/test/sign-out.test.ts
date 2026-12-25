@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { performSignOut } from "@/lib/auth/sign-out"
+import { interceptSignOut, performSignOut } from "@/lib/auth/sign-out"
 import { TRANSACTIONS_CACHE_KEY } from "@/lib/transactions"
 
 describe("performSignOut", () => {
@@ -75,6 +75,24 @@ describe("performSignOut", () => {
 
     await performSignOut()
 
+    expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
+  })
+})
+
+describe("interceptSignOut", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it("follows the link with Auth0 on, with nothing of the session left in this browser", () => {
+    vi.stubEnv("NEXT_PUBLIC_AUTH0_ENABLED", "true")
+    window.localStorage.setItem(TRANSACTIONS_CACHE_KEY, "{}")
+    const preventDefault = vi.fn()
+
+    interceptSignOut({ preventDefault })
+
+    expect(preventDefault).not.toHaveBeenCalled()
     expect(window.localStorage.getItem(TRANSACTIONS_CACHE_KEY)).toBeNull()
   })
 })

@@ -113,16 +113,9 @@ private struct StepView: View {
     }
 
     private var buttons: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                back
-                Spacer(minLength: 8)
-                onward
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                onward
-                back
-            }
+        RowOrStack(spacing: 24, stackSpacing: 8, spreads: true, lastOnTop: true) {
+            back
+            RowOrStack(spacing: 8, stackSpacing: 8) { onward }
         }
         .disabled(model.isRecording)
     }

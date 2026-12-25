@@ -157,27 +157,70 @@ enum BatchRules {
         return reaching == 0 ? start : "\(start). \(reaching == 1 ? "1 reaches" : "\(reaching) reach") other people"
     }
 
-    static func refusal(_ reason: String?, name: String?, tapped: Bool = false) -> String {
-        let why = switch reason {
-        case "duplicate": "One of them was in the list twice."
-        case "not_found": "One of them is no longer waiting."
-        case "not_pending": "One of them was already decided, or your rules no longer let it be done."
-        case "stale": "One of them was opened again after you read it. Read them again."
-        case "changed" where tapped: "One of them changed since you read it. Read them again."
-        case "changed": "One of them was no longer what eido was going to do, so eido took it back."
-        case "ineligible": "One of them can only be approved on its own."
-        default: "Eido refused the approval."
+    static func refusal(_ reason: String?, name: String?) -> String {
+        [
+            reason == "duplicate" ? "One of them was in the list twice." : "Eido refused the approval.",
+            name.map { "It was \u{201C}\($0)\u{201D}." }, "Nothing was approved.",
+        ].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// "Order rope changed, so nothing was approved yet."
+    static func stopped(_ name: String, _ why: BatchStop.Why) -> String {
+        let what = switch why {
+        case .changed: "changed"
+        case .reopened: "was opened somewhere else"
+        case .gone: "is no longer waiting"
+        case .alone: "has to be approved on its own"
         }
-        return [why, name.map { "It was \u{201C}\($0)\u{201D}." }, "Nothing was approved."]
-            .compactMap { $0 }.joined(separator: " ")
+        return "\(name) \(what), so nothing was approved yet."
     }
 
     static let unconfirmed =
         "No answer came back, so these may or may not be approved. Check the list and What eido did before you try again. Nothing runs twice."
 }
 
+/// The one proposal that stopped the others of a batch, while those can still go without it.
+struct BatchStop: Error, Equatable, Sendable {
+    enum Why: Sendable {
+        case changed, reopened, gone, alone
+
+        /// Nil when the gate's reason is about no one proposal.
+        init?(reason: String?) {
+            switch reason {
+            case "changed": self = .changed
+            case "stale": self = .reopened
+            case "not_pending", "not_found": self = .gone
+            case "ineligible": self = .alone
+            default: return nil
+            }
+        }
+    }
+
+    /// The id it was read under.
+    let id: String
+    let why: Why
+    /// The id to read it by as it is now. Nil when it can't go with the others any more.
+    var look: String?
+
+    /// What became of it, from the list as it is now, or nil when that does not say. An edit makes a
+    /// new proposal in place of the old one, so one that is gone may only have changed. The gate does
+    /// not always name it: then it is the first that no longer waits.
+    static func find(among ids: [String], named: String?, why: Why, in waiting: [WaitingItem]?) -> BatchStop? {
+        guard let waiting else {
+            return named.map { BatchStop(id: $0, why: why, look: why == .changed || why == .reopened ? $0 : nil) }
+        }
+        let missing = ids.first { id in !waiting.contains { $0.id == id } }
+        guard let id = named ?? missing else { return nil }
+        let edited = waiting.first { $0.editedFrom == id }
+        guard let now = edited ?? waiting.first(where: { $0.id == id }) else { return BatchStop(id: id, why: .gone) }
+        guard why != .alone, now.batchEligible == true else { return BatchStop(id: id, why: .alone) }
+        return BatchStop(id: id, why: edited == nil && why == .reopened ? .reopened : .changed, look: now.id)
+    }
+}
+
 /// Several proposals approved with one Face ID, or one tap when each needs only that: choose, read
-/// each in full, approve, see each result. Either all are approved or none is.
+/// each in full, approve, see each result. Either all are approved or none is. One that changed
+/// meanwhile is named, and the others can go without it.
 @MainActor
 @Observable
 final class ApprovalBatchModel {
@@ -201,6 +244,14 @@ final class ApprovalBatchModel {
     private(set) var phase = Phase.choosing
     private(set) var chosen: Set<String> = []
     private(set) var notice: String?
+    /// What stopped the last try, while the others can still go.
+    private(set) var stop: BatchStop?
+    /// The one that is shown again as it is now.
+    private(set) var renewed: String?
+    /// What was left out and still waits.
+    private(set) var left: [Read] = []
+    /// A try was made, so Face ID asked for again needs a fresh nonce for each.
+    private var isRepeat = false
 
     private let approver: Approver
     private let changed: @MainActor () -> Void
@@ -236,18 +287,21 @@ final class ApprovalBatchModel {
         phase == .choosing && (BatchRules.least...BatchRules.most).contains(selection(in: items).count)
     }
 
+    /// What approving now covers: everything that was read, without the one that stopped it.
+    var going: [Read] {
+        switch phase {
+        case .reading(let reads), .signing(let reads): reads.filter { $0.id != stop?.id }
+        default: []
+        }
+    }
+
     var canApprove: Bool {
-        guard case .reading(let reads) = phase else { return false }
-        return reads.count >= BatchRules.least && pause.isOver
+        guard case .reading = phase else { return false }
+        return !going.isEmpty && pause.isOver
     }
 
     /// One signature covers them all unless a tap is enough for each.
-    var needsFace: Bool {
-        switch phase {
-        case .reading(let reads), .signing(let reads): Self.needsFace(reads)
-        default: true
-        }
-    }
+    var needsFace: Bool { Self.needsFace(going) }
 
     private static func needsFace(_ reads: [Read]) -> Bool { reads.contains { $0.approval.needsFace } }
 
@@ -266,6 +320,10 @@ final class ApprovalBatchModel {
     func backToChoosing() {
         guard case .reading = phase else { return }
         notice = nil
+        stop = nil
+        renewed = nil
+        left = []
+        isRepeat = false
         phase = .choosing
     }
 
@@ -308,50 +366,152 @@ final class ApprovalBatchModel {
         phase = .choosing
     }
 
-    /// One Face ID over all of them, or none when a tap is enough for each. Sent once.
+    /// One Face ID over all of them, or none when a tap is enough for each. Each try is sent once.
     func approve() async {
-        guard canApprove, case .reading(let reads) = phase else { return }
+        guard canApprove, case .reading(let all) = phase else { return }
+        let seen = going
+        if let stop, stop.why != .gone { left += all.filter { $0.id == stop.id } }
+        let isAgain = isRepeat
+        isRepeat = true
         notice = nil
-        phase = .signing(reads)
-        let approvals = reads.map(\.approval)
-        let needsFace = Self.needsFace(reads)
-        var assertion: DeviceAssertion?
-        if needsFace {
-            do {
-                assertion = try await approver.signer.sign(
-                    challenge: CheckedApproval.batchChallenge(approvals), reason: BatchRules.faceReason(reads.map(\.content)))
-            } catch {
-                notice = ApprovalProblem(error).message
-                phase = .reading(reads)
-                return
-            }
-        }
+        stop = nil
+        renewed = nil
+        phase = .signing(seen)
         do {
-            let results: [BatchResult]
-            if let assertion {
-                results = try await approver.gate.decide(BatchDecisionBody(
-                    items: approvals.map { BatchDecisionBody.Item(intentId: $0.intentId, nonce: $0.prepared.nonce) },
-                    assertion: assertion))
-            } else {
-                results = try await approver.gate.tap(BatchTapBody(
-                    items: approvals.map { BatchTapBody.Item(intentId: $0.intentId, payloadHash: $0.payloadHash) }))
-            }
+            let reads = isAgain && Self.needsFace(seen) ? try await prepared(again: seen) : seen
+            let results = try await send(reads)
+            chosen = []
             phase = .done(reads, results)
-        } catch BatchProblem.refused(let reason, let intentId) {
-            if await refused() { return }
-            let title = reads.first { $0.id == intentId }?.content.title
-            phase = .stopped(BatchRules.refusal(reason, name: title, tapped: !needsFace))
+            changed()
         } catch {
-            phase = .stopped(BatchRules.unconfirmed)
+            await settle(error, seen)
         }
+    }
+
+    private func send(_ reads: [Read]) async throws -> [BatchResult] {
+        let approvals = reads.map(\.approval)
+        guard Self.needsFace(reads) else {
+            return try await approver.gate.tap(BatchTapBody(
+                items: approvals.map { BatchTapBody.Item(intentId: $0.intentId, payloadHash: $0.payloadHash) }))
+        }
+        if reads.count == 1, let only = reads.first { return [try await sendAlone(only)] }
+        let assertion = try await approver.signer.sign(
+            challenge: CheckedApproval.batchChallenge(approvals), reason: BatchRules.faceReason(reads.map(\.content)))
+        return try await approver.gate.decide(BatchDecisionBody(
+            items: approvals.map { BatchDecisionBody.Item(intentId: $0.intentId, nonce: $0.prepared.nonce) },
+            assertion: assertion))
+    }
+
+    /// The only one left is approved like any other on its own, and refused in a batch's words.
+    private func sendAlone(_ read: Read) async throws -> BatchResult {
+        do {
+            let result = try await approver.approve(read.approval, reason: read.content.faceReason)
+            return BatchResult(intentId: read.id, execution: result.execution?.rawValue)
+        } catch let problem as ApprovalProblem {
+            switch problem {
+            case .unconfirmed: throw BatchProblem.unconfirmed
+            case .changed: throw BatchProblem.refused(reason: "changed", intentId: read.id)
+            case .alreadyDecided, .notFound, .closed:
+                throw BatchProblem.refused(reason: "not_pending", intentId: read.id)
+            default: throw BatchProblem.refused(reason: nil, intentId: read.id)
+            }
+        }
+    }
+
+    /// The same ones prepared once more. Each has to be word for word what was read.
+    private func prepared(again seen: [Read]) async throws -> [Read] {
+        var fresh: [Read] = []
+        for read in seen {
+            do {
+                let approval = try await approver.prepare(read.id)
+                guard approval.payloadHash == read.approval.payloadHash else { throw ApprovalProblem.changed }
+                fresh.append(Read(approval: approval, content: read.content))
+            } catch {
+                switch ApprovalModel.problem(error) {
+                case .changed, .unreadable: throw BatchStop(id: read.id, why: .changed)
+                case .alreadyDecided, .notFound: throw BatchStop(id: read.id, why: .gone)
+                case let problem: throw problem
+                }
+            }
+        }
+        return fresh
+    }
+
+    /// What a try that did not go through leaves the owner with.
+    private func settle(_ error: any Error, _ seen: [Read]) async {
+        switch error {
+        case let stop as BatchStop: await halt(seen, named: stop.id, why: stop.why)
+        case BatchProblem.refused(let reason, let intentId):
+            if await refused() { return }
+            if let why = BatchStop.Why(reason: reason) {
+                await halt(seen, named: intentId, why: why)
+            } else {
+                finish(BatchRules.refusal(reason, name: seen.first { $0.id == intentId }?.content.title))
+            }
+        case BatchProblem.unconfirmed: finish(BatchRules.unconfirmed)
+        default:
+            // Nothing was sent.
+            let problem = ApprovalProblem(error)
+            if problem == .refused, await refused() { return }
+            notice = problem.message
+            phase = .reading(seen)
+        }
+    }
+
+    /// One of them stopped the rest. The list, read again, says what became of it.
+    private func halt(_ seen: [Read], named: String?, why: BatchStop.Why) async {
+        let waiting = try? await approver.gate.waitingApprovals()
+        guard let found = BatchStop.find(among: seen.map(\.id), named: named, why: why, in: waiting) else {
+            return finish(BatchRules.refusal(nil, name: nil))
+        }
+        if let now = found.look { chosen.insert(now) }
+        stop = found
+        pause.start()
+        phase = .reading(seen)
+        changed()
+    }
+
+    private func finish(_ why: String) {
+        phase = .stopped(why)
         chosen = []
         changed()
+    }
+
+    /// Reads the one that stopped the others again and shows it as it is now, in its place.
+    func look() async {
+        guard let stop, let now = stop.look, case .reading(let reads) = phase else { return }
+        notice = nil
+        phase = .signing(reads)
+        do {
+            let approval = try await approver.prepare(now)
+            if approval.prepared.injection == nil, let content = ApprovalContent(approval, clock: clock()),
+               content.message?.original == nil {
+                self.stop = nil
+                renewed = now
+                pause.start()
+                phase = .reading(reads.map { $0.id == stop.id ? Read(approval: approval, content: content) : $0 })
+                return
+            }
+            self.stop = BatchStop(id: stop.id, why: .alone)
+        } catch {
+            let problem = ApprovalModel.problem(error)
+            if problem == .refused, await refused() { return }
+            if problem == .alreadyDecided || problem == .notFound {
+                self.stop = BatchStop(id: stop.id, why: .gone)
+                changed()
+            } else {
+                notice = ApprovalModel.readingMessage(problem)
+            }
+        }
+        phase = .reading(reads)
     }
 
     /// Chooses again after a batch that stopped.
     func restart() {
         guard case .stopped = phase else { return }
         notice = nil
+        left = []
+        isRepeat = false
         phase = .choosing
     }
 }

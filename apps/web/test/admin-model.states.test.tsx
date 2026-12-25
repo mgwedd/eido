@@ -31,29 +31,17 @@ describeStates("Admin Model", [
     state: "populated",
     render: body({ status: "ready", list: modelList, tasks: [] }),
     role: "status",
-    message: "3 model profiles",
+    message: "3 models",
   },
   {
-    state: "empty, heading",
+    state: "no models",
     render: body({
       status: "ready",
       list: { active: gemma.id, profiles: [] },
       tasks: [],
     }),
     role: "status",
-    selector: '[role="status"] h2',
-    message: "No model profiles",
-  },
-  {
-    state: "empty, text",
-    render: body({
-      status: "ready",
-      list: { active: gemma.id, profiles: [] },
-      tasks: [],
-    }),
-    role: "status",
-    selector: '[role="status"] p',
-    message: "The model lock lists none. On the Mac, run pnpm stack:setup.",
+    message: "No models are set up. On the Mac, run pnpm stack:setup.",
   },
   {
     state: "fetching",
@@ -85,15 +73,14 @@ describeStates("Admin Model", [
       switching: qwen.id,
     }),
     role: "status",
-    message:
-      "Switching to qwen3.6-35b-a3b. llama restarts; Ask waits until it answers.",
+    message: "Switching to Qwen3.6 35B A3B. Questions wait until it answers.",
   },
   {
     state: "supervisor down",
     render: body({ status: "supervisor-down" }),
     role: "alert",
     message:
-      "The stack supervisor is not answering. Start, Stop, Restart and the checks are hidden until it answers. On the Mac, run pnpm stack:status.",
+      "eido cannot start, stop or change its parts right now. On the Mac, run pnpm stack:status.",
   },
   {
     state: "error",
@@ -113,9 +100,11 @@ describeStates("Admin Model", [
       status: "ready",
       list: { active: gemma.id, profiles: [gemma, gptOss] },
       tasks: [],
-      notice: "Another stack job is running. Try again when it finishes.",
+      notice:
+        "Something else is starting or stopping. Try again when it finishes.",
     }),
     role: "alert",
-    message: "Another stack job is running. Try again when it finishes.",
+    message:
+      "Something else is starting or stopping. Try again when it finishes.",
   },
 ])

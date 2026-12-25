@@ -217,20 +217,20 @@ private struct PreparedReplyView: View {
                 Text("Written before the newest message.").font(.subheadline).foregroundStyle(Palette.waiting)
             }
             ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
-                Text(verbatim: fact).font(.subheadline).foregroundStyle(Palette.secondary)
+                Text(verbatim: ApprovalText.line(fact)).font(.subheadline).foregroundStyle(Palette.secondary)
             }
             ForEach(Array(prepared.options.enumerated()), id: \.offset) { index, option in
                 Button { pick(index, option) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: choice == index ? "largecircle.fill.circle" : "circle")
                             .foregroundStyle(Palette.muted)
-                        Text(verbatim: option.outcome).foregroundStyle(Palette.ink).multilineTextAlignment(.leading)
+                        Text(verbatim: ApprovalText.line(option.outcome)).foregroundStyle(Palette.ink).multilineTextAlignment(.leading)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.press)
-                .accessibilityLabel(option.outcome)
+                .accessibilityLabel(ApprovalText.line(option.outcome))
                 .accessibilityAddTraits(choice == index ? [.isButton, .isSelected] : .isButton)
             }
             if choice != nil { editor }
@@ -250,6 +250,7 @@ private struct PreparedReplyView: View {
             .background(Palette.control, in: RoundedRectangle(cornerRadius: 12))
             .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.controlBorder) }
             .accessibilityLabel("Your reply")
+        UnseenNote(text: text)
         if text.contains("[[") || text.contains("]]") {
             Text(verbatim: "Fill in or remove what is in [[brackets]].").font(.subheadline).foregroundStyle(Palette.waiting)
         }
@@ -268,7 +269,8 @@ private struct PreparedReplyView: View {
 
     private func pick(_ index: Int, _ option: PreparedReply.Option) {
         choice = index
-        text = option.body
+        // A model wrote it, and a box can't show what is invisible, so none of that gets in.
+        text = ApprovalText.withoutUnseen(option.body)
     }
 }
 
@@ -326,10 +328,7 @@ private struct RowActions<Actions: View>: View {
     }
 
     private var buttons: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { actions }
-            VStack(alignment: .leading, spacing: 8) { actions }
-        }
+        RowOrStack(spacing: 8, stackSpacing: 8) { actions }
     }
 
     private func busy(_ words: String) -> some View {

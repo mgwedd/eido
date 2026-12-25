@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
+import { join, relative, sep } from "node:path"
 
 export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
@@ -61,6 +62,313 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/vault/authorized-call.test.ts",
     "invariant: revoked grant disables and audits the connector without retry",
   ],
+  // The promises no access setting can break (ADR 0023). First what decides, which the gate, core and
+  // the screens share.
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: a kind anyone can put themselves in only ever closes",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: never lets a step go without asking, and can hold one back",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: a layer nobody signed never lets more through",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: a second layer only ever takes access away",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: a topic too weak to open never lets more through than no topic",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: an edition that has shipped never changes",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: rules from an edition this eido does not have open nothing",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: each setting gives everyone at least what the one before gave",
+  ],
+  [
+    "packages/schemas/src/access/decide.test.ts",
+    "invariant: a change that opens anything anywhere is called wider",
+  ],
+  [
+    "packages/schemas/src/access/groups.test.ts",
+    "invariant: a layer nobody signed cannot put more people in a group",
+  ],
+  [
+    "packages/schemas/src/access/groups.test.ts",
+    "invariant: a topic nobody judged can only take away",
+  ],
+  [
+    "packages/schemas/src/access/groups.test.ts",
+    "invariant: opens nothing when eido cannot tell",
+  ],
+  [
+    "packages/schemas/src/access/review.test.ts",
+    "invariant: changes nothing for anyone when nothing is picked",
+  ],
+  [
+    "packages/schemas/src/access/review.test.ts",
+    "invariant: opens what was picked and nothing else",
+  ],
+  [
+    "packages/schemas/src/access/mask.test.ts",
+    "invariant: passwords and codes are hidden whatever the owner set",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: never gives the text itself in place of a summary that is missing",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: hides a code that only the subject calls one",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: cutting a summary never leaves a code without the words that hide it",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: everything others see, or that cannot be undone, is signed",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: signs anything else whose material tried to give orders",
+  ],
+  [
+    "packages/schemas/src/access/view.test.ts",
+    "invariant: the assistant runs nothing unasked but to-dos and emails that pass the checks",
+  ],
+  // What core counts as written by the owner, since that can open an agent's reading.
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: never makes its recipient someone the owner wrote to, known by %s",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: leaves unknown who was written to before the gate said which those are",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: leaves unknown who a mail went to that came in after the gate last said",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: could be any mail of that day when %s",
+  ],
+  // What a summary is written from.
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: takes out what is hidden from a reader before the model reads the item",
+  ],
+  [
+    "packages/core/src/access/ahead.test.ts",
+    "invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: drops what the model wrote when the owner hid more while it was writing",
+  ],
+  // Then what the gate makes of it.
+  [
+    "packages/gate/src/internal/assistant/email.test.ts",
+    "invariant: names every email that went without the owner's passkey",
+  ],
+  [
+    "packages/gate/src/internal/access/layers.test.ts",
+    "invariant: opening access takes the owner's passkey",
+  ],
+  [
+    "packages/gate/src/internal/access/layers.test.ts",
+    "invariant: closing never takes a passkey",
+  ],
+  [
+    "packages/gate/src/internal/access/layers.test.ts",
+    "invariant: a database changed behind the gate opens nothing",
+  ],
+  [
+    "packages/gate/src/internal/access/routes.test.ts",
+    "invariant: a session without the passkey opens nothing",
+  ],
+  [
+    "packages/gate/src/internal/access/first-rules.test.ts",
+    "invariant: the update never lets anyone do or see what the owner had refused",
+  ],
+  [
+    "packages/gate/src/internal/access/migration.test.ts",
+    "invariant: the update opens nothing for anyone",
+  ],
+  [
+    "packages/gate/src/internal/access/carried.test.ts",
+    "invariant: %s once the owner says so, without a passkey, and no tap takes it back",
+  ],
+  [
+    "packages/gate/src/internal/access/carried.test.ts",
+    "invariant: ends without a passkey once the owner closes the to-do line",
+  ],
+  [
+    "packages/gate/src/internal/access/carried.test.ts",
+    "invariant: ends once the owner signs rules, and not because they took nothing on offer",
+  ],
+  [
+    "packages/gate/src/internal/access/upgrade.test.ts",
+    "invariant: an update never changes what the owner's record vouches for",
+  ],
+  [
+    "packages/gate/src/internal/narrower.test.ts",
+    "invariant: what the owner closed on a setting stays closed",
+  ],
+  [
+    "packages/gate/src/internal/policy.test.ts",
+    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not",
+  ],
+  [
+    "packages/gate/src/internal/decisions/places.test.ts",
+    "invariant: no topic, however drawn, lets a step do more than the same rules without it",
+  ],
+  [
+    "packages/gate/src/internal/decisions/places.test.ts",
+    "invariant: a tap is never enough for a kind that tells others or cannot be undone, for flagged material, or for a kind eido does not know",
+  ],
+  [
+    "packages/gate/src/internal/decisions/run.test.ts",
+    "invariant: a tap on record never lets a step run that takes the passkey, by its kind or by where it came from",
+  ],
+  [
+    "packages/gate/src/internal/decisions/run.test.ts",
+    "invariant: closing a line takes effect on something already waiting",
+  ],
+  [
+    "packages/gate/src/internal/decisions/step-rules.test.ts",
+    "invariant: never lets an email past the checks a name would not get it past",
+  ],
+  [
+    "packages/gate/src/internal/assistant/promises.test.ts",
+    "invariant: a password or a sign-in code never appears in any tool answer",
+  ],
+  [
+    "packages/gate/src/internal/assistant/promises.test.ts",
+    "invariant: nothing a topic guess says lets a step run unasked",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no route of the owner's session is a method or a tool of the remote assistant",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no route that changes something for the owner answers the data plane",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no settings tool may be named after the rules, a passkey, an approval or the control of eido",
+  ],
+  [
+    "packages/core/src/mcp/registry.test.ts",
+    "invariant: refuses %s, which the owner alone may do",
+  ],
+  [
+    "packages/core/src/mcp/server.test.ts",
+    "invariant: never hands on a proposal to sign at %s, whatever a tool answers",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: closes what core could not tell, and opens nothing for it",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: a topic the model did not judge can close an item and never open one",
+  ],
+  [
+    "packages/gate/src/internal/inference/masking.test.ts",
+    "invariant: a password or a code never goes: %s",
+  ],
+  [
+    "packages/gate/src/internal/inference/proxy.test.ts",
+    "invariant: %s goes to no vendor, whatever the owner signed",
+  ],
+  [
+    "packages/gate/src/internal/inference/proxy.test.ts",
+    "invariant: nor in the system text or the shape asked for",
+  ],
+  [
+    "packages/gate/src/internal/inference/proton-mail.test.ts",
+    "invariant: never reaches Lumo, masked or refused: %s",
+  ],
+  [
+    "packages/gate/src/internal/inference/masking-before.test.ts",
+    "invariant: masking never leaves readable what it hid before",
+  ],
+  [
+    "packages/gate/src/internal/phone-routes.test.ts",
+    "invariant: approves none where there is %s",
+  ],
+  [
+    "packages/gate/src/internal/phone-routes.test.ts",
+    "invariant: a tap never approves a kind that tells others or cannot be undone, at any dial and under any line",
+  ],
+  [
+    "packages/gate/src/internal/phone-routes.test.ts",
+    "invariant: a tap never approves flagged material, but for a change to the owner's own to-dos",
+  ],
+  [
+    "packages/gate/src/internal/intents.test.ts",
+    "invariant: closing a line takes effect on something already waiting",
+  ],
+  // What was altered after it was approved takes a new signature (ADR 0024).
+  [
+    "packages/gate/src/internal/altered-approval.test.ts",
+    "invariant: a tap never approves what was altered and put up again, nor an edit of it",
+  ],
+  // What a closing ends, and what no search, window or order may tell.
+  [
+    "packages/gate/src/internal/access/carried-every.test.ts",
+    "invariant: ends what they let run once the owner closes anything about to-dos",
+  ],
+  [
+    "packages/gate/src/internal/access/migration.test.ts",
+    "invariant: %s stays off until the owner signs rules, and nothing but that brings it back",
+  ],
+  [
+    "packages/gate/src/internal/access/layers.test.ts",
+    "invariant: reads again what another process wrote, and what this one closed or rolled back",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: a closed newer item changes nothing in the answer, at any limit (%j)",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: checks what core found again, on what goes out",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: a word that is hidden from the reader finds nothing",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: whether an item is found never depends on what another item holds",
+  ],
+  [
+    "packages/gate/src/internal/assistant/tools.test.ts",
+    "invariant: tells the day of no to-do whose dates are hidden, by a list or a window",
+  ],
+  [
+    "packages/gate/src/internal/assistant/tools.test.ts",
+    "invariant: finds the day of nothing by a shorter window where %s",
+  ],
+  [
+    "packages/gate/src/internal/things/things-undo.test.ts",
+    "invariant: a change that would replace the owner's words is not made while they cannot be kept",
+  ],
 ]
 
 // The portable Wave 1 isolation tests (#56): the data plane's environment and config, the
@@ -111,7 +419,118 @@ export function findMissingTests(
   return missing
 }
 
+const GATE = "packages/gate/src/internal"
+
+/** What makes the old tables and seals them, and reads nothing from them. */
+const KEEPS_OLD_TABLES: readonly string[] = [
+  `${GATE}/control-db.ts`,
+  `${GATE}/control-checkpoint.ts`,
+]
+
+/**
+ * The settings that decided access before the access rules did (ADR 0023), by every name code could
+ * reach them under. `first-rules.ts` turns them into rules, and nothing else may go by them.
+ */
+const REPLACED: readonly { what: string; pattern: RegExp; gate?: true }[] = [
+  {
+    what: "a table the access rules replaced",
+    pattern:
+      /\bapproved_(?:policy|assistant_access)\b|["'`]assistant-access["'`]/,
+  },
+  {
+    what: "the assistant's old tool table or email rules",
+    pattern: /\b(?:validate)?GateAssistant(?:Access(?!\w)|EmailRules)/,
+  },
+  {
+    what: "the old settings through the code that derives the first rules",
+    pattern: /\bfrom\s+["'][^"']*\/(?:old-settings|first-rules)["']/,
+  },
+  {
+    // A connector's manifest still says which operations are forbidden. That is no access setting.
+    what: "a tier in place of the access rules",
+    pattern: /\bdefaultTier\b(?!\s*[!=]==\s*"forbidden")/,
+    gate: true,
+  },
+]
+
+/**
+ * Whether anything could let a step or an answer go without asking the access rules: code outside
+ * the gate's `access/` that reads the settings from before them. `files` is each source file's path,
+ * with `/`, and its text.
+ */
+export function findWaysAround(
+  files: readonly (readonly [path: string, text: string])[]
+): string[] {
+  return files.flatMap(([path, text]) =>
+    path.startsWith(`${GATE}/access/`) ||
+    /\.test(?:-support)?\.tsx?$|\/test-fixtures\.ts$/.test(path) ||
+    KEEPS_OLD_TABLES.includes(path)
+      ? []
+      : REPLACED.filter(
+          ({ pattern, gate }) =>
+            pattern.test(text) &&
+            (gate !== true || path.startsWith("packages/gate/"))
+        ).map(({ what }) => `${path} reads ${what}`)
+  )
+}
+
+/** Each tool in the catalogue that does not say which part of the owner's life it is about. */
+export function findToolsWithoutArea(source: string): string[] {
+  const start = source.indexOf("export const ASSISTANT_TOOLS")
+  if (start < 0) return ["there is no ASSISTANT_TOOLS"]
+  const tools = source
+    .slice(start)
+    .split(/^ {2}\{$/m)
+    .slice(1)
+  if (tools.length === 0) return ["ASSISTANT_TOOLS lists no tool"]
+  return tools.flatMap((tool) =>
+    /^ {4}areas: (?:"status"|LOOK_AREAS|ACCESS_AREAS|\[")/m.test(tool)
+      ? []
+      : [`${/^ {4}name: "([^"]+)"/m.exec(tool)?.[1] ?? "a tool"} has no area`]
+  )
+}
+
+/** Where eido runs. `packages/schemas` only says what the old settings looked like. */
+const CAN_READ_SETTINGS = [
+  "packages/gate/src",
+  "packages/core/src",
+  "packages/ui/src",
+  "apps/web/app",
+  "apps/web/components",
+  "apps/web/lib",
+  "infra",
+]
+
+function sources(dir: string): [string, string][] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter(
+      (name) =>
+        /\.tsx?$/.test(name) &&
+        !/(?:^|[\\/])(?:node_modules|\.next[^\\/]*|dist|coverage|test)[\\/]/.test(
+          name
+        )
+    )
+    .map((name) => {
+      const path = join(dir, name)
+      return [
+        relative(".", path).split(sep).join("/"),
+        readFileSync(path, "utf8"),
+      ]
+    })
+}
+
 function main(): void {
+  const around = [
+    ...CAN_READ_SETTINGS.flatMap((dir) => findWaysAround(sources(dir))),
+    ...findToolsWithoutArea(readFileSync(`${GATE}/assistant/tools.ts`, "utf8")),
+  ]
+  if (around.length > 0) {
+    console.error(
+      "FAIL: something goes around the access rules (ADR 0023):\n" +
+        around.map((problem) => `  - ${problem}`).join("\n")
+    )
+    process.exit(1)
+  }
   const required = [...REQUIRED_TESTS, ...ISOLATION_TESTS]
   const missing = findMissingTests(required, (path) =>
     readFileSync(path, "utf8")

@@ -2,6 +2,7 @@
 import { vi } from "vitest"
 import {
   ExecOutcomeSection,
+  useNotRun,
   NotRunSection,
   type Lookup,
   type NotRunRow,
@@ -17,6 +18,16 @@ import { describeStates } from "./render-states"
 import { waitUntil } from "./wait-until"
 
 const noop = () => undefined
+/** The section with the list it reads. */
+function Listed({
+  onSettled,
+  ...props
+}: Omit<Parameters<typeof ExecOutcomeSection>[0], "state"> & {
+  onSettled: () => void
+}) {
+  return <ExecOutcomeSection state={useNotRun(onSettled)} {...props} />
+}
+
 const section = (
   rows: NotRunRow[],
   retries: Record<string, RetryUi> = {},
@@ -28,6 +39,7 @@ const section = (
         rows={rows}
         lookup={lookup}
         retries={retries}
+        startOpen
         onRetry={noop}
         onSettle={noop}
         onCheckAgain={noop}
@@ -52,7 +64,7 @@ function gateWithRefusedWrite(retryResponse: () => Response | "network") {
 }
 const sectionOnGateList = () =>
   function Wired() {
-    return <ExecOutcomeSection onSettled={noop} />
+    return <Listed startOpen onSettled={noop} />
   }
 const retryButtonShown = (container: HTMLElement) =>
   container.querySelector("button[aria-label^='Retry']") !== null
@@ -64,7 +76,7 @@ const clickRetry = (container: HTMLElement) => {
   return Promise.resolve()
 }
 
-describeStates("Did not run section", [
+describeStates("What did not run", [
   {
     state: "approved in a batch but never run",
     render: section([{ ...refusedRow, code: "not_started" }]),
@@ -98,6 +110,22 @@ describeStates("Did not run section", [
       "Eido can't tell whether this email was sent. Look in Sent in the app it was for before you try again, then say which. Eido won't send it again.",
   },
   {
+    state: "closed, how it ended and when",
+    render: () => (
+      <NotRunSection
+        rows={[{ ...failedRow, at: new Date(2026, 9, 18, 9, 5).toISOString() }]}
+        lookup="idle"
+        retries={{}}
+        onRetry={noop}
+        onSettle={noop}
+        onCheckAgain={noop}
+      />
+    ),
+    role: "status",
+    selector: "[data-outcome] button span.text-destructive",
+    message: "Did not go through",
+  },
+  {
     state: "retrying",
     render: section([refusedRow], { [refusedRow.id]: { phase: "retrying" } }),
     role: "status",
@@ -127,7 +155,7 @@ describeStates("Did not run section", [
       [refusedRow.id]: { phase: "failed", reason: "unreachable" },
     }),
     role: "alert",
-    message: "Can't reach the gate. Nothing was retried.",
+    message: "No connection to your Mac. Nothing was retried.",
   },
   {
     state: "no longer retryable",
@@ -144,7 +172,7 @@ describeStates("Did not run section", [
     }),
     role: "alert",
     message:
-      "Not retried. Your permissions no longer let this run without asking. Ask for it again, then approve it.",
+      "Not retried. Your rule now asks you first. Ask for it again, then approve it.",
   },
   {
     state: "retry error",
@@ -152,7 +180,7 @@ describeStates("Did not run section", [
       [refusedRow.id]: { phase: "failed", reason: "error" },
     }),
     role: "alert",
-    message: "The gate could not run the retry. Reload to see where it stands.",
+    message: "Eido could not try again. Reload to see where it stands.",
   },
   {
     state: "saving the owner's answer",
@@ -189,13 +217,13 @@ describeStates("Did not run section", [
     state: "checking",
     render: section([], {}, "checking"),
     role: "status",
-    message: "Checking which approved writes did not run…",
+    message: "Checking what did not run…",
   },
   {
     state: "check failed",
     render: section([], {}, "error"),
     role: "alert",
-    message: "Could not check which approved writes did not run.",
+    message: "Couldn't check what did not run.",
   },
   {
     state: "retried and sent",
@@ -212,7 +240,7 @@ describeStates("Did not run section", [
       ),
     interact: clickRetry,
     role: "status",
-    message: "Sent. Moved to Done.",
+    message: "It went through.",
   },
   {
     state: "gate unreachable on retry, wired",
@@ -227,6 +255,6 @@ describeStates("Did not run section", [
       ),
     interact: clickRetry,
     role: "alert",
-    message: "Can't reach the gate. Nothing was retried.",
+    message: "No connection to your Mac. Nothing was retried.",
   },
 ])

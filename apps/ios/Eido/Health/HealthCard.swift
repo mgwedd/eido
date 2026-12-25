@@ -217,7 +217,8 @@ private struct PartsList: View {
                 MarkDot(mark: part.mark)
             }
             if !part.verbs.isEmpty {
-                HStack(spacing: 8) { ForEach(part.verbs, id: \.self) { button($0, part) } }.padding(.bottom, 10)
+                RowOrStack(spacing: 8, stackSpacing: 8) { ForEach(part.verbs, id: \.self) { button($0, part) } }
+                    .padding(.bottom, 10)
             }
         }
     }

@@ -13,6 +13,9 @@ struct VoiceButton: View {
         }
         .buttonStyle(.press)
         .accessibilityLabel(voice.isActive ? "Stop talking" : "Talk")
+        .accessibilityShowsLargeContentViewer {
+            Label(voice.isActive ? "Stop talking" : "Talk", systemImage: voice.isActive ? "waveform" : "mic")
+        }
     }
 }
 
@@ -40,7 +43,9 @@ struct VoiceStatus: View {
                 if voice.state == .thinking { WorkingMark() }
                 Text(Self.label(voice.state, hearsOverSpeech: voice.hearsOverSpeech))
                     .foregroundStyle(Palette.ink)
-                    .lineLimit(3)
+                    // Of a long question the newest words show. The chat has all of it once it is asked.
+                    .lineLimit(isHearing ? 3 : nil)
+                    .truncationMode(.head)
                 Spacer(minLength: 0)
                 // Its words end where the composer does.
                 Button("Stop", action: voice.stop).buttonStyle(.quiet).padding(.trailing, -10)
@@ -50,6 +55,8 @@ struct VoiceStatus: View {
             .padding(.vertical, 4)
         }
     }
+
+    private var isHearing: Bool { if case .listening = voice.state { true } else { false } }
 
     static func label(_ state: VoiceState, hearsOverSpeech: Bool) -> String {
         switch state {

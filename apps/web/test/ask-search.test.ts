@@ -5,8 +5,6 @@ import {
   loadConversation,
   loadSearch,
   matchCountLabel,
-  parseRoute,
-  routeUrl,
   snippetParts,
   turnCountLabel,
 } from "../lib/ask-search"
@@ -76,34 +74,6 @@ test("match counts are singular for one", () => {
 test("turn counts are singular for one", () => {
   expect(turnCountLabel(1)).toBe("1 turn · read only")
   expect(turnCountLabel(6)).toBe("6 turns · read only")
-})
-
-describe("routes", () => {
-  test("a search and an open conversation round-trip through the URL", () => {
-    const route = { search: "roof tiles", conversation: "c 1", turn: "t&2" }
-    expect(routeUrl(route)).toBe(
-      "/ask?search=roof+tiles&conversation=c+1&turn=t%262"
-    )
-    expect(parseRoute(routeUrl(route).split("?")[1] ?? "")).toEqual(route)
-  })
-  test("no params is the question box", () => {
-    expect(routeUrl({ search: null, conversation: null, turn: null })).toBe(
-      "/ask"
-    )
-    expect(parseRoute("")).toEqual({
-      search: null,
-      conversation: null,
-      turn: null,
-    })
-  })
-  test("an empty search is still search mode and a turn needs a conversation", () => {
-    expect(parseRoute("search=")).toEqual({
-      search: "",
-      conversation: null,
-      turn: null,
-    })
-    expect(parseRoute("turn=t1").turn).toBeNull()
-  })
 })
 
 describe("loadSearch", () => {

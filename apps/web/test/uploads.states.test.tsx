@@ -111,8 +111,7 @@ describeStates("documents upload states", [
       await drop(container, [new File(["x"], "lease.pdf")])
     },
     role: "alert",
-    message:
-      "Choose an entity Pick an entity, then upload these documents again.",
+    message: "Choose a business, then upload again.",
   },
   {
     state: "needs entity, file row",
@@ -123,7 +122,7 @@ describeStates("documents upload states", [
     },
     role: "status",
     selector: `${FILE_ROW} [role="status"]`,
-    message: "No entity chosen",
+    message: "No business chosen",
   },
   {
     state: "gate unreachable (upload offline)",

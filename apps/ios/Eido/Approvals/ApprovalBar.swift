@@ -60,22 +60,15 @@ struct ApprovalBar: View {
         if model.waitsForOriginal, !model.isSpent { original }
         if model.isSpent, model.work == nil {
             if model.isSlow { LoadingNote(isSlow: true) }
-            HStack(spacing: 10) {
+            RowOrStack(stackAlignment: .center, lastOnTop: true) {
                 turnDownButton
                 Button("Read it again") { Task { await model.reload() } }.buttonStyle(.primaryWide)
             }
         } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    turnDownButton
-                    if canEdit { editButton }
-                    approveButton
-                }
-                VStack(spacing: 10) {
-                    approveButton
-                    if canEdit { editButton }
-                    turnDownButton
-                }
+            RowOrStack(stackAlignment: .center, lastOnTop: true) {
+                turnDownButton
+                if canEdit { editButton }
+                approveButton
             }
         }
     }
@@ -125,7 +118,7 @@ struct ApprovalBar: View {
     @ViewBuilder
     private func blocked(_ problem: ApprovalProblem) -> some View {
         note(ApprovalModel.readingMessage(problem), state: .stopped, isProblem: true)
-        HStack(spacing: 10) {
+        RowOrStack(stackAlignment: .center, lastOnTop: true) {
             if model.canTurnDown { turnDownButton }
             Button("Try again") { Task { await model.reload() } }.buttonStyle(.outlineWide)
         }

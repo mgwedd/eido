@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { BookOpenText, Library, Search, TriangleAlert } from "lucide-react"
 import type { CoreApiAskResponse } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
@@ -32,8 +33,10 @@ import {
   isChatReply,
   sourceCountLabel,
 } from "@/lib/ask"
+import { formatSourceLabel } from "@/lib/documents"
 import { INJECTION_CHIP_LABEL, isInjectionSuspected } from "@/lib/injection"
 import { phishingChipLabel } from "@/lib/mail-signals"
+import { isThingKind, thingHref, thingOf } from "@/lib/things"
 
 type Citation = CoreApiAskResponse["citations"][number]
 
@@ -63,6 +66,32 @@ export function QuestionBubble({ question }: { question: string }) {
   )
 }
 
+// How core writes where a change is made: the name, then the address of the card.
+const CARD_ADDRESS = /\(\/\?open=([a-z-]+)\)/
+
+/** An answer's words, where the address of a card is a link that opens it. Nothing else is one. */
+function AnswerText({ text }: { text: string }) {
+  // Split on a group: every second piece is what it matched.
+  return text.split(CARD_ADDRESS).map((piece, index) => {
+    if (index % 2 === 0)
+      return <React.Fragment key={index}>{piece}</React.Fragment>
+    if (!isThingKind(piece)) return `(/?open=${piece})`
+    return (
+      <React.Fragment key={index}>
+        (
+        <Link
+          href={thingHref(piece)}
+          aria-label={`Open ${thingOf(piece).title}`}
+          className="underline underline-offset-4"
+        >
+          Open
+        </Link>
+        )
+      </React.Fragment>
+    )
+  })
+}
+
 /** Eido's turn as text alone: a chat reply, or an answer core stored without its sources. */
 export function PlainReply({
   text,
@@ -76,7 +105,7 @@ export function PlainReply({
       <MessageContent className="gap-3">
         <article aria-label="Eido's answer">
           <p className="text-base leading-relaxed whitespace-pre-wrap">
-            {text}
+            <AnswerText text={text} />
           </p>
         </article>
         {children}
@@ -88,7 +117,7 @@ export function PlainReply({
 function CitationMeta({ citation }: { citation: Citation }) {
   return (
     <>
-      {citation.source}
+      {formatSourceLabel(citation.source)}
       {citation.occurredAt && (
         <>
           {" "}
@@ -135,7 +164,7 @@ function InlineCitation({
       </HoverCardTrigger>
       <HoverCardContent className="flex w-64 flex-col gap-1">
         <p className="font-medium break-words">
-          {citation.title || citation.sourceRef}
+          {citation.title || formatSourceLabel(citation.source)}
         </p>
         <p className="text-xs text-muted-foreground">
           <CitationMeta citation={citation} />
@@ -218,7 +247,7 @@ function Sources({
                       {/* The date drops under a long title instead of squeezing it. */}
                       <span className="flex min-w-0 flex-wrap gap-x-2">
                         <TraceTitle className="whitespace-normal text-foreground">
-                          {citation.title || citation.sourceRef}
+                          {citation.title || formatSourceLabel(citation.source)}
                         </TraceTitle>
                         <TraceDescription className="text-muted-foreground">
                           <CitationMeta citation={citation} />
@@ -347,7 +376,7 @@ function SearchReply({
                   const citation =
                     part.tag === undefined ? undefined : byTag.get(part.tag)
                   return citation === undefined ? (
-                    <React.Fragment key={index}>{part.text}</React.Fragment>
+                    <AnswerText key={index} text={part.text} />
                   ) : (
                     <React.Fragment key={index}>
                       <InlineCitation
@@ -367,8 +396,7 @@ function SearchReply({
             <Alert>
               <TriangleAlert aria-hidden />
               <AlertDescription>
-                The model may not have read all supplied context. Treat this
-                answer with caution.
+                Eido may not have read everything for this answer.
               </AlertDescription>
             </Alert>
           )}

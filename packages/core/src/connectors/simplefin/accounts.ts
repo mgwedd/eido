@@ -5,7 +5,7 @@ import { SIMPLEFIN_CONNECTOR } from "./config"
 
 // The SimpleFIN account-to-entity assignment (#545). It lives on the stored account
 // (`accounts.entity_id`): sync gives a new account the default entity, if there is one, and never
-// overwrites it, so the owner's choice in Settings is what sync stores transactions under. A first assignment marks
+// overwrites it, so the owner's choice in the app is what sync stores transactions under. A first assignment marks
 // the account for a backfill of the transactions sync skipped while it had no entity.
 
 function toAccount(row: Record<string, unknown>): CoreApiSimpleFinAccount {

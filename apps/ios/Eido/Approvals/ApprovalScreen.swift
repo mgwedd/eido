@@ -77,12 +77,10 @@ private struct ApprovalPane: View {
     private var settling: Animation? { model.step.isOver ? Motion.settle(reduceMotion) : nil }
 
     var body: some View {
-        ScrollView {
-            page.padding(20).frame(maxWidth: .infinity, alignment: .topLeading)
-        }
         // Another payload, or the reader, starts from its top.
-        .id("\(model.version) \(reading?.id ?? "")")
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        FootedPage(place: "\(model.version) \(reading?.id ?? "")") {
+            page
+        } foot: {
             ApprovalBar(
                 model: model, session: session, next: next, left: left, turnDownFirst: settled != nil,
                 turnDown: { isTurningDown = true }, edit: { isEditing = true }, open: open, close: { dismiss() })

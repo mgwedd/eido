@@ -53,7 +53,8 @@ struct DayLine: View {
             Text(DayWords.clock(now, model.zone))
                 .font(.headline.monospacedDigit())
                 .foregroundStyle(Palette.ink)
-                .accessibilityLabel("Now, \(DayWords.clock(now, model.zone))")
+                .accessibilityLabel("Now")
+                .accessibilityValue(DayWords.clock(now, model.zone))
         }
     }
 
@@ -273,18 +274,11 @@ struct TitleAndTime: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    name
-                    Spacer(minLength: 0)
-                    when
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    name
-                    when
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            RowOrStack(spacing: 20, stackSpacing: 2, rowAlignment: .firstTextBaseline, spreads: true) {
+                name
+                when
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let detail, detail != time {
                 Text(detail).font(.subheadline).foregroundStyle(Palette.muted)
             }
@@ -424,18 +418,11 @@ private struct WaitingRow: View {
         DayRow(gutter: gutter) {
             BranchRail(state: .waiting)
         } content: {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    words
-                    Spacer(minLength: 0)
-                    review
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    words
-                    review
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            RowOrStack(spacing: 24, rowAlignment: .top, spreads: true) {
+                words
+                review
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

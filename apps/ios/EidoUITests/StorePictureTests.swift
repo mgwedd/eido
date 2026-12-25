@@ -7,37 +7,36 @@ final class StorePictureTests: XCTestCase {
 
     override func setUp() async throws { continueAfterFailure = true }
 
-    func testStorePictures() {
-        let demo = DemoApp.launch(.light)
-        demo.enter()
-        demo.openFull()
+    func testStorePictures() throws {
+        let demo = try DemoApp.launch(.light)
+        try demo.enter()
+        try demo.openFull()
         keep("day")
-        demo.close()
+        try demo.close()
 
-        demo.open("Waiting for you")
-        let rows = demo.waitingRows
+        try demo.open("Waiting for you")
+        let rows = try demo.waitingRows()
         for (word, name) in [("email", "email"), ("invitation", "event")] {
-            guard let row = rows.first(where: { $0.localizedCaseInsensitiveContains(word) }) else {
-                XCTFail("Nothing that waits is an \(name)")
-                continue
+            guard let index = rows.firstIndex(where: { $0.localizedCaseInsensitiveContains(word) }) else {
+                throw Stuck("nothing that waits is an \(name)")
             }
-            demo.tapRow(row)
+            try demo.openRow(index)
             keep(name)
-            demo.close()
+            try demo.close()
         }
 
-        demo.ask("When is the workshop?")
+        try demo.ask("When is the workshop?")
         keep("answer")
 
-        demo.open("Clean a text")
-        demo.openFull()
+        try demo.open("Clean a text")
+        try demo.openFull()
         keep("clean")
-        demo.close()
+        try demo.close()
 
-        demo.open("What eido did")
-        demo.openFull()
+        try demo.open("What eido did")
+        try demo.openFull()
         keep("did")
-        demo.close()
+        try demo.close()
     }
 
     private func keep(_ name: String) {

@@ -305,7 +305,7 @@ describe("proposeIntents", () => {
     )
   })
 
-  test("a gate refusal without field paths names the intent, and a stored intent is not proposed again", async () => {
+  test("when the gate took a part, the rest is not asked of the model again, which could word that part anew", async () => {
     const forward = {
       kind: "email.forward",
       args: {
@@ -317,37 +317,41 @@ describe("proposeIntents", () => {
     const { h, request } = await setup({
       replies: [reply([ARCHIVE, forward]), reply([ARCHIVE, forward])],
       gate: [
-        { id: "int_a", tier: "approval", state: "pending" },
+        { id: "int_a", tier: "auto", state: "executed" },
         new GateRequestError(409, "conflict", "refused"),
-        { id: "int_b", tier: "approval", state: "pending" },
       ],
     })
     const result = await proposeIntents(request, h.deps)
-    expect(lastContent(h, 1)).toMatch(/- conflict at \$\.intents\[1\]$/)
-    expect(h.gate.proposals.map((p) => p.intent)).toEqual([
-      ARCHIVE,
-      forward,
-      forward,
-    ])
+    expect(h.completions()).toHaveLength(1)
+    expect(h.gate.proposals.map((p) => p.intent)).toEqual([ARCHIVE, forward])
+    expect(failureRows(h)[0]?.["failure_codes_json"]).toBe('["conflict"]')
     expect(result).toEqual({
       status: "proposed",
       intents: [
         {
           intentId: "int_a",
           kind: "email.archive",
-          status: "pending",
-          tier: "approval",
-        },
-        {
-          intentId: "int_b",
-          kind: "email.forward",
-          status: "pending",
-          tier: "approval",
+          status: "executed",
+          tier: "auto",
         },
       ],
-      retried: true,
+      retried: false,
       limited: 0,
+      reason: "part_failed",
     })
+  })
+
+  test("a gate refusal without field paths names the intent in the retry", async () => {
+    const { h, request } = await setup({
+      replies: [reply([ARCHIVE]), reply([ARCHIVE])],
+      gate: [
+        new GateRequestError(409, "conflict", "refused"),
+        { id: "int_a", tier: "approval", state: "pending" },
+      ],
+    })
+    const result = await proposeIntents(request, h.deps)
+    expect(lastContent(h, 1)).toMatch(/- conflict at \$\.intents\[0\]$/)
+    expect(result).toMatchObject({ status: "proposed", retried: true })
   })
 
   test("a kind the request was not offered is refused", async () => {

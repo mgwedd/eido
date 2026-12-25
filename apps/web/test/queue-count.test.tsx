@@ -2,12 +2,9 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { SidebarProvider } from "@eido/ui/components/sidebar"
-import { AppSidebar } from "../components/app-sidebar"
-import { PhoneTabBar } from "../components/phone-tab-bar"
-import ShellLayout from "../app/(shell)/layout"
 import {
   QueueCountProvider,
+  useQueueCount,
   useRefreshQueueCount,
 } from "../components/queue-count"
 import { queued } from "./fixtures/queue"
@@ -15,26 +12,6 @@ import { queued } from "./fixtures/queue"
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
-
-const navigation = vi.hoisted(() => ({ pathname: "/" }))
-vi.mock("next/navigation", () => ({
-  usePathname: () => navigation.pathname,
-  useRouter: () => ({ push: () => undefined }),
-}))
-vi.mock("next/link", () => ({
-  default: ({
-    href,
-    children,
-    ...rest
-  }: {
-    href: string
-    children: React.ReactNode
-  }) => (
-    <a href={href} {...rest}>
-      {children}
-    </a>
-  ),
-}))
 
 function intents(count: number) {
   return Array.from({ length: count }, (_, i) => ({
@@ -56,14 +33,15 @@ function stubGate(...replies: (Response | Error)[]) {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-function tree() {
+/** What the chat reads: the count, and the function a decision calls. */
+function Probe() {
+  const queue = useQueueCount()
+  const recount = useRefreshQueueCount()
   return (
-    <SidebarProvider>
-      <QueueCountProvider>
-        <AppSidebar />
-        <PhoneTabBar />
-      </QueueCountProvider>
-    </SidebarProvider>
+    <>
+      <output>{JSON.stringify(queue)}</output>
+      <button onClick={recount}>Decide</button>
+    </>
   )
 }
 
@@ -75,20 +53,17 @@ async function mount() {
   document.body.appendChild(container)
   root = createRoot(container)
   await act(async () => {
-    root.render(tree())
+    root.render(
+      <QueueCountProvider>
+        <Probe />
+      </QueueCountProvider>
+    )
     await flush()
   })
 }
 
-function queueLinks(): HTMLAnchorElement[] {
-  return [...container.querySelectorAll<HTMLAnchorElement>("a")].filter(
-    (a) => a.getAttribute("href") === "/queue"
-  )
-}
-
-beforeEach(() => {
-  navigation.pathname = "/"
-})
+const shown = (): unknown =>
+  JSON.parse(container.querySelector("output")?.textContent ?? "null")
 
 afterEach(() => {
   act(() => root.unmount())
@@ -97,48 +72,26 @@ afterEach(() => {
   document.body.innerHTML = ""
 })
 
-describe("Queue nav badge", () => {
-  test("shows the pending count on both navs with the count in the link name", async () => {
+describe("the count of what waits", () => {
+  test("is the length of the gate's list", async () => {
     stubGate(Response.json({ intents: intents(3) }))
     await mount()
-    const [sidebar, phone] = queueLinks()
-    expect(sidebar?.getAttribute("aria-label")).toBe("Queue, 3 pending")
-    expect(phone?.getAttribute("aria-label")).toBe("Queue, 3 pending")
-    // The sidebar also carries the "g q" shortcut hint after the pill.
-    expect(sidebar?.textContent).toMatch(/^Queue3/)
-    expect(phone?.textContent).toBe("Queue· 3")
+    expect(shown()).toEqual({ status: "ready", count: 3 })
   })
 
-  test("hides the badge when nothing is pending", async () => {
-    stubGate(Response.json({ intents: [] }))
-    await mount()
-    const [sidebar, phone] = queueLinks()
-    expect(sidebar?.hasAttribute("aria-label")).toBe(false)
-    expect(phone?.hasAttribute("aria-label")).toBe(false)
-    expect(sidebar?.textContent).not.toMatch(/\d/)
-    expect(phone?.textContent).toBe("Queue")
-  })
-
-  test("hides the badge, not a zero, when the gate is unreachable", async () => {
+  test("is unknown, not zero, when the gate is unreachable", async () => {
     stubGate(new TypeError("network"))
     await mount()
-    const [sidebar, phone] = queueLinks()
-    expect(sidebar?.hasAttribute("aria-label")).toBe(false)
-    expect(phone?.hasAttribute("aria-label")).toBe(false)
-    expect(sidebar?.textContent).not.toMatch(/\d/)
-    expect(phone?.textContent).toBe("Queue")
+    expect(shown()).toEqual({ status: "unreachable" })
   })
 
-  test("shows a skeleton only while loading", async () => {
+  test("is loading until the gate answers", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => new Promise<Response>(() => {}))
     )
     await mount()
-    for (const link of queueLinks()) {
-      expect(link.querySelector('[data-slot="skeleton"]')).not.toBe(null)
-      expect(link.hasAttribute("aria-label")).toBe(false)
-    }
+    expect(shown()).toEqual({ status: "loading" })
   })
 
   test("recounts when the owner comes back after a while", async () => {
@@ -147,14 +100,14 @@ describe("Queue nav badge", () => {
       Response.json({ intents: intents(2) })
     )
     await mount()
-    expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 1 pending")
+    expect(shown()).toEqual({ status: "ready", count: 1 })
     await act(async () => {
       vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
       window.dispatchEvent(new Event("focus"))
       await flush()
     })
     expect(gate).toHaveBeenCalledTimes(2)
-    expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 2 pending")
+    expect(shown()).toEqual({ status: "ready", count: 2 })
   })
 
   describe("the app icon and the alerts on the lock screen", () => {
@@ -202,59 +155,17 @@ describe("Queue nav badge", () => {
     })
   })
 
-  test("recounts on navigation", async () => {
+  test("recounts at once after a decision", async () => {
     const gate = stubGate(
       Response.json({ intents: intents(1) }),
       Response.json({ intents: [] })
     )
     await mount()
-    navigation.pathname = "/queue"
     await act(async () => {
-      root.render(tree())
+      container.querySelector("button")?.click()
       await flush()
     })
     expect(gate).toHaveBeenCalledTimes(2)
-    expect(queueLinks()[0]?.hasAttribute("aria-label")).toBe(false)
+    expect(shown()).toEqual({ status: "ready", count: 0 })
   })
-})
-
-/** A page that decides something, as the Queue does. */
-function Decide() {
-  const recount = useRefreshQueueCount()
-  return <button onClick={recount}>Decide</button>
-}
-
-test("a page in the shell recounts what the navigation shows", async () => {
-  let waiting = 3
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>((input) =>
-      Promise.resolve(
-        input === "/api/gate/approvals"
-          ? Response.json({ intents: intents(waiting) })
-          : new Response(null, { status: 404 })
-      )
-    )
-  )
-  container = document.createElement("div")
-  document.body.appendChild(container)
-  root = createRoot(container)
-  await act(async () => {
-    root.render(
-      <ShellLayout>
-        <Decide />
-      </ShellLayout>
-    )
-    await flush()
-  })
-  expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 3 pending")
-  waiting = 2
-  const decide = [...container.querySelectorAll("button")].find(
-    (button) => button.textContent === "Decide"
-  )
-  await act(async () => {
-    decide?.click()
-    await flush()
-  })
-  expect(queueLinks()[0]?.getAttribute("aria-label")).toBe("Queue, 2 pending")
 })

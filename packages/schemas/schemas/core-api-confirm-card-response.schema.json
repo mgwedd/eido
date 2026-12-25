@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiConfirmCardResponse",
-  "description": "Response of POST /extractions/confirm-card (#852). 200 with created false: a confirm.field intent for the field is already pending and is returned. 201 with created true: core proposed one through the gate. queueHref opens the pending intent in the approval queue.",
+  "description": "Response of POST /extractions/confirm-card (#852). 200 with created false: a confirm.field intent for the field is already pending and is returned. 201 with created true: core proposed one through the gate. queueHref opens the pending intent in Waiting for you.",
   "type": "object",
   "properties": {
     "intentId": {
@@ -21,7 +21,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 300,
-      "pattern": "^/queue\\?intent="
+      "pattern": "^/\\?open=waiting&intent="
     }
   },
   "required": ["intentId", "field", "created", "queueHref"],

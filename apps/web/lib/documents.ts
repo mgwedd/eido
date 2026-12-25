@@ -14,15 +14,20 @@ export type DocumentItem = CoreApiDocumentList["documents"][number]
 
 const DOCUMENTS_URL = "/api/core/documents"
 
+/**
+ * What the owner calls each source core indexes, everywhere one is named. `test/documents.test.ts`
+ * holds the table against core's own list.
+ */
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   gmail: "Gmail",
-  "proton-mail": "Proton Mail",
-  "google-drive": "Drive",
-  "local-folder": "Files",
   proton: "Proton Mail",
+  messages: "Messages",
+  drive: "Google Drive",
+  "proton-drive": "Proton Drive",
+  files: "Files",
+  upload: "Uploads",
   "apple-eventkit": "Apple Calendar",
   things: "Things",
-  messages: "Messages",
 }
 
 export function formatSourceLabel(source: string): string {
@@ -36,6 +41,7 @@ const TYPE_LABELS: Readonly<Record<string, string>> = {
   "application/x-eido-message": "Text message",
   "application/x-eido-proton-skipped": "Email, not read",
   "message/rfc822": "Email",
+  "application/pdf": "PDF",
 }
 
 /** The type column: what the document was read as or set to, else what kind of file it is. */
@@ -62,28 +68,11 @@ export function formatDocumentDate(isoString: string): string {
   }
 }
 
-/** Formats source with provenance distinguishing Files, Drive and Gmail attachment per design. */
-export function formatDocumentSource(
-  source: string,
-  entityName?: string,
-  mime?: string
-): string {
-  if (source === "local-folder" || source === "files") {
-    return entityName ? `Files/${entityName}` : "Files"
-  }
-  if (source === "gmail") {
-    return mime && mime !== "message/rfc822" ? "Gmail attachment" : "Gmail"
-  }
-  if (source === "proton-mail") {
-    return mime && mime !== "message/rfc822"
-      ? "Proton attachment"
-      : "Proton Mail"
-  }
-  if (source === "google-drive" || source === "drive") {
-    return "Drive"
-  }
-  if (source === "proton-drive") {
-    return "Proton Drive"
+/** The source a document came from; a file that came with an email says so. */
+export function formatDocumentSource(source: string, mime: string): string {
+  if (mime !== "message/rfc822") {
+    if (source === "gmail") return "Gmail attachment"
+    if (source === "proton") return "Proton attachment"
   }
   return formatSourceLabel(source)
 }
@@ -187,7 +176,7 @@ export async function loadDocumentsList(
 
 /** Returns whether the source represents a local file. */
 export function isLocalFile(source: string): boolean {
-  return source === "local-folder" || source === "files"
+  return source === "files"
 }
 
 /** Parses root and relative path from a local file document. */

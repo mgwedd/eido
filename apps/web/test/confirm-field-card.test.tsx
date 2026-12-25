@@ -91,10 +91,7 @@ async function settle() {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
-    if (
-      inflight === 0 &&
-      !document.body.textContent?.includes("Loading the payload")
-    )
+    if (inflight === 0 && !document.body.textContent?.includes("Loading…"))
       return
   }
   throw new Error("fetches did not settle")
@@ -124,7 +121,7 @@ describe("parseConfirmField", () => {
 })
 
 describe("confirm.field card title", () => {
-  test("builds title with document title, field, and value", () => {
+  test("titles it by the document and the field", () => {
     const card = buildCard(
       "confirm.field",
       JSON.stringify({
@@ -136,10 +133,10 @@ describe("confirm.field card title", () => {
         },
       })
     )
-    expect(card?.title).toBe("Confirm Notice due date: 2026-04-01")
+    expect(card?.title).toBe("Confirm Notice due date")
   })
 
-  test("builds title with fallback when documentTitle or typed value is absent", () => {
+  test("titles it by the field when no document is named", () => {
     const card = buildCard(
       "confirm.field",
       JSON.stringify({
@@ -150,7 +147,7 @@ describe("confirm.field card title", () => {
         },
       })
     )
-    expect(card?.title).toBe("Confirm action: Pay invoice")
+    expect(card?.title).toBe("Confirm action")
   })
 })
 
@@ -165,7 +162,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Extraction confirmation failed (502)",
+      message: "Eido could not save this (502).",
     })
   })
 
@@ -177,7 +174,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Could not reach Core API",
+      message: "No connection to your Mac.",
     })
   })
 
@@ -194,7 +191,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Gate decision failed (500)",
+      message: "Eido could not do this (500).",
     })
   })
 
@@ -211,7 +208,7 @@ describe("confirmFieldIntent API", () => {
     const res = await confirmFieldIntent("i1", 1, "f1")
     expect(res).toEqual({
       ok: false,
-      message: "Could not reach Gate API",
+      message: "No connection to your Mac.",
     })
   })
 })
@@ -317,18 +314,18 @@ describe("ConfirmField Card in Queue", () => {
     setupMocks()
     const view = await renderQueue()
 
-    // Title & Badge
-    expect(view.textContent).toContain("Confirm Invoice #1042 Amount")
+    // Title
+    expect(view.textContent).toContain("Confirm Invoice #1042 amount")
     expect(view.textContent).toContain("Confirm")
 
     // Large typed value
     expect(view.textContent).toContain("CHF 1,200.00")
 
     // Raw quote beside it
-    expect(view.textContent).toContain("written “CHF 1200.-”")
+    expect(view.textContent).toContain("Written“CHF 1200.-”")
 
     // Source link
-    const sourceLink = view.querySelector('a[href*="/documents/"]')
+    const sourceLink = view.querySelector('a[href^="/?open=document"]')
     expect(sourceLink).not.toBeNull()
     expect(sourceLink?.getAttribute("href")).toContain(
       CONFIRM_ARGS.source.docSha256
@@ -337,14 +334,10 @@ describe("ConfirmField Card in Queue", () => {
     expect(sourceLink?.getAttribute("href")).toContain("end=40")
     expect(sourceLink?.getAttribute("href")).toContain("page=1")
     expect(sourceLink?.getAttribute("href")).toContain("line=2")
-    expect(sourceLink?.textContent).toContain(
-      "Source: Invoice #1042 · Page 1 · Line 2"
-    )
+    expect(sourceLink?.textContent).toContain("Invoice #1042, page 1, line 2")
 
     // Confidence vs threshold
-    expect(view.textContent).toContain(
-      "Eido is 71% sure it read this right. It asks when it is less than 80% sure."
-    )
+    expect(view.textContent).toContain("71%, asks below 80%")
 
     // Context sources
     expect(view.textContent).toContain("page 1 footer, OCR text")
@@ -354,7 +347,7 @@ describe("ConfirmField Card in Queue", () => {
       (b) => b.textContent
     )
     expect(buttons.some((b) => b?.includes("Confirm"))).toBe(true)
-    expect(buttons.some((b) => b?.includes("Edit value"))).toBe(true)
+    expect(buttons.some((b) => b === "Edit")).toBe(true)
     expect(buttons.some((b) => b?.includes("Skip"))).toBe(true)
   })
 
@@ -478,13 +471,13 @@ describe("ConfirmField Card in Queue", () => {
     })
     await settle()
 
-    // Now showing intent-c2 (position 2 of 2)
-    expect(view.textContent).toContain("2 of 2")
+    expect(view.querySelector("article")?.id).toBe("card-intent-c2")
   })
 
   test("keyboard shortcuts: c confirms", async () => {
     const { fetchCalls } = setupMocks()
-    await renderQueue()
+    const view = await renderQueue()
+    act(() => view.querySelector<HTMLElement>("article")?.focus())
 
     // Press 'c' to confirm
     act(() => {
@@ -501,6 +494,7 @@ describe("ConfirmField Card in Queue", () => {
   test("keyboard shortcut e toggles edit mode", async () => {
     setupMocks()
     const view = await renderQueue()
+    act(() => view.querySelector<HTMLElement>("article")?.focus())
 
     // Press 'e' to toggle edit on
     act(() => {
@@ -534,7 +528,7 @@ describe("ConfirmField Card in Queue", () => {
     ] as const) {
       act(() => {
         const event = new Event(type, { bubbles: true })
-        Object.assign(event, { clientX: x, pointerId: 1 })
+        Object.assign(event, { clientX: x, pointerId: 1, isPrimary: true })
         article.dispatchEvent(event)
       })
     }
@@ -588,9 +582,15 @@ describe("ConfirmField Card in Queue", () => {
     )
 
     const view = await renderQueue()
-    expect(view.textContent).toContain("Confirm Party")
+    expect(view.textContent).toContain("Confirm party")
     expect(view.textContent).toContain("Acme Corp")
-    expect(view.textContent).toContain("Context used · 1 linked sources")
+    act(() =>
+      [...view.querySelectorAll("button")]
+        .find((b) => b.textContent?.startsWith("eido suggests it"))
+        ?.click()
+    )
+    await settle()
+    expect(view.textContent).toContain("Based on1 source")
   })
 
   test("swiping left past commit skips to next intent", async () => {
@@ -607,11 +607,11 @@ describe("ConfirmField Card in Queue", () => {
     ] as const) {
       act(() => {
         const event = new Event(type, { bubbles: true })
-        Object.assign(event, { clientX: x, pointerId: 1 })
+        Object.assign(event, { clientX: x, pointerId: 1, isPrimary: true })
         article.dispatchEvent(event)
       })
     }
     await settle()
-    expect(view.textContent).toContain("2 of 2")
+    expect(view.querySelector("article")?.id).toBe("card-intent-c2")
   })
 })

@@ -4625,7 +4625,7 @@ describe("runDataPlane Drive sync", () => {
     })
   }, 30_000)
 
-  it("reports Drive as an account the Profile page can assign", async () => {
+  it("reports Drive as an account the accounts card can assign", async () => {
     await withPlane({ proxy: true }, async ({ env }) => {
       const plane = runDataPlane(dataPlaneConfig(env), env)
       try {
