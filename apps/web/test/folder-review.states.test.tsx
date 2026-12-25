@@ -126,7 +126,6 @@ describeStates("Allowed folders review", [
     render: body({
       status: "failed",
       message: FILE_ROOTS_MESSAGES.changed,
-      unreachable: false,
     }),
     role: "alert",
     message: "A folder changed on the Mac since you reviewed it. Review again.",

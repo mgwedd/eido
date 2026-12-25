@@ -1,5 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
-import { SPELLED_FROM, searchWords, soundex, wordsHeld } from "@eido/schemas"
+import {
+  SPELLED_FROM,
+  searchWords,
+  secretsOf,
+  soundex,
+  wordsHeld,
+} from "@eido/schemas"
 import type { AccessArea } from "@eido/schemas"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { sha256Hex } from "../digest/fingerprint"
@@ -13,8 +19,9 @@ import { areaOf, sourcesOf } from "./areas"
 import { createSenderReader, directHandle } from "./senders"
 import type { SenderKinds, SenderReader, UnaskedMail } from "./senders"
 import {
-  HIDDEN,
   MAX_TEXT,
+  breathe,
+  cutToWords,
   itemWithoutSecrets,
   partsOf,
   withoutSecrets,
@@ -32,11 +39,13 @@ const MAX_NAME_WORDS = 400
 const MAX_ADDRESS = 254
 const MAX_NAME = 200
 const MAX_WHO = 300
-const MAX_ABOUT = 500
-const MAX_ID = 200
+/** The longest id a line about a single item can name, with some room. */
+const MAX_ID = 300
 const DAY = 10
-/** The most places read for one list, however few of them hold an item. */
-const MOST_PLACES = 1_000
+/** What is read together of two days of a conversation, on either side of the midnight between them. */
+const AROUND_MIDNIGHT = 1_000
+/** The items whose passwords are remembered. What a mail says never changes. */
+const MOST_REMEMBERED = 10_000
 
 /** Where a unit is stored, to read it again. */
 export type UnitRef =
@@ -75,6 +84,7 @@ export interface AccessUnit {
   /** Every name known on it, for hiding them. */
   names: readonly string[]
   when?: string
+  /** Its whole title. No more than `MAX_ABOUT` of it is given to anyone. */
   about?: string
   /** Its text, with passwords and sign-in codes already hidden. */
   text: string
@@ -87,6 +97,11 @@ export interface AccessUnit {
    * Set for every event and for nothing else.
    */
   place?: string
+  /**
+   * The ids of what it is kept in: the calendar of an event. Undefined when that is not known, as for
+   * a to-do: Things names its project and its area, and the index holds neither.
+   */
+  keptIn?: readonly string[]
   /** The mail an attachment came with. Nobody gets more of the attachment than of the mail. */
   within?: AccessUnit
   material: MaterialSource
@@ -100,13 +115,19 @@ export interface UnitQuery {
   area: AccessArea
   /** The first instant covered. */
   since: Date
-  limit: number
+  /** The most places wanted; without it, all there are. */
+  limit?: number
   /** What to look for: words from outside, only ever matched against the index. */
   about?: string
-  /** Items at the start to pass over, for the next page. */
-  skip?: number
   /** Only the items at these places, in this order. `since` then does not count. */
   among?: readonly UnitRef[]
+}
+
+/** A document that holds what a question looks for. */
+export interface Candidate {
+  sha256: string
+  score: number
+  occurredAt?: string
 }
 
 /** An item by where it is stored, without its text. */
@@ -115,20 +136,58 @@ export type StoredUnit = Pick<
   "area" | "id" | "version" | "ref" | "sources"
 >
 
+/** What the rules go by in an item, without its text: cheap to read, also of a mail made to be slow. */
+export interface PlacedUnit extends StoredUnit {
+  addresses: readonly string[]
+  others: readonly string[]
+  senderKinds: SenderKinds
+  keptIn?: readonly string[]
+  within?: PlacedUnit
+  /**
+   * Who it is from and its title, as they are stored. They are only for telling whether one of them
+   * names a sensitive subject: a password in them is not hidden. An attachment has those of its mail
+   * too.
+   */
+  named: readonly string[]
+}
+
 export interface UnitReader {
   /** The mails of the thread a mail is in, itself among them, newest first. */
   threadOf: (sha256: string) => StoredUnit[]
   /** The item a document is, or is part of. Undefined when it is gone or nobody can be given it. */
   ofDocument: (sha256: string) => AccessUnit | undefined
   read: (ref: UnitRef) => AccessUnit | undefined
+  /** As `read`, without the text. */
+  placed: (ref: UnitRef) => PlacedUnit | undefined
+  /**
+   * The passwords an item gives away, with those of the mail thread it is in, or of the days before
+   * and after it in the same conversation. They are for hiding them in other items, and go nowhere
+   * else.
+   */
+  passwordsOf: (unit: StoredUnit) => readonly string[]
   /**
    * Where the newest items are, a few more than `limit`. With `about`, only those whose own words
    * or names hold one of its words. That is said of each item by itself: what any other item holds
    * must not change it, since a reader may not be given that one.
    */
   refs: (query: UnitQuery) => UnitRef[]
-  /** The items at those places, and whether there were more. */
-  list: (query: UnitQuery) => { units: AccessUnit[]; more: boolean }
+  /**
+   * The items at those places that `keep` lets be read, each once. It goes by who they are from and
+   * before anything is counted, so one a reader can never be given takes no room from the others.
+   */
+  items: (
+    query: UnitQuery,
+    keep: (unit: PlacedUnit) => boolean,
+    signal: AbortSignal
+  ) => AsyncGenerator<AccessUnit>
+  /**
+   * The documents of these sources that hold every one of the words, best first, and the words as
+   * they may be spelled there. As for `refs`, no document changes whether another is found.
+   */
+  candidates: (
+    words: readonly string[],
+    sources: readonly string[]
+  ) => { found: Candidate[]; spelled: ReadonlySet<string> }
   senders: SenderReader
 }
 
@@ -147,6 +206,29 @@ const NOBODY: People = {
 
 type Row = Record<string, unknown>
 
+/** What the rules go by, without the mail it came with. */
+const factsOnly = ({
+  area,
+  id,
+  version,
+  ref,
+  sources,
+  addresses,
+  others,
+  senderKinds,
+  keptIn,
+}: Omit<PlacedUnit, "named" | "within">) => ({
+  area,
+  id,
+  version,
+  ref,
+  sources,
+  addresses,
+  others,
+  senderKinds,
+  ...(keptIn === undefined ? {} : { keptIn }),
+})
+
 const string = (value: unknown): string | undefined =>
   typeof value === "string" && value !== "" ? value : undefined
 
@@ -162,6 +244,16 @@ function safeText(
 ): Pick<AccessUnit, "text" | "length" | "cut"> {
   const cut = raw.length > MAX_TEXT
   return { text, length: cut ? raw.length : text.length, cut }
+}
+
+/** As many of these people as fit, each of them whole. */
+function fitting(people: readonly string[]): string {
+  let all = people[0] ?? ""
+  for (const one of people.slice(1)) {
+    if (all.length + 2 + one.length > MAX_WHO) break
+    all = `${all}, ${one}`
+  }
+  return all
 }
 
 const tooManyWords = (names: Iterable<string>): boolean =>
@@ -267,13 +359,74 @@ export function createUnitReader(
       others: addresses.filter((address) => !opening.has(address)),
       senderKinds: senders.ofMail(sha256),
       names: [...names],
-      ...(who === undefined ? {} : { who: who.slice(0, MAX_WHO) }),
+      ...(who === undefined ? {} : { who }),
     }
   }
 
   const eventFacts = db.prepare(
-    "SELECT has_attendees, location FROM calendar_event_facts WHERE sha256 = ?"
+    "SELECT event_id, calendar_id, has_attendees, location FROM calendar_event_facts WHERE sha256 = ?"
   )
+  const placeOf = (sha256: string): string =>
+    string(eventFacts.get(sha256)?.["location"]) ?? ""
+
+  const remembered = new Map<string, readonly string[]>()
+  const written = db.prepare(
+    "SELECT title, body FROM document_text WHERE sha256 = ?"
+  )
+
+  function remember(key: string, found: readonly string[]): readonly string[] {
+    remembered.set(key, found)
+    for (const old of remembered.keys()) {
+      if (remembered.size <= MOST_REMEMBERED) break
+      remembered.delete(old)
+    }
+    return found
+  }
+
+  /** The passwords one document gives away by itself. */
+  function passwordsIn(sha256: string): readonly string[] {
+    const known = remembered.get(sha256)
+    if (known !== undefined) return known
+    const row = written.get(sha256)
+    const text = string(row?.["body"]) ?? ""
+    const title = string(row?.["title"]) ?? ""
+    const found = secretsOf(partsOf({ title, text }, placeOf(sha256)))
+    // An empty text can still be filled in, once a file is read.
+    return text === "" ? found : remember(sha256, found)
+  }
+
+  const inThread = db.prepare(
+    `WITH mails AS (
+       SELECT d.sha256, d.source_ref FROM documents d
+       WHERE d.source_ref = ?1 AND +d.source = ?2
+       UNION
+       SELECT d.sha256, d.source_ref FROM document_text t JOIN documents d ON d.sha256 = t.sha256
+       WHERE t.thread_id = (SELECT m.thread_id FROM documents o
+             JOIN document_text m ON m.sha256 = o.sha256
+             WHERE o.source_ref = ?1 AND +o.source = ?2)
+         AND t.attachment_of IS NULL AND +d.source = ?2)
+     SELECT sha256 FROM mails
+     UNION
+     -- CROSS keeps SQLite on the index: it would read every document otherwise.
+     SELECT d.sha256 FROM mails m
+     CROSS JOIN document_text t ON t.attachment_of = m.source_ref
+     CROSS JOIN documents d ON d.sha256 = t.sha256 WHERE d.source = ?2`
+  )
+
+  /**
+   * The passwords that a mail, its attachments and the rest of their thread give away between them:
+   * the word in one of them is often what opens the file in another. Any other document stands alone.
+   */
+  function passwordsWith(row: Row): readonly string[] {
+    const sha256 = String(row["sha256"])
+    const source = String(row["source"])
+    if (areaOf(source) !== "email") return passwordsIn(sha256)
+    const mail = string(row["attachment_of"]) ?? String(row["source_ref"])
+    const all = [sha256]
+    for (const one of inThread.all(mail, source))
+      all.push(String(one["sha256"]))
+    return [...new Set(all.flatMap(passwordsIn))]
+  }
 
   function ownId(area: AccessArea, row: Row): string {
     const sha256 = String(row["sha256"])
@@ -285,11 +438,7 @@ export function createUnitReader(
             )
             .get(sha256)
         : area === "calendar"
-          ? db
-              .prepare(
-                "SELECT event_id AS id FROM calendar_event_facts WHERE sha256 = ?"
-              )
-              .get(sha256)
+          ? { id: eventFacts.get(sha256)?.["event_id"] }
           : undefined
     const id = string(facts?.["id"])
     return id !== undefined && id.length <= MAX_ID
@@ -297,78 +446,158 @@ export function createUnitReader(
       : firstVersion(String(row["source"]), String(row["source_ref"]))
   }
 
-  function documentUnit(row: Row): AccessUnit | undefined {
-    const source = String(row["source"])
-    const area = areaOf(source)
+  /** The mail an attachment came with; nothing for any other document. */
+  function mailOf(row: Row): string | undefined {
+    const parent = string(row["attachment_of"])
+    if (parent === undefined || areaOf(String(row["source"])) !== "email")
+      return undefined
+    const mail = db
+      .prepare(
+        "SELECT sha256 FROM documents WHERE source_ref = ? AND source = ?"
+      )
+      .get(parent, String(row["source"]))?.["sha256"]
+    return mail === row["sha256"] ? undefined : string(mail)
+  }
+
+  /** A document without its text, with everyone on it. */
+  function documentPlace(
+    row: Row
+  ): (PlacedUnit & { people: People }) | undefined {
+    const area = areaOf(String(row["source"]))
     if (area === undefined) return undefined
     const sha256 = String(row["sha256"])
     const parent = string(row["attachment_of"])
-    let within: AccessUnit | undefined
+    let within: (PlacedUnit & { people: People }) | undefined
     let people: People | undefined = NOBODY
     if (area === "email" && parent === undefined) people = mailPeople(sha256)
     else if (area === "email") {
-      const mail = string(
-        db
-          .prepare(
-            "SELECT sha256 FROM documents WHERE source_ref = ? AND source = ?"
-          )
-          .get(parent ?? "", source)?.["sha256"]
-      )
-      within =
-        mail === undefined || mail === sha256 ? undefined : ofDocument(mail)
-      people = within
+      const mail = liveDocument(mailOf(row))
+      within = mail === undefined ? undefined : documentPlace(mail)
+      people = within?.people
     }
     if (people === undefined) return undefined
-    const { addresses, others, names, who } = people
-    const event = area === "calendar" ? eventFacts.get(sha256) : undefined
-    const title = string(row["title"]) ?? ""
-    const body = String(row["body"])
-    const place = string(event?.["location"]) ?? ""
-    const item = partsOf({ title, text: body }, place)
-    const safe = itemWithoutSecrets({ title, text: body }, item)
-    const about = safe.title.trim()
+    const calendar = string(eventFacts.get(sha256)?.["calendar_id"])
     return {
       area,
       id: ownId(area, row),
+      // No line can name an id that is longer.
+      ...(calendar === undefined
+        ? {}
+        : { keptIn: [calendar].filter((one) => one.length <= MAX_ID) }),
       // The text of a file is put in later when it could not be read at first.
-      version: body === "" ? `${sha256} unread` : sha256,
+      version: row["body"] === "" ? `${sha256} unread` : sha256,
       ref: { kind: "document", sha256 },
       sources: [sha256],
-      addresses,
-      others,
+      addresses: people.addresses,
+      others: people.others,
       // Nobody is named on an event, but one with guests may be anyone's, as in the gate.
       senderKinds:
-        area === "calendar" && event?.["has_attendees"] !== 0
+        area === "calendar" && eventFacts.get(sha256)?.["has_attendees"] !== 0
           ? undefined
           : people.senderKinds,
+      ...(within === undefined ? {} : { within }),
+      named: [
+        people.who ?? "",
+        string(row["title"]) ?? "",
+        ...(within?.named ?? []),
+      ],
+      people,
+    }
+  }
+
+  function documentUnit(row: Row): AccessUnit | undefined {
+    const placed = documentPlace(row)
+    if (placed === undefined) return undefined
+    const { names, who } = placed.people
+    const sha256 = String(row["sha256"])
+    const mail = mailOf(row)
+    const within = mail === undefined ? undefined : ofDocument(mail)
+    const title = string(row["title"]) ?? ""
+    const body = String(row["body"])
+    const place = placeOf(sha256)
+    const item = partsOf({ title, text: body }, place)
+    const given = passwordsWith(row)
+    const safe = itemWithoutSecrets({ title, text: body }, item, given)
+    const about = safe.title.trim()
+    return {
+      ...factsOnly(placed),
       names,
       ...(who === undefined ? {} : { who }),
       ...(within === undefined ? {} : { within }),
-      ...(area === "calendar"
+      ...(placed.area === "calendar"
         ? { place: withoutSecrets(place, { under: title, item }) }
         : {}),
       when: String(row["occurred_at"] ?? row["ingested_at"]),
-      ...(about === "" ? {} : { about: about.slice(0, MAX_ABOUT) }),
+      ...(about === "" ? {} : { about }),
       ...safeText(body, safe.text),
       material:
-        area !== "email"
+        placed.area !== "email"
           ? "document"
-          : parent === undefined
+          : mail === undefined
             ? "mail"
             : "attachment",
     }
   }
 
-  /** One day of one conversation. A text whose copy was removed has no facts, so it is not in it. */
-  function textsUnit(chat: string, day: string): AccessUnit | undefined {
-    const rows = db
-      .prepare(
-        `SELECT f.sha256, f.guid, f.sender, f.from_me, t.body, t.occurred_at
-         FROM message_facts f JOIN document_text t ON t.sha256 = f.sha256
-         WHERE f.chat = ? AND substr(t.occurred_at, 1, ${String(DAY)}) = ?
-         ORDER BY t.occurred_at, f.sha256`
+  // The + keeps SQLite on the date index: a chat can hold all of someone's texts.
+  const onDay = db.prepare(
+    `SELECT f.sha256, f.guid, f.sender, f.from_me, t.body, t.occurred_at
+     FROM document_text t JOIN message_facts f ON f.sha256 = t.sha256
+     WHERE +f.chat = ?1 AND t.occurred_at >= ?2 AND t.occurred_at < ?2 || '~'
+     ORDER BY t.occurred_at, f.sha256`
+  )
+
+  const textOfDay = (rows: readonly Row[], named = true): string =>
+    rows
+      .map((row) => {
+        const sender = named ? string(row["sender"]) : undefined
+        const by = row["from_me"] === 1 ? "Owner" : (sender ?? "Someone")
+        return `${by}: ${String(row["body"])}`
+      })
+      .join("\n")
+
+  const versionOfDay = (rows: readonly Row[]): string =>
+    sha256Hex(JSON.stringify(rows.map((row) => String(row["sha256"]))))
+
+  const daysAround = db.prepare(
+    "SELECT date(?1, '-1 day') AS before, date(?1, '+1 day') AS after"
+  )
+
+  /**
+   * The passwords that a day of a conversation gives away, with the day before it and the day after.
+   * The days are those of UTC, so one can end in the middle of an evening: the question in one of
+   * them says that the word in the next is a password.
+   */
+  function passwordsAround(chat: string, day: string): readonly string[] {
+    const around = daysAround.get(day)
+    const days = [around?.["before"], day, around?.["after"]].map((one) =>
+      typeof one === "string" ? onDay.all(chat, one) : []
+    )
+    const key = `texts ${days.map(versionOfDay).join(" ")}`
+    const known = remembered.get(key)
+    if (known !== undefined) return known
+    // Without who wrote each: beside the word "code", a phone number would count as one.
+    const [before = "", now = "", after = ""] = days.map((rows) =>
+      textOfDay(rows, false)
+    )
+    const across = (earlier: string, later: string): string =>
+      `${earlier.slice(-AROUND_MIDNIGHT)}\n${later.slice(0, AROUND_MIDNIGHT)}`
+    return remember(
+      key,
+      secretsOf(
+        [before, now, after, across(before, now), across(now, after)].map(
+          (text) => ({ text: text.slice(0, MAX_TEXT) })
+        )
       )
-      .all(chat, day)
+    )
+  }
+
+  /**
+   * One day of one conversation, and what was written on it. A text whose copy was removed has no
+   * facts, so it is not in it.
+   */
+  function textsDay(chat: string, day: string) {
+    const rows = onDay.all(chat, day)
     const first = rows[0]
     const last = rows.at(-1)
     if (first === undefined || last === undefined) return undefined
@@ -389,32 +618,41 @@ export function createUnitReader(
       everyone.some((address) => address.length > MAX_NAME)
     )
       return undefined
-    const sources = rows.map((row) => String(row["sha256"]))
-    const text = rows
-      .map((row) => {
-        const by =
-          row["from_me"] === 1 ? "Owner" : (string(row["sender"]) ?? "Someone")
-        return `${by}: ${String(row["body"])}`
-      })
-      .join("\n")
-    return {
+    const placed: PlacedUnit = {
       area: "texts",
       id: firstVersion(MESSAGES_CONNECTOR, String(first["guid"])),
-      version: sha256Hex(JSON.stringify(sources)),
+      version: versionOfDay(rows),
       ref: { kind: "texts", chat, day },
-      sources,
+      sources: rows.map((row) => String(row["sha256"])),
       // Anyone can start a group with someone the owner opened in it.
       addresses: direct === undefined ? [] : [direct],
       others: everyone.filter((address) => address !== direct),
       senderKinds: senders.ofChat(chat, everyone),
-      ...(everyone.length === 0
-        ? {}
-        : { who: everyone.join(", ").slice(0, MAX_WHO) }),
+      named: [everyone.join(", ")],
+    }
+    return {
+      placed,
+      everyone,
+      when: String(last["occurred_at"]),
+      text: textOfDay(rows),
+    }
+  }
+
+  function textsUnit(chat: string, day: string): AccessUnit | undefined {
+    const found = textsDay(chat, day)
+    if (found === undefined) return undefined
+    const { placed, everyone, when, text } = found
+    return {
+      ...factsOnly(placed),
+      ...(everyone.length === 0 ? {} : { who: fitting(everyone) }),
       names: [
         ...new Set([...everyone, ...everyone.flatMap(addressNames)]),
       ].slice(0, MAX_PEOPLE),
-      when: String(last["occurred_at"]),
-      ...safeText(text),
+      when,
+      ...safeText(
+        text,
+        withoutSecrets(text, { given: passwordsAround(chat, day) })
+      ),
       material: "message",
     }
   }
@@ -424,7 +662,10 @@ export function createUnitReader(
 
   function transactionUnit(row: Row): AccessUnit {
     const cents = Number(row["amount_cents"])
-    const party = withoutSecrets(String(row["description"])).slice(0, MAX_WHO)
+    const party = cutToWords(
+      withoutSecrets(String(row["description"])),
+      MAX_WHO
+    )
     const about =
       string(row["category"]) ?? (cents < 0 ? "Payment" : "Money in")
     const amount = `${(Math.abs(cents) / 100).toFixed(2)} ${String(row["currency"])}`
@@ -440,7 +681,7 @@ export function createUnitReader(
       ...NOBODY,
       ...(party === "" ? {} : { who: party }),
       when: String(row["posted_at"]),
-      about: about.slice(0, MAX_ABOUT),
+      about,
       text,
       length: text.length,
       cut: false,
@@ -448,46 +689,77 @@ export function createUnitReader(
     }
   }
 
-  function ofDocument(sha256: string): AccessUnit | undefined {
-    const row = db
+  function liveDocument(sha256: string | undefined): Row | undefined {
+    if (sha256 === undefined) return undefined
+    return db
       .prepare(
         `${SELECT_DOCUMENT} WHERE ${LIVE_DOCUMENT_PREDICATE} AND d.sha256 = ?`
       )
       .get(sha256)
+  }
+
+  /** Reads what a place holds: a document, a day of a conversation or a transaction. */
+  function at<Read>(
+    ref: UnitRef,
+    by: {
+      document: (row: Row) => Read
+      texts: (chat: string, day: string) => Read
+      transaction: (row: Row) => Read
+    }
+  ): Read | undefined {
+    if (ref.kind === "texts") return by.texts(ref.chat, ref.day)
+    if (ref.kind === "transaction") {
+      const row = db
+        .prepare(`${SELECT_TRANSACTION} WHERE t.id = ?`)
+        .get(ref.transaction)
+      return row === undefined ? undefined : by.transaction(row)
+    }
+    const row = liveDocument(ref.sha256)
     if (row === undefined) return undefined
-    if (String(row["source"]) !== MESSAGES_CONNECTOR) return documentUnit(row)
+    if (String(row["source"]) !== MESSAGES_CONNECTOR) return by.document(row)
     const chat = string(
       db
         .prepare("SELECT chat FROM message_facts WHERE sha256 = ?")
-        .get(sha256)?.["chat"]
+        .get(ref.sha256)?.["chat"]
     )
-    const at = string(row["occurred_at"])
-    return chat === undefined || at === undefined
+    const day = string(row["occurred_at"])?.slice(0, DAY)
+    return chat === undefined || day === undefined
       ? undefined
-      : textsUnit(chat, at.slice(0, DAY))
+      : by.texts(chat, day)
   }
 
-  function read(ref: UnitRef): AccessUnit | undefined {
-    if (ref.kind === "document") return ofDocument(ref.sha256)
-    if (ref.kind === "texts") return textsUnit(ref.chat, ref.day)
-    const row = db
-      .prepare(`${SELECT_TRANSACTION} WHERE t.id = ?`)
-      .get(ref.transaction)
-    return row === undefined ? undefined : transactionUnit(row)
-  }
+  const read = (ref: UnitRef): AccessUnit | undefined =>
+    at(ref, {
+      document: documentUnit,
+      texts: textsUnit,
+      transaction: transactionUnit,
+    })
+  const placed = (ref: UnitRef): PlacedUnit | undefined =>
+    at<PlacedUnit | undefined>(ref, {
+      document: documentPlace,
+      texts: (chat, day) => textsDay(chat, day)?.placed,
+      transaction: (row) => {
+        const unit = transactionUnit(row)
+        return {
+          ...factsOnly(unit),
+          named: [unit.who ?? "", unit.about ?? ""],
+        }
+      },
+    })
+  const ofDocument = (sha256: string): AccessUnit | undefined =>
+    read({ kind: "document", sha256 })
 
-  /** The FTS query for any of these words, or one a letter off. Words are letters and digits only. */
-  const holdsAny = (words: readonly string[]): string =>
-    [
-      ...new Set(
-        words.flatMap((word) => [
-          word,
-          ...(word.length >= SPELLED_FROM ? expansions(db, word) : []),
-        ])
-      ),
-    ]
-      .map((word) => `"${word}"`)
-      .join(" OR ")
+  /** These words, and those of the index a letter off. Words are letters and digits only. */
+  const spellings = (words: readonly string[]): string[] => [
+    ...new Set(
+      words.flatMap((word) => [
+        word,
+        ...(word.length >= SPELLED_FROM ? expansions(db, word) : []),
+      ])
+    ),
+  ]
+  const anyOf = (words: readonly string[]): string =>
+    words.map((word) => `"${word}"`).join(" OR ")
 
   /** The documents that hold one of the words, or name someone who sounds like one. */
   const HELD = `(SELECT t.sha256 FROM document_fts
@@ -495,7 +767,7 @@ export function createUnitReader(
      UNION SELECT sha256 FROM name_keys
        WHERE phonetic_key IN (SELECT value FROM json_each(?)))`
   const heldBy = (words: readonly string[]): string[] => [
-    holdsAny(words),
+    anyOf(spellings(words)),
     JSON.stringify(
       words
         .filter((word) => !/\d/u.test(word))
@@ -504,6 +776,8 @@ export function createUnitReader(
   ]
 
   function refs({ area, since, limit, about }: UnitQuery): UnitRef[] {
+    // SQLite takes -1 for no limit.
+    const most = limit === undefined ? -1 : limit * 2
     const from = since.toISOString()
     const words = searchWords(about)
     const wanted = words.length === 0 ? [] : heldBy(words)
@@ -532,7 +806,7 @@ export function createUnitReader(
            GROUP BY f.chat, day
            ORDER BY ${held === "" ? "max(t.occurred_at) DESC" : "day DESC"}, f.chat LIMIT ?`
         )
-        .all(from, ...wanted, limit * 2)
+        .all(from, ...wanted, most)
         .map((row) => ({
           kind: "texts",
           chat: String(row["chat"]),
@@ -548,7 +822,7 @@ export function createUnitReader(
            AND ${date} >= ? ${held === "" && area === "email" ? "AND t.attachment_of IS NULL" : held}
          ORDER BY ${date} DESC, t.sha256 LIMIT ?`
       )
-      .all(...sources, from, ...wanted, limit * 2)
+      .all(...sources, from, ...wanted, most)
       .map((row) => ({ kind: "document", sha256: String(row["sha256"]) }))
   }
 
@@ -573,32 +847,59 @@ export function createUnitReader(
     senders,
     ofDocument,
     read,
+    placed,
     refs,
-    list(query) {
-      const { skip = 0 } = query
-      const most = skip + query.limit
-      const words = searchWords(query.about)
-      const units = new Map<string, AccessUnit>()
-      for (const ref of query.among ?? refs({ ...query, limit: MOST_PLACES })) {
+    async *items(query, keep, signal) {
+      const seen = new Set<string>()
+      for (const ref of query.among ?? refs(query)) {
+        await breathe()
+        if (signal.aborted) return
+        const found = placed(ref)
+        if (found === undefined || seen.has(found.id) || !keep(found)) continue
+        seen.add(found.id)
         const unit = read(ref)
-        if (unit === undefined) continue
-        // The index holds the passwords and codes that `read` took out.
-        if (
-          words.length > 0 &&
-          wordsHeld(words, {
-            names: [unit.who ?? "", ...unit.names].join("\n"),
-            text: `${unit.about ?? ""}\n${unit.text}`.replaceAll(HIDDEN, " "),
-          }) === 0
+        if (unit !== undefined) yield unit
+      }
+    },
+    candidates(words, sources) {
+      if (words.length === 0) return { found: [], spelled: new Set() }
+      const spelled = spellings(words)
+      // How well each fits, by the words themselves. One found by a name alone fits least.
+      const scores = new Map(
+        db
+          .prepare(
+            `SELECT t.sha256, -bm25(document_fts, 5.0, 1.0) AS score FROM document_fts
+             JOIN document_text t ON t.rowid = document_fts.rowid WHERE document_fts MATCH ?`
+          )
+          .all(anyOf(spelled))
+          .map((row) => [String(row["sha256"]), Number(row["score"])])
+      )
+      const found = db
+        .prepare(
+          `SELECT t.sha256, t.occurred_at FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+           WHERE d.source IN (${placeholders(sources)}) AND ${LIVE_DOCUMENT_PREDICATE}
+             ${words.map(() => `AND t.sha256 IN ${HELD}`).join(" ")}
+           ORDER BY t.occurred_at DESC, t.sha256`
         )
-          continue
-        units.set(unit.id, unit)
-        if (units.size > most) break
-      }
-      const all = [...units.values()]
-      return {
-        units: all.slice(skip, most),
-        more: all.length > most,
-      }
+        .all(...sources, ...words.flatMap((word) => heldBy([word])))
+        .map((row): Candidate => {
+          const sha256 = String(row["sha256"])
+          const occurredAt = string(row["occurred_at"])
+          return {
+            sha256,
+            score: scores.get(sha256) ?? 0,
+            ...(occurredAt === undefined ? {} : { occurredAt }),
+          }
+        })
+        .sort((a, b) => b.score - a.score)
+      return { found, spelled: new Set(spelled) }
+    },
+    passwordsOf(unit) {
+      if (unit.ref.kind === "transaction") return []
+      if (unit.ref.kind === "texts")
+        return passwordsAround(unit.ref.chat, unit.ref.day)
+      const row = liveDocument(unit.ref.sha256)
+      return row === undefined ? [] : passwordsWith(row)
     },
   }
 }

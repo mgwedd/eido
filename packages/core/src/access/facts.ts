@@ -3,6 +3,7 @@ import type {
   AccessArea,
   AccessTopicMatches,
   GateAssistantLookFact,
+  SensitiveWords,
 } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { queuedModelClient } from "../extraction/ingest"
@@ -10,11 +11,12 @@ import type { WantedUnit } from "./ahead"
 import { awaitItem, keyOf, settleItem } from "./feed"
 import { judgeUnit, judgedUnit } from "./model"
 import type { AccessModel } from "./model"
-import type { AccessRules } from "./rules"
+import { judgementsFor, topicsIn, unitNamesSensitive } from "./rules"
+import type { AccessLayers } from "./rules"
 import type { SummaryWanted } from "./summary"
-import { SENSITIVE_TOPIC, matchesOf } from "./topics"
+import { matchesOf } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
-import type { AccessUnit, UnitReader, UnitRef } from "./units"
+import type { AccessUnit, PlacedUnit, UnitReader, UnitRef } from "./units"
 
 // What the jobs that report items to the gate share (ADR 0023): the facts it decides on, how they
 // are judged in the time there is, and which version of an item was reported, for its texts.
@@ -34,42 +36,59 @@ export interface FactsDeps {
   model: () => Promise<AccessModel>
   /** Whether the owner's rules, as last heard, give anyone anything in an area. */
   opensArea: (area: AccessArea) => boolean
-  /** Whether the owner's rules could give anyone something of this item. */
-  worthJudging: (unit: AccessUnit) => boolean
   /** Items somebody just asked for whose judgement or summary was not ready. */
   wanted: (
     unit: WantedUnit,
     topics: readonly AccessTopic[],
     summary?: SummaryWanted
   ) => void
-  /** The owner's words for sensitive subjects. */
-  terms: () => AccessRules["terms"]
+  /** What makes a text sensitive to the owner. */
+  words: () => SensitiveWords
   now?: () => number
   deadlineMs?: number
 }
 
-/** Where an item is that was reported. */
+/** Who asks, by which rules. */
+export interface Asker {
+  party: string
+  layers: AccessLayers
+}
+
+/** Where a version of an item is that was reported. */
 export interface Reported {
   ref: UnitRef
   /** It was reported as changed, so it is reported again once what it lacks is ready. */
   followed: boolean
 }
 
+type Versioned = Pick<AccessUnit, "id" | "version">
+
 export interface Facts {
   /** Drops what was reported too long ago to be asked for. */
   forget: () => void
-  /** What the gate decides an item by, judged as far as `signal` lets it. */
+  /** What was judged of an item before. */
+  judged: (
+    unit: PlacedUnit | AccessUnit,
+    needed: readonly AccessTopic[],
+    model: AccessModel | undefined
+  ) => ReadonlyMap<string, Sure>
+  /** What the gate is told of an item, by what is known of its topics. */
   factOf: (
     unit: AccessUnit,
-    topics: readonly AccessTopic[],
+    known: { matches: AccessTopicMatches; sensitive: boolean }
+  ) => GateAssistantLookFact
+  /** The same, judged for this party as far as `signal` lets it; `followed` as in `Reported`. */
+  judge: (
+    unit: AccessUnit,
+    asker: Asker,
+    followed: boolean,
     model: AccessModel | undefined,
-    signal: AbortSignal,
-    followed?: boolean
+    signal: AbortSignal
   ) => Promise<GateAssistantLookFact>
   report: (unit: AccessUnit, followed?: boolean) => void
-  /** What was reported under this id. */
-  known: (id: string) => Reported | undefined
-  /** Has an item that could not be given count as changed once more. */
+  /** What was reported as this version of an item. */
+  known: (item: Versioned) => Reported | undefined
+  /** Has an item that could not be given listed as changed once more. */
   again: (unit: AccessUnit) => Promise<void>
   /** Asks for what an item lacks; `followed` as in `Reported`. */
   want: (
@@ -142,11 +161,21 @@ export const asking = (
 })
 
 export function createFacts(
-  deps: Pick<FactsDeps, "db" | "worthJudging" | "wanted" | "now">
+  deps: Pick<FactsDeps, "db" | "words" | "wanted" | "now">
 ): Facts {
   const { db } = deps
   const now = deps.now ?? Date.now
+  /**
+   * By item and version, so its texts are those of the version the gate decided on. Jobs overlap,
+   * and one can ask for the same texts again, so only time takes anything out of it.
+   */
   const reported = new Map<string, Reported & { at: number }>()
+  const versionKey = ({ id, version }: Versioned) => `${id}\0${version}`
+
+  const judged: Facts["judged"] = (unit, needed, model) =>
+    model === undefined
+      ? new Map()
+      : judgedUnit(db, unit, needed, model.modelId)
 
   const want: Facts["want"] = async (unit, topics, followed, summary) => {
     const { area } = unit
@@ -155,38 +184,35 @@ export function createFacts(
     deps.wanted(unit, topics, summary)
   }
 
-  /** What the model says of a unit: from the cache, or asked now while there is time. */
-  async function judge(
-    unit: AccessUnit,
-    topics: readonly AccessTopic[],
-    model: AccessModel | undefined,
-    signal: AbortSignal,
-    followed: boolean
-  ): Promise<{ matches: AccessTopicMatches; sensitive: boolean }> {
-    const asked = [SENSITIVE_TOPIC, ...topics]
-    if (model === undefined) {
-      if (deps.worthJudging(unit)) await want(unit, asked, followed)
-      return matchesOf(topics, new Map())
-    }
-    let judged: ReadonlyMap<string, Sure> = judgedUnit(
-      db,
-      unit,
-      asked,
-      model.modelId
-    )
-    if (judged.size < asked.length && deps.worthJudging(unit)) {
-      judged =
-        (await orNothing(
-          judgeUnit(asking(db, model, signal), unit, asked),
-          signal
-        )) ?? judged
-      if (judged.size < asked.length) await want(unit, asked, followed)
-    }
-    return matchesOf(topics, judged)
-  }
+  const factOf: Facts["factOf"] = (unit, { matches, sensitive }) => ({
+    ...factsOf(unit),
+    version: unit.version,
+    matches,
+    sensitive: sensitive || unitNamesSensitive(unit, deps.words()),
+    length: unit.length,
+  })
 
   return {
+    judged,
+    factOf,
     want,
+    async judge(unit, { party, layers }, followed, model, signal) {
+      const told = (known: ReadonlyMap<string, Sure>) =>
+        factOf(unit, matchesOf(topicsIn(layers, unit.area), known))
+      const needed = judgementsFor(layers, unit, party, 1)
+      // Nothing the model says could give them anything of it.
+      if (needed === undefined || needed.length === 0) return told(new Map())
+      if (model !== undefined) {
+        const found = await orNothing(
+          judgeUnit(asking(db, model, signal), unit, needed),
+          signal
+        )
+        if (found?.size === needed.length) return told(found)
+      }
+      // Judged for the next time somebody asks, then.
+      await want(unit, needed, followed)
+      return told(judged(unit, needed, model))
+    },
     async again(unit) {
       const { area } = unit
       if (area === "calendar") return
@@ -196,32 +222,17 @@ export function createFacts(
       })
     },
     forget() {
-      for (const [id, { at }] of reported)
-        if (now() - at > REPORTED_MS) reported.delete(id)
-    },
-    async factOf(unit, topics, model, signal, followed = false) {
-      const { matches, sensitive } = await judge(
-        unit,
-        topics,
-        model,
-        signal,
-        followed
-      )
-      return {
-        ...factsOf(unit),
-        version: unit.version,
-        matches,
-        sensitive,
-        length: unit.length,
-      }
+      for (const [key, { at }] of reported)
+        if (now() - at > REPORTED_MS) reported.delete(key)
     },
     report(unit, followed = false) {
-      reported.set(unit.id, {
+      const key = versionKey(unit)
+      reported.set(key, {
         ref: unit.ref,
         at: now(),
-        followed: followed || reported.get(unit.id)?.followed === true,
+        followed: followed || reported.get(key)?.followed === true,
       })
     },
-    known: (id) => reported.get(id),
+    known: (item) => reported.get(versionKey(item)),
   }
 }

@@ -146,6 +146,6 @@ describeStates("Admin Inference page states", [
       ),
     role: "status",
     message:
-      "No OpenAI key is set. Requests fall through to the local model until you set one.Set key",
+      "No OpenAI key is set. Requests fall through to the local model until you set one.",
   },
 ])

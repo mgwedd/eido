@@ -15,11 +15,11 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: { default: "Eido", template: "%s · Eido" },
-  applicationName: "Eido",
+  title: { default: "eido", template: "%s · eido" },
+  applicationName: "eido",
   appleWebApp: {
     capable: true,
-    title: "Eido",
+    title: "eido",
     statusBarStyle: "black-translucent",
   },
 }

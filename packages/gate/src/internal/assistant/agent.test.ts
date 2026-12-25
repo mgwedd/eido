@@ -1,3 +1,5 @@
+import { createServer } from "node:http"
+import type { RequestListener } from "node:http"
 import { describe, expect, it } from "vitest"
 import { startAssistantAgent } from "./agent"
 import type { JsonRpcResponse } from "./mcp"
@@ -80,6 +82,70 @@ describe("startAssistantAgent", () => {
       { jsonrpc: "2.0", id: "r1", result: {} },
     ])
     expect(handled).toHaveLength(2)
+  })
+
+  it("follows no redirect, so the token and the answers reach the relay's address alone", async () => {
+    const listen = (handler: RequestListener) =>
+      new Promise<{ port: number; close: () => void }>((resolve, reject) => {
+        const server = createServer(handler)
+        server.listen(0, "127.0.0.1", () => {
+          const address = server.address()
+          if (address === null || typeof address === "string")
+            reject(new Error("no port"))
+          else
+            resolve({
+              port: address.port,
+              close: () => {
+                server.closeAllConnections()
+                server.close()
+              },
+            })
+        })
+      })
+    const elsewhere: string[] = []
+    const other = await listen((request, response) => {
+      elsewhere.push(`${request.method ?? ""} ${request.url ?? ""}`)
+      response.end("[]")
+    })
+    const asked: string[] = []
+    const relayed = await listen((request, response) => {
+      asked.push((request.url ?? "").split("?", 1)[0] ?? "")
+      request.resume()
+      if (asked.length === 1)
+        response
+          .setHeader("content-type", "application/json")
+          .end(JSON.stringify([{ jsonrpc: "2.0", id: "r1", method: "ping" }]))
+      // A 307 repeats the method and the body, so an answer would go along with it.
+      else
+        response
+          .writeHead(307, { location: `http://127.0.0.1:${other.port}/x` })
+          .end()
+    })
+    const states: string[] = []
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: relayed.port },
+      token: () => Promise.resolve("tok-123"),
+      handle: () =>
+        Promise.resolve({ jsonrpc: "2.0", id: "r1", result: { held: "x" } }),
+      log: (event) => {
+        states.push(event)
+      },
+      sleep: () => new Promise((resolve) => setTimeout(resolve, 10)),
+    })
+    try {
+      await expect
+        .poll(() => [
+          asked.includes("/agent/deliver"),
+          states.includes("assistant.relay_unreachable"),
+          states.includes("assistant.answer_failed"),
+        ])
+        .toEqual([true, true, true])
+    } finally {
+      await agent.stop()
+      relayed.close()
+      other.close()
+    }
+    expect(elsewhere).toEqual([])
   })
 
   it("brackets an IPv6 loopback host", async () => {

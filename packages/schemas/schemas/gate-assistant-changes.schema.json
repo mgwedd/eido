@@ -57,10 +57,6 @@
                 "gone": {
                   "const": true
                 },
-                "private": {
-                  "enum": ["who", "about"],
-                  "description": "Who it is from, or what it is about, holds one of the owner's words for sensitive subjects. Only for one in the backlog: the gate has to know before it asks for the text."
-                },
                 "backlog": {
                   "const": true,
                   "description": "It was there before the caller asked, or came with the first read of its source, so it is here only because its date is recent."

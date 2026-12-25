@@ -17,6 +17,11 @@ export interface AccessModel {
   contextTokens: number
 }
 
+/** What names a judgement: which version of an item, and of the mail it came with. */
+interface Judged extends Pick<AccessUnit, "area" | "id" | "version"> {
+  within?: Judged
+}
+
 /** How a caller reaches the model: the client of the job it is in. */
 interface Asking {
   db: DatabaseSync
@@ -36,7 +41,7 @@ const limits = ({ model, signal }: Asking) => ({
  */
 export function judgedUnit(
   db: DatabaseSync,
-  unit: AccessUnit,
+  unit: Judged,
   topics: readonly AccessTopic[],
   modelId: string
 ): ReadonlyMap<string, Sure> {

@@ -13,7 +13,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
-      "description": "Which version of the item this is about. The gate names it again when it asks for the texts, so it never gets those of one it did not decide on."
+      "description": "Changes with what the item says. The gate names it when it asks for the texts, so they are those of what it decided on."
     },
     "addresses": {
       "type": "array",
@@ -61,6 +61,12 @@
         "maxLength": 40
       },
       "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
+    },
+    "words": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8,
+      "description": "For a search, how many of its words are in what the party is given of the item."
     }
   },
   "required": ["id", "version", "addresses", "matches", "sensitive", "length"],

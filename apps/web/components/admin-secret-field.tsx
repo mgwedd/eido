@@ -7,6 +7,7 @@ import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
+import { ProblemLine } from "@/components/trace-lines"
 import type { SecretResult } from "@/lib/admin/connectors"
 
 /**
@@ -155,9 +156,7 @@ export function AdminSecretField({
         {message?.role === "status" ? message.text : ""}
       </p>
       {message?.role === "alert" ? (
-        <p role="alert" className="text-sm text-destructive">
-          {message.text}
-        </p>
+        <ProblemLine>{message.text}</ProblemLine>
       ) : null}
     </form>
   )

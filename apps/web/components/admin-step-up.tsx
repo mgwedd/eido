@@ -28,6 +28,7 @@ import {
 } from "@eido/ui/components/sheet"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ProblemLine } from "@/components/trace-lines"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import type { SignedChange } from "@/lib/admin/connectors"
 import type { GateOutcome } from "@/lib/admin/gate"
@@ -148,12 +149,13 @@ export function StepUpPromptBody({
       </div>
       {state.kind === "elevate" ? null : <Rows rows={state.fields} />}
       {state.kind === "sign" ? <ExactValues {...state} /> : null}
-      <div
-        role={refused ? "alert" : "status"}
-        className="text-sm text-muted-foreground"
-      >
-        {message}
-      </div>
+      {refused ? (
+        <ProblemLine>{message}</ProblemLine>
+      ) : (
+        <div role="status" className="text-sm text-muted-foreground">
+          {message}
+        </div>
+      )}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button
           type="button"
@@ -174,7 +176,7 @@ export function StepUpPromptBody({
               : state.kind === "sign"
                 ? "Sign"
                 : refused
-                  ? "Try again"
+                  ? "Retry"
                   : "Confirm"
           }
         />

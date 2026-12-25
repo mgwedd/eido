@@ -2,8 +2,8 @@ import { InfoTip } from "@/components/info-tip"
 
 const PROMISES = [
   {
-    promise: "eido hides every password and code it finds.",
-    note: "Finding them in text isn’t perfect, so keep your passwords in a password manager.",
+    promise: "eido hides the passwords and codes it finds.",
+    note: "It can miss one, so keep your passwords in a password manager.",
   },
   { promise: "Opening takes your passkey." },
   { promise: "An agent can’t loosen its own rules." },
@@ -16,9 +16,7 @@ export function AccessPromises() {
       aria-label="Three promises no setting can change"
       className="flex flex-col gap-1 border-t px-4 py-4 @2xl/access:px-6"
     >
-      <h2 className="text-xs text-muted-foreground">
-        Always, whatever you set
-      </h2>
+      <h2 className="text-xs text-muted-foreground">Whatever you set</h2>
       <ol className="grid gap-x-8 gap-y-1 @2xl/access:grid-cols-3">
         {PROMISES.map((one) => (
           <li

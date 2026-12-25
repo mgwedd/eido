@@ -43,7 +43,7 @@ afterEach(() => {
 })
 
 /** The owner's words, and one of their patterns. */
-const WORDS = { terms: SENSITIVE_TERMS, patterns: ["\\d{12,}", "("] }
+const WORDS = { terms: SENSITIVE_TERMS, flags: ["\\d{12,}", "("] }
 
 const request = (
   rules: GateAccessRules,
@@ -271,7 +271,8 @@ describe("POST /access/try", () => {
   })
 
   it("hides before the model writes the summary, as a reader's look does", async () => {
-    const model = fakeModel({ summary: (item) => item.slice(-200) })
+    // The end of the item in words of its own, with whatever it was shown there.
+    const model = fakeModel({ summary: (item) => `So: ${item.slice(-40)}` })
     const got = await answer(
       model,
       request(layer([line("area:email", 60, ["numbers", "contact"])]), {

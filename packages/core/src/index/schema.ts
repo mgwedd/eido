@@ -535,6 +535,9 @@ CREATE INDEX mail_addresses_address ON mail_addresses(lower(trim(address)), role
   // `mail_sent` names the stored mails that were read from a sent folder. Only those say whom the
   // owner wrote to: a From line that names the owner can be forged. The sent streams start over
   // once to fill it: what is stored is not stored again.
+  // `mail_checks` says of each mail whether its provider's own check shows that it is from its
+  // From address. A mail with no row was stored before this and is from nobody eido can vouch for.
+  // Proton's folders are read through once more to fill it; Gmail's sync reads each such mail again.
   `
 CREATE TABLE access_items (
   item TEXT PRIMARY KEY CHECK (length(item) > 0),
@@ -583,6 +586,16 @@ CREATE TABLE mail_sent (
 );
 DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
   OR (connector = 'proton' AND stream = 'Sent');
+CREATE TABLE mail_checks (
+  sha256 TEXT PRIMARY KEY REFERENCES documents(sha256),
+  vouched INTEGER NOT NULL CHECK (vouched IN (0, 1))
+);
+CREATE TRIGGER mail_checks_no_update BEFORE UPDATE ON mail_checks
+BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
+CREATE TRIGGER mail_checks_no_delete BEFORE DELETE ON mail_checks
+BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
+UPDATE cursors SET cursor = '0'
+  WHERE connector = 'proton' AND stream NOT LIKE 'sent-%';
 `,
   // v29: which items changed, in the order they did (#1477), so a caller that was away can ask for
   // what came since. An item has one row, and a change moves it to the end with a new number.

@@ -131,7 +131,7 @@ test(
       items().map((li) => li.querySelector("[data-name]")?.textContent)
     ).toEqual(["Email · Send", "Calendar · Send invitation", "Email · Send"])
     expect(items()[0]?.textContent).toContain("Gmail")
-    expect(items()[1]?.textContent).toContain("Apple Calendar & Reminders")
+    expect(items()[1]?.textContent).toContain("Apple Calendar")
     expect(container.querySelector("ul")?.getAttribute("aria-label")).toBe(
       "Did not run, 3"
     )

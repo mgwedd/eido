@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import { simpleParser } from "mailparser"
 import { afterEach, describe, expect, it } from "vitest"
 import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { issueNonce, verifyApproval } from "../approvals"
@@ -239,6 +240,62 @@ describe("Bridge writers through the executor", () => {
       body: BODY_MARKER,
     },
   }
+
+  const WORDS = [
+    ["Saturday", "Could we meet at ten?"],
+    ["Caf\u00e9 at ten \u{1f33f}", "Zo\u00eb \u2013 see you there.\n\nSam"],
+    [
+      "The plot, the shed roof and the water butt: what is left to do before the frost comes",
+      `${"One line that is longer than a line of mail may be. ".repeat(40)}\n.\nFrom here on = 100%.\n  End`,
+    ],
+    ["Re: 50% =C3=A9 & <b>", "<b>Not</b> markup &amp; not decoded =20 ?="],
+  ] as const
+
+  it.each(WORDS)(
+    "invariant: whoever gets the email reads exactly the subject and text that were signed: %s",
+    async (subject, body) => {
+      const w = await world()
+      const signed = { ...hello, args: { ...hello.args, subject, body } }
+      const id = w.propose(signed)
+      approve(w, id)
+      expect(await w.run(id)).toMatchObject({ ok: true })
+      const read = await simpleParser(w.fake.sent[0]?.data ?? "")
+      expect(read.subject).toBe(signed.args.subject)
+      expect(read.text?.replace(/\n+$/, "")).toBe(signed.args.body)
+      expect(read.html).toBe(false)
+      expect([read.to, read.cc].flat().map((list) => list?.text)).toEqual([
+        signed.args.to.join(", "),
+        signed.args.cc.join(", "),
+      ])
+    }
+  )
+
+  it("sends no reply under a subject that reads as something else than it says", async () => {
+    const w = await world(protonManifest(), [
+      {
+        uid: 7,
+        raw: rawMessage({
+          messageId: "<original@example.invalid>",
+          // What it decodes to is an encoded word again.
+          subject: `=?utf-8?B?${Buffer.from("=?utf-8?B?SW52b2ljZQ==?=").toString("base64")}?=`,
+          body: "lorem ipsum",
+          to: USER,
+        }),
+        flags: [],
+      },
+    ])
+    const raw = w.fake.mailboxes.get("INBOX")?.messages[0]?.raw
+    const id = w.propose(
+      sample("email.forward", {
+        messageId: "<original@example.invalid>",
+        messageSha256: rawSha256(raw ?? Buffer.alloc(0)),
+        to: ["guest@example.invalid"],
+      })
+    )
+    approve(w, id)
+    expect(await w.run(id)).toEqual({ ok: false, code: "not_as_written" })
+    expect(w.fake.sent).toEqual([])
+  })
 
   it("sends nothing when the owner signed another sending address", async () => {
     const w = await world()

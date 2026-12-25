@@ -1,8 +1,8 @@
 import {
   accessRulesProblem,
-  flaggedText,
   holdsPassword,
   seeZone,
+  sensitiveText,
   summaryCap,
   viewItem,
 } from "@eido/schemas"
@@ -12,14 +12,20 @@ import type {
   AccessSegment,
   AccessTryAnswer,
   AccessTryRequest,
+  SensitiveWords,
 } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
 import { parseAddress } from "../propose/draft-recipients"
 import type { AccessModel } from "./model"
 import { accessTo, topicsIn } from "./rules"
-import type { SensitiveWords } from "./rules"
-import { TOPIC_LINE, summarize, summaryLength, withoutHidden } from "./summary"
-import { cutToWords, itemWithoutSecrets, withoutSecrets } from "./text"
+import {
+  TOPIC_LINE,
+  cutFor,
+  summarize,
+  summaryLength,
+  withoutHidden,
+} from "./summary"
+import { itemWithoutSecrets, withoutSecrets } from "./text"
 import { SENSITIVE_TOPIC, isSensitive, judgeTopics, matchesOf } from "./topics"
 import type { SenderReader } from "./senders"
 import type { AccessUnit } from "./units"
@@ -85,7 +91,6 @@ export async function tryAccess(
 ): Promise<AccessTryAnswer> {
   const problem = accessRulesProblem(request.rules)
   if (problem !== undefined) throw new AccessTryInvalid(problem)
-  const { terms } = words
   const { area, party } = request
   const layers = [request.rules]
   const typedWho = request.who?.trim() ?? ""
@@ -117,7 +122,7 @@ export async function tryAccess(
     options
   )
   const { matches } = matchesOf(topics, judged)
-  const sensitive = listed ? flaggedText(about, words) : isSensitive(judged)
+  const sensitive = listed ? sensitiveText(about, words) : isSensitive(judged)
   const { see, hide, act, readFrom, actFrom } = accessTo(
     layers,
     {
@@ -134,12 +139,12 @@ export async function tryAccess(
   )
   const withheld = sensitive && hide.includes("sensitive")
   const zone = seeZone(see)
-  const readable = withoutHidden(item, { hide, terms })
+  const readable = withoutHidden(item, { hide, ...words })
   // An event's notes go nowhere but into an answer to a party that gets every word.
   const noNotes = area === "calendar" && zone !== "every"
   // Notes with one of the owner's words in them are held back whole by the to-do tool.
   const notesHeld =
-    area === "todos" && hide.includes("sensitive") && flaggedText(text, words)
+    area === "todos" && hide.includes("sensitive") && sensitiveText(text, words)
   const length = summaryLength(summaryCap(see, item.text.length))
   // As for a real item: a payment is one line written by code, and a text without a subject gets
   // a line that says what it is about.
@@ -147,7 +152,7 @@ export async function tryAccess(
     withheld || noNotes || notesHeld || zone !== "summary"
       ? undefined
       : area === "money"
-        ? cutToWords(item.text, length)
+        ? cutFor("text", item, { hide, ...words }, length)
         : await summarize(client, readable, length, options)
   const line =
     withheld || zone !== "about" || about !== ""
@@ -164,7 +169,7 @@ export async function tryAccess(
       sensitive,
     },
     { see, hide },
-    terms
+    words
   )
   const shown: Partial<AccessItemView> = typeof view === "object" ? view : {}
   const held: AccessSegment[] = [{ hidden: "sensitive" }]

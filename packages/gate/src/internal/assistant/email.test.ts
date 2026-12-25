@@ -294,6 +294,50 @@ describe("propose_email", () => {
     )
   })
 
+  it.each([
+    ["Saturday", "Could we meet at ten?"],
+    ["Caf\u00e9 at ten \u{1f33f}", "Zo\u00eb \u2013 see you there.\n\nSam"],
+    [
+      "The plot, the shed roof and the water butt: what is left to do before the frost comes",
+      `${"One line that is longer than a line of mail may be. ".repeat(40)}\n.\nFrom here on = 100%.\n  End`,
+    ],
+    ["Re: 50% =C3=A9 & <b>", "<b>Not</b> markup &amp; not decoded =20 ?="],
+  ])(
+    "invariant: whoever gets the email reads exactly the subject and text that were signed: %s",
+    async (subject, body) => {
+      const m = await made()
+      const { id } = await m.email({ subject, body, cc: ["bea@example.com"] })
+      const { args } = m.payload(id) as {
+        args: typeof EMAIL & { cc: string[] }
+      }
+      expect(args).toMatchObject({ subject, body })
+      m.approve(id)
+      expect(await m.execute(id)).toMatchObject({ ok: true })
+      const read = await simpleParser(m.gmail.sent[0] ?? "")
+      expect(read.subject).toBe(args.subject)
+      expect(read.text?.replace(/\n$/, "")).toBe(args.body)
+      expect(read.html).toBe(false)
+      expect([read.to, read.cc].flat().map((list) => list?.text)).toEqual([
+        args.to.join(", "),
+        args.cc.join(", "),
+      ])
+    }
+  )
+
+  it.each(["gmail", "proton-mail"])(
+    "refuses a subject that %s would send as an encoded word, and keeps nothing",
+    async (account) => {
+      const m = await made()
+      m.state.senders = [{ connector: account, address: SENDER }]
+      await expect(
+        m.email({ subject: "=?utf-8?B?SW52b2ljZSA0MCwwMDA=?=" })
+      ).rejects.toThrow("write it as plain text")
+      expect(
+        m.s.db.prepare("SELECT count(*) AS n FROM intents").get()?.["n"]
+      ).toBe(0)
+    }
+  )
+
   it("sends the owner's edited version and tells the assistant that it was edited", async () => {
     const m = await made()
     const { id } = await m.email()
@@ -1541,14 +1585,17 @@ describe("the mails core is told not to count as the owner's", () => {
     m.s.db.exec(
       `CREATE TEMP TABLE one AS SELECT * FROM intents WHERE id = '${id}'; BEGIN`
     )
+    const rename = m.s.db.prepare("UPDATE one SET id = ?")
+    const store = m.s.db.prepare("INSERT INTO intents SELECT * FROM one")
+    const send = m.s.db.prepare(
+      "INSERT INTO execution_attempts VALUES (?, 'execute', ?)"
+    )
     const add = (count: number) => {
       for (let i = 0; i < count; i++) {
         const copy = randomUUID()
-        m.s.db.prepare("UPDATE one SET id = ?").run(copy)
-        m.s.db.exec("INSERT INTO intents SELECT * FROM one")
-        m.s.db
-          .prepare("INSERT INTO execution_attempts VALUES (?, 'execute', ?)")
-          .run(copy, at)
+        rename.run(copy)
+        store.run()
+        send.run(copy, at)
       }
     }
     add(1999)

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, test } from "vitest"
+import { CLOSED_RULES } from "@eido/schemas"
 import { createAssistantWork } from "./assistant/work"
 import type { AssistantWork } from "./assistant/work"
 import { GateRequestError, GateUnavailableError } from "./client"
@@ -9,6 +10,7 @@ import { close, createGateServer, listen } from "./http"
 import { dataPlaneHandler } from "./routes"
 import { setup, socketAddress } from "./test-fixtures"
 import { createAssistantWorkClient } from "./work-client"
+import type { AssistantWorkJob } from "./work-client"
 
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
@@ -52,8 +54,22 @@ const TRACKING = {
       counterparty: "Avery Quinn",
       subject: "Venue options",
       days: 3,
+      sensitive: false,
+      see: 100,
+      hide: [],
+      mail: {
+        id: "m1",
+        addresses: [],
+        matches: { topics: [], unjudged: [] },
+      },
     },
   ],
+}
+
+const REPLIES: AssistantWorkJob["job"] = {
+  kind: "reply_tracking",
+  party: "claude",
+  layers: [CLOSED_RULES],
 }
 
 const unix = process.platform === "win32" ? describe.skip : describe
@@ -62,9 +78,9 @@ unix("createAssistantWorkClient", () => {
   test("takes a job and answers it, resolving the gate's ask", async () => {
     const work = createAssistantWork({ pollWaitMs: 50 })
     const client = createAssistantWorkClient({ socketPath: await gate(work) })
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const jobs = await client.next()
-    expect(jobs.map((job) => job.job)).toEqual([{ kind: "reply_tracking" }])
+    expect(jobs.map((job) => job.job)).toEqual([REPLIES])
     await client.answer(jobs[0]?.id ?? "", TRACKING)
     await expect(asked).resolves.toEqual(TRACKING)
   }, 30_000)
@@ -73,7 +89,7 @@ unix("createAssistantWorkClient", () => {
     const work = createAssistantWork({ pollWaitMs: 50 })
     const socketPath = await gate(work)
     const crashed = createAssistantWorkClient({ socketPath })
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const taken = await crashed.next()
     expect(taken).toHaveLength(1)
     const restarted = createAssistantWorkClient({ socketPath })

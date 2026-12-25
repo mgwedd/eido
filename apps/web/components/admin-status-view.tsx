@@ -22,6 +22,7 @@ import {
 } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import {
@@ -392,11 +393,7 @@ function RecordRows({
                     ? unread(record.chain)
                     : chainSummary(chain)}
               </span>
-              {why === null ? null : (
-                <span role="alert" className="block text-destructive">
-                  {why}
-                </span>
-              )}
+              {why === null ? null : <ProblemLine>{why}</ProblemLine>}
             </>
           }
         >
@@ -554,11 +551,7 @@ function StatusBody({
     ) : (
       <SupervisorDown />
     )
-  const problem = notice ? (
-    <p role="alert" className="text-sm text-destructive">
-      {notice}
-    </p>
-  ) : null
+  const problem = notice ? <ProblemLine>{notice}</ProblemLine> : null
   const recordRows = (
     <RecordRows record={record} checking={checking} onCheck={onCheck} />
   )

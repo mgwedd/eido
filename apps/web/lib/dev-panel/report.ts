@@ -39,7 +39,7 @@ function logLine(row: LogRow): string {
  */
 export function buildReport(data: PanelData, rows: readonly LogRow[]): string {
   const lines: string[] = [
-    `Eido dev report ${data.readAt}`,
+    `eido dev report ${data.readAt}`,
     healthSummary(data).message,
     "",
   ]

@@ -40,7 +40,6 @@ import { createUnitReader } from "./units"
 const NOW = Date.parse("2030-01-10T12:00:00.000Z")
 const MINUTE = 60_000
 const never = new AbortController().signal
-const boats = { id: "boats", name: "Boats", about: "" }
 /** The rules open every area, and mails about boats a little further. */
 const rules = layer(
   [
@@ -53,6 +52,9 @@ const rules = layer(
   ],
   [topicGroup("boats", "Boats", ["email"])]
 )
+
+/** Who asks, by those rules. */
+const asker = { party: "claude", layers: [rules] }
 
 /** The sources core is set up to read, and how often it does. */
 const every = () =>
@@ -164,9 +166,8 @@ function setUp(
         ? Promise.reject(new Error("local model is not configured"))
         : Promise.resolve(model),
     opensArea: () => true,
-    worthJudging: () => true,
     wanted: () => undefined,
-    terms: () => SENSITIVE_TERMS,
+    words: () => ({ terms: SENSITIVE_TERMS, flags: [] }),
     now: () => clock.now,
     ...over,
   }
@@ -186,7 +187,7 @@ function setUp(
         areas: [{ area: "email" }],
         days: 30,
         limit: 50,
-        topics: [boats],
+        ...asker,
         ...job,
       },
       signal
@@ -250,7 +251,8 @@ describe("changes", () => {
     expect(page(first, 0).items[0]?.fact).toMatchObject({
       id: a,
       matches: { unjudged: [] },
-      sensitive: false,
+      // No rule hides what is sensitive, so nobody asked the model.
+      sensitive: true,
     })
     expect(page(first, 1).items).toMatchObject([
       // The id of the first version, with the text of the last.
@@ -329,7 +331,7 @@ describe("changes", () => {
     const { run, look } = setUp()
     for (const area of ["email", "texts", "money", "docs"] as const) {
       const looked = await look(
-        { kind: "look", area, days: 30, limit: 10, topics: [boats] },
+        { kind: "look", area, days: 30, limit: 10, ...asker },
         never
       )
       expect(looked.items).toHaveLength(1)
@@ -485,7 +487,7 @@ describe("changes", () => {
     ])
   })
 
-  it("says at once that an item from before is private by the owner's words, not one that is news", async () => {
+  it("says at once that an item is private by the owner's words", async () => {
     const therapist = "Ada, your therapist <ada@example.com>"
     letters(
       { id: "a", subject: "Your therapy session" },
@@ -493,18 +495,12 @@ describe("changes", () => {
       { id: "c", from: therapist }
     )
     const { run } = setUp()
-    const first = await run({})
-    const flagged = (answer: GateAssistantChanges) =>
-      page(answer).items.map((item) => item.private)
-    expect(flagged(first)).toEqual(["about", undefined, "who"])
-    // What the model says of it is another matter.
-    expect(page(first).items.map(({ fact }) => fact?.sensitive)).toEqual([
-      false,
-      false,
-      false,
-    ])
-    letters({ id: "d", subject: "Your therapy session" })
-    expect(flagged(await run({ areas: next(first) }))).toEqual([undefined])
+    const first = await run({
+      layers: [layer([line("area:email", 45, ["sensitive"])])],
+    })
+    const sensitive = (answer: GateAssistantChanges) =>
+      page(answer).items.map(({ fact }) => fact?.sensitive)
+    expect(sensitive(first)).toEqual([true, false, true])
   })
 
   it("dates a to-do by its day, down to the time for the rest", async () => {
@@ -689,7 +685,7 @@ describe("an item that was not ready", () => {
     }
   }
   /** The jobs beside the work that core does ahead of time, as in the data plane. */
-  function together(model: FakeModel, clock = { now: NOW }) {
+  function together(model: FakeModel, clock = { now: NOW }, by = rules) {
     const away = { model: true }
     const reader = createUnitReader(db, () => new Set(), nothingUnasked)
     const get = () =>
@@ -704,11 +700,10 @@ describe("an item that was not ready", () => {
       now: () => clock.now,
     })
     open.push(ahead)
-    ahead.learn({ layers: [rules] })
+    ahead.learn({ layers: [by] })
     const jobs = setUp(model, {
       model: get,
       opensArea: ahead.opensArea,
-      worthJudging: ahead.worthJudging,
       wanted: ahead.want,
     })
     return { ...jobs, ahead, away }
@@ -860,7 +855,7 @@ describe("an item that was not ready", () => {
     const { run, look, ahead, away } = together(model)
     const start = { areas: next(await run({ days: 1 })) }
     await look(
-      { kind: "look", area: "email", days: 30, limit: 5, topics: [boats] },
+      { kind: "look", area: "email", days: 30, limit: 5, ...asker },
       never
     )
     expect(awaitedItems(db)).toEqual([])
@@ -873,7 +868,9 @@ describe("an item that was not ready", () => {
   it("is forgotten when it went away meanwhile", async () => {
     drive("plan", "v1")
     const model = fakeModel()
-    const { run, ahead, away } = together(model)
+    const hides = layer([line("area:docs", 45, ["sensitive"])])
+    const { run: any, ahead, away } = together(model, undefined, hides)
+    const run = (job: Partial<ChangesJob>) => any({ ...job, layers: [hides] })
     const first = await run({ areas: [{ area: "docs" }] })
     expect(awaitedItems(db)).toHaveLength(1)
     drive("plan", null)

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { validateGateAssistantWorkPoll } from "@eido/schemas"
+import { CLOSED_RULES, validateGateAssistantWorkPoll } from "@eido/schemas"
 import { MAX_BODY_BYTES } from "../http"
 import type { GateRequest, Reply } from "../http"
 import {
@@ -14,6 +14,12 @@ import {
   WorkUnavailable,
 } from "./work"
 import type { AssistantWork, WorkJob } from "./work"
+
+const REPLIES: WorkJob = {
+  kind: "reply_tracking",
+  party: "claude",
+  layers: [CLOSED_RULES],
+}
 
 let current: AssistantWork | undefined
 afterEach(() => {
@@ -83,7 +89,8 @@ const CHANGES: WorkJob = {
   areas: [{ area: "email" }],
   days: 30,
   limit: 50,
-  topics: [],
+  party: "claude",
+  layers: [CLOSED_RULES],
 }
 
 describe("the owner's rules on each poll", () => {
@@ -91,16 +98,17 @@ describe("the owner's rules on each poll", () => {
 
   const told = (dial = 2) =>
     workAccess([{ edition: 1, dial, groups: [], lines: [] }], {
-      health: ["scan"],
+      terms: { health: ["scan"] },
+      flags: [],
     })
 
   it("go with every answer, with jobs or with none", async () => {
     const work = createAssistantWork({ pollWaitMs: 5, access: () => told() })
-    const asked = work.ask({ kind: "reply_tracking" }).catch(() => undefined)
+    const asked = work.ask(REPLIES).catch(() => undefined)
     const heard = async () =>
       (await routed(work, request("GET", "/assistant/work"))).body
     expect(await heard()).toMatchObject({
-      jobs: [{ job: { kind: "reply_tracking" } }],
+      jobs: [{ job: REPLIES }],
       access: { layers, terms: [{ subject: "health", words: ["scan"] }] },
     })
     expect(await heard()).toEqual({ jobs: [], access: told() })
@@ -149,7 +157,11 @@ describe("the owner's rules on each poll", () => {
       pollWaitMs: 5,
       access: (asOf) => {
         asked.push(asOf)
-        return workAccess(layers, {}, { asOf, mails: [...mails] })
+        return workAccess(
+          layers,
+          { terms: {}, flags: [] },
+          { asOf, mails: [...mails] }
+        )
       },
     })
     const before = new Date().toISOString()
@@ -170,23 +182,23 @@ describe("the owner's rules on each poll", () => {
   })
 
   it("leave out words the schema cannot take, so core still gets its jobs", () => {
-    const access = workAccess(layers, {
+    const told = (
+      terms: Record<string, string[]>,
+      flags: readonly string[] = []
+    ) => workAccess(layers, { terms, flags })
+    const access = told({
       ...Object.fromEntries(
         Array.from({ length: 60 }, (_, at) => [`subject ${String(at)}`, ["a"]])
       ),
       ["s".repeat(101)]: ["a"],
     })
     expect(access.terms).toHaveLength(50)
-    const many = workAccess(layers, {
+    const many = told({
       health: ["", "w".repeat(201), ...Array<string>(1200).fill("scan")],
     })
     expect(many.terms[0]?.words).toHaveLength(1000)
-    const matching = workAccess(layers, {}, undefined, {
-      phone: "\\d{7,}",
-      none: "",
-      long: "x".repeat(1001),
-    })
-    expect(matching.patterns).toEqual(["\\d{7,}"])
+    const matching = told({}, ["project \\w+", "", "x".repeat(1001)])
+    expect(matching.patterns).toEqual(["project \\w+"])
     for (const each of [access, many, matching])
       expect(
         validateGateAssistantWorkPoll({ jobs: [], access: each })
@@ -214,7 +226,7 @@ describe("the size of an answer", () => {
       kind: "look_texts",
       items: [{ id: "m1", version: "v1", part: "every", cap: 0, hide: [] }],
     })
-    await answered({ kind: "reply_tracking" })
+    await answered(REPLIES)
     await answered(CHANGES)
     await answered({ kind: "sources" })
     expect(limits).toEqual([
@@ -244,10 +256,10 @@ describe("the size of an answer", () => {
 describe("assistant work channel", () => {
   it("hands a queued job to the next poll and resolves the ask with core's answer", async () => {
     const work = broker()
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const jobs = await poll(work)
     expect(jobs).toHaveLength(1)
-    expect(jobs[0]?.job).toEqual({ kind: "reply_tracking" })
+    expect(jobs[0]?.job).toEqual(REPLIES)
     const id = jobs[0]?.id ?? ""
     const reply = await answer(work, id, '{"owed":1}')
     expect(reply).toEqual({ status: 200, body: {} })
@@ -261,7 +273,7 @@ describe("assistant work channel", () => {
   it("wakes a waiting poll when a job is queued", async () => {
     const work = broker(5_000)
     const waiting = poll(work)
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const jobs = await waiting
     expect(jobs.map((job) => job.job.kind)).toEqual(["reply_tracking"])
     work.stop()
@@ -270,7 +282,7 @@ describe("assistant work channel", () => {
 
   it("hands each job out once", async () => {
     const work = broker()
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     expect(await poll(work)).toHaveLength(1)
     expect(await poll(work)).toEqual([])
     work.stop()
@@ -280,7 +292,7 @@ describe("assistant work channel", () => {
   it("hands at most four jobs per poll", async () => {
     const work = broker()
     const asks = Array.from({ length: 5 }, () =>
-      work.ask({ kind: "reply_tracking" }).catch(() => undefined)
+      work.ask(REPLIES).catch(() => undefined)
     )
     expect(await poll(work)).toHaveLength(4)
     expect(await poll(work)).toHaveLength(1)
@@ -291,11 +303,9 @@ describe("assistant work channel", () => {
   it("refuses a job when too many wait", async () => {
     const work = broker()
     const asks = Array.from({ length: MAX_PENDING }, () =>
-      work.ask({ kind: "reply_tracking" }).catch(() => undefined)
+      work.ask(REPLIES).catch(() => undefined)
     )
-    await expect(work.ask({ kind: "reply_tracking" })).rejects.toThrow(
-      "too many requests wait"
-    )
+    await expect(work.ask(REPLIES)).rejects.toThrow("too many requests wait")
     work.stop()
     await Promise.all(asks)
   })
@@ -306,7 +316,7 @@ describe("assistant work channel", () => {
       work.ask(ASK).catch(() => undefined)
     )
     await expect(work.ask(ASK)).rejects.toThrow("too many questions wait")
-    const other = work.ask({ kind: "reply_tracking" }).catch(() => undefined)
+    const other = work.ask(REPLIES).catch(() => undefined)
     const jobs = await poll(work)
     expect(jobs.map((entry) => entry.job.kind)).toEqual([
       "ask",
@@ -337,9 +347,7 @@ describe("assistant work channel", () => {
 
   it("fails a job core does not answer in time, and refuses its late answer", async () => {
     const work = broker(20, 10)
-    const asked = work
-      .ask({ kind: "reply_tracking" })
-      .catch((error: unknown) => error)
+    const asked = work.ask(REPLIES).catch((error: unknown) => error)
     const [job] = await poll(work)
     expect(await asked).toEqual(
       new WorkUnavailable("eido did not answer in time")
@@ -359,7 +367,7 @@ describe("assistant work channel", () => {
 
   it("refuses an answer to a job it has not handed out", async () => {
     const work = broker()
-    const asked = work.ask({ kind: "reply_tracking" }).catch(() => undefined)
+    const asked = work.ask(REPLIES).catch(() => undefined)
     const reply = await answer(
       work,
       "00000000-0000-4000-8000-000000000000",
@@ -372,7 +380,7 @@ describe("assistant work channel", () => {
 
   it("refuses an answer that is not JSON or is too large, and keeps the job open", async () => {
     const work = broker()
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const [job] = await poll(work)
     const id = job?.id ?? ""
     expect((await answer(work, id, "not json")).status).toBe(400)
@@ -385,9 +393,7 @@ describe("assistant work channel", () => {
 
   it("drops a job that times out while its answer is read", async () => {
     const work = broker(20, 10)
-    const asked = work
-      .ask({ kind: "reply_tracking" })
-      .catch((error: unknown) => error)
+    const asked = work.ask(REPLIES).catch((error: unknown) => error)
     const [job] = await poll(work)
     const slow: GateRequest = {
       ...request("POST", `/assistant/work/${job?.id ?? ""}`),
@@ -409,7 +415,7 @@ describe("assistant work channel", () => {
     const dropped = poll(work, "core-a", gone.signal)
     gone.abort()
     expect(await dropped).toEqual([])
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const jobs = await poll(work, "core-a")
     expect(jobs.map((job) => job.job.kind)).toEqual(["reply_tracking"])
     await answer(work, jobs[0]?.id ?? "", "{}")
@@ -418,7 +424,7 @@ describe("assistant work channel", () => {
 
   it("hands nothing to a poll whose client is already gone", async () => {
     const work = broker()
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const gone = new AbortController()
     gone.abort()
     expect(await poll(work, "core-a", gone.signal)).toEqual([])
@@ -431,7 +437,7 @@ describe("assistant work channel", () => {
 
   it("hands a job again to a restarted core, and takes the new core's answer", async () => {
     const work = broker()
-    const asked = work.ask({ kind: "reply_tracking" })
+    const asked = work.ask(REPLIES)
     const first = await poll(work, "core-a")
     expect(first).toHaveLength(1)
     const again = await poll(work, "core-b")
@@ -447,9 +453,7 @@ describe("assistant work channel", () => {
     work.stop()
     expect(await waiting).toEqual([])
     expect(await poll(work)).toEqual([])
-    await expect(work.ask({ kind: "reply_tracking" })).rejects.toThrow(
-      "the gate is stopping"
-    )
+    await expect(work.ask(REPLIES)).rejects.toThrow("the gate is stopping")
   })
 
   it.each([
@@ -485,7 +489,7 @@ describe("a job for a core that may be away", () => {
     vi.setSystemTime(Date.now() + AWAY_AFTER_MS + 1)
     await expect(sources(work)).rejects.toThrow("core is away")
     // Other jobs still wait for it, as they did.
-    const patient = work.ask({ kind: "reply_tracking" })
+    const patient = work.ask(REPLIES)
     expect((await poll(work)).map(({ job: { kind } }) => kind)).toEqual([
       "reply_tracking",
     ])

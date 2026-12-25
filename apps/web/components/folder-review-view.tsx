@@ -1,6 +1,6 @@
 "use client"
 
-import { Link2, TriangleAlert, WifiOff } from "lucide-react"
+import { Link2, TriangleAlert } from "lucide-react"
 import * as React from "react"
 
 import type {
@@ -22,6 +22,7 @@ import {
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { closeSetting, outcomeMessage } from "@/lib/ask-settings"
 import { changeStrength } from "@/lib/narrow"
 import { goToUnlock } from "@/lib/auth/unlock"
@@ -58,7 +59,7 @@ type FolderReviewState =
   | { status: "review"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "waiting"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "cancelled" }
-  | { status: "failed"; message: string; unreachable: boolean }
+  | { status: "failed"; message: string }
 
 /**
  * Reads the list the editor kept, or the signed one, asks the Mac to identify each folder again,
@@ -101,13 +102,11 @@ function useFolderReview(
         return void settle({
           status: "failed",
           message: FILE_ROOTS_MESSAGES.unreachable,
-          unreachable: true,
         })
       if (signed.status === "error")
         return void settle({
           status: "failed",
           message: FOLDERS_READ_FAILED,
-          unreachable: false,
         })
       if (signed.value.roots.length === 0)
         return void settle({ status: "empty", edited })
@@ -134,7 +133,6 @@ function useFolderReview(
         settle({
           status: "failed",
           message: prepared.message,
-          unreachable: prepared.unreachable,
         })
     })()
     return () => controller.abort()
@@ -165,7 +163,6 @@ function useFolderReview(
             setState({
               status: "failed",
               message: outcomeMessage(outcome).text,
-              unreachable: outcome.status === "unreachable",
             })
         }
       )
@@ -184,7 +181,6 @@ function useFolderReview(
         setState({
           status: "failed",
           message: outcome.message,
-          unreachable: outcome.unreachable,
         })
     })
   }, [state, onSaved, device])
@@ -268,7 +264,7 @@ function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
               <Field term="Folder">{folder.root.path}</Field>
             )}
             <Field term="Identity">{identity(folder.root)}</Field>
-            <Field term="Eido Trash">{trashPath(folder.root)}</Field>
+            <Field term="eido trash">{trashPath(folder.root)}</Field>
           </dl>
         </li>
       ))}
@@ -287,7 +283,7 @@ function FolderTable({ folders }: { folders: readonly ReviewFolder[] }) {
             {linked ? <TableHead>Asked for</TableHead> : null}
             <TableHead>{linked ? "On the Mac" : "Folder"}</TableHead>
             <TableHead>Identity</TableHead>
-            <TableHead>Eido Trash</TableHead>
+            <TableHead>eido trash</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -358,14 +354,7 @@ function FolderReviewBody({
         </p>
       )
     case "failed":
-      return (
-        <p role="alert" className="flex items-center gap-2 text-sm">
-          {state.unreachable ? (
-            <WifiOff aria-hidden className="size-4 shrink-0" />
-          ) : null}
-          {state.message}
-        </p>
-      )
+      return <ProblemLine>{state.message}</ProblemLine>
     case "review":
     case "waiting": {
       const { folders } = state.folders

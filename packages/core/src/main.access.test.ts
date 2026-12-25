@@ -6,6 +6,7 @@ import { join } from "node:path"
 import {
   validateGateAssistantChanges,
   validateGateAssistantLookFacts,
+  CLOSED_RULES,
 } from "@eido/schemas"
 import type { GateAssistantWorkPoll } from "@eido/schemas"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -202,12 +203,18 @@ it("prepares by the rules a poll carries, then answers look and look_texts from 
       ).toEqual([{ text: "A plot inspection is booked." }]),
     10_000
   )
-  const topics = [{ id: "garden", name: "Garden", about: "" }]
   await run.gate.poll({
     jobs: [
       {
         id: jobId(1),
-        job: { kind: "look", area: "email", days: 7, limit: 5, topics },
+        job: {
+          kind: "look",
+          area: "email",
+          days: 7,
+          limit: 5,
+          party: "claude",
+          layers: access.layers,
+        },
       },
     ],
   })
@@ -269,7 +276,8 @@ it("answers changes from its own list, their texts, and how far the sources are"
         areas: [{ area: "email", ...(after === undefined ? {} : { after }) }],
         days: 30,
         limit: 10,
-        topics: [],
+        party: "claude",
+        layers: [CLOSED_RULES],
       })
     )
     if (!answer.ok) throw new Error(answer.errors.join("; "))
@@ -310,7 +318,6 @@ it("answers changes from its own list, their texts, and how far the sources are"
 
 it("counts a mail in the sent folder as the owner's only once the gate says it is", async () => {
   const run = await start([])
-  const topics: [] = []
   const eve = letter("in", "Hello again.")
   const sentMail = {
     ...letter("out", "Hello."),
@@ -333,7 +340,14 @@ it("counts a mail in the sent folder as the owner's only once the gate says it i
       jobs: [
         {
           id: jobId(id),
-          job: { kind: "look", area: "email", days: 7, limit: 5, topics },
+          job: {
+            kind: "look",
+            area: "email",
+            days: 7,
+            limit: 5,
+            party: "claude",
+            layers: access.layers,
+          },
         },
       ],
       access: { ...rules, ...(unasked === undefined ? {} : { unasked }) },

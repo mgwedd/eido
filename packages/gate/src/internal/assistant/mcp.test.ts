@@ -250,10 +250,20 @@ describe("a tool that reads mail", () => {
   const asked: unknown[] = []
   const work = workOf((job) => {
     asked.push(job)
-    // Whether each is private is for the gate alone.
+    // What each gives, and whose it is, is for the gate alone.
     return Promise.resolve({
       ...tracking,
-      threads: tracking.threads.map((one) => ({ ...one, sensitive: false })),
+      threads: tracking.threads.map((one) => ({
+        ...one,
+        sensitive: false,
+        see: 100,
+        hide: [],
+        mail: {
+          id: "m1",
+          addresses: ["avery@example.invalid"],
+          matches: { topics: [], unjudged: [] },
+        },
+      })),
     })
   })
   const listed = async (s: ReturnType<typeof server>["server"]) => {
@@ -293,7 +303,8 @@ describe("a tool that reads mail", () => {
     const reply = result(await call(s))
     expect(reply["isError"]).toBeUndefined()
     expect(reply["structuredContent"]).toEqual(tracking)
-    expect(asked).toEqual([{ kind: "reply_tracking" }])
+    expect(asked).toMatchObject([{ kind: "reply_tracking", party: "claude" }])
+    expect(JSON.stringify(reply)).not.toContain("@")
     expect(loggedText(db)).not.toContain("Venue options")
     expect(loggedText(db)).not.toContain("Avery Quinn")
   })

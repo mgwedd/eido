@@ -248,6 +248,17 @@ describe("KeepAsTodo", () => {
 })
 
 describe("refusedMessage", () => {
+  test.each([
+    ["calendar_unread", "Can't reach Calendar on your Mac."],
+    ["reminders_unread", "Can't reach Reminders on your Mac."],
+    [
+      "calendar_and_reminders_unread",
+      "Can't reach Calendar and Reminders on your Mac.",
+    ],
+  ])("names the app that could not be read: %s", (reason, words) => {
+    expect(refusedMessage(reason)).toBe(`${words} Nothing was proposed.`)
+  })
+
   test("a refusal for another reason says eido couldn't work on it, without the code", () => {
     expect(refusedMessage("no_reply_seed")).toBe(
       "eido couldn't work on that. Try again."

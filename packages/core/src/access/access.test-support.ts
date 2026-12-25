@@ -21,6 +21,7 @@ import type { Look } from "./look"
 import type { AccessModel } from "./model"
 import type { AccessRules } from "./rules"
 import type { UnaskedMail } from "./senders"
+import type { AccessUnit, UnitQuery, UnitReader } from "./units"
 
 /** What the gate says when eido sent nothing without the owner, for all of the mail there is. */
 export const nothingUnasked = (): UnaskedMail => ({
@@ -184,7 +185,20 @@ export const layer = (
 export const rulesOf = (...layers: GateAccessRules[]): AccessRules => ({
   layers,
   terms: SENSITIVE_TERMS,
+  flags: [],
 })
+
+/** The newest items at the places a query finds, read whole whoever may be given them. */
+export async function itemsAt(
+  reader: UnitReader,
+  query: UnitQuery
+): Promise<AccessUnit[]> {
+  const found: AccessUnit[] = []
+  const never = new AbortController().signal
+  for await (const unit of reader.items(query, () => true, never))
+    if (found.push(unit) === query.limit) break
+  return found
+}
 
 /** Everything in the caches of what the model made, for a test that none of it holds a text. */
 export const cachedText = (db: DatabaseSync): string =>
@@ -227,8 +241,6 @@ export function asGate(look: Look, seen = lastSeen()) {
       seen.see(facts.items)
       return facts
     },
-    find: (job: Items<Job<Look["find"]>>, signal: AbortSignal) =>
-      look.find({ ...job, items: seen.fill(job.items) }, signal),
     texts: (job: Items<Job<Look["texts"]>>, signal: AbortSignal) =>
       look.texts({ ...job, items: seen.fill(job.items) }, signal),
   }

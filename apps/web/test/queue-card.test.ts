@@ -29,6 +29,26 @@ describe("buildCard", () => {
     ])
   })
 
+  test.each(["gmail", "proton-mail"])(
+    "invariant: an email from %s shows the exact subject and text that are signed",
+    (connector) => {
+      const subject = `Re: 50% =C3=A9 & <b> ${"and what is left to do ".repeat(6)}`
+      const body = `<b>Not</b> markup &amp; not =20\n\n  Caf\u00e9.\n${"x".repeat(5_000)}\n.\nEnd`
+      const to = ["ada@example.invalid"]
+      const payload = JSON.stringify({
+        kind: "email.send",
+        connector,
+        args: { to, subject, body },
+      })
+      expect(buildCard("email.send", payload)?.fields).toEqual(
+        expect.arrayContaining([
+          { label: "Subject", value: subject },
+          { label: "Message", value: body, block: true },
+        ])
+      )
+    }
+  )
+
   const account = (kind: string, top: Record<string, unknown>) =>
     buildCard(kind, JSON.stringify({ kind, args: { subject: "Hi" }, ...top }))
       ?.fields[0]

@@ -11,6 +11,8 @@ import {
 import {
   awaitsUpdate,
   catalogRows,
+  displayName,
+  isBuiltIn,
   isSetUp,
   statusTime,
   syncFailureMessage,
@@ -69,18 +71,6 @@ export const PROTON_DRIVE_CONNECTION = "proton-drive"
 /** The gate's connectors that share one node. Proton Calendar signs in with Proton Mail's password. */
 const SHARED: Readonly<Record<string, string>> = {
   "proton-calendar": "proton-mail",
-}
-
-/** Short names for the graph. A connector that is not here goes by the name the gate gave. */
-const NAMES: Readonly<Record<string, string>> = {
-  gmail: "Gmail",
-  drive: "Google Drive",
-  "proton-mail": "Proton Mail",
-  simplefin: "Bank",
-  files: "Folders",
-  things: "Things",
-  "apple-eventkit": "Calendar",
-  messages: "Messages",
 }
 
 /** The node that stands for a connector or a connection's own id. */
@@ -244,7 +234,7 @@ export function connectionsFrom(
   const unknown = new Map<string, Connector[]>()
   for (const row of catalogRows(data.gate.connectors)) {
     const id = connectionId(row.id)
-    const list = NAMES[id] === undefined ? unknown : nodes
+    const list = isBuiltIn(id) ? nodes : unknown
     const members = list.get(id) ?? []
     if (isSetUp(row.connector)) members.push(row.connector)
     list.set(id, members)
@@ -264,7 +254,7 @@ export function connectionsFrom(
         ? { ...NOT_CONNECTED, status: "No folders" }
         : standing),
       id,
-      name: NAMES[id] ?? id,
+      name: displayName(id),
       connectors,
       ...(lastWorkedAt === undefined ? {} : { lastWorkedAt }),
     }

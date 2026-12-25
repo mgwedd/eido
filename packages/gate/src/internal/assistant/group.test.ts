@@ -666,6 +666,8 @@ describe(
       m.extra.execute = () => Promise.resolve()
       // Each to-do is read before it is changed, and Things takes its time.
       m.extra.dataPlane = async ({ path }) => {
+        if (path === "/things/projects")
+          return { status: 200, body: { projects: [] } }
         await new Promise((resolve) => setTimeout(resolve, 10_000))
         return {
           status: 200,

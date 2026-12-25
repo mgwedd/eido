@@ -32,6 +32,8 @@ export function rfc822(fields: {
   from?: string
   to?: string
   date?: string
+  /** Header lines above the sender's own, as the receiving server writes them. */
+  above?: string[]
   attachment?: {
     filename: string
     mime: string
@@ -39,6 +41,7 @@ export function rfc822(fields: {
   }
 }): string {
   const head = [
+    ...(fields.above ?? []),
     `From: ${fields.from ?? "Ada Sender <ada@example.com>"}`,
     `To: ${fields.to ?? "owner@example.com"}`,
     `Subject: ${fields.subject}`,

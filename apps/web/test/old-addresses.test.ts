@@ -107,6 +107,10 @@ describe("hashTarget", () => {
       kind: "connections",
       params: { connector: "proton-mail" },
     })
+    expect(hashTarget("connections", "#connector-proton-mail")).toEqual({
+      kind: "connections",
+      params: { connector: "proton-mail" },
+    })
     expect(hashTarget("look", "#devices")).toEqual({ kind: "devices" })
     expect(hashTarget("look", "#about")).toEqual({ kind: "health" })
   })

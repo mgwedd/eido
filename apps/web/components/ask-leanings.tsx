@@ -1,13 +1,14 @@
 "use client"
 
 import * as React from "react"
-import { ChevronLeft, CircleAlert, Info } from "lucide-react"
+import { ChevronLeft, Info } from "lucide-react"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   areaLabel,
   loadLeanings,
@@ -262,12 +263,9 @@ export function LeaningsScreen({
         </Alert>
       )}
       {notice === "reset-failed" && (
-        <Alert variant="destructive">
-          <CircleAlert aria-hidden />
-          <AlertDescription className="font-semibold">
-            Couldn&apos;t reset leanings. They are unchanged.
-          </AlertDescription>
-        </Alert>
+        <ProblemLine>
+          Couldn&apos;t reset leanings. They are unchanged.
+        </ProblemLine>
       )}
       {state.status === "loading" && <LoadingSkeleton />}
       {state.status === "error" && (

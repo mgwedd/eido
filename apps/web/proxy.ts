@@ -125,7 +125,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   } catch (error) {
     if (!(error instanceof AllowListError)) throw error
     // Fail closed. instrumentation.ts already refuses to start with a bad allow-list.
-    return new NextResponse("Eido's sign-in allow-list is misconfigured.", {
+    return new NextResponse("eido's sign-in allow-list is misconfigured.", {
       status: 503,
       headers: { "Cache-Control": "no-store" },
     })

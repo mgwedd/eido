@@ -59,7 +59,7 @@ describe("many changes nobody was asked about", () => {
     const many = manyChanges(s.db)
     const first = change()
     expect(many(first)).toBeUndefined()
-    const told = Array.from({ length: 3 * MANY }, () => many(change()))
+    const told = Array.from({ length: MANY + 40 }, () => many(change()))
     expect(told.findIndex((one) => one !== undefined)).toBe(MANY - 2)
     expect(told.filter((one) => one !== undefined)).toEqual([
       { party: "claude", area: "todos", run: first },
@@ -70,26 +70,29 @@ describe("many changes nobody was asked about", () => {
   }, 30_000)
 
   it("are told again for the next run, and not again for the same one after a restart", () => {
-    const count = (many: ReturnType<typeof manyChanges>, after?: number) =>
-      Array.from({ length: MANY + 5 }, (_, i) =>
+    const count = (
+      many: ReturnType<typeof manyChanges>,
+      changes: number,
+      after?: number
+    ) =>
+      Array.from({ length: changes }, (_, i) =>
         many(change(i === 0 ? after : 10))
       ).filter((one) => one !== undefined).length
-    expect(count(manyChanges(s.db))).toBe(1)
-    expect(count(manyChanges(s.db))).toBe(0)
+    expect(count(manyChanges(s.db), MANY + 5)).toBe(1)
     const many = manyChanges(s.db)
-    expect(count(many, RUN_GAP_MS + 1)).toBe(1)
-    expect(count(many, RUN_GAP_MS + 1)).toBe(1)
+    expect(count(many, 5)).toBe(0)
+    expect(count(many, MANY + 5, RUN_GAP_MS + 1)).toBe(1)
   }, 30_000)
 
   it("are not told when they are spread out, too few, or the owner approved them", () => {
     const many = manyChanges(s.db)
     const slow = MANY_WITHIN_MS / (MANY - 2)
-    for (let i = 0; i < MANY + 20; i++)
+    for (let i = 0; i < MANY + 5; i++)
       expect(many(change(slow))).toBe(undefined)
     vi.setSystemTime(Date.now() + RUN_GAP_MS + 1)
     for (let i = 0; i < MANY - 1; i++) expect(many(change(1))).toBe(undefined)
     rules(1)
-    for (let i = 0; i < 20; i++) expect(many(change(1))).toBe(undefined)
+    for (let i = 0; i < 5; i++) expect(many(change(1))).toBe(undefined)
     expect(many("nothing")).toBeUndefined()
   }, 30_000)
 

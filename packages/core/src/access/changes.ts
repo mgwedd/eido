@@ -1,4 +1,4 @@
-import { sensitiveText, validateGateThingsTodoItem } from "@eido/schemas"
+import { validateGateThingsTodoItem } from "@eido/schemas"
 import type {
   AccessArea,
   GateAssistantChanges,
@@ -66,7 +66,7 @@ const SOURCE_NAMES: Readonly<Record<string, string | undefined>> = {
 
 export interface ChangesDeps extends Pick<
   FactsDeps,
-  "db" | "reader" | "model" | "opensArea" | "terms" | "now" | "deadlineMs"
+  "db" | "reader" | "model" | "opensArea" | "now" | "deadlineMs"
 > {
   facts: Facts
   /** How often core reads each source it is set up to read, by the gate's connector name. */
@@ -257,29 +257,9 @@ export function createChanges(deps: ChangesDeps): Changes {
       (since !== undefined && !isFrom(unit.when ?? null, since))
     )
       return undefined
-    const fact = await facts.factOf(
-      unit,
-      job.topics,
-      await model(),
-      signal,
-      true
-    )
-    const holds = (text = "") => sensitiveText(text, deps.terms())
-    const flagged = !backlog
-      ? undefined
-      : holds(unit.who)
-        ? ("who" as const)
-        : holds(unit.about)
-          ? ("about" as const)
-          : undefined
+    const fact = await facts.judge(unit, job, true, await model(), signal)
     return {
-      change: {
-        seq,
-        id,
-        fact,
-        ...(flagged === undefined ? {} : { private: flagged }),
-        ...mark,
-      },
+      change: { seq, id, fact, ...mark },
       report: () => facts.report(unit, true),
     }
   }

@@ -1,4 +1,9 @@
-import { seeZone, validateGateAssistantChanges, widest } from "@eido/schemas"
+import {
+  datesShown,
+  seeZone,
+  validateGateAssistantChanges,
+  widest,
+} from "@eido/schemas"
 import type {
   AccessArea,
   GateAssistantChanges,
@@ -9,6 +14,7 @@ import { accessHash } from "../access/layers"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
+import { THINGS_CONNECTOR } from "../things/things-routes"
 import { atomically } from "../transaction"
 import { onlyKeys, optionalText } from "./args"
 import type { Args } from "./args"
@@ -34,13 +40,13 @@ import {
   FACTS_TIMEOUT_MS,
   givenView,
   LOOK_AREAS,
+  passwordsIn,
   TEXTS_PER_JOB,
   textsOf,
-  topicsIn,
   UNAVAILABLE,
 } from "./look"
 import type { AskCore, Decided, LookArea, Text } from "./look"
-import { datedFirst, datesShown } from "./shown"
+import { datedFirst } from "./shown"
 import type { AssistantContext, ToolResult } from "./types"
 
 // `changes_since` (#1477): one call after a break that gives each item that changed since the last
@@ -99,8 +105,9 @@ export type LiveItem = {
   view: (context: AssistantContext) => View
   /** Whether the party gets its date. */
   dated: (context: AssistantContext) => boolean
-  /** For an event: when it begins, and when it was last changed (NaN when nobody says). */
+  /** For an event: when it begins and ends, and when it was last changed (NaN when nobody says). */
   start?: number
+  end?: number
   modifiedAt?: number
 }
 export type LiveRead = {
@@ -109,16 +116,25 @@ export type LiveRead = {
   incomplete: boolean
 }
 
-/** How the list tools read and show their items, so a change reads as it does there. */
+export type Window = { from: number; to: number }
+/** How things_list shows a to-do, and whether the party gets its date. */
+export type TodoReader = {
+  view: (context: AssistantContext, item: GateThingsTodoItem) => View
+  dated: (context: AssistantContext, item: GateThingsTodoItem) => boolean
+}
+
+/**
+ * How the list tools read and show their items, so a change reads as it does there. Each is
+ * undefined when what it needs could not be read.
+ */
 export type LiveTools = {
-  todo: (context: AssistantContext, item: GateThingsTodoItem) => View
-  todoDated: (context: AssistantContext, item: GateThingsTodoItem) => boolean
-  /** Undefined when they could not be read. */
+  todos: (context: AssistantContext) => Promise<TodoReader | undefined>
   events: (
     context: AssistantContext,
-    from: number,
-    to: number
+    window: Window
   ) => Promise<LiveRead | undefined>
+  /** The whole weeks calendar_events looks at for an event whose time is hidden. */
+  weeks: (now: number) => Window
   reminders: (context: AssistantContext) => Promise<LiveRead | undefined>
 }
 
@@ -143,7 +159,7 @@ type CoreRead = {
   /** The bookmark was made in another list of changes. */
   otherFeed: boolean
   areas: AreaRead[]
-  syncing: Map<string, Source>
+  sources: Map<string, Source>
 }
 
 /** What a list the gate reads itself holds now, and which items of the bookmark it lost. */
@@ -216,8 +232,11 @@ export async function changesSince(
   ]
   const readsEvents = reads("calendar_events", "calendar")
   const readsReminders = reads("reminders_list", "todos")
-  const [core, events, reminders] = await Promise.all([
+  const [core, todos, events, reminders] = await Promise.all([
     readCore(context, areas, stored, began),
+    areas.includes("todos")
+      ? within(LIVE_TIMEOUT_MS, live.todos(context))
+      : undefined,
     readsEvents
       ? within(LIVE_TIMEOUT_MS, readEvents(context, live, refs, stored, began))
       : undefined,
@@ -226,6 +245,10 @@ export async function changesSince(
       : undefined,
   ])
   if (core === undefined) return { outcome: "failed", message: UNAVAILABLE }
+  // What a to-do is kept in decides on it, so without that all of them wait for the next call.
+  const withoutTodos = areas.includes("todos") && todos === undefined
+  if (withoutTodos)
+    core.areas = core.areas.filter(({ area }) => area !== "todos")
 
   // Whatever the reason a bookmark cannot be used, the answer is the same one: everything afresh.
   const known = core.otherFeed ? undefined : stored
@@ -249,10 +272,10 @@ export async function changesSince(
   const sights = (at: AssistantContext): Sights => {
     const rules = accessHash(at.access().layers)
     return (area, entry) => {
-      const seen = sightOf(at, live, refs, rules, area, entry)
+      const seen = sightOf(at, todos, refs, rules, area, entry)
       const dated =
         typeof seen === "object" &&
-        ("given" in seen ? seen.dated : datesGiven(seen, entry.private))
+        ("given" in seen ? seen.dated : datesGiven(seen))
       // How far back a read goes would tell a date: one that is hidden drops out of it on its day.
       return entry.backlog === true && !dated ? "nothing" : seen
     }
@@ -269,6 +292,8 @@ export async function changesSince(
   )
   const texts = await readTexts(core, sights(before), CHANGES_MOST - listed)
   if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
+  // One that any of these items gives away is hidden in all of them.
+  const passwords = passwordsIn(texts.found.values())
 
   // Decided again: core and the lists took a while. From here on nothing waits.
   const now = asNow(context)
@@ -360,14 +385,14 @@ export async function changesSince(
         const text = texts.found.get(seen.fact.id)
         view =
           text && isLookArea(read.area)
-            ? givenView(now, read.area, asked, text)
+            ? givenView(now, read.area, asked, text, passwords)
             : undefined
         if (view === undefined) continue
       }
       // What the model wrote can hold one of the owner's words for private subjects.
       const dated =
         view["withheld"] !== true &&
-        ("given" in seen ? seen.dated : datesGiven(seen, entry.private))
+        ("given" in seen ? seen.dated : datesGiven(seen))
       if (entry.backlog === true && !dated) {
         closed.add(ref)
         continue
@@ -383,8 +408,11 @@ export async function changesSince(
   }
 
   const stillSyncing = behind(
-    [...core.syncing.values()].filter((source) =>
-      areas.some((area) => source.areas.includes(area) && isOpen(area))
+    [...core.sources.values()].filter(
+      (source) =>
+        (source.syncing ||
+          (withoutTodos && source.connector === THINGS_CONNECTOR)) &&
+        areas.some((area) => source.areas.includes(area) && isOpen(area))
     ),
     lists
       .filter(
@@ -412,7 +440,11 @@ export async function changesSince(
     outcome: "ok",
     value: {
       // In the order they changed, one without a date would be dated by those around it.
-      items: datedFirst(items, ({ dated }) => dated).map(({ item }) => item),
+      items: datedFirst(
+        items,
+        ({ dated }) => dated,
+        ({ item }) => String(item["ref"])
+      ).map(({ item }) => item),
       ...(onlyCounted > 0 ? { onlyCounted } : {}),
       bookmark,
       ...(more ? { more: true } : {}),
@@ -457,7 +489,7 @@ function behind(
 /** What the rules, as they are now, give of one entry in core's list of changes. */
 function sightOf(
   context: AssistantContext,
-  live: LiveTools,
+  todos: TodoReader | undefined,
   refs: ItemRefs,
   rules: string,
   area: FeedArea,
@@ -469,14 +501,13 @@ function sightOf(
       ? { given: { gone: true }, dated: true }
       : "nothing"
   if (area === "todos") {
-    if (entry.todo === undefined) return "nothing"
-    const view = live.todo(context, entry.todo)
+    if (entry.todo === undefined || todos === undefined) return "nothing"
+    const view = todos.view(context, entry.todo)
     return typeof view === "string"
       ? view
       : {
           given: view,
-          dated:
-            view["withheld"] !== true && live.todoDated(context, entry.todo),
+          dated: view["withheld"] !== true && todos.dated(context, entry.todo),
         }
   }
   if (entry.fact === undefined) return "nothing"
@@ -488,17 +519,8 @@ function sightOf(
 }
 
 /** Whether the party gets the date of an item core has: one that is withheld comes without. */
-const datesGiven = (
-  { fact, level }: Decided,
-  flagged: Entry["private"]
-): boolean =>
-  datesShown(level) &&
-  !(
-    level.hide.includes("sensitive") &&
-    (fact.sensitive ||
-      flagged === "who" ||
-      (flagged === "about" && seeZone(level.see) !== "who"))
-  )
+const datesGiven = ({ fact, level }: Decided): boolean =>
+  datesShown(level) && !(fact.sensitive && level.hide.includes("sensitive"))
 
 /**
  * Asks core for the next page of these areas; false when it gave none that can be used. Only the
@@ -520,10 +542,8 @@ async function readPage(
         areas: asked.map(({ area, next }) => ({ area, ...next })),
         days: FIRST_DAYS,
         limit: CHANGES_MOST,
-        topics: topicsIn(
-          context,
-          asked.map(({ area }) => area).filter(isLookArea)
-        ),
+        party: context.party,
+        layers: [...context.access().layers],
       },
       timeoutMs
     )
@@ -540,7 +560,8 @@ async function readPage(
   }
   core.feed = feed
   for (const source of sources)
-    if (source.syncing) core.syncing.set(source.connector, source)
+    if (core.sources.get(source.connector)?.syncing !== true)
+      core.sources.set(source.connector, source)
   for (const read of asked) {
     const found = answer.value.areas.find(({ area }) => area === read.area)
     read.more = found?.more ?? false
@@ -573,7 +594,7 @@ async function readCore(
       entries: new Map(),
       more: false,
     })),
-    syncing: new Map(),
+    sources: new Map(),
   }
   if (areas.length === 0) return core
   const timeout = began + FACTS_TIMEOUT_MS - context.now()
@@ -665,20 +686,28 @@ async function readEvents(
   stored: BookmarkState | undefined,
   now: number
 ): Promise<ListRead | undefined> {
-  const read = await live.events(context, now, now + EVENTS_AHEAD_MS)
+  // A window that moves with the clock would tell when one whose time is hidden ends or comes in.
+  const weeks = live.weeks(now)
+  const read = await live.events(context, weeks)
   if (read === undefined) return undefined
   const before = stored?.calendar
-  const { items } = read
-  const found = new Set(items.map(({ id }) => refs.ref("calendar", id)))
+  const rules = asNow(context)
+  const items = read.items.filter(
+    (item) =>
+      !item.dated(rules) ||
+      ((item.start ?? NaN) < now + EVENTS_AHEAD_MS && (item.end ?? NaN) >= now)
+  )
+  const found = new Set(read.items.map(({ id }) => refs.ref("calendar", id)))
   const lost = missing(context, before, found)
   const nobodyKnows =
     read.incomplete || now - (before?.at ?? now) > EVENTS_BACK_MS
   if (before === undefined || lost.length === 0 || nobodyKnows)
     return { items, gone: [] }
   // One that ended since then is not gone: it is still in the calendar.
-  for (let from = before.at; from < now; from += EVENTS_AHEAD_MS) {
-    const to = Math.min(now, from + EVENTS_AHEAD_MS)
-    const past = await live.events(context, from, to)
+  let { from } = live.weeks(before.at)
+  for (; from < weeks.from; from += EVENTS_AHEAD_MS) {
+    const to = Math.min(weeks.from, from + EVENTS_AHEAD_MS)
+    const past = await live.events(context, { from, to })
     if (past === undefined) return undefined
     if (past.incomplete) return { items, gone: [] }
     for (const { id } of past.items) found.add(refs.ref("calendar", id))
@@ -779,7 +808,11 @@ function compare(
   }
   return {
     digests,
-    changes: datedFirst(changes, ({ dated }) => dated),
+    changes: datedFirst(
+      changes,
+      ({ dated }) => dated,
+      ({ ref }) => ref
+    ),
     same,
     closed,
   }

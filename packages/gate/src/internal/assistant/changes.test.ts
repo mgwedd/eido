@@ -30,7 +30,12 @@ import type { Setup } from "../test-fixtures"
 import { ArgumentError } from "./args"
 import { BOOKMARKS_KEPT, SHOWN_DAYS } from "./bookmarks"
 import type { FeedArea } from "./bookmarks"
-import { CHANGES_MOST, FIRST_DAYS, LIVE_TIMEOUT_MS } from "./changes"
+import {
+  CHANGES_MOST,
+  EVENTS_AHEAD_MS,
+  FIRST_DAYS,
+  LIVE_TIMEOUT_MS,
+} from "./changes"
 import { ANSWER_MOST } from "./look"
 import { contextOf, workOf } from "./rules.test-support"
 import { offeredTools } from "./tools"
@@ -110,6 +115,18 @@ const todo = (id: string, name: string, extra = {}) => ({
   ...extra,
 })
 
+const project = (id: string, name: string, extra = {}) => ({
+  id,
+  name,
+  notes: "",
+  area: null,
+  tags: [],
+  status: "open" as const,
+  headings: [],
+  todoCount: 0,
+  ...extra,
+})
+
 const line = (
   thing: string,
   see: number,
@@ -157,8 +174,10 @@ function mac(rules: Partial<GateAccessRules>) {
     calendars: [{ id: "c1", title: "Home", writable: true }],
     events: [] as ReturnType<typeof event>[],
     reminders: [] as ReturnType<typeof reminder>[],
+    projects: [] as ReturnType<typeof project>[],
     skipped: 0,
     appleAway: false,
+    thingsAway: false,
     /** What happens after core gave its facts, and before it gives the texts. */
     between: (): unknown => undefined,
     reply: undefined as ((job: WorkJob) => Promise<unknown>) | undefined,
@@ -286,6 +305,12 @@ function mac(rules: Partial<GateAccessRules>) {
 
   const appleReads: string[] = []
   function dataPlane({ path, query }: GateRequest): Reply {
+    if (path.startsWith("/things/")) {
+      if (m.thingsAway) return { status: 502, body: { message: "away" } }
+      return path === "/things/areas"
+        ? { status: 200, body: { areas: [{ id: "home", name: "Home" }] } }
+        : { status: 200, body: { projects: m.projects } }
+    }
     appleReads.push(path)
     if (m.appleAway) return { status: 502, body: { message: "away" } }
     if (path === "/apple/calendars")
@@ -767,6 +792,57 @@ describe("what the owner closed", () => {
     expect(said(value(await run(second.bookmark)))).toEqual(["About m2"])
   })
 
+  it("invariant: gives a to-do no more than what it is kept in, also when that was closed meanwhile", async () => {
+    const { m, run } = mac(EVERY)
+    m.projects = [project("p1", "Garden"), project("p2", "Attic")]
+    m.todo("t1", "Prune the roses", { project: "Garden" })
+    m.todo("t2", "Sweep the floor", { project: "Attic" })
+    m.todo("t3", "Mend the gate", { area: "Home" })
+    m.change("email", "m1")
+    const closed = (...ids: string[]) => ({
+      lines: [
+        ...(EVERY.lines ?? []),
+        ...ids.map((id) => line(`item:todos:${id}`, 0)),
+      ],
+    })
+    m.between = () => signedAccess(m.s.db, closed("p1", "home"))
+    expect(said(value(await run()))).toEqual(["About m1", "Sweep the floor"])
+    m.between = () => undefined
+    signedAccess(m.s.db, closed("p2"))
+    expect(said(value(await run()))).toEqual([
+      "About m1",
+      "Prune the roses",
+      "Mend the gate",
+    ])
+  })
+
+  it("leaves the to-dos for the next call when Things does not say what they are kept in", async () => {
+    const { m, run } = mac(EVERY)
+    const synced = "2026-12-20T08:00:00.000Z"
+    m.sources = [
+      {
+        connector: "things",
+        areas: ["todos"],
+        syncing: false,
+        lastSyncedAt: synced,
+      },
+    ]
+    const start = value(await run()).bookmark
+    m.todo("t1", "Buy stamps")
+    m.change("email", "m1")
+    m.thingsAway = true
+    const during = value(await run(start))
+    expect(said(during)).toEqual(["About m1"])
+    expect(during).not.toHaveProperty("more")
+    expect(during.stillSyncing).toEqual([
+      { connector: "things", lastSyncedAt: synced },
+    ])
+    m.thingsAway = false
+    const after = value(await run(during.bookmark))
+    expect(said(after)).toEqual(["Buy stamps"])
+    expect(after).not.toHaveProperty("stillSyncing")
+  })
+
   it("covers only the tools within the Mac's own ceiling", async () => {
     const { m, run } = mac(EVERY)
     m.change("email", "m1")
@@ -849,7 +925,7 @@ describe("how much of an item", () => {
       expect(ref).toMatch(/^[A-Za-z0-9_-]{22}$/)
       return item
     })
-    expect(own).toEqual([
+    expect(own.slice(0, 2)).toEqual([
       {
         area: "todos",
         id: "r1",
@@ -868,20 +944,24 @@ describe("how much of an item", () => {
         project: null,
         tags: ["mail"],
       },
-      // After those with a date: between two of them, its own would show.
-      {
-        area: "calendar",
-        id: "e1",
-        calendarId: "c1",
-        start: "[hidden]",
-        end: "[hidden]",
-        allDay: false,
-        title: "Event e1",
-        place: null,
-        calendar: "Home",
-      },
-      { area: "email", withheld: true },
     ])
+    // After those with a date, in no order: a place among those would show their own.
+    expect(own.slice(2)).toEqual(
+      expect.arrayContaining([
+        { area: "email", withheld: true },
+        {
+          area: "calendar",
+          id: "e1",
+          calendarId: "c1",
+          start: "[hidden]",
+          end: "[hidden]",
+          title: "Event e1",
+          place: null,
+          calendar: "Home",
+        },
+      ])
+    )
+    expect(own).toHaveLength(4)
   })
 
   it("is only a number where the owner opened only that, once for an event", async () => {
@@ -1010,35 +1090,57 @@ describe("a date that is hidden", () => {
   })
 })
 
-describe("an item from before the first call that holds a private word", () => {
-  it.each([
-    ["who", 20, 0],
-    ["about", 20, 1],
-    ["who", 25, 0],
-    ["about", 25, 0],
-  ] as const)(
-    "invariant: counts by what is given: in its %s, at %i",
-    async (flagged, see, given) => {
-      const { m, run, context } = mac({
-        lines: [line("area:email", see, ["sensitive"])],
+describe("a password that one item gives away", () => {
+  it("invariant: is hidden in all of them, however many jobs their texts took", async () => {
+    const { m, run } = mac(EVERY)
+    m.change("email", "m0", {
+      text: { about: "Wifi", text: "The wifi password is bluewhale77." },
+    })
+    for (let i = 1; i < 45; i += 1)
+      m.change(i % 2 === 0 ? "email" : "docs", `m${String(i)}`, {
+        text: { about: `Note ${String(i)}`, text: "bluewhale77 it is" },
       })
-      m.change("email", "m1")
-      const { work } = context()
-      const ask = workOf(async (job, options) => {
-        const answer = await work?.ask(job, options)
-        if (job.kind !== "changes") return answer
-        const read = answer as GateAssistantChanges
-        const areas = read.areas.map(({ items, ...area }) => ({
-          ...area,
-          items: items.map((item) => ({ ...item, private: flagged })),
-        }))
-        return { ...read, areas }
-      })
-      const answer = value(await run(undefined, { work: ask }))
-      expect(answer.items).toHaveLength(given)
-      expect(JSON.stringify(answer)).not.toContain("private")
+    const answer = value(await run())
+    expect(answer.items).toHaveLength(45)
+    expect(m.jobs.filter(({ kind }) => kind === "look_texts")).toHaveLength(3)
+    expect(JSON.stringify(answer)).not.toContain("bluewhale77")
+  })
+})
+
+describe("an event whose time is hidden", () => {
+  const hidden = { lines: [line("area:calendar", 100, ["when"])] }
+
+  it("invariant: does not show by a first call when it ends or comes in, but by the week", async () => {
+    const { m, run } = mac(hidden)
+    m.events = [
+      event("ends", NOW - HOUR),
+      event("later", NOW + EVENTS_AHEAD_MS + HOUR),
+    ]
+    const seen: string[] = []
+    for (let at = NOW - 3 * HOUR; at < NOW + 5 * HOUR; at += HOUR / 2) {
+      m.now = at
+      seen.push(apart(value(await run())))
     }
-  )
+    expect(new Set(seen).size).toBe(1)
+    expect(seen[0]).toContain("Event ends")
+  })
+
+  it("is not said to be gone once it is over, only when it was deleted", async () => {
+    const { m, run } = mac(hidden)
+    m.events = [event("e1", NOW + HOUR), event("e2", NOW + 2 * HOUR)]
+    let { bookmark } = value(await run())
+    for (let day = 1; day < 20; day += 3) {
+      m.now = NOW + day * DAY
+      const next = value(await run(bookmark))
+      expect(next.items).toEqual([])
+      ;({ bookmark } = next)
+    }
+    m.now = NOW
+    const again = value(await run())
+    m.events.shift()
+    m.now = NOW + 9 * DAY
+    expect(said(value(await run(again.bookmark)))).toEqual(["gone"])
+  })
 })
 
 describe("pages", () => {
@@ -1476,7 +1578,7 @@ describe("the call", () => {
     }
   )
 
-  it("has core judge the topics of the areas it asks for, each once", async () => {
+  it("tells core who asks and by which rules, so it judges no more than those need", async () => {
     const topic = (id: string, areas: GateAccessGroup["areas"]) => ({
       id,
       kind: "topic" as const,
@@ -1500,7 +1602,8 @@ describe("the call", () => {
         areas: [{ area: "email" }, { area: "docs" }, { area: "todos" }],
         days: FIRST_DAYS,
         limit: CHANGES_MOST,
-        topics: [{ id: "boats", name: "boats", about: "about boats" }],
+        party: "claude",
+        layers: accessState(m.s.db).layers,
       },
     ])
   })

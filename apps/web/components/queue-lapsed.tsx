@@ -13,7 +13,7 @@ import {
 import { goToUnlock } from "@/components/approval-parts"
 import { Exact } from "@/components/exact"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
-import { OutcomeLine } from "@/components/trace-lines"
+import { ProblemLine } from "@/components/trace-lines"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { formatDayTime } from "@/lib/activity"
 import { isOver, proposeAgain } from "@/lib/approval/sign"
@@ -69,7 +69,7 @@ export function ProposeAgain({
       </Button>
       {state.problem === undefined ? null : (
         <div className="basis-full">
-          <OutcomeLine role="alert">{state.problem}</OutcomeLine>
+          <ProblemLine>{state.problem}</ProblemLine>
         </div>
       )}
     </>
