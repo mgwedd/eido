@@ -6,7 +6,9 @@ import type {
   GateCleanType,
 } from "../generated/types"
 import { privatePlaces } from "./mask"
+import { titleSecrets, trimmed } from "./details-title"
 import type { MaskOptions } from "./mask"
+import { isFirstName, isOrdinary } from "./mask-words"
 
 // The text cleaner's details: every private detail of a text once, with a kind, the word its
 // stand-in uses, its places in the text, and its place on the dial. What counts as a detail is
@@ -28,6 +30,8 @@ export const CLEAN_DIAL_MAX = CLEAN_KINDS.length * 100
 export type CleanDetailOptions = {
   /** The owner's words for sensitive subjects, by subject. */
   terms: MaskOptions["terms"]
+  /** The owner's own patterns for them. */
+  flags?: MaskOptions["flags"]
   /** People, companies and places that the Mac's index and local model saw in this text. */
   names?: readonly GateCleanName[]
   /** Words the owner added. They are always hidden. */
@@ -69,8 +73,6 @@ const DATE_WORD =
 const STREET =
   /\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle|square|sq)\b|^p\.? ?o\.? box/iu
 const HAS_WORD = /[\p{L}\p{N}]/u
-const EDGE_START = /[\p{L}\p{N}\p{Sc}+(]/u
-const EDGE_END = /[\p{L}\p{N}\p{M}%)]/u
 
 const fold = (value: string) =>
   value.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim()
@@ -79,23 +81,6 @@ const plainWord = (word: string) =>
     .toLowerCase()
     .replaceAll("\u2019", "'")
     .replace(/[^\p{L}\p{N}']/gu, "")
-
-/** Cuts what is not part of the value off both ends, one character at a time. */
-function trimmed(raw: string, from: number, to: number): [number, number] {
-  let start = from
-  let end = to
-  while (start < end) {
-    const first = String.fromCodePoint(raw.codePointAt(start) ?? 0)
-    if (EDGE_START.test(first)) break
-    start += first.length
-  }
-  while (end > start) {
-    const pair = /[\uDC00-\uDFFF]/.test(raw.charAt(end - 1)) ? 2 : 1
-    if (EDGE_END.test(raw.slice(end - pair, end))) break
-    end -= pair
-  }
-  return [start, end]
-}
 
 /** A run of capitalised words without the ones that are nobody's name, one run per line. */
 function nameRuns(raw: string, from: number, to: number): [number, number][] {
@@ -142,10 +127,15 @@ function typed(
     case "contact":
       if (/@|\bat\b.*\bdot\b|[[({]\s*at\s*[\])}]/iu.test(value))
         return piece("Email", 2)
+      if (raw.charAt(a - 1) === "@") return piece("Person", 2)
       if (/^(?:https?:|www\.)/iu.test(value)) return piece("Link", 2)
       if (STREET.test(value)) return piece("Address", 3)
       if (/^[a-z0-9-]+\./iu.test(value)) return piece("Link", 2)
-      return piece("Phone", 6)
+      // "18 rue des Lilas", "97201-4120": an address or a postcode, which holds too few digits to call.
+      return value.replace(/\D/gu, "").length < 7 ||
+        /^\d{5}-\d{4}$/u.test(value)
+        ? piece("Address", 3)
+        : piece("Phone", 6)
     case "numbers": {
       // "account 4471 2290": the word stays, the number goes.
       const label =
@@ -269,6 +259,47 @@ function ownPlaces(
   )
 }
 
+/** Words inside names that are no name of their own. */
+const PARTICLE = /^(?:.{1,2}|van|von|del|der|den|dos|bin|ibn|the)$/u
+/** A first name with an "s" that is another word. */
+const OTHER_WORD = new Set([
+  "jeans",
+  "carols",
+  "margaritas",
+  "victors",
+  "brads",
+])
+
+/** The words in the names of people, and those names run together, once each. */
+function namesApart(names: readonly GateCleanName[]) {
+  const people = names
+    .filter((name) => name.type === "Person")
+    .map(({ value }) => wordsOf(value).map(({ key }) => key))
+  return {
+    parts: new Set(people.flat().filter((key) => !PARTICLE.test(key))),
+    joined: new Set(
+      people
+        .filter((keys) => keys.length > 1)
+        .map((keys) => keys.join(""))
+        .filter((key) => key.length >= 6)
+    ),
+  }
+}
+
+/** Where a known person is meant by a part of the name: "dana", "danas", "danawhitlock". */
+function partPlaces(
+  raw: string,
+  key: string,
+  find: ReturnType<typeof wordFinder>
+): [number, number][] {
+  if (isFirstName(key))
+    return [...find(key), ...(OTHER_WORD.has(`${key}s`) ? [] : find(`${key}s`))]
+  // "Will" may be a person and "will" is a word, so any other part needs its capital.
+  return isOrdinary(key)
+    ? []
+    : find(key).filter(([from]) => STARTS_CAPITAL.test(raw.charAt(from)))
+}
+
 const NAME_KIND: Readonly<Record<GateCleanName["type"], AccessHide>> = {
   Person: "people",
   Company: "people",
@@ -362,10 +393,18 @@ export function cleanDetails(
   const find = wordFinder(raw)
   const pieces: Piece[] = []
   const private_: Piece[] = []
-  for (const mark of privatePlaces(raw, {
+  const finder: MaskOptions = {
     hide: CLEAN_KINDS,
     terms: options.terms,
-  })) {
+    flags: options.flags,
+  }
+  const plain = privatePlaces(raw, finder)
+  const known = namesApart(options.names ?? [])
+  const isKnownName = (word: string) => known.parts.has(wordKey(word))
+  for (const mark of [
+    ...plain,
+    ...titleSecrets(raw, finder, plain, isKnownName),
+  ]) {
     if (mark.kind === "secret")
       pieces.push({ ...mark, kind: "secret", type: "Detail", rank: 0 })
     else
@@ -393,6 +432,11 @@ export function cleanDetails(
         to,
         rank: 8,
       })
+  for (const [from, to] of [
+    ...[...known.joined].flatMap(find),
+    ...[...known.parts].flatMap((key) => partPlaces(raw, key, find)),
+  ])
+    pieces.push({ kind: "people", type: "Person", from, to, rank: 9 })
   // A name found once is hidden everywhere, also where it starts a sentence.
   const said = new Set(
     pieces

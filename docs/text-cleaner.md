@@ -21,7 +21,7 @@ The file is not in the backup (`infra/backup/config.ts` copies named files), so 
 
 ## What must stay true
 
-- A password or a sign-in code is hidden at every setting, is never sent back by the finder, and is never saved, also not inside a saved sentence.
+- A password or a sign-in code is hidden at every setting, is never sent back by the finder, and is never saved, also not inside a saved sentence. It also counts when only the title of the text says what it is: a code or a password alone on its line, below "Your sign-in code" or "Wifi password" (`details-title.ts`). A sentence, a name or a phone number below such a title keeps its own kind, because a secret can't be brought back.
 - Nothing is put back inside a link, an image, a tag or a mail address (`addresses.ts`): showing or opening it would send the detail to whoever owns the address. The check reads the answer with the details in it, as the most lenient app would. It puts nothing at all into an answer that holds a formula or code that could send a detail on. Restored text is shown as plain text.
 - The routes are on the gate's phone listener, behind the owner's session. No assistant tool and no data-plane route reaches them. Core's `/clean/names` is the owner's alone and always uses the local model (`clean.names` is on no list of kinds a vendor may take).
 - No text, detail or answer is logged. An audit row holds a hash of the letters.

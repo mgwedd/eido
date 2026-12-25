@@ -85,6 +85,8 @@ const type = (name: string, value: string) =>
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 const says = (words: string) => container.textContent.includes(words)
+const alerts = () =>
+  all('[role="alert"]', HTMLElement).map((one) => one.textContent)
 const until = (words: string) =>
   waitUntil(() => says(words), `never said ${words}`)
 const hidden = () =>
@@ -486,7 +488,29 @@ describe("bringing an answer back", () => {
       expect([...stub.saved.keys()]).toEqual(["WXV"])
       stub.instead.set("/clean/delete", "unreachable")
       await press("Delete $20")
-      expect(says("Your Mac isn’t answering.")).toBe(true)
+      expect(alerts()).toEqual([
+        "Your Mac isn’t answering. Check that it’s on and connected.",
+      ])
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
+    "says when the saved texts could not be loaded, and tries again",
+    async () => {
+      stub.saved.set("KBN", { ...DANA, items: [...DANA.items] })
+      stub.instead.set("/clean/saved", "unreachable")
+      await act(async () => {
+        root.render(<CleanCard key="opened again" />)
+        await Promise.resolve()
+      })
+      await press("Bring back")
+      await until("Couldn't load your saved texts.")
+      expect(alerts()).toEqual(["Couldn't load your saved texts."])
+      stub.instead.delete("/clean/saved")
+      await press("Retry")
+      await until("Dana Whitlock")
+      expect(alerts()).toEqual([])
     },
     WAITING_TEST_TIMEOUT_MS
   )

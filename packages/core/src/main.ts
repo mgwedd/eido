@@ -2442,9 +2442,7 @@ export async function serveDataPlane(
   const cleanNames = (text: string) =>
     findCleanNames(text, {
       db: plane.db,
-      ...(modelBaseUrl === undefined
-        ? {}
-        : { queue: plane.getLocalQueue }),
+      ...(modelBaseUrl === undefined ? {} : { queue: plane.getLocalQueue }),
     })
   const draftReply =
     modelBaseUrl === undefined
@@ -2551,7 +2549,7 @@ export async function serveDataPlane(
       ? {}
       : { ask: early.first(ask), onOpened: early.opened }),
     ...(voiceTurn === undefined ? {} : { voiceTurn: early.first(voiceTurn) }),
-    cleanNames,
+    cleanNames: early.first(cleanNames),
     ...(draftReply === undefined
       ? {}
       : { draftReply: early.first(draftReply) }),

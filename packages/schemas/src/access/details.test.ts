@@ -22,6 +22,9 @@ describe("cleanDetails", () => {
     ["It is at https://yard.example/slip", ["Link: https://yard.example/slip"]],
     ["It is on yard.example now", ["Link: yard.example"]],
     ["Meet at 18 Pier Road", ["Address: 18 Pier Road"]],
+    ["It is at Lindenstraße 18", ["Address: Lindenstraße 18"]],
+    ["They moved to SW1A 1AA", ["Address: SW1A 1AA"]],
+    ["We live at 18 rue des Lilas", ["Address: 18 rue des Lilas"]],
     ["Call 555-0142", ["Phone: 555-0142"]],
     ["It needs $1,850 now", ["Amount: $1,850"]],
     ["Come by on March 3, 2027", ["Date: March 3, 2027"]],
@@ -237,6 +240,165 @@ describe("cleanDetails", () => {
     expect(shown).toEqual(["＄20", "D\u200Bana Whitlock"])
   })
 
+  it.each([
+    ["Subject: Your sign-in code\nFrom: Site\n\n482913", ["482913"]],
+    ["Your sign-in code\n482913", ["482913"]],
+    [
+      "FYI\n> Subject: Your sign-in code\n> From: Site\n>\n> 482913",
+      ["482913"],
+    ],
+    [
+      "Subject: Re: lunch\n\nSee below\n\nSubject: Your sign-in code\n\n482913",
+      ["482913"],
+    ],
+    [
+      "Subject: Your sign-in code\r\n\r\nHello,\r\n482 913\r\nCall 555-201-3344",
+      ["482 913"],
+    ],
+    [
+      "Subject: Your code\n\n482913\n\nType 482913 on the site.",
+      ["482913", "482913"],
+    ],
+    [
+      "Subject: Your security code\n\n482913\n\nSite Inc\n1420 Harbor Road\nPortland, OR 97201",
+      ["482913"],
+    ],
+    ["Subject: velvetorchard\n\nThat is the wifi password.", ["velvetorchard"]],
+    ["velvetorchard\nThat is the wifi password.", ["velvetorchard"]],
+    [
+      "Subject: Wifi password\nvelvetorchard\n\nSee you Friday",
+      ["velvetorchard"],
+    ],
+    [
+      "Wifi password\n\nHi Dana,\nvelvetorchard\nThanks\nMarina",
+      ["velvetorchard"],
+    ],
+    ["Subject: Wifi password\n\nMaple7Lantern", ["Maple7Lantern"]],
+    [
+      "Subject: Wifi password\n\ncorrect horse battery staple",
+      ["correct horse battery staple"],
+    ],
+    ["Subject: Your Acme code\nFrom: Acme\n\nHi Dana,\n\n4829", ["4829"]],
+    ["Subject: Your OTP code\n\nHello,\n\n482913", ["482913"]],
+    ["Sign in code\n\nHello,\n\n482913", ["482913"]],
+    ["PIN for the lockbox\n4829", ["4829"]],
+    ["*Subject:* Your sign-in code\n*From:* Site\n\n482913", ["482913"]],
+    ["Subject: Your sign-in code\n\nHello,\n\n4 8 2 9 1 3", ["4 8 2 9 1 3"]],
+    ["Subject: Your sign-in code\n\nHello,\n\n482\u00a0913", ["482\u00a0913"]],
+    [
+      "Subject: Hello\n\nSubject: Your code\n\nAccount verification code\n482913",
+      ["482913"],
+    ],
+    ["Subject: Your Acme code\n\nGX7K-22PL", ["GX7K-22PL"]],
+    [
+      "Subject: Wifi password\n\nGuest network\nMaple7Lantern",
+      ["Maple7Lantern"],
+    ],
+    ["Subject: Your door code\n\nApartment door\n4829", ["4829"]],
+    ["Subject: Your door code\n\nAddress: Harbor Road\n\n4829", ["4829"]],
+    ["Subject: Maple7Lantern\n\nPassword\n\nDana", ["Maple7Lantern"]],
+    ["Subject: Your verification code for Discount Tire\n\n482913", ["482913"]],
+    ["Acme two-factor code\n\nHello,\n\n482913", ["482913"]],
+    [
+      "Subject: Your confirmation code\n\nHMXK48\n\nSeat\n14A\n\nTerminal\nT2",
+      ["HMXK48"],
+    ],
+    ["Subject: Lunch\n\nRoom 482913", []],
+    ["facebook\npassword\n\nmaple7lantern", ["maple7lantern"]],
+    ["Subject: Wifi password\n\nplease send when ready", []],
+    ["Subject: Your access code\n\nReservation\nHMXK4829QT", []],
+    ["Subject: Your access code\n\nUnit\n4120", []],
+    ["Password manager options\n\nBitwarden\n1Password", []],
+    [
+      "Subject: Your new password\n\nIt is in the picture.\n[image001.png]\nstatement_2026.pdf",
+      [],
+    ],
+    ["Subject: Your code for 20% off\n\nHi Dana,\n\nWELCOME20", []],
+    ["Subject: Your area code\n\n4155", []],
+    ["Subject: Order 482913\n\nIt has left the yard.", []],
+    [
+      "Subject: login page\n\nsounds good to me\nmy cell is 555-201-3344 and the order is 48213377",
+      [],
+    ],
+    [
+      "Subject: Your password was changed\n\nHi Dana,\ncall 555-201-3344.\nMarina\nThe Marina team",
+      [],
+    ],
+    [
+      "Subject: Re: wifi password\n\nDana,\n\nIt works now. Dana, are you coming on Friday?",
+      [],
+    ],
+    [
+      "Subject: Re: wifi password\n\nThanks!\n\nSee you Friday. Thanks again",
+      [],
+    ],
+    ["Subject: Re: wifi password\n\nsounds good to me", []],
+    [
+      "Subject: Code of conduct\n\nThe new text is here. It starts December 30, 2026, in room 4120",
+      [],
+    ],
+    ["Subject: Reset password\n\nplease send me the new one", []],
+    ["Wifi password\n\nask marina at the front desk", []],
+    ["Passwords to change\nfacebook\ninstagram\noffice365", []],
+    ["Wifi password\n\nalexandra", []],
+    ["Subject: Your new password\n\nUsername\njsmith82", []],
+    ["Subject: Your confirmation code\n\nFlight\nAA12345", []],
+    ["Subject: Door code\n\nMove in\n25 12 2026\n91 23 45 67", []],
+    ["Subject: Your code\n\nTicket\n4482910\n\nCopyright\n2026", []],
+    ["Subject: Secret Santa list\n\nThe budget is $30. Order 48213377", []],
+  ])("hides a code that only its title gives away: %j", (text, secrets) => {
+    const details = find(text)
+    const hidden = details
+      .filter(({ kind }) => kind === "secret")
+      .flatMap(({ spans }) => spans.map(({ from, to }) => text.slice(from, to)))
+    expect(hidden).toEqual(secrets)
+    for (const secret of secrets)
+      expect(JSON.stringify(details.map(({ value }) => value))).not.toContain(
+        secret
+      )
+  })
+
+  it("hides what one of the owner's own patterns finds", () => {
+    const text = "We met at noon. Project heron slipped again."
+    expect(find(text)).toEqual([])
+    expect(
+      find(text, { flags: ["project heron"] }).map(({ kind, value }) => [
+        kind,
+        value,
+      ])
+    ).toEqual([["sensitive", "Project heron slipped again"]])
+  })
+
+  it("finds a known name in small letters, and what is stuck to it", () => {
+    const names = [
+      { type: "Person" as const, value: "Dana Whitlock" },
+      { type: "Person" as const, value: "Will Marks" },
+      { type: "Company" as const, value: "Bank of America" },
+    ]
+    expect(
+      list("danas boat, danawhitlock said. ask dana, then Whitlock", { names })
+    ).toEqual([
+      "Person: danas",
+      "Person: danawhitlock",
+      "Person: dana",
+      "Person: Whitlock",
+    ])
+    expect(list("dana's boat", { names })).toEqual(["Person: dana"])
+    expect(
+      list("the bank of the river marks it. i will be there", { names })
+    ).toEqual([])
+    const jean = [{ type: "Person" as const, value: "Jean D. van Holt" }]
+    expect(list("my jeans, vitamin D. Van is in", { names: jean })).toEqual([])
+    const holt = [{ type: "Person" as const, value: "Dana Holtgrave" }]
+    expect(
+      list("Subject: my password\n\nit works\n\nholtgrave", { names: holt })
+    ).toEqual([])
+  })
+
+  it("calls a handle a person", () => {
+    expect(list("Write to @danaw today")[0]).toBe("Person: danaw")
+  })
+
   it("keeps the numbers a text already has when a new detail comes first", () => {
     const first = find("Pay $20 to Dana Whitlock")
     const again = find("Pay $20 to Dana Whitlock", {
@@ -264,6 +426,16 @@ describe("cleanDetails", () => {
     ])
   })
 
+  it("reads names that share their words once", () => {
+    const names = Array.from({ length: 400 }, (_, i) => ({
+      type: "Person" as const,
+      value: `Dana Dana Dana Q${String(i)}`,
+    }))
+    const started = performance.now()
+    find("dana ".repeat(7_000), { names })
+    expect(performance.now() - started).toBeLessThan(3_000)
+  })
+
   it.each([
     [
       "distinct names",
@@ -282,6 +454,20 @@ describe("cleanDetails", () => {
     ["digits", "1".repeat(40_000)],
     ["digits and dashes", "A1-".repeat(13_000)],
     ["at signs", "a@".repeat(20_000)],
+    ["subjects", "Subject: code\n\n1234\n".repeat(1_900)],
+    ["old line ends", "\r".repeat(39_990)],
+    ["line ends of other systems", `${"x\u2028".repeat(20_000)}`],
+    [
+      "empty lines of other systems",
+      `x\nSubject: code${"\u2028".repeat(39_000)}`,
+    ],
+    ["codes under a title", `Your code\n${"4821 ".repeat(7_900)}`],
+    [
+      "different codes under a title",
+      `Your code\n${Array.from({ length: 5_700 }, (_, i) => String(100_000 + i * 7)).join("\n")}`,
+    ],
+    ["quoted lines", "> > >\n".repeat(6_600)],
+    ["empty headers", `Subject: a${"\n ".repeat(20_000)}`],
     ["one name of many words", "A-".repeat(20_000)],
     ["apostrophes", "AB'".repeat(13_333)],
     ["keys cut by signs that do not show", "sk-\u200B".repeat(10_000)],
