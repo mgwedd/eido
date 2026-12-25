@@ -123,9 +123,11 @@ import {
 import { parseTried, putBackTried } from "./setting-trying.ts"
 import {
   applyStackSettings,
+  canMend,
   keepStartedSettings,
   mendStackSettings,
   readStackSettings,
+  SettingsError,
   settingsToLook,
   stackSettingsPath,
   type FileStat,
@@ -2023,6 +2025,16 @@ function updateRefusal(
     : undefined
 }
 
+/** Says why a command failed, and for settings that cannot be read what puts them right. */
+export function sayFailure(deps: Deps, error: unknown): void {
+  deps.err(`FAIL: ${error instanceof Error ? error.message : String(error)}`)
+  if (!(error instanceof SettingsError)) return
+  const mends =
+    error.kind === "open-to-others" ||
+    canMend(deps.files, settingsPathOf(deps), deps.platform)
+  deps.err(`Next: ${mends ? "pnpm stack:doctor --fix" : "pnpm stack:setup"}`)
+}
+
 /** `deps` with stack.env under the environment, as every command sees it. */
 export const withStackSettings = (deps: Deps): Deps => ({
   ...deps,
@@ -2126,7 +2138,10 @@ export async function main(
         return await gate(withSettings, parsed.script, parsed.args)
     }
   } catch (error) {
-    deps.err(`FAIL: ${(error as Error).message}`)
+    // These two mend the settings themselves, so what they say is what is left to do by hand.
+    if (parsed.command === "setup" || parsed.command === "bootstrap")
+      deps.err(`FAIL: ${(error as Error).message}`)
+    else sayFailure(deps, error)
     return 1
   }
 }

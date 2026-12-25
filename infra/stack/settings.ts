@@ -358,7 +358,12 @@ type ReadLines = {
   lost: LostLine[]
   /** The end is missing, and nothing says which settings went with it. */
   cut: boolean
+  /** A line holds what no line can, which may stand where other lines were. */
+  garbled: boolean
 }
+
+/** What only a damaged file holds: a control character, or bytes that were no text. */
+const GARBLED = /[^\P{Cc}\t]|\ufffd/u
 
 const linesOf = (text: string): string[] => text.split(/\r?\n/)
 
@@ -402,12 +407,24 @@ function readLines(text: string): ReadLines {
   const cut = isCut(text, lines)
   const settings: StackSettings = {}
   const lost: LostLine[] = []
+  let garbled = false
   let inside = -1
   for (const [index, line] of lines.entries()) {
     const number = index + 1
     const lose = (key: string | undefined, why: string) => {
       if (key !== undefined && isSettingKey(key)) delete settings[key]
       lost.push({ line: number, ...(key === undefined ? {} : { key }), why })
+      garbled ||= GARBLED.test(line)
+      // Two lines can have become one, and then the second setting is lost with the first.
+      for (const [name] of line.matchAll(/EIDO_[A-Z0-9_]+/g))
+        if (name !== key && isSettingKey(name)) {
+          delete settings[name]
+          lost.push({
+            line: number,
+            key: name,
+            why: `${name}: line ${number} is inside another value`,
+          })
+        }
     }
     if (NOTE.test(line) && index > inside) continue
     const [, key, value = ""] = SETTING.exec(line) ?? []
@@ -443,7 +460,7 @@ function readLines(text: string): ReadLines {
     if (problem === undefined && isSettingKey(key)) settings[key] = read
     else lose(key, problem ?? `${key} is not a stack setting`)
   }
-  return { settings, lost, cut }
+  return { settings, lost, cut, garbled }
 }
 
 /** Why `stack.env` cannot be used, and what a person has to know to put it right. */
@@ -465,6 +482,7 @@ export class SettingsError extends Error {
 /** What looks like the name of a setting, and is short enough to show. */
 const NAME = /^[A-Z][A-Z0-9_]{0,63}$/
 const CUT = "it is cut short, so settings are missing from it"
+const ITS_END = "its end"
 
 function damageOf({ lost, cut }: ReadLines): SettingsError | undefined {
   const why = [...lost.map((line) => line.why), ...(cut ? [CUT] : [])]
@@ -473,7 +491,7 @@ function damageOf({ lost, cut }: ReadLines): SettingsError | undefined {
     key !== undefined && NAME.test(key) ? key : `line ${line}`
   )
   return new SettingsError("damaged", why.join("; "), [
-    ...new Set([...names, ...(cut ? ["its end"] : [])]),
+    ...new Set([...names, ...(cut ? [ITS_END] : [])]),
   ])
 }
 
@@ -534,7 +552,7 @@ export type SettingsFiles = {
 const permissions = (mode: number) => mode & 0o777
 
 /**
- * The settings in `path`, or none when there is no file. Refuses anything but a regular file,
+ * The settings in `path`, or none when there never was a file. Refuses anything but a regular file,
  * a mode other than 0600 (POSIX only), and a file with anything in it that is not a setting.
  */
 export function readStackSettings(
@@ -543,7 +561,11 @@ export function readStackSettings(
   platform: Platform
 ): StackSettings {
   const stat = files.stat(path)
-  if (stat === undefined) return {}
+  if (stat === undefined) {
+    // Eido started with settings before, so this is not a Mac without any: a limit may be gone.
+    if (files.stat(startedPath(path)) === undefined) return {}
+    throw new SettingsError("damaged", `${path} is gone`, ["the file is gone"])
+  }
   if (!stat.isFile)
     throw new SettingsError("damaged", `${path} is not a regular file`)
   if (platform !== "win32" && permissions(stat.mode) !== 0o600)
@@ -596,12 +618,17 @@ function startedSettings(
   }
 }
 
-/** Whether a damaged file can be mended from what eido last started with. */
+/**
+ * Whether a damaged file can be mended from what eido last started with. A link or a folder at its
+ * place is somebody's own doing, so that is for them to take away.
+ */
 export const canMend = (
   files: Pick<SettingsFiles, "read" | "stat">,
   path: string,
   platform: Platform
-): boolean => startedSettings(files, path, platform) !== undefined
+): boolean =>
+  files.stat(path)?.isFile !== false &&
+  startedSettings(files, path, platform) !== undefined
 
 type Mended = {
   settings: StackSettings
@@ -618,11 +645,14 @@ function mended(
   platform: Platform
 ): Mended {
   const read = readLines(files.read(path) ?? "")
-  const { settings, lost, cut } = read
+  const { settings, lost, cut, garbled } = read
   const started = startedSettings(files, path, platform)
   const keys = new Set(lost.map(({ key }) => key))
   // A loss without a name can be any setting that is not there.
-  const any = cut || lost.some(({ key }) => key === undefined || !KEYS.has(key))
+  const any =
+    cut ||
+    garbled ||
+    lost.some(({ key }) => key === undefined || !KEYS.has(key))
   const asBefore = SETTING_KEYS.filter(
     (key) =>
       settings[key] === undefined &&
@@ -664,18 +694,40 @@ export type MendDeps = {
   out: (line: string) => void
 }
 
-/** How to put a damaged file right by hand, when nothing is kept to mend it from. */
-const byHand = (path: string, platform: Platform, cause: SettingsError) =>
-  new SettingsError(
+/**
+ * How to put a damaged file right by hand, when nothing is kept to mend it from. `stat` is what is
+ * at its place.
+ */
+function byHand(
+  path: string,
+  platform: Platform,
+  cause: SettingsError,
+  stat: FileStat | undefined
+): SettingsError {
+  if (stat === undefined)
+    return new SettingsError(
+      "damaged",
+      `${cause.message}, and what eido last started with cannot be read. To begin without any settings, delete '${startedPath(path)}' and run this again.`,
+      cause.lost
+    )
+  if (!stat.isFile)
+    return new SettingsError(
+      "damaged",
+      `${cause.message}. eido takes its settings only from a file of its own, so that nothing else can change them. Move what is there away, and run this again.`,
+      cause.lost
+    )
+  return new SettingsError(
     "damaged",
     `${cause.message}. Nothing was changed, since a limit you set may be what is lost. Open the file${platform === "darwin" ? ` (open -e '${path}')` : ""}, put that right or take it out, and run this again. To begin without any settings, delete the file.`,
     cause.lost
   )
+}
 
 /**
  * Makes a file `readStackSettings` refuses usable again: the owner's alone, with everything in it
- * that is still whole and the rest as it was when eido last started. The file as it was is kept
- * beside it. With nothing kept from a start it changes no setting and throws, saying what to do.
+ * that is still whole and the rest as it was when eido last started, all of it when the file is
+ * gone. The file as it was is kept beside it. With nothing kept from a start it changes no setting
+ * and throws, saying what to do.
  */
 export function mendStackSettings(
   deps: MendDeps,
@@ -697,9 +749,17 @@ export function mendStackSettings(
       changed: open ? "mode" : "nothing",
     }
   } catch (error) {
-    if (!(error instanceof SettingsError) || stat?.isFile !== true) throw error
-    const { settings, asBefore, unknown } = mended(files, path, platform)
-    if (unknown.length > 0) throw byHand(path, platform, error)
+    if (!(error instanceof SettingsError)) throw error
+    if (!canMend(files, path, platform))
+      throw byHand(path, platform, error, stat)
+    const { settings, asBefore } = mended(files, path, platform)
+    if (stat === undefined) {
+      files.replace(path, formatStackSettings(settings))
+      out(
+        `The file with eido's settings was gone. They are as they were when eido last started: ${asBefore.join(", ")}.`
+      )
+      return { settings, changed: "settings" }
+    }
     const copy = `${path}.damaged-${deps.clock.now()}`
     files.replace(copy, files.read(path) ?? "")
     files.replace(path, formatStackSettings(settings))
@@ -707,7 +767,11 @@ export function mendStackSettings(
     if (asBefore.length > 0)
       out(`As they were when eido last started: ${asBefore.join(", ")}.`)
     const before: ReadonlySet<string> = new Set(asBefore)
-    const left = error.lost.filter((name) => !before.has(name))
+    if (error.lost.includes(ITS_END))
+      out("What you set since then may be gone with its end.")
+    const left = error.lost.filter(
+      (name) => !before.has(name) && name !== ITS_END
+    )
     if (left.length > 0)
       out(`Left out, as nothing is known of it: ${left.join(", ")}.`)
     out(`The file as it was: ${copy}`)
