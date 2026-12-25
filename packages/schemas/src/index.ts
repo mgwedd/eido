@@ -491,7 +491,7 @@ export type {
   MaskOptions,
   PrivateStretch,
 } from "./access/mask"
-export { readsAsAddress } from "./access/exact"
+export { readsAsAddress, wholeRun } from "./access/exact"
 export type { PrivateLabel } from "./access/exact"
 export {
   COMMON_STOP_WORDS,
