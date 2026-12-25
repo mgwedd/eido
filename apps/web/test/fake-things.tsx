@@ -36,6 +36,9 @@ function fake(kind: ThingKind): React.ComponentType<ThingProps> {
         <button onClick={() => open("document", { id: "abc" })}>
           {kind} document
         </button>
+        <button onClick={() => open(kind, { entity: "9" }, { full: true })}>
+          {kind} one
+        </button>
         <a href={thingHref("replies", { entity: "7" })}>{kind} replies</a>
         <a href="/queue?intent=int_9">{kind} old link</a>
         <a href="https://example.invalid/away">{kind} away</a>

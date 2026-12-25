@@ -93,6 +93,72 @@ describe("a card the chat opens by itself", () => {
   })
 })
 
+describe("cards of one thing opened over each other at full size", () => {
+  const full = { full: true }
+  const back = (id: string | null): ChatAction => ({ type: "full", id })
+  const through = [
+    opens("list", "bills", full),
+    opens("one", "bills"),
+    opens("two", "bills"),
+  ]
+
+  test("stay as they are, so Back returns to each", () => {
+    const log = after(...through)
+    expect(cards(log)).toEqual([
+      ["list", false],
+      ["one", false],
+      ["two", false],
+    ])
+    expect(chatLog(log, back("one")).full).toBe("one")
+    expect(chatLog(chatLog(log, back("one")), back("list")).full).toBe("list")
+  })
+
+  test("leave the one they were left from in the chat", () => {
+    expect(cards(after(...through, back(null)))).toEqual([["two", false]])
+    expect(cards(after(...through, back("list"), back(null)))).toEqual([
+      ["list", false],
+    ])
+  })
+
+  test("leave one fold where the first stood, when something came between", () => {
+    const log = after(
+      opens("list", "bills"),
+      opens("queue", "waiting"),
+      back("list"),
+      opens("one", "bills"),
+      opens("two", "bills"),
+      back(null)
+    )
+    expect(cards(log)).toEqual([
+      ["list", true],
+      ["queue", false],
+      ["two", false],
+    ])
+  })
+
+  test("are one again when the chat opens anew", () => {
+    const kept = after(...through).entries.flatMap((entry) =>
+      entry.type === "card" ? [entry] : []
+    )
+    const restored = (id: string | null) =>
+      after({ type: "restore", cards: kept, full: id })
+    expect(cards(restored(null))).toEqual([["two", false]])
+    const log = chatLog(restored("two"), opens("three", "bills"))
+    expect(chatLog(log, back("one")).full).toBe("one")
+  })
+
+  test("a card that opens by itself does not take one that Back returns to", () => {
+    const log = after(
+      opens("list", "waiting", full),
+      opens("one", "waiting"),
+      opens("new", "waiting", { unasked: true }),
+      opens("newer", "waiting", { unasked: true })
+    )
+    expect(chatLog(log, back("list")).full).toBe("list")
+    expect(cards(chatLog(log, back(null)))).toContainEqual(["newer", false])
+  })
+})
+
 describe("the answer to a question that was stopped", () => {
   const turn = (id: string, status: "running" | "error"): ChatAction => ({
     type: "turn",

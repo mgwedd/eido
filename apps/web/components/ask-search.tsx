@@ -375,7 +375,9 @@ export function AskSearchScreen({
   onBackToResults,
   onNewQuestion,
   onRetryViewer,
+  ref,
 }: {
+  ref?: React.Ref<HTMLDivElement>
   text: string
   kind: KindFilter
   offline: boolean
@@ -403,7 +405,10 @@ export function AskSearchScreen({
         ? list.previous
         : []
   return (
-    <div className="grid min-w-0 items-start gap-4 @4xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+    <div
+      ref={ref}
+      className="grid min-w-0 items-start gap-4 @4xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
+    >
       <section
         aria-label="Search results"
         className={cn(
@@ -563,12 +568,16 @@ function viewerState(
     : { status: loaded.result.status }
 }
 
+/** From this width a conversation stands beside the results: `@4xl`, as the classes have it. */
+const BESIDE_PX = 896
+
 export function AskSearchView({
   search = "",
   conversation: openedAt = null,
   turn = null,
   threadNames,
   children,
+  onOpenAlone,
   onNewQuestion,
 }: {
   /** What is searched for, and the conversation and turn that are open, to begin with. */
@@ -577,8 +586,18 @@ export function AskSearchView({
   turn?: string | null
   threadNames?: ReadonlyMap<string, string>
   children?: React.ReactNode
+  /**
+   * Opens a conversation by itself, where there is no room for it beside the results, so that the
+   * browser's Back returns to them. Without it the conversation takes their place here.
+   */
+  onOpenAlone?: (found: {
+    search: string
+    conversation: string
+    turn?: string
+  }) => void
   onNewQuestion: () => void
 }) {
+  const root = React.useRef<HTMLDivElement>(null)
   const offline = useReachability() === "unreachable"
   const [text, setText] = React.useState(search)
   const [query, setQuery] = React.useState(search)
@@ -621,6 +640,7 @@ export function AskSearchView({
 
   return (
     <AskSearchScreen
+      ref={root}
       text={text}
       kind={kind}
       offline={offline}
@@ -632,12 +652,18 @@ export function AskSearchView({
       onKind={setKind}
       onClearText={() => setText("")}
       onRetry={() => setSearchAttempt((n) => n + 1)}
-      onOpen={(hit) =>
-        setSelected({
-          conversation: hit.conversationId,
-          turn: hit.turnId ?? null,
-        })
-      }
+      onOpen={({ conversationId, turnId }) => {
+        if (
+          onOpenAlone !== undefined &&
+          (root.current?.clientWidth ?? 0) < BESIDE_PX
+        )
+          return onOpenAlone({
+            search: query,
+            conversation: conversationId,
+            ...(turnId === undefined ? {} : { turn: turnId }),
+          })
+        setSelected({ conversation: conversationId, turn: turnId ?? null })
+      }}
       onBackToResults={() => setSelected({ conversation: null, turn: null })}
       onNewQuestion={onNewQuestion}
       onRetryViewer={() => setViewerAttempt((n) => n + 1)}

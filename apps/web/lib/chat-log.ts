@@ -33,6 +33,11 @@ export type ChatLog = {
   active: string | null
   /** The card shown full size over the chat. */
   full: string | null
+  /**
+   * The cards opened over each other at full size, the first at the bottom. The browser's history
+   * has the same, so each stays as it is until the owner is back in the chat.
+   */
+  stack: readonly string[]
   /** What to bring into view, a new object each time something opens. `focus`: it takes the keyboard. */
   show: { id: string; focus?: string } | null
 }
@@ -45,7 +50,14 @@ export function newId(): string {
 }
 
 export function emptyLog(thread: string): ChatLog {
-  return { entries: [], thread, active: null, full: null, show: null }
+  return {
+    entries: [],
+    thread,
+    active: null,
+    full: null,
+    stack: [],
+    show: null,
+  }
 }
 
 export type ChatAction =
@@ -93,6 +105,12 @@ export function latestTurn(
   return log.entries.filter((entry) => entry.type === "turn").at(-1)
 }
 
+/** The stack with this card on it: a new one when nothing is full size. */
+const stackedWith = ({ full, stack }: ChatLog, id: string): string[] => [
+  ...(full === null ? [] : stack.filter((under) => under !== id)),
+  id,
+]
+
 function sameParams(a: ThingParams, b: ThingParams): boolean {
   const names = Object.keys(a)
   return (
@@ -101,10 +119,64 @@ function sameParams(a: ThingParams, b: ThingParams): boolean {
   )
 }
 
+const folded = (card: CardEntry): CardEntry => ({
+  ...card,
+  params: lastingParams(card.kind, card.params),
+  folded: true,
+})
+
+/**
+ * The entries once the owner is back in the chat from full size: of the cards of one thing they
+ * went through there, the one they were in last stays open. One opened over it goes away, and so
+ * does one it would only repeat, the entry right before it; an earlier one is a fold.
+ */
+function backInChat({
+  entries,
+  thread,
+  full,
+  stack,
+}: ChatLog): readonly ChatEntry[] {
+  const keyOf = (card: CardEntry) => thingKey(card.kind, card.params)
+  const through = entries.filter(
+    (entry): entry is CardEntry =>
+      isCard(entry) && entry.thread === thread && stack.includes(entry.id)
+  )
+  const last = through.find(({ id }) => id === full)
+  const stays = new Map(
+    [...through, ...(last === undefined ? [] : [last])].map((card) => [
+      keyOf(card),
+      card,
+    ])
+  )
+  const kept: ChatEntry[] = []
+  /** The things whose open card has been passed, from the end. */
+  const passed = new Set<string>()
+  for (const entry of [...entries].reverse()) {
+    if (!isCard(entry) || !through.includes(entry)) {
+      kept.unshift(entry)
+      continue
+    }
+    const key = keyOf(entry)
+    if (stays.get(key) === entry) {
+      passed.add(key)
+      kept.unshift(entry)
+    } else if (passed.has(key) && !repeats(entry, kept[0]))
+      kept.unshift(folded(entry))
+  }
+  return kept
+}
+
+/** Whether a card would stand right above another card of the same thing. */
+const repeats = (card: CardEntry, next: ChatEntry | undefined): boolean =>
+  next !== undefined &&
+  isCard(next) &&
+  thingKey(next.kind, next.params) === thingKey(card.kind, card.params)
+
 /**
  * Appends a card after everything else. The same thing opened before folds into one line where it
  * stood; one it would only repeat, the last entry or an older fold, goes away. So do the steps
- * that led to a signature, once it is given.
+ * that led to a signature, once it is given. At full size nothing of what lies under the new card
+ * goes yet, since Back returns to it: a list with its search in it.
  */
 function openCard(
   log: ChatLog,
@@ -125,20 +197,22 @@ function openCard(
     )
   // "All of it", pressed in the card itself: the card grows, with what was typed in it.
   if (full && same !== undefined)
-    return { ...log, active: same.id, full: same.id }
+    return {
+      ...log,
+      active: same.id,
+      full: same.id,
+      stack: stackedWith(log, same.id),
+    }
   const last = shownEntries(log).at(-1)?.id
   const over = params["saved"] === undefined ? [] : (thingOf(kind).ends ?? [])
   const before = log.entries.flatMap((entry): ChatEntry[] => {
     if (!isCard(entry) || entry.thread !== log.thread) return [entry]
     if (over.includes(entry.kind)) return []
     if (thingKey(entry.kind, entry.params) !== key) return [entry]
-    const fold = {
-      ...entry,
-      params: lastingParams(entry.kind, entry.params),
-      folded: true,
-    }
+    const fold = folded(entry)
     // The one the owner has full size stays there, and is a fold once they close it.
     if (unasked && entry.id === log.full) return [fold]
+    if (log.full !== null && log.stack.includes(entry.id)) return [entry]
     // Nor does what opens by itself take a card from the owner while they are in it.
     if (unasked && entry.id === log.active && !entry.folded) return [entry]
     return entry.folded || entry.id === last ? [] : [fold]
@@ -158,6 +232,7 @@ function openCard(
     entries: [...before, ...words, card],
     active: unasked ? log.active : id,
     full: full ? id : unasked ? log.full : null,
+    stack: full ? stackedWith(log, id) : log.stack,
     show: { id: words[0]?.id ?? id, ...(unasked ? {} : { focus: id }) },
   }
 }
@@ -192,12 +267,20 @@ export function chatLog(log: ChatLog, action: ChatAction): ChatLog {
         thread: log.thread,
       }))
       const newest = cards.filter((card) => !card.folded).at(-1)
-      return {
+      const restored: ChatLog = {
         ...log,
         entries: [...cards, ...log.entries],
         full: cards.some((card) => card.id === action.full)
           ? action.full
           : null,
+        // Which of them lay under it is not kept, so all of them stay until it is left.
+        stack: cards.filter((card) => !card.folded).map(({ id }) => id),
+      }
+      return {
+        ...restored,
+        ...(restored.full === null
+          ? { entries: backInChat(restored), stack: [] }
+          : {}),
         show: newest === undefined ? null : { id: newest.id },
       }
     }
@@ -205,19 +288,22 @@ export function chatLog(log: ChatLog, action: ChatAction): ChatLog {
       return openCard(log, action)
     case "touch":
       return log.active === action.id ? log : { ...log, active: action.id }
-    case "full":
+    case "full": {
+      const { id } = action
+      const full = log.entries.some((entry) => entry.id === id) ? id : null
+      const entries = full === null ? backInChat(log) : log.entries
       return {
         ...log,
         // What a full-size card said had just happened has been read once it is left.
-        entries: log.entries.map((entry) =>
-          isCard(entry) && entry.id === log.full && entry.id !== action.id
+        entries: entries.map((entry) =>
+          isCard(entry) && entry.id === log.full && entry.id !== id
             ? { ...entry, params: lastingParams(entry.kind, entry.params) }
             : entry
         ),
-        full: log.entries.some((entry) => entry.id === action.id)
-          ? action.id
-          : null,
+        full,
+        stack: full === null ? [] : stackedWith(log, full),
       }
+    }
     case "turn":
       return withTurn(log, action.id, action.turn)
     case "drop-turn":
@@ -244,6 +330,7 @@ export function chatLog(log: ChatLog, action: ChatAction): ChatLog {
         entries: log.entries.filter(isCard),
         thread: action.id,
         full: null,
+        stack: [],
         show: null,
       }
   }

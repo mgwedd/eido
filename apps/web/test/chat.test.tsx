@@ -538,6 +538,36 @@ describe("full size", () => {
     expect(cards()).toEqual(["bills", "document"])
   })
 
+  test("one of a list opened at full size leads back to the list, with what was typed in it", async () => {
+    await mount("/?open=bills")
+    await press("bills all")
+    await write(
+      card("bills").querySelector("input") as HTMLInputElement,
+      "half typed"
+    )
+    const shown = () => layer()?.querySelector("[data-testid] p")?.textContent
+    await press("bills one", layer() ?? document)
+    expect(shown()).toBe('bills {"entity":"9"}')
+    await back()
+    expect(shown()).toBe("bills {}")
+    expect(layer()?.querySelector("input")?.value).toBe("half typed")
+    await back()
+    expect(layer()).toBeNull()
+    // The chat is as it was: the list, and not the one opened from it.
+    expect(cards()).toEqual(["bills"])
+    expect(card("bills").textContent).toContain("bills {}")
+  })
+
+  test("a reload at full size still leads back to the list", async () => {
+    await mount("/?open=bills&full=1")
+    await press("bills one")
+    act(() => root.unmount())
+    root = createRoot(container)
+    await settle(() => root.render(<AskView />))
+    await back()
+    expect(layer()?.textContent).toContain("bills {}")
+  })
+
   test("Close and Esc close it, but not while a prompt is over it", async () => {
     await mount("/?open=bills&full=1")
     const prompt = document.createElement("div")
