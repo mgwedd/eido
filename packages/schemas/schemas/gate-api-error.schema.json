@@ -43,6 +43,7 @@
             "connection",
             "account",
             "stopped",
+            "passed",
             "limit",
             "failed",
             "lapsed",

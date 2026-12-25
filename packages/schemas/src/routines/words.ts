@@ -154,6 +154,7 @@ export const ROUTINE_WHY_WORDS: Readonly<Record<RoutineWhy, string>> = {
   account: "There is no account it can send from",
   model: "The model on your Mac did not answer",
   stopped: "You changed or stopped the routine meanwhile",
+  passed: "Its time had passed",
   limit: "It had run too often that day",
   failed: "Something went wrong",
 }

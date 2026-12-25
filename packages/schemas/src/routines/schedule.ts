@@ -45,15 +45,20 @@ export function runsOn(when: TimeWhen, date: string): boolean {
 /** The longest a routine can go between two runs: every twelfth month. */
 const LONGEST_GAP_DAYS = 12 * 31
 
-/** The last run whose time has come by `now` and not before `since`, or undefined. */
+/**
+ * The last run whose time has come by `now` and not before `since`, or undefined. `until` is the
+ * last date the routine has.
+ */
 export function lastRun(
   when: TimeWhen,
   timezone: string,
   now: Date,
-  since: Date
+  since: Date,
+  until?: string
 ): RoutineRun | undefined {
   const first = localParts(since, timezone).date
-  let { date } = localParts(now, timezone)
+  const today = localParts(now, timezone).date
+  let date = until !== undefined && until < today ? until : today
   for (let days = 0; days <= LONGEST_GAP_DAYS && date >= first; days += 1) {
     if (runsOn(when, date)) {
       const at = localInstant(date, when.time, timezone)
@@ -66,11 +71,14 @@ export function lastRun(
 }
 
 /**
- * The last date whose time has come in every time zone. The gate does not know the owner's zone: a
+ * The last date whose time has come in every time zone, up to `until`. The gate does not know the owner's zone: a
  * run for an earlier date than this one is out of date wherever they are.
  */
-export const dueEverywhere = (when: TimeWhen, now: Date): string | undefined =>
-  lastRun(when, LAST_ZONE, now, new Date(0))?.date
+export const dueEverywhere = (
+  when: TimeWhen,
+  now: Date,
+  until?: string
+): string | undefined => lastRun(when, LAST_ZONE, now, new Date(0), until)?.date
 
 /** The next run after `now`. */
 export function nextRun(

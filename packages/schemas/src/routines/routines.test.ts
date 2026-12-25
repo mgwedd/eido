@@ -200,6 +200,17 @@ describe("the run whose time has come", () => {
       )?.date
     ).toBe("2027-01-01")
   })
+
+  test("is no later than the last date there is", () => {
+    const now = new Date("2027-04-20T12:00:00Z")
+    const last = (until: string) =>
+      lastRun(monthly(1), NEW_YORK, now, since, until)?.date
+    expect(last("2027-03-01")).toBe("2027-03-01")
+    expect(last("2027-02-28")).toBe("2027-02-01")
+    expect(last("2028-01-01")).toBe("2027-04-01")
+    expect(last("2026-12-31")).toBe(undefined)
+    expect(dueEverywhere(monthly(1), now, "2027-03-31")).toBe("2027-03-01")
+  })
 })
 
 test("a routine ends after its last date or its last run", () => {
