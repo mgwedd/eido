@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
   FEATURES,
+  filedAs,
   validateGateAppleCalendarList,
   validateGateAppleEventList,
   validateGateAppleReminderList,
@@ -286,27 +287,30 @@ function todoShown(context: AssistantContext, item: GateThingsTodoItem) {
 
 /** What a to-do is filed under: in a project named "Passwords", its title may be one. */
 const filedUnder = (item: { project?: string | null; area?: string | null }) =>
-  `${item.project ?? ""}\n${item.area ?? ""}`
+  filedAs(item.project, item.area)
 
 /**
  * Every part of an item, also the notes a tool does not give: they can say that a word in its
  * title is a password, and so can the name of what it is in. `under` is what its title stands
- * under, `names` are the other names shown with it.
+ * under, `names` are what it is in and its tags.
  */
 const wholeItem = (
   title: string,
   notes: readonly (string | null | undefined)[],
-  { under = "", names = [] }: { under?: string; names?: readonly string[] } = {}
+  {
+    under = "",
+    names = [],
+  }: { under?: string; names?: readonly (string | null | undefined)[] } = {}
 ): MaskedItem => [
   { text: title, under },
   ...notes.map((text) => ({ text: text ?? "", under: `${under}\n${title}` })),
-  ...[...under.split("\n"), ...names].map((text) => ({ text })),
+  ...names.map((text) => ({ text: text ?? "" })),
 ]
 
 const wholeTodo = (item: GateThingsTodoItem): MaskedItem =>
   wholeItem(item.name, [item.notes], {
     under: filedUnder(item),
-    names: item.tags,
+    names: [item.project, item.area, ...item.tags],
   })
 
 const wholeEvent = (event: CalendarEvent, calendar: string): MaskedItem =>
@@ -784,7 +788,8 @@ async function remindersList(
         values: [reminder.title, list.title],
       })
       const whole = wholeItem(reminder.title, [reminder.notes], {
-        under: list.title,
+        under: filedAs(list.title),
+        names: [list.title],
       })
       reminders.push(
         shown === "withheld"
@@ -797,7 +802,11 @@ async function remindersList(
                 listId: list.id,
                 ...(shown.about
                   ? {
-                      title: shown.text(reminder.title, list.title, whole),
+                      title: shown.text(
+                        reminder.title,
+                        filedAs(list.title),
+                        whole
+                      ),
                       list: shown.text(list.title, undefined, whole),
                     }
                   : {}),
@@ -1014,7 +1023,10 @@ function projectView(
   if (shown === "withheld") return { id: project.id, withheld: true }
   if (typeof shown === "string") return shown
   const under = filedUnder({ area: project.area })
-  const whole = wholeItem(project.name, [project.notes], { under })
+  const whole = wholeItem(project.name, [project.notes], {
+    under,
+    names: [project.area],
+  })
   return {
     id: project.id,
     deadline: shown.when(project.dueDate ?? null),

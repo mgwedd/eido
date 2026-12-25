@@ -10,7 +10,7 @@ Settings named here are explained in [settings.md](settings.md). When something 
 - Nothing outside changes without your yes or a rule of yours that lets it. What others see, or what cannot be undone, needs your passkey, except an email from Claude that your rules let go and that passes every check.
 - Opening access takes your passkey. Closing it never does.
 - An agent cannot change its own rules, and a guess about a topic never lets one skip asking.
-- Passwords and sign-in codes are hidden from everyone outside your Mac, whatever your rules say. Finding them is not perfect, so keep yours in a password manager.
+- Passwords, sign-in codes and links that sign someone in are hidden from everyone outside your Mac, whatever your rules say, also where only another part of the same item says what they are. Claude cannot replace a text when part of it is hidden from it. Finding them is not perfect, so keep yours in a password manager.
 - There are no tools for money movement or permanent deletes.
 - The audit log is append-only.
 - Inference is local by default. What you keep in eido leaves your Mac in two ways only: as far as your access rules open it to someone ([Who gets what](#who-gets-what)), and masked Proton mail for Lumo if you signed for that ([Local and remote models](#local-and-remote-models)).

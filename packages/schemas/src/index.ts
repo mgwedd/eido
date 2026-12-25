@@ -461,6 +461,7 @@ export {
   flaggedText,
   foldText,
   askedFor,
+  filedAs,
   holdsPassword,
   maskText,
   maskedText,

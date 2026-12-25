@@ -9,7 +9,7 @@ import {
   nameWords,
 } from "./exact"
 import type { Found, PrivateLabel } from "./exact"
-import { findSecrets, secretsOf } from "./mask-secrets"
+import { findSecrets, HIDDEN, secretsOf } from "./mask-secrets"
 import type { MaskedItem } from "./mask-secrets"
 import {
   MONEY,
@@ -21,7 +21,7 @@ import {
 } from "./mask-text"
 import type { Span } from "./mask-text"
 
-export { askedFor, holdsPassword, secretsOf } from "./mask-secrets"
+export { askedFor, filedAs, holdsPassword, secretsOf } from "./mask-secrets"
 export type { MaskedItem } from "./mask-secrets"
 export { foldText, sentences } from "./mask-text"
 
@@ -495,7 +495,7 @@ export function maskText(raw: string, options: MaskOptions): AccessSegment[] {
 /** The masked text as an outside reader gets it: every hidden stretch reads the same. */
 export function maskedText(segments: readonly AccessSegment[]): string {
   return segments
-    .map((segment) => ("text" in segment ? segment.text : "[hidden]"))
+    .map((segment) => ("text" in segment ? segment.text : HIDDEN))
     .join("")
-    .replace(/\[hidden\](?:[ ,]{0,2}\[hidden\])+/g, "[hidden]")
+    .replace(/\[hidden\](?:[ ,]{0,2}\[hidden\])+/g, HIDDEN)
 }
