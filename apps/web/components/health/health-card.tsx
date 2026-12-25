@@ -30,6 +30,7 @@ import {
 } from "@/components/things/context"
 import type { Mark } from "@/components/things/marks"
 import { gentle, useLive } from "@/hooks/use-live"
+import { useKeptFocus } from "@/hooks/use-kept-focus"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { healthTitle, loadParts, moving } from "@/lib/admin/status"
 import { formatDateTime } from "@/lib/connectors"
@@ -173,6 +174,13 @@ function Health({ size }: { size: ThingSize }) {
       : null
   )
 
+  // What was put right leaves the list, and takes the button that was pressed with it.
+  const { box, heading } = useKeptFocus(
+    setup.live.status === "ready"
+      ? sortProblems(setup.live.value).wrong.map(keyOf).join(" ")
+      : ""
+  )
+
   if (setup.live.status === "loading")
     return <CardLoading label="Checking eido…" />
   if (setup.live.status === "failed")
@@ -181,11 +189,13 @@ function Health({ size }: { size: ThingSize }) {
   const { wrong, notes } = sortProblems(value)
   const top = headline(value, wrong)
   return (
-    <div className="flex flex-col gap-3">
+    <div {...box} className="flex flex-col gap-3">
       <UnlockedFor />
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-2">
         <div role="status" data-region="health">
-          <Headline mark={top.mark}>{top.text}</Headline>
+          <Headline ref={heading} mark={top.mark}>
+            {top.text}
+          </Headline>
         </div>
         <Button
           variant="ghost"
@@ -216,7 +226,7 @@ function Health({ size }: { size: ThingSize }) {
       <Problems problems={notes} label="Worth knowing" onAsked={again} />
       <div className="flex flex-col">
         {value.repaired.length === 0 ? null : (
-          <Section title="Fixed by itself" mark="so" open={size === "full"}>
+          <Section title="Already fixed" mark="so" open={size === "full"}>
             <ul className="flex flex-col gap-2">
               {value.repaired.map(({ says, at }) => (
                 <li key={`${at} ${says}`} className="flex flex-col text-sm">
@@ -258,7 +268,7 @@ function Health({ size }: { size: ThingSize }) {
   )
 }
 
-/** The doctor: what is wrong and its one next step, what eido fixed by itself, what runs. */
+/** The doctor: what is wrong and its one next step, what eido put right, what runs. */
 export default function HealthCard({ size }: ThingProps) {
   return (
     <AdminProvider>

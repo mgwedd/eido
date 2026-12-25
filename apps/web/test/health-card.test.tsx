@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { act } from "react"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import type { GateAdminStack, StackJobStatus } from "@eido/schemas"
 import HealthCard from "@/components/health/health-card"
@@ -141,7 +142,10 @@ test("a repair that worked is noticed by itself, and listed", async () => {
     "/setup/repairs": json({}, 202),
   }
   await open(table, "full")
+  const button = card.button("Start it with passkey")
+  act(() => button?.focus())
   await card.press("Start it with passkey")
+  expect(document.activeElement).toBe(button)
   table["/setup"] = json(
     setup({
       repaired: [{ says: "Started it again.", at: "2026-12-24T09:00:00.000Z" }],
@@ -149,8 +153,10 @@ test("a repair that worked is noticed by itself, and listed", async () => {
   )
   await card.pass(4_000)
   expect(card.region("health")).toBe("Everything works")
-  expect(card.text()).toContain("Fixed by itself")
+  expect(card.text()).toContain("Already fixed")
   expect(card.text()).toContain("Started it again.")
+  // The button went with the problem; the keyboard stays in the card.
+  expect(document.activeElement).toBe(card.all("h3")[0])
 })
 
 const PARTS = "Parts of eido"
