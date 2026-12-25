@@ -2,9 +2,9 @@
 
 import Link from "next/link"
 import * as React from "react"
-import { ChevronRight, File as FileIcon } from "lucide-react"
+import { ChevronRight, CircleAlert, File as FileIcon } from "lucide-react"
 
-import type { GateIntentHistory } from "@eido/schemas"
+import type { GateIntentHistory, GatePrepareApproval } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import {
   Collapsible,
@@ -30,6 +30,8 @@ import { fileSize, foldList, foldText } from "@/lib/queue/fold"
 import { loadChoices, type ChoiceLoad } from "@/lib/queue/edit-choices"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { exact } from "@/lib/replies/plain"
+import type { Piece } from "@/lib/word-diff"
+import { cn } from "@eido/ui/lib/utils"
 
 /** The session ended: sign in again and come back to this page. */
 export function goToUnlock() {
@@ -83,6 +85,10 @@ export function useFolded(text: string | null): void {
   }, [id, text, setFold])
 }
 
+/** Whether anything one passkey signs is folded away now. */
+export const useAnyFolded = (): boolean =>
+  React.useContext(FoldsContext).size > 0
+
 /**
  * "Not shown above: Message, 12 more lines". Nothing when everything is on screen. It is the one
  * place that counts, since it stands beside the button; a fold only offers to show the rest.
@@ -122,16 +128,97 @@ function FoldButton({
   )
 }
 
+/** A text with the words that differ from another version marked, and everything unseen in it. */
+export function Pieces({
+  pieces,
+  stopped = false,
+}: {
+  pieces: readonly Piece[]
+  stopped?: boolean
+}) {
+  return (
+    // Isolated, so a direction mark in the text cannot reorder what is around it.
+    <bdi>
+      {pieces.map((piece, at) =>
+        piece.changed ? (
+          <mark
+            key={at}
+            className={cn(
+              "rounded-sm box-decoration-clone px-1 font-semibold",
+              stopped
+                ? "bg-destructive text-background"
+                : "bg-border text-foreground"
+            )}
+          >
+            {exact(piece.text)}
+          </mark>
+        ) : (
+          <React.Fragment key={at}>{exact(piece.text)}</React.Fragment>
+        )
+      )}
+    </bdi>
+  )
+}
+
+const markedLength = (pieces: readonly Piece[]) =>
+  pieces.reduce(
+    (sum, { changed, text }) => sum + (changed ? text.length : 0),
+    0
+  )
+
 /** A text exactly as it will be sent: the first lines, then how much more there is. */
-function LongText({ label, text }: { label: string; text: string }) {
+export function FoldedText({
+  label,
+  pieces,
+}: {
+  label: string
+  pieces: readonly Piece[]
+}) {
   const { whole, openFull } = React.useContext(RoomContext)
   // Until the owner folds or opens it, it goes by the size the card has now.
   const [chosen, setChosen] = React.useState<boolean>()
-  const open = chosen ?? whole
-  const shown = exact(text)
-  const fold = foldText(shown)
+  const shown = pieces.map((piece) => ({ ...piece, text: exact(piece.text) }))
+  const fold = foldText(shown.map(({ text }) => text).join(""))
+  let room = fold?.head.length ?? 0
+  const head = shown.map((piece) => {
+    const text = piece.text.slice(0, room)
+    room -= text.length
+    return { ...piece, text }
+  })
+  // What is marked is never what is folded away, unless the owner folds it.
+  const open = chosen ?? (whole || markedLength(head) < markedLength(shown))
   const folded = fold !== null && !open
   useFolded(folded ? `${label}, ${fold.rest}` : null)
+  return (
+    <>
+      <p data-slot="long-text" className="break-words whitespace-pre-wrap">
+        <Pieces pieces={folded ? head.filter(({ text }) => text) : pieces} />
+      </p>
+      {fold === null ? null : (
+        <div className="flex flex-wrap items-center gap-x-4">
+          <FoldButton
+            label={label}
+            open={open}
+            onToggle={() => setChosen(!open)}
+          />
+          {openFull === undefined || open ? null : (
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-11 text-muted-foreground @md:pointer-fine:min-h-8"
+              onClick={openFull}
+            >
+              Full size
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** The same in a box of its own, under its label. */
+function LongText({ label, text }: { label: string; text: string }) {
   return (
     <section aria-label={label} className="flex min-w-0 flex-col gap-1">
       {label === "Message" ? null : (
@@ -140,28 +227,7 @@ function LongText({ label, text }: { label: string; text: string }) {
         </p>
       )}
       <div className="flex flex-col rounded-xl bg-muted/50 px-3.5 py-3 text-base">
-        <p data-slot="long-text" className="break-words whitespace-pre-wrap">
-          <bdi>{folded ? fold.head : shown}</bdi>
-        </p>
-        {fold === null ? null : (
-          <div className="flex flex-wrap items-center gap-x-4">
-            <FoldButton
-              label={label}
-              open={open}
-              onToggle={() => setChosen(!open)}
-            />
-            {openFull === undefined || open ? null : (
-              <Button
-                type="button"
-                variant="ghost"
-                className="min-h-11 text-muted-foreground @md:pointer-fine:min-h-8"
-                onClick={openFull}
-              >
-                Full size
-              </Button>
-            )}
-          </div>
-        )}
+        <FoldedText label={label} pieces={[{ text, changed: false }]} />
       </div>
     </section>
   )
@@ -465,8 +531,49 @@ export type DetailsOf = {
 }
 
 /**
- * Who asked, why it waits and what it was based on, folded under the action. None of it is part of
- * what is signed: a model's note is called one, and the gate's own note is the reason it waits.
+ * Why it waits, in view over the action: the gate's own note whole, with the sentence that warns
+ * marked, or what is so of every change of its kind. A model's note is never here.
+ */
+export function WhyItWaits({
+  of: { kind, rationale, rationaleFrom, warning },
+}: {
+  of: Pick<
+    GatePrepareApproval,
+    "kind" | "rationale" | "rationaleFrom" | "warning"
+  >
+}) {
+  const note =
+    (rationaleFrom === "gate" ? rationale : undefined) ?? waitsBecause(kind)
+  const rest =
+    warning !== undefined && note.endsWith(warning)
+      ? note.slice(0, -warning.length).trimEnd()
+      : note
+  return (
+    <div data-slot="why" className="flex flex-col gap-1.5 text-sm">
+      {rest === "" ? null : (
+        <p className="text-muted-foreground">
+          <Exact>{rest}</Exact>
+        </p>
+      )}
+      {warning === undefined ? null : (
+        <p
+          data-slot="warning"
+          className="flex items-start gap-2 font-medium text-destructive"
+        >
+          <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0">
+            <span className="sr-only">Warning: </span>
+            <Exact>{warning}</Exact>
+          </span>
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Who asked and what it was based on, folded under the action. None of it is part of what is
+ * signed, and a model's note is called one.
  */
 export function AskedBy({
   summary,
@@ -476,7 +583,6 @@ export function AskedBy({
   summary: string
   of: DetailsOf
 }) {
-  const gateNote = of.rationaleFrom === "gate" ? of.rationale : undefined
   return (
     <Collapsible className="flex flex-col gap-2">
       <CollapsibleTrigger className="group/asked flex min-h-11 items-center gap-1 self-start rounded-lg text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 @md:pointer-fine:min-h-8">
@@ -488,8 +594,7 @@ export function AskedBy({
       </CollapsibleTrigger>
       <CollapsibleContent>
         <Facts>
-          <Fact label="Waits because">{gateNote ?? waitsBecause(of.kind)}</Fact>
-          {of.rationale !== undefined && gateNote === undefined ? (
+          {of.rationale !== undefined && of.rationaleFrom !== "gate" ? (
             <Fact label="Model's note">
               <span className="whitespace-pre-wrap">
                 <Exact>{of.rationale}</Exact>

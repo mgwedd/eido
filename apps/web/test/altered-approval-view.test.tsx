@@ -293,6 +293,97 @@ describe("a change altered after it was approved", slow, () => {
     expect(onSettled).toHaveBeenCalledTimes(1)
   })
 
+  test("signs nothing under a warning that is not on screen, and opens the card that shows it", async () => {
+    gate({
+      [GET]: [ready()],
+      [RESEND]: [
+        {
+          body: {
+            ...prepared(),
+            injection: { reasons: ["hidden-characters"] },
+          },
+        },
+      ],
+    })
+    await render(SEND)
+    press(SEND)
+    await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
+    expect(open).toHaveBeenCalledWith("waiting", { intent: NEXT_ID })
+    expect(signApproval).not.toHaveBeenCalled()
+  })
+
+  test("a long text the owner approved is folded and named beside the button, never in a box that scrolls", async () => {
+    const lines = Array.from({ length: 30 }, (_, n) => `Line ${String(n)}.`)
+    const payload = (subject: string, last = "Yours") =>
+      JSON.stringify({
+        args: {
+          body: [...lines, last].join("\n"),
+          subject,
+          to: ["office@marina.example.invalid"],
+        },
+        connector: "gmail",
+        kind: "email.send",
+      })
+    const versions = (before: string, after: string) => ({
+      approved: { payload: before, cut: false },
+      became: { payload: after, cut: false },
+    })
+    gate({
+      [GET]: [ready(versions(payload("Slip 22"), payload("Slip 23")))],
+    })
+    await render("It changed after you approved it")
+    const beside = () =>
+      container.querySelector("[data-slot=not-shown]")?.textContent
+    expect(beside()).toBe("Not shown above: Message, 23 more lines")
+    expect(marks()).toEqual(["22", "23"])
+    press("Show all")
+    expect(beside()).toBeUndefined()
+    expect(page()).toContain("Yours")
+    const approved = container.querySelector(
+      '[role="group"]:not([tabindex="0"])'
+    )
+    expect(approved?.textContent).toContain("Line 29.")
+  })
+
+  test("what changed in a long text is not folded away", async () => {
+    const payload = (price: string) =>
+      JSON.stringify({
+        args: {
+          body: `${"One more line.\n".repeat(30)}It costs ${price}`,
+          subject: "Slip 22",
+          to: ["office@marina.example.invalid"],
+        },
+        connector: "gmail",
+        kind: "email.send",
+      })
+    gate({
+      [GET]: [
+        ready({
+          approved: { payload: payload("$412.80"), cut: false },
+          became: { payload: payload("$912.80"), cut: false },
+        }),
+      ],
+    })
+    await render("It changed after you approved it")
+    expect(marks()).toEqual(["$412.80", "$912.80"])
+    expect(container.querySelector("[data-slot=not-shown]")).toBeNull()
+    press("Show less")
+    expect(marks()).toEqual(["$912.80"])
+    expect(container.querySelector("[data-slot=not-shown]")).not.toBeNull()
+  })
+
+  test("keeps the focus in the card once there is nothing left to choose", async () => {
+    gate({
+      [GET]: [ready()],
+      [DISCARD]: [{ body: { id: ALTERED_ID, discarded: true } }],
+    })
+    await render("Discard")
+    act(() => button("Discard").focus())
+    press("Discard")
+    await shows("Discarded. Nothing was sent.")
+    expect(document.activeElement).toBe(container.firstElementChild)
+  })
+
   test("sends one that is too long to show whole to where it can be read whole", async () => {
     const payload = emailPayload("$412.80")
     gate({

@@ -67,6 +67,7 @@ type Routes = {
   rationale?: string
   kind?: string
   rationaleFrom?: "gate"
+  warning?: string
   history?: "ok" | "fail" | "empty" | "edited"
   /** The id the pending intent was edited from. */
   editedFrom?: string
@@ -111,6 +112,7 @@ function routed(routes: Routes = {}) {
           ...(routes.rationaleFrom
             ? { rationaleFrom: routes.rationaleFrom }
             : {}),
+          ...(routes.warning ? { warning: routes.warning } : {}),
         })
       )
     if (url.endsWith("/history"))
@@ -211,6 +213,10 @@ const fact = (view: HTMLElement, label: string) =>
   [...view.querySelectorAll("dt")].find((term) => term.textContent === label)
     ?.nextElementSibling
 
+/** Why it waits, in view. */
+const why = (view: HTMLElement) =>
+  view.querySelector<HTMLElement>("article [data-slot=why]")
+
 const button = (label: string) =>
   [...document.querySelectorAll("button")].find((b) =>
     b.textContent?.startsWith(label)
@@ -251,17 +257,15 @@ describe("Queue card", () => {
     expect(
       view.querySelector('section[aria-label="Message"]')?.textContent
     ).toBe("Hello there")
+    expect(why(view)?.textContent).toBe("It goes to another person.")
     expect(view.textContent).not.toContain("The thread waited three days.")
     expect(view.textContent).not.toContain("Hash")
   })
 
-  test("the fold holds why it waits, the model's note, the sources, the history and the hash", async () => {
+  test("the fold holds the model's note, the sources, the history and the hash", async () => {
     routed()
     const view = await render()
     await unfold()
-    expect(fact(view, "Waits because")?.textContent).toBe(
-      "It goes to another person."
-    )
     expect(fact(view, "Model's note")?.textContent).toBe(
       "The thread waited three days.Not part of what you sign"
     )
@@ -471,17 +475,55 @@ describe("Queue card", () => {
     expect(document.activeElement?.textContent).toContain("Nothing is waiting")
   })
 
-  test("the gate's own note is the reason it waits, and says Claude asked", async () => {
+  test("the gate's own note stands whole over the buttons, with its warning marked", async () => {
+    const warning = "This same email was already sent once."
     routed({
       rationaleFrom: "gate",
-      rationale: "Proposed by Claude. It mentions money.",
+      rationale: `Proposed by Claude. ${warning}`,
+      warning,
     })
     const view = await render()
-    await unfold()
-    expect(fact(view, "Waits because")?.textContent).toBe(
-      "Proposed by Claude. It mentions money."
+    expect(why(view)?.textContent).toBe(
+      `Proposed by Claude.Warning: ${warning}`
     )
+    expect(why(view)?.querySelector("[data-slot=warning]")?.textContent).toBe(
+      `Warning: ${warning}`
+    )
+    // Read before the button is reached, by eye and by screen reader.
+    expect(
+      (why(view)?.compareDocumentPosition(button("Send")!) ?? 0) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    await unfold()
     expect(fact(view, "Model's note")).toBeUndefined()
+  })
+
+  test("a note of the gate that warns of nothing marks nothing", async () => {
+    routed({ rationaleFrom: "gate", rationale: "It has a link in it." })
+    const view = await render()
+    expect(why(view)?.textContent).toBe("It has a link in it.")
+    expect(view.querySelector("[data-slot=warning]")).toBeNull()
+  })
+
+  test.each([
+    [
+      "calendar.edit",
+      { eventUid: "event-1", guests: ["dana@example.invalid"] },
+      "Guests may be told. A guest who is added gets the whole event: title, place, notes and time.",
+    ],
+    [
+      "calendar.delete",
+      { eventUid: "event-1" },
+      "Guests may be told that it is cancelled.",
+    ],
+  ])("%s says in view what guests get", async (kind, args, text) => {
+    const payload = JSON.stringify({ args, kind })
+    routed({
+      payload,
+      kind,
+      hash: createHash("sha256").update(payload).digest("hex"),
+    })
+    expect(why(await render())?.textContent).toBe(text)
   })
 
   test("a 409 on reject removes the card as already decided", async () => {
@@ -917,6 +959,146 @@ describe("Queue swipe", () => {
     expect(signApproval).toHaveBeenCalledWith(
       expect.objectContaining({ nonce: NONCE, payloadHash: HASH })
     )
+  })
+})
+
+describe("A swipe right while something is folded", () => {
+  const payload = JSON.stringify({
+    args: {
+      body: Array.from({ length: 30 }, (_, n) => `Line ${String(n)}`).join(
+        "\n"
+      ),
+      subject: "Hi",
+      to: ["x@example.invalid"],
+    },
+    kind: "email.reply",
+  })
+  const long = {
+    payload,
+    hash: createHash("sha256").update(payload).digest("hex"),
+  }
+
+  test("approves nothing until all of it is on screen", async () => {
+    routed(long)
+    signApproval.mockReturnValue(new Promise(() => undefined))
+    const view = await render()
+    await dragHold(view.querySelector("article")!, 0, 60)
+    expect(view.textContent).toContain("Show all of it first")
+    await drag(view.querySelector("article")!, 0, 120)
+    expect(signApproval).not.toHaveBeenCalled()
+    await click("Show all")
+    await drag(view.querySelector("article")!, 0, 120)
+    expect(signApproval).toHaveBeenCalledTimes(1)
+  })
+
+  test("a swipe left still asks why", async () => {
+    routed(long)
+    const view = await render()
+    await drag(view.querySelector("article")!, 200, 50)
+    expect(document.body.textContent).toContain("Why?")
+  })
+})
+
+describe("The hint about swiping", () => {
+  const pointer = (coarse: boolean) =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: coarse && query === "(pointer: coarse)",
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+  const hint = () =>
+    document.querySelector("[data-slot=swipe-hint]")?.textContent
+  afterEach(() => localStorage.clear())
+
+  test("shows once on a touch screen, for a moment", async () => {
+    pointer(true)
+    routed()
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true })
+    await render()
+    expect(hint()).toBe("Swipe right to send, left to turn down")
+    act(() => {
+      vi.advanceTimersByTime(6_000)
+    })
+    expect(hint()).toBeUndefined()
+    document.body.innerHTML = ""
+    await render()
+    expect(button("Send")).toBeDefined()
+    expect(hint()).toBeUndefined()
+  })
+
+  test("never shows with a mouse", async () => {
+    pointer(false)
+    routed()
+    await render()
+    expect(hint()).toBeUndefined()
+    expect(localStorage).toHaveLength(0)
+  })
+
+  test("waits for a card that a swipe works on", async () => {
+    pointer(true)
+    routed({ hash: "0".repeat(64) })
+    await render()
+    expect(hint()).toBeUndefined()
+    routed()
+    await click("Read it again")
+    expect(hint()).toBe("Swipe right to send, left to turn down")
+  })
+})
+
+describe("The focus", () => {
+  const on = (label: string) => {
+    act(() => button(label)?.focus())
+    return click(label)
+  }
+  const focused = () => document.activeElement
+
+  test("goes to the card when the button that read it again is gone", async () => {
+    routed({ hash: "0".repeat(64) })
+    await render()
+    routed()
+    await on("Read it again")
+    expect(focused()?.id).toBe("card-intent-a")
+  })
+
+  test("goes to the card when Retry in the history is gone", async () => {
+    routed({ history: "fail" })
+    await render()
+    await unfold()
+    routed({ history: "ok" })
+    await on("Retry")
+    expect(focused()?.id).toBe("card-intent-a")
+  })
+
+  test("comes back to the button once a passkey prompt was cancelled", async () => {
+    routed()
+    let answer: (value: unknown) => void = () => undefined
+    signApproval.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    await render()
+    await on("Send")
+    // A browser takes the focus off a button that is switched off.
+    act(() => button("Send")?.blur())
+    await act(async () => {
+      answer({ ok: false, error: { code: "cancelled", message: "x" } })
+      await Promise.resolve()
+    })
+    await settle()
+    expect(focused()?.textContent).toBe("Send with passkey")
+  })
+
+  test("stays where the owner went", async () => {
+    routed({ history: "fail" })
+    await render()
+    await unfold()
+    act(() => button("Retry")?.focus())
+    act(() => button("Retry")?.blur())
+    await settle()
+    routed({ history: "ok" })
+    await click("Retry")
+    expect(focused()).toBe(document.body)
   })
 })
 
