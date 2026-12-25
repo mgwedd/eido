@@ -490,7 +490,7 @@ function Standing({
     >
       {looking
         ? "Looking…"
-        : wentBackFrom !== undefined
+        : wentBackFrom !== undefined && offer === undefined
           ? "Look for a newer one"
           : update.lookedAt === undefined && update.lookProblem === undefined
             ? "Look for updates"
