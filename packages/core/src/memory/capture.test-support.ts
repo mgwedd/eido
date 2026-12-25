@@ -55,7 +55,8 @@ export function fakeStore(
     },
     change: (id, text, from) => {
       const old = memories.find((memory) => memory.id === id)
-      if (old === undefined) return Promise.resolve(undefined)
+      if (old === undefined || (from?.was ?? old.text) !== old.text)
+        return Promise.resolve(undefined)
       writes.push({ did: "change", text, turn: from?.turn })
       const memory = { ...old, text, suggestsRule: suggestsRule(text) }
       memories = memories.map((each) => (each.id === id ? memory : each))

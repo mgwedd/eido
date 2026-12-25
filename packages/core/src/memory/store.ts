@@ -84,6 +84,12 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
     return row === undefined ? undefined : toMemory(row)
   }
 
+  /** The memory, when it still says `was`. */
+  const getAs = (id: string, was?: string): Memory | undefined => {
+    const memory = get(id)
+    return was === undefined || memory?.text === was ? memory : undefined
+  }
+
   // Two memories saved in the same moment keep the order they came in.
   const list = (): Memory[] =>
     db
@@ -209,7 +215,7 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
     async change(id, text, from) {
       const checked = memoryText(text)
       const saved = await transaction(db, (): MemorySaved | undefined => {
-        const old = get(id)
+        const old = getAs(id, from?.was)
         if (old === undefined) return undefined
         if (!checked.ok) return checked
         // To the letter: a corrected capital is a change the owner wants to see.
@@ -241,9 +247,9 @@ export function createMemoryStore(deps: MemoryStoreDeps): MemoryStore {
       return saved
     },
 
-    async remove(id) {
+    async remove(id, was) {
       const removed = await transaction(db, () => {
-        if (get(id) === undefined) return false
+        if (getAs(id, was) === undefined) return false
         forgetUses(id)
         db.prepare("DELETE FROM memories WHERE id = ?").run(id)
         return true

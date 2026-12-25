@@ -23,18 +23,18 @@ let container: HTMLElement
 let root: Root
 /** The answers to the next questions, in order. */
 let answers: CoreApiAskResponse[]
-let deleted: string[]
+let undone: string[]
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/")
   answers = []
-  deleted = []
+  undone = []
   vi.stubGlobal(
     "fetch",
     withAskThreads((input, init) => {
       const url = input instanceof Request ? input.url : input.toString()
-      if (init?.method === "DELETE") {
-        deleted.push(url)
+      if (url.endsWith("/undo")) {
+        undone.push(url)
         return Promise.resolve(new Response(null, { status: 204 }))
       }
       if (url === "/api/core/memories")
@@ -206,7 +206,7 @@ test("an undone line stays undone while the chat goes on, and nothing is under a
       .querySelector<HTMLElement>(`[aria-label="Undo: ${rememberedNew.text}"]`)
       ?.click()
   )
-  expect(deleted).toEqual([`/api/core/memories/${rememberedNew.id}`])
+  expect(undone).toEqual([`/api/core/memories/${rememberedNew.id}/undo`])
   expect(lines()).toEqual(["Undone"])
   await send("Thanks")
   expect(container.querySelectorAll("article")).toHaveLength(2)

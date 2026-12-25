@@ -266,6 +266,7 @@ export {
   validateCoreApiMemory,
   validateCoreApiMemoryList,
   validateCoreApiMemoryRequest,
+  validateCoreApiMemoryUndo,
   validateCoreApiCollectionUpdate,
   validateCoreApiCollectionMembersRequest,
   validateCoreApiAppleTargets,

@@ -31,6 +31,7 @@ import {
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
   validateCoreApiMemoryRequest,
+  validateCoreApiMemoryUndo,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
@@ -154,9 +155,11 @@ import {
 import {
   MEMORIES_PATH,
   MEMORY_PATH,
+  MEMORY_UNDO_PATH,
   memoryChangeRoute,
   memoryCreateRoute,
   memoryDeleteRoute,
+  memoryUndoRoute,
   memoryListRoute,
 } from "./memories-route"
 import type { MemoryStore } from "../memory/types"
@@ -1088,6 +1091,27 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         result.message,
         result.fields ? { fields: result.fields } : {}
       )
+    }
+
+    const memoryUndo = MEMORY_UNDO_PATH.exec(path)
+    if (memoryUndo !== null && deps.memories !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiMemoryUndo(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const refused = await memoryUndoRoute(
+        deps.memories,
+        memoryUndo[1] ?? "",
+        validation.value
+      )
+      if (refused !== undefined) return failure(refused.code, refused.message)
+      return new Response(null, {
+        status: 204,
+        headers: { "cache-control": "no-store" },
+      })
     }
 
     const memoryMatch = MEMORY_PATH.exec(path)

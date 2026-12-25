@@ -59,9 +59,9 @@ export function memoriesCore(
       core.next = undefined
       return answer
     }
-    const id = path.slice("/api/core/memories/".length)
+    const [id, undo] = path.slice("/api/core/memories/".length).split("/")
     const text = textOf(body)
-    if (method === "POST") {
+    if (method === "POST" && undo === undefined) {
       const known = core.memories.find((one) => one.text === text)
       if (known !== undefined) return known
       if (core.memories.length >= most) return refusal("internal", 409)
@@ -71,13 +71,23 @@ export function memoriesCore(
     }
     const found = core.memories.find((one) => one.id === id)
     if (found === undefined) return refusal("not_found", 404)
-    if (method === "DELETE") {
+    const before =
+      typeof body === "object" && body !== null && "before" in body
+        ? String(body.before)
+        : undefined
+    if (undo !== undefined && found.text !== text)
+      return refusal("invalid_transition", 409)
+    if (method === "DELETE" || (undo !== undefined && before === undefined)) {
       core.memories = core.memories.filter((one) => one !== found)
       return new Response(null, { status: 204 })
     }
-    const changed = { ...found, text, changedAt: "2026-12-24T15:00:00Z" }
+    const changed = {
+      ...found,
+      text: before ?? text,
+      changedAt: "2026-12-24T15:00:00Z",
+    }
     core.memories = core.memories.map((one) => (one === found ? changed : one))
-    return changed
+    return undo === undefined ? changed : new Response(null, { status: 204 })
   })
   return core
 }

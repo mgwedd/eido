@@ -7,6 +7,7 @@ import {
   type AskRemembered,
   type CoreApiMemory,
   type CoreApiMemoryList,
+  type CoreApiMemoryUndo,
 } from "@eido/schemas"
 
 // What the owner told eido about how they like things (ADR 0026), as the list and the chat read
@@ -125,15 +126,22 @@ export async function takeBack({
   text,
   before,
 }: AskRemembered): Promise<"done" | "changed" | "failed"> {
-  const load = await loadMemories()
-  if (load.status !== "ready") return "failed"
-  const now = load.list.memories.find((memory) => memory.id === id)
-  if (now === undefined) return "done"
-  if (now.text !== text) return "changed"
-  if (before === undefined)
-    return (await deleteMemory(id)) === "failed" ? "failed" : "done"
-  const { status } = await changeMemory(id, before)
-  return status === "saved" || status === "gone" ? "done" : "failed"
+  const undo: CoreApiMemoryUndo = {
+    text,
+    ...(before === undefined ? {} : { before }),
+  }
+  try {
+    const { ok, status } = await tracedFetch(`${urlOf(id)}/undo`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify(undo),
+    })
+    if (ok || status === 404) return "done"
+    return status === 409 ? "changed" : "failed"
+  } catch {
+    return "failed"
+  }
 }
 
 /** "Saved Dec 24", or "Changed Dec 24" once the words were changed. Another year is named. */

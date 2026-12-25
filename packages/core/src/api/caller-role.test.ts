@@ -209,6 +209,7 @@ describe("permissionsFor", () => {
     ["POST", "/memories", ["approval:decide"]],
     ["PATCH", "/memories/m1", ["approval:decide"]],
     ["DELETE", "/memories/m1", ["approval:decide"]],
+    ["POST", "/memories/m1/undo", ["approval:decide"]],
     ["POST", "/memories/m1/more", []],
     ["POST", "/access/try", ["approval:decide"]],
     ["GET", "/password-notice", ["approval:decide"]],
@@ -252,6 +253,7 @@ describe("createRoleGuard", () => {
       ["POST", "/memories"],
       ["PATCH", "/memories/m1"],
       ["DELETE", "/memories/m1"],
+      ["POST", "/memories/m1/undo"],
     ] as const) {
       expect(await call(method, path, decider)).toBeNull()
       expect((await call(method, path, ASSISTANT))?.status).toBe(403)

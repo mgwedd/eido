@@ -30,14 +30,14 @@ export interface MemoryStore {
     text: string,
     from: { origin: Memory["origin"]; turn?: string }
   ) => Promise<MemorySaved>
-  /** Undefined when there is no such memory. */
+  /** Undefined when there is no such memory, or it no longer says `was`. */
   change: (
     id: string,
     text: string,
-    from?: { turn?: string }
+    from?: { turn?: string; was?: string }
   ) => Promise<MemorySaved | undefined>
-  /** False when there was none. */
-  remove: (id: string) => Promise<boolean>
+  /** False when there was none, or it no longer says `was`. */
+  remove: (id: string, was?: string) => Promise<boolean>
   /**
    * Notes which memories a turn was written with, so forgetting one reaches it too. Best called
    * just before the turn is stored, so it is never there without its links. A memory that is gone

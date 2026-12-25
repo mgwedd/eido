@@ -246,6 +246,19 @@ describe("changing", () => {
     ).toBeUndefined()
   })
 
+  test("changes and forgets only what still says the words it is given", async () => {
+    const { id } = await typed("I like tea")
+    await memories.change(id, "I like green tea")
+    expect(
+      await memories.change(id, "I like coffee", { was: "I like tea" })
+    ).toBeUndefined()
+    expect(await memories.remove(id, "I like tea")).toBe(false)
+    expect(memories.list().map(({ text }) => text)).toEqual([
+      "I like green tea",
+    ])
+    expect(await memories.remove(id, "I like green tea")).toBe(true)
+  })
+
   test("the words it already has write nothing and leave no turn out", async () => {
     await say(1, "I like short emails")
     const memory = kept(

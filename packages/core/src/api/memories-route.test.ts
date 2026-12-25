@@ -150,10 +150,46 @@ describe("/memories", () => {
     })
   })
 
+  test("undo deletes a new one and puts back the words of a changed one", async () => {
+    const tea = await memories.save("I like tea", { origin: "chat" })
+    const seat = await memories.save("Aisle seats", { origin: "chat" })
+    if (!tea.ok || !seat.ok) throw new Error("not saved")
+    await memories.change(seat.memory.id, "Window seats")
+    const undone = await call("POST", `/memories/${tea.memory.id}/undo`, {
+      text: "I like tea",
+    })
+    expect([undone.status, await undone.text()]).toEqual([204, ""])
+    const putBack = await call("POST", `/memories/${seat.memory.id}/undo`, {
+      text: "Window seats",
+      before: "Aisle seats",
+    })
+    expect(putBack.status).toBe(204)
+    expect(memories.list().map(({ text }) => text)).toEqual(["Aisle seats"])
+  })
+
+  test.each([{}, { before: "I like coffee" }])(
+    "undo leaves words that were changed since: %j",
+    async (more) => {
+      const tea = await memories.save("I like tea", { origin: "chat" })
+      if (!tea.ok) throw new Error("not saved")
+      await memories.change(tea.memory.id, "I like green tea")
+      const path = `/memories/${tea.memory.id}/undo`
+      const refused = await call("POST", path, { text: "I like tea", ...more })
+      expect(refused.status).toBe(409)
+      expect(memories.list().map(({ text }) => text)).toEqual([
+        "I like green tea",
+      ])
+      expect((await call("POST", path, {})).status).toBe(422)
+      expect((await call("GET", path)).headers.get("allow")).toBe("POST")
+    }
+  )
+
   test("answers 404 for a memory that is not there", async () => {
     const path = "/memories/00000000-0000-4000-8000-000000000000"
     expect((await call("PATCH", path, { text: "I like tea" })).status).toBe(404)
     expect((await call("DELETE", path)).status).toBe(404)
+    const undo = await call("POST", `${path}/undo`, { text: "I like tea" })
+    expect(undo.status).toBe(404)
   })
 
   test("names the methods it takes", async () => {

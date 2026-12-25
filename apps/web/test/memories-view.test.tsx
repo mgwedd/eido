@@ -419,7 +419,10 @@ describe("under an answer", () => {
     await page.show(<Remembered items={[rememberedNew, rememberedChange]} />)
     page.get(`Undo: ${shortEmails.text}`).focus()
     await page.press(`Undo: ${shortEmails.text}`)
-    expect(core.sent()).toEqual([["DELETE", `/${shortEmails.id}`]])
+    expect(core.sent()).toEqual([
+      ["POST", `/${shortEmails.id}/undo`, shortEmails.text],
+    ])
+    expect(core.memories).toEqual(memories.slice(1))
     expect(lines()).toEqual(["Undone", "Changed: Window seats on trains.Undo"])
     // The button that had the keyboard is gone.
     expect(document.activeElement?.textContent).toBe("Undone")
@@ -430,7 +433,6 @@ describe("under an answer", () => {
     const core = memoriesCore([later])
     await page.show(<Remembered items={[rememberedChange]} />)
     await page.press(`Undo: ${windowSeat.text}`)
-    expect(core.sent()).toEqual([])
     expect(core.memories).toEqual([later])
     expect(lines()[0]).toContain("You changed it since, so it stays")
   })
@@ -440,8 +442,11 @@ describe("under an answer", () => {
     await page.show(<Remembered items={[rememberedChange]} />)
     await page.press(`Undo: ${windowSeat.text}`)
     expect(core.sent()).toEqual([
-      ["PATCH", `/${windowSeat.id}`, "Aisle seats on trains."],
+      ["POST", `/${windowSeat.id}/undo`, windowSeat.text],
     ])
+    expect(core.memories.find(({ id }) => id === windowSeat.id)?.text).toBe(
+      "Aisle seats on trains."
+    )
     expect(lines()).toEqual(["Undone"])
   })
 

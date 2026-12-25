@@ -523,6 +523,27 @@ describe("what is saved", () => {
     ])
   })
 
+  test("a memory that was changed in the list meanwhile stays, and the words become one of their own", async () => {
+    const store = fakeStore(["I like short mails"])
+    const [old] = store.list()
+    const change = store.change
+    store.change = async (id, text, from) => {
+      await change(id, "I like short mails from Bo")
+      return change(id, text, from)
+    }
+    const { captured } = await say(
+      "Actually, I like long mails",
+      picked([{ words: "I like long mails", replaces: 1 }]),
+      store
+    )
+    expect(store.list().map(({ text }) => text)).toEqual([
+      "I like long mails",
+      "I like short mails from Bo",
+    ])
+    expect(captured?.remembered[0]?.id).not.toBe(old?.id)
+    expect(captured?.remembered[0]).not.toHaveProperty("before")
+  })
+
   test.each([
     ["shares no word that means something", 1],
     ["is not on the list", 7],

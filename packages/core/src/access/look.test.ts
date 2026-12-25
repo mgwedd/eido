@@ -422,15 +422,15 @@ describe("look_texts", () => {
       }
       const tea = await id("My budget for tea is 1250")
       const slow = await id("I like long walks by the river in spring")
-      let writing: (() => Promise<unknown>) | undefined
+      const late: { write?: () => Promise<unknown> } = {}
       const model = fakeModel({
         before: async (request) => {
-          if (request.kind === "digest.summarize") await writing?.()
+          if (request.kind === "digest.summarize") await late.write?.()
         },
       })
       const { look, texts: read } = setUp(model)
       await look(ask({ area: "memories", topics: [] }), never)
-      writing = () =>
+      late.write = () =>
         how === "changed"
           ? memories.change(tea, "I like tea")
           : memories.remove(tea)

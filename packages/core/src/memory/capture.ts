@@ -832,7 +832,10 @@ export function createRemember(deps: RememberDeps): Remember {
           (old !== undefined &&
           !changed.has(old.id) &&
           sharesWord(old.text, words.text)
-            ? await store.change(old.id, words.text, from)
+            ? await store.change(old.id, words.text, {
+                ...from,
+                was: old.text,
+              })
             : undefined) ??
           (await store.save(words.text, { origin: "chat", ...from }))
       } catch {

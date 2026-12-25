@@ -168,7 +168,7 @@ What you tell eido about how you like things, in your own words (`docs/adr/0026-
 - They stay on this Mac. A question that says one, or follows one that did, goes to no other model, whatever you signed.
 - **Nobody else gets them** unless you draw a line for Memories in Who gets what. No setting of the main dial opens them.
 - **A memory gives no permission.** One that sounds like a rule is kept as a wish, and eido shows you where to make the rule.
-- **Deleting** one also takes the messages that said it, and the answers written with it, out of what the model reads and out of the search of past chats. You still see them in the chat. A backup made before still holds it.
+- **Deleting** one also takes the messages that said it or repeat it, and the answers written with it, out of what the model reads and out of the search of past chats. You still see them in the chat. A backup made before still holds it.
 
 ## Voice turns
 

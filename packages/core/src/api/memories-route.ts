@@ -3,6 +3,7 @@ import type {
   CoreApiMemory,
   CoreApiMemoryList,
   CoreApiMemoryRequest,
+  CoreApiMemoryUndo,
 } from "@eido/schemas"
 import { MEMORY_LIMIT, MEMORY_MAX_CHARS } from "../memory/text"
 import type { MemoryRefusal, MemoryStore } from "../memory/types"
@@ -11,6 +12,8 @@ import type { MemoryRefusal, MemoryStore } from "../memory/types"
 export const MEMORIES_PATH = "/memories"
 /** `PATCH`/`DELETE /memories/:id`: change one's words, or forget it. */
 export const MEMORY_PATH = /^\/memories\/([^/]+)$/
+/** `POST /memories/:id/undo`: take back what a chat turn did to one. */
+export const MEMORY_UNDO_PATH = /^\/memories\/([^/]+)\/undo$/
 
 export type MemoryRouteResult =
   | { ok: true; status: 200 | 201; body: CoreApiMemory }
@@ -27,6 +30,13 @@ const NOT_FOUND: Refused = {
   ok: false,
   code: "not_found",
   message: "no such memory",
+}
+
+/** The owner changed the words again since, and those stay. */
+const SAYS_ELSE: Refused = {
+  ok: false,
+  code: "invalid_transition",
+  message: "the memory was changed since",
 }
 
 const badText = (message: string): Refused => ({
@@ -83,4 +93,21 @@ export async function memoryDeleteRoute(
   id: string
 ): Promise<Refused | undefined> {
   return (await memories.remove(id)) ? undefined : NOT_FOUND
+}
+
+/** Undefined once it is taken back. The words are compared where they are written. */
+export async function memoryUndoRoute(
+  memories: MemoryStore,
+  id: string,
+  { text, before }: CoreApiMemoryUndo
+): Promise<Refused | undefined> {
+  const done =
+    before === undefined
+      ? await memories.remove(id, text)
+      : await memories.change(id, before, { was: text })
+  if (typeof done === "object" && !done.ok) return REFUSED[done.reason]
+  if (done !== undefined && done !== false) return undefined
+  return memories.list().some((memory) => memory.id === id)
+    ? SAYS_ELSE
+    : NOT_FOUND
 }

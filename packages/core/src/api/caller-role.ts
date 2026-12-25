@@ -221,6 +221,11 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/memories(\/[^/]+)?$/,
     anyOf: ["approval:decide"],
   },
+  {
+    methods: ["POST"],
+    path: /^\/memories\/[^/]+\/undo$/,
+    anyOf: ["approval:decide"],
+  },
   // So is the chat they were said in.
   {
     methods: ["GET"],
