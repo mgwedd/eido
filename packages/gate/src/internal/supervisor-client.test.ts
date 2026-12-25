@@ -331,14 +331,30 @@ describe("createSupervisorClient", () => {
     expect(waited).toBeLessThan(2400)
   })
 
+  test("says whether the supervisor had the request when its answer is missing", async () => {
+    const s = await supervisor({
+      "GET /jobs": { status: 200, body: JOBS },
+      "GET /settings": { status: 200, body: {}, delayMs: 500 },
+    })
+    const client = createSupervisorClient({
+      socketPath: s.socketPath,
+      timeoutMs: 100,
+    })
+    await expect(client.settings()).rejects.toMatchObject({ asked: true })
+    // Also over a connection that is kept from an earlier request.
+    await client.jobs()
+    await expect(client.settings()).rejects.toMatchObject({ asked: true })
+  })
+
   test("reports an absent supervisor as unavailable", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sv-client-"))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     const client = createSupervisorClient({
       socketPath: socketAddress(dir, "supervisor.sock"),
     })
-    await expect(client.jobs()).rejects.toThrow(
-      "the stack supervisor is not reachable"
-    )
+    await expect(client.jobs()).rejects.toMatchObject({
+      message: "the stack supervisor is not reachable",
+      asked: false,
+    })
   })
 })

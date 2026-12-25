@@ -311,6 +311,70 @@ describe("the three changes", () => {
         })
       : send(path, body, using)
 
+  describe("leaves a row for a change", () => {
+    const rows = () =>
+      auditRows(s.db)
+        .filter(({ action }) => action.startsWith("setup."))
+        .map(({ action, target }) => `${action} ${target}`)
+    const both = async (fails: Error) => {
+      await send(
+        "/setup/settings",
+        { set: [{ key: "EIDO_FILES_SYNC", value: "1" }] },
+        supervisor(fails)
+      )
+      await send(
+        "/setup/repairs",
+        { repair: "restart-core" },
+        supervisor(fails)
+      )
+      return rows()
+    }
+
+    it.each([
+      ["is lost", new SupervisorUnavailableError("no answer", true)],
+      ["is none", new SupervisorRequestError(202, "bad_response", "x")],
+      ["is a failure half way", new SupervisorRequestError(500, "failed", "x")],
+    ])("whose answer %s", async (_name, fails) => {
+      expect(await both(fails)).toEqual([
+        "setup.setting.changed EIDO_FILES_SYNC",
+        "setup.repair restart-core",
+      ])
+    })
+
+    it.each([
+      ["refused", new SupervisorRequestError(409, "busy", "x")],
+      ["never heard", new SupervisorUnavailableError("not there")],
+    ])("but not for one the Mac %s", async (_name, fails) => {
+      expect(await both(fails)).toEqual([])
+    })
+  })
+
+  it("puts off a step that is open, and never one that is done", async () => {
+    const later = (records: StackSetup["records"]) => {
+      const client = supervisor()
+      client.setup = () => Promise.resolve({ ...MAC, records })
+      return send(
+        "/setup/records",
+        { step: "claude/relay", version: 1, state: "skipped" },
+        client,
+        []
+      )
+    }
+    const at = "2027-03-01T12:00:00.000Z"
+    const done = await later([
+      { step: "claude/relay", version: 1, state: "done", at },
+    ])
+    expect(done.status).toBe(200)
+    expect(
+      page(done)
+        .features.find(({ id }) => id === "claude")
+        ?.steps.find(({ id }) => id === "relay")?.state
+    ).toBe("done")
+    expect(asked).toEqual([])
+    await later([])
+    expect(asked.map(([name]) => name)).toEqual(["recordSetup"])
+  })
+
   it("passes on why the Mac refused a value, for the field it was typed in", async () => {
     const why = "EIDO_PUSH_VAPID_SUBJECT must be a mailto: address"
     const refused = new SupervisorRequestError(400, "invalid_body", why)
