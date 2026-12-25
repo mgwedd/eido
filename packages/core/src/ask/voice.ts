@@ -1,7 +1,9 @@
 import type { CoreApiVoiceTurnResponse, InferenceTaskKind } from "@eido/schemas"
 import type { InferenceQueue } from "../inference/queue"
-import type { ModelClient } from "../inference/types"
+import { asksToRemember } from "../memory/capture"
 import { ask } from "./ask"
+import { asksToForget } from "./memories"
+import { queueWith } from "./queue"
 import type { AskDeps, AskResult, AskRole } from "./types"
 
 // One voice turn (ADR 0016): a question transcribed on the phone, answered by the Ask pipeline
@@ -23,6 +25,17 @@ export const REFUSED_SPOKEN = "I can't answer that right now."
 /** What is spoken when an answer is empty once its citation tags are gone. */
 export const EMPTY_SPOKEN = "I have no answer to that."
 
+// Speech is easily misheard, and a voice turn writes nothing (ADR 0016), so no memory is ever
+// saved or deleted by voice.
+
+/** What is spoken when the owner asks for something to be remembered. */
+export const REMEMBER_SPOKEN =
+  "I can’t save that by voice. Tell me in the chat and I’ll remember it."
+
+/** What is spoken when the owner asks for something to be forgotten. */
+export const FORGET_SPOKEN =
+  "I can’t delete a memory by voice. You can do that in Memories, in the chat."
+
 export interface VoiceTurnCaller {
   role: AskRole
   /** Read tools only and no proposals, whatever the role. */
@@ -39,34 +52,12 @@ export type VoiceTurnDeps = Omit<
   | "onText"
 >
 
-/** `client` with every request's kind replaced by `VOICE_TURN_KIND`. */
-function voiceClient(client: ModelClient): ModelClient {
-  return {
-    complete: (request, options) =>
-      client.complete({ ...request, kind: VOICE_TURN_KIND }, options),
-  }
-}
-
 /**
  * `queue` whose jobs see a client that labels every request `VOICE_TURN_KIND`, so the router
  * keeps each call of the turn local whatever step of the pipeline makes it.
  */
-export function voiceQueue(queue: InferenceQueue): InferenceQueue {
-  return {
-    run: (lane, job, options) =>
-      queue.run(lane, (client) => job(voiceClient(client)), options),
-    runBatched: (items, plan, job, options) =>
-      queue.runBatched(
-        items,
-        plan,
-        (batch, client) => job(batch, voiceClient(client)),
-        options
-      ),
-    get pending() {
-      return queue.pending
-    },
-  }
-}
+export const voiceQueue = (queue: InferenceQueue): InferenceQueue =>
+  queueWith(queue, { kind: VOICE_TURN_KIND })
 
 /** The role the turn runs under: the owner only when the caller is the owner and asked for writes. */
 export function voiceRole(caller: VoiceTurnCaller): AskRole {
@@ -118,7 +109,8 @@ export function voiceTurnResponse(
 /**
  * Answers one transcribed question through the Ask pipeline on a local-only queue. A caller that
  * is not the owner, or asks read-only, gets the read settings tools and no proposals; the
- * settings toolkit still offers only reads once a fenced result is in the prompt.
+ * settings toolkit still offers only reads once a fenced result is in the prompt. The owner's
+ * memories shape the answer; a request to save or delete one is only answered.
  */
 export async function voiceTurn(
   transcript: string,
@@ -126,8 +118,22 @@ export async function voiceTurn(
   deps: VoiceTurnDeps
 ): Promise<CoreApiVoiceTurnResponse> {
   const role = voiceRole(caller)
+  // Only the owner's own memories exist, whoever holds the phone.
+  const memory = caller.role === "owner" ? deps.memory : undefined
+  if (memory !== undefined) {
+    const spoken = asksToForget(transcript, memory.known())
+      ? FORGET_SPOKEN
+      : asksToRemember(transcript)
+        ? REMEMBER_SPOKEN
+        : undefined
+    if (spoken !== undefined) return { status: "answered", spoken }
+  }
   const result = await ask(transcript, {
     ...deps,
+    memory:
+      memory === undefined
+        ? undefined
+        : { known: memory.known, onUsed: memory.onUsed, spoken: true },
     queue: voiceQueue(deps.queue),
     ...(deps.settings === undefined
       ? {}

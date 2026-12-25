@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiMemoryUndo",
+  "description": "Takes back what a chat turn did to a memory: text is what the turn made it say, and before what it said until then. Without before the turn saved it as new, and undoing deletes it. Nothing happens once it says something else than text.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "\\S"
+    },
+    "before": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "\\S"
+    }
+  },
+  "required": ["text"],
+  "additionalProperties": false
+}

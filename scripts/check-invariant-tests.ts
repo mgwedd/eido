@@ -417,6 +417,23 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/things/things-undo.test.ts",
     "invariant: a change that would replace the owner's words is not made while they cannot be kept",
   ],
+  // Memories come from the owner alone, and go to nobody without a line for them (ADR 0026).
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: in %s saves, changes and deletes no memory",
+  ],
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: %s gets no memory and saves none",
+  ],
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: what is only to be remembered is in no text for somebody else: %s",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: gives nothing of the memories at any setting of the dial, until a line opens them",
+  ],
 ]
 
 // The portable Wave 1 isolation tests (#56): the data plane's environment and config, the

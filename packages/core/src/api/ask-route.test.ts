@@ -18,6 +18,7 @@ import {
 } from "../conversation/index"
 import {
   CONVERSATION_COLLECTION_SQL,
+  CONVERSATION_LEFT_OUT_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
   CONVERSATION_SCHEMA_SQL,
 } from "../conversation/schema"
@@ -137,10 +138,44 @@ describe("POST /ask", () => {
     expect(roles).toEqual(["assistant", "owner"])
   })
 
+  test.each([undefined, "text/event-stream"])(
+    "says that a question was typed only when the request does (accept %s)",
+    async (accept) => {
+      const typed: unknown[] = []
+      const h = createApiHandler({
+        profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+        allowedHosts: ["core.test"],
+        ask: (_question, caller) => {
+          typed.push(caller.typed)
+          return Promise.resolve(RESULT)
+        },
+      })
+      const send = async (body: unknown) => {
+        const response = await h(
+          new Request("http://core.test/ask", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              ...(accept === undefined ? {} : { accept }),
+            },
+            body: JSON.stringify(body),
+          })
+        )
+        await response.text()
+        return response.status
+      }
+      expect(await send({ question: "I like tea", typed: true })).toBe(200)
+      expect(await send({ question: "I like tea" })).toBe(200)
+      expect(await send({ question: "I like tea", typed: false })).toBe(422)
+      expect(typed).toEqual([true, undefined])
+    }
+  )
+
   test("passes the conversation to the pipeline, the default thread when none is named, and 404s an unknown one", async () => {
     db.exec(CONVERSATION_SCHEMA_SQL)
     db.exec(CONVERSATION_COLLECTION_SQL)
     db.exec(CONVERSATION_TURN_ROUTE_SQL)
+    db.exec(CONVERSATION_LEFT_OUT_SQL)
     const conversations = createConversationStore({
       db,
       index: openConversationIndex(":memory:"),
@@ -171,6 +206,7 @@ describe("POST /ask", () => {
       db.exec(CONVERSATION_SCHEMA_SQL)
       db.exec(CONVERSATION_COLLECTION_SQL)
       db.exec(CONVERSATION_TURN_ROUTE_SQL)
+      db.exec(CONVERSATION_LEFT_OUT_SQL)
       const conversations = createConversationStore({
         db,
         index: openConversationIndex(":memory:"),

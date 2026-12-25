@@ -22,7 +22,9 @@ import { UNREAD_MIME } from "../connectors/mail/parse"
 import { ingestBatch } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
-import { itemsAt, nothingUnasked } from "./access.test-support"
+import { createMemoryStore } from "../memory/store"
+import { cachedText, itemsAt, nothingUnasked } from "./access.test-support"
+import { writeSummary } from "./cache"
 import { createUnitReader } from "./units"
 import type { UnitQuery, UnitReader } from "./units"
 
@@ -660,4 +662,84 @@ describe("what a question looks for", () => {
       new Set(["roof", "roofs"])
     )
   })
+})
+
+describe("a memory", () => {
+  const list = (over: Partial<UnitQuery> = {}) =>
+    itemsAt(reader, { area: "memories", since: SINCE, ...over })
+
+  it("is the owner's words from nobody, however old, newest first", async () => {
+    const memories = createMemoryStore({
+      db,
+      now: () => new Date("2020-01-01T00:00:00.000Z"),
+    })
+    await memories.save("My sister Dana Whitlock is vegan", { origin: "list" })
+    await memories.save("I prefer short answers", { origin: "chat" })
+    const [first, second] = await list()
+    expect(first).toMatchObject({
+      area: "memories",
+      text: "I prefer short answers",
+      when: "2020-01-01T00:00:00.000Z",
+      addresses: [],
+      others: [],
+      senderKinds: [],
+      sources: [],
+    })
+    // It has no subject and no sender to give away.
+    expect(first).not.toHaveProperty("about")
+    expect(first).not.toHaveProperty("who")
+    expect(second?.text).toContain("Dana")
+    // What the rules go by never holds its words.
+    expect(
+      reader.placed(second?.ref ?? { kind: "memory", memory: "" })
+    ).toEqual({
+      area: "memories",
+      id: second?.id,
+      version: second?.version,
+      ref: second?.ref,
+      addresses: [],
+      others: [],
+      senderKinds: [],
+      sources: [],
+      named: [],
+    })
+    expect(await list({ about: "vegan" })).toEqual([second])
+    expect(await list({ limit: 1 })).toEqual([first])
+  })
+
+  it("changes its version with its words, and is gone when deleted", async () => {
+    const memories = createMemoryStore({ db })
+    const saved = await memories.save("I like tea", { origin: "list" })
+    const id = saved.ok ? saved.memory.id : ""
+    const before = reader.read({ kind: "memory", memory: id })
+    await memories.change(id, "I like coffee")
+    const after = reader.read({ kind: "memory", memory: id })
+    expect(after?.id).toBe(before?.id)
+    expect(after?.version).not.toBe(before?.version)
+    await memories.remove(id)
+    expect(reader.read({ kind: "memory", memory: id })).toBeUndefined()
+    expect(reader.placed({ kind: "memory", memory: id })).toBeUndefined()
+    expect(await list()).toEqual([])
+  })
+
+  it.each(["changed", "deleted"])(
+    "leaves nothing behind that the model writes of it after it was %s",
+    async (how) => {
+      const memories = createMemoryStore({ db })
+      const saved = await memories.save("I like tea", { origin: "list" })
+      const id = saved.ok ? saved.memory.id : ""
+      const [unit] = await list()
+      if (unit === undefined) throw new Error("no memory")
+      const hidden = { hide: [], terms: {}, flags: [] }
+      const write = () => writeSummary(db, unit, 80, "Tea.", hidden, "m")
+      expect(await write()).toBe(true)
+      expect(cachedText(db)).toContain("Tea.")
+      await (how === "changed"
+        ? memories.change(id, "I like coffee")
+        : memories.remove(id))
+      expect(cachedText(db)).not.toContain("Tea.")
+      expect(await write()).toBe(false)
+      expect(cachedText(db)).not.toContain("Tea.")
+    }
+  )
 })

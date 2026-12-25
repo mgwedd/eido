@@ -147,6 +147,8 @@ export interface PromptInput {
   reminders?: readonly PromptPart[]
   /** The rendered Apple targets block (`renderAppleTargetsBlock`); absent when no Apple create kind is offered. */
   appleTargets?: readonly PromptPart[]
+  /** What the owner told eido about how they like things (`memoryBlock`); absent or empty without any. */
+  memories?: string
 }
 
 /** What only the gate sets on an email: the sending address, and how it counts each domain. */
@@ -213,8 +215,8 @@ export function retryNote(failures: readonly ProposalFailure[]): string {
 /**
  * The stable prefix, then one user message: the ids the intents may use, the pack's material
  * blocks, the Todos, Events, Apple reminders and Apple targets blocks when there are any, then the
- * offered kinds, the owner's date and time and the owner's request, after the last block. A retry
- * passes the failures of the first reply, which adds the retry note at the end.
+ * offered kinds, the owner's memories, the owner's date and time and the owner's request, after the
+ * last block. A retry passes the failures of the first reply, which adds the retry note at the end.
  */
 export function buildProposalRequest(
   input: PromptInput,
@@ -231,6 +233,7 @@ export function buildProposalRequest(
           .join("\n")
   const task = [
     `Intent kinds offered for this request: ${input.kinds.length === 0 ? "(none)" : input.kinds.join(", ")}`,
+    ...(input.memories ? [input.memories] : []),
     nowLine(input.now, input.timezone),
     `Owner request:\n${input.request}`,
     ...(holdsMoment(input.kinds)
@@ -262,6 +265,7 @@ export function buildProposalRequest(
     kind: "propose.intents",
     system: PROPOSE_SYSTEM_PROMPT,
     messages: [{ role: "user", content }],
+    ...(input.memories ? { onMac: true } : {}),
     // Narrowing the grammar made other requests drift from "none" to a forced kind, so it applies
     // only when a Todos block is shown, where a to-do request otherwise gets an add_todo beside it.
     jsonSchema: {

@@ -308,6 +308,15 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
 })
 
+test("the way in from the memories opens their rule for Claude, which gets none of them", async () => {
+  openGate(accessView())
+  await show({ thing: "area:memories" })
+  expect(container.querySelector('[aria-label="Rule"] h2')?.textContent).toBe(
+    "Memories for Claude"
+  )
+  expect(sentence()).toBe("Claude gets nothing from memories.")
+})
+
 test.each(["card", "full"] as const)(
   "a link to a rule opens that rule at %s size, and the new defaults stay a press away",
   async (size) => {

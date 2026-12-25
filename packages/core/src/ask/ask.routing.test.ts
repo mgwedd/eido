@@ -121,7 +121,7 @@ describe("an Ask through the routed client", () => {
 
 describe("prior turns in a routed Ask", () => {
   const HISTORY: AskRoutingDeps = {
-    history: {
+    history: () => ({
       turns: [
         {
           id: "t1",
@@ -140,7 +140,7 @@ describe("prior turns in a routed Ask", () => {
         },
       ],
       digest: "PRIORDIGEST of earlier talk",
-    },
+    }),
     planAssigned: () => Promise.resolve(true),
   }
   const ROUTE_WITH_PLAN = JSON.stringify({

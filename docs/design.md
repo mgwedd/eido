@@ -21,6 +21,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `money`         | Money: transactions by account                                        |
 | `done`          | What eido did, with undo and what did not run                         |
 | `chats`         | Past chats: conversations, search in them, and Leanings               |
+| `memories`      | What eido remembers of what you told it                               |
 | `access`        | Who gets what                                                         |
 | `connections`   | Connections; opens the cards of the folders, messages, pass and drive |
 | `folders`       | The folders eido reads; `folders-review` signs a change to them       |

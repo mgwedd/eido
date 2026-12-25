@@ -27,6 +27,7 @@ export const THING_CODE: Readonly<
   pass: () => import("@/components/things/pass"),
   drive: () => import("@/components/things/drive"),
   you: () => import("@/components/things/you"),
+  memories: () => import("@/components/things/memories"),
   model: () => import("@/components/things/model"),
   devices: () => import("@/components/things/devices"),
   look: () => import("@/components/things/look"),

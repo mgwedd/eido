@@ -38,6 +38,7 @@ describe("inference task kinds", () => {
       "ask.settings",
       "ask.route",
       "ask.chat",
+      "ask.remember",
       "choice.resolve",
       "conversation.compact",
       "digest.summarize",

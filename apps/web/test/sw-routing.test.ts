@@ -122,6 +122,7 @@ describe("classifyRequest", () => {
       "/api/webauthn/challenge",
       "/api/gate/access",
       "/api/core/password-notice",
+      "/api/core/memories",
     ]) {
       expect(classify(p), p).toBe("network-only")
     }

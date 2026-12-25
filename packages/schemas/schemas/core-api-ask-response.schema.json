@@ -48,6 +48,19 @@
       "description": "With route propose: what POST /proposals would have answered for the question, so the chat can list what was proposed or ask which account, calendar or list to use. Absent when no proposal was tried."
     },
     "reason": { "type": "string", "maxLength": 500 },
+    "remembered": {
+      "type": "array",
+      "description": "The memories this turn saved. Absent when it saved none.",
+      "items": { "$ref": "ask-remembered.schema.json" },
+      "minItems": 1,
+      "maxItems": 3
+    },
+    "memoryNote": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "What the answer says of memories, on its own: what this turn kept or did not keep. For a screen that shows words of its own in place of the answer."
+    },
     "route": { "$ref": "ask-route.schema.json" }
   },
   "required": [

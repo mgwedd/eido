@@ -25,6 +25,7 @@ export type {
   DigestSweepResult,
 } from "./digest"
 export { fingerprintTurns } from "./fingerprint"
+export { leaveOutTurns } from "./left-out"
 export { extractDates, extractTags } from "./references"
 export { openConversationIndex } from "./search-index"
 export { createConversationStore } from "./store"

@@ -1,14 +1,23 @@
+import { generateKeyPairSync, sign } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ROLE_COOKIE } from "./api/caller-role"
 import type { CoreApi } from "./api/index"
 import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
+import type { InferenceQueue } from "./inference/queue"
 import { startStubModelServer } from "./inference/stub-server"
 import { fakeGate } from "./propose/propose.test-support"
 import type { StubModelServer, StubReply } from "./inference/stub-server"
-import { dataPlaneConfig, runDataPlane, serveDataPlane } from "./main"
+import type { InferenceRequest } from "./inference/types"
+import {
+  CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
+  dataPlaneConfig,
+  runDataPlane,
+  serveDataPlane,
+} from "./main"
 import type { DataPlane } from "./main"
 
 // The chat over the whole data plane: what a question waits for, what a stop leaves behind, and
@@ -29,10 +38,36 @@ let api: CoreApi
 /** What the plane's gate is asked to store, and what happens as it is asked. */
 let proposals: ReturnType<typeof fakeGate>["proposals"]
 let onProposal: () => Promise<void>
+/** Every request the queue sends on, and what happens before it is answered. */
+let requests: InferenceRequest[]
+let onRequest: (request: InferenceRequest) => Promise<unknown>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "eido-core-ask-"))
   onProposal = () => Promise.resolve()
+  requests = []
+  onRequest = () => Promise.resolve()
+})
+
+/** `queue` that lets the test see each request and act before its answer. */
+const watched = (queue: InferenceQueue): InferenceQueue => ({
+  run: (lane, job, options) =>
+    queue.run(
+      lane,
+      (client) =>
+        job({
+          complete: async (request, more) => {
+            requests.push(request)
+            await onRequest(request)
+            return client.complete(request, more)
+          },
+        }),
+      options
+    ),
+  runBatched: (...args) => queue.runBatched(...args),
+  get pending() {
+    return queue.pending
+  },
 })
 
 afterEach(async () => {
@@ -45,7 +80,8 @@ afterEach(async () => {
 
 async function serve(
   replies: (string | StubReply)[],
-  freshen: () => Promise<void> = () => Promise.resolve()
+  freshen: () => Promise<void> = () => Promise.resolve(),
+  more: Record<string, string> = {}
 ): Promise<void> {
   model = await startStubModelServer({
     contextTokens: 8192,
@@ -57,6 +93,7 @@ async function serve(
     EIDO_CORE_PORT: "0",
     EIDO_LLAMA_HOST: "127.0.0.1",
     EIDO_LLAMA_PORT: new URL(model.url).port,
+    ...more,
   }
   const config = dataPlaneConfig(env)
   const running = runDataPlane(config, env)
@@ -65,6 +102,7 @@ async function serve(
   plane = {
     ...running,
     freshen,
+    getInferenceQueue: async () => watched(await running.getInferenceQueue()),
     gate: {
       ...running.gate,
       propose: async (proposal) => {
@@ -466,4 +504,375 @@ describe("a question over the data plane", () => {
     expect(performance.now() - started).toBeLessThan(AT_ONCE_MS)
     api = { ...api, close: () => Promise.resolve() }
   }, 30_000)
+})
+
+describe("what the owner told eido", () => {
+  const MEMORY = "I prefer short answers"
+  const kept = (words = MEMORY, asks = false) =>
+    JSON.stringify({ items: [{ words, replaces: null }], asks })
+  const memories = async (path = "", method = "GET", body?: unknown) =>
+    fetch(`http://127.0.0.1:${String(api.port)}/memories${path}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : {
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+    })
+  /** Deletes a memory as the list does, with the words that it shows. */
+  const forget = (id: string) =>
+    memories(`/${id}`, "DELETE", {
+      was: plane.memories?.list().find((one) => one.id === id)?.text,
+    })
+  const prompts = () =>
+    model.completions().map((c) => c.turns.map((t) => t.content).join("\n"))
+
+  it("is kept from the chat, said so, used for the next answer, and gone after Undo", async () => {
+    await serve([kept(), CHAT, "Scattering.", CHAT, "Reflection, and more."])
+    const saved: unknown = await (
+      await post("/ask", {
+        question: `Remember that ${MEMORY}.`,
+        typed: true,
+      })
+    ).json()
+    expect(saved).toMatchObject({ remembered: [{ text: MEMORY }] })
+    const [memory] = plane.memories?.list() ?? []
+    expect(memory).toMatchObject({ text: MEMORY, origin: "chat" })
+
+    await post("/ask", { question: "Why is the sky blue?" })
+    expect(prompts().at(-1)).toContain(MEMORY)
+    expect((await forget(memory?.id ?? "")).status).toBe(204)
+    expect(await (await memories()).json()).toMatchObject({ memories: [] })
+
+    // Not the memory, nor the turns that said it or were written with it.
+    await post("/ask", { question: "Why is the sea blue?" })
+    for (const prompt of prompts().slice(-2)) {
+      expect(prompt).not.toContain(MEMORY)
+      expect(prompt).not.toContain("Scattering.")
+    }
+    expect(plane.conversation?.searchConversations("short answers")).toEqual([])
+    // The owner still reads what they wrote.
+    expect(turns()?.[0]).toEqual(["user", `Remember that ${MEMORY}.`])
+  }, 30_000)
+
+  it("is not saved from a question that nobody saw typed, streamed or not", async () => {
+    await serve([kept()])
+    const question = `Remember that ${MEMORY}.`
+    const said = "I only remember what you type yourself."
+    expect(await (await post("/ask", { question })).text()).toContain(said)
+    expect(await (await post("/ask", { question }, STREAM)).text()).toContain(
+      said
+    )
+    expect(plane.memories?.list()).toEqual([])
+    await (await post("/ask", { question, typed: true }, STREAM)).text()
+    expect(plane.memories?.list()).toHaveLength(1)
+  }, 30_000)
+
+  const SUMMARY = JSON.stringify({ summary: "They spoke of boats." })
+  /** A long thread whose first turn said the memory; its id. */
+  async function longThread(): Promise<string> {
+    const saved = await plane.memories?.save(MEMORY, {
+      origin: "chat",
+      turn: "old-0",
+    })
+    for (let n = 0; n < 20; n++)
+      await plane.conversation?.appendTurn("ask", {
+        id: `old-${String(n)}`,
+        role: n % 2 === 0 ? "user" : "assistant",
+        text: `${n === 0 || n === 16 ? MEMORY : String(n)} ${"boat ".repeat(60)}`,
+        at: new Date(Date.UTC(2030, 0, 1, 0, n)).toISOString(),
+        sources: [],
+      })
+    if (saved?.ok !== true) throw new Error("not kept")
+    await plane.memories?.used("old-16", [saved.memory.id])
+    return saved.memory.id
+  }
+  const sent = () => requests.map(({ kind, onMac }) => [kind, onMac])
+
+  it("keeps every request of a turn on this Mac once an earlier turn said it", async () => {
+    const propose = JSON.stringify({ route: "propose" })
+    const none = JSON.stringify({ result: "intents", intents: [] })
+    await serve([SUMMARY, propose, none])
+    await longThread()
+    await post("/ask", { question: "Add a to-do to buy milk" })
+    expect(sent()).toEqual([
+      ["conversation.compact", true],
+      ["ask.route", true],
+      ["propose.intents", true],
+    ])
+  }, 30_000)
+
+  it("keeps the summary that an answer made due on this Mac as well", async () => {
+    await serve([SUMMARY, CHAT, "boat ".repeat(1_500), SUMMARY, SUMMARY])
+    await longThread()
+    await post("/ask", { question: "Why is the sky blue?" })
+    await vi.waitFor(
+      () => expect(sent().at(-1)?.[0]).toBe("conversation.compact"),
+      { timeout: 10_000 }
+    )
+    expect(sent().map(([kind]) => kind)).toContain("ask.chat")
+    expect(sent().map(([, onMac]) => onMac)).not.toContain(undefined)
+  }, 30_000)
+
+  it("proposes on this Mac when the request itself says something to keep", async () => {
+    const none = JSON.stringify({ result: "intents", intents: [] })
+    await serve([JSON.stringify({ route: "propose" }), none])
+    await post("/ask", {
+      question: "Remember that I like tea. Add a to-do to buy milk",
+    })
+    expect(sent()).toEqual([
+      ["ask.route", true],
+      ["propose.intents", true],
+    ])
+  }, 30_000)
+
+  it("keeps /compact and the idle summary of such a thread on this Mac, and no other", async () => {
+    const tick = vi.spyOn(globalThis, "setInterval")
+    await serve([SUMMARY])
+    const sweep = tick.mock.calls
+      .filter(([, ms]) => ms === CONVERSATION_DIGEST_SWEEP_INTERVAL_MS)
+      .at(-1)?.[0]
+    if (typeof sweep !== "function") throw new Error("missing digest timer")
+    await longThread()
+    await post("/ask", { question: "/compact" })
+    expect(sent()).toEqual([["conversation.compact", true]])
+
+    await plane.conversation?.appendTurn("other", {
+      id: "other-0",
+      role: "user",
+      text: "Why is the sky blue?",
+      at: "2030-01-01T00:00:00.000Z",
+      sources: [],
+    })
+    plane.db.exec("UPDATE conversations SET last_activity_at = '2020-01-01'")
+    requests = []
+    sweep()
+    const summedUp = (id: string) =>
+      plane.conversation?.getConversationDigest(id)?.parentRawFingerprint ===
+      plane.conversation?.fingerprint(id)
+    await vi.waitFor(
+      () => expect(["ask", "other"].filter(summedUp)).toHaveLength(2),
+      10_000
+    )
+    const about = (words: string) =>
+      requests
+        .filter(({ messages }) => JSON.stringify(messages).includes(words))
+        .map(({ onMac }) => onMac)
+    expect(new Set(about("boat"))).toEqual(new Set([true]))
+    expect(about("sky")).toEqual([undefined])
+  }, 30_000)
+
+  it.each([
+    // Summed up again, from the turns that remain.
+    ["conversation.compact", [SUMMARY, SUMMARY]],
+    ["ask.route", [SUMMARY]],
+  ])(
+    "is in no prompt built after it was deleted during %s, nor is what said it",
+    async (during, summaries) => {
+      await serve([...summaries, CHAT, "Because of scattering."])
+      const id = await longThread()
+      onRequest = async ({ kind }) => {
+        if (kind !== during || plane.memories?.list().length === 0) return
+        expect((await forget(id)).status).toBe(204)
+      }
+      await post("/ask", { question: "Why is the sky blue?" })
+      const at = requests.findIndex(({ kind }) => kind === during)
+      expect(prompts()[at]).toContain(during === "ask.route" ? "sky" : MEMORY)
+      const after = prompts().slice(at + 1)
+      expect(after.length).toBeGreaterThan(0)
+      for (const prompt of after) {
+        expect(prompt).not.toContain(MEMORY)
+        // Written before the deletion, from the turn that said it.
+        if (during === "ask.route") expect(prompt).not.toContain("spoke of")
+      }
+      // Nor does a later question read this answer.
+      const last = plane.conversation?.getTurns("ask").at(-1)
+      expect(last?.text).toBe("Because of scattering.")
+      expect(plane.conversation?.turnsForModel("ask")).not.toContainEqual(last)
+    },
+    30_000
+  )
+
+  it("shapes a spoken answer, and is never saved by voice", async () => {
+    const plan = JSON.stringify({ terms: ["invoice"], wants: "find" })
+    await serve([plan, "Paid [M1]."])
+    await plane.memories?.save(MEMORY, { origin: "list" })
+    await post("/voice/turn", { transcript: "Was the invoice paid?" })
+    expect(prompts().at(-1)).toContain(MEMORY)
+    await post("/voice/turn", { transcript: "Remember that I like tea" })
+    expect(plane.memories?.list().map(({ text }) => text)).toEqual([MEMORY])
+  }, 30_000)
+
+  it("shapes what the request box proposes", async () => {
+    await serve([JSON.stringify({ result: "intents", intents: [] })])
+    await plane.memories?.save(MEMORY, { origin: "list" })
+    await post("/proposals", { text: "Add a to-do to buy milk" })
+    expect(prompts().at(-1)).toContain(MEMORY)
+  }, 30_000)
+
+  describe("in words that no link tells of", () => {
+    const PEANUTS = "I am allergic to peanuts"
+    const known = async () => {
+      const saved = await plane.memories?.save(PEANUTS, { origin: "list" })
+      if (saved?.ok !== true) throw new Error("not kept")
+      return saved.memory.id
+    }
+
+    it.each([
+      ["asked to be forgotten", `Forget that ${PEANUTS}`, []],
+      ["repeated by a pasted question", `${PEANUTS}, are they nuts?`, [CHAT]],
+    ])(
+      "%s, is gone from later prompts and the search once it is deleted",
+      async (_, question, before) => {
+        await serve([...before, "They are legumes.", CHAT, "Scattering."])
+        const id = await known()
+        await post("/ask", { question })
+        expect((await forget(id)).status).toBe(204)
+        const asked = requests.length
+        await post("/ask", { question: "Why is the sky blue?" })
+        for (const { messages } of requests.slice(asked))
+          expect(JSON.stringify(messages)).not.toMatch(/peanuts|legumes/u)
+        expect(requests.length).toBeGreaterThan(asked)
+        expect(plane.conversation?.searchConversations("peanuts")).toEqual([])
+      },
+      30_000
+    )
+
+    it("said before they were added to the list, are gone too", async () => {
+      await serve([CHAT, "Avoid satay.", CHAT, "Scattering."])
+      await post("/ask", { question: `${PEANUTS}, what can I eat?` })
+      expect(sent()).toEqual([
+        ["ask.route", undefined],
+        ["ask.chat", undefined],
+      ])
+      const id = await known()
+      await forget(id)
+      await post("/ask", { question: "Why is the sky blue?" })
+      expect(prompts().slice(2).join()).toContain("sky")
+      expect(prompts().slice(2).join()).not.toMatch(/peanuts|satay/u)
+    }, 30_000)
+
+    it("keep the plan of an untyped question, and every later turn that reads it, on this Mac", async () => {
+      const plan = JSON.stringify({ terms: ["peanuts"], wants: "find" })
+      await serve([CHAT, plan, CHAT, "Because of scattering."])
+      await known()
+      await post("/ask", {
+        question: `${PEANUTS}. Did Cleo mail about that on Friday?`,
+      })
+      // A chat route that names a person and a day becomes a search with its own plan.
+      expect(sent()).toEqual([
+        ["ask.route", true],
+        ["ask.plan", true],
+      ])
+      requests = []
+      await post("/ask", { question: "Why is the sky blue?" })
+      expect(sent()).toEqual([
+        ["ask.route", true],
+        ["ask.chat", true],
+      ])
+    }, 30_000)
+  })
+
+  it("is said to be kept although the answer could not be stored", async () => {
+    await serve([kept()])
+    const log = vi.spyOn(plane, "log")
+    const append = plane.conversation?.appendTurn.bind(plane.conversation)
+    if (plane.conversation === undefined || append === undefined)
+      throw new Error("no conversation store")
+    plane.conversation.appendTurn = (id, turn) =>
+      turn.role === "assistant"
+        ? Promise.reject(new Error("disk full"))
+        : append(id, turn)
+    const response = await post("/ask", {
+      question: `Remember that ${MEMORY}.`,
+      typed: true,
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      answer: "I’ll remember that.",
+      remembered: [{ text: MEMORY }],
+    })
+    expect(log).toHaveBeenCalledWith("ask_answer_not_stored")
+
+    // With nothing kept there is nothing that must be heard.
+    expect((await post("/ask", { question: "Forget everything" })).status).toBe(
+      503
+    )
+  }, 30_000)
+
+  describe("is the owner's alone", () => {
+    const keys = generateKeyPairSync("ed25519")
+    const roleKey = {
+      EIDO_CORE_ROLE_PUBLIC_KEY: keys.publicKey
+        .export({ type: "spki", format: "der" })
+        .toString("base64"),
+    }
+    const as = (role: "owner" | "assistant") => {
+      const payload = Buffer.from(
+        JSON.stringify({
+          sub: `auth0|${role}`,
+          role,
+          permissions: ["ask:query", "draft:create"],
+          exp: 4_000_000_000,
+        })
+      ).toString("base64url")
+      const signature = sign(null, Buffer.from(payload), keys.privateKey)
+      return {
+        cookie: `${ROLE_COOKIE}=${payload}.${signature.toString("base64url")}`,
+      }
+    }
+
+    it("so another role's question reads neither, and adds nothing to the owner's chat", async () => {
+      await serve([CHAT, "First.", CHAT, "Second."], undefined, roleKey)
+      await plane.memories?.save(MEMORY, { origin: "list" })
+      const owner = { question: "Why is the sky blue?" }
+      await post("/ask", owner, as("owner"))
+      const before = turns()
+      const answer = await post(
+        "/ask",
+        { question: "What did we talk about?", typed: true },
+        as("assistant")
+      )
+      expect(await answer.json()).toMatchObject({ answer: "Second." })
+      expect(prompts()).toHaveLength(4)
+      for (const prompt of prompts().slice(2)) {
+        expect(prompt).not.toContain(MEMORY)
+        expect(prompt).not.toMatch(/sky blue|First\./u)
+      }
+      expect(turns()).toEqual(before)
+      const compact = await post(
+        "/ask",
+        { question: "/compact" },
+        as("assistant")
+      )
+      expect(await compact.json()).toMatchObject({
+        answer: "Nothing to compact yet",
+      })
+    }, 30_000)
+
+    it("so another role's question to a collection's thread searches that collection only", async () => {
+      await serve([SEARCH], undefined, roleKey)
+      plane.db
+        .prepare(
+          "INSERT INTO collections (id, name, created_at) VALUES ('c1', 'Empty', '2030-01-01T00:00:00Z')"
+        )
+        .run()
+      const thread = await plane.conversation?.createConversation({
+        collectionId: "c1",
+      })
+      const answer = await post(
+        "/ask",
+        {
+          question: "When was the invoice paid?",
+          conversationId: thread?.id,
+        },
+        as("assistant")
+      )
+      expect(await answer.json()).toMatchObject({
+        status: "no_match",
+        coverage: { searched: 0 },
+      })
+    }, 30_000)
+  })
 })

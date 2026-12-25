@@ -1,3 +1,4 @@
+import { ACCESS_DIAL } from "@eido/schemas"
 import { afterEach, describe, expect, it } from "vitest"
 import type {
   AccessHide,
@@ -52,6 +53,18 @@ const item = (
     names: ["Ada Byron"],
     ...text,
   },
+})
+
+/** A memory as core knows it: said by the owner, so from nobody, and with no subject. */
+const memory = (text: CoreItem["text"]): CoreItem => ({
+  fact: {
+    id: "m1",
+    addresses: [],
+    matches: { topics: [], unjudged: [] },
+    sensitive: false,
+    length: 10,
+  },
+  text: { names: [], when: "2026-12-20T10:00:00Z", ...text },
 })
 
 const line = (
@@ -388,6 +401,29 @@ describe("looking for something", () => {
     expect(
       value(await look({ area: "texts" }, texts.context))["items"]
     ).toEqual([{ who: "Ada Byron", when: "2026-12-20T10:00:00Z" }])
+  })
+
+  it("takes the line on a memory for the model's words too, since it has no subject", async () => {
+    const more = (s: Setup) => {
+      const { layers } = accessState(s.db)
+      const rules = layers.at(-1)
+      if (rules === undefined) throw new Error("no rules")
+      closeAccess(s.db, {
+        rules: {
+          ...rules,
+          lines: rules.lines.map((one) => ({ ...one, hide: ["people"] })),
+        },
+        replaces: accessHash(layers),
+      })
+    }
+    const { context } = made(
+      { lines: [line("area:memories", 25)] },
+      [memory({ about: "About Ada" })],
+      more
+    )
+    expect(value(await look({ area: "memories" }, context))["items"]).toEqual([
+      { when: "2026-12-20T10:00:00Z" },
+    ])
   })
 
   it("finds an item by the words the reader is given of it, and by no others", async () => {
@@ -807,6 +843,21 @@ describe("limits, and core's answers", () => {
       outcome: "refused",
     })
     expect(jobs).toEqual([])
+  })
+
+  it("invariant: gives nothing of the memories at any setting of the dial, until a line opens them", async () => {
+    const tea = memory({ text: "I like tea" })
+    for (const dial of ACCESS_DIAL.keys()) {
+      const { jobs, context } = made({ dial }, [tea])
+      expect(await look({ area: "memories" }, context)).toMatchObject({
+        outcome: "refused",
+      })
+      expect(jobs).toEqual([])
+    }
+    const { context } = made({ lines: [line("area:memories", 100)] }, [tea])
+    expect(value(await look({ area: "memories" }, context))["items"]).toEqual([
+      { when: "2026-12-20T10:00:00Z", text: "I like tea" },
+    ])
   })
 
   it.each([

@@ -220,6 +220,24 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/password-notice$/,
     anyOf: ["approval:decide"],
   },
+  // Memories are what the owner said about themselves, and they shape every answer (ADR 0026).
+  // Reading them is as much the owner's as writing them, so the assistant role gets neither.
+  {
+    methods: ["GET", "POST", "PATCH", "DELETE"],
+    path: /^\/memories(\/[^/]+)?$/,
+    anyOf: ["approval:decide"],
+  },
+  {
+    methods: ["POST"],
+    path: /^\/memories\/[^/]+\/undo$/,
+    anyOf: ["approval:decide"],
+  },
+  // So is the chat they were said in.
+  {
+    methods: ["GET"],
+    path: /^\/conversations(\/[^/]*)?$/,
+    anyOf: ["approval:decide"],
+  },
   // An owner-only read: the names of the to-dos waiting approvals are about. Only the person who
   // decides approvals has a use for them, so the assistant role is refused.
   {

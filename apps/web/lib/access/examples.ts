@@ -92,6 +92,18 @@ export const ACCESS_EXAMPLES: Readonly<
       text: "Return the library book by Friday. Ask Rowan Hale to drive.",
     },
   ],
+  memories: [
+    {
+      who: "",
+      about: "",
+      text: "I like short emails and no calls before 10 AM.",
+    },
+    {
+      who: "",
+      about: "",
+      text: "Rowan Hale looks after the garden, so ask them first about the hedge.",
+    },
+  ],
 }
 
 /** Who a made-up item is from, for each kind of sender. */

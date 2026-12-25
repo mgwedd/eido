@@ -31,8 +31,9 @@ import {
   TraceTitle,
 } from "@eido/ui/components/trace"
 import { ChangeRows } from "@/components/access/access-bar"
-import { AskReply } from "@/components/ask-turn"
+import { AnswerText, AskReply } from "@/components/ask-turn"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Remembered } from "@/components/memories/remembered"
 import {
   KeepAsTodo,
   ProposalReply,
@@ -631,7 +632,8 @@ export function TurnReply({
         </Message>
       )
     case "ready": {
-      const { proposalResult, route, status } = turn.result
+      const { memoryNote, proposalResult, remembered, route, status } =
+        turn.result
       if (proposalResult !== undefined)
         return (
           <Message>
@@ -641,6 +643,12 @@ export function TurnReply({
                 response={proposalResult}
                 onProposed={onProposed}
               />
+              {memoryNote !== undefined && (
+                <p className="text-base leading-relaxed whitespace-pre-wrap">
+                  <AnswerText text={memoryNote} />
+                </p>
+              )}
+              <Remembered items={remembered} />
             </MessageContent>
           </Message>
         )
@@ -650,6 +658,7 @@ export function TurnReply({
           signalCounts={signalCounts}
           noMatch={noMatch}
         >
+          <Remembered items={remembered} />
           {route === "propose" && status === "refused" && (
             <KeepAsTodo request={turn.question} onProposed={onProposed} />
           )}

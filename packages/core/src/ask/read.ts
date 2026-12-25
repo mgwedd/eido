@@ -17,6 +17,13 @@ import {
 import type { PromptPart } from "../inference/fence"
 import type { ModelClient } from "../inference/types"
 import {
+  NO_MEMORIES,
+  memoryBlock,
+  memoryBudget,
+  noteUsed,
+} from "../memory/prompt"
+import type { PromptMemories } from "../memory/prompt"
+import {
   checkTags,
   claimsAbsence,
   formatCount,
@@ -168,6 +175,8 @@ export async function readTurn(
     now: string
     charsPerToken?: number
     onText?: (delta: string) => void
+    /** What the owner told eido about how they like things. */
+    memory?: PromptMemories
   },
   client: ModelClient
 ): Promise<AskResult> {
@@ -178,20 +187,34 @@ export async function readTurn(
       "no_match",
       `No match found in ${formatCount(read.searched)} ${noun}.`
     )
-  const content: PromptPart[] = [
+  const charsPerToken = options.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
+  const contentWith = (memories: string): PromptPart[] => [
     `## ${noun} (${formatCount(read.lines.length)} of ${formatCount(read.matched)} match)\n`,
     fence(toMaterial(read.lines.join("\n"), { source: "tool" })),
-    `\n\n${options.now}\nQuestion: ${question}\n\n${READ_REMINDER}`,
+    `${memories === "" ? "" : `\n\n${memories}`}\n\n${options.now}\nQuestion: ${question}\n\n${READ_REMINDER}`,
   ]
-  const charsPerToken = options.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
-  const tokens =
+  const tokensOf = (parts: PromptPart[]): number =>
     estimateTokens(READ_SYSTEM, charsPerToken) +
-    estimateTokens(plainContent(content, ESTIMATE_BOUNDARY), charsPerToken)
+    estimateTokens(plainContent(parts, ESTIMATE_BOUNDARY), charsPerToken)
+  let block =
+    options.memory === undefined
+      ? NO_MEMORIES
+      : memoryBlock(
+          options.memory.known(),
+          memoryBudget(options.budgetTokens),
+          charsPerToken
+        )
+  let content = contentWith(block.text)
+  // The items and the question come first.
+  if (tokensOf(content) > options.budgetTokens) {
+    block = NO_MEMORIES
+    content = contentWith("")
+  }
   const tooLarge = (): AskResult =>
     readResult(read, "refused", "", {
       reason: "the items and the question do not fit the model's context",
     })
-  if (tokens > options.budgetTokens) return tooLarge()
+  if (tokensOf(content) > options.budgetTokens) return tooLarge()
   const shown = read.lines.length
   const facts = {
     matches: read.matched,
@@ -209,6 +232,7 @@ export async function readTurn(
         kind: "ask.answer",
         system: READ_SYSTEM,
         messages: [{ role: "user", content }],
+        ...(block.used.length > 0 ? { onMac: true } : {}),
         temperature: 0,
       },
       stream === undefined ? undefined : { onText: stream.push }
@@ -217,6 +241,7 @@ export async function readTurn(
     if (error instanceof PromptTooLargeError) return tooLarge()
     throw error
   }
+  noteUsed(options.memory, block)
   // No item carries a tag, so every tag the model writes is invented and removed.
   const checked = checkTags(
     substitutePlaceholders(answered.text, facts),

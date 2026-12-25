@@ -36,7 +36,7 @@
     },
     "areas": {
       "type": "array",
-      "maxItems": 6,
+      "maxItems": 7,
       "items": {
         "$ref": "access-area.schema.json"
       },

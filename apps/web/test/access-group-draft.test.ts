@@ -126,10 +126,12 @@ describe("the group a form makes", () => {
     ).toMatchObject({ group: { id: "group", name: "山田" } })
   })
 
-  test("a new topic is looked for everywhere", () => {
+  test("a new topic is looked for everywhere but in the memories", () => {
     expect(
       groupFrom({ ...EMPTY_GROUP, kind: "topic", name: "Seedlings" }, rules)
-    ).toMatchObject({ group: { areas: ACCESS_AREAS } })
+    ).toMatchObject({
+      group: { areas: ACCESS_AREAS.filter((area) => area !== "memories") },
+    })
   })
 
   test("a number with no country code is refused, but one from before stays", () => {

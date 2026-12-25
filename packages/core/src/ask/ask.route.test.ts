@@ -138,7 +138,7 @@ describe("a routed Ask turn", () => {
       "what about last week?",
       deps(client, {
         routing: {
-          history: {
+          history: () => ({
             turns: [
               {
                 id: "t1",
@@ -157,7 +157,7 @@ describe("a routed Ask turn", () => {
               },
             ],
             digest: "The owner is reviewing Acme invoices.",
-          },
+          }),
         },
       })
     )
@@ -192,7 +192,7 @@ describe("a routed Ask turn", () => {
       "Was the invoice paid?",
       deps(client, {
         routing: {
-          history: {
+          history: () => ({
             turns: [
               {
                 id: "t1",
@@ -203,7 +203,7 @@ describe("a routed Ask turn", () => {
               },
             ],
             digest: "PRIORDIGEST",
-          },
+          }),
         },
       })
     )

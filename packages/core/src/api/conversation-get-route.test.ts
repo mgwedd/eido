@@ -4,6 +4,8 @@ import {
   validateCoreApiConversationGet,
   validateCoreApiConversationSearch,
 } from "@eido/schemas"
+import { fingerprintTurns } from "../conversation/fingerprint"
+import { leaveOutTurns } from "../conversation/left-out"
 import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
 import { createApiHandler } from "./handler"
@@ -299,6 +301,26 @@ describe("GET /conversations/:id", () => {
       })
     )
     expect(unPrefixedRes.status).toBe(404)
+  })
+
+  it("shows a turn that was left out, and marks the turns the digest covers by what they are", async () => {
+    leaveOutTurns(fixture.db, ["t1"])
+    await fixture.store.appendTurn("c1", rawTurn(6, "Done."))
+    await fixture.store.putDigest(
+      "c1",
+      "Roof repair before March.",
+      fingerprintTurns(fixture.store.turnsForModel("c1").slice(0, 2)),
+      "2025-10-20T11:00:00Z",
+      { summary: "Roof repair.", coveredTurns: 2 }
+    )
+    const { turns, digest } = await getConversation("/conversations/c1")
+    expect(digest?.coveredTurns).toBe(2)
+    expect(turns.map((t) => [t.id, t.digested])).toEqual([
+      ["t1", false],
+      ["t2", true],
+      ["t3", true],
+      ["t6", false],
+    ])
   })
 
   it("returns 500 internal error if conversation response fails schema validation", async () => {
