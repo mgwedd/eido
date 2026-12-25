@@ -206,12 +206,12 @@ const LASTING =
 /** "Memory updated!", "Your preference about tea has been changed." and "Removed from memory." */
 const recordOf = (done: string): RegExp =>
   new RegExp(
-    `${OPENS}(?:(?:(?:your|my|that|this|the|all)\\s+){0,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|preferences?)(?:\\s+(?:about|for|of|on)(?:\\s+[\\w'’]+){1,8}?)?(?:\\s+(?:is|are|was|were|has|have|been|now|all)){0,3}\\s+(?:now\\s+|successfully\\s+){0,2}(?:${done})(?:\\s+now|\\s+to\\s+[^.!?]{1,40})?|(?:${done})\\s+(?:\\w+\\s+){0,3}?(?:from|in|to)\\s+(?:(?:my|your)\\s+)?(?:memor(?:y|ies)|preferences?))\\s*(?:[.!]*$|:)`,
+    `${OPENS}(?:(?:(?:your|my|that|this|the|all|an?|new)\\s+){0,3}(?:\\w+\\s+)?(?:memor(?:y|ies)|preferences?)(?:\\s+(?:about|for|of|on)(?:\\s+[\\w'’]+){1,8}?)?(?:\\s+(?:is|are|was|were|has|have|been|now|all)){0,3}\\s+(?:now\\s+|successfully\\s+){0,2}(?:${done})(?:\\s+now|\\s+to\\s+[^.!?]{1,40})?|(?:${done})\\s+(?:\\w+\\s+){0,3}?(?:from|in|to)\\s+(?:(?:my|your)\\s+)?(?:memor(?:y|ies)|preferences?))\\s*(?:[.!]*$|:)`,
     "i"
   )
 
 const KEEPING =
-  "not(?:ed|ing)|sav(?:ed|ing)|stor(?:ed|ing)|record(?:ed|ing)|memori[sz](?:ed|ing)|remember(?:ed|ing)|logg(?:ed|ing)|(?:written|writing)\\s+(?:it|that|this)\\s+down"
+  "not(?:ed|ing)|sav(?:ed|ing)|stor(?:ed|ing)|record(?:ed|ing)|memori[sz](?:ed|ing)|remember(?:ed|ing)|logg(?:ed|ing)|(?:written|writing|jott(?:ed|ing))\\s+(?:it|that|this)\\s+down"
 const KEPT = [
   claimOf("note|save|store|record|log|memori[sz]e", KEEPING),
   // "I'll remember", "I'll keep that in mind", "I'll make a note"
@@ -225,6 +225,10 @@ const KEPT = [
   ),
   /\bI\s+won['’]t\s+forget\b/i,
   recordOf(`${KEEPING}|updated|added|changed|created|set`),
+  new RegExp(
+    `\\b(?:${KEEPING}|added)\\s+(?:to|in)\\s+my\\s+memor(?:y|ies)\\b`,
+    "i"
+  ),
   /\bcommit(?:ted|ting)?\s+(?:\w+\s+){1,4}to\s+(?:my\s+)?memory\b/i,
   /(?:['’]s|\b(?:is|are))\s+(?:now\s+|all\s+)?in\s+my\s+memor(?:y|ies)\b/i,
   // "Got it, short answers from now on."
@@ -243,7 +247,7 @@ const FORGETTING =
 const FORGOTTEN = [
   claimOf("forget|delete|remove|erase|discard", FORGETTING),
   new RegExp(
-    `${WILL}(?:forget\\s+about|(?:clear|wipe)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
+    `(?:${HAVE}forgotten|${WILL}forget)\\s+about\\b|${HAVE}(?:${FORGETTING})\\s+(?:everything|all|what)\\s+I\\s+(?:know|knew|remember(?:ed)?)\\b|${WILL}(?:(?:clear|wipe)(?:\\s+\\w+){0,6}?\\s+${MEMORY})\\b`,
     "i"
   ),
   new RegExp(
@@ -252,7 +256,7 @@ const FORGOTTEN = [
   ),
   recordOf(`${FORGETTING}|dropped|gone`),
   new RegExp(
-    `\\b(?:${FORGETTING}|dropped|gone)\\s+(?:from|in)\\s+my\\s+memor(?:y|ies)\\b`,
+    `\\b(?:${FORGETTING}|dropped|gone)\\s+(?:from|in)\\s+(?:my\\s+)?memory\\b`,
     "i"
   ),
   /\b(?:no\s+longer|not)\s+in\s+my\s+memor(?:y|ies)(?:\s+any\s*more)?\b/i,

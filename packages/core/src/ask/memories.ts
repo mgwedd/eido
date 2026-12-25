@@ -1,5 +1,6 @@
 import { meaningfulWords, stemOf } from "../memory/words"
 import type { Captured, KnownMemories } from "../memory/types"
+import { detectAreas } from "../context/tools"
 import { claimsForgotten, claimsKept } from "./answer"
 import { CHAT_MEMORY_UNCHANGED, chatResult } from "./chat"
 import type { AskResult } from "./types"
@@ -67,9 +68,9 @@ const PART =
 
 const FORGETS =
   /^(?:forget (?:(?:that |what |about how |how )?(?:i|i['’]m|my|we|everything|all)\b|that$)|stop remembering\b|(?:forget|delete|remove|erase|clear|wipe|reset) (?:(?:that|this|it|everything) from your memory$|(?:my|the|that|this|all|your) (?:\S+ ){0,3}preferences?$)|(?:forget|delete|remove|erase|clear|wipe|reset) (?:(?:that|this|my|the|all|your) ){0,3}memor(?:y|ies)(?:$| (?:about|that|of|saying|where)\b))/iu
-/** "Forget tea" and "delete what you know about my allergy" count when a memory says each of these words. */
+/** "Forget tea" and "delete what you know about my allergy" count when one memory says each of these words. */
 const FORGETS_THING =
-  /^(?:(?:forget|delete|remove|erase|drop|get rid of) (?:about )?(?!that\b|about\b)|(?:do not|don['’]?t) remember )\S.{0,60}$/iu
+  /^(?:(?:forget|delete|remove|erase|get rid of|drop(?=.*\bmemor(?:y|ies)\b)) (?:about )?(?!that\b|about\b)|(?:do not|don['’]?t) remember )\S.{0,60}$/iu
 const POLITE = /\b(?:can|could|will|would) you\b/iu
 /** "Forget I asked" takes back a question, and what follows it may be the new one. */
 const TAKES_BACK = /\b(?:asked|question|request|message)\b/iu
@@ -95,12 +96,24 @@ function meansMemory(message: string, known: ReadonlySet<string>): boolean {
   )
 }
 
-const forgetsKnown = (text: string, known: ReadonlySet<string>): boolean => {
+/** "Delete the meeting on Friday" is about the calendar, whatever a memory says of Fridays. */
+const isElsewhere = (text: string): boolean =>
+  !/^forget\b|\bmemor(?:y|ies)\b/iu.test(text) &&
+  (detectAreas(text).length > 0 ||
+    /\b(?:calls?|lunch|dinner|breakfast|appointments?|bookings?)\b/iu.test(
+      text
+    ))
+
+const forgetsKnown = (
+  text: string,
+  known: readonly ReadonlySet<string>[]
+): boolean => {
   const about = aboutIn(text)
   return (
     FORGETS_THING.test(text) &&
     about.length > 0 &&
-    about.every((word) => known.has(word))
+    !isElsewhere(text) &&
+    known.some((memory) => about.every((word) => memory.has(word)))
   )
 }
 
@@ -110,10 +123,10 @@ export function asksToForget(
   { memories }: KnownMemories
 ): boolean {
   const sentences = sentencesIn(question)
-  const known = stemsIn(memories.map(({ text }) => text).join("\n"))
+  const known = memories.map(({ text }) => stemsIn(text))
   return (
     sentences.length > 0 &&
-    meansMemory(question, known) &&
+    meansMemory(question, new Set(known.flatMap((words) => [...words]))) &&
     sentences.every((sentence) => {
       const [first = "", ...more] = sentence
         .replace(LEAD, "")
@@ -226,14 +239,18 @@ export function withCapture(result: AskResult, captured: Captured): AskResult {
 export function withoutClaims(result: AskResult, kept: boolean): AskResult {
   const { answer, route, status } = result
   if (status !== "answered" || route === "chat") return result
-  const note = claimsForgotten(answer, false)
-    ? FORGET_ANSWER
-    : claimsKept(answer, false)
-      ? kept
-        ? ONLY_TYPED
-        : CHAT_MEMORY_UNCHANGED
-      : undefined
-  return note === undefined
+  const saysKept = claimsKept(answer, false)
+  // That nothing changed answers both claims.
+  const note =
+    saysKept && !kept
+      ? CHAT_MEMORY_UNCHANGED
+      : [
+          saysKept ? ONLY_TYPED : "",
+          claimsForgotten(answer, false) ? FORGET_ANSWER : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+  return note === ""
     ? result
     : { ...result, answer: `${answer}\n\n${note}`, memoryNote: note }
 }

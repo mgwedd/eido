@@ -161,8 +161,8 @@ const REGARDS = any(
 const HELLO = any("hi|hello|hey|dear|good (?:morning|day|afternoon)|hi there")
 const NAMED = [
   `(?:sign|sign off|end|close|finish)(?: ${MAILS}${TO_PEOPLE})? (?:with|as) ["“]?${REGARDS}["”]?(?:,? ${NAME})?["”]?`,
-  `sign(?: off)? as ["“]?${NAME}["”]?`,
-  `sign (?:off|${MAILS}${TO_PEOPLE}) (?:with|as) ["“]?${NAME}["”]?`,
+  // "Sign the letter with Dana" may name somebody else.
+  `sign (?:off |${MAILS}${TO_PEOPLE} )?as ["“]?${NAME}["”]?`,
   `(?:start|begin|open) ${MAILS}${TO_PEOPLE} with ["“]?${HELLO}["”]?`,
   `${NOT} (?:start|begin|open|sign|end|close|finish)(?: ${MAILS})? with ["“]?${any(REGARDS, HELLO)}["”]?`,
   `(?:call me|my name is|i go by|i['’]m called|i am called) ["“]?${NAME}["”]?`,
@@ -176,11 +176,12 @@ const WISH = [...WISHES, ...NAMED].map(
 
 /**
  * Every word of a name has a capital, "Bo Varn", and not "my sister". In a text or a title that is
- * all capitals that says nothing, so there only one short word is a name.
+ * all capitals that says nothing, so there only initials are a name.
  */
 const isName = (name: string): boolean =>
   name.split(" ").every((word) => /^\p{Lu}/u.test(word)) &&
-  (/\p{Ll}/u.test(name) || /^\p{Lu}{1,4}$/u.test(name)) &&
+  (/\p{Ll}/u.test(name) || /^\p{Lu}{1,2}$/u.test(name)) &&
+  !/['’]s?\b/u.test(name) &&
   !/\b(?:about|after|and|at|back|before|by|during|for|from|if|in|is|on|or|since|the|to|until|when|while|with)\b/iu.test(
     name
   )
@@ -189,7 +190,10 @@ const isWish = (text: string): boolean =>
   WISH.some((form) => {
     const match = form.exec(text)
     const name = match?.groups?.["name"]
-    return match !== null && (name === undefined || isName(name))
+    return (
+      match !== null &&
+      (name === undefined || (isName(name) && !/\b(?:Me|Is)\b/u.test(text)))
+    )
   })
 
 /** Where a second wish may start in a sentence. Each has to be one by itself. */
@@ -217,11 +221,16 @@ function isWishes(memory: string): boolean {
 }
 const isShort = (text: string): boolean => text.length <= MOST_CHARS
 
+/** "Text my mom happy birthday", "let Kai know …", "what should I tell …", and "make it warmer". */
+const TELLS_SOMEBODY =
+  /^(?:(?:please|can you|could you|eido|now|and|then)[\s,]+)*(?:(?:e-?mail|mail|text|message|tell|ask|send|answer|invite|notify|inform|remind|congratulate|wish|forward|introduce|decline|say)\b(?! me\b)|let (?!me\b|us\b)(?:\S+ ){1,3}know\b|(?:make|fix|shorten|improve|polish)\b)|\b(?:should|do|can|could) i (?:tell|text|answer|word|say)\b/iu
+
 /**
  * Whether the owner asks for a text that somebody else is to read. It is broad: a question about
  * such a text is then answered without the other memories, which it hardly ever needs.
  */
 export const wantsText = (question: string): boolean =>
+  TELLS_SOMEBODY.test(question) ||
   /\b(?:writ(?:e|ing)|draft|compos(?:e|ing)|repl(?:y|ies|ying)|respon(?:d|se|ding)|rewrit\w*|(?:re)?phrase|translate|proofread|toast|speech|poem|story|caption|apology|apologi[sz]e|say to|tell \w+ that|thank(?! you)|card|letter|(?:e?-?mail|message|text|note) (?:to|for))\b/iu.test(
     question
   )

@@ -59,8 +59,8 @@ export const CHAT_SEARCH_OFFER =
 export const CHAT_MEMORY_UNCHANGED =
   "I haven’t changed what I remember. You can do that in Memories (/?open=memories)."
 
-/** A longer reply says something else as well. */
-const MOST_CLAIM_CHARS = 160
+/** A reply of more than one sentence says something else as well. */
+const MORE_THAN_ONE = /[.!?:]\s+\S|\n/u
 
 /** The coverage label of a chat reply: nothing was searched or read. */
 export const CHAT_COVERAGE_LABEL = "nothing searched"
@@ -252,7 +252,7 @@ export async function runChat(
   if (!claimsMemory) return result
   const saysMore =
     !claimsData &&
-    (checked.text.length > MOST_CLAIM_CHARS ||
+    (MORE_THAN_ONE.test(checked.text) ||
       deps.memory?.asked === true ||
       // "I'll remember that" may be a line of it.
       wantsText(question))
