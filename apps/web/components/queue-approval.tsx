@@ -3,7 +3,7 @@
 import Link from "next/link"
 import * as React from "react"
 import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
-import { Check, CircleCheck, CircleSlash } from "lucide-react"
+import { CircleCheck, CircleSlash } from "lucide-react"
 
 import type { GateDecisionResult, GatePrepareApproval } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
@@ -393,7 +393,8 @@ function OpenApproval({
   const readable = isConfirm ? confirmData !== undefined : view !== undefined
   const strength = strengthOf(prepared ?? intent)
   const pressable = useSecondPressOver(
-    cameUp ? (card.status === "loading" ? "loading" : "shown") : null
+    card.status === "loading" ? null : card,
+    cameUp
   )
   const mayApprove =
     !isConfirm &&
@@ -745,15 +746,14 @@ function OpenApproval({
       <div className="flex flex-wrap gap-2">
         {turnDownFirst ? turnDownButton : null}
         {isConfirm ? (
-          <Button
+          <ConfirmButton
+            strength="tap"
+            action="Confirm"
             className={DECISION}
             disabled={!canConfirm}
             aria-keyshortcuts="c"
-            onClick={() => void confirm()}
-          >
-            <Check aria-hidden />
-            Confirm
-          </Button>
+            onConfirm={confirm}
+          />
         ) : passkeyEnrolled || strength === "tap" ? (
           <ConfirmButton
             strength={strength}

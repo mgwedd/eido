@@ -125,9 +125,8 @@ function QueueBatch({
       : ""
   // Another set to approve stands there after Review, and once one of them stopped the rest.
   const pressable = useSecondPressOver(
-    phase.step === "reviewing"
-      ? ["reviewing", phase.stop?.id, phase.changed].join()
-      : null
+    phase.step === "reviewing" ? (phase.stop ?? phase.items) : null,
+    true
   )
   const before = React.useRef(`${phase.step} ${focusOn}`)
   React.useEffect(() => {
