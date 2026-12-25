@@ -34,7 +34,7 @@ export const protonMail = defineFeature({
       id: "bridge-app",
       version: 1,
       title: "Install Proton Mail Bridge",
-      tip: "Bridge needs a paid Proton plan. In its settings, turn off its own start at login: eido starts it.",
+      how: "Bridge needs a paid Proton plan. In its settings, turn off its own start at login: eido starts it.",
       only: { platform: "darwin" },
       action: {
         kind: "link",
@@ -57,7 +57,7 @@ export const protonMail = defineFeature({
       id: "bridge-sign-in",
       version: 1,
       title: "Sign in to Bridge",
-      tip: "If Bridge is open, quit it first. Type login and follow it, then info. Keep the username, the two ports and the password it shows for the next steps. Then type exit.",
+      how: "If Bridge is open, quit it first. Type login and follow it, then info. Keep the username, the two ports and the password it shows for the next steps. Then type exit.",
       only: { platform: "darwin" },
       action: signIn,
       done: {
@@ -78,7 +78,7 @@ export const protonMail = defineFeature({
       id: "account",
       version: 1,
       title: "Tell eido which account",
-      tip: "Bridge shows the first three when you type info.",
+      how: "Bridge shows the first three when you type info.",
       action: {
         kind: "setting",
         label: "Save",
@@ -119,7 +119,7 @@ export const protonMail = defineFeature({
       id: "password",
       version: 1,
       title: "Give eido the Bridge password",
-      tip: "It is the password Bridge made, not the one of your Proton account.",
+      how: "It is the password Bridge made, not the one of your Proton account.",
       opens: [
         "eido can read all your Proton mail on this Mac. It sends only what you approve.",
       ],
@@ -172,6 +172,7 @@ export const protonMail = defineFeature({
           says: "eido knows your account, but not yet this Bridge.",
           means: "It does not give the password to a Bridge it does not know.",
           fix: trust,
+          unfinished: true,
         },
         "not-read": {
           level: "warn",

@@ -38,7 +38,7 @@ export const phoneAccess = defineFeature({
       id: "tailscale",
       version: 1,
       title: "Install Tailscale and sign in",
-      tip: "Do the same on your phone, with the same account.",
+      how: "Do the same on your phone, with the same account.",
       action: {
         kind: "link",
         label: "Get Tailscale",

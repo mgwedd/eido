@@ -57,7 +57,7 @@ describe("the report", () => {
       "",
       expect.stringMatching(/^3\. There is no AI model on this Mac\.$/),
       expect.any(String),
-      expect.stringMatching(/^ {3}In eido: /),
+      '   Open eido and press "Choose a model"',
       "",
       "Next: pnpm stack:doctor --fix",
     ])
@@ -184,6 +184,20 @@ describe("stepLine", () => {
     expect(
       stepLine({ kind: "link", label: "Get it", url: "https://example.com" })
     ).toBe("Get it: https://example.com")
+  })
+
+  it("sends the person to the button in the app, by its name", async () => {
+    const action = {
+      kind: "open",
+      label: "Choose a model",
+      thing: "model",
+    } as const
+    expect(stepLine(action)).toBe('Open eido and press "Choose a model"')
+    const mac = installed()
+    mac.stats.delete(MODEL)
+    expect((await report(mac, { gate: [] })).at(-1)).toBe(
+      'Next: Open eido and press "Choose a model"'
+    )
   })
 
   it("says every declared fix in one line", () => {

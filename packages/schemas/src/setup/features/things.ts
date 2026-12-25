@@ -14,7 +14,7 @@ export const things = defineFeature({
       id: "connect",
       version: 1,
       title: "Connect Things",
-      tip: "Open Things on the Mac first. macOS then asks there whether node may control Things. That is eido, so allow it.",
+      how: "Open Things on the Mac first. macOS then asks there whether node may control Things. That is eido, so allow it.",
       only: { platform: "darwin" },
       opens: [
         "eido can read your to-dos and add new ones by itself. It changes one only when you approve it, or by the rules you signed.",
@@ -26,7 +26,7 @@ export const things = defineFeature({
       id: "claude",
       version: 1,
       title: "Let Claude change your to-dos without asking",
-      tip: 'In the sentence there, change "asks before every change" to "changes to-dos without asking". Then confirm with your passkey.',
+      how: 'On the next card, change "asks before every change" to "changes to-dos without asking". Then confirm with your passkey.',
       opens: [
         "Claude can add, change, finish and cancel your to-dos and add projects, and eido does it at once.",
         "Each change is in What eido did, and most can be undone there.",

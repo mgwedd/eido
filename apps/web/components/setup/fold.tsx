@@ -17,12 +17,12 @@ function Fold({
   children: React.ReactNode
 }) {
   return (
-    <Collapsible>
+    <Collapsible className="-mx-3">
       <CollapsibleTrigger
         render={
           <Button
             variant="ghost"
-            className="group/fold -mx-3 h-auto min-h-11 max-w-none shrink px-3 py-2 text-left whitespace-normal text-muted-foreground"
+            className="group/fold h-auto min-h-11 max-w-full shrink px-3 py-2 text-left whitespace-normal text-muted-foreground"
           />
         }
       >
@@ -32,7 +32,7 @@ function Fold({
         />
         {title}
       </CollapsibleTrigger>
-      <CollapsibleContent>{children}</CollapsibleContent>
+      <CollapsibleContent className="px-3">{children}</CollapsibleContent>
     </Collapsible>
   )
 }

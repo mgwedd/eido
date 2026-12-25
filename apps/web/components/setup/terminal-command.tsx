@@ -47,8 +47,9 @@ function TerminalCommand({
       {label === undefined ? null : (
         <p className="text-sm font-medium">{label}</p>
       )}
-      <div className="flex items-center gap-1 rounded-xl border bg-muted/50 py-1 pr-1 pl-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-1.5">
+      {/* With large text the button goes under the command, which then has the whole width. */}
+      <div className="flex flex-wrap items-center gap-x-1 rounded-xl border bg-muted/50 py-1 pr-1 pl-3">
+        <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5 py-1.5">
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             {where}
             <InfoTip label="About Terminal on the Mac">
@@ -61,7 +62,7 @@ function TerminalCommand({
           type="button"
           variant="ghost"
           onClick={() => void onCopy()}
-          className="size-11 self-start"
+          className="ml-auto size-11 self-start"
           aria-label="Copy the command"
         >
           {copy === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}

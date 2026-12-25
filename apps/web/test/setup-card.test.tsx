@@ -3,6 +3,7 @@ import { act } from "react"
 import { expect, test, vi } from "vitest"
 import type { GateSetup } from "@eido/schemas"
 import SetupCard from "@/components/setup/setup-card"
+import { defaultsPutOff } from "@/hooks/use-access-review"
 import {
   json,
   offline,
@@ -86,13 +87,16 @@ test("Later is kept on the Mac and the next step comes; Back returns to it", asy
     { step: "basics/phone", version: 1, state: "skipped" },
   ])
   expect(heading()).toEqual(["Do start"])
+  // What to do stands there; what it is waits behind the tip.
+  expect(card.text()).toContain("Allow it twice.")
+  expect(card.text()).not.toContain("It comes back by itself")
   await card.press("Back")
   expect(heading()).toEqual(["Do phone"])
   await card.press("Back")
   expect(heading()).toEqual(["Four steps left"])
   // What eido does not need waits behind one press while something is left.
   expect(card.button("Set up Example calendar, Off")).toBeUndefined()
-  await card.press("1 more you could use")
+  await card.press("1 more thing eido can do")
   expect(card.button("Set up Example calendar, Off")).toBeDefined()
   card.button("Continue")?.focus()
   await card.press("Continue")
@@ -382,7 +386,7 @@ test("when setup is done the list offers what is part on or off, and folds what 
     card.all('[aria-label="Not done yet"] li').map((li) => li.textContent)
   ).toEqual(["Example mail1 of 2"])
   expect(card.button("Set up Example calendar, Off")).toBeUndefined()
-  await card.press("1 more you could use")
+  await card.press("1 more thing eido can do")
   expect(card.button("Set up Example calendar, Off")).toBeDefined()
   expect(card.box().querySelector('[aria-label="On"]')).toBeNull()
   await card.press("1 on")
@@ -422,16 +426,41 @@ test("a mark waits for the person only where a step does", async () => {
         features: [
           feature("now", "off", [step("todo")], { needed: true }),
           feature("put-off", "part", [done, left]),
-          feature("used", "part", [done, step("todo")]),
+          feature("begun", "part", [done, step("todo")]),
         ],
+        forYou: ["now/todo"],
       })
     ),
   })
+  await card.press("Back")
   expect(
     card
       .all('[aria-label="Not done yet"] [data-mark]')
       .map((mark) => mark.getAttribute("data-mark"))
-  ).toEqual(["waits", "past", "waits"])
+  ).toEqual(["waits", "past", "past"])
+})
+
+test("new defaults left for later here are not asked for again on the day", async () => {
+  localStorage.clear()
+  const ask = setup({
+    settled: true,
+    features: [
+      feature("access", "off", [step("defaults")], { needed: true }),
+      feature("mail", "part", [step("connect")]),
+    ],
+    forYou: ["access/defaults", "mail/connect"],
+  })
+  const table: Table = { "/setup": json(ask), "/setup/records": offline }
+  await open(table)
+  await card.press("Later")
+  expect(defaultsPutOff()).toBe(false)
+  table["/setup/records"] = json({})
+  await card.press("Later")
+  expect(defaultsPutOff()).toBe(true)
+  localStorage.clear()
+  expect(heading()).toEqual(["Do connect"])
+  await card.press("Later")
+  expect(defaultsPutOff()).toBe(false)
 })
 
 test("full size shows everything at once", async () => {

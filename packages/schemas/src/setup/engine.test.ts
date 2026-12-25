@@ -187,25 +187,27 @@ describe("where a person stands", () => {
     expect(newlyProved(features, SET_UP, written, MAC, LATER)).toEqual([])
   })
 
-  test("a setup left halfway goes on at the step where it stopped", () => {
-    const now = facts({ "mail.app": "there", "mail.connection": "off" })
-    const seen = look(features, now, [
-      record("core/start"),
-      record("core/key"),
-      record("mail/app"),
-    ])
-    expect(seen.features).toEqual({ core: "on", mail: "part" })
-    expect(seen.next["mail"]).toBe("password")
-    expect(seen.forYou).toEqual(["mail/password"])
+  test("what eido needs goes on at the step where it stopped", () => {
+    const now = facts({ "core.agent": "on", "mail.app": "missing" })
+    const seen = look(features, now, [record("core/start")])
+    expect(seen.features).toEqual({ core: "part", mail: "off" })
+    expect(seen.forYou).toEqual(["core/key"])
   })
 
-  test("a feature turned on later joins once its first step is done", () => {
+  test("a choice left halfway, or half there by itself, is not brought up; it goes on in the list", () => {
     const core = [record("core/start"), record("core/key")]
-    const before = facts({ "core.agent": "on", "mail.app": "missing" })
-    expect(look(features, before, core).forYou).toEqual([])
-    const after = facts({ "core.agent": "on", "mail.app": "there" })
-    expect(look(features, after, core).forYou).toEqual(["mail/password"])
-    expect(newlyProved(features, after, core, MAC, LATER)).toEqual([
+    const now = facts({
+      "core.agent": "on",
+      "mail.app": "there",
+      "mail.connection": "off",
+    })
+    for (const records of [core, [...core, record("mail/app")]]) {
+      const seen = look(features, now, records)
+      expect(seen.features).toEqual({ core: "on", mail: "part" })
+      expect(seen.next["mail"]).toBe("password")
+      expect(seen.forYou).toEqual([])
+    }
+    expect(newlyProved(features, now, core, MAC, LATER)).toEqual([
       record("mail/app", { at: LATER }),
     ])
   })
@@ -264,10 +266,21 @@ describe("after an update", () => {
     )
   })
 
-  test("a new step in a feature in use is shown, an optional one only offered", () => {
-    const added = mailWith([...mail.steps, step("choose")])
+  test("a step added to a feature that was finished is asked once, with why; an optional one only offered", () => {
+    const choose = step("choose", { changed: "Now you can choose." })
+    const added = mailWith([...mail.steps, choose])
+    const news = (now: readonly Fact[], records: readonly StepRecord[]) =>
+      featureViews(added, now, records, MAC)[1]?.steps[3]?.changed
     expect(look(added, SET_UP, EVERY).forYou).toEqual(["mail/choose"])
+    expect(news(SET_UP, EVERY)).toBe("Now you can choose.")
+    const looked = [...EVERY, record("mail/choose")]
+    expect(look(added, SET_UP, looked).forYou).toEqual([])
+    // To whoever never had it, or was not through with it, it is a step like the others.
     expect(look(added, FRESH, []).forYou).toEqual(["core/start", "core/key"])
+    const halfway = facts({ "core.agent": "on", "mail.app": "there" })
+    const half = EVERY.slice(0, 3)
+    expect(look(added, halfway, half).forYou).toEqual([])
+    expect(news(halfway, half)).toBeUndefined()
     const offered = look(features, SET_UP, EVERY)
     expect(offered.states["mail/extra"]).toBe("todo")
     expect(offered.next["mail"]).toBe("extra")
@@ -355,6 +368,38 @@ describe("when something stops working", () => {
 })
 
 describe("problems", () => {
+  const next: SetupAction = { ...card, label: "Pick a mailbox" }
+  const picking: SetupFeature = {
+    ...mail,
+    steps: [app, step("pick", { action: next })],
+    checks: [
+      {
+        id: "mail.box",
+        codes: {
+          none: {
+            level: "warn",
+            says: "No mailbox is picked.",
+            fix: next,
+            unfinished: true,
+          },
+          gone: { level: "warn", says: "The mailbox is gone.", fix: next },
+        },
+      },
+    ],
+  }
+  const level = (code: string, records?: readonly StepRecord[]) =>
+    problems([picking], facts({ "mail.box": code }), records)[0]?.level
+
+  test("a step that was never done is worth knowing; undone again, it is a problem", () => {
+    expect(level("none")).toBe("note")
+    expect(level("none", [record("mail/app")])).toBe("note")
+    expect(level("none", [record("mail/pick", { state: "skipped" })])).toBe(
+      "note"
+    )
+    expect(level("none", [record("mail/pick")])).toBe("warn")
+    expect(level("gone")).toBe("warn")
+  })
+
   test("what blocks comes first, then what eido needs, then the order of the list", () => {
     const now = facts({
       "mail.connection": "refused",

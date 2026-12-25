@@ -7,6 +7,7 @@ import {
 } from "@eido/schemas"
 import { anyJson, callGate, type GateOutcome } from "@/lib/admin/gate"
 import { callElevated, type ElevatedResult } from "@/lib/owner-settings"
+import { count } from "@/lib/setup/words"
 
 // The guided setup and the doctor are both drawn from one answer of the gate, whose words are
 // final. What was done or left for later is kept on the Mac, so nothing here has to be remembered
@@ -66,8 +67,8 @@ export const findStep = (setup: GateSetup, key: string): StepAt | undefined =>
   setup.features.flatMap(stepsOf).find((at) => at.key === key)
 
 /**
- * What this person has to look at: first what an update changed, which the line in the chat
- * promises, then what eido needs, then the order of the features.
+ * What this person has to look at, one after the other: first what an update changed, then what eido
+ * needs, then the order of the features.
  */
 export function forPerson(setup: GateSetup): StepAt[] {
   const order = ({ feature, step }: StepAt): number =>
@@ -97,8 +98,7 @@ export function openSteps(feature: SetupFeature): StepAt[] {
 
 /**
  * Where the person is. `within` is what they are working through: "you" for what the Mac says
- * needs them, "changed" for what an update changed of that, "later" for what they left, or one
- * feature. `key` is the step on screen, or null for the list.
+ * needs them, "later" for what they left, or one feature. `key` is the step on screen, or null for the list.
  */
 export type Position = {
   within: string
@@ -117,16 +117,11 @@ export type Position = {
 
 const YOU = "you"
 const LATER = "later"
-const CHANGED = "changed"
-
-const isChanged = ({ step }: StepAt): boolean => step.state === "changed"
 
 function openWithin(setup: GateSetup, within: string): StepAt[] {
   const feature = setup.features.find(({ id }) => id === within)
   if (feature !== undefined) return openSteps(feature)
-  if (within === LATER) return leftForLater(setup)
-  const mine = forPerson(setup)
-  return within === CHANGED ? mine.filter(isChanged) : mine
+  return within === LATER ? leftForLater(setup) : forPerson(setup)
 }
 
 const nextKey = (
@@ -137,18 +132,10 @@ const nextKey = (
   openWithin(setup, within).find(({ key }) => !passed.includes(key))?.key ??
   null
 
-/**
- * Opens one feature at its next step, or, with none named, what needs this person. What an update
- * changed comes by itself, as the chat's line promises, and the rest once the person goes on.
- */
+/** Opens one feature at its next step, or, with none named, what needs this person. */
 export function startAt(setup: GateSetup, feature?: string): Position {
   const known = setup.features.some(({ id }) => id === feature)
-  const within =
-    feature !== undefined && known
-      ? feature
-      : forPerson(setup).some(isChanged)
-        ? CHANGED
-        : YOU
+  const within = feature !== undefined && known ? feature : YOU
   return {
     within,
     key: nextKey(setup, within, []),
@@ -187,6 +174,21 @@ export function progress(
           ]),
         ].flatMap((key) => findStep(setup, key) ?? [])
   return { place: steps.findIndex(({ key }) => key === at.key) + 1, steps }
+}
+
+/** What waits for this person: steps of a setup to finish, or what an update asks of an owner. */
+export const waitingWords = ({ settled }: GateSetup, n: number): string =>
+  settled ? `${count(n, "thing")} to look at` : `${count(n, "step")} left`
+
+/**
+ * What the card is called. "Set up eido" is for whoever is doing that; to an owner of long standing
+ * it is what they came for: what waits for them, or the list of what there is.
+ */
+export function titleOf(setup: GateSetup, at: Position): string | null {
+  if (!setup.settled) return null
+  return at.within === YOU && at.key !== null
+    ? waitingWords(setup, progress(setup, at).steps.length)
+    : "What eido can do"
 }
 
 const titleAt = (setup: GateSetup, key: string | null): string =>

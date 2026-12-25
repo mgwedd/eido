@@ -31,6 +31,10 @@
       "type": "boolean",
       "description": "The newest defaults would open something these rules do not, and the owner has not answered yet."
     },
+    "nobody": {
+      "type": "boolean",
+      "description": "True while no assistant is linked to this Mac and the owner has chosen nothing: the defaults can be looked at, but nothing waits for an answer. Absent otherwise."
+    },
     "carried": {
       "type": "array",
       "maxItems": 10,

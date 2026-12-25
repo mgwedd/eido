@@ -1,8 +1,14 @@
 // The reply of GET /setup: features, problems and what is new for this person, in final words, so
 // the web app and the iPhone app only draw it.
 import type { GateSetup, SetupActionView, StackSetup } from "../generated/types"
-import { featureViews, forYou, problems } from "./engine"
-import type { Fact, Repair, SetupAction, SetupFeature } from "./model"
+import { featureViews, forYou, problems, type FeatureView } from "./engine"
+import type {
+  Fact,
+  Repair,
+  SetupAction,
+  SetupFeature,
+  StepRecord,
+} from "./model"
 
 const REPAIRED: Record<Repair, string> = {
   "start-again": "Started eido again after a part of it stopped by itself.",
@@ -52,6 +58,31 @@ function answered(
   }))
 }
 
+/** The end of what a new person is led through; whoever is past it has set eido up. */
+const LAST_STEP = { feature: "profile", step: "who" } as const
+
+const isSettled = (views: readonly FeatureView[]): boolean =>
+  views
+    .find(({ id }) => id === LAST_STEP.feature)
+    ?.steps.some(
+      ({ id, state }) => id === LAST_STEP.step && state !== "todo"
+    ) === true
+
+/** Without what is asked only the first time, unless the person answered it. */
+function withoutFirstTime(
+  features: readonly SetupFeature[],
+  records: readonly StepRecord[]
+): SetupFeature[] {
+  const recorded = new Set(records.map(({ step }) => step))
+  return features.map((feature) => ({
+    ...feature,
+    steps: feature.steps.filter(
+      ({ id, firstTime }) =>
+        firstTime !== true || recorded.has(`${feature.id}/${id}`)
+    ),
+  }))
+}
+
 /**
  * `mac` is the supervisor's part, or undefined while it does not answer: then the platform and
  * plane are taken as the usual ones, only what the gate and core know is shown, and nobody is sent
@@ -64,12 +95,12 @@ export function composeSetup(
 ): GateSetup {
   const install = mac?.install ?? { platform: "darwin", plane: "single" }
   const all = [...(mac?.facts ?? []), ...facts]
-  const views = featureViews(
-    mac === undefined ? answered(features, facts) : features,
-    all,
-    mac?.records ?? [],
-    install
-  )
+  const records = mac?.records ?? []
+  const shown = mac === undefined ? answered(features, facts) : features
+  const look = (some: readonly SetupFeature[]) =>
+    featureViews(some, all, records, install)
+  const settled = isSettled(look(shown))
+  const views = look(settled ? withoutFirstTime(shown, records) : shown)
   return {
     mac: mac === undefined ? "not-answering" : "answering",
     features: views.map(({ steps, ...feature }) => ({
@@ -80,14 +111,15 @@ export function composeSetup(
         action: actionView(action),
       })),
     })),
-    problems: problems(features, all).map(({ fix, ...problem }) => ({
+    problems: problems(features, all, records).map(({ fix, ...problem }) => ({
       ...problem,
       ...(fix === undefined ? {} : { fix: actionView(fix) }),
     })),
+    settled,
     forYou:
       mac === undefined
         ? []
-        : forYou(views, mac.records).map(
+        : forYou(views, records).map(
             ({ feature, step }) => `${feature.id}/${step.id}`
           ),
     repaired: (mac?.repaired ?? []).map(({ repair, at }) => ({

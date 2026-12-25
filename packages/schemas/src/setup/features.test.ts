@@ -59,6 +59,27 @@ test.each(features.map((feature) => [feature.id, feature] as const))(
   }
 )
 
+test("only a problem that a step of its feature settles is called unfinished", () => {
+  for (const feature of features) {
+    const steps = feature.steps.map(({ action }) => JSON.stringify(action))
+    for (const { id, codes } of feature.checks)
+      for (const [code, { unfinished, fix, level }] of Object.entries(codes))
+        if (unfinished === true)
+          expect(
+            [level, steps.includes(JSON.stringify(fix))],
+            `${id} ${code}`
+          ).toEqual(["warn", true])
+  }
+})
+
+test("a new person's way ends with the step that says so", () => {
+  const needed = features.filter(
+    ({ needed, steps }) => needed === true && steps.length > 0
+  )
+  expect(needed.at(-1)?.id).toBe("profile")
+  expect(needed.at(-1)?.steps.map(({ id }) => id)).toEqual(["who"])
+})
+
 test("words are short, plain and free of dashes, commands are one line", () => {
   for (const feature of features) {
     const shown = [
@@ -66,6 +87,7 @@ test("words are short, plain and free of dashes, commands are one line", () => {
       feature.tip,
       ...feature.steps.flatMap((step) => [
         step.title,
+        step.how ?? "",
         step.tip ?? "",
         step.changed ?? "",
         ...(step.opens ?? []),
@@ -283,10 +305,10 @@ test("no step waits for a check that only a later step can pass", () => {
 })
 
 test("the step for Claude's to-do changes names what the rule's own sentence says", () => {
-  const tip = features
+  const how = features
     .find(({ id }) => id === "things")
-    ?.steps.find(({ id }) => id === "claude")?.tip
+    ?.steps.find(({ id }) => id === "claude")?.how
   const [unasked] = actInWords("claude", "todos", 2).split(";")
-  expect(tip).toContain(`"${actInWords("claude", "todos", 1)}"`)
-  expect(tip).toContain(`"${String(unasked)}"`)
+  expect(how).toContain(`"${actInWords("claude", "todos", 1)}"`)
+  expect(how).toContain(`"${String(unasked)}"`)
 })

@@ -81,15 +81,30 @@ export type SetupStep = {
    * `changed`: everyone who did the earlier version gets this one step back, and nothing else.
    */
   version: number
+  /**
+   * What is new, for people who used the feature before: with a raised version, or at version 1 on a
+   * step that is added to a feature later. Whoever had finished that feature is asked for the added
+   * step once; without these words it only stands in the list.
+   */
   changed?: string
   /** An act, starting with a verb: "Sign in to Proton Bridge". */
   title: string
-  /** For the tooltip. Never something the person must know before signing: that is `opens`. */
+  /**
+   * Always visible: what to do there, when the button alone does not tell, or what cannot be put
+   * right afterwards.
+   */
+  how?: string
+  /** For the tooltip, about what it is and why. What to do is `how`, and what it allows is `opens`. */
   tip?: string
   /** Always visible, next to the button: what this lets eido, Claude or a company read or do. */
   opens?: readonly string[]
   /** The feature works without it. */
   optional?: true
+  /**
+   * Asked only of who sets eido up now. Whoever did that before there was a guided setup was told
+   * then, and nothing can prove it, so it would be a question about long ago.
+   */
+  firstTime?: true
   only?: SetupFor
   action: SetupAction
   /**
@@ -119,6 +134,11 @@ export type CheckWords = {
   means?: string
   /** The one next step. Every warn and stop has one. */
   fix?: SetupAction
+  /**
+   * It only says that the step `fix` opens is still to do. Until that step was done once nothing is
+   * broken, so it is a note; the feature stands in the list as not done yet.
+   */
+  unfinished?: true
 }
 
 export type SetupCheck = {

@@ -21,6 +21,17 @@ const putOff = (): string | null => {
   }
 }
 
+/** Whether the owner said not now to these defaults on this device. */
+export const defaultsPutOff = (): boolean => putOff() === String(LATEST_EDITION)
+
+export function putDefaultsOff(): void {
+  try {
+    window.localStorage.setItem(PUT_OFF_KEY, String(LATEST_EDITION))
+  } catch {
+    // Private browsing: it is put away until the page is opened again.
+  }
+}
+
 /**
  * Whether new defaults wait for the owner's answer, and what an update stopped until then. Null
  * while it is not known and when there is nothing to answer. Nothing is said when it can't be read:
@@ -46,6 +57,7 @@ export function useAccessReview(): {
         const waits =
           view.review &&
           view.verified &&
+          view.nobody !== true &&
           accessOffers(
             view.rules,
             view.chosen,
@@ -69,11 +81,7 @@ export function useAccessReview(): {
     dismissed: now || stored === String(LATEST_EDITION),
     dismiss: () => {
       setNow(true)
-      try {
-        window.localStorage.setItem(PUT_OFF_KEY, String(LATEST_EDITION))
-      } catch {
-        // Private browsing: it is put away until the page is opened again.
-      }
+      putDefaultsOff()
       changed()
     },
   }

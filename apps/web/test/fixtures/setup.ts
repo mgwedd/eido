@@ -45,6 +45,7 @@ const setup = (over: Partial<GateSetup> = {}): GateSetup => ({
   mac: "answering",
   features: [],
   problems: [],
+  settled: false,
   forYou: [],
   repaired: [],
   ...over,
@@ -72,7 +73,10 @@ const fresh = setup({
       "part",
       [
         step("phone", { opens: ["Your phone can approve things."] }),
-        step("start", { tip: "It comes back by itself after a restart." }),
+        step("start", {
+          how: "Allow it twice.",
+          tip: "It comes back by itself after a restart.",
+        }),
       ],
       { needed: true }
     ),
@@ -83,6 +87,7 @@ const fresh = setup({
 
 /** Everything needed is done: one feature is on, one half on with its rest left for later, one off. */
 const settled = setup({
+  settled: true,
   features: [
     feature("basics", "on", [step("phone", { state: "done" })], {
       needed: true,
@@ -97,6 +102,7 @@ const settled = setup({
 
 /** After an update one step has to be looked at again. */
 const changed = setup({
+  settled: true,
   features: [
     feature("mail", "on", [
       step("connect", {

@@ -34,7 +34,7 @@ export const vault = defineFeature({
       id: "create",
       version: 1,
       title: "Create eido's keychain",
-      tip: "Choose a new password for it and keep it in your password manager.",
+      how: "Choose a new password for it and keep it in your password manager.",
       only: { platform: "darwin", plane: "single" },
       action: create,
       done: {

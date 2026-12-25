@@ -344,6 +344,15 @@ describe("the newest defaults", () => {
     expect(at(saved.rules, "todos")).toEqual(at(first.rules, "todos"))
   })
 
+  it("wait for nobody until an assistant is linked or the owner chose", async () => {
+    expect(await view()).toMatchObject({ review: true, nobody: true })
+    extra = { assistantSurfaces: [] }
+    expect(await view()).not.toHaveProperty("nobody")
+    extra = {}
+    gate.open(email(20))
+    expect(await view()).not.toHaveProperty("nobody")
+  })
+
   it("are answered by taking nothing, which opens nothing and needs no passkey", async () => {
     const first = await view()
     const nothing = takeOffers(first.rules, first.chosen, parties, new Set())

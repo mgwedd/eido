@@ -83,6 +83,11 @@
                   "type": "string",
                   "enum": ["done", "changed", "todo", "skipped"]
                 },
+                "how": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 220
+                },
                 "tip": {
                   "type": "string",
                   "minLength": 1,
@@ -178,6 +183,10 @@
         "additionalProperties": false
       }
     },
+    "settled": {
+      "type": "boolean",
+      "description": "The person has been through the first setup, today or long before there was a guided one. What `forYou` lists then is what an update asks, not a setup to finish."
+    },
     "forYou": {
       "type": "array",
       "maxItems": 128,
@@ -209,6 +218,6 @@
       }
     }
   },
-  "required": ["mac", "features", "problems", "forYou", "repaired"],
+  "required": ["mac", "features", "problems", "settled", "forYou", "repaired"],
   "additionalProperties": false
 }
