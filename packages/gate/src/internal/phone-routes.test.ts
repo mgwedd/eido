@@ -4757,7 +4757,17 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     ])(
       "one turned off %s follows the copy to a still newer one with other tools",
       async (_, before) => {
-        disableOutdatedPin(s.db, "files", moved(2, "new.example.invalid"))
+        const first = {
+          ...moved(2, "new.example.invalid"),
+          operations: reviewed().operations.filter(
+            ({ name }) => name !== "bulk_move"
+          ),
+        }
+        disableOutdatedPin(s.db, "files", first)
+        expect(getConnectorState(s.db, "files")?.drift).toMatchObject({
+          added: [],
+          removed: ["trash_file"],
+        })
         before()
         const newest = {
           ...reviewed(3),
@@ -4772,7 +4782,7 @@ describe("phoneHandler: connector re-pin (#97)", () => {
             "network: GET newest.example.invalid/files and below",
           ])
         )
-        const old = await ask(cookie, moved(2, "new.example.invalid"))
+        const old = await ask(cookie, first)
         expect(code(old)).toBe("stale")
         expect((await ask(cookie, newest)).status).toBe(200)
       }
