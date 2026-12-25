@@ -10,11 +10,16 @@ import { Button } from "@eido/ui/components/button"
 import { goToUnlock } from "@/components/approval-parts"
 import { Note } from "@/components/replies/parts"
 import { ApproveButton, type Signing } from "@/components/replies/reply-box"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import { isOver } from "@/lib/approval/sign"
-import { approvalText, signArchive } from "@/lib/replies/approve"
+import {
+  approvalText,
+  signArchive,
+  type ArchiveOnScreen,
+} from "@/lib/replies/approve"
 import { markSender, proposeArchive, refusalText } from "@/lib/replies/core"
 import { phaseOfIntent } from "@/lib/replies/phase"
-import { archiveCount, archiveLabel, count } from "@/lib/replies/waiter"
+import { archiveLabel, count } from "@/lib/replies/waiter"
 import { rejectIntent } from "@/lib/queue/api"
 import { thingHref } from "@/lib/things"
 
@@ -53,6 +58,7 @@ export function SenderActions({
   notImportant,
   signing,
   onChanged,
+  onStale,
   onSaid,
 }: {
   address: string
@@ -65,6 +71,8 @@ export function SenderActions({
   signing: Signing
   /** What the gate holds may have changed. */
   onChanged: () => void
+  /** The gate names other messages than the list, so the list is read again. */
+  onStale: () => void
   /** Something was done, so the list is read again. */
   onSaid: (said: Said) => void
 }) {
@@ -76,8 +84,12 @@ export function SenderActions({
     { step: "idle" | "sure" | "saving" } | { step: "failed"; note: string }
   >({ step: "idle" })
   const busy = React.useRef(false)
-  const canArchive =
-    sender !== undefined && !sender.own && sender.archivable > 0
+  const takes = sender?.archive ?? null
+  // It comes up where the button that asked for it was.
+  const pressable = useSecondPressOver(
+    archive.step === "held" ? archive : null,
+    true
+  )
 
   const once = (action: () => Promise<void>) => {
     if (busy.current) return
@@ -95,25 +107,31 @@ export function SenderActions({
 
   const approve = async (
     intentId: string,
-    shown: number,
+    shown: ArchiveOnScreen,
     strength: AccessConfirm
   ) => {
+    const { messages } = shown
     const outcome = await signArchive(intentId, shown)
-    if (outcome.status === "different")
+    if (outcome.status === "different") {
+      onStale()
       return setArchive({
         step: "held",
         intentId,
         count: outcome.count,
         strength: outcome.strength,
-        note: `${NOTHING} This takes ${count(outcome.count, "message")}, not ${String(shown)}. Press again if that is right.`,
+        note:
+          outcome.count === messages
+            ? `${NOTHING} These are other messages than the list had. Check it, then press again.`
+            : `${NOTHING} This takes ${count(outcome.count, "message")}, not ${String(messages)}. Press again if that is right.`,
       })
+    }
     if (outcome.status === "failed") {
       if (outcome.code === "unauthenticated") return goToUnlock()
       if (isOver(outcome.code)) return decided(intentId)
       return setArchive({
         step: "held",
         intentId,
-        count: shown,
+        count: messages,
         strength: outcome.strength ?? strength,
         note: approvalText(outcome.code, NOTHING),
       })
@@ -123,7 +141,7 @@ export function SenderActions({
     onSaid(
       execution === "executed"
         ? {
-            text: `Archived ${count(shown, "message")} from ${name}.`,
+            text: `Archived ${count(messages, "message")} from ${name}.`,
             alert: false,
             intentId,
           }
@@ -137,10 +155,10 @@ export function SenderActions({
     )
   }
 
-  const start = (from: CoreApiMailSender) =>
+  const start = (shown: ArchiveOnScreen) =>
     once(async () => {
       setArchive({ step: "working" })
-      const answer = await proposeArchive({ address: from.address })
+      const answer = await proposeArchive({ address })
       if (!answer.ok) {
         if (answer.reason === "unauthenticated") return goToUnlock()
         return setArchive({
@@ -150,7 +168,7 @@ export function SenderActions({
       }
       const { intentId, state } = answer.value
       const { step } = phaseOfIntent({ intentId, state })
-      if (step === "held") return approve(intentId, archiveCount(from), ARCHIVE)
+      if (step === "held") return approve(intentId, shown, ARCHIVE)
       if (step === "done") return decided(intentId)
       setArchive({
         step: "idle",
@@ -201,7 +219,7 @@ export function SenderActions({
   return (
     <div className="flex flex-col gap-2">
       <div className="-mx-3 flex flex-wrap items-center">
-        {canArchive ? (
+        {sender !== undefined && takes !== null ? (
           archive.step === "held" ? (
             <>
               <ApproveButton
@@ -212,9 +230,15 @@ export function SenderActions({
                 strength={archive.strength}
                 signing={signing}
                 returnTo={returnTo}
+                disabled={!pressable}
                 onConfirm={() =>
                   once(() =>
-                    approve(archive.intentId, archive.count, archive.strength)
+                    // The list was read again since, and the button says what the gate holds.
+                    approve(
+                      archive.intentId,
+                      { ...takes, messages: archive.count },
+                      archive.strength
+                    )
                   )
                 }
               />
@@ -231,13 +255,13 @@ export function SenderActions({
             <ApproveButton
               variant="ghost"
               className={QUIET}
-              action={archiveLabel(sender)}
+              action={archiveLabel(takes.messages, sender.archivable)}
               kind={ARCHIVE_KIND}
               strength={ARCHIVE}
               signing={signing}
               returnTo={returnTo}
               busy={archive.step === "working"}
-              onConfirm={() => start(sender)}
+              onConfirm={() => start(takes)}
             />
           )
         ) : null}

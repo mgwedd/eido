@@ -689,7 +689,7 @@ describe("re-pin", () => {
     await render("simplefin")
     await click(panel(), "Approve with passkey")
     await settle()
-    expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.drift)
+    expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.update)
     expect(panel().textContent).toContain("Bank is working")
     expect(() => button(panel(), "Approve with passkey")).toThrow()
   })
@@ -707,7 +707,12 @@ describe("re-pin", () => {
 
   it("hides Connect on a drifted Things, which the gate would refuse", async () => {
     stubGate([
-      { ...things, enabled: false, drift: { added: ["x.y"], removed: [] } },
+      {
+        ...things,
+        enabled: false,
+        drift: { added: ["x.y"], removed: [] },
+        update: { manifestHash: "e".repeat(64), added: ["x.y"], removed: [] },
+      },
     ])
     await render("things")
     expect(button(panel(), "Approve with passkey")).toBeTruthy()

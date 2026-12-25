@@ -7,12 +7,7 @@ import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount, IngestEntities } from "../ingest-entity"
 import type { ProtonConfig } from "./config"
 import { CONNECTOR_NAME } from "./manifest"
-import {
-  isPdfMime,
-  isTextMime,
-  parseMessage,
-  attachmentText,
-} from "../mail/parse"
+import { isPdfMime, readMessage, attachmentText } from "../mail/parse"
 import { pdfAttachmentText } from "../mail/pdf-text"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
@@ -90,7 +85,7 @@ async function toDocuments(
   knownDomains: ReadonlySet<string>,
   parserFor: (messageId: string | undefined) => Parser | undefined
 ): Promise<IndexedDocument[]> {
-  const parsed = await parseMessage(raw)
+  const { parsed, mime } = await readMessage(raw)
   // Chosen once the Message-ID is known, so a message the sync skips never costs a PDF parse.
   const parser = parserFor(parsed.messageId)
   // The owner's own mail is not checked: a reply quoting a phishing mail would be flagged as one.
@@ -106,7 +101,7 @@ async function toDocuments(
     sha256: contentHash,
     source: CONNECTOR,
     sourceRef: key,
-    mime: "message/rfc822",
+    mime,
     entityId,
     body: parsed.text,
     title: parsed.subject,
@@ -138,7 +133,8 @@ async function toDocuments(
     addresses: extractAddresses(parsed),
     mailboxId,
     ...(mailSignals.length === 0 ? {} : { mailSignals }),
-    senderVouched: senderVouched(parsed, "proton"),
+    // Headers alone may be cut before the one that says otherwise.
+    senderVouched: mime === "message/rfc822" && senderVouched(parsed, "proton"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
       ...(parsed.autoSubmitted === undefined
@@ -167,9 +163,7 @@ async function toDocuments(
       mime: attachment.mime,
       entityId,
       title: attachment.filename,
-      body:
-        pdf?.text ??
-        (isTextMime(attachment.mime) ? (attachmentText(attachment) ?? "") : ""),
+      body: pdf?.text ?? (await attachmentText(attachment)) ?? "",
       ...(pdf === null ? {} : { pages: pdf.pages }),
       headers: { attachmentOf: key },
     })

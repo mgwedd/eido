@@ -326,7 +326,7 @@ describe("a list that only got shorter", () => {
 
   test("asks for the passkey when the gate says it opens something", async () => {
     await openShorter({
-      [NARROW]: json({ code: "unknown", message: "no" }, 409),
+      [NARROW]: json({ code: "opens_access", message: "no" }, 409),
     })
     await click(button(/^Save$/))
     expect(button(/Sign with/).disabled).toBe(false)

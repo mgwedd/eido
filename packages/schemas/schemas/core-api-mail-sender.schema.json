@@ -101,6 +101,33 @@
       "type": "integer",
       "minimum": 0,
       "description": "How many messages of this sender are in the Gmail inbox, of any age and whatever the filter: what POST /mail/archive works through, 50 at a time. Zero for Proton Mail and texts, and while the inbox state is not known."
+    },
+    "archive": {
+      "description": "What POST /mail/archive would take now, or null when archivable is zero. The owner approves an archive only when the gate holds these very messages.",
+      "oneOf": [
+        {
+          "title": "CoreApiMailSenderArchive",
+          "type": "object",
+          "properties": {
+            "messages": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "description": "How many. Fewer than archivable when there are more than 50 or they are in two accounts."
+            },
+            "idsHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256 over the RFC 8785 JSON array of their messageIds, sorted by code unit."
+            }
+          },
+          "required": ["messages", "idsHash"],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -111,7 +138,8 @@
     "messages",
     "unread",
     "newest",
-    "archivable"
+    "archivable",
+    "archive"
   ],
   "additionalProperties": false
 }

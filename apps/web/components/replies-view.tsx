@@ -34,7 +34,7 @@ import { useCardKeys } from "@/hooks/use-card-keys"
 import { usePages } from "@/hooks/use-pages"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
-import { SECOND_PRESS_MS } from "@/hooks/use-second-press"
+import { useSecondPressOver, useStillFirst } from "@/hooks/use-second-press"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadConnectors, type Connector } from "@/lib/connectors"
 import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
@@ -354,6 +354,9 @@ export function RepliesView({
     ({ item }) => item.group === "waiter" && waits(item.waiter)
   )
   const open = opens ?? (full && loose === undefined ? firstWaiting : undefined)
+  const stillFirst = useStillFirst(
+    page === null ? undefined : (open?.key ?? null)
+  )
 
   const listed = full
     ? lines
@@ -387,11 +390,12 @@ export function RepliesView({
     closing.finish(closable)
   }
 
-  /** The row in hand, and since when. A row that closed gives the keyboard to the one after it. */
-  const inHand = React.useRef<{ key: string | undefined; since: number }>({
-    key: undefined,
-    since: 0,
-  })
+  /** The row in hand. One that closed gives the keyboard to the one after it, by itself. */
+  const [inHand, setInHand] = React.useState<{
+    key: string | undefined
+    wentTo: boolean
+  }>({ key: undefined, wentTo: false })
+  const mayFinish = useSecondPressOver(inHand.key ?? null, !inHand.wentTo)
   const keyOf = (element: Element | null) =>
     element?.closest<HTMLElement>("[data-reply-item]")?.dataset["replyItem"]
   const keys = useCardKeys(root, "j k Escape m", (event) => {
@@ -407,7 +411,7 @@ export function RepliesView({
       const row = buttons[Math.min(Math.max(to, 0), buttons.length - 1)]
       row?.focus()
       // The owner went to this one, so it can be done at once.
-      inHand.current = { key: row?.dataset["replyRow"], since: -Infinity }
+      setInHand({ key: row?.dataset["replyRow"], wentTo: true })
     } else if (event.key === "Escape") {
       // Full size always shows one, and there Escape is the way back to the chat.
       if (full || open === undefined) return
@@ -418,7 +422,7 @@ export function RepliesView({
       const line = all.find((candidate) => candidate.key === key)
       if (line?.closable === undefined) return
       event.preventDefault()
-      if (event.timeStamp - inHand.current.since < SECOND_PRESS_MS) return
+      if (key !== inHand.key || !(inHand.wentTo || mayFinish)) return
       if (!signing.offline && closing.stateOf(line.closable).status === "open")
         finish(line)
     }
@@ -435,7 +439,7 @@ export function RepliesView({
         signing={signing}
         full={full}
         now={now}
-        cameUp={opened === null}
+        cameUp={opened === null && !stillFirst}
         saving={
           line?.closable !== undefined &&
           closing.stateOf(line.closable).status === "saving"
@@ -455,6 +459,7 @@ export function RepliesView({
               }
         }
         onChanged={changed}
+        onStale={reload}
         onSaid={(next) => {
           setSaid(next)
           reload()
@@ -504,10 +509,9 @@ export function RepliesView({
       ref={root}
       {...keys}
       className="@container flex flex-col gap-3"
-      onFocus={({ target, timeStamp }) => {
+      onFocus={({ target }) => {
         const key = keyOf(target)
-        if (key !== inHand.current.key)
-          inHand.current = { key, since: timeStamp }
+        if (key !== inHand.key) setInHand({ key, wentTo: false })
       }}
       onKeyDown={(event) => {
         // Out of the text and back to its row, before Escape means anything else.

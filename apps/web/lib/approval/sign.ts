@@ -10,6 +10,7 @@ import {
   type GateDecisionRequest,
   type GateDecisionResult,
   type GatePrepareApproval,
+  type GateTapRequest,
   type GateWebAuthnAssertion,
 } from "@eido/schemas"
 import { buildChallenge, toBase64url } from "@/lib/approval/challenge"
@@ -30,6 +31,8 @@ export type ApprovalFailure = {
     | "invalid_response"
     | "cancelled"
     | "payload_changed"
+    /** The gate now holds another payload than the one that was on screen. */
+    | "changed"
   message: string
 }
 
@@ -43,10 +46,19 @@ function failure<T>(
   return { ok: false, error: { code, message } }
 }
 
+const CHANGED = failure<never>(
+  "changed",
+  "It changed since you read it, so it still waits."
+)
+
 async function refusal<T>(response: Response): Promise<ApprovalResult<T>> {
   try {
     const parsed = validateGateApiError(await response.json())
-    if (parsed.ok) return failure(parsed.value.code, parsed.value.message)
+    if (parsed.ok)
+      return parsed.value.code === "batch_refused" &&
+        parsed.value.reason === "changed"
+        ? CHANGED
+        : failure(parsed.value.code, parsed.value.message)
   } catch {
     // Not JSON: fall through to the generic failure.
   }
@@ -277,10 +289,9 @@ export const strengthOnceEdited = (step: WaitingStep): AccessConfirm =>
     : "passkey"
 
 /**
- * Approves a step that nobody else is told about, on a tap (ADR 0023). The
- * payload is hashed on this device first, and the id names exactly one payload: an edit is a new
- * step with a new id, and this one is then no longer waiting. The gate works out the strength again
- * and refuses a tap where it wants a signature.
+ * Approves a step that nobody else is told about, on a tap (ADR 0023). The payload is hashed on
+ * this device first, and that hash goes along: the gate approves what the owner looked at or
+ * nothing at all. It works out the strength again and refuses a tap where it wants a signature.
  */
 export async function tapApproval(
   unverified: GatePrepareApproval,
@@ -288,9 +299,37 @@ export async function tapApproval(
 ): Promise<ApprovalResult<GateDecisionResult>> {
   const prepared = await verifyPayload(unverified)
   if (prepared === undefined) return failure("payload_changed", PAYLOAD_CHANGED)
+  const body: GateTapRequest = { payloadHash: prepared.payloadHash }
   return sendDecision(
     `${INTENTS_URL}/${encodeURIComponent(prepared.intentId)}/tap`,
-    {},
+    body,
     signal
+  )
+}
+
+/** Whether the gate still holds what was on screen, without approving anything. */
+export async function stillAsShown(
+  shown: GatePrepareApproval
+): Promise<ApprovalResult<GatePrepareApproval>> {
+  const held = await prepareApproval(shown.intentId)
+  return held.ok && held.value.payloadHash !== shown.payloadHash
+    ? CHANGED
+    : held
+}
+
+/** Closes the question about a field eido read, once the answer was kept. No passkey. */
+export function confirmAnswer(
+  shown: GatePrepareApproval
+): Promise<ApprovalResult<GateDecisionResult>> {
+  const { intentId, payloadHash } = shown
+  const body: GateDecisionRequest = {
+    intentId,
+    decision: "approved",
+    payloadHash,
+  }
+  return sendDecision(
+    `${APPROVALS_URL}/${encodeURIComponent(intentId)}/decision`,
+    body,
+    undefined
   )
 }

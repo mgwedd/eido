@@ -1,4 +1,7 @@
-import { validateGateRepinRequest } from "@eido/schemas"
+import {
+  validateGateRepinPrepare,
+  validateGateRepinRequest,
+} from "@eido/schemas"
 import type { GateConnectorSettings, GateRepinResult } from "@eido/schemas"
 import { plainAddress } from "../assistant/email-rules"
 import { PROTON_CONNECTOR } from "../bridge/config"
@@ -167,6 +170,11 @@ const REPIN_REFUSALS = {
     "unavailable",
     "the reviewed manifest does not match the tools the server reports",
   ],
+  changed: [
+    409,
+    "stale",
+    "the reviewed manifest is no longer the one that was shown",
+  ],
 } as const satisfies Record<
   RepinRefusal,
   readonly [number, Parameters<typeof apiError>[1], string]
@@ -187,17 +195,13 @@ export async function repinPrepare(
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  )
-    return invalid("an empty re-pin request", ["expected an empty object"])
+  const checked = validateGateRepinPrepare(body.value)
+  if (!checked.ok) return invalid("a re-pin of what was shown", checked.errors)
   const result = prepareRepin(
     state.db,
     connector,
-    reviewedManifest(state, connector)
+    reviewedManifest(state, connector),
+    checked.value
   )
   if (!result.ok) {
     const [status, code, message] = REPIN_REFUSALS[result.code]

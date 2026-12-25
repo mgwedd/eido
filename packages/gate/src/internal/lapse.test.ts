@@ -47,6 +47,7 @@ import type { PhoneState } from "./phone-routes"
 import { HOST, signIn } from "./phone-undo-harness"
 import type { IntentKind } from "./policy"
 import {
+  shownNow,
   CALENDAR_OPS,
   MAIL_OPS,
   THINGS_OPS,
@@ -376,16 +377,13 @@ describe("invariant: a lapsed proposal is never signed, tapped, edited or run", 
     const [tap, several, edit, card] = [1, 2, 3, 4].map((n) =>
       waiting(sample("things.complete_todo", { id: `todo-${String(n)}` }))
     ) as [string, string, string, string]
-    const shown = s.db
-      .prepare("SELECT payload_hash FROM intents WHERE id = ?")
-      .get(several)
     wait(14 * DAY)
     await back()
-    expect(tapApproval(s.db, tap)).toMatchObject({ code: "lapsed" })
+    expect(tapApproval(s.db, tap, shownNow(s.db, tap))).toMatchObject({
+      code: "lapsed",
+    })
     expect(
-      tapApprovals(s.db, [
-        { intentId: several, payloadHash: String(shown?.["payload_hash"]) },
-      ])
+      tapApprovals(s.db, [{ intentId: several, ...shownNow(s.db, several) }])
     ).toMatchObject({ code: "lapsed", intentId: several })
     expect(
       await call("POST", `/approvals/${edit}/edit`, {

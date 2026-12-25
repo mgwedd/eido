@@ -17,7 +17,7 @@ export const MAIL_SIGNAL_LABELS: Readonly<Record<MailSignalKind, string>> = {
   punycode_domain: "Sender domain is punycode",
   mixed_script_domain: "Sender domain mixes scripts",
   lookalike_domain: "Sender domain looks like one you write to",
-  link_mismatch: "A link's text shows another domain",
+  link_mismatch: "A link may not go where it says",
 }
 
 export const MAIL_SIGNALS_BANNER_TITLE = "This message has signs of phishing."
