@@ -630,7 +630,8 @@ SELECT area, key FROM (
   SELECT 'email' AS area, d.sha256 AS key, COALESCE(t.occurred_at, d.ingested_at) AS at,
     min(d.rowid) AS first
   FROM documents d JOIN document_text t ON t.sha256 = d.sha256
-  WHERE d.source IN ('gmail', 'proton') AND d.mime = 'message/rfc822' AND t.attachment_of IS NULL
+  WHERE d.source IN ('gmail', 'proton') AND t.attachment_of IS NULL
+    AND d.mime IN ('message/rfc822', 'application/x-eido-mail-not-read')
   GROUP BY d.source, d.source_ref
   UNION ALL
   SELECT 'docs', (SELECT v.sha256 FROM documents v
@@ -652,8 +653,9 @@ BEGIN DELETE FROM item_changes WHERE area = NEW.area AND key = NEW.key; END;
 
 CREATE TRIGGER mail_changed AFTER INSERT ON document_text
 WHEN NEW.attachment_of IS NULL AND EXISTS (
-  SELECT 1 FROM documents d WHERE d.sha256 = NEW.sha256
-    AND d.source IN ('gmail', 'proton') AND d.mime = 'message/rfc822'
+  SELECT 1 FROM documents d
+  WHERE d.sha256 = NEW.sha256 AND d.source IN ('gmail', 'proton')
+    AND d.mime IN ('message/rfc822', 'application/x-eido-mail-not-read')
 )
 BEGIN
   INSERT INTO item_changes (area, key)

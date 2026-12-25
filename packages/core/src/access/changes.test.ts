@@ -14,6 +14,7 @@ import {
 } from "../connectors/sync-runs"
 import { mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
+import { UNREAD_MIME } from "../connectors/mail/parse"
 import { ingestBatch } from "../index/ingest"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
@@ -362,6 +363,29 @@ describe("changes", () => {
     expect(page(second, 1).items).toMatchObject([
       { id: ids(first, 1)[0], gone: true },
     ])
+  })
+
+  it("invariant: gives a mail that eido could not read as a look does, by its headers alone", async () => {
+    addDocs(db, [
+      {
+        ...mail({
+          id: "odd",
+          date: "2030-01-05T08:00:00.000Z",
+          subject: "Nested without end",
+          body: "Eido could not read this message.",
+        }),
+        mime: UNREAD_MIME,
+        entityId,
+      },
+    ])
+    const { run, look } = setUp()
+    const { items } = page(await run({ areas: [{ area: "email" }] }))
+    expect(items.map(({ id }) => id)).toEqual([sha("odd")])
+    const looked = await look(
+      { kind: "look", area: "email", days: 30, limit: 10, ...asker },
+      never
+    )
+    expect(items.map(({ fact }) => fact)).toEqual(looked.items)
   })
 
   it("gives an item again that changed before its texts were asked for", async () => {
