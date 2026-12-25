@@ -105,17 +105,19 @@ struct AccessModelTests {
         #expect(t.model.plan != nil, "the change is still there to try again")
     }
 
-    @Test("a press that the gate finds opens something asks for Face ID the next time")
+    @Test("a press that the gate finds opens something this app can't name is not signed here")
     func opensAfterAll() async throws {
         let t = try Self()
         await t.model.loader.refresh()
         t.gate.answers("POST /api/gate/access/close", 409, #"{"error":{"code":"opens_access","message":"No."}}"#)
         try t.turn(2)
         #expect(await !t.model.save())
-        #expect(t.model.plan?.needsFace == true)
+        #expect(t.model.plan?.isUnclear == true)
+        #expect(t.model.note?.text == "This opens something after all. Nothing was changed.")
         t.takesSigned()
-        #expect(await t.model.save())
-        #expect(t.gate.accepted == ["access-rules"])
+        #expect(await !t.model.save())
+        #expect(t.signer.signCount == 0)
+        #expect(t.gate.accepted == [])
     }
 
     @Test("rules that changed elsewhere put the change aside and never carry it over")

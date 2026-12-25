@@ -97,7 +97,7 @@ struct AccessPlan: Equatable, Sendable {
     /// Something opens, or the Mac says so, so it takes Face ID. Closing never does.
     private(set) var needsFace: Bool
     /// Something opens that no line of this says. It is not signed here.
-    let isUnclear: Bool
+    private(set) var isUnclear: Bool
 
     init(_ book: AccessBook, over sheet: AccessSheet) {
         let comparison = AccessComparison(from: sheet.book, to: book)
@@ -121,8 +121,12 @@ struct AccessPlan: Equatable, Sendable {
             && (needsFace || book.linesOnly || book.dial < sheet.book.dial || rows.contains { $0.pair == todos })
     }
 
-    /// The Mac found that it opens something after all.
-    mutating func mustBeSigned() { needsFace = true }
+    /// The Mac found that it opens something after all. With no line here that says what, it is
+    /// signed on the Mac, where it shows.
+    mutating func mustBeSigned() {
+        needsFace = true
+        if opens.isEmpty { isUnclear = true }
+    }
 }
 
 /// Who gets what: the rules, and one change of them at a time. Closing something takes a press.
@@ -349,7 +353,8 @@ final class AccessModel {
         case .refused("opens_access"):
             plan?.mustBeSigned()
             if let sheet { switches = switchesToAsk(over: sheet) }
-            note = Note(text: "This opens something after all, so it needs \(Biometry.here.name). Nothing was changed.", isProblem: true)
+            let next = plan?.isUnclear == true ? "" : ", so it needs \(Biometry.here.name)"
+            note = Note(text: "This opens something after all\(next). Nothing was changed.", isProblem: true)
         case .refused("stale"):
             plan = nil
             await loader.refresh()
