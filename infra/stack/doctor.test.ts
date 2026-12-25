@@ -632,6 +632,30 @@ describe("the running stack", () => {
     return m
   }
 
+  it("fails with what core says is wrong while it runs, and with nothing for a core that is well", async () => {
+    const m = started([700, 701])
+    const { fetch } = m.deps
+    let answer = () =>
+      Response.json(
+        { error: { code: "gate_unavailable", message: "half updated" } },
+        { status: 503 }
+      )
+    m.deps.fetch = (url) =>
+      url === "http://127.0.0.1:8789/healthz"
+        ? Promise.resolve(answer())
+        : fetch(url)
+    const [check] = await only(m, "stack")
+    expect(check).toMatchObject({
+      status: "fail",
+      summary: "half updated",
+      fix: { action: "restart-stack", text: "pnpm stack:update" },
+    })
+    answer = () => Response.json({ ok: true })
+    expect((await only(m, "stack"))[0]?.status).toBe("ok")
+    answer = () => new Response("busy", { status: 503 })
+    expect((await only(m, "stack"))[0]?.status).toBe("ok")
+  })
+
   it("fails with what stopped when a pid file is there and its process is gone", async () => {
     const [check] = await only(started([700]), "stack")
     expect(check).toMatchObject({

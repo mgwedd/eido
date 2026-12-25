@@ -243,13 +243,36 @@ test("Add a device issues an enrolment code under a signed ceremony", async () =
       expiresAt: new Date(Date.now() + 600_000).toISOString(),
     },
   })
-  render([activePasskey])
+  render([activePasskey, deviceKey])
   await click("Add a device")
   expect(submit.mock.calls[0]?.[1]).toBe("/admin/enrolment-codes")
   expect(
     container.querySelector('[aria-label="Enrollment code"]')?.textContent
   ).toContain("4F7K-9QX2-MB3D-H8RT")
   await click("Done")
+  expect(container.querySelector('[aria-label="Enrollment code"]')).toBeNull()
+  expect(button("Add a device")).toBeDefined()
+  // A key that goes ends the unused code, so a code on the screen goes too.
+  await click("Add a device")
+  expect(
+    container.querySelector('[aria-label="Enrollment code"]')
+  ).not.toBeNull()
+  prepare.mockResolvedValue({
+    kind: "ok",
+    status: 200,
+    value: revokePrepared(deviceKey.fingerprint),
+  })
+  submit.mockResolvedValue({
+    kind: "ok",
+    status: 200,
+    value: {
+      passkeys: [
+        activePasskey,
+        { ...deviceKey, revokedAt: "2026-10-20T09:00:00.000Z" },
+      ],
+    },
+  })
+  await click("Revoke device key d3d3d3d3")
   expect(container.querySelector('[aria-label="Enrollment code"]')).toBeNull()
   expect(button("Add a device")).toBeDefined()
 })

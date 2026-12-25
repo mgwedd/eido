@@ -3,9 +3,10 @@ import type { GateControlPrepared } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
-import { checkConnector } from "../connector-connect"
+import { checkConnector, enableTarget } from "../connector-connect"
 import {
   controlApprovalChallenge,
+  controlRefusal,
   prepareControlApproval,
   withControlApproval,
 } from "../control-approvals"
@@ -26,7 +27,6 @@ import type { PhoneState } from "./types"
 /** The connectors that connect here: the CLI's NO_CREDENTIAL list (connect.ts). */
 const NO_CREDENTIAL: readonly string[] = [THINGS_CONNECTOR, APPLE_CONNECTOR]
 
-const target = (connector: string) => `connector_enable:${connector}`
 const payload = (connector: string) => ({
   action: "connector.enable",
   connector,
@@ -45,7 +45,7 @@ export function connectPrepareRoute(state: PhoneState, name: string): Reply {
   const prepared = prepareControlApproval(
     state.db,
     "policy.set",
-    target(name),
+    enableTarget(name),
     payload(name)
   )
   const body: GateControlPrepared = {
@@ -72,7 +72,7 @@ export async function connectRoute(
     withControlApproval(
       state.db,
       "policy.set",
-      target(name),
+      enableTarget(name),
       payloadHash(payload(name)),
       { config: state.webAuthn, request: checked.value.approval },
       () => ({
@@ -85,11 +85,10 @@ export async function connectRoute(
         }).seq,
       })
     )
-  } catch {
-    return apiError(
-      403,
-      "verification_failed",
-      "the passkey signature was refused"
+  } catch (error) {
+    return controlRefusal(
+      error,
+      apiError(403, "verification_failed", "the passkey signature was refused")
     )
   }
   return checkConnector(

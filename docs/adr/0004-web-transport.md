@@ -10,11 +10,11 @@ The phone PWA and the Mac browser reach three things: the Next shell, core's API
 
 `tailscale serve` is the only edge. It terminates HTTPS on the node's `*.ts.net` name and splits one origin by path, each route to a loopback target:
 
-| Path        | Target                  | Backend                                    |
-| ----------- | ----------------------- | ------------------------------------------ |
-| `/`         | `http://127.0.0.1:3000` | Next: shell, service worker, manifest      |
-| `/api/core` | `http://127.0.0.1:8789` | core's API, no auth                        |
-| `/api/gate` | `http://127.0.0.1:8791` | the gate's phone listener: passkey session |
+| Path        | Target                  | Backend                                          |
+| ----------- | ----------------------- | ------------------------------------------------ |
+| `/`         | `http://127.0.0.1:3000` | Next: shell, service worker, manifest            |
+| `/api/core` | `http://127.0.0.1:8789` | core's API; checks the sign-in itself (ADR 0010) |
+| `/api/gate` | `http://127.0.0.1:8791` | the gate's phone listener: passkey session       |
 
 - **Eido has its own HTTPS port, 8443.** The origin is `https://<host>.ts.net:8443`. The issue text assumed port 443; that is superseded, because the host runs other tailnet apps that `tailscale serve` exposes on 443, and Eido must not collide with them.
 - **No other route on Eido's port.** Never the gate's control socket (enrolment codes and the other owner-local commands, #78): it is a Unix socket, Mac-local only. The gate's admin routes are not on it: they are phone-listener routes under `/api/gate`, reachable through this origin behind the passkey tiers of ADR 0009. Routes on other ports belong to other apps and are left alone.
@@ -31,8 +31,8 @@ An origin is scheme, host and port, so `https://<host>.ts.net:8443` is a differe
 
 ## Trust model
 
-- The tailnet is trusted for core reads and profile writes. Core has no auth and no per-request Unlock; it relies on the tailnet and a loopback bind, and answers only its configured Host headers (421 otherwise, #153).
-- Auth0 roles (`docs/auth0-setup.md`) guard the pages Next serves only. `/api/core` is not behind Next, so core checks the role itself on state-changing requests from a signed assertion (ADR 0010).
+- Core has no sign-in of its own and lets in only a caller whose sign-in still stands, reads included: the web app's role assertion or the gate's session (ADR 0010, amended 2026-12-25). It binds loopback only and answers only its configured Host headers (421 otherwise, #153).
+- Auth0 roles (`docs/auth0-setup.md`) guard the pages Next serves only. `/api/core` is not behind Next, so core checks the role itself from a signed assertion (ADR 0010).
 - Approvals, the audit log and settings need the gate's passkey session (WebAuthn, #15; 12-hour session, #99).
 - `Tailscale-User-Login` is informational: no auth depends on it.
 

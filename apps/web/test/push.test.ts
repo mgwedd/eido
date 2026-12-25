@@ -534,6 +534,20 @@ describe("subscribePush", () => {
     expect(storedPushRegistration()).toBeNull()
   })
 
+  it("says to turn alerts on again when the approval came too late", async () => {
+    gate({
+      ...happyRoutes,
+      "POST /api/gate/push/subscriptions": json(
+        { code: "stale", message: "ask for it again" },
+        409
+      ),
+    })
+    expect(await subscribePush(fakeBrowser().device)).toEqual({
+      ok: false,
+      message: "That waited too long to be signed. Turn alerts on again.",
+    })
+  })
+
   it("names the unsupported push service when the gate refuses its host, and undoes the browser subscription", async () => {
     gate({
       ...happyRoutes,

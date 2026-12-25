@@ -6,6 +6,9 @@ import type { DatabaseSync } from "node:sqlite"
 // earlier card open can never be replayed. approval_nonces remembers every nonce ever issued,
 // which intent it belongs to and when it was used, so a nonce is never valid twice.
 
+/** How long a login challenge or a prepared settings change can be used: 5 minutes. */
+export const CHALLENGE_TTL_MS = 5 * 60 * 1000
+
 /** 32 bytes from the CSPRNG as unpadded base64url (43 characters). */
 export function newNonce(): string {
   return randomBytes(32).toString("base64url")

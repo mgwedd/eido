@@ -107,11 +107,13 @@ function AddPasskey() {
       ? "The code expired unused. Get a new one."
       : state.status === "refused"
         ? "No code: your passkey was not accepted."
-        : state.status === "unreachable"
-          ? "No code: no answer from your Mac."
-          : state.status === "error"
-            ? "No code: eido's answer could not be read."
-            : null
+        : state.status === "late"
+          ? "No code: that waited too long to be signed. Try again."
+          : state.status === "unreachable"
+            ? "No code: no answer from your Mac."
+            : state.status === "error"
+              ? "No code: eido's answer could not be read."
+              : null
   return (
     <>
       <Button
@@ -278,7 +280,8 @@ function PasskeyManager({
       {state.status === "refused" ? (
         <ProblemLine>{state.message}</ProblemLine>
       ) : null}
-      {canAdd ? <AddPasskey /> : null}
+      {/* Revoking a key ends a code nobody has used, so one on the screen goes with it. */}
+      {canAdd ? <AddPasskey key={passkeys.filter(isRevoked).length} /> : null}
     </>
   )
 }

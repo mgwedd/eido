@@ -63,6 +63,7 @@ import { NO_STORE, jsonBody } from "./phone/shared"
 import {
   loginRoute,
   stepUpStatus,
+  webSessionStatus,
   logoutRoute,
   credentialStatus,
   stepUpRoute,
@@ -188,6 +189,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/auth/login/options", tier: "public" },
   { method: "POST", path: "/auth/login", tier: "public" },
   { method: "GET", path: "/auth/jwt-key", tier: "public" },
+  { method: "GET", path: "/auth/web-session", tier: "public" },
   { method: "POST", path: "/auth/logout", tier: "public" },
   { method: "POST", path: "/auth/step-up/options", tier: "session" },
   { method: "POST", path: "/auth/step-up", tier: "session" },
@@ -378,6 +380,8 @@ function route(
         status: 200,
         body: { publicKey: getWebSessionPublicKey(state.db) },
       }
+    case "/auth/web-session":
+      return webSessionStatus(state, request, now)
     case "/auth/logout":
       return logoutRoute(state, request, elevations)
     case "/auth/step-up/options":
