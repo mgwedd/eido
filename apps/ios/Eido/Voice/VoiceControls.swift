@@ -79,6 +79,7 @@ struct VoiceStatus: View {
         case .speechRestricted: "Speech recognition is turned off on this iPhone."
         case .onDeviceUnavailable: "On-device speech recognition is not available for your language. Eido never sends your voice off the iPhone."
         case .recognitionFailed: "Speech recognition stopped. Tap Talk to start again."
+        case .microphoneUnavailable: "The microphone isn't available right now. If a call or another app is using it, end that and tap Talk again."
         case .interrupted: "Another app or a call took the microphone. Tap Talk to start again."
         case .questionTooLong: "That question was too long. Tap Talk and ask it shorter."
         }
