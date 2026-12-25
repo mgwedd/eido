@@ -16,7 +16,7 @@ const BEFORE_YEAR =
   /\b(?:in|for|of|the|since|from|by|until|during|before|after) $/iu
 /** A value a secret word points at: digits, spaced or not, or a word with a digit in it. */
 const SECRET_VALUE =
-  /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,60}|\b\d(?:[ -]?\d){3,11}\b/gu
+  /(?<![\p{L}\p{N}])(?=[^\s]{0,40}\d)[^\s,;()"]{4,400}|\b\d(?:[ -]?\d){3,11}\b/gu
 // Beside a letter of another script a word still stands alone, so \b counts too.
 const ALONE = "(?:(?<![\\p{L}\\p{N}])|\\b)"
 const ENDS = "(?:(?![\\p{L}\\p{N}])|\\b)"
@@ -242,14 +242,14 @@ function keyBlocks(text: string): Span[] {
 
 /** Links to a page of something, which is opened by an account and not by its long id. */
 const PAGE_LINK =
-  /^https?:\/\/(?:(?:docs|drive|calendar|maps)\.google\.com|www\.google\.com\/(?:maps|search|travel)|maps\.app\.goo\.gl|claude\.ai|(?:gist\.)?github\.com|(?:www\.)?notion\.(?:so|com)|[a-z0-9-]{1,63}\.slack\.com\/archives|linear\.app|(?:www\.)?figma\.com|[a-z0-9-]{1,63}\.atlassian\.net|(?:www\.)?youtube\.com(?!\/redirect)|youtu\.be)[/?]/iu
+  /^https?:\/\/(?:(?:docs|drive|calendar|maps)\.google\.com|www\.google\.com\/(?:maps|search|travel|calendar)|maps\.app\.goo\.gl|claude\.ai|(?:gist\.)?github\.com|(?:www\.)?notion\.(?:so|com)|[a-z0-9-]{1,63}\.slack\.com\/archives|linear\.app|(?:www\.)?figma\.com|[a-z0-9-]{1,63}\.atlassian\.net|(?:www\.)?youtube\.com(?!\/redirect)|youtu\.be)[/?]/iu
 /** What a link that signs someone in says of itself, also on one of those sites. */
 const SIGNS_IN =
-  /(?<![a-z])(?:sign[-_]?(?:in|on)(?!g)|log[-_]?(?:in|on)|reset|join\/)|verif|magic|passw|token(?!i)|invit|activat|confirm|oauth|\/private-|[?&#][\w-]{0,30}(?:code|key|sig|signature|secret|auth|pwd|ot[pc]|tok|tk|ticket|jwt|session(?:_?id)?)=/iu
+  /(?<![a-z])(?:sign[-_]?(?:in|on)(?!g)|log[-_]?(?:in|on)|reset|join\/)|verif|magic|passw|token(?!iz)|invit|activat|confirm|oauth|\/private-|^https?:\/\/[^/]+\/(?:auth|sso)\/|[?&#;][\w-]{0,30}(?:code|key|sig|signature|secret|auth|pwd|ot[pc]|tok|tk|ticket|jwt|sid|session(?:[-_]?id)?)=/iu
 
-const LINK = /\bhttps?:\/\/[^\s<>"'|]+/giu
+const LINK = /\bhttps?:\/\/[^\s<>"']+/giu
 const isPageLink = (link: string): boolean =>
-  PAGE_LINK.test(link) && !SIGNS_IN.test(link)
+  PAGE_LINK.test(link) && !SIGNS_IN.test(link) && !link.includes("|")
 
 /** "best-french-door-fridges-of-2026" is the title of a page, not a random part. */
 function isPageTitle(run: string): boolean {
@@ -313,19 +313,21 @@ function secretsBeside(text: string, under: string): Span[] {
   const titled = SECRET_WORD.test(under)
   // The value often stands on the line after the word.
   let before = false
-  let coded = CODE_WORD.test(under)
+  const codedAbove = CODE_WORD.test(under)
+  let coded = codedAbove
   for (const { at, text: part } of parts) {
     // A word in the address of a page says nothing of the numbers beside it.
     const here = SECRET_WORD.test(
       part.replace(LINK, (link) => (isPageLink(link) ? " " : link))
     )
+    const codedHere = codedAbove || CODE_WORD.test(part)
     if (titled || here || before)
       for (const { 0: match, index } of part.matchAll(SECRET_VALUE)) {
         if (
           YEAR.test(match) &&
-          BEFORE_YEAR.test(part.slice(0, index)) &&
           !coded &&
-          !CODE_WORD.test(part)
+          !codedHere &&
+          BEFORE_YEAR.test(part.slice(Math.max(0, index - 8), index))
         )
           continue
         const start = at + index
@@ -341,7 +343,7 @@ function secretsBeside(text: string, under: string): Span[] {
           found.push({ start, end: start + value.length })
       }
     before = here
-    coded = CODE_WORD.test(under) || CODE_WORD.test(part)
+    coded = codedHere
   }
   return found
 }
