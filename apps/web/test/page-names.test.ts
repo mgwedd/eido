@@ -10,14 +10,18 @@ import { expect, test } from "vitest"
 const repo = fileURLToPath(new URL("../../..", import.meta.url))
 const OLD =
   /\b(?:in|on|to|from|the) (?:Queue|Activity|Today|Settings|Ledger|Admin)\b|^Activity shows|\bre-?pin(?:s|ned|ning)?\b/i
+/** The same words anywhere in a file, where a text need not begin with them. */
+const MAYBE = new RegExp(OLD.source.replace("^", ""), "i")
 /** "today" and "the queue" are words the owner may type; only a capital names a page. */
 const namesOldPage = (text: string): boolean => {
   const found = OLD.exec(text)?.[0]
   return found !== undefined && (/pin/i.test(found) || /[A-Z]\w+$/.test(found))
 }
 
-/** Every text a file writes out, as one line each. Addresses and codes have no space in them. */
-function textsIn(path: string): string[] {
+const oneLine = (text: string): string => text.replace(/\s+/g, " ")
+
+/** Every text that code writes out, as one line each. Addresses and codes have no space in them. */
+function textsIn(path: string, source: string): string[] {
   const texts: string[] = []
   const visit = (node: ts.Node) => {
     if (
@@ -27,13 +31,13 @@ function textsIn(path: string): string[] {
       ts.isTemplateMiddle(node) ||
       ts.isTemplateTail(node)
     )
-      texts.push(node.text.replace(/\s+/g, " ").trim())
+      texts.push(oneLine(node.text).trim())
     ts.forEachChild(node, visit)
   }
   visit(
     ts.createSourceFile(
       path,
-      readFileSync(path, "utf8"),
+      source,
       ts.ScriptTarget.Latest,
       true,
       path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
@@ -57,15 +61,43 @@ test("no text names a page that is gone", () => {
     "packages/schemas/src/access/words.ts",
     "packages/schemas/src/gate-audit-actions.ts",
   ].flatMap((path) => sources(join(repo, path)))
-  const texts = files.flatMap((path) =>
-    textsIn(path).map((text) => ({ path, text }))
+  const read = files.map((path) => ({
+    path,
+    source: readFileSync(path, "utf8"),
+  }))
+  expect(read.some(({ source }) => source.includes("Waiting for you"))).toBe(
+    true
   )
-  expect(texts.map(({ text }) => text)).toContain("Waiting for you")
   expect(
-    texts
-      .filter(({ text }) => namesOldPage(text))
-      .map(({ path, text }) => `${relative(repo, path)}: ${text}`)
+    read
+      // Every text stands in its file, so only a file that has such words is worth taking apart.
+      .filter(({ source }) => MAYBE.test(oneLine(source)))
+      .flatMap(({ path, source }) =>
+        textsIn(path, source)
+          .filter(namesOldPage)
+          .map((text) => `${relative(repo, path)}: ${text}`)
+      )
   ).toEqual([])
+})
+
+test("the texts of a file are what it writes out, and not its code or comments", () => {
+  expect(
+    textsIn(
+      "card.tsx",
+      `// Waits in Queue
+      const label = "Open it in Settings"
+      const said = \`${"${"}n} waiting in Today\`
+      const card = <p title="See Activity">
+        Look in
+        Activity
+      </p>`
+    )
+  ).toEqual([
+    "Open it in Settings",
+    "waiting in Today",
+    "See Activity",
+    "Look in Activity",
+  ])
 })
 
 test.each([

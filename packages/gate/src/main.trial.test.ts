@@ -24,6 +24,7 @@ import { validateStackTrial } from "@eido/schemas"
 import type { StackTrial } from "@eido/schemas"
 import { BRIDGE_PASSWORD_KEY } from "./internal/bridge/bridge"
 import { createTestCertificate } from "./internal/bridge/test-certificate"
+import { BEFORE_RULES } from "./internal/access/before-rules.test-support"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
 import { append } from "./internal/audit"
 import { canonicalize, payloadHash } from "./internal/canonical"
@@ -354,15 +355,7 @@ describe("a trial of the whole gate", () => {
     mkdirSync(dataDir, { recursive: true })
     // What an owner's Mac had before the access rules.
     const old = new DatabaseSync(dbPath)
-    old.exec(
-      readFileSync(
-        new URL(
-          "../../../fixtures/access/before-access-rules.sql",
-          import.meta.url
-        ),
-        "utf8"
-      )
-    )
+    old.exec(BEFORE_RULES.sql)
     expect(userVersion(old)).toBeLessThan(CONTROL_SCHEMA_VERSION)
     old.close()
     const { answer } = await trial(base())
