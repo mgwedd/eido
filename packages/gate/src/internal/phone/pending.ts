@@ -162,10 +162,9 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
     const json = String(row?.["payload_json"])
     return {
       ...summary,
-      // The gate writes the note for everything another party asks for.
-      ...(partyOf(db, summary.id) === EIDO
-        ? {}
-        : { rationaleFrom: "gate" as const }),
+      ...(partyOf(db, summary.id) !== EIDO
+        ? { rationaleFrom: "gate" as const }
+        : {}),
       ...(row === undefined
         ? {}
         : {
