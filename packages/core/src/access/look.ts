@@ -85,6 +85,12 @@ export interface Look {
     signal: AbortSignal
   ) => Promise<(mail: string) => ThreadMail[]>
   look: (job: LookJob, signal: AbortSignal) => Promise<GateAssistantLookFacts>
+  /** The same facts about these items, for a caller that found them another way. */
+  facts: (
+    units: readonly AccessUnit[],
+    topics: readonly AccessTopic[],
+    signal: AbortSignal
+  ) => Promise<GateAssistantLookFacts>
   texts: (
     job: LookTextsJob,
     signal: AbortSignal
@@ -316,6 +322,12 @@ export function createLook(
       : { items: items.slice(0, fit), more: true }
   }
 
+  /** What goes to the gate of them, after which it may ask for their texts. */
+  function reportOf({ items, more }: Found): GateAssistantLookFacts {
+    for (const { unit } of items) facts.report(unit)
+    return { items: items.map(({ fact }) => fact), more }
+  }
+
   /** The newest items the party may be given something of, each judged while there is time. */
   const list = (job: LookJob, signal: AbortSignal): Promise<Found> =>
     within(deadlineMs, signal, async (deadline) => {
@@ -444,8 +456,31 @@ export function createLook(
           ? await search(job, signal)
           : await list(job, signal)
       signal.throwIfAborted()
-      for (const { unit } of found.items) facts.report(unit)
-      return { items: found.items.map(({ fact }) => fact), more: found.more }
+      return reportOf(found)
+    },
+    facts: async (units, topics, signal) => {
+      facts.forget()
+      const found = await within(deadlineMs, signal, async (deadline) => {
+        const model =
+          units.length === 0
+            ? undefined
+            : await orNothing(deps.model(), deadline)
+        const items: Found["items"] = []
+        for (const unit of units) {
+          await breathe()
+          const fact = await facts.judgeBy(
+            unit,
+            { needed: [SENSITIVE_TOPIC, ...topics], topics },
+            false,
+            model,
+            deadline
+          )
+          items.push({ unit, fact })
+        }
+        return fitting(items, false)
+      })
+      signal.throwIfAborted()
+      return reportOf(found)
     },
     texts: (job, signal) =>
       within(deadlineMs, signal, async (deadline) => {

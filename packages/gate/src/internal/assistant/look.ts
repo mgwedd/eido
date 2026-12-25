@@ -265,13 +265,30 @@ function withoutAddresses(text: string): string {
 const plainWords = (value: unknown): string =>
   typeof value === "string" ? value.replaceAll(HIDDEN, "\n") : ""
 
-function itemView(
+/**
+ * One item as the party gets it. What the model wrote was hidden from as the rules were when it was
+ * `asked`, so it is left out once they hide more. `answers` is what the item is an answer to.
+ */
+export function itemView(
   context: AssistantContext,
   { fact, level }: Decided,
-  text: Text,
+  found: Text,
   words: readonly string[],
-  given: readonly string[]
+  {
+    asked,
+    area,
+    given,
+    answers = "",
+  }: {
+    asked: Pick<AccessDecision, "hide">
+    area: LookArea
+    given: readonly string[]
+    answers?: string
+  }
 ): Record<string, string | boolean> | undefined {
+  const text = level.hide.every((hide) => asked.hide.includes(hide))
+    ? found
+    : withoutModelText(area, found)
   const item: AccessItem = {
     id: fact.id,
     names: text.names ?? [],
@@ -282,6 +299,7 @@ function itemView(
       ? { when: text.when }
       : {}),
     ...(text.about === undefined ? {} : { about: text.about }),
+    ...(answers === "" ? {} : { answers }),
     ...(text.text === undefined ? {} : { text: text.text }),
     ...(text.summary === undefined ? {} : { summary: text.summary }),
   }
@@ -323,9 +341,14 @@ function itemView(
 }
 
 /** Every password one of these items gives away, for hiding it in all of them. */
-export const passwordsIn = (texts: Iterable<Text>): string[] =>
-  [...texts].flatMap(({ about = "", text, summary }) =>
-    secretsOf([{ text: about }, { text: text ?? summary ?? "", under: about }])
+export const passwordsIn = (
+  texts: Iterable<Text & Pick<AccessItem, "answers">>
+): string[] =>
+  [...texts].flatMap(({ about = "", answers = "", text, summary }) =>
+    secretsOf([
+      { text: about },
+      { text: text ?? summary ?? "", under: `${about}\n${answers}`.trim() },
+    ])
   )
 
 /**
@@ -381,11 +404,11 @@ export function givenView(
 ): Record<string, string | boolean> | undefined {
   const level = decideFact(context, area, fact)
   if (level.see <= 10) return undefined
-  // What the model wrote was hidden from as the rules were when it was asked.
-  const text = level.hide.every((hide) => asked.hide.includes(hide))
-    ? found
-    : withoutModelText(area, found)
-  return itemView(context, { fact, level }, text, words, given)
+  return itemView(context, { fact, level }, found, words, {
+    asked,
+    area,
+    given,
+  })
 }
 
 export async function look(

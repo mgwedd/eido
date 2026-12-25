@@ -134,6 +134,9 @@ const LABELS = {
   "settings.tool_call.error": "A settings tool did not work for the chat",
   // Claude's access to eido.
   "assistant.access.changed": "You changed what Claude can do",
+  "assistant.replies.read": "Claude read replies to an email you approved",
+  "assistant.replies.steers":
+    "A reply Claude read looks written to steer it, so its emails wait for you",
   "assistant.link_token.issued": "Made a new link for Claude",
   "assistant.tool_call.ok": "Claude used eido",
   "assistant.tool_call.refused": "Refused a request from Claude",

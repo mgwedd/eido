@@ -25,6 +25,7 @@ import { createLook } from "./access/look"
 import { topicsIn } from "./access/rules"
 import type { AccessModel } from "./access/model"
 import { findPasswords } from "./access/passwords"
+import { createReplies } from "./access/replies"
 import { tryAccess } from "./access/try"
 import type { UnaskedMail } from "./access/senders"
 import { createUnitReader } from "./access/units"
@@ -1702,6 +1703,16 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     facts,
     sources: () => readEvery,
   })
+  // The replies to an email the owner approved together with hearing them (ADR 0026).
+  const replies = createReplies({
+    db,
+    reader: accessItems,
+    model: accessModel,
+    words: ahead.words,
+    own: () => ownerAddresses(db, ownAccounts()),
+    checkedAt: syncStatus.syncedAt,
+    log,
+  })
   const passwordAbort = new AbortController()
   let passwordScan = Promise.resolve()
   const lookForPasswords = (): void => {
@@ -2109,8 +2120,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         case "look":
           ahead.learn({ layers: job.layers })
           return look.look(job, signal)
+        case "look_replies":
+          ahead.learn({ layers: job.layers })
+          return replies.look(job, signal)
         case "look_texts":
-          return look.texts(job, signal)
+          return replies.mine(job)
+            ? replies.texts(job, signal)
+            : look.texts(job, signal)
         case "changes":
           return changes.changes(job, signal)
         case "sources":
@@ -2233,6 +2249,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       await replyPreparer?.stop()
       brief.stop()
       await assistantWork.stop()
+      await replies.stop()
       await ahead.stop()
       await passwordScan
       await brief.whenIdle()

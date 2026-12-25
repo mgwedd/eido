@@ -248,8 +248,10 @@ describe("invariant: the update opens nothing for anyone", () => {
       .offers()
       .map(({ tool }) => tool.name)
     expect(names).toContain("propose_things_todo")
-    // A group only passes on to the tools that were on.
-    expect(names.filter((name) => !were.has(name))).toEqual([
+    // These give nothing but what became of the party's own proposals, or pass on to the tools that
+    // were on.
+    expect(names.filter((name) => !were.has(name)).sort()).toEqual([
+      "email_replies",
       "proposal_status",
       "propose_group",
     ])

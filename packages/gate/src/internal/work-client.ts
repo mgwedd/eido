@@ -4,6 +4,7 @@ import type {
   GateAssistantAskAnswer,
   GateAssistantChanges,
   GateAssistantLookFacts,
+  GateAssistantLookReplies,
   GateAssistantLookTexts,
   GateAssistantReplyTracking,
   GateAssistantSources,
@@ -27,6 +28,7 @@ export type AssistantWorkAnswer =
   | GateAssistantReplyTracking
   | GateAssistantAskAnswer
   | GateAssistantLookFacts
+  | GateAssistantLookReplies
   | GateAssistantLookTexts
   | GateAssistantChanges
   | GateAssistantSources

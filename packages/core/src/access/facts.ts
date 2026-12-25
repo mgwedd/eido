@@ -85,6 +85,14 @@ export interface Facts {
     model: AccessModel | undefined,
     signal: AbortSignal
   ) => Promise<GateAssistantLookFact>
+  /** The same, judged by these topics whoever asks: `needed` by the model, `topics` as reported. */
+  judgeBy: (
+    unit: AccessUnit,
+    by: { needed: readonly AccessTopic[]; topics: readonly AccessTopic[] },
+    followed: boolean,
+    model: AccessModel | undefined,
+    signal: AbortSignal
+  ) => Promise<GateAssistantLookFact>
   report: (unit: AccessUnit, followed?: boolean) => void
   /** What was reported as this version of an item. */
   known: (item: Versioned) => Reported | undefined
@@ -192,26 +200,45 @@ export function createFacts(
     length: unit.length,
   })
 
+  const judgeBy: Facts["judgeBy"] = async (
+    unit,
+    { needed, topics },
+    followed,
+    model,
+    signal
+  ) => {
+    const told = (known: ReadonlyMap<string, Sure>) =>
+      factOf(unit, matchesOf(topics, known))
+    // Nothing the model says could give them anything of it.
+    if (needed.length === 0) return told(new Map())
+    if (model !== undefined) {
+      const found = await orNothing(
+        judgeUnit(asking(db, model, signal), unit, needed),
+        signal
+      )
+      if (found?.size === needed.length) return told(found)
+    }
+    // Judged for the next time somebody asks, then.
+    await want(unit, needed, followed)
+    return told(judged(unit, needed, model))
+  }
+
   return {
     judged,
     factOf,
     want,
-    async judge(unit, { party, layers }, followed, model, signal) {
-      const told = (known: ReadonlyMap<string, Sure>) =>
-        factOf(unit, matchesOf(topicsIn(layers, unit.area), known))
-      const needed = judgementsFor(layers, unit, party, 1)
-      // Nothing the model says could give them anything of it.
-      if (needed === undefined || needed.length === 0) return told(new Map())
-      if (model !== undefined) {
-        const found = await orNothing(
-          judgeUnit(asking(db, model, signal), unit, needed),
-          signal
-        )
-        if (found?.size === needed.length) return told(found)
-      }
-      // Judged for the next time somebody asks, then.
-      await want(unit, needed, followed)
-      return told(judged(unit, needed, model))
+    judgeBy,
+    judge(unit, { party, layers }, followed, model, signal) {
+      return judgeBy(
+        unit,
+        {
+          needed: judgementsFor(layers, unit, party, 1) ?? [],
+          topics: topicsIn(layers, unit.area),
+        },
+        followed,
+        model,
+        signal
+      )
     },
     async again(unit) {
       const { area } = unit

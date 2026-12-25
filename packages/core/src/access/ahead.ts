@@ -5,7 +5,13 @@ import type { AccessArea, SensitiveWords } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import { writeQueueFor } from "../db/write-queue"
-import { dropSummaries, pruneAccess, readSummary, summarized } from "./cache"
+import {
+  dropReplies,
+  dropSummaries,
+  pruneAccess,
+  readSummary,
+  summarized,
+} from "./cache"
 import { awaitedItems, keyOf, placeOf, settleItem } from "./feed"
 import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
@@ -210,6 +216,7 @@ export function createAhead(deps: AheadDeps): Ahead {
    * model is there. Where only a judgement could tell, it is asked for first.
    */
   async function dropNow(judge: boolean): Promise<void> {
+    await dropReplies(db, now())
     const rules = layers
     if (rules === undefined) return
     for (const { item, version, sha256 } of summarized(db)) {

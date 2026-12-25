@@ -130,6 +130,7 @@ function mailDocument(
     senderVouched: mime === "message/rfc822" && senderVouched(parsed, "gmail"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
+      hiddenText: parsed.hiddenText,
       ...(parsed.autoSubmitted === undefined
         ? {}
         : { autoSubmitted: parsed.autoSubmitted }),

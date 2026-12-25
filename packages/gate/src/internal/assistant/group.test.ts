@@ -271,7 +271,7 @@ describe("propose_group", { timeout: 30_000 }, () => {
         party: "claude",
         access: () => accessState(m.s.db),
       }).map(({ tool }) => tool.name)
-    expect(names()).toEqual(["propose_email", "propose_group"])
+    expect(names()).toEqual(["propose_email", "email_replies", "propose_group"])
     signedAccess(m.s.db, {})
     expect(names()).toEqual([])
     expect(await m.call("propose_group", { proposals: [] })).toMatchObject({

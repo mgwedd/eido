@@ -6,7 +6,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 29
+export const SCHEMA_VERSION = 30
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -763,6 +763,11 @@ SELECT connector, updated_at, updated_at,
   NOT EXISTS (SELECT 1 FROM accounts WHERE backfill_pending = 1),
   (SELECT COALESCE(max(seq), 0) FROM item_changes)
 FROM cursors WHERE connector = 'simplefin' AND stream = 'transactions';
+`,
+  // v30: whether a mail held characters that hide text (ADR 0026). They are taken out of the stored
+  // text, so only the sync that parsed the mail can tell. NULL is a mail stored before this.
+  `
+ALTER TABLE mail_message_facts ADD COLUMN hidden_text INTEGER CHECK (hidden_text IN (0, 1));
 `,
 ]
 
