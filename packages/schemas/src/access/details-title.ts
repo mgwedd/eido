@@ -74,8 +74,11 @@ const ABOUT_PASSWORD = /^re:|\b(?:change|reset|rotate|update|forgot|expire)/iu
 const NO_PASSWORD = /\bpassword (?:manager|generator|rule|polic|tip)/iu
 const namesPassword = (title: string) =>
   PASSWORD.test(title) && !NO_PASSWORD.test(title)
+/** What only a code for signing in is called, whoever sends it. */
+const SIGN_IN_CODE =
+  /\b(?:sign[ -]?in|log[ -]?in|security|verification|authentication|authorization|activation|one[ -]time|two[ -]factor|otp|[2m]fa) (?:codes?|pins?)\b/iu
 const CODE_TITLE = [
-  /\b(?:sign[ -]?in|log[ -]?in|security|verification|access|entry|door|gate|garage|alarm|lockbox|one[ -]time|confirmation|authentication|otp|[2m]fa) (?:codes?|pins?)\b/iu,
+  /\b(?:access|entry|door|gate|garage|alarm|lockbox|confirmation) (?:codes?|pins?)\b/iu,
   /\byour (?:[\p{L}\p{N}&'\u2019.-]{1,30} ){0,3}(?:code|pin)\b/iu,
   /\b(?:pin|otp)$/iu,
   /\b(?:PIN|OTP)\b/u,
@@ -84,7 +87,8 @@ const CODE_TITLE = [
 const OTHER_CODE =
   /%|\b(?:off|discount|promo\w*|coupon|voucher|gift|sale|deal|area|zip|postal|dress|source|building|tax|country|colou?r|product|tracking|error) codes?\b|\bcodes? (?:of|review)\b|\b(?:discount|coupon|voucher|% off)\b/iu
 const givesCode = (title: string) =>
-  CODE_TITLE.some((form) => form.test(title)) && !OTHER_CODE.test(title)
+  SIGN_IN_CODE.test(title) ||
+  (CODE_TITLE.some((form) => form.test(title)) && !OTHER_CODE.test(title))
 const givesPassword = (title: string) =>
   namesPassword(title) && !ABOUT_PASSWORD.test(title)
 
@@ -92,13 +96,15 @@ const givesPassword = (title: string) =>
 const DIGITS =
   /^(?:\d{4,8}|\d{3}[ -]\d{3}|\d{4}[ -]\d{4}|\d{2}(?:[ -]\d{2}){2}|\d(?: \d){3,7})$/u
 /** As a machine writes a code: "GX7K-22PL". */
-const SET_CODE = /^(?=.*\d)(?=.*[A-Z])[A-Z\d]{1,8}(?:-[A-Z\d]{2,8}){0,3}$/u
-/** A line that says that the one below it is something else. */
+const SET_CODE =
+  /^(?=.{5})(?=.*\d)(?=.*[A-Z])[A-Z\d]{1,8}(?:-[A-Z\d]{2,8}){0,3}$/u
+/** A line that says that the one below it is something else: "Flight", "Customer number:". */
 const OTHER_LABEL =
-  /^\W*(?:user ?names?|user|account|customer|member|guests?|e-?mail|flight|train|ticket|order|invoice|booking|reservation|reference|case|phone|tel|fax|mobile|copyright|date|room|unit|suite|apartment|apt|address|network|ssid|model|zip|postcode)\b[^\d\n]{0,20}$/iu
+  /^\W*(?:(?:user ?names?|user|account|e-?mail|flight|train|ticket|order|invoice|booking|reference|case|phone|tel|fax|mobile|copyright|date|room|zip|postcode)\b[^\d\n]{0,20}|(?:customer|member|reservation|unit|suite|apartment|apt|address|network|ssid|model|seat|gate)(?: (?:name|id|number|no|code))?[^\p{L}\d\n,]{0,5})$/iu
 const SECRET_LABEL = /(?<!\bzip )\b(?:code|pin|password|passcode)\b/iu
 /** The body starts with the word for a password alone, so that one stands below it, not above. */
-const LABEL_FIRST = /^\W*(?:the )?pass(?:word|code|phrase)\W*(?:\n|$)/iu
+const LABEL_FIRST =
+  /^\W*(?:the )?pass(?:word|code|phrase)\W*\n\s*\S{6,64}[ \t]*(?:\n|$)/iu
 const FILE =
   /\.(?:png|jpe?g|gif|heic|pdf|docx?|xlsx?|pptx?|csv|txt|zip|ics|html?|mov|mp4)$/iu
 /** Letters and digits in one word: "Maple7Lantern". */
