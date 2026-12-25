@@ -39,9 +39,13 @@ final class ChatModel {
     var isEverythingShown = false
 
     private let ask: AskModel
+    private let outside: OutsideModel?
     private var nextId = 0
 
-    init(ask: AskModel) { self.ask = ask }
+    init(ask: AskModel, outside: OutsideModel? = nil) {
+        self.ask = ask
+        self.outside = outside
+    }
 
     /// The chat from the top. A card stays right after the question it was opened after; one whose
     /// question left with an older chat stays at the end.
@@ -73,13 +77,13 @@ final class ChatModel {
     }
 
     /// Sends what is typed. A plain phrase such as "what's waiting" opens its card; anything else
-    /// is a question.
+    /// is a question. It stays in the box while the owner is asked about an outside AI it could reach.
     func send() {
         let typed = ask.trimmedDraft
         if let thing = Thing.matching(typed) {
             ask.draft = ""
             open(ThingRef(thing.kind), asked: typed)
-        } else {
+        } else if ask.canSend, outside?.holds({ [ask] in ask.send() }) != true {
             ask.send()
         }
     }

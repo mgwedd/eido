@@ -64,6 +64,7 @@ struct EnrolmentView: View {
                 } footer: {
                     Text("Made-up data on this iPhone only. No Mac needed.")
                 }
+                Section { HelpLinks().listRowBackground(Color.clear) }
             }
             .navigationTitle("Set up this iPhone")
             .toolbar {

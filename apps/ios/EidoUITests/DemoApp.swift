@@ -122,13 +122,27 @@ struct DemoApp {
     /// What opens over the chat at full size says that it is the demo.
     func expectMark(_ screen: String) throws { try expect(app.staticTexts["Demo"], "the demo mark on \(screen)") }
 
-    /// Asks a question and waits for the answer to be written out.
-    func ask(_ question: String) throws {
+    /// Types a question and sends it. The first one waits on a screen that asks about the outside AI.
+    func send(_ question: String) throws {
         // A text field that grows is a text view to the system.
         let field = app.textFields["Message eido"].exists ? app.textFields["Message eido"] : app.textViews["Message eido"]
         field.tap()
         field.typeText(question)
         app.buttons["Send"].firstMatch.tap()
+    }
+
+    /// The screen that asks whether the outside AI may help, over the first question in the demo.
+    func expectOutsideQuestion() throws {
+        try expect(app.buttons["Yes, ask Anthropic"], "the question about the outside AI")
+        try expectMark("the question about the outside AI")
+        try settle("the question about the outside AI")
+    }
+
+    /// Says no to the outside AI, and waits for the first answer to be written out.
+    func stayOnMac() throws {
+        let no = app.buttons["No, stay on my Mac"]
+        try reach(no, "No, under the question about the outside AI", in: app.scrollViews.firstMatch)
+        no.tap()
         // The button says Stop for as long as the answer is on its way.
         try settle("the answer") { scene in scene.buttons.contains { $0.label == "Send" } }
     }

@@ -25,7 +25,9 @@ final class StorePictureTests: XCTestCase {
             try demo.close()
         }
 
-        try demo.ask("When is the workshop?")
+        try demo.send("When is the workshop?")
+        try demo.expectOutsideQuestion()
+        try demo.stayOnMac()
         keep("answer")
 
         try demo.open("Clean a text")

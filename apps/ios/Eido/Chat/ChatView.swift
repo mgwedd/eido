@@ -21,6 +21,8 @@ struct ChatView: View {
         .task { await session.waiting.refresh() }
         .sheet(isPresented: $chat.isEverythingShown) { EverythingView(session: session) }
         .fullScreenCover(item: $chat.full) { ref in ThingScreen(ref: ref, session: session) }
+        .asksOutside(session)
+        .demoLinks(session.isDemo)
     }
 
     private var header: some View {

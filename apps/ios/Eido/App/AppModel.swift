@@ -473,7 +473,11 @@ final class AppModel {
         _ setup: UnsettledSetup, to origin: ServerOrigin, _ request: @MainActor () async throws -> Answer
     ) async throws -> Answer? {
         let store = dependencies.store
-        if let previous = store.origin, previous != origin { _ = dependencies.forgetSession(previous) }
+        if let previous = store.origin, previous != origin {
+            _ = dependencies.forgetSession(previous)
+            // Another Mac: what was agreed to for the one before says nothing about it.
+            store.outside = [:]
+        }
         store.origin = origin
         self.origin = origin
         // Stored first: the app can be closed before the answer comes.
@@ -771,6 +775,7 @@ final class AppModel {
             session = Session(
                 origin: origin, transport: dependencies.transport, signer: dependencies.signer, isDemo: false,
                 recognizer: dependencies.makeRecognizer(), synthesizer: dependencies.makeSynthesizer(),
+                outsideSaid: dependencies.store.outside, keepOutside: { [store = dependencies.store] in store.outside = $0 },
                 refused: { [weak self] in await self?.coreRefusedRequest() ?? true })
         }
         phase = .ready(until: ends)
@@ -817,6 +822,7 @@ final class AppModel {
         enrolmentFailure = nil
         if andAddress {
             dependencies.store.origin = nil
+            dependencies.store.outside = [:]
             origin = nil
         }
         dropSession()

@@ -70,7 +70,7 @@ struct Thing: Identifiable, Sendable {
               words: "connectors gmail calendar things bank sync sign in", opensFull: true),
         Thing(kind: .you, title: "You and your accounts", group: .settings, symbol: "person",
               phrases: ["profile", "my profile", "my accounts"],
-              words: "profile name sign-off time zone business"),
+              words: "profile name sign-off time zone business outside ai privacy who sees"),
         Thing(kind: .devices, title: "Passkeys and devices", group: .settings, symbol: "iphone",
               phrases: ["devices", "my devices", "passkeys", "my passkeys", "add my phone"],
               words: "enroll phone revoke code"),
