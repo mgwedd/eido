@@ -31,6 +31,25 @@ export function invalid(what: string, errors: readonly string[]): Reply {
   )
 }
 
+/** The reply that refuses a POST that is not `{}` for an id that can exist. */
+export async function notEmptyRequest(
+  request: GateRequest,
+  id: string
+): Promise<Reply | undefined> {
+  const body = await jsonBody(request)
+  if (!body.ok) return body.reply
+  if (
+    typeof body.value !== "object" ||
+    body.value === null ||
+    Array.isArray(body.value) ||
+    Object.keys(body.value).length !== 0
+  )
+    return invalid("an empty request", ["expected an empty object"])
+  return id.length > 64
+    ? apiError(400, "invalid_request", "the intent id is invalid")
+    : undefined
+}
+
 const REFUSAL_TEXT: Readonly<Record<BatchRefusal, string>> = {
   duplicate: "the batch names an item twice",
   not_found: "no such intent",

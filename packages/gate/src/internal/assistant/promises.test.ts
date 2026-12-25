@@ -16,6 +16,7 @@ import { createAssistantServer } from "./mcp"
 import {
   ALL_OPEN,
   contextOf,
+  keyed,
   oddRules,
   RULES,
   workOf,
@@ -417,7 +418,10 @@ async function everyAnswer(s: Setup): Promise<Map<string, string[]>> {
   for (const { tool } of offered)
     for (written of tool.name === "ask_local" ? ANSWERS : ANSWERS.slice(0, 1))
       for (const args of CALLS[tool.name] ?? [])
-        await ask(tool.name, "tools/call", { name: tool.name, arguments: args })
+        await ask(tool.name, "tools/call", {
+          name: tool.name,
+          arguments: keyed(tool.name, args),
+        })
   return answers
 }
 

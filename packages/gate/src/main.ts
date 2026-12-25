@@ -8,9 +8,21 @@ import {
   bridgeConfig,
 } from "./internal/bridge/config"
 import type { BridgeConfig } from "./internal/bridge/config"
+import { settleRestored } from "./internal/restored"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
-import { gmailProbe, gmailWriteTransport } from "./internal/gmail-transport"
+import {
+  gmailConversation,
+  gmailProbe,
+  gmailWriteTransport,
+} from "./internal/gmail-transport"
+import {
+  bridgeConversation,
+  conversationCheck,
+  messagesConversation,
+} from "./internal/conversation"
+import { startLapseSweep } from "./internal/lapse-sweep"
+import type { LapseSweep } from "./internal/lapse-sweep"
 import { bridgeProbe } from "./internal/connector-connect"
 import type {
   ConnectorProbe,
@@ -129,6 +141,7 @@ import {
 import {
   OWNER_CONFIG_FILE,
   createStoredAttendeesReader,
+  createStoredStartReader,
 } from "./internal/policy"
 import type { StoredAttendees } from "./internal/policy"
 import {
@@ -833,6 +846,9 @@ export async function runGate(
   secureDatabase(controlDbPath)
   const db: DatabaseSync = openControlDb(controlDbPath)
   secureDatabase(controlDbPath)
+  // Before anything can be approved or run: what waited in a backup may have run since.
+  const restored = settleRestored(db)
+  if (restored !== undefined) log("database_restored", { letGo: restored })
   if (config.googleDailyRequests !== undefined)
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
@@ -882,6 +898,7 @@ export async function runGate(
   let helperCopy: FileHelperCopy | undefined
   const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
+  let lapses: LapseSweep | undefined
   let clean: CleanStore | undefined
   let cleanSweep: NodeJS.Timeout | undefined
   try {
@@ -908,6 +925,7 @@ export async function runGate(
         allowedRoots: [],
         ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
         storedAttendees,
+        storedStart: createStoredStartReader(tracker),
         hasWriter: writerLookup(writers),
       },
       config.webAuthn
@@ -1100,6 +1118,24 @@ export async function runGate(
             config.messagesReader.socketPath,
             config.messagesReader.ownerUid
           )
+    const allowedConversations = () =>
+      approvedMessagesAllowlist(db).conversations
+    const conversation = conversationCheck(db, {
+      ...(gmailOptions === undefined
+        ? {}
+        : { [GMAIL_CONNECTOR]: gmailConversation(gmailOptions) }),
+      ...(mail === undefined
+        ? {}
+        : { [PROTON_CONNECTOR]: bridgeConversation(mail) }),
+      ...(messages === undefined
+        ? {}
+        : {
+            [MESSAGES_CONNECTOR]: messagesConversation(
+              messages,
+              allowedConversations
+            ),
+          }),
+    })
     const probes: ConnectorProbes = {
       ...readProbes,
       ...(config.appleHelper === undefined
@@ -1234,6 +1270,7 @@ export async function runGate(
     const state = () => ({
       inference,
       probes,
+      conversation,
       ...(messages === undefined ? {} : { messages }),
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
@@ -1287,7 +1324,7 @@ export async function runGate(
       bridge: sessionBridge,
       direct: directSenderFor(config),
       reader: messages,
-      allowlist: () => approvedMessagesAllowlist(db).conversations,
+      allowlist: allowedConversations,
     })
     const executor = createExecutor(
       db,
@@ -1309,7 +1346,8 @@ export async function runGate(
                   : Promise.reject(
                       new Error("no write transport for connector")
                     ),
-      nativeFiles
+      nativeFiles,
+      conversation
     )
     const execute = (id: string) => executor.execute(id)
     // The owner is waiting on these: a decision or a retry.
@@ -1457,6 +1495,12 @@ export async function runGate(
         log,
       })
     }
+    lapses = startLapseSweep({
+      db,
+      now: () => now().getTime(),
+      check: conversation,
+      log,
+    })
     log("started", {
       socket: config.socketPath,
       controlSocket: config.controlSocketPath,
@@ -1471,6 +1515,7 @@ export async function runGate(
       settings: (config.settingNames ?? []).join(","),
     })
   } catch (error) {
+    await lapses?.stop()
     await assistantAgent?.stop()
     assistantWork?.stop()
     notifier?.close()
@@ -1492,6 +1537,7 @@ export async function runGate(
       ? {}
       : { egress: { port: egressProxy.port } }),
     close: async () => {
+      await lapses?.stop()
       await assistantAgent?.stop()
       assistantWork?.stop()
       notifier?.close()

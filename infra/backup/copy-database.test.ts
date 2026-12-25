@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { expect, test } from "vitest"
 
-import { applyOwnership, copyDatabase } from "./copy-database.ts"
+import { applyOwnership, COPY_MARK, copyDatabase } from "./copy-database.ts"
 import { BackupError } from "./errors.ts"
 import { openWal, tempDir } from "./test-support.ts"
 
@@ -45,6 +45,30 @@ test("the live database keeps accepting writes after the copy, and the copy does
   live.exec("INSERT INTO t VALUES (2)")
   expect(count(join(dir, "live.db"))).toBe(2)
   expect(count(join(dir, "copy.db"))).toBe(1)
+  live.close()
+})
+
+test("only a marked copy says that it came out of a backup, and the live database never does", () => {
+  const dir = tempDir()
+  const live = openWal(join(dir, "live.db"))
+  live.exec("CREATE TABLE t (x)")
+  const markOf = (name: string) => {
+    const db = new DatabaseSync(join(dir, name), { readOnly: true })
+    try {
+      return db.prepare("PRAGMA application_id").get()?.["application_id"]
+    } finally {
+      db.close()
+    }
+  }
+  copyDatabase(join(dir, "live.db"), join(dir, "marked.db"), { mark: true })
+  copyDatabase(join(dir, "live.db"), join(dir, "plain.db"))
+  // The gate looks for this number (packages/gate/src/internal/restored.ts).
+  expect(COPY_MARK).toBe(0x6569646f)
+  expect(["marked.db", "plain.db", "live.db"].map(markOf)).toEqual([
+    COPY_MARK,
+    0,
+    0,
+  ])
   live.close()
 })
 

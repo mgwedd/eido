@@ -12,6 +12,7 @@ import {
 import { signApproval } from "@/lib/approval/sign"
 import { forgetQueue, loadQueue } from "@/lib/queue/api"
 import { canJoin } from "@/lib/queue/batch"
+import type { LapsedIntent } from "@/lib/queue/lapsed"
 import type { PendingIntent } from "@/lib/today"
 
 /** Why one change stopped the others. */
@@ -26,7 +27,12 @@ export type Stop = {
 }
 
 /** What waits, as it was just read. `total`: how many in all, when that is more than are listed. */
-export type Waiting = { intents: PendingIntent[]; total?: number }
+export type Waiting = {
+  intents: PendingIntent[]
+  total?: number
+  /** What lapsed in the last few days. Absent when nothing did. */
+  lapsed?: LapsedIntent[]
+}
 
 /** "Garden plan changed, so nothing was approved yet." */
 export function stopText(name: string, why: StopReason): string {
