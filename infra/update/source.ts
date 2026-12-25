@@ -5,6 +5,8 @@
 // git runs with none of the owner's settings: no config file, credential, key, hook, prompt or
 // other protocol, and only against the one address below. It is not telemetry: the request says
 // nothing about the owner or this Mac (GitHub sees the IP address and git's version).
+import { chmodSync } from "node:fs"
+
 import { versionDir, isCommit, type AppLayout } from "./layout.ts"
 
 export type RunResult = { code: number; stdout: string; stderr: string }
@@ -313,6 +315,8 @@ export function createSource(deps: SourceDeps) {
       )
       if (added.code !== 0)
         throw new Error(`git worktree failed: ${added.stderr.trim()}`)
+      // Git goes by the shell's umask, and a version that others can write to is never run.
+      chmodSync(dir, 0o700)
       const problem = await problemWith(commit)
       if (problem !== undefined) throw new Error(problem)
     },

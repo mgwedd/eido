@@ -43,13 +43,21 @@ const WHY = {
 export const installFact = (blocked: Blocked | undefined): Fact =>
   fact("updates.install", blocked === undefined ? "ready" : BLOCKED[blocked])
 
+/** What the owner did in the app that going back could not keep. What they approved is never in it. */
+const LOST =
+  "What you asked, added or changed in the app while the new version ran was not kept."
+
+/** Why it did not go in, and what became of what the owner did meanwhile. */
+function detailOf({ result, why, lost }: Last): string | undefined {
+  if (result === "installed") return undefined
+  const reason = WHY[why ?? "unknown"]
+  if (lost === true) return `${LOST} ${reason}`
+  return result === "went_back" ? `Nothing was lost. ${reason}` : reason
+}
+
 /** How the last update ended, with the reason when it did not go in. */
-export const lastUpdateFact = ({ result, why }: Last): Fact =>
-  fact(
-    "updates.last",
-    RESULT[result],
-    result === "installed" ? undefined : WHY[why ?? "unknown"]
-  )
+export const lastUpdateFact = (last: Last): Fact =>
+  fact("updates.last", RESULT[last.result], detailOf(last))
 
 const problemOf = (one: Fact): Problem | undefined =>
   composeSetup([updates], undefined, [one]).problems[0]

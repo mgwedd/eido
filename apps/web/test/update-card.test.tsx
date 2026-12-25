@@ -370,7 +370,7 @@ test("a version eido went back from comes back only when it is asked for", async
     ),
   }
   table["/update/again"] = () => {
-    table["/update"] = json(offered())
+    table["/update"] = json({ ...offered(), wentBackFrom: NEWER })
     return new Response("{}", { status: 200 })
   }
   const gate = await open(table)
@@ -381,6 +381,7 @@ test("a version eido went back from comes back only when it is asked for", async
   await card.press("Try it again")
   expect(gate.posted("/update/again")).toEqual([{}])
   expect(card.button("Install with passkey")).toBeDefined()
+  expect(card.text()).toContain("eido went back from this version last time.")
 })
 
 test("a version eido went back from says so again before it is signed", async () => {
@@ -391,6 +392,16 @@ test("a version eido went back from says so again before it is signed", async ()
   expect(before()[0]).toBe(
     "eido went back from this version last time. Nothing was lost. The new version did not start."
   )
+  // Also when another update has ended since, so only the version itself is remembered.
+  await open({
+    "/update": json({
+      ...offered(),
+      wentBackFrom: NEWER,
+      last: { ...went, result: "nothing_changed", why: "disk_full" },
+    }),
+  })
+  await card.render(<UpdateCard key="later" params={{}} size="card" />)
+  expect(before()[0]).toBe("eido went back from this version last time.")
   // Another version has nothing to do with it.
   await open({
     "/update": json({ ...offered({ commit: "c".repeat(40) }), last: went }),

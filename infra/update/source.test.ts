@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -178,6 +179,19 @@ describe.skipIf(process.platform === "win32")("the mirror", () => {
     expect(await s.problemWith(first)).toContain("not at its commit")
     await s.addVersion(first)
     await expect(s.addVersion("f".repeat(40))).rejects.toThrow("git worktree")
+  })
+
+  it("makes a version nobody else can write to, whatever the shell's umask", async () => {
+    const first = commit("a", "1")
+    const s = source()
+    await s.fetchMain()
+    const before = process.umask(0o002)
+    try {
+      await s.addVersion(first)
+    } finally {
+      process.umask(before)
+    }
+    expect(statSync(versionDir(layout, first)).mode & 0o777).toBe(0o700)
   })
 
   it("runs no hook and reads no setting of whoever's Mac it is", async () => {

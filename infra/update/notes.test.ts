@@ -27,6 +27,7 @@ describe("commit subjects as plain words", () => {
     ["fix(infra)!:tidy", "Tidy"],
     ["Merge what (#3) was left", "Merge what (#3) was left"],
     ["docs:\u202e nothing\u0007 odd", "Nothing odd"],
+    ["fix: a\u3164b\u2800c\u034fd", "A b c d"],
     ["fix: ", ""],
   ])("%j reads %j", (subject, text) => expect(detailOf(subject)).toBe(text))
 

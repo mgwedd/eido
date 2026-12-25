@@ -291,30 +291,28 @@ function outcomeLine(
   }
 }
 
-/** That this very version did not work here before, and why. */
-function lastTime(
-  offer: UpdateOffer,
-  last: UpdateLast | undefined
-): string | null {
-  if (last?.commit !== offer.commit || last.result !== "went_back") return null
-  const means = lastUpdateProblem(last)?.means
+/** That this very version did not work here before, and why when that is still known. */
+function lastTime({ offer, last, wentBackFrom }: StackUpdate): string | null {
+  const known = last?.commit === offer?.commit && last?.result === "went_back"
+  if (!known && wentBackFrom !== offer?.commit) return null
+  const means = known ? lastUpdateProblem(last)?.means : undefined
   return `eido went back from this version last time.${means === undefined ? "" : ` ${means}`}`
 }
 
 function Offer({
   offer,
-  last,
+  before,
   size,
   children,
 }: {
   offer: UpdateOffer
-  last: UpdateLast | undefined
+  /** What happened with this version before (`lastTime`). */
+  before: string | null
   size: ThingSize
   /** The button, or why there is none. */
   children: React.ReactNode
 }) {
   const smaller = offer.details.length + offer.more
-  const before = lastTime(offer, last)
   return (
     <div className="flex flex-col gap-4">
       <News news={offer.news} size={size} />
@@ -547,7 +545,7 @@ function Standing({
           {lookButton(update.lookedAt === undefined && !quiet)}
         </>
       ) : (
-        <Offer offer={offer} last={update.last} size={size}>
+        <Offer offer={offer} before={lastTime(update)} size={size}>
           {blocked !== undefined ? (
             <>
               <BlockedNote blocked={blocked} onAsked={onStale} />

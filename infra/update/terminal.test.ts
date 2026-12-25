@@ -295,7 +295,12 @@ it.each<[Partial<UpdateLast>, string, number]>([
   [{ result: "nothing_changed" }, "Nothing was changed. eido is as", 1],
   [
     { result: "went_back", why: "did_not_answer" },
-    "eido runs aaaaaaa again, and nothing you approved was lost",
+    "eido runs aaaaaaa again, and nothing was lost",
+    1,
+  ],
+  [
+    { result: "went_back", why: "did_not_answer", lost: true },
+    "while the new version ran was not kept",
     1,
   ],
   [{ result: "stuck", why: "unknown" }, "pnpm stack:doctor", 1],

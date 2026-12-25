@@ -75,7 +75,7 @@ export const updates = defineFeature({
         "went-back": {
           level: "warn",
           says: "The last update did not work, so eido went back to the version before it.",
-          means: "Nothing was lost. {detail}",
+          means: "{detail}",
           fix: seeUpdate,
         },
         stuck: {

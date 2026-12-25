@@ -91,7 +91,7 @@ export function endingOf(last: UpdateLast): { line: string; code: number } {
       }
     case "went_back":
       return {
-        line: `${short(last.commit)} was not kept${because}. eido runs ${short(last.from)} again, and nothing you approved was lost.`,
+        line: `${short(last.commit)} was not kept${because}. eido runs ${short(last.from)} again, and ${last.lost === true ? "everything you approved is there. What you asked, added or changed in the app while the new version ran was not kept" : "nothing was lost"}.`,
         code: 1,
       }
     case "stuck":

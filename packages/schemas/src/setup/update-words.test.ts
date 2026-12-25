@@ -43,6 +43,17 @@ describe("the updater's codes in the doctor's words", () => {
       lastUpdateProblem(last({ result: "went_back", why: "did_not_start" }))
         ?.means
     ).toBe("Nothing was lost. The new version did not start.")
+    expect(
+      lastUpdateProblem(
+        last({ result: "went_back", why: "did_not_answer", lost: true })
+      )?.means
+    ).toBe(
+      "What you asked, added or changed in the app while the new version ran was not kept. The new version started and did not answer."
+    )
+    expect(
+      lastUpdateProblem(last({ result: "stuck", why: "unknown", lost: true }))
+        ?.means
+    ).toContain("was not kept. eido does not know why.")
     expect(lastUpdateFact(last({ result: "stuck" }))).toEqual({
       check: "updates.last",
       code: "stuck",

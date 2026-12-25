@@ -24,8 +24,10 @@ const MAX_STEPS = 12
 const NEWS_BYTES = 8 * 1024
 const STEPS_BYTES = 256 * 1024
 
-// Control characters, and the marks that make text read in another order than it is written.
-const UNSEEN = /[\p{Cc}\p{Cf}\u2028\u2029]+/gu
+// Control characters, the marks that make text read in another order than it is written, and those
+// that are drawn as nothing at all: with them a line can look like less than it says.
+const UNSEEN =
+  /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]+/gu
 export const plain = (text: string, max: number): string =>
   [...text.replace(UNSEEN, " ").replace(/\s+/g, " ").trim()]
     .slice(0, max)
