@@ -168,7 +168,7 @@ private struct AccessOverview: View {
     @ViewBuilder
     private var notes: some View {
         if !sheet.isVerified {
-            ProblemNote(text: "eido couldn\u{2019}t check your rules, so nothing leaves your Mac and it asks before every step. Set what you want, then sign.")
+            ProblemNote(text: "eido couldn\u{2019}t check your rules, so nothing leaves your Mac and it asks before every step. Set what you want, then sign.", isWarning: true)
         }
         if let note = model.note { AccessNoteView(note: note, model: model) }
         if !sheet.offers.isEmpty {
