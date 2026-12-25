@@ -1456,6 +1456,37 @@ describe("pages", () => {
     }
   )
 
+  it.each([1, 5])(
+    "invariant: nor when events that are only counted come with it (%s)",
+    async (counted) => {
+      const answers: string[][] = []
+      for (const place of [2, 50]) {
+        const made = mac({
+          lines: [
+            line("area:texts", 60, ["sensitive"]),
+            line("area:calendar", 10),
+          ],
+        })
+        const { m, run } = made
+        m.events = Array.from({ length: counted }, (_, i) =>
+          event(`e${String(i)}`, NOW + (i + 1) * HOUR)
+        )
+        for (let i = 0; i <= 50; i += 1)
+          if (i === place)
+            m.change("texts", "own", {
+              text: { about: "Your therapy session" },
+            })
+          else m.change("texts", `t${String(i < place ? i : i - 1)}`)
+        const first = value(await run())
+        expect(first.items).toHaveLength(CHANGES_MOST)
+        expect(first).not.toHaveProperty("more")
+        const pages = [first, ...(await pagesOf(made, first.bookmark))]
+        answers.push(pages.map(apart))
+      }
+      expect(answers[1]).toEqual(answers[0])
+    }
+  )
+
   it.each([
     ["in time", 0],
     ["when core is slow", 9_000],

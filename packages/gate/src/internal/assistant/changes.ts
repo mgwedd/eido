@@ -398,7 +398,11 @@ export async function changesSince(
       (sum, { area, read, before: seen }) =>
         read === undefined
           ? sum
-          : sum + compare(before, refs, area, read, seen).changes.length,
+          : sum +
+            // One that is only counted takes no place in the answer.
+            compare(before, refs, area, read, seen).changes.filter(
+              ({ view }) => view !== "count"
+            ).length,
       0
     )
     const { due } = dueIn(core, refs, sights(before))
