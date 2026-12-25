@@ -147,6 +147,8 @@ final class AccessModel {
     private(set) var area: AccessArea
     /// The party whose rule is open.
     var party: String?
+    /// Counts the times a rule was picked further down, so that the page goes up to it.
+    private(set) var jumps = 0
 
     private let session: Session
     /// The rules the plan was made over.
@@ -184,6 +186,12 @@ final class AccessModel {
         self.thing = thing
         if let area { self.area = area }
         self.party = party
+    }
+
+    /// Shows a rule picked from a list below the picture.
+    func jump(to pair: AccessPair, in area: AccessArea?) {
+        show(pair.thing, in: area, party: pair.party)
+        jumps += 1
     }
 
     func look(in area: AccessArea) { self.area = area }
@@ -358,7 +366,7 @@ final class AccessModel {
     /// Puts a suggestion in the plan. It changes nothing by itself.
     func take(_ suggestion: AccessSheet.Suggestion) {
         guard let sheet, let parts = sheet.book.parts(suggestion.line.thing) else { return }
-        show(suggestion.line.thing, in: parts.areas.first, party: suggestion.line.party)
+        jump(to: suggestion.line.pair, in: parts.areas.first)
         edit(sheet.book.with(suggestion.line))
     }
 

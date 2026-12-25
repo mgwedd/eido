@@ -36,6 +36,7 @@ struct AccessCard: View {
                         .onChange(of: model.sheet == nil) {
                             if opensRule { page.scrollTo(Self.picture, anchor: .top) }
                         }
+                        .onChange(of: model.jumps) { page.scrollTo(Self.picture, anchor: .top) }
                 }
             }
         }
@@ -110,8 +111,7 @@ private struct AccessOverview: View {
         VStack(alignment: .leading, spacing: 22) {
             notes
             AccessDialView(
-                book: book, was: sheet.book.dial,
-                turn: turning(book))
+                book: book, was: sheet.book.dial, turn: turning(book))
             if isFull { AccessSuggestions(sheet: sheet, model: model) }
             VStack(alignment: .leading, spacing: 12) {
                 AccessAreas(book: book, chosen: thing, choose: { model.show($0.thing, in: $0, party: model.party) })
@@ -132,8 +132,9 @@ private struct AccessOverview: View {
             .id(AccessCard.picture)
             if isFull {
                 AccessOwnRules(book: book, open: { line in
-                    model.show(line.thing, in: book.parts(line.thing)?.areas.first, party: line.party)
+                    model.jump(to: line.pair, in: book.parts(line.thing)?.areas.first)
                 })
+                Text("New rules, people and topics are added in eido on your Mac.").modifier(Aside())
                 if let signed = sheet.signed, sheet.book.puttingBack(signed) != sheet.book, model.plan == nil {
                     Button("Put back what you closed") {
                         model.edit(sheet.book.puttingBack(signed))
@@ -240,7 +241,6 @@ private struct AccessOwnRules: View {
                 if book.lines.count > Self.folded {
                     Button(showsAll ? "Show less" : "Show all \(book.lines.count)") { showsAll.toggle() }.buttonStyle(.quiet)
                 }
-                Text("New rules, people and topics are added in eido on your Mac.").modifier(Aside())
             }
         }
     }
