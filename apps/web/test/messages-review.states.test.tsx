@@ -35,6 +35,7 @@ const body =
       reachable
       onSign={() => undefined}
       onCancel={() => undefined}
+      onDone={() => undefined}
     />
   )
 
@@ -65,7 +66,7 @@ describeStates("Messages review", [
       strength: "passkey",
     }),
     role: "status",
-    message: "3 conversations will be allowed · check the list, then sign.",
+    message: "3 conversations will be allowed, and no others.",
   },
   {
     state: "review on a phone",
@@ -79,7 +80,7 @@ describeStates("Messages review", [
       true
     ),
     role: "status",
-    message: "3 conversations will be allowed · check the list, then sign.",
+    message: "3 conversations will be allowed, and no others.",
   },
   {
     state: "review of a list that only got shorter",
@@ -90,20 +91,20 @@ describeStates("Messages review", [
       strength: "tap",
     }),
     role: "status",
-    message:
-      "3 conversations will stay allowed. Nothing is added, so no passkey is needed.",
+    message: "3 conversations will be allowed, and no others.",
   },
   {
     state: "saved on a tap",
     render: body({ status: "signed", ...reviewList(), strength: "tap" }),
     role: "status",
-    message: "Allowed conversations updated.",
+    message: "Saved.",
   },
   {
     state: "waiting",
     render: body({ status: "waiting", ...reviewList(), strength: "passkey" }),
     role: "status",
-    message: "Waiting for your passkey…",
+    message:
+      "3 conversations will be allowed, and no others. Waiting for your passkey…",
   },
   {
     state: "refused",
@@ -114,25 +115,28 @@ describeStates("Messages review", [
       strength: "passkey",
     }),
     role: "alert",
-    message:
-      "The passkey was not accepted Nothing changed. Sign again to apply the list.",
+    message: "The passkey was not accepted. Nothing changed. Sign again.",
   },
   {
     state: "signed",
     render: body({ status: "signed", ...reviewList(), strength: "passkey" }),
     role: "status",
-    message: "Signed. Allowed conversations updated.",
+    message: "Saved.",
+  },
+  {
+    state: "nothing to review",
+    render: body({ status: "empty" }),
+    role: "status",
+    message: "There is no change to review.",
   },
   {
     state: "failed",
     render: body({
       status: "failed",
       message: MESSAGES_FAILURES.mismatch,
-      unreachable: false,
     }),
     role: "alert",
-    message:
-      "The list the gate prepared does not match the list asked for. Nothing was signed.",
+    message: "eido prepared another list, so nothing was signed.",
   },
   {
     state: "gate unreachable",
@@ -145,6 +149,6 @@ describeStates("Messages review", [
       clearMessagesDraft()
     },
     role: "alert",
-    message: "Can't reach the Messages reader on the Mac. Nothing was changed.",
+    message: "Can't reach the Messages reader on the Mac. Nothing changed.",
   },
 ])

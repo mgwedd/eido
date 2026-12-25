@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ConnectorsCard } from "../components/connectors-card"
+import { ConnectorsSection } from "../components/connectors-card"
 import {
   appleUnavailable,
   gmail,
@@ -10,16 +10,17 @@ import {
 import { NOW } from "./fixtures/today"
 import { describeStates } from "./render-states"
 
-const card = (state: Parameters<typeof ConnectorsCard>[0]["state"]) => () => (
-  <ConnectorsCard state={state} now={NOW} onRetry={() => undefined} />
-)
+const card =
+  (state: Parameters<typeof ConnectorsSection>[0]["state"]) => () => (
+    <ConnectorsSection state={state} now={NOW} onRetry={() => undefined} />
+  )
 
-describeStates("Today: connectors", [
+describeStates("My day: connections", [
   {
     state: "loading",
     render: card({ status: "loading" }),
     role: "status",
-    message: "Loading connectors…",
+    message: "Loading connections…",
   },
   {
     state: "empty (nothing pinned yet)",
@@ -41,14 +42,14 @@ describeStates("Today: connectors", [
     }),
     role: "status",
     selector: "li:nth-child(7)",
-    message: "ThingsUnavailableYour Mac is signed out. Sign in on the Mac.",
+    message: "ThingsUnavailable. Your Mac is signed out. Sign in on the Mac.",
   },
   {
     state: "the Mac is offline (said once, above the rows)",
     render: card({ status: "ready", connectors: [...macOfflineConnectors] }),
     role: "status",
     selector: '[data-slot="offline-notice"]',
-    message: "Your Mac is offline. Eido catches up by itself when it is back.",
+    message: "Your Mac is offline. eido catches up by itself when it is back.",
   },
   {
     state: "a row the offline line explains",
@@ -58,9 +59,15 @@ describeStates("Today: connectors", [
     message: "GmailPaused",
   },
   {
+    state: "gate unreachable",
+    render: card({ status: "offline" }),
+    role: "alert",
+    message: "Couldn't load your connections.",
+  },
+  {
     state: "error",
     render: card({ status: "error" }),
     role: "alert",
-    message: "Couldn't load connectors.",
+    message: "Couldn't load your connections.",
   },
 ])

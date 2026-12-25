@@ -37,7 +37,7 @@ describeStates("dev panel", [
     state: "loading",
     render: body({ status: "loading" }),
     role: "status",
-    selector: SUMMARY,
+    selector: '[role="status"]:not([data-region])',
     message: "Loading diagnostics…",
   },
   {

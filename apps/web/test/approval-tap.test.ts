@@ -85,6 +85,12 @@ describe("how a step is confirmed", () => {
     )
   })
 
+  test("one that was altered and put up again is signed, whatever the step", () => {
+    const again = { ...step("again"), confirm: "passkey" } as const
+    expect(strengthOf(again)).toBe("passkey")
+    expect(batchStrength([step("a"), again])).toBe("passkey")
+  })
+
   test("one signed step in a batch signs the batch", () => {
     const mail = { ...step("c"), kind: "email.send" } as const
     expect(batchStrength([step("a"), step("b")])).toBe("tap")
@@ -93,15 +99,41 @@ describe("how a step is confirmed", () => {
 })
 
 describe("a tap", () => {
-  test("names the one step it approves, and sends nothing else", async () => {
+  test("invariant: names the one step it approves and the payload that was on screen", async () => {
     const calls = stubOwnerGate({ "/intents/a%2F1/tap": approved("a/1") })
     expect(await tapApproval(step("a/1"))).toEqual({
       ok: true,
       value: { intentId: "a/1", state: "approved", nudge: false },
     })
     expect(calls).toEqual([
-      { method: "POST", path: "/intents/a%2F1/tap", body: {} },
+      {
+        method: "POST",
+        path: "/intents/a%2F1/tap",
+        body: { payloadHash: step("a/1").payloadHash },
+      },
     ])
+  })
+
+  test("says apart from other refusals that the gate holds something else now", async () => {
+    const refusal = (reason: string) =>
+      json(409, {
+        code: "batch_refused",
+        reason,
+        intentId: "a",
+        message: "nothing was approved",
+      })
+    stubOwnerGate({ "/intents/a/tap": refusal("changed") })
+    expect(await tapApproval(step("a"))).toEqual({
+      ok: false,
+      error: {
+        code: "changed",
+        message: "It changed since you read it, so it still waits.",
+      },
+    })
+    stubOwnerGate({ "/intents/a/tap": refusal("ineligible") })
+    expect(await tapApproval(step("a"))).toMatchObject({
+      error: { code: "batch_refused" },
+    })
   })
 
   test("sends nothing when the payload is not what its hash says", async () => {

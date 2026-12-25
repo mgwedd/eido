@@ -69,6 +69,7 @@ const list = {
         account: null,
       },
       archivable: 12,
+      archive: { messages: 12, idsHash: "c".repeat(64) },
     },
   ],
   totals: { messages: 18, senders: 1 },

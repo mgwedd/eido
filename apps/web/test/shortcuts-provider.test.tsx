@@ -2,42 +2,54 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import { SidebarProvider } from "@eido/ui/components/sidebar"
-import { AppSidebar } from "../components/app-sidebar"
-import { ShortcutsProvider } from "../components/shortcuts-provider"
-import { consumeAskFocus } from "../lib/shortcuts"
+import {
+  ShortcutsProvider,
+  useOpenLegend,
+} from "../components/shortcuts-provider"
+import { ThingActiveProvider } from "../components/things/context"
+import { useKeydown } from "../hooks/use-keydown"
+import { FULL_SIZE_ATTRIBUTE } from "../lib/shortcuts"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true
 
-const navigation = vi.hoisted(() => ({
-  pathname: "/",
-  push: vi.fn<(href: string) => void>(),
-}))
-vi.mock("next/navigation", () => ({
-  usePathname: () => navigation.pathname,
-  useRouter: () => ({ push: navigation.push }),
-}))
+const onOpen = vi.fn()
+const onEverything = vi.fn()
+const onFocusBox = vi.fn()
+const cardHeard = vi.fn<(key: string) => void>()
+
+function LegendButton() {
+  return <button onClick={useOpenLegend()}>Legend</button>
+}
+function CardKeys() {
+  useKeydown((event) => {
+    cardHeard(event.key)
+  })
+  return null
+}
 
 let container: HTMLElement
 let root: Root
 
 beforeEach(() => {
   vi.useFakeTimers()
-  navigation.pathname = "/"
   container = document.createElement("div")
   document.body.append(container)
   root = createRoot(container)
   act(() => {
     root.render(
-      <SidebarProvider>
-        <ShortcutsProvider>
-          <AppSidebar />
-          <input id="ask-question" />
-          <input id="other" />
-        </ShortcutsProvider>
-      </SidebarProvider>
+      <ShortcutsProvider
+        onOpen={onOpen}
+        onEverything={onEverything}
+        onFocusBox={onFocusBox}
+      >
+        <LegendButton />
+        <input id="other" />
+        <ThingActiveProvider value={false}>
+          <CardKeys />
+        </ThingActiveProvider>
+      </ShortcutsProvider>
     )
   })
 })
@@ -46,8 +58,7 @@ afterEach(() => {
   act(() => root.unmount())
   container.remove()
   document.body.innerHTML = ""
-  navigation.push.mockReset()
-  consumeAskFocus()
+  vi.clearAllMocks()
   vi.useRealTimers()
 })
 
@@ -60,22 +71,24 @@ function press(key: string, target: HTMLElement = document.body) {
 }
 
 test.each([
-  ["t", "/"],
-  ["q", "/queue"],
-  ["a", "/activity"],
-  ["s", "/settings"],
-  ["p", "/profile"],
-])("g then %s goes to %s", (second, href) => {
+  ["t", "day"],
+  ["q", "waiting"],
+  ["l", "bills"],
+  ["a", "done"],
+  ["d", "documents"],
+  ["s", "look"],
+  ["p", "you"],
+])("g then %s opens %s", (second, href) => {
   press("g")
   press(second)
-  expect(navigation.push).toHaveBeenCalledExactlyOnceWith(href)
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(href)
 })
 
-test("g then an unmapped key goes nowhere and the next key starts fresh", () => {
+test("g then an unmapped key opens nothing and the next key starts fresh", () => {
   press("g")
   press("z")
   press("q")
-  expect(navigation.push).not.toHaveBeenCalled()
+  expect(onOpen).not.toHaveBeenCalled()
 })
 
 test("the second key must arrive within the timeout", () => {
@@ -84,73 +97,83 @@ test("the second key must arrive within the timeout", () => {
     vi.advanceTimersByTime(2000)
   })
   press("q")
-  expect(navigation.push).not.toHaveBeenCalled()
+  expect(onOpen).not.toHaveBeenCalled()
 })
 
-test("typing g then q in a field never navigates", () => {
+test("typing g then q in a field never opens anything", () => {
   const field = document.getElementById("other") as HTMLElement
   press("g", field)
   press("q", field)
-  expect(navigation.push).not.toHaveBeenCalled()
+  expect(onOpen).not.toHaveBeenCalled()
 })
 
 test("a g typed in a field does not arm a go-to sequence", () => {
   const field = document.getElementById("other") as HTMLElement
   press("g", field)
   press("q")
-  expect(navigation.push).not.toHaveBeenCalled()
+  expect(onOpen).not.toHaveBeenCalled()
 })
 
-test("/ elsewhere asks Ask to take focus and navigates there", () => {
+test("/ goes to the question box", () => {
   press("/")
-  expect(navigation.push).toHaveBeenCalledExactlyOnceWith("/ask")
-  expect(consumeAskFocus()).toBe(true)
+  expect(onFocusBox).toHaveBeenCalledOnce()
 })
 
-test("/ on Ask focuses the question field in place", () => {
-  navigation.pathname = "/ask"
-  act(() => {
-    root.render(
-      <SidebarProvider>
-        <ShortcutsProvider>
-          <input id="ask-question" />
-        </ShortcutsProvider>
-      </SidebarProvider>
-    )
-  })
-  press("/")
-  expect(document.activeElement?.id).toBe("ask-question")
-  expect(navigation.push).not.toHaveBeenCalled()
+test.each([{ metaKey: true }, { ctrlKey: true }])(
+  "K with %o opens Everything, also from a field",
+  (held) => {
+    const field = document.getElementById("other") as HTMLElement
+    act(() => {
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", bubbles: true, ...held })
+      )
+    })
+    expect(onEverything).toHaveBeenCalledOnce()
+  }
+)
+
+test("a card that is not the active one hears no keys", () => {
+  press("j")
+  expect(cardHeard).not.toHaveBeenCalled()
+})
+
+test("a full-size card leaves the shortcuts working; a prompt over it does not", () => {
+  const layer = document.createElement("div")
+  layer.setAttribute("role", "dialog")
+  layer.setAttribute(FULL_SIZE_ATTRIBUTE, "")
+  document.body.append(layer)
+  press("g")
+  press("q")
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith("waiting")
+  const prompt = document.createElement("div")
+  prompt.setAttribute("role", "dialog")
+  layer.append(prompt)
+  press("g")
+  press("t")
+  expect(onOpen).toHaveBeenCalledOnce()
 })
 
 test("? opens the legend with every working shortcut", () => {
   press("?")
   const dialog = document.querySelector('[role="dialog"]')
   expect(dialog?.textContent).toContain("Keyboard shortcuts")
-  expect(dialog?.textContent).toContain("Approve with passkey")
+  expect(dialog?.textContent).toContain("Approve")
   expect(dialog?.textContent).toContain("Edit and approve")
-  expect(dialog?.textContent).toContain("Send question")
+  expect(dialog?.textContent).toContain("Everything")
 })
 
 test("while the legend is open, go-to keys do nothing", () => {
   press("?")
   press("g")
   press("q")
-  expect(navigation.push).not.toHaveBeenCalled()
+  expect(onOpen).not.toHaveBeenCalled()
 })
 
-test("the sidebar shows each page's key and a button opens the legend", () => {
-  const keys = (href: string) =>
-    [
-      ...container.querySelectorAll(`a[href="${href}"] kbd[data-slot="kbd"]`),
-    ].map((key) => key.textContent)
-  expect(keys("/queue")).toEqual(["g", "q"])
-  expect(keys("/ask")).toEqual(["/"])
-  const open = [...container.querySelectorAll("button")].find((b) =>
-    b.textContent?.startsWith("Keyboard shortcuts")
-  )
+test("a control can open the legend", () => {
   act(() => {
-    open?.click()
+    container.querySelector("button")?.click()
   })
-  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "Keyboard shortcuts"
+  )
 })

@@ -1,13 +1,11 @@
 "use client"
 
-import { ChevronRight, Link2, LogOut, Pencil, Settings, X } from "lucide-react"
+import { LogOut, Mail, Pencil, Plus, X } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
-import { Avatar, AvatarFallback } from "@eido/ui/components/avatar"
 import { Badge } from "@eido/ui/components/badge"
-import { Button } from "@eido/ui/components/button"
-import { Card, CardContent, CardHeader } from "@eido/ui/components/card"
+import { Button, buttonVariants } from "@eido/ui/components/button"
 import {
   Select,
   SelectContent,
@@ -15,22 +13,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
-import { ProfileSkeleton } from "@/components/skeletons"
-import { TooltipProvider } from "@eido/ui/components/tooltip"
+import { useSignOut } from "@/components/ask-chat"
+import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
-import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
-import { interceptSignOut } from "@/lib/auth/sign-out"
 import {
   AddressDialog,
   EntityDialog,
   YouDialog,
   type AddressTarget,
 } from "@/components/profile-dialogs"
+import { Group, LoadingRows, OpenFull } from "@/components/settings-parts"
+import type { ThingSize } from "@/components/things/context"
+import { ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
+import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import {
   FIELD_MESSAGES,
   accountRows,
   accountText,
-  initialOf,
   loadProfilePage,
   saveDefaultEntity,
   saveProfile,
@@ -38,6 +39,7 @@ import {
   type Entity,
   type ProfilePageData,
 } from "@/lib/profile"
+import { thingHref } from "@/lib/things"
 
 type ProfileState =
   | { status: "loading" }
@@ -47,7 +49,8 @@ type ProfileState =
 function useProfilePage(): {
   state: ProfileState
   retry: () => void
-  refresh: () => void
+  /** After a write: this card and any other of its kind read again. */
+  saved: () => void
 } {
   const [state, setState] = React.useState<ProfileState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
@@ -55,7 +58,7 @@ function useProfilePage(): {
   React.useEffect(() => {
     const controller = new AbortController()
     void loadProfilePage(controller.signal).then((next) => {
-      if (!controller.signal.aborted) setState(next)
+      if (!controller.signal.aborted) setState(keepShown<ProfileState>(next))
     })
     return () => controller.abort()
   }, [attempt])
@@ -64,10 +67,15 @@ function useProfilePage(): {
     setState({ status: "loading" })
     setAttempt((n) => n + 1)
   }, [])
-  /** Reads again without the loading skeleton, after a write. */
+  /** Reads again behind what is shown. */
   const refresh = React.useCallback(() => setAttempt((n) => n + 1), [])
-  useRetryOnReturn(state.status === "unreachable", retry)
-  return { state, retry, refresh }
+  useRefreshOnReturn(refresh)
+  const tellOthers = useSettingsChanged(refresh)
+  const saved = React.useCallback(() => {
+    refresh()
+    tellOthers()
+  }, [refresh, tellOthers])
+  return { state, retry, saved }
 }
 
 const iconButton =
@@ -95,109 +103,118 @@ function EditButton({
   )
 }
 
-function Row({
-  label,
-  tip,
-  children,
-}: {
-  label: string
-  tip?: { label: string; text: string }
-  children: React.ReactNode
-}) {
-  return (
-    <div className="flex min-h-11 items-center justify-between gap-3 border-b py-1.5 last:border-b-0">
-      <dt className="flex items-center gap-1 text-sm">
-        {label}
-        {tip ? <InfoTip label={tip.label}>{tip.text}</InfoTip> : null}
-      </dt>
-      <dd className="min-w-0 text-right text-sm break-words">{children}</dd>
-    </div>
-  )
-}
+const value = "min-w-0 max-w-3/5 text-right text-sm break-words"
 
-function IdentityCard({
-  displayName,
-  onEdit,
-}: {
-  displayName: string | null
-  onEdit: () => void
-}) {
+/** Name, time zone and sign-off, edited together in one dialog. */
+function YouRows({ data }: { data: ProfilePageData }) {
+  const { profile } = data
+  if (profile === null) return null
   return (
-    <Card>
-      <CardContent className="flex items-center gap-4">
-        <Avatar size="lg" className="size-14">
-          <AvatarFallback className="text-lg font-semibold">
-            {displayName ? initialOf(displayName) : "?"}
-          </AvatarFallback>
-        </Avatar>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-base font-semibold">
-            {displayName ?? "Not set up"}
+    <>
+      <li>
+        <ThingRow title="Name">
+          <span className={value}>{profile.displayName}</span>
+        </ThingRow>
+      </li>
+      <li>
+        <ThingRow title="Sign-off">
+          <span className={`${value} whitespace-pre-wrap`}>
+            {profile.signature === "" ? (
+              <span className="text-muted-foreground">None</span>
+            ) : (
+              profile.signature
+            )}
           </span>
-          <span className="text-sm text-muted-foreground">Owner</span>
-        </div>
-        <EditButton
-          label={displayName ? "Edit profile" : "Set up profile"}
-          onClick={onEdit}
+        </ThingRow>
+      </li>
+      <li>
+        <ThingRow title="Time zone">
+          <span className={value}>{profile.timezone}</span>
+        </ThingRow>
+      </li>
+    </>
+  )
+}
+
+const mailMark = (
+  <Mail aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+)
+
+const toConnections = (
+  <Link
+    href={thingHref("connections")}
+    className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+  >
+    Connections
+  </Link>
+)
+
+/** Every account eido sends email from. Connections is where one is added or signed in again. */
+function SendsFrom({ accounts }: { accounts: ProfilePageData["sendsFrom"] }) {
+  if (accounts === null || accounts.length === 0)
+    return (
+      <li>
+        <ThingRow
+          mark={mailMark}
+          title={
+            accounts === null
+              ? "Could not check what sends your email"
+              : "No account sends your email"
+          }
         >
-          {displayName ? "Edit" : "Set up"}
-        </EditButton>
-      </CardContent>
-    </Card>
-  )
+          {toConnections}
+        </ThingRow>
+      </li>
+    )
+  return accounts.map(({ name, address, waits }) => (
+    <li key={name}>
+      <ThingRow
+        mark={mailMark}
+        title={address ?? name}
+        detail={
+          waits
+            ? `${name} waits for you before it can send`
+            : `Sends your email with ${name}`
+        }
+      >
+        {waits ? toConnections : null}
+      </ThingRow>
+    </li>
+  ))
 }
 
-/** Phone only: the account menu. Sign out is a plain link, never a prefetched one. */
-function PhoneAccountMenu() {
-  const row =
-    "flex min-h-11 items-center gap-3 border-b py-1 text-sm outline-none last:border-b-0 focus-visible:ring-3 focus-visible:ring-ring/50"
+/** Sign out is a plain link, never a prefetched one. */
+function SignOut() {
+  const signOut = useSignOut()
   return (
-    <Card className="md:hidden">
-      <CardContent>
-        <nav aria-label="Account" className="flex flex-col">
-          <Link href="/settings" className={row}>
-            <Settings aria-hidden className="size-4 text-muted-foreground" />
-            <span className="flex-1">Settings</span>
-            <ChevronRight
-              aria-hidden
-              className="size-4 text-muted-foreground"
-            />
-          </Link>
-          <Link href="/connectors" className={row}>
-            <Link2 aria-hidden className="size-4 text-muted-foreground" />
-            <span className="flex-1">Connectors</span>
-            <ChevronRight
-              aria-hidden
-              className="size-4 text-muted-foreground"
-            />
-          </Link>
-          <a href="/auth/logout" onClick={interceptSignOut} className={row}>
-            <LogOut aria-hidden className="size-4 text-muted-foreground" />
-            <span className="flex-1">Sign out</span>
-          </a>
-        </nav>
-      </CardContent>
-    </Card>
+    <a
+      href="/auth/logout"
+      onClick={(event) => {
+        event.preventDefault()
+        signOut()
+      }}
+      className={`${buttonVariants({ variant: "outline" })} min-h-11`}
+    >
+      <LogOut aria-hidden />
+      Sign out
+    </a>
   )
 }
 
-function YouCard({
-  data,
-  onEditProfile,
+function Addresses({
+  profile,
   onAddress,
   onChanged,
 }: {
-  data: ProfilePageData
-  onEditProfile: () => void
+  profile: NonNullable<ProfilePageData["profile"]>
   onAddress: (target: AddressTarget) => void
   onChanged: () => void
 }) {
-  const { profile } = data
   const [removing, setRemoving] = React.useState<string | null>(null)
   const [removeFailed, setRemoveFailed] = React.useState(false)
 
   async function removeAddress(index: number) {
-    if (!profile || removing) return
+    if (removing) return
     const target = profile.addresses[index]
     if (!target) return
     setRemoving(target.address)
@@ -211,140 +228,50 @@ function YouCard({
   }
 
   return (
-    <Card role="group" aria-labelledby="profile-you">
-      <CardHeader>
-        <div className="flex items-center justify-between gap-3">
-          <h2
-            id="profile-you"
-            className="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
-          >
-            You
-          </h2>
-          <EditButton label="Edit you" onClick={onEditProfile} />
-        </div>
-      </CardHeader>
-      <CardContent>
-        {profile ? (
-          <dl className="flex flex-col">
-            <Row label="Display name">{profile.displayName}</Row>
-            <div className="flex flex-col border-b py-1.5">
-              <dt className="flex min-h-9 items-center gap-1 text-sm">
-                Email addresses
-                <InfoTip label="About Email addresses">
-                  Eido reads and drafts for these addresses.
-                </InfoTip>
-              </dt>
-              <dd>
-                <ul className="flex flex-col">
-                  {profile.addresses.map((entry, index) => (
-                    <li
-                      key={entry.address}
-                      className="flex min-h-11 items-center justify-between gap-2 border-t"
-                    >
-                      <span className="min-w-0 font-mono text-sm break-all">
-                        {entry.address}
-                      </span>
-                      <span className="flex shrink-0">
-                        <Button
-                          variant="ghost"
-                          className={iconButton}
-                          aria-label={`Edit ${entry.address}`}
-                          onClick={() => onAddress({ index })}
-                        >
-                          <Pencil aria-hidden className="size-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          className={iconButton}
-                          aria-label={`Remove ${entry.address}`}
-                          disabled={removing !== null}
-                          onClick={() => void removeAddress(index)}
-                        >
-                          <X aria-hidden className="size-4 text-destructive" />
-                        </Button>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                {removeFailed ? (
-                  <p role="alert" className="py-1 text-sm text-destructive">
-                    {FIELD_MESSAGES.generic}
-                  </p>
-                ) : null}
+    <Group
+      title="Your email addresses"
+      action={
+        <Button
+          variant="outline"
+          className="min-h-11"
+          onClick={() => onAddress({ index: null })}
+        >
+          <Plus aria-hidden />
+          Add email
+        </Button>
+      }
+    >
+      <ThingRows>
+        {profile.addresses.map((entry, index) => (
+          <li key={entry.address}>
+            <ThingRow mark={mailMark} title={entry.address}>
+              <span className="flex shrink-0">
                 <Button
-                  variant="outline"
-                  className="mt-2 min-h-11"
-                  onClick={() => onAddress({ index: null })}
+                  variant="ghost"
+                  className={iconButton}
+                  aria-label={`Edit ${entry.address}`}
+                  onClick={() => onAddress({ index })}
                 >
-                  Add email
+                  <Pencil aria-hidden className="size-4" />
                 </Button>
-              </dd>
-            </div>
-            <Row label="Timezone">{profile.timezone}</Row>
-            <div className="flex flex-col gap-1 py-1.5">
-              <dt className="flex min-h-9 items-center gap-1 text-sm">
-                Sign-off
-                <InfoTip label="About Sign-off">
-                  Added to the end of every draft Eido writes for you.
-                </InfoTip>
-              </dt>
-              <dd className="text-sm break-words whitespace-pre-wrap">
-                {profile.signature === "" ? (
-                  <span className="text-muted-foreground">None</span>
-                ) : (
-                  profile.signature
-                )}
-              </dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            Add your name and timezone.
-          </p>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function AssistantCard({
-  sendFrom,
-}: {
-  sendFrom: ProfilePageData["sendFrom"]
-}) {
-  return (
-    <Card role="group" aria-labelledby="profile-assistant">
-      <CardHeader>
-        <div className="flex items-center justify-between gap-3">
-          <h2
-            id="profile-assistant"
-            className="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
-          >
-            Assistant identity
-          </h2>
-          <Badge variant="outline">Read only</Badge>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <dl>
-          <Row
-            label="Sends as"
-            tip={{
-              label: "About Sends as",
-              text: "Invitations and drafts go out from this address through Proton Bridge.",
-            }}
-          >
-            {typeof sendFrom === "string" ? (
-              <span className="font-mono break-all">{sendFrom}</span>
-            ) : (
-              <span className="text-muted-foreground">
-                {sendFrom === null ? "Not configured" : "Unavailable"}
+                <Button
+                  variant="ghost"
+                  className={iconButton}
+                  aria-label={`Remove ${entry.address}`}
+                  disabled={removing !== null}
+                  onClick={() => void removeAddress(index)}
+                >
+                  <X aria-hidden className="size-4" />
+                </Button>
               </span>
-            )}
-          </Row>
-        </dl>
-      </CardContent>
-    </Card>
+            </ThingRow>
+          </li>
+        ))}
+      </ThingRows>
+      {removeFailed ? (
+        <ProblemLine>{FIELD_MESSAGES.generic}</ProblemLine>
+      ) : null}
+    </Group>
   )
 }
 
@@ -395,10 +322,9 @@ function DefaultEntityControl({
 
   if (defaultEntityId === undefined)
     return (
-      <div className="flex min-h-11 items-center justify-between gap-3">
-        <span className="text-sm">Default entity</span>
+      <ThingRow title="Default business">
         <span className="text-sm text-muted-foreground">Unavailable</span>
-      </div>
+      </ThingRow>
     )
 
   const current = saved === undefined ? defaultEntityId : saved
@@ -408,14 +334,17 @@ function DefaultEntityControl({
       ? "None"
       : (entities.find((entity) => entity.id === id)?.name ?? "None")
   return (
-    <div data-slot="default-entity" className="flex flex-col gap-1">
-      <div className="flex min-h-11 items-center justify-between gap-3">
-        <span id={labelId} className="flex items-center gap-1 text-sm">
-          Default entity
-          <InfoTip label="About Default entity">
-            Used for accounts that have no entity.
-          </InfoTip>
-        </span>
+    <div data-slot="default-entity">
+      <ThingRow
+        title={
+          <span className="flex items-center gap-1">
+            <span id={labelId}>Default business</span>
+            <InfoTip label="About Default business">
+              Used for accounts that belong to no business.
+            </InfoTip>
+          </span>
+        }
+      >
         <Select
           value={shown}
           disabled={saving !== null}
@@ -426,7 +355,7 @@ function DefaultEntityControl({
           <SelectTrigger
             aria-labelledby={labelId}
             aria-invalid={failed || undefined}
-            className="min-h-11 w-44"
+            className="min-h-11 max-w-44"
           >
             <SelectValue>{nameOf(shown)}</SelectValue>
           </SelectTrigger>
@@ -439,34 +368,30 @@ function DefaultEntityControl({
             ))}
           </SelectContent>
         </Select>
-      </div>
+      </ThingRow>
       <p role="status" data-slot="default-entity-status" className="sr-only">
         {saving !== null
-          ? "Saving default entity…"
+          ? "Saving default business…"
           : current === null
-            ? "No default entity"
-            : `Default entity: ${nameOf(current)}`}
+            ? "No default business"
+            : `Default business: ${nameOf(current)}`}
       </p>
       {failed ? (
-        <p
-          role="alert"
-          data-slot="default-entity-error"
-          className="text-sm text-destructive"
-        >
+        <ProblemLine data-slot="default-entity-error">
           {FIELD_MESSAGES.generic}
-        </p>
+        </ProblemLine>
       ) : null}
     </div>
   )
 }
 
-function EntitiesCard({
+function Businesses({
   data,
   onEdit,
   onChanged,
 }: {
   data: ProfilePageData
-  /** `null` adds an entity. */
+  /** `null` adds one. */
   onEdit: (entity: Entity | null) => void
   onChanged: () => void
 }) {
@@ -474,97 +399,173 @@ function EntitiesCard({
   const unassigned = rows.filter((row) => row.entityId === null)
   const { entities } = data
   return (
-    <Card role="group" aria-labelledby="profile-entities">
-      <CardHeader>
-        <div className="flex items-center justify-between gap-3">
-          <h2
-            id="profile-entities"
-            className="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
-          >
-            Entities
-          </h2>
-          <InfoTip label="About Entities">
-            The tag starts every calendar invitation and title for that entity.
-          </InfoTip>
-        </div>
-        {entities.length > 0 ? (
-          <DefaultEntityControl
-            key={String(data.defaultEntityId)}
-            entities={entities}
-            defaultEntityId={data.defaultEntityId}
-            onChanged={onChanged}
-          />
-        ) : null}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {entities.length === 0 ? (
-          <p
-            role="status"
-            data-slot="entities-status"
-            className="text-sm text-muted-foreground"
-          >
-            No entities yet.
-          </p>
-        ) : (
-          <>
-            <p role="status" data-slot="entities-status" className="sr-only">
-              {entities.length === 1
-                ? "1 entity"
-                : `${entities.length} entities`}
-            </p>
-            <ul className="flex flex-col">
-              {entities.map((entity) => (
-                <li
-                  key={entity.id}
-                  className="flex flex-col gap-2 border-b py-3 first:pt-0 last:border-b-0"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <h3 className="text-base font-semibold">{entity.name}</h3>
-                      <Badge variant="outline" className="font-mono">
-                        [{entity.tag}]
-                      </Badge>
-                    </div>
-                    <EditButton
-                      label={`Edit ${entity.name}`}
-                      onClick={() => onEdit(entity)}
-                    />
-                  </div>
+    <Group
+      title="Businesses"
+      action={
+        <Button
+          variant="outline"
+          className="min-h-11"
+          onClick={() => onEdit(null)}
+        >
+          <Plus aria-hidden />
+          Add business
+        </Button>
+      }
+    >
+      <p
+        role="status"
+        data-slot="entities-status"
+        className={
+          entities.length === 0 ? "text-sm text-muted-foreground" : "sr-only"
+        }
+      >
+        {businessCount(entities.length)}
+      </p>
+      {entities.length === 0 ? null : (
+        <ThingRows>
+          <li>
+            <DefaultBusiness data={data} onChanged={onChanged} />
+          </li>
+          {entities.map((entity) => (
+            <li key={entity.id}>
+              <ThingRow
+                title={
+                  <>
+                    {entity.name}{" "}
+                    <span className="font-mono text-sm text-muted-foreground">
+                      [{entity.tag}]
+                    </span>
+                  </>
+                }
+                detail={
                   <AccountChips
                     rows={rows.filter((row) => row.entityId === entity.id)}
                   />
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-        {unassigned.length > 0 ? (
-          <section
-            aria-label="Unassigned"
-            data-slot="unassigned"
-            className="flex flex-col gap-2"
-          >
-            <h3 className="text-sm font-semibold">Unassigned</h3>
-            <AccountChips rows={unassigned} />
-          </section>
-        ) : null}
-        <Button
-          variant="outline"
-          className="min-h-11 self-start"
-          onClick={() => onEdit(null)}
+                }
+              >
+                <EditButton
+                  label={`Edit ${entity.name}`}
+                  onClick={() => onEdit(entity)}
+                />
+              </ThingRow>
+            </li>
+          ))}
+        </ThingRows>
+      )}
+      {unassigned.length > 0 ? (
+        <section
+          aria-label="Accounts of no business"
+          data-slot="unassigned"
+          className="flex flex-col gap-2"
         >
-          Add entity
-        </Button>
-      </CardContent>
-    </Card>
+          <h4 className="text-sm font-medium">Accounts of no business</h4>
+          <AccountChips rows={unassigned} />
+        </section>
+      ) : null}
+    </Group>
+  )
+}
+
+function businessCount(count: number): string {
+  if (count === 0) return "No businesses yet."
+  return count === 1 ? "1 business" : `${count} businesses`
+}
+
+function DefaultBusiness({
+  data,
+  onChanged,
+}: {
+  data: ProfilePageData
+  onChanged: () => void
+}) {
+  return (
+    <DefaultEntityControl
+      key={String(data.defaultEntityId)}
+      entities={data.entities}
+      defaultEntityId={data.defaultEntityId}
+      onChanged={onChanged}
+    />
+  )
+}
+
+function CardRows({
+  data,
+  onEditProfile,
+  onChanged,
+}: {
+  data: ProfilePageData
+  onEditProfile: () => void
+  onChanged: () => void
+}) {
+  const { profile, entities } = data
+  const first = profile?.addresses[0]
+  return (
+    <>
+      {profile === null ? <NoProfile /> : null}
+      <ThingRows>
+        <YouRows data={data} />
+        {entities.length === 0 ? null : (
+          <li>
+            <DefaultBusiness data={data} onChanged={onChanged} />
+          </li>
+        )}
+        {first === undefined ? null : (
+          <li>
+            <ThingRow title="Email">
+              <span className={value}>
+                {first.address}
+                {profile !== null && profile.addresses.length > 1
+                  ? ` and ${profile.addresses.length - 1} more`
+                  : ""}
+              </span>
+            </ThingRow>
+          </li>
+        )}
+      </ThingRows>
+      <div className="flex flex-wrap items-center gap-2">
+        <EditYou data={data} onEdit={onEditProfile} />
+        <SignOut />
+      </div>
+      <OpenFull kind="you">Addresses and businesses</OpenFull>
+    </>
+  )
+}
+
+function NoProfile() {
+  return (
+    <p className="text-sm text-muted-foreground">
+      Add your name and time zone.
+    </p>
+  )
+}
+
+function EditYou({
+  data,
+  onEdit,
+}: {
+  data: ProfilePageData
+  onEdit: () => void
+}) {
+  return (
+    <Button
+      variant={data.profile ? "outline" : "default"}
+      className="min-h-11"
+      aria-label={data.profile ? "Edit you" : "Set up your profile"}
+      onClick={onEdit}
+    >
+      <Pencil aria-hidden />
+      {data.profile ? "Edit" : "Set up"}
+    </Button>
   )
 }
 
 function ProfileCards({
   data,
+  size,
   onChanged,
 }: {
   data: ProfilePageData
+  size: ThingSize
   onChanged: () => void
 }) {
   const [youOpen, setYouOpen] = React.useState(false)
@@ -572,37 +573,50 @@ function ProfileCards({
   const [entity, setEntity] = React.useState<Entity | null | undefined>(
     undefined
   )
-  const rows = accountRows(data.accounts, data.assignments)
+  const { profile } = data
+  const editYou = () => setYouOpen(true)
   return (
     <>
-      <div className="grid items-start gap-4 md:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-4">
-          <IdentityCard
-            displayName={data.profile?.displayName ?? null}
-            onEdit={() => setYouOpen(true)}
-          />
-          <PhoneAccountMenu />
-          <YouCard
-            data={data}
-            onEditProfile={() => setYouOpen(true)}
-            onAddress={setAddress}
-            onChanged={onChanged}
-          />
-          <AssistantCard sendFrom={data.sendFrom} />
+      {size === "card" ? (
+        <CardRows data={data} onEditProfile={editYou} onChanged={onChanged} />
+      ) : (
+        <div className="@container">
+          <div className="grid items-start gap-8 @2xl:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-8">
+              <Group
+                title="You"
+                action={<EditYou data={data} onEdit={editYou} />}
+              >
+                {profile === null ? <NoProfile /> : null}
+                <ThingRows>
+                  <YouRows data={data} />
+                  <SendsFrom accounts={data.sendsFrom} />
+                </ThingRows>
+              </Group>
+              {profile === null ? null : (
+                <Addresses
+                  profile={profile}
+                  onAddress={setAddress}
+                  onChanged={onChanged}
+                />
+              )}
+              <div>
+                <SignOut />
+              </div>
+            </div>
+            <Businesses data={data} onEdit={setEntity} onChanged={onChanged} />
+          </div>
         </div>
-        <div className="flex min-w-0 flex-col gap-4">
-          <EntitiesCard data={data} onEdit={setEntity} onChanged={onChanged} />
-        </div>
-      </div>
+      )}
       <YouDialog
         open={youOpen}
-        profile={data.profile}
+        profile={profile}
         onClose={() => setYouOpen(false)}
         onSaved={onChanged}
       />
-      {data.profile ? (
+      {profile ? (
         <AddressDialog
-          profile={data.profile}
+          profile={profile}
           target={address}
           onClose={() => setAddress(null)}
           onSaved={onChanged}
@@ -610,7 +624,7 @@ function ProfileCards({
       ) : null}
       <EntityDialog
         entity={entity}
-        rows={rows}
+        rows={accountRows(data.accounts, data.assignments)}
         accountsAvailable={data.accounts !== null}
         entities={data.entities}
         onClose={() => setEntity(undefined)}
@@ -622,49 +636,47 @@ function ProfileCards({
 
 function ProfileBody({
   state,
+  size = "full",
   onRetry,
   onChanged = () => undefined,
 }: {
   state: ProfileState
+  size?: ThingSize
   onRetry: () => void
   onChanged?: () => void
 }) {
   if (state.status === "loading")
     return (
       <>
-        <p role="status" className="sr-only">
-          Loading profile…
-        </p>
-        <ProfileSkeleton />
+        <LoadingRows label="Loading your profile…" count={4} />
+        <div>
+          <SignOut />
+        </div>
       </>
     )
   if (state.status === "unreachable")
     return (
       <>
-        <p role="alert" className="text-sm">
-          Could not reach the data store.
-        </p>
-        <Button
-          variant="outline"
-          onClick={onRetry}
-          className="min-h-11 self-start"
-        >
-          Retry
-        </Button>
+        <ReadProblem text="Couldn't load your profile." onRetry={onRetry} />
+        <div>
+          <SignOut />
+        </div>
       </>
     )
-  return <ProfileCards data={state.data} onChanged={onChanged} />
+  return <ProfileCards data={state.data} size={size} onChanged={onChanged} />
 }
 
-function ProfileView() {
-  const { state, retry, refresh } = useProfilePage()
+function ProfileView({ size = "full" }: { size?: ThingSize }) {
+  const { state, retry, saved } = useProfilePage()
   return (
-    <TooltipProvider>
-      <header className="flex flex-col gap-0.5">
-        <h1 className="text-xl font-semibold tracking-tight">Profile</h1>
-      </header>
-      <ProfileBody state={state} onRetry={retry} onChanged={refresh} />
-    </TooltipProvider>
+    <div className="flex flex-col gap-3">
+      <ProfileBody
+        state={state}
+        size={size}
+        onRetry={retry}
+        onChanged={saved}
+      />
+    </div>
   )
 }
 

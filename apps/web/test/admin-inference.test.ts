@@ -32,7 +32,9 @@ import {
   emptyRoutes,
   routes,
   routesPrepared,
+  sentRoutes,
 } from "./fixtures/inference"
+import { settingHash } from "./owner-gate"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -127,7 +129,7 @@ describe("Proton mail summaries", () => {
         strict
       ).provider
     ).toBe(
-      "OpenAI cannot serve digest.summarize. Pick another vendor or a provider on this Mac."
+      "OpenAI cannot take: Summaries. Pick another vendor or a provider on this Mac."
     )
     expect(
       bucketProblems(
@@ -169,13 +171,13 @@ describe("bucketProblems", () => {
     expect(
       bucketProblems(bucket({ name: "Private asks" }), others, capabilities)
         .name
-    ).toBe("Another bucket already has this name.")
+    ).toBe("Another route already has this name.")
   })
 
   it("needs a kind, and lets another bucket hold the same one", () => {
     expect(
       bucketProblems(bucket({ kinds: [] }), others, capabilities).kinds
-    ).toBe("Pick at least one task kind.")
+    ).toBe("Pick at least one kind of work.")
     expect(
       bucketProblems(
         bucket({ kinds: ["ask.plan", "ask.answer"] }),
@@ -249,7 +251,7 @@ describe("bucketProblems", () => {
         capabilities
       ).provider
     ).toBe(
-      "A vendor cannot serve propose.intents. Remove the kind or use a provider on this Mac."
+      "Stays on this Mac: Turning requests into steps. Remove it or use a provider on this Mac."
     )
     expect(
       bucketProblems(
@@ -283,9 +285,7 @@ describe("listProblem", () => {
     const many = [1, 2, 3, 4, 5].map((n) =>
       bucket({ key: `k${n}`, name: `B${n}`, kinds: [] })
     )
-    expect(listProblem(many, capabilities)).toBe(
-      "A list holds at most 4 buckets."
-    )
+    expect(listProblem(many, capabilities)).toBe("There is room for 4 routes.")
   })
 })
 
@@ -375,7 +375,7 @@ describe("summarize", () => {
         key: "new-x",
         name: "Fresh",
         status: "added",
-        detail: "Apple on-device · propose.intents",
+        detail: "Apple on-device · Turning requests into steps",
       },
       {
         key: "saved-1",
@@ -404,12 +404,24 @@ describe("summarize", () => {
     expect(row?.detail).toBe(
       [
         "Name Summaries → Digests",
-        "kinds extraction.fields added",
-        "kinds conversation.compact removed",
+        "Facts in documents added",
+        "Shortening long chats removed",
         "Max input 8000 → no limit",
-        "Provider Anthropic claude-example-1 → Anthropic claude-example-2",
+        "Provider Anthropic claude-example-1 through Headroom → Anthropic claude-example-2 through Headroom",
         "step 2 Local model added",
       ].join(" · ")
+    )
+  })
+
+  it("says that a vendor is no longer reached through Headroom", () => {
+    const { provider } = summaries
+    if (typeof provider === "string") throw new Error("expected a vendor")
+    const direct: DraftBucket = {
+      ...summaries,
+      provider: { ...provider, headroomProxy: false },
+    }
+    expect(changedRows(summarize([summaries], [direct]))[0]?.detail).toBe(
+      "Provider Anthropic claude-example-1 through Headroom → Anthropic claude-example-1"
     )
   })
 
@@ -517,7 +529,7 @@ describe("saveRoutes", () => {
   const wire = toRoutes(draft)
   const fields = [["Summaries", "Edited"]] as const
   /** Nothing saved before, so every bucket is new and takes the passkey. */
-  const none: DraftBucket[] = []
+  const none = emptyRoutes
 
   function stub(extra: Record<string, () => Response> = {}) {
     const gate = fakeGate({
@@ -526,7 +538,7 @@ describe("saveRoutes", () => {
           200,
           routesPrepared(
             // The gate answers with the list it was sent.
-            (call.body ?? emptyRoutes) as GateInferenceRoutes
+            sentRoutes(call.body)
           )
         ),
       "POST /inference/routes/complete": () => json(200, { saved: true }),
@@ -549,7 +561,10 @@ describe("saveRoutes", () => {
       "POST /inference/routes/prepare",
       "POST /inference/routes/complete",
     ])
-    expect(gate.calls[0]?.body).toStrictEqual(wire)
+    expect(gate.calls[0]?.body).toStrictEqual({
+      routes: wire,
+      replaces: settingHash(emptyRoutes),
+    })
     expect(gate.calls[1]?.body).toStrictEqual({
       routes: wire,
       authorization: {
@@ -560,7 +575,7 @@ describe("saveRoutes", () => {
     })
     expect(shown).toStrictEqual([
       {
-        action: "Replace the routing list with 3 buckets",
+        action: "Save 3 routes",
         fields,
         payloadHash: routesPrepared(wire).payloadHash,
       },
@@ -571,7 +586,7 @@ describe("saveRoutes", () => {
     stub()
     const { confirm, shown } = confirming()
     await saveRoutes(confirm, none, draft.slice(0, 1), fields)
-    expect(shown[0]?.action).toBe("Replace the routing list with 1 bucket")
+    expect(shown[0]?.action).toBe("Save 1 route")
   })
 
   it("signs nothing when the gate prepared another list", async () => {
@@ -582,8 +597,7 @@ describe("saveRoutes", () => {
     const { confirm, shown } = confirming()
     expect(await saveRoutes(confirm, none, draft, fields)).toStrictEqual({
       kind: "refused",
-      reason:
-        "the gate prepared a different list than asked, so nothing was signed",
+      reason: "eido prepared another list, so nothing was signed",
     })
     expect(shown).toStrictEqual([])
     expect(gate.calls.map((call) => call.path)).toStrictEqual([
@@ -602,7 +616,7 @@ describe("saveRoutes", () => {
     const { confirm } = confirming()
     expect(await saveRoutes(confirm, none, draft, fields)).toStrictEqual({
       kind: "refused",
-      reason: "Kind ask.plan cannot go to a vendor.",
+      reason: 'Kind "Planning a search" cannot go to a vendor.',
     })
   })
 
@@ -614,7 +628,7 @@ describe("saveRoutes", () => {
     const { confirm } = confirming()
     expect(await saveRoutes(confirm, none, draft, fields)).toStrictEqual({
       kind: "refused",
-      reason: "the passkey signature was refused",
+      reason: "your passkey was not accepted",
     })
   })
 
@@ -638,12 +652,12 @@ describe("saveRoutes", () => {
     })
   })
 
-  it("says the gate could not be reached", async () => {
+  it("says no answer from your Mac", async () => {
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("network")))
     const { confirm } = confirming()
     expect(await saveRoutes(confirm, none, draft, fields)).toStrictEqual({
       kind: "refused",
-      reason: "the gate could not be reached",
+      reason: "no answer from your Mac",
     })
   })
 
@@ -652,7 +666,7 @@ describe("saveRoutes", () => {
     const { confirm } = confirming()
     expect(await saveRoutes(confirm, none, draft, fields)).toStrictEqual({
       kind: "refused",
-      reason: "the gate's answer was not understood",
+      reason: "eido's answer could not be read",
     })
   })
 
@@ -662,13 +676,17 @@ describe("saveRoutes", () => {
     stubPasskey(passkey)
     const { confirm, shown } = confirming()
     const left = draft.slice(0, 2)
-    expect(await saveRoutes(confirm, draft, left, fields)).toStrictEqual({
+    expect(await saveRoutes(confirm, routes, left, fields)).toStrictEqual({
       kind: "saved",
     })
     expect(gate.calls).toMatchObject([
       {
         path: "/control/narrow",
-        body: { target: "inference-routes", value: toRoutes(left) },
+        body: {
+          target: "inference-routes",
+          value: toRoutes(left),
+          replaces: settingHash(routes),
+        },
       },
     ])
     expect(passkey).not.toHaveBeenCalled()
@@ -677,11 +695,12 @@ describe("saveRoutes", () => {
 
   it("asks for the passkey after all when the gate says it opens something", async () => {
     const gate = stub({
-      "POST /control/narrow": () => json(409, { code: "unknown" }),
+      "POST /control/narrow": () =>
+        json(409, { code: "opens_access", message: "opens" }),
     })
     const { confirm } = confirming()
     expect(
-      await saveRoutes(confirm, draft, draft.slice(0, 2), fields)
+      await saveRoutes(confirm, routes, draft.slice(0, 2), fields)
     ).toStrictEqual({ kind: "saved" })
     expect(gate.calls.map((call) => call.path)).toStrictEqual([
       "/control/narrow",
@@ -689,6 +708,26 @@ describe("saveRoutes", () => {
       "/inference/routes/complete",
     ])
   })
+
+  it.each([
+    ["to sign", "POST /inference/routes/prepare", none],
+    ["to take a route away", "POST /control/narrow", routes],
+  ])(
+    "saves nothing when another list is in force: %s",
+    async (_name, route, inForce) => {
+      const gate = stub({
+        [route]: () => json(409, { code: "stale", message: "changed" }),
+      })
+      const passkey = vi.fn(() => Promise.resolve(new FakeCredential()))
+      stubPasskey(passkey)
+      const { confirm } = confirming()
+      expect(
+        await saveRoutes(confirm, inForce, draft.slice(0, 2), fields)
+      ).toStrictEqual({ kind: "stale" })
+      expect(gate.calls).toHaveLength(1)
+      expect(passkey).not.toHaveBeenCalled()
+    }
+  )
 
   it("does not call a removal closed when it hands requests to a vendor below", () => {
     const [local, vendor] = [
@@ -785,7 +824,7 @@ describe("vendor keys", () => {
         action: "Remove the Anthropic key",
         fields: [
           ["Vendor", "Anthropic"],
-          ["Effect", "Deletes it from the gate's vault"],
+          ["Effect", "Deletes it from your Mac"],
         ],
       },
     ])
@@ -819,8 +858,7 @@ describe("vendor keys", () => {
     const { signed, shown } = confirming()
     expect(await setKey(signed, "anthropic", () => KEY)).toStrictEqual({
       kind: "refused",
-      reason:
-        "the gate prepared a different key change than asked, so nothing was signed",
+      reason: "eido prepared another key change, so nothing was signed",
     })
     expect(shown).toStrictEqual([])
   })
@@ -853,18 +891,18 @@ describe("vendor keys", () => {
     const { signed } = confirming()
     expect(await setKey(signed, "anthropic", () => KEY)).toStrictEqual({
       kind: "refused",
-      reason: "the gate could not be reached",
+      reason: "no answer from your Mac",
     })
   })
 })
 
 describe("notSaved", () => {
   it("states the reason and that the list is unchanged, with one full stop", () => {
-    expect(notSaved("the gate could not be reached")).toBe(
-      "Not saved: the gate could not be reached. The list is unchanged."
+    expect(notSaved("no answer from your Mac")).toBe(
+      "Not saved: no answer from your Mac. Nothing changed."
     )
     expect(notSaved("Kind ask.plan cannot go to a vendor.")).toBe(
-      "Not saved: Kind ask.plan cannot go to a vendor. The list is unchanged."
+      "Not saved: Kind ask.plan cannot go to a vendor. Nothing changed."
     )
   })
 })

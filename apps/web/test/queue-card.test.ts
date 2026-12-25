@@ -1,13 +1,5 @@
-import type { GateIntentHistory } from "@eido/schemas"
 import { describe, expect, test, vi } from "vitest"
-import {
-  buildCard,
-  historyRows,
-  swipeLabel,
-  swipeOutcome,
-  swipeStyle,
-  waitingSince,
-} from "../lib/queue/card"
+import { buildCard, swipeOutcome, swipeStyle } from "../lib/queue/card"
 
 describe("buildCard", () => {
   test("an email reply lists recipients first and the body as a block", () => {
@@ -23,7 +15,11 @@ describe("buildCard", () => {
     const card = buildCard("email.reply", payload)
     expect(card?.title).toBe("Reply to office@roofing.example.invalid")
     expect(card?.fields).toEqual([
-      { label: "To", value: "office@roofing.example.invalid" },
+      {
+        label: "To",
+        value: "office@roofing.example.invalid",
+        items: ["office@roofing.example.invalid"],
+      },
       { label: "Subject", value: "Re: Roof repair quote" },
       {
         label: "Message",
@@ -54,13 +50,11 @@ describe("buildCard", () => {
   )
 
   const account = (kind: string, top: Record<string, unknown>) =>
-    buildCard(
-      kind,
-      JSON.stringify({ kind, args: { to: ["a@example.invalid"] }, ...top })
-    )?.fields[0]
+    buildCard(kind, JSON.stringify({ kind, args: { subject: "Hi" }, ...top }))
+      ?.fields[0]
 
   test.each(["email.send", "email.draft", "email.reply", "email.forward"])(
-    "%s says first which account it is from",
+    "%s says which account it is from",
     (kind) => {
       expect(
         account(kind, { connector: "gmail", from: "owner@example.invalid" })
@@ -78,7 +72,7 @@ describe("buildCard", () => {
         label: "From",
         value: "Proton Mail",
       })
-      expect(account(kind, {})?.label).toBe("To")
+      expect(account(kind, {})?.label).toBe("Subject")
     }
   )
 
@@ -90,7 +84,10 @@ describe("buildCard", () => {
       label: "From",
       value: "+15550100",
     })
-    expect(account("email.archive", { connector: "gmail" })?.label).toBe("To")
+    expect(account("email.archive", { connector: "gmail" })).toEqual({
+      label: "Account",
+      value: "Gmail",
+    })
   })
 
   test("a message send shows the recipient first and the full text as a block", () => {
@@ -108,7 +105,7 @@ describe("buildCard", () => {
       })
     )
     expect(card?.heading).toBe("Messages · Send message")
-    expect(card?.title).toBe("Message to +15550100")
+    expect(card?.title).toBe("Text to +15550100")
     expect(card?.fields).toEqual([
       { label: "To", value: "+15550100" },
       { label: "Message", value: text, block: true },
@@ -139,11 +136,84 @@ describe("buildCard", () => {
       })
     )
     expect(card?.fields.map((f) => f.label)).toEqual([
-      "Folder",
-      "Path",
-      "Move to",
+      "Now",
+      "Becomes",
+      "In",
       "extra",
     ])
+  })
+
+  test("what stands beside the arguments is shown too, under its own name", () => {
+    const fields = buildCard(
+      "email.archive",
+      JSON.stringify({
+        kind: "email.archive",
+        sensitivity: "sensitive",
+        recipientDomains: "none",
+        priority: 2,
+        args: { messageIds: ["m-1"] },
+      })
+    )?.fields
+    expect(fields?.map(({ label, value }) => [label, value])).toEqual([
+      ["Messages", "m-1"],
+      ["Marked", "Sensitive"],
+      ["recipientDomains", "none"],
+      ["priority", "2"],
+    ])
+  })
+
+  test("arguments that are not an object are shown as they came", () => {
+    expect(
+      buildCard(
+        "lights.dim",
+        JSON.stringify({ kind: "lights.dim", args: [40] })
+      )?.fields
+    ).toEqual([{ label: "args", value: "40" }])
+  })
+
+  const attached = (attachments: unknown) =>
+    buildCard(
+      "email.send",
+      JSON.stringify({ kind: "email.send", args: { attachments } })
+    )?.fields
+
+  test("files are a row each, with all that the payload says of them", () => {
+    expect(
+      attached([
+        {
+          name: "a.pdf",
+          mime: "application/pdf",
+          size: 2400,
+          documentId: "d1",
+        },
+        { name: "b.txt" },
+      ])
+    ).toEqual([
+      {
+        label: "Files",
+        value: "a.pdf, b.txt",
+        files: [
+          {
+            name: "a.pdf",
+            mime: "application/pdf",
+            size: 2400,
+            documentId: "d1",
+          },
+          { name: "b.txt" },
+        ],
+      },
+    ])
+  })
+
+  test("a file that says more than a row can show stays raw, so nothing is dropped", () => {
+    expect(attached([{ name: "a.pdf", inline: true }])).toEqual([
+      { label: "attachments", value: '{"name":"a.pdf","inline":true}' },
+    ])
+    expect(attached([{ size: 3 }])?.[0]?.value).toBe('{"size":3}')
+    expect(attached(["a.pdf"])?.[0]).toEqual({
+      label: "attachments",
+      value: "a.pdf",
+    })
   })
 
   test("text that is not an intent payload gives no card", () => {
@@ -224,10 +294,11 @@ test("restoring mail shows the labels each message gets back", () => {
       },
     })
   )
-  expect(view?.title).toBe("Restore from trash 2 message(s)")
+  expect(view?.title).toBe("Restore 2 messages from trash")
   expect(view?.fields[1]).toEqual({
     label: "Labels to restore",
-    value: "INBOX, Work; INBOX",
+    value: "m1: INBOX, Work, m2: INBOX",
+    items: ["m1: INBOX, Work", "m2: INBOX"],
   })
 })
 
@@ -246,11 +317,7 @@ describe("readable values", () => {
         end: "2026-12-24T00:00:00Z",
         allDay: true,
       })
-    ).toEqual({
-      Starts: "Wed, Dec 23, 2026",
-      Ends: "Wed, Dec 23, 2026",
-      "All day": "Yes",
-    })
+    ).toEqual({ When: "Wed, Dec 23, 2026, all day" })
   })
 
   test("an all-day invitation's end date is already its last day, and no guests reads None", () => {
@@ -262,11 +329,39 @@ describe("readable values", () => {
         guests: [],
       })
     ).toEqual({
-      Starts: "Wed, Dec 23, 2026",
-      Ends: "Thu, Dec 24, 2026",
-      "All day": "Yes",
-      Guests: "None",
+      When: "Wed, Dec 23 to Thu, Dec 24, 2026, all day",
+      Invites: "None",
     })
+  })
+
+  test("an event that ends before it starts, or lacks an end, keeps each field as it was sent", () => {
+    vi.stubEnv("TZ", "UTC")
+    try {
+      const shown = fields("calendar.edit", {
+        start: "2026-12-23T10:00:00Z",
+        end: "2026-12-23T09:00:00Z",
+        allDay: false,
+      })
+      expect(
+        Object.entries(shown).map(([label, value]) => [
+          label,
+          value.replace(/\s/g, " "),
+        ])
+      ).toEqual([
+        ["Starts", "Wed, Dec 23, 2026, 10:00 AM UTC"],
+        ["Ends", "Wed, Dec 23, 2026, 9:00 AM UTC"],
+        ["All day", "No"],
+      ])
+      expect(
+        Object.keys(fields("calendar.edit", { start: "2026-12-23T10:00:00Z" }))
+      ).toEqual(["Starts"])
+      expect(fields("calendar.edit", { start: "soon", end: "later" })).toEqual({
+        Starts: "soon",
+        Ends: "later",
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   test("a time is shown in the device's zone, with the zone named", () => {
@@ -287,118 +382,6 @@ describe("readable values", () => {
     expect(fields("apple.reminder_create", { due: "soon" })).toEqual({
       Due: "soon",
     })
-  })
-})
-
-describe("waitingSince", () => {
-  const history: GateIntentHistory = {
-    intentId: "i",
-    entries: [
-      {
-        at: "2026-10-01T10:00:00.000Z",
-        from: null,
-        to: "proposed",
-        actor: "data-plane",
-      },
-      {
-        at: "2026-10-01T10:05:00.000Z",
-        from: "proposed",
-        to: "pending",
-        actor: "policy",
-      },
-    ],
-  }
-  test("starts at the pending entry, not the proposal", () => {
-    expect(waitingSince(history, "2026-09-30T00:00:00.000Z")).toBe(
-      "2026-10-01T10:05:00.000Z"
-    )
-  })
-  test("falls back to the creation time without history", () => {
-    expect(waitingSince(undefined, "2026-09-30T00:00:00.000Z")).toBe(
-      "2026-09-30T00:00:00.000Z"
-    )
-  })
-})
-
-describe("historyRows", () => {
-  test("keeps the gate's order and names an undo", () => {
-    const rows = historyRows(
-      {
-        intentId: "i",
-        entries: [
-          {
-            at: "2026-10-01T10:00:00.000Z",
-            from: null,
-            to: "proposed",
-            actor: "data-plane",
-          },
-          {
-            at: "2026-10-01T11:00:00.000Z",
-            from: "executed",
-            to: "executed",
-            actor: "approver",
-            reason: "undone",
-          },
-        ],
-      },
-      (iso) => `t:${iso}`
-    )
-    expect(rows.map((r) => [r.change, r.actor])).toEqual([
-      ["proposed", "Agent"],
-      ["undone", "You"],
-    ])
-    expect(rows[1]?.reason).toBe("undone")
-  })
-})
-
-describe("historyRows edited from", () => {
-  const entries = [
-    {
-      at: "2026-10-01T10:00:00.000Z",
-      from: null,
-      to: "proposed",
-      actor: "approver",
-      reason: "edited",
-    },
-    {
-      at: "2026-10-01T10:00:01.000Z",
-      from: "proposed",
-      to: "pending",
-      actor: "policy",
-    },
-  ] as const
-  const history = { intentId: "new", entries: [...entries] }
-  const format = (iso: string) => iso
-
-  test("the creating entry names the original intent", () => {
-    const rows = historyRows(history, format, "orig-1")
-    expect(rows.map((r) => r.reason)).toEqual(["edited from orig-1", undefined])
-  })
-
-  test("without an original id the gate's reason shows unchanged", () => {
-    expect(historyRows(history, format)[0]?.reason).toBe("edited")
-  })
-
-  test("the original's own rejected-as-edited entry keeps its reason", () => {
-    const original = {
-      intentId: "orig-1",
-      entries: [
-        {
-          at: "2026-10-01T09:00:00.000Z",
-          from: "pending",
-          to: "rejected",
-          actor: "approver",
-          reason: "edited",
-        },
-      ],
-    } as const
-    expect(
-      historyRows(
-        { ...original, entries: [...original.entries] },
-        format,
-        "x"
-      )[0]?.reason
-    ).toBe("edited")
   })
 })
 
@@ -436,40 +419,59 @@ describe("swipe", () => {
   ] as const)("a drag of %i px is %s", (dx, outcome) => {
     expect(swipeOutcome(dx)).toBe(outcome)
   })
-  test.each([
-    [39, null],
-    [40, "Approve"],
-    [-40, "Reject"],
-  ] as const)("the label at %i px is %s", (dx, label) => {
-    expect(swipeLabel(dx)).toBe(label)
-  })
 })
 
 describe("card titles", () => {
   const cases: [string, Record<string, unknown>, string][] = [
     ["email.send", { to: ["a@x.invalid"] }, "Email to a@x.invalid"],
     ["email.send", {}, "Email"],
-    ["email.draft", { to: ["a@x.invalid"] }, "Email to a@x.invalid"],
+    ["email.draft", { to: ["a@x.invalid"] }, "Draft to a@x.invalid"],
+    ["email.draft", {}, "Draft"],
     ["email.reply", {}, "Reply"],
     ["email.forward", { to: ["a@x.invalid"] }, "Forward to a@x.invalid"],
     ["email.forward", {}, "Forward"],
-    ["email.archive", { messageIds: ["1", "2"] }, "Archive 2 message(s)"],
-    ["calendar.create", { title: "Lunch" }, "Create event: Lunch"],
-    ["calendar.create", {}, "Create event"],
-    ["calendar.edit", { title: "Lunch" }, "Change event: Lunch"],
-    ["calendar.edit", {}, "Change event"],
-    ["apple.event_create", { title: "Lunch" }, "Create event: Lunch"],
-    ["apple.event_update", { title: "Lunch" }, "Change event: Lunch"],
-    ["apple.reminder_create", { title: "Call" }, "Create reminder: Call"],
     [
-      "apple.reminder_complete",
-      { id: "r" },
-      "Apple Reminders · Complete reminder",
+      "email.send",
+      { to: ["a@x.invalid", "b@x.invalid", "c@x.invalid"] },
+      "Email to a@x.invalid and 2 more",
     ],
+    // Copies counted, as in the row over the card.
+    [
+      "email.reply",
+      { to: ["a@x.invalid"], cc: ["b@x.invalid"], bcc: ["c@x.invalid"] },
+      "Reply to a@x.invalid and 2 more",
+    ],
+    ["email.draft", { cc: ["b@x.invalid"] }, "Draft to b@x.invalid"],
+    ["email.label", { messageIds: ["1"] }, "Label 1 message"],
+    ["email.archive", { messageIds: ["1", "2"] }, "Archive 2 messages"],
+    [
+      "email.markRead",
+      { messageIds: ["1"], read: true },
+      "Mark 1 message read",
+    ],
+    [
+      "email.markRead",
+      { messageIds: ["1"], read: false },
+      "Mark 1 message unread",
+    ],
+    ["email.trash", { messageIds: ["1"] }, "Move 1 message to trash"],
+    ["calendar.create", { title: "Lunch" }, "Lunch"],
+    ["calendar.create", {}, "Send invitation"],
+    ["calendar.edit", { title: "Lunch" }, "Lunch"],
+    ["calendar.edit", {}, "Change event"],
+    ["apple.event_create", { title: "Lunch" }, "Lunch"],
+    ["apple.event_update", {}, "Change event"],
+    ["apple.reminder_create", { title: "Call" }, "Call"],
+    ["apple.reminder_complete", { id: "r" }, "Complete reminder"],
     ["calendar.delete", { eventUid: "u" }, "Cancel event"],
-    ["reminder.create", { title: "Call" }, "Create reminder: Call"],
+    ["reminder.create", { title: "Call" }, "Call"],
     ["reminder.create", {}, "Create reminder"],
-    ["file.rename", { path: "a", newName: "b" }, "Files · Rename file"],
+    ["file.create", { path: "x/a.txt" }, "Create a.txt"],
+    ["file.rename", { path: "x/a.txt", newName: "b" }, "Rename a.txt"],
+    ["file.move", { path: "a.txt", toPath: "x/a.txt" }, "Move a.txt"],
+    ["file.delete", { path: "x/a.txt" }, "Move a.txt to trash"],
+    ["file.delete", {}, "Move a file to trash"],
+    ["confirm.field", { field: "due_date" }, "Confirm due date"],
     ["mystery.kind", { subject: "Hi" }, "Hi"],
   ]
   test.each(cases)("%s %j is titled %s", (kind, args, title) => {
@@ -486,7 +488,7 @@ describe("card titles", () => {
     )
     expect(card?.fields).toEqual([
       { label: "All day", value: "Yes" },
-      { label: "Guests", value: "a, b" },
+      { label: "Invites", value: "a, b", items: ["a", "b"] },
       { label: "count", value: "2" },
       { label: "nested", value: '{"k":1}' },
     ])
@@ -494,7 +496,7 @@ describe("card titles", () => {
   })
 })
 
-test("each domain an email goes to is named beside its recipients, with how Eido counts it", () => {
+test("each domain an email goes to is named beside its recipients, with how eido counts it", () => {
   const view = buildCard(
     "email.send",
     JSON.stringify({
@@ -510,11 +512,37 @@ test("each domain an email goes to is named beside its recipients, with how Eido
     })
   )
   expect(view?.fields.map(({ label, value }) => [label, value])).toEqual([
+    ["To", "ada@example.com · Business"],
+    // Every domain that stands beside no address is still in view.
+    ["Domains", "gmail.com: Personal, example.org: Personal"],
     ["From", "owner@example.invalid (Gmail)"],
-    ["To", "ada@example.com"],
-    ["Domain", "example.com: Business"],
-    ["Domain", "gmail.com: Personal"],
-    ["Domain", "example.org: Personal"],
+    ["Subject", "Hi"],
+    ["Message", "Hello"],
+  ])
+})
+
+test("a domain whose addresses are folded away keeps a row of its own, what makes it wait first", () => {
+  const to = Array.from({ length: 6 }, (_, n) => `p${String(n)}@example.com`)
+  const fields = (rest: object) =>
+    buildCard(
+      "email.send",
+      JSON.stringify({
+        kind: "email.send",
+        recipientDomains: [
+          { domain: "example.com", kind: "business" },
+          { domain: "gmail.com", kind: "provider" },
+        ],
+        args: { subject: "Hi", body: "Hello", ...rest },
+      })
+    )?.fields.map(({ label, value }) => [label, value])
+  expect(fields({ to: [...to, "kai@gmail.com"] })?.[1]).toEqual([
+    "Domain",
+    "gmail.com: Personal",
+  ])
+  // Written another way it is the same domain; the kind stands beside each address.
+  expect(fields({ to: ["a@Example.com"], cc: ["kai@gmail.com"] })).toEqual([
+    ["To", "a@Example.com · Business"],
+    ["Cc", "kai@gmail.com · Personal"],
     ["Subject", "Hi"],
     ["Message", "Hello"],
   ])

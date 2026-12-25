@@ -55,19 +55,22 @@ var SENSITIVE_SEGMENTS = [
 ]
 
 var NETWORK_ONLY_PATHS = ["/healthz", "/sw.js", "/sw-routing.js"]
-var APPROVAL_QUEUE_URL = "/queue"
-var PUSH_TITLE = "Eido approval queue"
+// Each alert opens one card of the chat, or the sign-in page. The kinds are named in lib/things.ts.
+var APPROVAL_QUEUE_URL = "/?open=waiting"
+var PUSH_TITLE = "Waiting for you"
 var SIGN_IN_URL = "/unlock"
-var RECOVERY_TITLE = "Eido recovery started"
-var ACTIVITY_URL = "/activity"
-var EXECUTION_TITLE = "Eido"
-var CONNECTORS_URL = "/connectors"
-var CONNECTOR_TITLE = "Eido"
-var CONNECTOR_BODY = "A connector stopped and needs you. Tap to fix it."
-// Many changes made without asking (ADR 0023): who made them, by the party's id, and where. The page
-// the alert opens shows that run in Activity, where Undo and Stop are.
-var CHANGES_TITLE = "Eido"
-var CHANGES_PARTIES = { eido: "Eido", claude: "Claude" }
+var RECOVERY_TITLE = "eido recovery started"
+var ACTIVITY_URL = "/?open=done"
+var EXECUTION_TITLE = "eido"
+var CONNECTORS_URL = "/?open=connections"
+var CONNECTOR_TITLE = "eido"
+var CONNECTOR_BODY = "A connection stopped. Tap to fix it."
+// The addresses a tapped alert may open, with those of a run. Any other opens what waits.
+var ALERT_URLS = [APPROVAL_QUEUE_URL, ACTIVITY_URL, CONNECTORS_URL, SIGN_IN_URL]
+// Many changes made without asking (ADR 0023): who made them, by the party's id, and where. The
+// alert opens that run in what eido did, where Undo and Stop are.
+var CHANGES_TITLE = "eido"
+var CHANGES_PARTIES = { eido: "eido", claude: "Claude" }
 var CHANGES_AREAS = {
   email: "emails",
   texts: "texts",
@@ -77,7 +80,7 @@ var CHANGES_AREAS = {
   todos: "to-dos",
 }
 var RUN_ID = /^[A-Za-z0-9-]{1,64}$/
-var ACTIVITY_RUN_URL = /^\/activity\?run=[A-Za-z0-9-]{1,64}$/
+var RUN_URL = /^\/\?open=done&run=[A-Za-z0-9-]{1,64}$/
 // One tag per type of push, so a new alert takes the place of the last one of its type. The app
 // closes the queue's by its tag (lib/queue/app-badge.ts names the same one).
 var QUEUE_TAG = "eido-queue"
@@ -88,7 +91,7 @@ var CHANGES_TAG = "eido-changes"
 var PROBE_TAG = "eido-probe"
 // The measurement probe (#40) is a push like any other: iOS may revoke a subscription whose
 // pushes show nothing, so it shows this fixed line and logs a receipt.
-var PROBE_TITLE = "Eido push check"
+var PROBE_TITLE = "eido alert check"
 var PROBE_ID = /^[A-Za-z0-9-]{1,64}$/
 var RECEIPTS_URL = "/api/gate/push/receipts"
 // The service worker cannot import tracedFetch; these mirror TRACE_HEADER and newTraceId in
@@ -135,6 +138,23 @@ function classifyRequest(request) {
   return "network-only"
 }
 
+/**
+ * The key a page load is kept under. The chat is one page whatever its address asks it to open, so
+ * it is kept once, under "/", and no address with what the owner looked at is stored.
+ */
+function pageCacheKey(url) {
+  var parsed = new URL(url)
+  return parsed.pathname === "/" ? "/" : url
+}
+
+/** The address a tapped alert opens. */
+function alertTarget(url) {
+  var known =
+    typeof url === "string" &&
+    (ALERT_URLS.indexOf(url) !== -1 || RUN_URL.test(url))
+  return known ? url : APPROVAL_QUEUE_URL
+}
+
 /** Only complete, same-origin, cacheable responses are stored. */
 function isCacheableResponse(response) {
   if (response.status !== 200 || response.type !== "basic") return false
@@ -146,10 +166,10 @@ function isCacheableResponse(response) {
  * pending-count shape {v:1,pending}, the recovery alert {v:1,recovery:"started"}, the
  * execution alert {v:1,execution:"refused"|"failed"|"unknown"} or the stopped connector alert
  * {v:1,connector:"stopped"}, or many changes {v:1,changes,party,area?,run}. Any other shape
- * returns null. The recovery alert has a fixed
- * title, no body, and opens the sign-in page. The execution alert has fixed copy per outcome
- * and opens the activity page. The connector alert has fixed copy and opens the connectors
- * page. Only the pending count sets `badge`, the number for the app's icon.
+ * returns null. The recovery alert has a fixed title, no body, and opens the sign-in page. The
+ * execution alert has fixed copy per outcome and opens what eido did. The connector alert has fixed
+ * copy and opens the connections. The one about many changes opens that run. Only the pending count
+ * sets `badge`, the number for the app's icon.
  */
 function notificationForPush(payload) {
   var message
@@ -223,10 +243,7 @@ function notificationForPush(payload) {
   return {
     title: PUSH_TITLE,
     body:
-      message.pending +
-      (message.pending === 1
-        ? " approval is waiting for your review."
-        : " approvals are waiting for your review."),
+      message.pending + (message.pending === 1 ? " approval" : " approvals"),
     url: APPROVAL_QUEUE_URL,
     tag: QUEUE_TAG,
     badge: message.pending,
@@ -259,7 +276,7 @@ function notificationForChanges(message) {
   return {
     title: CHANGES_TITLE,
     body: CHANGES_PARTIES[message.party] + did + " in the last 10 minutes.",
-    url: ACTIVITY_URL + "?run=" + message.run,
+    url: ACTIVITY_URL + "&run=" + message.run,
     tag: CHANGES_TAG,
   }
 }

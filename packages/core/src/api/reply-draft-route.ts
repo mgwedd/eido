@@ -131,7 +131,7 @@ function readObligation(db: DatabaseSync, id: number): Obligation | undefined {
 }
 
 export function activityHref(intentId: string): string {
-  return `/activity?intent=${encodeURIComponent(intentId)}`
+  return `/?open=done&intent=${encodeURIComponent(intentId)}`
 }
 
 type NoDraft = Extract<ReplyDraftResult, { ok: false }>

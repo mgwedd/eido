@@ -30,12 +30,12 @@ const ready = (more: "idle" | "loading" | "error"): List => ({
   more,
 })
 
-describeStates("Activity list", [
+describeStates("What eido did: the record", [
   {
     state: "loading",
     render: list({ status: "loading" }),
     role: "status",
-    message: "Loading activity…",
+    message: "Loading what eido did…",
   },
   {
     state: "empty",
@@ -47,7 +47,7 @@ describeStates("Activity list", [
       more: "idle",
     }),
     role: "status",
-    message: "Nothing done yet. Turn on Show reads to see what Eido looked at.",
+    message: "Nothing done yet.",
   },
   {
     state: "empty with reads shown",
@@ -67,7 +67,7 @@ describeStates("Activity list", [
       />
     ),
     role: "status",
-    message: "No activity yet.",
+    message: "Nothing yet.",
   },
   {
     state: "loaded",
@@ -85,80 +85,86 @@ describeStates("Activity list", [
     state: "load more failed",
     render: list(ready("error")),
     role: "alert",
-    message: "Could not load more entries.",
+    message: "Couldn't load more.",
   },
   {
     state: "error",
     render: list({ status: "error" }),
     role: "alert",
-    message: "Could not read the audit log.",
+    message: "Couldn't load what eido did.",
   },
   {
     state: "offline",
     render: list({ status: "offline" }),
-    role: "status",
-    message: "Offline. Activity is not stored on this device.",
+    role: "alert",
+    message: "Offline. What eido did is not kept on this device.",
   },
 ])
 
-describeStates("Activity chain banner", [
+describeStates("What eido did: checking the record", [
   {
     state: "verifying",
     render: chain({ status: "loading" }),
     role: "status",
-    message: "Verifying audit chain…",
+    message: "Checking the record…",
   },
   {
     state: "verified",
     render: chain({ status: "ready", chain: chainOk }),
     role: "status",
-    message: "Audit chain verified · 1286 entries",
+    message: "The record is complete and unaltered, 1286 entries",
   },
   {
     state: "broken",
     render: chain({ status: "ready", chain: chainBroken }),
     role: "alert",
     message:
-      "Audit chain broken at entry 1207. Log entries after this point cannot be trusted.",
+      "The record is broken at entry 1207. What comes after it can't be trusted.",
   },
   {
     state: "unavailable",
     render: chain({ status: "error" }),
     role: "status",
-    message: "Chain status unavailable",
+    message: "Couldn't check the record",
   },
   {
     state: "unreachable",
     render: chain({ status: "offline" }),
     role: "status",
-    message: "Chain status unavailable",
+    message: "Couldn't check the record",
   },
 ])
 
-describeStates("Intent history", [
+describeStates("What eido did: every step", [
   {
     state: "loading",
     render: hist({ status: "loading" }),
     role: "status",
-    message: "Loading history…",
+    message: "Loading every step…",
   },
   {
     state: "empty",
     render: hist({ status: "ready", entries: [] }),
     role: "status",
-    message: "No history recorded",
+    message: "No steps recorded.",
   },
   {
     state: "entries",
     render: hist({ status: "ready", entries: history.entries }),
     role: "status",
-    message: "2 history entries",
+    message: "2 steps",
   },
   {
     state: "error",
     render: hist({ status: "error" }),
     role: "alert",
-    message: "Could not read this intent's history.",
+    message: "Couldn't load the steps.",
+  },
+  {
+    state: "offline",
+    render: hist({ status: "offline" }),
+    role: "alert",
+    message: "Offline. The steps are not kept on this device.",
   },
 ])
 

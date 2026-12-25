@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { createHash } from "node:crypto"
+import { act } from "react"
 import { afterEach, vi } from "vitest"
 import { QueueView } from "../components/queue-view"
 import { mailPayload, mailPrepared, mailQueued } from "./fixtures/queue"
@@ -92,9 +93,16 @@ const render = (gate?: Gate) => () => {
 const approveButton = (container: HTMLElement) =>
   [...container.querySelectorAll("article button")].find(
     (button) =>
-      button.textContent?.startsWith("Approve") &&
-      !button.hasAttribute("disabled")
+      button.textContent?.startsWith("Send") && !button.hasAttribute("disabled")
   )
+
+function trigger(container: HTMLElement, text: string): HTMLElement {
+  const button = [
+    ...container.querySelectorAll<HTMLElement>("article button"),
+  ].find((candidate) => candidate.textContent?.startsWith(text))
+  if (button === undefined) throw new Error(`no "${text}" button`)
+  return button
+}
 
 const waitForApprove = (container: HTMLElement) =>
   waitUntil(
@@ -102,10 +110,10 @@ const waitForApprove = (container: HTMLElement) =>
     "approval card did not finish loading"
   )
 
-/** Clicks Approve. The card is loaded by `settle`; `describeStates` runs this inside `act` and flushes the stubbed passkey outcome after it. */
+/** Clicks Send. The card is loaded by `settle`; `describeStates` runs this inside `act` and flushes the stubbed passkey outcome after it. */
 function sign(container: HTMLElement): Promise<void> {
   const button = approveButton(container)
-  if (!(button instanceof HTMLElement)) throw new Error("no Approve button")
+  if (!(button instanceof HTMLElement)) throw new Error("no Send button")
   button.click()
   return Promise.resolve()
 }
@@ -130,43 +138,47 @@ describeStates("Queue", [
     state: "loading",
     render: render({ intents: "never" }),
     role: "status",
-    message: "Loading the queue…",
+    message: "Loading what waits for you…",
   },
   {
     state: "empty",
     render: render({ intents: "none" }),
-    settle: waitForRegion('p[role="status"][tabindex="-1"]'),
+    settle: waitForRegion('[tabindex="-1"] > [role="status"]'),
     role: "status",
-    selector: 'p[role="status"][tabindex="-1"]',
-    message: "Queue clear. Every decision is in Activity.",
+    selector: '[tabindex="-1"] > [role="status"]',
+    message: "Nothing is waiting",
   },
   {
     state: "gate unreachable",
     render: render({ intents: "unreachable" }),
     settle: waitForRegion('[role="alert"]'),
     role: "alert",
-    message: "Couldn't load the queue.",
+    message: "Couldn't load what waits for you.",
   },
   {
     state: "payload failed",
     render: render({ payload: "failed" }),
     settle: waitForRegion('[role="alert"]'),
     role: "alert",
-    message: "Could not load this change.",
+    message: "Couldn't read what it would do.",
   },
   {
     state: "payload hash mismatch",
     render: render({ payload: "hash-mismatch" }),
     settle: waitForRegion('[role="alert"]'),
     role: "alert",
-    message: "This does not match what Eido stored. Nothing was done.",
+    message: "This does not match what eido stored. Nothing was done.",
   },
   {
     state: "history failed",
     render: render({ history: "failed" }),
-    settle: waitForApprove,
+    settle: async (container) => {
+      await waitForApprove(container)
+      act(() => trigger(container, "You asked").click())
+      await waitForRegion('[role="alert"]')(container)
+    },
     role: "alert",
-    message: "Could not load history from the audit log.",
+    message: "Couldn't load the history.",
   },
   {
     state: "signing",
@@ -178,7 +190,7 @@ describeStates("Queue", [
     message: "Waiting for your passkey",
   },
   {
-    state: "signing cancelled",
+    state: "passkey cancelled",
     render: withPasskey(refused("cancelled", "The prompt was dismissed.")),
     settle: waitForApprove,
     interact: sign,
@@ -197,12 +209,16 @@ describeStates("Queue", [
   },
   {
     state: "approved",
-    render: withPasskey(() => Promise.resolve({ ok: true, value: {} })),
+    render: () => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      vi.setSystemTime(new Date(2026, 9, 18, 9, 5))
+      return withPasskey(() => Promise.resolve({ ok: true, value: {} }))()
+    },
     settle: waitForApprove,
     interact: sign,
     role: "status",
-    selector: "header + [role=status]",
-    message: "Approved",
+    selector: "[data-decided] [role=status]",
+    message: "Approved, 9:05 AM",
   },
   {
     state: "already decided",
@@ -210,7 +226,7 @@ describeStates("Queue", [
     settle: waitForApprove,
     interact: sign,
     role: "status",
-    selector: "header + [role=status]",
+    selector: "[data-decided] [role=status]",
     message: "Already decided",
   },
   {
@@ -221,10 +237,10 @@ describeStates("Queue", [
       vi.setSystemTime(new Date(2026, 9, 18, 9, 5))
       return render()()
     },
-    settle: waitForRegion("[data-slot=alert][role=status]"),
+    settle: waitForRegion("[data-card-keys] > [data-slot=trace-line]"),
     role: "status",
-    selector: "[data-slot=alert][role=status]",
+    selector: "[data-card-keys] > [data-slot=trace-line]",
     message:
-      "Offline. Approvals need a connection. Cards below were loaded at 09:05 and can’t be approved until the Mac is reachable.",
+      "Can't reach your Mac, so nothing here can be approved. This is from 9:05 AM.",
   },
 ])

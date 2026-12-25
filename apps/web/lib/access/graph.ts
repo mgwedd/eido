@@ -9,6 +9,8 @@ export type Heading = { text: string; x: number; y: number }
 export type GraphLayout = {
   /** Too narrow for icons and for parties stepped by how far outside they are. */
   small: boolean
+  /** Too narrow for two sides: the parties stand in a row over one column of things. */
+  stacked: boolean
   height: number
   boxes: ReadonlyMap<string, Box>
   headings: readonly Heading[]
@@ -17,11 +19,13 @@ export type GraphLayout = {
 }
 
 /**
- * Below this width the graph uses its small layout, and below the next a plain list stands in for
- * it. Both are for text of the usual size: larger text needs more room, so they grow with it.
+ * Below this width the graph uses its small layout, below the next it is stacked, and below the
+ * last a plain list stands in for it. All are for text of the usual size: larger text needs more
+ * room, so they grow with it.
  */
 const SMALL_WIDTH = 560
-export const LIST_WIDTH = 400
+export const STACKED_WIDTH = 350
+export const LIST_WIDTH = 264
 
 /** How wide and high the target of a line's end is. It lies beside its node and never on it. */
 export const PORT = 44
@@ -32,6 +36,65 @@ const ZONES: readonly { zone: AccessZone; name: string; step: number }[] = [
   { zone: "outside", name: "Outside", step: 0 },
 ]
 
+/** The stacked layout: its margin, and the room its lines have beside the column. */
+const SIDE = 10
+const LANES = 34
+const BEND = 6
+/** What an arrow and its ring take, before a thing and under a party. */
+const ARROW = 20
+const GUTTER = SIDE + LANES + BEND + ARROW
+const PARTY_TOP = 4
+const PARTY_MIN = 80
+const PARTY_GAP = 8
+
+/** Whether a row holds every party; if not, the list says it better. */
+export const fitsStacked = (
+  width: number,
+  scale: number,
+  parties: number
+): boolean =>
+  width >= LIST_WIDTH * scale &&
+  width - 2 * SIDE >= parties * (PARTY_MIN * scale + PARTY_GAP) - PARTY_GAP
+
+/** One column under the parties, with a gap before the senders and topics. */
+function stackedLayout(
+  width: number,
+  scale: number,
+  areas: readonly string[],
+  groups: readonly string[],
+  parties: readonly { id: string }[]
+): GraphLayout {
+  const high = 44 * scale
+  const step = 46 * scale
+  const boxes = new Map<string, Box>()
+  const each =
+    (width - 2 * SIDE - PARTY_GAP * (parties.length - 1)) / parties.length
+  parties.forEach(({ id }, i) =>
+    boxes.set(id, {
+      x: SIDE + i * (each + PARTY_GAP),
+      y: PARTY_TOP,
+      w: each,
+      h: high,
+    })
+  )
+  const top = PARTY_TOP + high + ARROW + LANES + BEND
+  const place = (ids: readonly string[], from: number) =>
+    ids.forEach((id, i) =>
+      boxes.set(id, {
+        x: GUTTER,
+        y: from + i * step,
+        w: width - GUTTER - SIDE,
+        h: high,
+      })
+    )
+  const groupsTop = top + areas.length * step + 8
+  place(areas, top)
+  place(groups, groupsTop)
+  const end =
+    groups.length === 0 ? groupsTop - 8 : groupsTop + groups.length * step
+  return { small: true, stacked: true, height: end + 8, boxes, headings: [] }
+}
+
 /** Places every node. `groups` are the rows under the areas, whatever they stand for. */
 export function graphLayout(input: {
   width: number
@@ -40,24 +103,30 @@ export function graphLayout(input: {
   areas: readonly string[]
   groups: readonly string[]
   parties: readonly { id: string; zone: AccessZone }[]
+  /** In a card, where the whole graph has to fit beside the rule it shows. */
+  compact?: boolean
 }): GraphLayout {
-  const { width, scale = 1, areas, groups, parties } = input
+  const { width, scale = 1, areas, groups, parties, compact = false } = input
+  if (width < STACKED_WIDTH * scale)
+    return stackedLayout(width, scale, areas, groups, parties)
   const row = (h: number, step: number) => ({
     h: h * scale,
     step: step * scale,
   })
   const TOP = 30 * scale
-  const AREA_ROW = row(48, 54)
+  // In a card every row is as low as a finger allows.
+  const AREA_ROW = compact ? row(44, 48) : row(48, 54)
   const GROUP_ROW = row(44, 48)
   const PARTY_ROW = row(50, 66)
   const small = width < SMALL_WIDTH * scale
   const edge = small ? 10 : 20
-  // Between the two sides there is room for a line's end on each.
+  // Between the two sides there is room for a line's end on each, however narrow it is.
+  const sides = width - 2 * edge - 2 * PORT
   const left = small
-    ? Math.round(width * 0.39)
+    ? Math.floor(Math.min(width * 0.39, sides * 0.525))
     : Math.min(218 * scale, width * 0.28)
   const right = small
-    ? Math.round(width * 0.34)
+    ? Math.floor(Math.min(width * 0.34, sides * 0.475))
     : Math.min(230 * scale, width * 0.27)
   const boxes = new Map<string, Box>()
   areas.forEach((id, i) =>
@@ -107,6 +176,7 @@ export function graphLayout(input: {
   const height = Math.max(leftEnd, y - 50 * scale) + 14
   return {
     small,
+    stacked: false,
     height,
     boxes,
     headings,
@@ -163,3 +233,105 @@ export const lineWidth = (see: number): number =>
 /** The gaps that show something is hidden: more of them, and wider, the more is. */
 export const lineGaps = (hidden: number): string | undefined =>
   hidden === 0 ? undefined : `${String(44 - hidden * 3)} ${String(4 + hidden)}`
+
+/** The end that no other line shares: before the thing, or under the party. */
+export type StackedEnd = { at: Point; down: boolean }
+export type StackedLine = {
+  end: StackedEnd
+  /**
+   * Nothing where nothing gets through. `trunk` is the stretch it shares with the others, which is
+   * drawn whole so that the bundle stays calm; `path` is the line's own.
+   */
+  pipe?: { trunk?: string; path: string; width: number }
+}
+
+const rounded = (value: number) => String(Math.round(value * 10) / 10)
+const quarter = (r: number, turns: "0" | "1", x: number, y: number) =>
+  `a${rounded(r)} ${rounded(r)} 0 0 ${turns} ${rounded(x)} ${rounded(y)}`
+
+/**
+ * The lines of the stacked layout. They leave the parties side by side, run down beside the
+ * column like pipes, and each turns off at its thing, so none crosses another. `apart` is the end
+ * where each has a node of its own.
+ */
+export function stackedLines(
+  lines: readonly { thing: Box; party: Box; see: number; open: boolean }[],
+  apart: "thing" | "party"
+): StackedLine[] {
+  const open = lines
+    .filter((line) => line.open)
+    .map((line) => ({ line, wide: Math.max(1.5, lineWidth(line.see) * 0.6) }))
+    // The leftmost lane is for the leftmost party and the lowest thing.
+    .sort(
+      ({ line: a }, { line: b }) =>
+        a.party.x - b.party.x || b.thing.y - a.thing.y
+    )
+  const room = open.reduce((sum, { wide }) => sum + wide + 1.5, 0)
+  const fit = Math.min(1, LANES / room)
+  const all = room * fit
+  let used = 0
+  const pipes = new Map(
+    open.map(({ line, wide }, nth) => {
+      const { thing, party } = line
+      const width = wide * fit
+      const off = used + (width + 1.5 * fit) / 2
+      used += width + 1.5 * fit
+      const middle = party.x + party.w / 2
+      const start =
+        apart === "party"
+          ? middle
+          : Math.max(middle - all / 2, SIDE + LANES + 2 * BEND) + off
+      const lane = SIDE + LANES - all + off
+      const bottom = party.y + party.h
+      const level = bottom + ARROW + off
+      const y =
+        thing.y +
+        thing.h / 2 +
+        (apart === "party" ? ((open.length - 1) / 2 - nth) * 8 : 0)
+      // Bends round one middle keep the lines apart, where there is room for that.
+      const share = Math.min(1, (start - lane) / (2 * BEND + all))
+      const first = (BEND + off) * share
+      const second = (BEND + all - off) * share
+      const last = BEND + all - off
+      const shared = [
+        `M${rounded(start)} ${rounded(bottom)}V${rounded(level - first)}`,
+        quarter(first, "1", -first, first),
+        `H${rounded(lane + second)}`,
+        quarter(second, "0", -second, second),
+        `V${rounded(y - last)}`,
+      ].join("")
+      const own = `${quarter(last, "0", last, last)}H${rounded(thing.x)}`
+      const pipe =
+        apart === "party"
+          ? { path: shared + own, width }
+          : {
+              trunk: shared,
+              path: `M${rounded(lane)} ${rounded(y - last)}${own}`,
+              width,
+            }
+      const end: StackedEnd =
+        apart === "party"
+          ? { at: [start, bottom], down: true }
+          : { at: [thing.x, y], down: false }
+      return [line, { end, pipe }] as const
+    })
+  )
+  return lines.map(
+    (line) =>
+      pipes.get(line) ?? {
+        end:
+          apart === "party"
+            ? {
+                at: [
+                  line.party.x + line.party.w / 2,
+                  line.party.y + line.party.h,
+                ],
+                down: true,
+              }
+            : {
+                at: [line.thing.x, line.thing.y + line.thing.h / 2],
+                down: false,
+              },
+      }
+  )
+}

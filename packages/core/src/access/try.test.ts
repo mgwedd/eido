@@ -222,6 +222,27 @@ describe("POST /access/try", () => {
     expect(await see("dana@example.com <eve@example.org>")).toBe(0)
   })
 
+  it("takes a made-up example for the kind of sender it stands for", async () => {
+    const rules = layer(
+      [
+        line("area:email", 45),
+        line("group:known", 100),
+        line("group:stranger", 0),
+      ],
+      [senderGroup("known", ["written"]), senderGroup("stranger", ["new"])]
+    )
+    const see = async (senderKinds: string[]) =>
+      (
+        await answer(
+          fakeModel(),
+          request(rules, { who: "Someone <hello@friend.example>", senderKinds })
+        )
+      ).see
+    expect(await see(["written"])).toBe(100)
+    expect(await see(["new"])).toBe(0)
+    expect(await see([])).toBe(45)
+  })
+
   it.each<[string, number, AccessHide[], Partial<AccessTryAnswer>]>([
     ["only a count", 8, [], { gets: "count" }],
     ["who and when", 15, [], { gets: "view", summarized: false }],

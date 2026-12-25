@@ -4,12 +4,11 @@ import { Bubble, BubbleContent } from "@eido/ui/components/bubble"
 import { Button } from "@eido/ui/components/button"
 import { Message, MessageContent } from "@eido/ui/components/message"
 import {
-  Outcome,
+  RequestOutcomeView,
   useProposalRequest,
+  type OnProposed,
   type RequestState,
 } from "@/components/request-box"
-import { useRefreshQueueCount } from "@/components/queue-count"
-import { RunningLine } from "@/components/trace-lines"
 import type { ProposalPicks } from "@/lib/proposals"
 
 /** The refused request with its Propose again button, and the reply under it. */
@@ -52,14 +51,11 @@ export function RetryScreen({
       >
         {busy ? "Proposing…" : "Propose again"}
       </Button>
-      {busy ? <RunningLine label="Proposing…" /> : null}
-      {state.status === "done" ? (
-        <Outcome
-          outcome={state.outcome}
-          onChoose={onChoose}
-          onKeepAsTodo={onKeepAsTodo}
-        />
-      ) : null}
+      <RequestOutcomeView
+        state={state}
+        onChoose={onChoose}
+        onKeepAsTodo={onKeepAsTodo}
+      />
     </section>
   )
 }
@@ -69,13 +65,14 @@ export function RetryScreen({
  * changed a setting the answer named, and offers the mail connector, calendar or list choice when
  * core asks for it.
  */
-export function RetryRequest({ request }: { request: string }) {
-  const refreshQueueCount = useRefreshQueueCount()
-  const { state, submit, keepAsTodo } = useProposalRequest(
-    (_request, response) => {
-      if (response.status === "proposed") refreshQueueCount()
-    }
-  )
+export function RetryRequest({
+  request,
+  onProposed,
+}: {
+  request: string
+  onProposed: OnProposed
+}) {
+  const { state, submit, keepAsTodo } = useProposalRequest(onProposed)
   return (
     <RetryScreen
       request={request}

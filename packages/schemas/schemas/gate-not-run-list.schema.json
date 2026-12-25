@@ -30,7 +30,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 300,
-            "description": "The title in the payload of a to-do, reminder or event. Absent for every other kind and when the payload has none."
+            "description": "What the pending list calls it: the title of a to-do, reminder or event, who an email or text goes to, or which file it is; never a subject. From the approved copy when the stored payload was altered. Absent when neither says."
           },
           "thingsTodoId": {
             "type": "string",

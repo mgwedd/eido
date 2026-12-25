@@ -7,7 +7,6 @@ import {
   FolderPlus,
   Info,
   Search,
-  XCircle,
 } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
@@ -17,6 +16,8 @@ import { Card, CardContent, CardTitle } from "@eido/ui/components/card"
 import { Input } from "@eido/ui/components/input"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
+import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   addDocuments,
   createCollection,
@@ -26,8 +27,11 @@ import {
   type Collection,
 } from "@/lib/collections"
 import { formatDocumentDate } from "@/lib/documents"
+import { thingHref } from "@/lib/things"
 
-const ADD_FAILED = "Couldn't add documents. Nothing changed."
+const LOAD_FAILED = "Couldn't load your collections."
+const START_FAILED = "Couldn't start the chat."
+const ADD_FAILED = "Couldn't add every document."
 
 type Step =
   | { kind: "choice" }
@@ -36,7 +40,7 @@ type Step =
   | { kind: "working"; message: string }
   | { kind: "stored" }
   | { kind: "added"; collection: Collection; count: number }
-  | { kind: "error"; retry: () => void }
+  | { kind: "error"; message: string; retry: () => void }
   | { kind: "closed" }
 
 type Picker =
@@ -47,19 +51,17 @@ type Picker =
 export interface DocumentsCollectProps {
   /** The documents of the finished batch, by sha256, each once. */
   sha256s: readonly string[]
-  /** Called with the new thread's id once it exists; the page then opens it in Ask. */
+  /** Called with the new chat's id once it exists; the page then opens it. */
   onOpenThread: (conversationId: string) => void
 }
 
 function Option({
   icon,
   title,
-  detail,
   onClick,
 }: {
   icon: React.ReactNode
   title: string
-  detail: string
   onClick: () => void
 }) {
   return (
@@ -74,10 +76,7 @@ function Option({
       >
         {icon}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <b className="font-medium text-foreground">{title}</b>
-        <span className="text-xs text-muted-foreground">{detail}</span>
-      </span>
+      <b className="min-w-0 flex-1 font-medium text-foreground">{title}</b>
       <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
     </button>
   )
@@ -110,28 +109,6 @@ function Outcome({
         <b className="font-medium">{message}</b>
       </AlertDescription>
       {action === undefined ? null : <AlertAction>{action}</AlertAction>}
-    </Alert>
-  )
-}
-
-function Failure({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <Alert role="none" variant="destructive">
-      <XCircle aria-hidden />
-      <AlertDescription role="alert" className="text-destructive">
-        <b className="font-medium">{message}</b>
-      </AlertDescription>
-      <AlertAction>
-        <Button size="sm" variant="outline" onClick={onRetry}>
-          Retry
-        </Button>
-      </AlertAction>
     </Alert>
   )
 }
@@ -170,7 +147,7 @@ function CollectionOptions({
             )}
           >
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-foreground">
+              <span className="break-words text-foreground">
                 {collection.name}
               </span>
               <span className="text-xs text-muted-foreground">
@@ -188,7 +165,7 @@ function CollectionOptions({
   )
 }
 
-/** What to do with the documents a batch just stored: leave them, start an Ask thread on them, or add them to a collection. */
+/** What to do with the documents a batch just stored: leave them, start a chat about them, or add them to a collection. */
 export function DocumentsCollect({
   sha256s,
   onOpenThread,
@@ -227,7 +204,7 @@ export function DocumentsCollect({
   }
 
   const startWith = async (title: string) => {
-    setStep({ kind: "working", message: "Starting thread…" })
+    setStep({ kind: "working", message: "Starting the chat…" })
     const retry = () => void startWith(title)
     if (created.current === null) {
       const result = await createCollection(title)
@@ -237,7 +214,7 @@ export function DocumentsCollect({
         return
       }
       if (result.status === "failed") {
-        setStep({ kind: "error", retry })
+        setStep({ kind: "error", message: START_FAILED, retry })
         return
       }
       created.current = result.collection
@@ -248,7 +225,7 @@ export function DocumentsCollect({
     const threadId = added ? await startThread(collection.id, title) : null
     if (!mounted.current) return
     if (threadId === null) {
-      setStep({ kind: "error", retry })
+      setStep({ kind: "error", message: START_FAILED, retry })
       return
     }
     onOpenThread(threadId)
@@ -264,7 +241,11 @@ export function DocumentsCollect({
     setStep(
       added
         ? { kind: "added", collection, count: total }
-        : { kind: "error", retry: () => void addTo(collection) }
+        : {
+            kind: "error",
+            message: ADD_FAILED,
+            retry: () => void addTo(collection),
+          }
     )
   }
 
@@ -279,20 +260,17 @@ export function DocumentsCollect({
             <CardTitle>{documentCount(total)} ready</CardTitle>
             <Option
               icon={<FileText className="size-4" />}
-              title="Store for later"
-              detail="Keep them in Documents."
+              title="Keep in Documents"
               onClick={() => setStep({ kind: "stored" })}
             />
             <Option
               icon={<Search className="size-4" />}
-              title="Start an Ask thread"
-              detail="Ask about only these documents."
+              title="Ask about them"
               onClick={() => setStep({ kind: "start", taken: false })}
             />
             <Option
               icon={<FolderPlus className="size-4" />}
               title="Add to a collection"
-              detail="Put them with documents you already grouped."
               onClick={openPicker}
             />
           </>
@@ -306,7 +284,7 @@ export function DocumentsCollect({
               if (trimmed !== "") void startWith(trimmed)
             }}
           >
-            <CardTitle>Start an Ask thread</CardTitle>
+            <CardTitle>Ask about them</CardTitle>
             <label className="flex flex-col gap-1.5">
               <span className="text-sm text-muted-foreground">
                 Collection name
@@ -320,34 +298,29 @@ export function DocumentsCollect({
                   setName(event.currentTarget.value)
                   if (step.taken) setStep({ kind: "start", taken: false })
                 }}
-                className="min-h-11 md:min-h-9"
+                className="min-h-11"
               />
             </label>
             {step.taken ? (
-              <Alert role="none" variant="destructive">
-                <XCircle aria-hidden />
-                <AlertDescription role="alert" className="text-destructive">
-                  <b className="font-medium">
-                    A collection named {trimmed} already exists.
-                  </b>
-                </AlertDescription>
-              </Alert>
+              <ProblemLine>
+                A collection named {trimmed} already exists.
+              </ProblemLine>
             ) : null}
             <Actions>
               <Button
                 type="button"
                 variant="ghost"
                 onClick={() => setStep({ kind: "choice" })}
-                className="min-h-11 md:min-h-9"
+                className="min-h-11"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 disabled={trimmed === ""}
-                className="min-h-11 md:min-h-9"
+                className="min-h-11"
               >
-                Start thread
+                Start the chat
               </Button>
             </Actions>
           </form>
@@ -363,18 +336,12 @@ export function DocumentsCollect({
               </div>
             ) : null}
             {picker.kind === "failed" ? (
-              <Failure message={ADD_FAILED} onRetry={openPicker} />
+              <ReadProblem text={LOAD_FAILED} onRetry={openPicker} />
             ) : null}
             {picker.kind === "ready" && picker.collections.length === 0 ? (
-              <div
-                role="status"
-                className="flex flex-col items-center gap-1 py-5 text-center"
-              >
-                <b className="font-medium">No collections yet</b>{" "}
-                <span className="text-sm text-muted-foreground">
-                  Start an Ask thread to create one.
-                </span>
-              </div>
+              <p role="status" className="text-sm text-muted-foreground">
+                No collections yet. Ask about these documents to make one.
+              </p>
             ) : null}
             {picker.kind === "ready" && picker.collections.length > 0 ? (
               <CollectionOptions
@@ -387,7 +354,7 @@ export function DocumentsCollect({
                 type="button"
                 variant="ghost"
                 onClick={() => setStep({ kind: "choice" })}
-                className="min-h-11 md:min-h-9"
+                className="min-h-11"
               >
                 Cancel
               </Button>
@@ -401,7 +368,7 @@ export function DocumentsCollect({
                     )
                     if (chosen !== undefined) void addTo(chosen)
                   }}
-                  className="min-h-11 md:min-h-9"
+                  className="min-h-11"
                 >
                   Add {documentCount(total)}
                 </Button>
@@ -414,14 +381,14 @@ export function DocumentsCollect({
 
         {step.kind === "stored" ? (
           <Outcome
-            message={`Stored ${documentCount(total)}.`}
+            message="Kept in Documents."
             action={
               <Button
-                size="sm"
                 variant="outline"
+                className="min-h-11"
                 onClick={() => setStep({ kind: "closed" })}
               >
-                Back to Documents
+                Close
               </Button>
             }
           />
@@ -432,8 +399,13 @@ export function DocumentsCollect({
             message={`Added ${documentCount(step.count)} to ${step.collection.name}.`}
             action={
               <Link
-                href={`/documents/collections?collection=${encodeURIComponent(step.collection.id)}`}
-                className={buttonVariants({ variant: "outline", size: "sm" })}
+                href={thingHref("collections", {
+                  collection: step.collection.id,
+                })}
+                className={buttonVariants({
+                  variant: "outline",
+                  className: "min-h-11",
+                })}
               >
                 Open collection
               </Link>
@@ -442,7 +414,7 @@ export function DocumentsCollect({
         ) : null}
 
         {step.kind === "error" ? (
-          <Failure message={ADD_FAILED} onRetry={step.retry} />
+          <ReadProblem text={step.message} onRetry={step.retry} />
         ) : null}
       </CardContent>
     </Card>

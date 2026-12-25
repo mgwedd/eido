@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { GateUnavailableError } from "@eido/gate"
+import { GateRequestError, GateUnavailableError } from "@eido/gate"
 import type { AppleClient } from "@eido/gate"
 import {
   validateCoreApiError,
@@ -14,6 +14,7 @@ import { ledgerFixture } from "../ledger/ledger.test-support"
 import type { ProfileStore } from "../profile/store"
 import { createProposalLimiter } from "../propose/limiter"
 import { fakeGate } from "../propose/propose.test-support"
+import type { GateAnswer } from "../propose/propose.test-support"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
 import { createProposer } from "./proposal-route"
@@ -157,7 +158,7 @@ describe("POST /proposals with the Apple connector configured", () => {
           title: "Call Cleo",
           tier: "approval",
           state: "pending",
-          activityHref: "/activity?intent=int_1",
+          activityHref: "/?open=done&intent=int_1",
         },
       ],
     })
@@ -414,6 +415,108 @@ describe("POST /proposals for an email, with one mail connector enabled", () => 
     expect(gate.proposals.map((p) => p.intent)).toEqual([
       { ...SEND, connector: "proton-mail" },
     ])
+  })
+})
+
+describe("a request that is stopped", () => {
+  const TWO = reply([
+    REMINDER,
+    { ...REMINDER, args: { ...REMINDER.args, title: "Call Robin" } },
+  ])
+  /** The fake gate, which has the request stopped at its nth proposal, before it answers. */
+  function stoppedAt(nth: number, script: GateAnswer[] = []) {
+    const stop = new AbortController()
+    const inner = fakeGate(script)
+    const gate: ProposalRouteDeps["gate"] = {
+      propose: async (proposal) => {
+        if (inner.proposals.length + 1 === nth) stop.abort(new Error("stopped"))
+        return inner.propose(proposal)
+      },
+    }
+    return { gate, proposals: inner.proposals, signal: stop.signal }
+  }
+  const asked = "Remind me to call Cleo and to call Robin"
+
+  test("ends with what the gate had accepted, and proposes nothing more", async () => {
+    const { gate, proposals, signal } = stoppedAt(1)
+    const propose = createProposer(
+      await proposerDeps([TWO], gate, {
+        apple: { client: fakeHelper(), selection: { kind: "all" } },
+      })
+    )
+    const outcome = await propose(asked, undefined, signal)
+    expect(proposals).toHaveLength(1)
+    expect(outcome).toEqual({
+      limited: false,
+      body: {
+        status: "proposed",
+        intents: [
+          {
+            intentId: "int_1",
+            kind: "apple.reminder_create",
+            title: "Call Cleo",
+            tier: "approval",
+            state: "pending",
+            activityHref: "/?open=done&intent=int_1",
+          },
+        ],
+      },
+    })
+  })
+
+  test("does so too when the gate refused the rest, so no second try is made", async () => {
+    const accepted: GateAnswer = {
+      id: "int_1",
+      tier: "approval",
+      state: "pending",
+    }
+    const { gate, signal } = stoppedAt(2, [
+      accepted,
+      new GateRequestError(422, "invalid_request", "no", ["$.args: no"]),
+    ])
+    const propose = createProposer(
+      await proposerDeps([TWO, TWO], gate, {
+        apple: { client: fakeHelper(), selection: { kind: "all" } },
+      })
+    )
+    const outcome = await propose(asked, undefined, signal)
+    expect(outcome).toMatchObject({
+      body: { status: "proposed", intents: [{ intentId: "int_1" }] },
+    })
+    expect(server?.completions()).toHaveLength(1)
+  })
+
+  test("rejects with its reason when the gate had accepted nothing", async () => {
+    const { gate, signal } = stoppedAt(1, [
+      new GateRequestError(422, "invalid_request", "no", ["$.args: no"]),
+    ])
+    const propose = createProposer(
+      await proposerDeps([TWO, TWO], gate, {
+        apple: { client: fakeHelper(), selection: { kind: "all" } },
+      })
+    )
+    await expect(propose(asked, undefined, signal)).rejects.toThrow("stopped")
+  })
+
+  test("hides no failure of a request nobody stopped", async () => {
+    let calls = 0
+    const propose = createProposer(
+      await proposerDeps(
+        [TWO],
+        {
+          propose: () =>
+            ++calls === 1
+              ? Promise.resolve({
+                  id: "int_1",
+                  tier: "approval",
+                  state: "pending",
+                })
+              : Promise.reject(new GateUnavailableError("gone")),
+        },
+        { apple: { client: fakeHelper(), selection: { kind: "all" } } }
+      )
+    )
+    await expect(propose(asked)).rejects.toThrow("gone")
   })
 })
 

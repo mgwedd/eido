@@ -7,6 +7,7 @@ import {
 } from "@eido/schemas"
 import { loadAccess, saveAccess, type AccessSave } from "@/lib/access/api"
 import { sameRules, stopArea } from "@/lib/access/draft"
+import { thingHref } from "@/lib/things"
 
 // Closing from outside the editor: the "Stop" beside a run, and the links to the rule that closed
 // something.
@@ -17,9 +18,9 @@ export const SEE_RULE = "See the rule"
 /** Said of a change whose rule was closed while it waited. */
 export const CLOSED_TEXT = "Not done. You closed this while it waited."
 
-/** The page of the access rules, open on one party's rule for an area. */
+/** The access rules, open on one party's rule for an area. */
 export const ruleHref = (area: AccessArea, party: string): string =>
-  `/settings/access?${new URLSearchParams({ thing: areaThing(area), party }).toString()}`
+  thingHref("access", { thing: areaThing(area), party })
 
 /**
  * The rule that decides about a change someone asked for, or undefined for a kind this version does

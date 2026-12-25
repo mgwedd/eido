@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
-import { NeedsYouCard } from "../components/needs-you"
+import { NeedsYouSection } from "../components/needs-you"
 import { failedRow, unknownRow } from "./fixtures/exec-outcome"
 import { NOW, pendingIntents } from "./fixtures/today"
 import { describeStates } from "./render-states"
 
-const card = (state: Parameters<typeof NeedsYouCard>[0]["state"]) => () => (
-  <NeedsYouCard state={state} now={NOW} onRetry={() => undefined} />
+const card = (state: Parameters<typeof NeedsYouSection>[0]["state"]) => () => (
+  <NeedsYouSection state={state} now={NOW} onRetry={() => undefined} />
 )
 
-describeStates("Today: needs you", [
+describeStates("My day: needs you", [
   {
     state: "loading",
     render: card({ status: "loading" }),
@@ -17,13 +17,18 @@ describeStates("Today: needs you", [
   },
   {
     state: "empty",
-    render: card({ status: "ready", intents: [], notRun: [] }),
+    render: card({ status: "ready", intents: [], waiting: 0, notRun: [] }),
     role: "status",
     message: "Nothing waiting for you.",
   },
   {
     state: "populated",
-    render: card({ status: "ready", intents: [...pendingIntents], notRun: [] }),
+    render: card({
+      status: "ready",
+      intents: [...pendingIntents],
+      waiting: pendingIntents.length,
+      notRun: [],
+    }),
     role: "status",
     message: "2 items need you",
   },
@@ -32,6 +37,7 @@ describeStates("Today: needs you", [
     render: card({
       status: "ready",
       intents: [...pendingIntents],
+      waiting: pendingIntents.length,
       notRun: [failedRow, unknownRow],
     }),
     role: "status",
@@ -39,7 +45,7 @@ describeStates("Today: needs you", [
   },
   {
     state: "whether changes went through is not known",
-    render: card({ status: "ready", intents: [], notRun: null }),
+    render: card({ status: "ready", intents: [], waiting: 0, notRun: null }),
     role: "alert",
     message: "Couldn't check whether your changes went through.",
   },

@@ -1920,6 +1920,12 @@ describe("serveDataPlane", () => {
       )
       expect(model.completions()).toHaveLength(1)
       expect(store.getConversationDigest("idle")).toBeUndefined()
+      // The next sweep leaves the one that failed alone; an hour on it is tried again.
+      tick()
+      await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(3))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(model.completions()).toHaveLength(1)
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61 * 60_000 })
       tick()
       await vi.waitFor(() =>
         expect(store.getConversationDigest("idle")?.text).toContain(
@@ -1929,8 +1935,9 @@ describe("serveDataPlane", () => {
       expect(model.completions()).toHaveLength(2)
       delete plane.conversation
       tick()
-      expect(queue).toHaveBeenCalledTimes(3)
+      expect(queue).toHaveBeenCalledTimes(4)
     } finally {
+      vi.useRealTimers()
       timers.mockRestore()
       await api.close()
       await plane.close()
@@ -4624,7 +4631,7 @@ describe("runDataPlane Drive sync", () => {
     })
   }, 30_000)
 
-  it("reports Drive as an account the Profile page can assign", async () => {
+  it("reports Drive as an account the accounts card can assign", async () => {
     await withPlane({ proxy: true }, async ({ env }) => {
       const plane = runDataPlane(dataPlaneConfig(env), env)
       try {

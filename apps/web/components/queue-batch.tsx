@@ -1,24 +1,24 @@
 "use client"
 
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import { CircleSlash } from "lucide-react"
 
-import type {
-  GateBatchDecisionResult,
-  GatePrepareApproval,
-} from "@eido/schemas"
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
+import type { GateBatchDecisionResult } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
+import { Folds, NotShown } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { QueueFactsProvider } from "@/components/queue-bodies"
 import {
   BATCH_FOCUS,
   BatchResults,
+  readReviewed,
   ReviewedItem,
-  reviewedName,
   Selection,
   type Reviewed,
 } from "@/components/queue-batch-parts"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import {
   BATCH_MIN,
   batchStrength,
@@ -26,6 +26,7 @@ import {
   type BatchOutcome,
 } from "@/lib/approval/batch"
 import { prepareApproval, tapEffect } from "@/lib/approval/sign"
+import { mayTakeFocus } from "@/lib/card-keys"
 import {
   batchable,
   mostWith,
@@ -41,9 +42,10 @@ import {
   stopText,
   type Stop,
   type StopReason,
+  type Waiting,
 } from "@/lib/queue/batch-stop"
-import { buildCard } from "@/lib/queue/card"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
+import { exact } from "@/lib/replies/plain"
 import { describeKind, pendingLabel, type PendingIntent } from "@/lib/today"
 
 type Review = {
@@ -76,27 +78,19 @@ type Phase =
 
 const NO_CONNECTION = "No connection to your Mac. Nothing was approved."
 
-const MAIN = "min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
-
-const reviewed = (
-  prepared: GatePrepareApproval,
-  now: Date
-): Reviewed | undefined => {
-  const view = buildCard(prepared.kind, prepared.payload, now)
-  return view && { prepared, view }
-}
-
 /**
  * Select, review, approve, results. Changes that take a tap are approved with one tap, and others
  * with one signature. The gate checks each again when the answer arrives; either all are approved
  * or none is. One that changed meanwhile is named, and the rest can go without it.
  */
 function QueueBatch({
-  intents: listed,
+  intents,
   now,
   todos = NO_TODOS,
   offline,
   passkey = true,
+  onSettled,
+  onWaiting,
   onClose,
   onUnauthenticated,
 }: {
@@ -107,18 +101,21 @@ function QueueBatch({
   offline: boolean
   /** False when this device has no passkey: only what takes a tap can be chosen then. */
   passkey?: boolean
+  /** The gate answered: these no longer wait, or none is known to when it did not approve them. */
+  onSettled: (approved: readonly string[]) => void
+  /** The list was read again, because something in it changed meanwhile. */
+  onWaiting: (waiting: Waiting) => void
   /** Leaves batch mode; the queue is read again. */
   onClose: () => void
   onUnauthenticated: () => void
 }) {
   const [phase, setPhase] = React.useState<Phase>({ step: "selecting" })
-  /** What waits, once it was read again because something changed. */
-  const [fresh, setFresh] = React.useState<readonly PendingIntent[]>()
-  const intents = fresh ?? listed
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(
     () => new Set()
   )
+  const root = React.useRef<HTMLElement>(null)
   const controller = React.useRef<AbortController>(null)
+  const facts = React.useMemo(() => ({ now, todos }), [now, todos])
   React.useEffect(() => () => controller.current?.abort(), [])
 
   // Each step puts the focus on what there is to read next.
@@ -126,15 +123,18 @@ function QueueBatch({
     phase.step === "reviewing"
       ? [phase.stop?.id, phase.problem, phase.changed, phase.cancelled].join()
       : ""
+  // Another set to approve stands there after Review, and once one of them stopped the rest.
+  const pressable = useSecondPressOver(
+    phase.step === "reviewing" ? (phase.stop ?? phase.items) : null,
+    true
+  )
   const before = React.useRef(`${phase.step} ${focusOn}`)
   React.useEffect(() => {
     const at = `${phase.step} ${focusOn}`
     if (before.current === at) return
     before.current = at
-    const to =
-      document.querySelector<HTMLElement>("[data-batch-changed]") ??
-      document.getElementById(BATCH_FOCUS)
-    to?.focus()
+    if (mayTakeFocus(root.current))
+      root.current?.querySelector<HTMLElement>(`[${NEXT_FOCUS}]`)?.focus()
   }, [phase.step, focusOn])
 
   // Queue order, and only changes that are still waiting and may still go with others.
@@ -166,26 +166,28 @@ function QueueBatch({
       const { code } = prepared.error
       if (code === "unauthenticated") return onUnauthenticated()
       const intent = intents.find((i) => i.id === prepared.intentId)
-      const name = intent ? pendingLabel(intent, now, todos).title : "One"
+      const name = intent
+        ? exact(pendingLabel(intent, now, todos).title)
+        : "One"
       return setPhase({
         step: "selecting",
         problem:
           code === "network"
             ? NO_CONNECTION
             : code === "payload_changed"
-              ? `${name} does not match what Eido stored. Nothing was approved.`
+              ? `${name} does not match what eido stored. Nothing was approved.`
               : code === "already_decided" || code === "not_found"
                 ? stopText(name, "gone")
-                : `${name} could not be loaded. Nothing was approved.`,
+                : `${name} couldn't be loaded. Nothing was approved.`,
       })
     }
     const items: Reviewed[] = []
     for (const item of prepared.items) {
-      const read = reviewed(item, now)
+      const read = readReviewed(item, now, todos)
       if (read === undefined)
         return setPhase({
           step: "selecting",
-          problem: `${describeKind(item.kind)} could not be read. Nothing was approved.`,
+          problem: `${describeKind(item.kind)} couldn't be read. Nothing was approved.`,
         })
       items.push(read)
     }
@@ -204,7 +206,7 @@ function QueueBatch({
       why
     )
     if (waiting !== undefined) {
-      setFresh(waiting)
+      onWaiting(waiting)
       const look = stop?.look
       if (look !== undefined) setSelected((ids) => new Set(ids).add(look))
     }
@@ -235,7 +237,11 @@ function QueueBatch({
       prepared = next.items
     }
     // Not tied to the abort signal above: once sent, the reply is what says what happened.
-    return settle(from, await approveTogether(prepared))
+    const outcome = await approveTogether(prepared)
+    if (outcome.status === "approved")
+      onSettled(outcome.result.items.map(({ intentId }) => intentId))
+    if (outcome.status === "unconfirmed") onSettled([])
+    return settle(from, outcome)
   }
 
   const settle = (from: Review, outcome: BatchOutcome) => {
@@ -255,16 +261,16 @@ function QueueBatch({
         return stopped(from, outcome.intentId, "changed")
       case "refused": {
         const why = stopReason(outcome.reason)
-        return why === undefined
-          ? setPhase({
-              step: "reviewing",
-              ...from,
-              problem: refusalText(
-                outcome.reason,
-                batchStrength(from.items.map(({ prepared }) => prepared))
-              ),
-            })
-          : stopped(from, outcome.intentId, why)
+        if (why !== undefined) return stopped(from, outcome.intentId, why)
+        onSettled([])
+        return setPhase({
+          step: "reviewing",
+          ...from,
+          problem: refusalText(
+            outcome.reason,
+            batchStrength(from.items.map(({ prepared }) => prepared))
+          ),
+        })
       }
       case "unconfirmed":
         return setPhase({ step: "stopped", message: UNCONFIRMED_TEXT })
@@ -275,20 +281,20 @@ function QueueBatch({
   const look = async (from: Review, stop: Stop) => {
     const { id, look: at } = stop
     if (at === undefined) return
-    setPhase({ step: "signing", ...from })
+    setPhase({ ...from, step: "signing" })
     const result = await prepareApproval(at)
     if (!result.ok) {
       const { code } = result.error
       if (code === "unauthenticated") return onUnauthenticated()
       return setPhase({
-        step: "reviewing",
         ...from,
+        step: "reviewing",
         ...(code === "network"
           ? { problem: NO_CONNECTION, stop }
           : { stop: { id, why: "gone" } }),
       })
     }
-    const read = reviewed(result.value, now)
+    const read = readReviewed(result.value, now, todos)
     setPhase({
       step: "reviewing",
       left: from.left,
@@ -307,19 +313,15 @@ function QueueBatch({
   if (phase.step === "stopped")
     return (
       <section
+        ref={root}
         aria-label="Batch approval"
         className="flex flex-col items-start gap-3"
       >
-        <Alert
-          id={BATCH_FOCUS}
-          tabIndex={-1}
-          variant="destructive"
-          className="outline-none"
-        >
-          <AlertDescription>{phase.message}</AlertDescription>
-        </Alert>
+        <div {...BATCH_FOCUS} className="outline-none">
+          <ProblemLine>{phase.message}</ProblemLine>
+        </div>
         <Button variant="outline" className="min-h-11" onClick={onClose}>
-          Back to Queue
+          Back to the list
         </Button>
       </section>
     )
@@ -327,10 +329,10 @@ function QueueBatch({
   if (phase.step === "done")
     return (
       <BatchResults
+        ref={root}
         items={phase.items}
         results={phase.results}
         left={phase.left}
-        todos={todos}
         onClose={onClose}
         onUnauthenticated={onUnauthenticated}
       />
@@ -340,118 +342,142 @@ function QueueBatch({
     const { step, items, stop, problem, cancelled, changed } = phase
     const busy = step === "signing"
     const count = items.length
-    const strength = batchStrength(items.map((item) => item.prepared))
-    const name = reviewedName(items, todos, stop?.id) ?? "One"
-    const rest: Review = {
-      items: items.filter(({ prepared }) => prepared.intentId !== stop?.id),
-      left: stop?.why === "gone" ? phase.left : [...phase.left, name],
-      again: true,
-    }
+    const name =
+      items.find(({ prepared }) => prepared.intentId === stop?.id)?.name ??
+      "One"
+    /** What the button approves: all of them, or the others when one stopped them. */
+    const goes: Review =
+      stop === undefined
+        ? phase
+        : {
+            items: items.filter(
+              ({ prepared }) => prepared.intentId !== stop.id
+            ),
+            left: stop.why === "gone" ? phase.left : [...phase.left, name],
+            again: true,
+          }
+    const going = goes.items.length
+    const strength = batchStrength(goes.items.map(({ prepared }) => prepared))
     const said = stop !== undefined || problem !== undefined || cancelled
     return (
-      <section aria-label="Batch approval" className="flex flex-col gap-3">
-        <h2
-          id={said ? undefined : BATCH_FOCUS}
-          tabIndex={-1}
-          className="text-base font-semibold outline-none"
-        >
-          Review {count} changes
-        </h2>
-        <ol className="flex flex-col gap-3">
-          {items.map((item, index) => (
-            <ReviewedItem
-              key={item.prepared.intentId}
-              item={item}
-              todos={todos}
-              position={index + 1}
-              count={count}
-              changed={item.prepared.intentId === changed}
-            />
-          ))}
-        </ol>
-        {strength === "tap" ? (
-          <p className="text-sm text-muted-foreground">
-            {tapEffect(items.map((item) => item.prepared.kind))}
-          </p>
-        ) : null}
-        {busy ? (
-          <RunningLine
-            label={
-              strength === "tap" ? "Approving…" : "Waiting for your passkey"
-            }
-          />
-        ) : null}
-        <div
-          id={said ? BATCH_FOCUS : undefined}
-          tabIndex={-1}
-          className="outline-none empty:hidden"
-        >
-          {cancelled ? (
-            <OutcomeLine role="status" icon={<CircleSlash />}>
-              Cancelled. Nothing was approved.
-            </OutcomeLine>
+      <section
+        ref={root}
+        aria-label="Batch approval"
+        className="flex flex-col gap-3"
+      >
+        <Folds>
+          <QueueFactsProvider value={facts}>
+            <ol
+              {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
+              aria-label={`${String(count)} to look at`}
+              className="flex flex-col divide-y outline-none"
+            >
+              {items.map((item, index) => (
+                <ReviewedItem
+                  key={item.prepared.intentId}
+                  item={item}
+                  intent={intents.find(
+                    ({ id }) => id === item.prepared.intentId
+                  )}
+                  now={now}
+                  todos={todos}
+                  position={index + 1}
+                  count={count}
+                  changed={item.prepared.intentId === changed}
+                />
+              ))}
+            </ol>
+          </QueueFactsProvider>
+          {busy ? (
+            // The button says that it waits for the passkey; this is for a screen reader then.
+            <div
+              className={
+                stop === undefined && strength === "passkey" ? "sr-only" : ""
+              }
+            >
+              <RunningLine
+                label={
+                  // Only a look at the one that stopped them keeps saying so.
+                  stop !== undefined
+                    ? "Loading…"
+                    : strength === "tap"
+                      ? "Approving…"
+                      : "Waiting for your passkey"
+                }
+              />
+            </div>
           ) : null}
-          {stop === undefined ? null : (
-            <OutcomeLine role="alert">{stopText(name, stop.why)}</OutcomeLine>
-          )}
-          {problem === undefined ? null : (
-            <OutcomeLine role="alert">{problem}</OutcomeLine>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            variant="outline"
-            size="lg"
-            className="min-h-11"
-            disabled={busy}
-            onClick={() => setPhase({ step: "selecting" })}
+          <div
+            {...(said ? BATCH_FOCUS : {})}
+            className="outline-none empty:hidden"
           >
-            Back
-          </Button>
-          {stop?.look === undefined ? null : (
+            {cancelled ? (
+              <OutcomeLine icon={<CircleSlash />}>
+                Cancelled. Nothing was approved.
+              </OutcomeLine>
+            ) : null}
+            {stop === undefined ? null : (
+              <ProblemLine>{stopText(name, stop.why)}</ProblemLine>
+            )}
+            {problem === undefined ? null : (
+              <ProblemLine>{problem}</ProblemLine>
+            )}
+          </div>
+          <NotShown />
+          {going > 0 && strength === "tap" ? (
+            <p className="text-sm text-muted-foreground">
+              {tapEffect(goes.items.map(({ prepared }) => prepared.kind))}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            {going === 0 ? null : (
+              <ConfirmButton
+                strength={strength}
+                action={
+                  stop === undefined
+                    ? `Approve ${String(going)}`
+                    : `Approve the other ${going === 1 ? "one" : String(going)}`
+                }
+                className="min-h-11 flex-1 basis-full px-4 @md:flex-none"
+                busy={busy}
+                disabled={offline || !pressable}
+                onConfirm={() => approve(goes)}
+              />
+            )}
+            {stop?.look === undefined ? null : (
+              <Button
+                variant="outline"
+                className="min-h-11 flex-1 px-4 @md:flex-none"
+                disabled={busy || offline}
+                onClick={() => void look(phase, stop)}
+              >
+                Look at it
+              </Button>
+            )}
             <Button
               variant="outline"
-              size="lg"
-              className="min-h-11"
-              disabled={busy || offline}
-              onClick={() => void look(phase, stop)}
+              className="min-h-11 flex-1 px-4 @md:flex-none"
+              disabled={busy}
+              onClick={() => setPhase({ step: "selecting" })}
             >
-              Look at it
+              Back
             </Button>
-          )}
-          {stop === undefined ? (
-            <ConfirmButton
-              strength={strength}
-              action={`Approve ${String(count)}`}
-              size="lg"
-              className={MAIN}
-              busy={busy}
-              disabled={offline}
-              onConfirm={() => approve(phase)}
-            />
-          ) : rest.items.length === 0 ? null : (
-            <ConfirmButton
-              strength={batchStrength(rest.items.map((item) => item.prepared))}
-              action={`Approve the other ${rest.items.length === 1 ? "one" : String(rest.items.length)}`}
-              size="lg"
-              className={MAIN}
-              busy={busy}
-              disabled={offline}
-              onConfirm={() => approve(rest)}
-            />
-          )}
-        </div>
+          </div>
+        </Folds>
       </section>
     )
   }
 
   const preparing = phase.step === "preparing"
   return (
-    <section aria-label="Batch approval" className="flex flex-col gap-3">
+    <section
+      ref={root}
+      aria-label="Batch approval"
+      className="flex flex-col gap-3"
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-3">
         <p
-          id={BATCH_FOCUS}
-          tabIndex={-1}
+          {...BATCH_FOCUS}
           role="status"
           className="text-sm text-muted-foreground outline-none"
         >
@@ -491,18 +517,20 @@ function QueueBatch({
       />
       {preparing ? <RunningLine label="Loading…" /> : null}
       {phase.step === "selecting" && phase.problem ? (
-        <OutcomeLine role="alert">{phase.problem}</OutcomeLine>
+        <ProblemLine>{phase.problem}</ProblemLine>
       ) : null}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" className="min-h-11" onClick={onClose}>
-          Cancel
-        </Button>
+      <div className="flex flex-wrap gap-2">
         <Button
-          className="min-h-11 flex-1"
+          className="min-h-11 px-4"
           disabled={preparing || offline || chosenIds.length < BATCH_MIN}
           onClick={() => void review()}
         >
-          Review {chosenIds.length} selected
+          {chosenIds.length < BATCH_MIN
+            ? "Review"
+            : `Review ${String(chosenIds.length)}`}
+        </Button>
+        <Button variant="outline" className="min-h-11 px-4" onClick={onClose}>
+          Cancel
         </Button>
       </div>
     </section>

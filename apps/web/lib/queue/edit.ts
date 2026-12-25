@@ -37,7 +37,7 @@ export type EditField = {
   /** The approved file root a "folders" choice lists, from the payload's `root`. */
   root?: string
   /** Fields that share a group sit together under one legend, for example "When". */
-  group?: "When" | "How Eido counts each domain"
+  group?: "When" | "How eido counts each domain"
   /** The payload may leave it out: the form still offers it, empty, so the owner can add it. */
   optional?: boolean
   /** A "when" field that also offers This evening: only a to-do or project being added can take it. */
@@ -317,7 +317,7 @@ const domainFields = (whole: Record<string, unknown>): EditField[] =>
             key: `${DOMAIN_KEY}${domain}`,
             label: domain,
             type: "domain",
-            group: "How Eido counts each domain",
+            group: "How eido counts each domain",
             initial: kind,
           },
         ]
@@ -509,13 +509,13 @@ export function editRefusal(failure: {
     case "tier_changed":
       return {
         message:
-          "This edit needs another kind of approval, so it was not saved. Reject it and ask again.",
+          "This edit needs another kind of approval, so it was not saved. Turn it down and ask again.",
         locked: false,
         retry: false,
       }
     case "invalid_request":
       return {
-        message: "Eido could not accept this edit.",
+        message: "eido could not accept this edit.",
         detail: failure.message,
         locked: false,
         retry: false,

@@ -1,13 +1,21 @@
+import { globSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
 import {
   canAccess,
+  FORBIDDEN_PATH,
   forbiddenReason,
   guard,
   matchesPath,
   ROUTE_RULES,
 } from "@/lib/auth/access"
-import { NAV_ITEMS } from "@/lib/nav"
+
+/** The address of a page file under app/. */
+const matchPath = (file: string) => {
+  const folder = dirname(file)
+  return folder === "." ? "/" : `/${folder}`
+}
 
 describe("matchesPath", () => {
   it("matches exactly or by nested segment", () => {
@@ -49,9 +57,13 @@ describe("canAccess", () => {
     expect(canAccess(null, "/")).toBe(false)
   })
 
-  it("maps every nav entry", () => {
-    for (const { href } of NAV_ITEMS)
-      expect(ROUTE_RULES.some((rule) => rule.path === href)).toBe(true)
+  it("has a rule for every page there is", () => {
+    const pages = globSync("**/page.tsx", {
+      cwd: join(import.meta.dirname, "../app"),
+    }).map((file) => matchPath(file))
+    expect(new Set(pages)).toEqual(
+      new Set([...ROUTE_RULES.map((rule) => rule.path), FORBIDDEN_PATH])
+    )
   })
 })
 

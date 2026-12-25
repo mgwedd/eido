@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateControlNarrow",
-  "description": "Body and response of POST /control/narrow on the phone listener (ADR 0023): the whole new value of one signed setting, which may only be less than the value in force. It needs a session and no passkey, because closing never does. A value that opens anything is refused 409 opens_access and takes that setting's signed ceremony instead. The response is the value now in force. The access rules themselves are closed with POST /access/close.",
+  "description": "Body and response of POST /control/narrow on the phone listener (ADR 0023): the whole new value of one signed setting, which may only be less than the value in force. It needs a session and no passkey, because closing never does. A value that opens anything is refused 409 opens_access and takes that setting's signed ceremony instead. `replaces` is the RFC 8785 SHA-256 of the value in force when the owner looked, for the settings whose screen shows only what changes: when another one is in force the change is refused 409 stale. Allowed folders and conversations go without it, because their review shows the whole list that is left. The response is the change as it was sent, now in force. The access rules themselves are closed with POST /access/close.",
   "oneOf": [
     {
       "type": "object",
@@ -37,9 +37,15 @@
         },
         "value": {
           "$ref": "gate-inference-routes.schema.json"
+        },
+        "replaces": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
-      "required": ["target", "value"],
+      "required": ["target", "value", "replaces"],
       "additionalProperties": false
     },
     {
@@ -50,9 +56,15 @@
         },
         "value": {
           "$ref": "gate-settings-tools.schema.json"
+        },
+        "replaces": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
-      "required": ["target", "value"],
+      "required": ["target", "value", "replaces"],
       "additionalProperties": false
     },
     {
@@ -63,9 +75,15 @@
         },
         "value": {
           "$ref": "gate-proton-drive-settings.schema.json"
+        },
+        "replaces": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
-      "required": ["target", "value"],
+      "required": ["target", "value", "replaces"],
       "additionalProperties": false
     },
     {
@@ -76,9 +94,15 @@
         },
         "value": {
           "$ref": "gate-pass-settings.schema.json"
+        },
+        "replaces": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
-      "required": ["target", "value"],
+      "required": ["target", "value", "replaces"],
       "additionalProperties": false
     }
   ]

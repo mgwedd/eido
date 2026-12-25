@@ -18,7 +18,6 @@ const body =
     <MessagesPickerBody
       state={state}
       compact={compact}
-      label="passkey"
       now={now}
       onToggle={noop}
       onRetry={noop}
@@ -64,7 +63,7 @@ describeStates("Messages conversation picker", [
     render: () => reader(() => Response.json({ conversations: [] })),
     settle: loaded,
     role: "status",
-    message: "No conversations found on this Mac",
+    message: "No conversations on this Mac.",
   },
   {
     state: "Full Disk Access missing",
@@ -78,7 +77,7 @@ describeStates("Messages conversation picker", [
     settle: loaded,
     role: "alert",
     message:
-      "Full Disk Access is missing The Messages reader cannot open the Messages database. Grant it on the Mac in System Settings › Privacy & Security.",
+      "The Messages reader has no Full Disk Access. Turn it on in System Settings › Privacy & Security on the Mac.",
   },
   {
     state: "reader unreachable",
@@ -88,7 +87,7 @@ describeStates("Messages conversation picker", [
       ),
     settle: loaded,
     role: "alert",
-    message: "Can't reach the Messages reader on the Mac.",
+    message: "The Messages reader on the Mac is not answering.",
   },
   {
     state: "populated, nothing changed",
@@ -120,7 +119,7 @@ describeStates("Messages conversation picker", [
     ),
     role: "status",
     selector: '[data-slot="alert-title"]',
-    message: "A change is waiting for your passkey",
+    message: "Not saved yet",
   },
   {
     state: "pending change summary",
@@ -129,7 +128,7 @@ describeStates("Messages conversation picker", [
     ),
     role: "status",
     selector: '[data-slot="alert-description"]',
-    message: "2 to add · 1 to remove. Nothing changes until you sign.",
+    message: "2 to add · 1 to remove",
   },
   {
     state: "pending from the kept draft",
@@ -143,13 +142,13 @@ describeStates("Messages conversation picker", [
     },
     role: "status",
     selector: '[data-slot="alert-description"]',
-    message: "2 to add · 1 to remove. Nothing changes until you sign.",
+    message: "2 to add · 1 to remove",
   },
   {
     state: "saved",
     render: body(ready({ saved: true })),
     role: "status",
     selector: '[data-region="messages-saved"]',
-    message: "Allowed conversations updated.",
+    message: "Saved.",
   },
 ])

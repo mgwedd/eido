@@ -6,6 +6,7 @@ import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import {
   AfterRows,
+  ArrowText,
   ChangeRows,
   SaveNotice,
   type BarNotice,
@@ -54,7 +55,11 @@ export function AccessChanges({
       >
         Allow all of this?
       </h2>
-      {words.dial === undefined ? null : <p>{words.dial}</p>}
+      {words.dial === undefined ? null : (
+        <p>
+          <ArrowText text={words.dial} />
+        </p>
+      )}
       <ChangeRows rows={words.opens} />
       <AfterRows words={words} switches={switches} />
       <SaveNotice notice={notice} />

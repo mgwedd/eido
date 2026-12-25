@@ -52,7 +52,7 @@ describeStates("queue edit before approving", [
     ),
     role: "alert",
     message:
-      "This edit needs another kind of approval, so it was not saved. Reject it and ask again.",
+      "This edit needs another kind of approval, so it was not saved. Turn it down and ask again.",
   },
   {
     state: "refused, invalid request",
@@ -61,8 +61,7 @@ describeStates("queue edit before approving", [
       editRefusal({ code: "invalid_request", message: "to: not an address" })
     ),
     role: "alert",
-    selector: '[role="alert"] [data-slot="alert-description"]',
-    message: "to: not an address",
+    message: "eido could not accept this edit. to: not an address",
   },
   {
     state: "refused, forbidden",

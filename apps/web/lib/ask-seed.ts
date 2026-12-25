@@ -6,10 +6,10 @@ export const SEED_REQUEST_MAX = 500
 /** The most refused intents the seeded question names. */
 const SEED_INTENTS_MAX = 5
 
-/** A question Ask is sent on the owner's behalf, and the request it is about. */
+/** A question asked on the owner's behalf, and the request it is about. */
 export interface AskSeed {
   question: string
-  /** The owner's request as they typed it, for the retry in the Ask conversation. */
+  /** The owner's request as they typed it, for the retry under the answer. */
   request: string
 }
 
@@ -29,10 +29,9 @@ function refusal(intent: ProposedIntent): string | null {
 }
 
 /**
- * The question that sends a policy-rejected request to Ask: the gate refused every intent it was
+ * The question that asks why a request was policy-rejected: the gate refused every intent it was
  * given and said why. Nothing else qualifies: a model failure (`rejected`), a reply with no
- * action, a connector question, or a proposal where any intent was stored, stays in the request
- * box. The question holds the owner's request text, each refused intent's kind and the gate's
+ * action, a connector question, or a proposal where any intent was stored, asks nothing more. The question holds the owner's request text, each refused intent's kind and the gate's
  * reason code, and no message or file content.
  */
 export function rejectionSeed(
@@ -48,21 +47,7 @@ export function rejectionSeed(
   if (refusals.includes(null)) return undefined
   const shown = refused.slice(0, SEED_INTENTS_MAX).join(", ")
   return {
-    question: `Eido couldn't make this request: "${excerpt(request)}". The gate refused ${shown}. Which connector or setting is behind that, and how do I change it?`,
+    question: `eido couldn't make this request: "${excerpt(request)}". The gate refused ${shown}. Which connector or setting is behind that, and how do I change it?`,
     request: request.trim(),
   }
-}
-
-let pending: AskSeed | undefined
-
-/** Called before navigating to Ask: the page sends this question once when it mounts. */
-export function setAskSeed(seed: AskSeed): void {
-  pending = seed
-}
-
-/** Returns the seed set by `setAskSeed` once, then nothing: a reload or a Back sends nothing. */
-export function takeAskSeed(): AskSeed | undefined {
-  const seed = pending
-  pending = undefined
-  return seed
 }

@@ -1,11 +1,6 @@
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import { describe, expect, test } from "vitest"
-import {
-  rejectionSeed,
-  SEED_REQUEST_MAX,
-  setAskSeed,
-  takeAskSeed,
-} from "../lib/ask-seed"
+import { rejectionSeed, SEED_REQUEST_MAX } from "../lib/ask-seed"
 import {
   ambiguousReply,
   emptyReply,
@@ -26,7 +21,7 @@ const refusedIntent = (
   kind,
   tier: "approval",
   state: "rejected",
-  activityHref: `/activity?intent=intent-${id}`,
+  activityHref: `/?open=done&intent=intent-${id}`,
   ...(reason === undefined ? {} : { reason }),
 })
 
@@ -36,7 +31,7 @@ describe("rejectionSeed", () => {
       rejectionSeed("Email Sam the notes from Tuesday", ambiguousReply)
     ).toEqual({
       question:
-        'Eido couldn\'t make this request: "Email Sam the notes from Tuesday". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?',
+        'eido couldn\'t make this request: "Email Sam the notes from Tuesday". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?',
       request: "Email Sam the notes from Tuesday",
     })
   })
@@ -99,17 +94,9 @@ describe("rejectionSeed", () => {
     ["an Apple calendar question", needsCalendarReply],
     ["two stored actions", proposedTwo],
   ] satisfies [string, CoreApiProposalResponse][])(
-    "sends nothing to Ask for %s",
+    "asks nothing more for %s",
     (_name, response) => {
       expect(rejectionSeed("Email Sam", response)).toBeUndefined()
     }
   )
-})
-
-describe("the Ask seed hand-off", () => {
-  test("hands the seed over once and then nothing", () => {
-    setAskSeed({ question: "Why?", request: "Email Sam" })
-    expect(takeAskSeed()).toEqual({ question: "Why?", request: "Email Sam" })
-    expect(takeAskSeed()).toBeUndefined()
-  })
 })

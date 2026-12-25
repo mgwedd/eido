@@ -118,6 +118,22 @@ describe("asking less", () => {
     expect(validateGateAccessSuggestion(suggestion).ok).toBe(true)
   })
 
+  it.each([
+    "not json",
+    '{"args":{"id":"other","when":"today"},"kind":"things.schedule_todo"}',
+  ])("does not count one whose stored text became %s", (json) => {
+    times(8, () => answer("read"))
+    s.db.exec("CREATE TEMP TABLE one AS SELECT id FROM intents LIMIT 1")
+    s.db
+      .prepare(
+        "UPDATE intents SET payload_json = ? WHERE id = (SELECT id FROM one)"
+      )
+      .run(json)
+    expect(offered()).toEqual([])
+    answer("read")
+    expect(offered()).toMatchObject([{ suggests: "relax", answers: 8 }])
+  })
+
   it("keeps the rest of the line as the owner drew it", () => {
     times(8, () => answer("read"))
     const drawn = {

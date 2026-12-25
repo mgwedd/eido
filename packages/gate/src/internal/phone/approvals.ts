@@ -3,6 +3,7 @@ import {
   validateGateDecisionRequest,
   validateGateEditRequest,
   validateGateResolveRequest,
+  validateGateTapRequest,
 } from "@eido/schemas"
 import type {
   GateDecisionResult,
@@ -10,6 +11,7 @@ import type {
   GatePrepareApproval,
   GateResolveResult,
   GateRetryResult,
+  GateTapRequest,
 } from "@eido/schemas"
 import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { PreparedApproval, TapResult } from "../approvals"
@@ -20,6 +22,7 @@ import type { ExecutionResult } from "../executor"
 import {
   approvalCard,
   editIntent,
+  expireAgain,
   expireClosed,
   intentHistory,
   intentSummary,
@@ -32,7 +35,7 @@ import type { Clock } from "../sessions"
 import { notRunOutcome } from "./execution-outcome"
 import type { NotRunOutcome } from "./execution-outcome"
 import { unaskedNow } from "./retry-tier"
-import { jsonBody, invalid } from "./shared"
+import { approvalRefused, jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
 
 /** The prepare response for an intent issueNonce just prepared. */
@@ -64,6 +67,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
           rationale: card.rationale,
           // The gate writes the note for everything another party asks for.
           ...(card.party === EIDO ? {} : { rationaleFrom: "gate" as const }),
+          ...(card.warnings.length === 0 ? {} : { warnings: card.warnings }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
     confirm: card.confirm,
@@ -219,6 +223,12 @@ const CLOSED = apiError(
   "your access rules no longer let this be done, so it was let go"
 )
 
+const AGAIN = apiError(
+  409,
+  "already_decided",
+  "the same change was asked for again, so this one was let go"
+)
+
 /**
  * Runs what the owner just approved. Confirming a field is their answer itself, and core reads it:
  * there is nothing to run.
@@ -248,11 +258,15 @@ const TAP_REFUSALS = {
   ),
   closed: CLOSED,
   mismatch: apiError(403, "verification_failed", "the approval was refused"),
-} as const satisfies Record<Extract<TapResult, { ok: false }>["code"], Reply>
+} as const satisfies Record<
+  Exclude<Extract<TapResult, { ok: false }>["code"], "changed">,
+  Reply
+>
 
 /**
  * POST /intents/:id/tap: approves a step that eido can undo and that tells nobody, then runs it.
- * The session is enough, and the gate says which kinds that is true of, never the caller.
+ * The session is enough, and the gate says which kinds that is true of, never the caller. The body
+ * names the payload the owner was shown, and another one is not approved.
  */
 export async function tap(
   state: PhoneState,
@@ -263,27 +277,26 @@ export async function tap(
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  )
-    return invalid("an empty tap request", ["expected an empty object"])
+  const checked = validateGateTapRequest(body.value)
+  if (!checked.ok) return invalid("a tap", checked.errors)
   if (id.length > 64)
     return apiError(400, "invalid_request", "the intent id is invalid")
-  return approveByTap(state, id, now, execute)
+  return approveByTap(state, id, checked.value, now, execute)
 }
 
 async function approveByTap(
   state: PhoneState,
   id: string,
+  shown: GateTapRequest,
   now: Clock,
   execute?: (id: string) => Promise<ExecutionResult>
 ): Promise<Reply> {
   const kind = intentSummary(state.db, id)?.kind
-  const result = tapApproval(state.db, id, now())
-  if (!result.ok) return TAP_REFUSALS[result.code]
+  const result = tapApproval(state.db, id, shown, now())
+  if (!result.ok)
+    return result.code === "changed"
+      ? approvalRefused(result.code, id)
+      : TAP_REFUSALS[result.code]
   const execution = await runDecided(state, id, kind, execute)
   const approved: GateDecisionResult = {
     intentId: id,
@@ -320,9 +333,10 @@ export async function decision(
       return apiError(409, "already_decided", "the intent is no longer pending")
     }
     if (expireClosed(state.db, id)) return CLOSED
+    if (expireAgain(state.db, id)) return AGAIN
     // With no signature it is a tap, and is held to what a tap may approve.
-    if (!("assertion" in decided) || !("nonce" in decided))
-      return approveByTap(state, id, now, execute)
+    if ("payloadHash" in decided)
+      return approveByTap(state, id, decided, now, execute)
     const result = verifyApproval(
       state.db,
       state.webAuthn,

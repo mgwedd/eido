@@ -13,7 +13,7 @@ import {
   looksWeighty,
   plainAddress,
   recipientDomains,
-  withoutHold,
+  saidBefore,
 } from "./email-rules"
 
 let current: Setup | undefined
@@ -127,12 +127,10 @@ describe("what a text looks to be about", () => {
 
 describe("the note on a card", () => {
   it("drops the reason to wait once the owner edited the email", () => {
-    expect(withoutHold(`From Claude. ${HOLD_WORDS.secret}`)).toBe(
-      "From Claude."
-    )
-    expect(withoutHold(DRAFT_HOLD_WORDS)).toBeNull()
-    expect(withoutHold("From Claude.")).toBe("From Claude.")
-    expect(withoutHold(null)).toBeNull()
+    expect(saidBefore(`From Claude. ${HOLD_WORDS.secret}`)).toBe("From Claude.")
+    expect(saidBefore(DRAFT_HOLD_WORDS)).toBeUndefined()
+    expect(saidBefore("From Claude.")).toBe("From Claude.")
+    expect(saidBefore(null)).toBeUndefined()
   })
 })
 
@@ -199,6 +197,59 @@ describe("judgeEmail", () => {
       rule: "listed",
     })
   })
+
+  it.each([
+    [2, 0, "topic_ask"],
+    [2, 1, "topic_ask"],
+    // It would wait whatever it was about.
+    [1, 0, "asks"],
+  ] as const)(
+    "names the right reason with email at %i and a topic at %i",
+    (every, topic, hold) => {
+      confirm()
+      const rules = mailRules(every, { allow: ["ada@example.com"] })
+      if (current === undefined) throw new Error("not set up")
+      const { db, policy } = current
+      const judged = (thing: string, to: string) =>
+        judgeEmail(
+          db,
+          {
+            party: "claude",
+            layers: [
+              {
+                ...rules,
+                groups: [
+                  ...rules.groups,
+                  {
+                    id: "health",
+                    name: "Health",
+                    kind: "topic",
+                    about: "doctors and tests",
+                    match: [],
+                    areas: ["email"],
+                  },
+                ],
+                lines: [...rules.lines, { party: "claude", thing, act: topic }],
+              },
+            ],
+          },
+          {
+            kind: "email.send",
+            args: { to: [to], subject: "Saturday", body: "Is ten fine?" },
+          },
+          policy.sensitivity
+        )
+      expect(judged("group:health", "cy@example.com")).toEqual({
+        go: false,
+        hold,
+      })
+      // Who it is from beside the topic changes nothing: the topic is what nobody can tell.
+      expect(judged("group:health+listed-0", "ada@example.com")).toEqual({
+        go: false,
+        hold: "topic_ask",
+      })
+    }
+  )
 
   it("does not let a line for a whole mail provider vouch for everyone there", () => {
     const rules = { allow: ["gmail.com"] }

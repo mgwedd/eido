@@ -48,44 +48,44 @@ export function isSettingsQuestion(question: string): boolean {
 }
 
 /**
- * Settings the toolkit cannot change, and the page that can (#1192). The model names only the
+ * Settings the toolkit cannot change, and the card in the chat that can (#1192). The model names only the
  * topic; core writes the answer, so a tool result cannot steer the owner to another place.
  */
 export const UNSUPPORTED_DESTINATIONS = {
   "vendor-keys": {
     action: "change vendor API keys",
-    place: "Admin › Inference",
-    path: "/admin/inference",
+    place: "AI model",
+    path: "/?open=model",
   },
   "connector-accounts": {
     action: "change connector accounts or secrets",
-    place: "Admin › Connectors",
-    path: "/admin/connectors",
+    place: "Connections",
+    path: "/?open=connections",
   },
   "local-model": {
     action: "change the local model",
-    place: "Admin › Model",
-    path: "/admin/model",
+    place: "AI model",
+    path: "/?open=model",
   },
   services: {
     action: "manage services or read logs",
-    place: "Admin › Status",
-    path: "/admin",
+    place: "Is eido healthy",
+    path: "/?open=health",
   },
   devices: {
     action: "add or revoke passkeys and devices",
-    place: "Admin › Devices",
-    path: "/admin/devices",
+    place: "Passkeys and devices",
+    path: "/?open=devices",
   },
   recovery: {
     action: "change recovery",
-    place: "Settings › Recovery",
-    path: "/settings/recovery",
+    place: "Recovery",
+    path: "/?open=recovery",
   },
   "new-connector": {
     action: "add or pin a new connector",
-    place: "Connectors",
-    path: "/connectors",
+    place: "Connections",
+    path: "/?open=connections",
   },
   "stack-settings": {
     action: "change stack settings",
@@ -94,8 +94,8 @@ export const UNSUPPORTED_DESTINATIONS = {
   },
   "permission-tiers": {
     action: "change permission tiers",
-    place: "Settings",
-    path: "/settings",
+    place: "Who gets what",
+    path: "/?open=access",
   },
 } as const satisfies Record<
   string,
@@ -127,8 +127,8 @@ const ANY_SECRET =
   /\b(?:api[ -]?keys?|vendor keys?|client secrets?|app passwords?|passwords?|secrets?|(?:access|refresh|api|bearer) tokens?|credentials?)\b/iu
 
 /**
- * The fixed answer for a request about a secret, or null. A secret is set only in the signed Admin
- * flows, so the answer names that page and the question is never sent to the model.
+ * The fixed answer for a request about a secret, or null. A secret is set only in the signed
+ * flows of its card, so the answer names that card and the question is never sent to the model.
  */
 export function secretAnswer(question: string): string | null {
   if (!ANY_SECRET.test(question)) return null

@@ -5,9 +5,9 @@ import {
   clearedCoreRoleCookie,
   coreRoleCookie,
   coreRoleKeyFromEnv,
-  CORE_ROLE_REFRESH_PATH,
   issueCoreRole,
 } from "@/lib/auth/core-role"
+import { CORE_ROLE_REFRESH_PATH } from "@/lib/auth/core-role-path"
 import { AllowListError, roleFor, type Role } from "@/lib/auth/roles"
 import { auth0, isAuth0Enabled } from "@/lib/auth0"
 import {
@@ -125,7 +125,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   } catch (error) {
     if (!(error instanceof AllowListError)) throw error
     // Fail closed. instrumentation.ts already refuses to start with a bad allow-list.
-    return new NextResponse("Eido's sign-in allow-list is misconfigured.", {
+    return new NextResponse("eido's sign-in allow-list is misconfigured.", {
       status: 503,
       headers: { "Cache-Control": "no-store" },
     })

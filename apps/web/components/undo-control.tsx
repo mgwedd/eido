@@ -6,6 +6,8 @@ import * as React from "react"
 import type { GateNotPutBack } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { NotPutBack } from "@/components/not-put-back"
+import { ProblemLine } from "@/components/trace-lines"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import {
   nextUndoState,
   requestUndo,
@@ -25,6 +27,7 @@ function UndoControl({
   executionId,
   name,
   projection,
+  cameUp = false,
   onSettled,
   onSignedOut,
 }: {
@@ -32,6 +35,8 @@ function UndoControl({
   /** What the change was about, so two Undo buttons can be told apart when read aloud. */
   name?: string
   projection: Projection
+  /** It comes up by itself, where something else was pressed just now. */
+  cameUp?: boolean
   onSettled: () => void
   onSignedOut: () => void
 }) {
@@ -56,10 +61,14 @@ function UndoControl({
     })
   }, [executionId, onSettled, onSignedOut])
 
+  const pressable = useSecondPressOver(
+    cameUp && projection === "available" ? executionId : null,
+    cameUp
+  )
   if (projection === "none") return null
   if (projection === "done" || state === "undone")
     return (
-      <span className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+      <span className="flex min-w-0 flex-col gap-1 text-sm text-muted-foreground">
         <span role="status">Undone</span>
         {left === undefined ? null : <NotPutBack parts={left} />}
       </span>
@@ -67,32 +76,26 @@ function UndoControl({
   if (state === "failed")
     return (
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-        <span role="alert" className="text-xs text-destructive">
+        <ProblemLine>
           {left === undefined
-            ? "Could not undo."
+            ? "Couldn't undo."
             : "Changed again since, so not undone."}
-        </span>
+        </ProblemLine>
         {left === undefined ? null : <NotPutBack parts={left} />}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={run}
-          className="min-h-11 md:pointer-fine:min-h-7"
-        >
+        <Button variant="outline" onClick={run} className="min-h-11">
           Retry
         </Button>
       </span>
     )
   return (
     <Button
-      variant="ghost"
-      size="sm"
+      variant="outline"
       onClick={run}
-      disabled={state === "undoing"}
+      disabled={state === "undoing" || (cameUp && !pressable)}
       aria-label={
         state === "undoing" || name === undefined ? undefined : `Undo: ${name}`
       }
-      className="min-h-11 self-start md:pointer-fine:min-h-7"
+      className="min-h-11"
     >
       <Undo2 aria-hidden data-icon="inline-start" />
       {state === "undoing" ? <span role="status">Undoing…</span> : "Undo"}

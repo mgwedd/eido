@@ -71,7 +71,7 @@ describeStates("Recovery states", [
     state: "matured: ready to create the passkey",
     render: card(waiting(recoveryFixtures.matured), "ABCD"),
     role: "status",
-    message: "The wait is over. Create a new passkey on this phone.",
+    message: "The wait is over.",
   },
   {
     state: "loading: waiting for the passkey",
@@ -91,7 +91,7 @@ describeStates("Recovery states", [
     state: "expired",
     render: card(waiting(recoveryFixtures.expired), "ABCD"),
     role: "status",
-    message: "This recovery ran out. Start again with your key.",
+    message: "Start again with your key.",
   },
   {
     state: "cancelled from a signed-in device",
@@ -115,13 +115,13 @@ describeStates("Recovery states", [
     state: "gate unreachable while starting",
     render: card({ status: "ready", notice: "offline" }, "ABCD"),
     role: "alert",
-    message: "Cannot reach the Mac.",
+    message: "No answer from your Mac.",
   },
   {
     state: "gate unreachable while checking",
     render: card({ status: "check-failed", offline: true }),
     role: "alert",
-    message: "Cannot reach the Mac.",
+    message: "No answer from your Mac.",
   },
   {
     state: "passkey prompt cancelled",
@@ -143,6 +143,6 @@ describeStates("Recovery states", [
     render: card({ status: "wrong-origin" }),
     role: "alert",
     message:
-      "Open Eido from its Tailscale address to recover. Passkeys are bound to that address.",
+      "Open eido from its Tailscale address to recover. Passkeys are bound to that address.",
   },
 ])

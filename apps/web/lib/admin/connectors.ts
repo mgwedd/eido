@@ -19,6 +19,7 @@ import {
 } from "@/lib/admin/control"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import { displayName } from "@/lib/connectors"
+import type { ThingParams } from "@/lib/things"
 
 /** The connector ids the gate's Admin routes name. */
 export const PROTON = "proton-mail"
@@ -28,20 +29,38 @@ export type GoogleTarget = "gmail" | "gmail-read" | "drive"
 
 /** The client each Google target signs in with, as the gate derives the payload from it. */
 const GOOGLE_TARGETS: Readonly<
-  Record<GoogleTarget, { connector: string; client: string }>
+  Record<
+    GoogleTarget,
+    {
+      connector: string
+      client: string
+      /** What the sign-in lets eido do, in the owner's words. */
+      lets: string
+    }
+  >
 > = {
-  gmail: { connector: "gmail", client: "write" },
-  "gmail-read": { connector: "gmail", client: "read" },
-  drive: { connector: "drive", client: "read" },
+  gmail: {
+    connector: "gmail",
+    client: "write",
+    lets: "Read, sort and send your mail",
+  },
+  "gmail-read": { connector: "gmail", client: "read", lets: "Read your mail" },
+  drive: { connector: "drive", client: "read", lets: "Read your files" },
+}
+
+/** One change as the prompt shows it before the passkey. */
+export type SignedChange = {
+  action: string
+  /** What it does, in the owner's words. Everything the owner has to weigh is here. */
+  fields: readonly (readonly [string, string])[]
+  /** The exact values behind it, one press away beside the fingerprint of what is signed. */
+  details?: readonly (readonly [string, string])[]
+  payloadHash: string
 }
 
 /** What `useAdmin().signed` is; passed in so this module holds no React. */
 export type Signer = <T>(
-  change: {
-    action: string
-    fields: readonly (readonly [string, string])[]
-    payloadHash: string
-  },
+  change: SignedChange,
   send: () => Promise<SubmitOutcome<T>>
 ) => Promise<SubmitOutcome<T>>
 
@@ -64,17 +83,17 @@ export type SecretResult =
 
 /** The reason the gate gave, in words, for the codes these routes answer with. */
 const REFUSAL_REASONS: Readonly<Record<string, string>> = {
-  pin_mismatch: "the gate runs with another Bridge certificate pin",
+  pin_mismatch: "another Bridge certificate pin is set on the Mac",
   certificate_mismatch:
     "the exported Bridge certificate does not match that pin",
-  invalid_request: "the gate did not accept that value",
+  invalid_request: "that value was not accepted",
   invalid_setup_token:
     "that is not a SimpleFIN setup token; paste the token from beta-bridge.simplefin.org, not an access URL",
   claim_failed:
     "SimpleFIN did not hand over the access URL; the token may be spent",
-  client_secret_required: "the gate has no client secret for this client",
+  client_secret_required: "there is no client secret for this client",
   supervisor_unavailable: "the stack supervisor is not available",
-  unavailable: "the gate cannot do this right now",
+  unavailable: "eido cannot do this right now",
 }
 
 type Failed = Extract<SecretResult, { kind: "failed" | "refused" }>
@@ -88,18 +107,17 @@ function failure(
 ): Failed {
   switch (outcome.kind) {
     case "unreachable":
-      return { kind: "failed", reason: "the gate could not be reached" }
+      return { kind: "failed", reason: "no answer from your Mac" }
     case "expired":
       return { kind: "failed", reason: "the sign-in ended" }
     case "step-up":
-      return { kind: "failed", reason: "the gate asked for a fresh step-up" }
+      return { kind: "failed", reason: "it needs your passkey again" }
     case "invalid":
-      return { kind: "failed", reason: "the gate's answer was not understood" }
+      return { kind: "failed", reason: "eido's answer could not be read" }
     case "mismatch":
       return {
         kind: "failed",
-        reason:
-          "the gate prepared a different change than asked, so nothing was signed",
+        reason: "eido prepared another change, so nothing was signed",
       }
     case "refused":
       if (outcome.code === "verification_failed") return { kind: "refused" }
@@ -109,8 +127,7 @@ function failure(
       return {
         kind: "failed",
         reason:
-          REFUSAL_REASONS[outcome.code] ??
-          `the gate refused it (${outcome.code})`,
+          REFUSAL_REASONS[outcome.code] ?? `eido refused it (${outcome.code})`,
       }
   }
 }
@@ -119,7 +136,7 @@ function failure(
 function reasonOf(outcome: Parameters<typeof failure>[0]): string {
   const result = failure(outcome)
   return result.kind === "refused"
-    ? "the passkey signature was refused"
+    ? "your passkey was not accepted"
     : result.reason
 }
 
@@ -127,7 +144,7 @@ function reasonOf(outcome: Parameters<typeof failure>[0]): string {
 export function resultReason(result: SecretResult): string {
   switch (result.kind) {
     case "refused":
-      return "the passkey signature was refused"
+      return "your passkey was not accepted"
     case "failed":
       return result.reason
     case "invalid":
@@ -170,10 +187,10 @@ export async function sealBridgePassword(
   if (prepared.kind !== "ok") return failure(prepared)
   const sent = await signed(
     {
-      action: "Seal the Bridge password",
+      action: "Save the Bridge password",
       fields: [
-        ["Connector", displayName(PROTON)],
-        ["Pin sha256", shortHash(pin)],
+        ["Connection", displayName(PROTON)],
+        ["Certificate pin", shortHash(pin)],
       ],
       payloadHash: prepared.value.payloadHash,
     },
@@ -210,8 +227,8 @@ export async function changeBridgePin(
     {
       action: "Change the Bridge certificate pin",
       fields: [
-        ["Connector", displayName(PROTON)],
-        ["Pin sha256", shortHash(pin)],
+        ["Connection", displayName(PROTON)],
+        ["Certificate pin", shortHash(pin)],
         ["Effect", "Deletes the stored Bridge password"],
       ],
       payloadHash: prepared.value.payloadHash,
@@ -230,7 +247,7 @@ export async function changeBridgePin(
     ? {
         kind: "sealed",
         message:
-          "Pin changed and the stored Bridge password deleted. Restart the stack from Status, then seal the password again.",
+          "Pin changed and the stored Bridge password deleted. Restart eido on the Mac, then enter the password again.",
       }
     : settle(sent)
 }
@@ -248,8 +265,8 @@ export async function sealSimpleFin(
   if (prepared.kind !== "ok") return failure(prepared)
   const sent = await signed(
     {
-      action: "Seal the SimpleFIN setup token",
-      fields: [["Connector", "SimpleFIN"]],
+      action: "Save the SimpleFIN setup token",
+      fields: [["Connection", displayName("simplefin")]],
       payloadHash: prepared.value.payloadHash,
     },
     () =>
@@ -276,7 +293,7 @@ export type ConnectResult =
 type GateConnectorHealthRow = GateConnectorHealth["connectors"][number]
 
 /**
- * Turns on Things or Apple Calendar & Reminders: the gate pins the connector from its
+ * Turns on Things or Apple Calendar: the gate pins the connector from its
  * reviewed manifest if needed, turns it on and checks it, as `connect things|apple-eventkit` does.
  */
 export async function connectNoCredential(
@@ -293,7 +310,7 @@ export async function connectNoCredential(
   const sent = await signed(
     {
       action: `Connect ${displayName(id)}`,
-      fields: [["Connector", displayName(id)]],
+      fields: [["Connection", displayName(id)]],
       payloadHash: prepared.value.payloadHash,
     },
     () => submitControl(prepared.value, path, validateGateConnectorHealth)
@@ -309,7 +326,7 @@ export async function connectNoCredential(
   if (sent.kind !== "ok") return failure(sent)
   const health = sent.value.connectors.find((row) => row.name === id)
   return health === undefined
-    ? { kind: "failed", reason: "the gate's answer was not understood" }
+    ? { kind: "failed", reason: "eido's answer could not be read" }
     : { kind: "connected", health }
 }
 
@@ -426,8 +443,11 @@ export async function startGoogle(
     {
       action: `Sign in to ${googleName(target)} with Google`,
       fields: [
-        ["Connector", googleName(target)],
-        ["Client", payload.client],
+        ["Connection", googleName(target)],
+        ["Lets eido", GOOGLE_TARGETS[target].lets],
+      ],
+      details: [
+        ["Google client", payload.client],
         ["Google client ID", payload.clientId],
       ],
       payloadHash: prepared.payloadHash,
@@ -447,12 +467,12 @@ export async function startGoogle(
   if (!sent.value.authorizationUrl.startsWith(GOOGLE_HOST))
     return {
       kind: "failed",
-      reason: "the gate sent an address that is not Google's",
+      reason: "the address to open is not Google's",
     }
   navigate(sent.value.authorizationUrl)
   return {
     kind: "sealed",
-    message: "Sent to the gate. Opening Google… The field is cleared.",
+    message: "Opening Google…",
   }
 }
 
@@ -507,20 +527,17 @@ export type GoogleLanding =
   | { kind: "connected"; target: GoogleTarget; health: string }
   | { kind: "failed"; target: GoogleTarget; reason: string }
 
-const isTarget = (value: string | null): value is GoogleTarget =>
-  value !== null && Object.hasOwn(GOOGLE_TARGETS, value)
+const isTarget = (value: string): value is GoogleTarget =>
+  Object.hasOwn(GOOGLE_TARGETS, value)
 
-/** Reads `?google=&connected=`, `?google=&error=` and `?error=expired`; anything else is not a landing. */
-export function readGoogleLanding(search: string): GoogleLanding | null {
-  const query = new URLSearchParams(search)
-  const error = query.get("error")
-  const target = query.get("google")
-  if (error === "expired" && target === null) return { kind: "expired" }
-  if (!isTarget(target)) return null
-  const connected = query.get("connected")
-  if (connected !== null)
+/** Reads what the gate's callback sent: google and connected, google and error, or error=expired. */
+export function readGoogleLanding(params: ThingParams): GoogleLanding | null {
+  const { google: target, connected, error } = params
+  if (error === "expired" && target === undefined) return { kind: "expired" }
+  if (target === undefined || !isTarget(target)) return null
+  if (connected !== undefined)
     return { kind: "connected", target, health: connected }
-  return error === null ? null : { kind: "failed", target, reason: error }
+  return error === undefined ? null : { kind: "failed", target, reason: error }
 }
 
 const FAILURE_REASONS: Readonly<Record<string, string>> = {
@@ -530,7 +547,7 @@ const FAILURE_REASONS: Readonly<Record<string, string>> = {
     "Google could not be reached to finish the sign-in.",
   token_endpoint_refused: "Google refused the sign-in.",
   no_refresh_token: "Google did not give a refresh token.",
-  scope_not_granted: "The access Eido asked for was not granted.",
+  scope_not_granted: "The access eido asked for was not granted.",
 }
 
 /** The landing's one-line message. */
@@ -541,6 +558,8 @@ export function landingMessage(landing: GoogleLanding): string {
   if (landing.kind === "failed")
     return `${name} was not connected. ${FAILURE_REASONS[landing.reason] ?? "The sign-in failed."}`
   if (landing.health === "unpinned")
-    return `${name} signed in, but the gate has no valid reviewed manifest to pin, so it stays off.`
-  return `${name} connected. Health: ${landing.health}.`
+    return `${name} signed in, but eido has no reviewed list of what it can do, so it stays off.`
+  return landing.health === "healthy"
+    ? `${name} connected.`
+    : `${name} signed in, but its first check did not work.`
 }

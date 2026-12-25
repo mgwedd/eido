@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
+import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, describe, expect, test, vi } from "vitest"
+import { ACCESS_AREAS, type AccessArea } from "@eido/schemas"
 import {
   formatDocumentDate,
   formatDocumentSource,
@@ -18,9 +21,30 @@ afterEach(() => {
 })
 
 describe("documents lib", () => {
-  test("formatSourceLabel handles known and unknown sources", () => {
-    expect(formatSourceLabel("gmail")).toBe("Gmail")
-    expect(formatSourceLabel("proton-mail")).toBe("Proton Mail")
+  test("every source core indexes has a plain name", async () => {
+    // apps/web may not import @eido/core, so its list is loaded by path (see core-role.test.ts).
+    const areas = path.resolve("../../packages/core/src/access/areas.ts")
+    const { sourcesOf } = (await import(
+      /* @vite-ignore */ pathToFileURL(areas).href
+    )) as { sourcesOf: (area: AccessArea) => readonly string[] }
+    const names = ACCESS_AREAS.flatMap(sourcesOf).map((source) => [
+      source,
+      formatSourceLabel(source),
+    ])
+    expect(Object.fromEntries(names)).toEqual({
+      gmail: "Gmail",
+      proton: "Proton Mail",
+      messages: "Messages",
+      drive: "Google Drive",
+      files: "Folders",
+      "proton-drive": "Proton Drive",
+      upload: "Uploads",
+      "apple-eventkit": "Apple Calendar",
+      things: "Things",
+    })
+  })
+
+  test("a source this version does not know is shown as sent", () => {
     expect(formatSourceLabel("custom-source")).toBe("custom-source")
   })
 
@@ -30,28 +54,17 @@ describe("documents lib", () => {
     expect(formatDocumentDate("not-a-date")).toBe("not-a-date")
   })
 
-  test("formatDocumentSource formats provenance distinguishing Files, Drive and Gmail attachment", () => {
-    expect(formatDocumentSource("local-folder", "Rental")).toBe("Files/Rental")
-    expect(formatDocumentSource("local-folder")).toBe("Files")
-    expect(formatDocumentSource("gmail", "Rental", "application/pdf")).toBe(
-      "Gmail attachment"
-    )
-    expect(formatDocumentSource("gmail", "Rental", "message/rfc822")).toBe(
-      "Gmail"
-    )
-    expect(
-      formatDocumentSource(
-        "gmail",
-        "Rental",
-        "application/x-eido-mail-not-read"
-      )
-    ).toBe("Gmail")
-    expect(
-      formatDocumentSource("proton-mail", "Rental", "application/pdf")
-    ).toBe("Proton attachment")
-    expect(formatDocumentSource("google-drive")).toBe("Drive")
-    expect(formatDocumentSource("unknown")).toBe("unknown")
-  })
+  test.each([
+    ["gmail", "application/pdf", "Gmail attachment"],
+    ["gmail", "message/rfc822", "Gmail"],
+    ["gmail", "application/x-eido-mail-not-read", "Gmail"],
+    ["proton", "application/x-eido-proton-skipped", "Proton Mail"],
+    ["proton", "application/pdf", "Proton attachment"],
+    ["proton", "message/rfc822", "Proton Mail"],
+    ["drive", "application/pdf", "Google Drive"],
+  ])("a document from %s of type %s is from %s", (source, mime, said) =>
+    expect(formatDocumentSource(source, mime)).toBe(said)
+  )
 
   test("formatDocumentType names what eido keeps from an app, and leaves the rest as they are", () => {
     const type = (mime: string, label: "invoice" | null = null) =>
@@ -60,7 +73,8 @@ describe("documents lib", () => {
     expect(type("application/x-eido-calendar-event")).toBe("Event")
     expect(type("application/x-eido-message")).toBe("Text message")
     expect(type("application/x-eido-mail-not-read")).toBe("Email, not read")
-    expect(type("application/pdf")).toBe("application/pdf")
+    expect(type("application/pdf")).toBe("PDF")
+    expect(type("text/csv")).toBe("text/csv")
     expect(type("application/x-eido-things-todo", "invoice")).toBe("invoice")
   })
 
@@ -140,10 +154,8 @@ describe("documents lib", () => {
 
   test("isLocalFile correctly identifies files sources", () => {
     expect(isLocalFile("files")).toBe(true)
-    expect(isLocalFile("local-folder")).toBe(true)
     expect(isLocalFile("gmail")).toBe(false)
-    expect(isLocalFile("google-drive")).toBe(false)
-    expect(isLocalFile("proton-mail")).toBe(false)
+    expect(isLocalFile("proton-drive")).toBe(false)
   })
 
   test("parseFileLocation parses JSON sourceRef and falls back to path string", () => {
@@ -153,7 +165,7 @@ describe("documents lib", () => {
       root: "docs",
       path: "tax/w2.pdf",
     })
-    expect(parseFileLocation("local-folder", "docs/tax/w2.pdf")).toEqual({
+    expect(parseFileLocation("files", "docs/tax/w2.pdf")).toEqual({
       root: "docs",
       path: "tax/w2.pdf",
     })
@@ -200,10 +212,7 @@ describe("documents lib", () => {
       })
     )
     const res = await proposeMoveToTrash("docs", "lease.pdf")
-    expect(res.ok).toBe(false)
-    if (!res.ok) {
-      expect(res.message).toContain("HTTP 500")
-    }
+    expect(res).toEqual({ ok: false })
   })
 
   test("loadPendingTrashKeys collects keys from pending file.delete intents", async () => {
@@ -222,7 +231,7 @@ describe("documents lib", () => {
                 state: "pending",
                 origin: "reactive",
                 createdAt: "2026-10-18T10:00:00Z",
-                title: "Move to Eido Trash: lease.pdf",
+                title: "Move to eido trash: lease.pdf",
                 subtitle: "docs/lease.pdf",
               },
               {
@@ -258,10 +267,7 @@ describe("documents lib", () => {
       })
     )
     const res = await proposeMoveToTrash("docs", "lease.pdf")
-    expect(res).toEqual({
-      ok: false,
-      message: "Intent was rejected or forbidden",
-    })
+    expect(res).toEqual({ ok: false })
 
     vi.stubGlobal(
       "fetch",
@@ -272,13 +278,10 @@ describe("documents lib", () => {
       })
     )
     const invalidRes = await proposeMoveToTrash("docs", "lease.pdf")
-    expect(invalidRes).toEqual({
-      ok: false,
-      message: "Intent was rejected or forbidden",
-    })
+    expect(invalidRes).toEqual({ ok: false })
   })
 
-  test("proposeMoveToTrash rethrows AbortError and formats non-Error", async () => {
+  test("proposeMoveToTrash rethrows AbortError alone", async () => {
     const abortErr = new DOMException("aborted", "AbortError")
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortErr))
     await expect(proposeMoveToTrash("docs", "lease.pdf")).rejects.toThrow(
@@ -287,7 +290,7 @@ describe("documents lib", () => {
 
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue("string failure"))
     const errRes = await proposeMoveToTrash("docs", "lease.pdf")
-    expect(errRes).toEqual({ ok: false, message: "Network error" })
+    expect(errRes).toEqual({ ok: false })
   })
 
   test("loadPendingTrashKeys handles non-ok, invalid json, and network failure", async () => {

@@ -300,6 +300,10 @@ describe("offeredTools", () => {
     expect(described).toMatch(
       /It answers from what is open to you now: email, to-dos\.$/
     )
+    // What is held back, or that anything is, is not said.
+    expect(described).not.toMatch(
+      /texts|money|calendar|documents|rule|withh|private/i
+    )
   })
 
   it("offers no questions before the owner has rules of their own, though to-dos are open", () => {

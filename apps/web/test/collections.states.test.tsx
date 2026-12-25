@@ -47,9 +47,9 @@ async function typeName(container: HTMLElement, value: string) {
 }
 
 async function startThread(container: HTMLElement) {
-  await press(container, "Start an Ask thread")
+  await press(container, "Ask about them")
   await typeName(container, "Rental taxes")
-  await press(container, "Start thread")
+  await press(container, "Start the chat")
 }
 
 async function pickFirstAndAdd(container: HTMLElement) {
@@ -97,16 +97,16 @@ describeStates("documents collect states", [
   row(
     "stored",
     {},
-    (container) => press(container, "Store for later"),
+    (container) => press(container, "Keep in Documents"),
     "status",
-    "Stored 3 documents."
+    "Kept in Documents."
   ),
   row(
     "starting a thread",
     { create: "pending" },
     startThread,
     "status",
-    "Starting thread…"
+    "Starting the chat…"
   ),
   row(
     "name taken",
@@ -120,7 +120,7 @@ describeStates("documents collect states", [
     { list: "empty" },
     (container) => press(container, "Add to a collection"),
     "status",
-    "No collections yet Start an Ask thread to create one."
+    "No collections yet. Ask about these documents to make one."
   ),
   row(
     "adding",
@@ -141,6 +141,6 @@ describeStates("documents collect states", [
     { members: "fail" },
     pickFirstAndAdd,
     "alert",
-    "Couldn't add documents. Nothing changed."
+    "Couldn't add every document."
   ),
 ])

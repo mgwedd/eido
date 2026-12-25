@@ -14,9 +14,7 @@ async function press(container: HTMLElement, name: string) {
 
 /** Types into the collection name input the way a keystroke does. */
 async function typeName(container: HTMLElement, value: string) {
-  const input = container.querySelector<HTMLInputElement>(
-    'input[aria-label="Collection name"]'
-  )
+  const input = container.querySelector<HTMLInputElement>("form input")
   if (input === null) throw new Error("no name input")
   const descriptor = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,

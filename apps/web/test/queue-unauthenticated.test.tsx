@@ -155,13 +155,14 @@ describe("Queue with an ended session", () => {
 
   test("a 401 loading a card's history goes to /unlock", async () => {
     await render({ history: 401 })
+    await press("You asked")
     expect(replace).toHaveBeenCalledWith(UNLOCK)
   })
 
-  test("a 401 on reject goes to /unlock", async () => {
+  test("a 401 on turning down goes to /unlock", async () => {
     await render({ decision: 401 })
-    await press("Reject")
-    await press("Reject without a reason")
+    await press("Turn down")
+    await press("No reason")
     expect(replace).toHaveBeenCalledWith(UNLOCK)
   })
 

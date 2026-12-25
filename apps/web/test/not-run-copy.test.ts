@@ -22,7 +22,7 @@ const failed = (code: string, connector = "gmail") =>
 describe("notRunCopy", () => {
   test("a write that was never started was not refused", () => {
     expect(refused("not_started")).toEqual({
-      label: "Not run",
+      label: "Approved, but it never ran",
       text: "Approved, but it never ran. Nothing was sent. Retry to run it now.",
       canSettle: false,
     })
@@ -34,11 +34,39 @@ describe("notRunCopy", () => {
     )
   })
 
-  test("a connector that was off is named and leads to Connectors", () => {
+  test("a connector that was off is named and leads to the connections", () => {
     expect(refused("connector_unavailable")).toMatchObject({
-      text: "Gmail was off or paused, so nothing was sent. Check it under Connectors, then retry.",
-      link: { href: "/connectors", label: "Open connectors" },
+      text: "Gmail was off or paused, so nothing was sent. Check it under Connections, then retry.",
+      link: { href: "/?open=connections", label: "Connections" },
     })
+  })
+
+  test("a folder or a conversation that is not allowed leads to where it is", () => {
+    expect(refused("root_not_allowed").link?.href).toBe("/?open=folders")
+    expect(failed("conversation_not_allowed").link?.href).toBe(
+      "/?open=messages"
+    )
+  })
+
+  test("says in a few words how it ended", () => {
+    for (const code of [
+      "closed",
+      "asks_now",
+      "root_not_allowed",
+      "missing_approval",
+    ])
+      expect(refused(code).label).toBe("Not allowed to run")
+    // Merely off, signed out or not set up: nothing forbade it.
+    for (const code of [
+      "connector_unavailable",
+      "connector_misconfigured",
+      "session_unavailable",
+      "file_helper_unavailable",
+      "some_new_code",
+    ])
+      expect(refused(code).label).toBe("Did not run")
+    expect(failed("some_new_code").label).toBe("Did not go through")
+    expect(failed("hash_mismatch").label).toBe("Blocked, it had been altered")
   })
 
   test("an upstream error does not claim nothing happened", () => {
@@ -50,7 +78,7 @@ describe("notRunCopy", () => {
 
   test("a code with no words of its own still gives a step, and is not printed", () => {
     expect(refused("some_new_code").text).toBe(
-      "Eido would not run it. Nothing was sent. Retry, or ask for it again."
+      "eido would not run it. Nothing was sent. Retry, or ask for it again."
     )
     expect(
       notRunCopy({
@@ -76,8 +104,8 @@ describe("notRunCopy", () => {
       })
     for (const code of ["outcome_unknown", "outcome_unresolved"])
       expect(unknown(code)).toEqual({
-        label: "Unknown",
-        text: "Eido can't tell whether this went through. Check the app it was for, then say which. Eido won't send it again.",
+        label: "May not have gone through",
+        text: "eido can't tell whether this went through. Check the app it was for, then say which. eido won't send it again.",
         canSettle: true,
       })
     expect(unknown("changed_during_execution").canSettle).toBe(false)
@@ -95,8 +123,8 @@ describe("notRunCopy", () => {
           code: "outcome_unknown",
         })
       ).toEqual({
-        label: "Unknown",
-        text: "Eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. Eido won't send it again.",
+        label: "May not have gone through",
+        text: "eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. eido won't send it again.",
         canSettle: true,
       })
     }
@@ -112,7 +140,7 @@ describe("notRunCopy", () => {
         code: "changed_during_execution",
       }).text
     ).toBe(
-      "This may have gone through, but Eido could not record it. Check Sent in Gmail. Eido won't send it again."
+      "This may have gone through, but eido could not record it. Check Sent in Gmail. eido won't send it again."
     )
   })
 
@@ -137,24 +165,24 @@ describe("a change the owner's own rule stopped", () => {
     expect(closed("things.update_todo", "claude")).toMatchObject({
       text: "Not done. You closed this while it waited.",
       link: {
-        href: "/settings/access?thing=area%3Atodos&party=claude",
+        href: "/?open=access&thing=area%3Atodos&party=claude",
         label: "See the rule",
       },
     })
     expect(closed("email.send", "claude", "asks_now").link?.href).toBe(
-      "/settings/access?thing=area%3Aemail&party=claude"
+      "/?open=access&thing=area%3Aemail&party=claude"
     )
   })
 
   test("the rule is the one of whoever asked, also for a kind another party may ask for", () => {
     expect(closed("email.send", "eido").link?.href).toBe(
-      "/settings/access?thing=area%3Aemail&party=eido"
+      "/?open=access&thing=area%3Aemail&party=eido"
     )
   })
 
   test("a kind this version does not know leads to all the rules", () => {
     expect(closed("lights.dim", "claude").link).toEqual({
-      href: "/settings/access",
+      href: "/?open=access",
       label: "Who gets what",
     })
   })
@@ -165,6 +193,7 @@ describe("the gate's codes", () => {
   test.each([
     "closed",
     "asks_now",
+    "already_again",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",

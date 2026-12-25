@@ -20,7 +20,7 @@ describeStates("Error page states", [
     state: "a page failed to render",
     render: () => <ErrorPage error={failure} reset={() => {}} />,
     role: "alert",
-    message: "This page failed to load.",
+    message: "This page failed to load",
   },
 ])
 
@@ -29,7 +29,7 @@ describeStates("Not found states", [
     state: "no page at the address",
     render: () => <NotFound />,
     role: "status",
-    message: "There is no page at this address.",
+    message: "There is no page at this address",
   },
 ])
 
@@ -49,7 +49,7 @@ describe("error pages", () => {
     expect(html).not.toContain("Reference")
   })
 
-  it("Try again calls reset", () => {
+  it("Retry calls reset", () => {
     const reset = vi.fn()
     const container = document.createElement("div")
     document.body.append(container)
@@ -58,7 +58,7 @@ describe("error pages", () => {
       root.render(<ErrorPage error={failure} reset={reset} />)
     })
     const retry = [...container.querySelectorAll("button")].find(
-      (b) => b.textContent === "Try again"
+      (b) => b.textContent === "Retry"
     )
     act(() => {
       retry?.click()
@@ -82,7 +82,7 @@ describe("error pages", () => {
       <GlobalError error={failure} reset={() => {}} />
     )
     expect(html.startsWith('<html lang="en"')).toBe(true)
-    expect(html).toContain("This page failed to load.")
+    expect(html).toContain("This page failed to load")
     expect(html).toContain("d1g3st")
   })
 

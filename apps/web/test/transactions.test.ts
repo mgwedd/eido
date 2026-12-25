@@ -5,13 +5,11 @@ import {
   formatAmount,
   formatPostedDate,
   formatStoredTimestamp,
-  linkedObligationUrl,
   loadCachedTransactions,
   loadTransactions,
   saveCachedTransactions,
   summarizeTransactions,
   TRANSACTIONS_CACHE_KEY,
-  transactionsPageUrl,
 } from "../lib/transactions"
 import { groceries, lastYear, NOW, page, rent } from "./fixtures/transactions"
 
@@ -107,24 +105,6 @@ describe("loadTransactions", () => {
     const res = await loadTransactions(signal)
     expect(res).toEqual({ status: "ok", data: page([groceries]) })
     expect(loadCachedTransactions()?.data).toEqual(page([groceries]))
-  })
-})
-
-describe("linkedObligationUrl", () => {
-  test("opens the ledger on the obligation id", () => {
-    expect(linkedObligationUrl(42)).toBe("/ledger?obligation=42")
-  })
-})
-
-describe("transactionsPageUrl", () => {
-  test("omits unset filters", () => {
-    expect(transactionsPageUrl("all", "all")).toBe("/ledger/transactions")
-    expect(transactionsPageUrl("e1", "all")).toBe(
-      "/ledger/transactions?entity=e1"
-    )
-    expect(transactionsPageUrl("e1", "a1")).toBe(
-      "/ledger/transactions?entity=e1&account=a1"
-    )
   })
 })
 
@@ -227,4 +207,16 @@ describe("formatStoredTimestamp", () => {
   test("returns invalid input as-is", () => {
     expect(formatStoredTimestamp("not-a-date")).toBe("not-a-date")
   })
+})
+
+test("a browser that blocks its storage keeps nothing and breaks nothing", () => {
+  const blocked = vi
+    .spyOn(window, "localStorage", "get")
+    .mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError")
+    })
+  saveCachedTransactions(page([groceries]), NOW)
+  clearCachedTransactions()
+  expect(loadCachedTransactions()).toBeNull()
+  blocked.mockRestore()
 })

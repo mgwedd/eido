@@ -1,7 +1,7 @@
 "use client"
 
-import Link from "next/link"
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { CircleCheck } from "lucide-react"
 
 import type {
@@ -10,20 +10,21 @@ import type {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
-import { Item, ItemContent, ItemTitle } from "@eido/ui/components/item"
-import {
-  ModelNote,
-  PayloadFields,
-  PayloadHash,
-} from "@/components/approval-parts"
-import { OutcomeLine } from "@/components/trace-lines"
+import { AskedBy, WhyItWaits } from "@/components/approval-parts"
+import { Exact } from "@/components/exact"
+import { ApprovalBody } from "@/components/queue-bodies"
+import { useOpenThing } from "@/components/things/context"
+import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { OutcomeLine, ProblemLine } from "@/components/trace-lines"
 import {
   UndoManyButton,
   UndoManyResult,
   useUndoMany,
 } from "@/components/undo-many"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import { changesText } from "@/lib/activity-runs"
 import { strengthOf } from "@/lib/approval/sign"
+import { askedText, whoAsked } from "@/lib/queue/acts"
 import {
   aloneText,
   apartText,
@@ -34,15 +35,34 @@ import {
   resultSummary,
   togetherBy,
 } from "@/lib/queue/batch"
-import type { CardView } from "@/lib/queue/card"
+import { buildCard, type CardView } from "@/lib/queue/card"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
+import { exact } from "@/lib/replies/plain"
 import { pendingLabel, type PendingIntent } from "@/lib/today"
 
 /** One change as reviewed: the gate's prepared approval and the fields read from its payload. */
-export type Reviewed = { prepared: GatePrepareApproval; view: CardView }
+export type Reviewed = {
+  prepared: GatePrepareApproval
+  view: CardView
+  /** What it is called from here on: the list lets go of its to-do's name once it is decided. */
+  name: string
+}
 
-/** Where the focus goes on each step, so that a press is never followed by nothing. */
-export const BATCH_FOCUS = "batch-focus"
+/** Undefined for a payload this version cannot read. */
+export function readReviewed(
+  prepared: GatePrepareApproval,
+  now: Date,
+  todos: ThingsTodos
+): Reviewed | undefined {
+  const view = buildCard(prepared.kind, prepared.payload, now)
+  return view && { prepared, view, name: exact(itemName(view, todos)) }
+}
+
+/** On what takes the focus at each step, so that a press is never followed by nothing. */
+export const BATCH_FOCUS = {
+  [NEXT_FOCUS]: "",
+  tabIndex: -1,
+} as const
 
 export function Selection({
   intents,
@@ -61,7 +81,7 @@ export function Selection({
   onToggle: (id: string, checked: boolean) => void
 }) {
   return (
-    <ul className="flex flex-col gap-2">
+    <ThingRows>
       {intents.map((intent) => {
         const checked = chosen.includes(intent)
         const here = passkey || togetherBy(intent) !== "passkey"
@@ -70,57 +90,53 @@ export function Selection({
         const { title, detail } = pendingLabel(intent, now, todos)
         return (
           <li key={intent.id}>
-            <Item
-              variant="outline"
-              size="sm"
-              className="min-h-11 flex-nowrap"
-              render={<label />}
-            >
-              <Checkbox
-                data-batch-item={intent.id}
-                checked={checked}
-                disabled={!joins}
-                onCheckedChange={(next) => onToggle(intent.id, next)}
+            <label className="block cursor-pointer has-disabled:cursor-default">
+              <ThingRow
+                mark={
+                  <Checkbox
+                    data-batch-item={intent.id}
+                    checked={checked}
+                    disabled={!joins}
+                    onCheckedChange={(next) => onToggle(intent.id, next)}
+                  />
+                }
+                title={<Exact>{title}</Exact>}
+                detail={
+                  <>
+                    <span className="block">
+                      <Exact>{detail}</Exact>
+                    </span>
+                    {alone ||
+                    !here ||
+                    (!joins && chosen.length < mostWith(chosen)) ? (
+                      <span className="block">
+                        {alone ? aloneText(intent) : apartText(intent, passkey)}
+                      </span>
+                    ) : null}
+                  </>
+                }
               />
-              <ItemContent className="min-w-0">
-                <ItemTitle className="line-clamp-none break-words">
-                  {title}
-                </ItemTitle>
-                <span className="text-xs text-muted-foreground">{detail}</span>
-                {alone ||
-                !here ||
-                (!joins && chosen.length < mostWith(chosen)) ? (
-                  <span className="text-xs text-muted-foreground">
-                    {alone ? aloneText(intent) : apartText(intent, passkey)}
-                  </span>
-                ) : null}
-              </ItemContent>
-            </Item>
+            </label>
           </li>
         )
       })}
-    </ul>
+    </ThingRows>
   )
 }
 
-export function reviewedName(
-  items: readonly Reviewed[],
-  todos: ThingsTodos,
-  id?: string
-): string | undefined {
-  const item = items.find((i) => i.prepared.intentId === id)
-  return item && itemName(item.view, todos)
-}
-
-/** Every field of one change, as its own approval card shows them. */
+/** Every field of one change, as its own approval shows them. */
 export function ReviewedItem({
   item,
+  intent,
+  now,
   todos,
   position,
   count,
   changed,
 }: {
   item: Reviewed
+  intent: PendingIntent | undefined
+  now: Date
   todos: ThingsTodos
   position: number
   count: number
@@ -128,44 +144,39 @@ export function ReviewedItem({
   changed: boolean
 }) {
   const { prepared, view } = item
-  const id = `batch-${prepared.intentId}`
+  const id = React.useId()
   const settled = settledNote(
     view.todoId === undefined ? undefined : todos.get(view.todoId)
   )
   return (
-    <li>
-      <article aria-labelledby={id}>
-        <Item
-          variant="outline"
-          className="flex-col flex-nowrap items-stretch gap-3 bg-card"
-        >
+    <li className="py-3">
+      <article aria-labelledby={id} className="flex min-w-0 flex-col gap-3">
+        <div>
           <p className="text-sm text-muted-foreground">
             {position} of {count} · {view.heading}
           </p>
           <h3
             id={id}
-            tabIndex={-1}
-            data-batch-changed={changed || undefined}
+            {...(changed ? BATCH_FOCUS : {})}
             className="text-base font-semibold break-words outline-none"
           >
-            {view.title}
+            <Exact>{view.title}</Exact>
           </h3>
-          {changed ? (
-            <OutcomeLine role="status">
-              Changed. This is how it is now.
-            </OutcomeLine>
-          ) : null}
-          {settled ? <p className="text-sm">{settled}</p> : null}
-          <PayloadFields fields={view.fields} todos={todos} />
-          {prepared.rationale ? (
-            <ModelNote
-              id={`${id}-note`}
-              note={prepared.rationale}
-              from={prepared.rationaleFrom}
-            />
-          ) : null}
-          <PayloadHash hash={prepared.payloadHash} />
-        </Item>
+        </div>
+        {changed ? (
+          <OutcomeLine>Changed. This is how it is now.</OutcomeLine>
+        ) : null}
+        {settled ? <p className="text-sm">{settled}</p> : null}
+        <ApprovalBody intent={prepared} />
+        <WhyItWaits of={prepared} />
+        <AskedBy
+          summary={
+            intent === undefined
+              ? whoAsked(prepared)
+              : askedText({ ...prepared, createdAt: intent.createdAt }, now)
+          }
+          of={prepared}
+        />
       </article>
     </li>
   )
@@ -175,28 +186,34 @@ type Results = GateBatchDecisionResult["items"]
 
 /** What each came to, with one Undo for those that eido can take back. */
 export function BatchResults({
+  ref,
   items,
   results,
   left,
-  todos,
   onClose,
   onUnauthenticated,
 }: {
+  ref: React.Ref<HTMLElement>
   items: readonly Reviewed[]
   results: Results
   /** Names of what was left out because it changed. */
   left: readonly string[]
-  todos: ThingsTodos
   onClose: () => void
   onUnauthenticated: () => void
 }) {
+  const openThing = useOpenThing()
   const { busy, came, undo } = useUndoMany({
     onSettled: () => undefined,
     onSignedOut: onUnauthenticated,
   })
+  // It comes up where the button that approved them was.
+  const pressable = useSecondPressOver(results, true)
   const summary = resultSummary(results)
+  const said = `${summary.text}${left.length === 0 ? "" : ` Still waiting: ${left.join(", ")}.`}`
+  const item = (id: string) =>
+    items.find(({ prepared }) => prepared.intentId === id)
   const undoable = results.flatMap(({ intentId, execution }) => {
-    const step = items.find(({ prepared }) => prepared.intentId === intentId)
+    const step = item(intentId)
     const tapped = step !== undefined && strengthOf(step.prepared) === "tap"
     // What did not come back can be asked for again; anything else has its answer.
     const outcome =
@@ -209,32 +226,40 @@ export function BatchResults({
       ? [intentId]
       : []
   })
-  const name = (id: string) => reviewedName(items, todos, id)
   return (
-    <section aria-label="Batch approval" className="flex flex-col gap-3">
-      <div id={BATCH_FOCUS} tabIndex={-1} className="outline-none">
-        <OutcomeLine
-          role={summary.attention ? "alert" : "status"}
-          icon={summary.attention ? undefined : <CircleCheck />}
-        >
-          {summary.text}
-          {left.length === 0 ? "" : ` Still in the Queue: ${left.join(", ")}.`}
-        </OutcomeLine>
+    <section
+      ref={ref}
+      aria-label="Batch approval"
+      className="flex flex-col gap-3"
+    >
+      <div {...BATCH_FOCUS} className="outline-none">
+        {summary.attention ? (
+          <ProblemLine>{said}</ProblemLine>
+        ) : (
+          <OutcomeLine icon={<CircleCheck />}>{said}</OutcomeLine>
+        )}
       </div>
-      <ul className="flex flex-col gap-2">
-        {results.map((result) => (
-          <li
-            key={result.intentId}
-            data-execution={result.execution ?? "approved"}
-            className="flex flex-col gap-1 rounded-lg border p-3 text-sm"
-          >
-            <span className="font-medium break-words">
-              {name(result.intentId)}
-            </span>
-            <span>{itemText(result.execution)}</span>
+      <ThingRows>
+        {results.map(({ intentId, execution }) => (
+          <li key={intentId} data-execution={execution ?? "approved"}>
+            <ThingRow
+              mark={
+                <Dot
+                  mark={
+                    execution === undefined || execution === "executed"
+                      ? "so"
+                      : execution === "running"
+                        ? "past"
+                        : "stopped"
+                  }
+                />
+              }
+              title={<bdi>{item(intentId)?.name}</bdi>}
+              detail={itemText(execution)}
+            />
           </li>
         ))}
-      </ul>
+      </ThingRows>
       <div className="flex flex-wrap items-center gap-x-3 empty:hidden">
         {undoable.length > 0 || busy ? (
           <UndoManyButton
@@ -242,21 +267,23 @@ export function BatchResults({
             of={results.length}
             label={`Undo ${changesText(undoable.length)}`}
             busy={busy}
+            disabled={!pressable}
             onUndo={() => void undo(undoable)}
           />
         ) : null}
-        <UndoManyResult came={came} nameOf={name} />
+        <UndoManyResult came={came} nameOf={(id) => item(id)?.name} />
       </div>
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap gap-2">
         <Button className="min-h-11" onClick={onClose}>
-          Back to Queue
+          Back to the list
         </Button>
-        <Link
-          href="/activity"
-          className="inline-flex min-h-11 items-center text-sm underline underline-offset-2"
+        <Button
+          variant="ghost"
+          className="min-h-11 text-muted-foreground"
+          onClick={() => openThing("done")}
         >
-          Activity
-        </Link>
+          What eido did
+        </Button>
       </div>
     </section>
   )

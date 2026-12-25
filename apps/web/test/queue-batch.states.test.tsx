@@ -150,15 +150,15 @@ describeStates("Queue batch approval", [
     settle: reviewRefused,
     role: "alert",
     message:
-      "Things · Add a to-do does not match what Eido stored. Nothing was approved.",
+      "Things · Add a to-do does not match what eido stored. Nothing was approved.",
   },
   {
     state: "reviewing",
     render: render(),
     settle: reviewing,
     role: "status",
-    selector: `${batch} h2`,
-    message: "Review 2 changes",
+    selector: `${batch} ol h3`,
+    message: "Call the plumber",
   },
   {
     state: "signing",
@@ -209,6 +209,6 @@ describeStates("Queue batch approval", [
     settle: signed,
     role: "alert",
     message:
-      "No answer from your Mac, so these may or may not be approved. Check the Queue and Activity before you try again. Nothing runs twice.",
+      "No answer from your Mac, so these may or may not be approved. Check the list before you try again. Nothing runs twice.",
   },
 ])

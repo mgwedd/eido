@@ -1,10 +1,15 @@
-import { describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
+import { notPaidKey } from "../lib/looks-paid"
 import {
+  documentSpanUrl,
   filterDueSoon,
   formatDueText,
   limitDueSoon,
+  loadDuePage,
   moreDueText,
+  nextBill,
   obligationStatusChip,
+  openLedgerUrl,
   ownerDay,
   sortDueSoon,
   type DueSoonEntry,
@@ -114,13 +119,13 @@ describe("obligationStatusChip", () => {
     ).toEqual({ label: "Draft ready", variant: "draft-ready" })
   })
 
-  test("open obligation with direction waiting shows Tracking", () => {
+  test("open obligation with direction waiting shows Waiting on them", () => {
     expect(
       obligationStatusChip({
         status: "open",
         direction: "waiting",
       })
-    ).toEqual({ label: "Tracking", variant: "tracking" })
+    ).toEqual({ label: "Waiting on them", variant: "tracking" })
   })
 
   test("open obligation with owed or null direction shows Open", () => {
@@ -244,5 +249,116 @@ describe("ownerDay", () => {
     expect(
       ownerDay({ timezone: "Etc/UTC", fromDate: "2026-12-24" })
     ).toBeUndefined()
+  })
+})
+
+describe("nextBill", () => {
+  const paid = {
+    amountCents: 1200,
+    currency: "USD",
+    payee: "LOREM IPSUM",
+    paidOn: "2026-10-20",
+  }
+
+  test("is the soonest, whatever order core sent", () => {
+    expect(
+      nextBill(
+        [makeEntry(1, "2026-11-05", "e1"), makeEntry(2, "2026-11-02", "e2")],
+        []
+      )?.id
+    ).toBe(2)
+  })
+
+  test("is never something the owner waits for", () => {
+    expect(
+      nextBill(
+        [
+          makeEntry(1, "2026-11-01", "e1", "waiting"),
+          makeEntry(2, "2026-11-02", "e1", "owed"),
+        ],
+        []
+      )?.id
+    ).toBe(2)
+  })
+
+  test("passes over one that looks paid, until the owner says it is not", () => {
+    const first = { ...makeEntry(1, "2026-11-01", "e1"), looksPaid: paid }
+    const second = makeEntry(2, "2026-11-02", "e1")
+    expect(nextBill([first, second], [])?.id).toBe(2)
+    expect(nextBill([first, second], [notPaidKey(1, paid)])?.id).toBe(1)
+    expect(nextBill([first], [])).toBeUndefined()
+  })
+})
+
+test("a source opens the document at its passage, and the rest opens the open bills", () => {
+  expect(documentSpanUrl("d-1", { start: 10, end: 50 })).toBe(
+    "/?open=document&id=d-1&start=10&end=50"
+  )
+  expect(openLedgerUrl("all")).toBe("/?open=bills&status=open")
+  expect(openLedgerUrl("e 1")).toBe("/?open=bills&entity=e+1&status=open")
+})
+
+describe("loadDuePage", () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const page = {
+    timezone: "America/Denver",
+    fromDate: "2026-10-31",
+    throughDate: "2027-01-29",
+    entries: [
+      makeEntry(1, "2026-11-01", "e1"),
+      makeEntry(2, "2026-11-02", "e2"),
+    ],
+    nextOffset: 200,
+  }
+  const load = (due: () => Response, entities: () => Response) => {
+    vi.stubGlobal("window", { location: { origin: "https://web.invalid" } })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(url.includes("/due-soon") ? due() : entities())
+      )
+    )
+    return loadDuePage(new AbortController().signal)
+  }
+  const listed = {
+    id: "e1",
+    name: "Personal",
+    kind: "personal",
+    tag: "personal",
+  }
+
+  test("adds the businesses a bill names to those core lists", async () => {
+    const result = await load(
+      () => Response.json(page),
+      () => Response.json({ entities: [listed] })
+    )
+    expect(result).toMatchObject({
+      status: "ready",
+      truncated: true,
+      today: { timeZone: "America/Denver" },
+    })
+    expect(
+      result.status === "ready" && result.entities.map(({ name }) => name)
+    ).toEqual(["Personal", "Rental"])
+  })
+
+  test("still shows the bills when the businesses cannot be read", async () => {
+    const result = await load(
+      () => Response.json({ ...page, nextOffset: null }),
+      () => new Response(null, { status: 503 })
+    )
+    expect(result).toMatchObject({ status: "ready", truncated: false })
+  })
+
+  test.each([
+    [503, 200, "error"],
+    [401, 200, "unauthenticated"],
+    [200, 401, "unauthenticated"],
+  ])("bills %i, businesses %i: %s", async (due, entities, status) => {
+    const reply = (code: number, body: unknown) => () =>
+      code === 200 ? Response.json(body) : new Response(null, { status: code })
+    expect(
+      await load(reply(due, page), reply(entities, { entities: [] }))
+    ).toEqual({ status })
   })
 })

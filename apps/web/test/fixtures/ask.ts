@@ -5,6 +5,7 @@ import type {
   GateSettingsTools,
   GateSettingsToolsPrepared,
 } from "@eido/schemas"
+import { settingHash } from "../owner-gate"
 
 export const answered: CoreApiAskResponse = {
   status: "answered",
@@ -92,6 +93,9 @@ export const truncated: CoreApiAskResponse = {
   possiblyTruncated: true,
 }
 
+/** The tool limits in force when `settingsAnswered` came: none of the owner's own. */
+export const toolsInForce = { tools: [] } satisfies GateSettingsTools
+
 /** The tool-limit table a settings proposal asks to sign. */
 export const toolLimits = {
   tools: [{ name: "settings_read", enabled: false, approval: "none" }],
@@ -137,6 +141,7 @@ export const settingsAnswered: CoreApiAskResponse = {
         target: "settings-tools",
         route: "/permissions/tools/prepare",
         payload: toolLimits,
+        replaces: settingHash(toolsInForce),
       },
     },
     {
@@ -152,6 +157,17 @@ export const settingsAnswered: CoreApiAskResponse = {
     },
   ],
 }
+
+/** The bucket list in force when `routesAnswered` came: `cloud` plans searches and no more. */
+export const routesInForce = {
+  buckets: [
+    {
+      name: "cloud",
+      kinds: ["ask.plan"],
+      provider: { vendor: "anthropic", model: "test-model" },
+    },
+  ],
+} satisfies GateInferenceRoutes
 
 /** The bucket list an inference route proposal asks to sign: digest summaries moved to `cloud`. */
 export const movedRoutes = {
@@ -176,6 +192,31 @@ export const proposedFolders = {
   ],
 } satisfies GateFileRootsRequest
 
+/** A settings-mode answer with one card, which turns a tool on: that takes the passkey. */
+export const turnedOff: GateSettingsTools = {
+  tools: [{ name: "settings_read", enabled: false, approval: "none" }],
+}
+export const turnedOn: GateSettingsTools = {
+  tools: [{ name: "settings_read", enabled: true, approval: "none" }],
+}
+export const turnOnAnswered: CoreApiAskResponse = {
+  ...settingsAnswered,
+  proposals: [
+    {
+      what: "tool settings_read",
+      from: "disabled, approval none",
+      to: "enabled, approval none",
+      ceremony: {
+        purpose: "policy.set",
+        target: "settings-tools",
+        route: "/permissions/tools/prepare",
+        payload: turnedOn,
+        replaces: settingHash(turnedOff),
+      },
+    },
+  ],
+}
+
 /** A settings-mode answer with an inference route card and a folder card (#1192). */
 export const routesAnswered: CoreApiAskResponse = {
   ...settingsAnswered,
@@ -190,6 +231,7 @@ export const routesAnswered: CoreApiAskResponse = {
         target: "inference-routes",
         route: "/inference/routes/prepare",
         payload: movedRoutes,
+        replaces: settingHash(routesInForce),
       },
     },
     {

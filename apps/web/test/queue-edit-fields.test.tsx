@@ -67,7 +67,9 @@ const click = (element: Element | null | undefined) =>
   act(() => {
     ;(element as HTMLElement | null | undefined)?.click()
   })
-const submit = () => click(button("Approve with passkey"))
+const submitButton = () =>
+  document.querySelector<HTMLButtonElement>('button[type="submit"]')
+const submit = () => click(submitButton())
 
 const EVENT = JSON.stringify({
   kind: "apple.event_create",
@@ -82,6 +84,25 @@ const EVENT = JSON.stringify({
 const TODO = JSON.stringify({
   kind: "things.add_todo",
   args: { title: "Pay rent", tags: ["home"] },
+})
+
+test("the action is no invitation any more once its guests are taken off", () => {
+  render(
+    JSON.stringify({
+      kind: "calendar.create",
+      args: {
+        entity: "home",
+        title: "Lunch",
+        start: "2026-11-01T12:00:00Z",
+        end: "2026-11-01T13:00:00Z",
+        allDay: false,
+        guests: ["dana@example.invalid"],
+      },
+    })
+  )
+  expect(submitButton()?.textContent).toBe("Add and invite with passkey")
+  setValue(control("Attendees"), "")
+  expect(submitButton()?.textContent).toBe("Add with passkey")
 })
 
 describe("All day switch", () => {
@@ -105,11 +126,11 @@ describe("All day switch", () => {
     })
   })
 
-  test("Approve stays disabled until something changes", () => {
+  test("the action stays disabled until something changes", () => {
     render(EVENT)
-    expect(button("Approve with passkey")?.hasAttribute("disabled")).toBe(true)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(true)
     click(control("All day"))
-    expect(button("Approve with passkey")?.hasAttribute("disabled")).toBe(false)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(false)
   })
 
   test("a date picked while All day is on is kept as that date", () => {
@@ -293,7 +314,7 @@ describe("Checklist", () => {
   test("adding an empty row alone does not count as an edit", () => {
     render(LIST)
     click(button("Add item"))
-    expect(button("Approve with passkey")?.hasAttribute("disabled")).toBe(true)
+    expect(submitButton()?.hasAttribute("disabled")).toBe(true)
   })
 })
 

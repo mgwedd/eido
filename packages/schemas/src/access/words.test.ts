@@ -16,6 +16,7 @@ import {
   hideInWords,
   levelWords,
   ruleSentence,
+  shortLevelWords,
   seeWords,
   sentenceText,
 } from "./words"
@@ -93,7 +94,7 @@ describe("ruleSentence", () => {
     [
       "area:texts",
       { party: "eido" },
-      "Eido works on texts about any topic from anyone, and asks before every change.",
+      "eido works on texts about any topic from anyone, and asks before every change.",
     ],
   ])("says %s", (thing, rest, sentence) => {
     expect(say(thing, rest)).toBe(sentence)
@@ -238,6 +239,22 @@ describe("short words", () => {
       "Asks first",
       "Some without asking",
     ])
+  })
+
+  it.each([
+    [0, 0, "Nothing"],
+    [0, 1, "Asks"],
+    [0, 2, "Some unasked"],
+    [5, 0, "Count"],
+    [15, 1, "Who and when"],
+    [25, 1, "Who, when, what"],
+    [45, 1, "Short summary"],
+    [60, 0, "Summary"],
+    [85, 1, "Most"],
+    [100, 1, "Every word"],
+    [100, 2, "Some unasked · every word"],
+  ] as const)("says see %i and act %i on a small node", (see, act, words) => {
+    expect(shortLevelWords({ see, act })).toBe(words)
   })
 
   it("ends a list with one that has an and of its own without a second one", () => {

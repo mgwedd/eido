@@ -6,6 +6,7 @@ import {
   validateGateApiError,
   validateGateRepinPrepared,
   validateGateRepinResult,
+  type GateRepinPrepare,
   type GateRepinPrepared,
   type GateRepinRequest,
 } from "@eido/schemas"
@@ -16,20 +17,31 @@ import {
 } from "@/lib/authenticator"
 import { hashPayloadText } from "@/lib/approval/canonical"
 import { toAssertion } from "@/lib/approval/sign"
+import type { UpdatableConnector } from "@/lib/connectors"
 
 /** What a re-pin attempt came to: pinned, a session that expired (401), or a message to show. */
 export type RepinOutcome =
   | { ok: true }
   | { ok: false; expired: true }
-  | { ok: false; expired?: undefined; message: string }
+  | {
+      ok: false
+      expired?: undefined
+      message: string
+      /** The setup is no longer the one the page listed, so it has to be listed again. */
+      stale?: true
+    }
+
+/** Everything that would change, as the page lists it, and the manifest it is true of. */
+export type ListedUpdate = UpdatableConnector["update"]
 
 const MESSAGES = {
-  network: "The gate could not be reached. Nothing was changed.",
-  unreadable: "The gate sent an unreadable answer. Nothing was changed.",
+  network: "No answer from your Mac. Nothing was changed.",
+  unreadable: "eido's answer could not be read. Nothing was changed.",
   mismatch:
-    "The manifest the gate prepared does not match the drift shown. Nothing was signed.",
-  refused: "The gate refused the signature. The old pin is unchanged.",
-  unavailable: "The gate cannot re-pin this connector right now.",
+    "eido prepared something else than what is shown. Nothing was signed.",
+  refused: "eido did not take the approval. Nothing was changed.",
+  stale: "Changed. This is how it is now. Nothing was signed.",
+  unavailable: "This cannot be approved right now. Nothing was changed.",
 } as const
 
 const encoder = new TextEncoder()
@@ -76,12 +88,18 @@ async function post(
   }
   if (response.ok) return { ok: true, json }
   const error = validateGateApiError(json)
+  if (error.ok && error.value.code === "stale")
+    return {
+      ok: false,
+      status: response.status,
+      outcome: { ok: false, stale: true, message: MESSAGES.stale },
+    }
   return {
     ok: false,
     status: response.status,
     outcome: fail(
       error.ok && response.status !== 403
-        ? `The gate cannot re-pin this connector: ${error.value.message}. Nothing was changed.`
+        ? `This cannot be approved: ${error.value.message}. Nothing was changed.`
         : MESSAGES.refused
     ),
   }
@@ -99,56 +117,26 @@ function payloadFacts(payload: string, connector: string) {
   }
 }
 
-/** Lowercase tool names of the operations in a manifest payload, or undefined if it is not one. */
-function operationNames(payload: string, connector: string) {
-  try {
-    const manifest: unknown = JSON.parse(payload)
-    if (typeof manifest !== "object" || manifest === null) return undefined
-    if (Reflect.get(manifest, "name") !== connector) return undefined
-    const operations: unknown = Reflect.get(manifest, "operations")
-    if (!Array.isArray(operations)) return undefined
-    const names = new Set<string>()
-    for (const op of operations as unknown[]) {
-      const name: unknown =
-        typeof op === "object" && op !== null
-          ? Reflect.get(op, "name")
-          : undefined
-      if (typeof name !== "string") return undefined
-      names.add(name)
-    }
-    return names
-  } catch {
-    return undefined
-  }
-}
-
 /**
- * Recomputes on this device what the gate should have prepared for this drifted connector and
- * returns the challenge to sign, or undefined when the card binds anything else: the payload
- * must hash to `payloadHash`, be this connector's manifest with every added tool and none of the
- * removed ones, and the challenge must be the control-ceremony hash over those values. For a newer
- * manifest, `shown` is the hash of the one the page listed line by line: it must be that one, and
- * the lines must be true of it.
+ * Recomputes on this device what the gate should have prepared for this connector and returns the
+ * challenge to sign, or undefined when the card binds anything else: the payload must be the
+ * manifest whose changes the page listed, by its hash, with every added line and none of the
+ * removed ones, and the challenge must be the control-ceremony hash over those values.
  */
 async function checkedRepinChallenge(
   connector: string,
-  drift: { added: readonly string[]; removed: readonly string[] },
-  prepared: GateRepinPrepared,
-  shown: string | undefined
+  shown: ListedUpdate,
+  prepared: GateRepinPrepared
 ): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const hash = await hashPayloadText(prepared.payload)
-  const names = (shown === undefined ? operationNames : payloadFacts)(
-    prepared.payload,
-    connector
-  )
+  const facts = payloadFacts(prepared.payload, connector)
   if (
-    hash === undefined ||
+    hash !== shown.manifestHash ||
     hash !== prepared.payloadHash ||
-    (shown !== undefined && hash !== shown) ||
     prepared.target !== connector ||
-    names === undefined ||
-    !drift.added.every((tool) => names.has(tool)) ||
-    drift.removed.some((tool) => names.has(tool))
+    facts === undefined ||
+    !shown.added.every((fact) => facts.has(fact)) ||
+    shown.removed.some((fact) => facts.has(fact))
   )
     return undefined
   const challenge = toBase64url(
@@ -181,18 +169,18 @@ async function checkedRepinChallenge(
  */
 export async function repinConnector(
   connector: string,
-  drift: { added: readonly string[]; removed: readonly string[] },
-  { shown, signal }: { shown?: string; signal?: AbortSignal } = {}
+  shown: ListedUpdate,
+  signal?: AbortSignal
 ): Promise<RepinOutcome> {
-  const prepare = await post(repinUrl(connector), {}, signal)
+  const asked: GateRepinPrepare = { manifestHash: shown.manifestHash }
+  const prepare = await post(repinUrl(connector), asked, signal)
   if (!prepare.ok) return prepare.outcome
   const prepared = validateGateRepinPrepared(prepare.json)
   if (!prepared.ok) return fail(MESSAGES.unreadable)
   const challenge = await checkedRepinChallenge(
     connector,
-    drift,
-    prepared.value,
-    shown
+    shown,
+    prepared.value
   )
   if (challenge === undefined) return fail(MESSAGES.mismatch)
 
