@@ -1,6 +1,7 @@
 import {
   validateIntent,
   type ConfirmFieldIntent,
+  type GateApprovalAboutEvent,
   type GateIntentHistory,
   type GateRejectReason,
 } from "@eido/schemas"
@@ -567,6 +568,19 @@ export function restOfFields(
   const parsed = parsePayload(payload)
   return parsed === undefined ? [] : fieldsOf(kind, parsed, new Date(), drawn)
 }
+
+/** An event the gate describes beside a payload, in the words and the order a new one is shown in. */
+export const eventFields = (event: GateApprovalAboutEvent): CardField[] =>
+  fieldsOf(
+    "calendar.create",
+    { args: { ...event }, beside: {} },
+    new Date()
+  ).map((field) =>
+    field.label === LABELS["guests"] ? { ...field, label: "Guests" } : field
+  )
+
+/** A moment in the device's zone, with the zone named. */
+export const momentText = (iso: string): string => timeText("", "at", iso, {})
 
 /** "Gmail": the account a payload is carried out by; null when it names none. */
 export const accountIn = (kind: string, payload: string): string | null =>

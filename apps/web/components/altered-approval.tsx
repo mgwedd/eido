@@ -24,6 +24,7 @@ import {
   type AlteredLoad,
   type Notice,
 } from "@/lib/altered-approval"
+import { saysMore } from "@/lib/approval/about"
 import { signApproval, type ApprovalFailure } from "@/lib/approval/sign"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { exact } from "@/lib/replies/plain"
@@ -213,8 +214,8 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
     setAction({ status: "busy", doing: "send" })
     const prepared = await prepareResend(altered)
     if (!prepared.ok) return failed(prepared.error)
-    if (altered.approved?.cut) {
-      // Too long to show whole here, and nothing is signed unseen.
+    if (altered.approved?.cut || saysMore(prepared.value)) {
+      // There is more to read than fits here, and nothing is signed unseen.
       setAction({ status: "idle" })
       return open("waiting", { intent: prepared.value.intentId })
     }

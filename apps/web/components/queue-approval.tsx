@@ -17,6 +17,7 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import { ApprovalAbout, ApprovalNotes } from "@/components/approval-about"
 import {
   AskedBy,
   Folds,
@@ -41,6 +42,7 @@ import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { heldBecause, saysMore } from "@/lib/approval/about"
 import {
   prepareApproval,
   strengthOf,
@@ -345,6 +347,8 @@ export function ApprovalCard({
   const canApprove =
     !isConfirm &&
     readable &&
+    prepared !== undefined &&
+    heldBecause(prepared) === undefined &&
     !busy &&
     !offline &&
     action.status !== "refused" &&
@@ -422,6 +426,14 @@ export function ApprovalCard({
         return onDecided({ kind: "already-decided", title })
       }
       return setEditError(editRefusal(result.error))
+    }
+    // The gate judged the edited one again, and what it says now has not been read yet.
+    if (saysMore(result.value, prepared)) {
+      setEditOpen(false)
+      return onReplaced(
+        result.value.intentId,
+        "Edit saved. Read it again before you approve."
+      )
     }
     const signed = await confirmStep(result.value)
     if (!signed.ok && signed.error.code === "unauthenticated")
@@ -629,6 +641,7 @@ export function ApprovalCard({
             <QueueFactsProvider value={facts}>
               <RoomProvider value={room}>
                 <ApprovalBody intent={prepared} said={act.to} />
+                <ApprovalAbout prepared={prepared} />
               </RoomProvider>
             </QueueFactsProvider>
           </>
@@ -677,6 +690,9 @@ export function ApprovalCard({
           </div>
         ) : null}
         <NotShown />
+        {prepared && readable ? (
+          <ApprovalNotes prepared={prepared} onRetry={readAgain} />
+        ) : null}
         {canApprove && strength === "tap" ? (
           <p
             id={`effect-${intent.id}`}

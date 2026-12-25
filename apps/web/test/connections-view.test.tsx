@@ -594,6 +594,35 @@ describe("re-pin", () => {
     expect(() => button("Re-pin with passkey")).toThrow()
   })
 
+  test("a paused connection lists all that differs, not only its tools, and signs just that", async () => {
+    const update = {
+      manifestHash: "e".repeat(64),
+      added: ['drive.save: defaultTier "approval"'],
+      removed: ['drive.save: defaultTier "forbidden"'],
+    }
+    serve([{ ...driveDrifted, drift: { added: [], removed: [] }, update }])
+    repin.mockResolvedValueOnce({ ok: true })
+    await render()
+    expect(
+      [...panel().querySelectorAll("section li")].map((li) => li.textContent)
+    ).toEqual([
+      '+ drive.save: defaultTier "approval"',
+      '- drive.save: defaultTier "forbidden"',
+    ])
+    await review()
+    expect(repin).toHaveBeenCalledWith("drive", update, {
+      shown: update.manifestHash,
+    })
+  })
+
+  test("a paused connection whose change is not known says so, and never that nothing changed", async () => {
+    serve([{ ...driveDrifted, drift: { added: [], removed: [] } }])
+    await render()
+    expect(panel().querySelector("section")?.textContent).toContain(
+      "eido can’t say what changed yet."
+    )
+  })
+
   test("a newer setup is signed as exactly what it lists", async () => {
     const update = {
       manifestHash: "e".repeat(64),

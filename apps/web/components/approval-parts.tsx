@@ -3,7 +3,7 @@
 import * as React from "react"
 import { ChevronRight, File as FileIcon } from "lucide-react"
 
-import type { GateIntentHistory } from "@eido/schemas"
+import type { GateApprovalAbout, GateIntentHistory } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import {
   Collapsible,
@@ -16,6 +16,7 @@ import { QueueContextUsed } from "@/components/queue-context-used"
 import { useOpenThing } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { aboutOf, withoutNotes } from "@/lib/approval/about"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { waitsBecause } from "@/lib/queue/acts"
@@ -462,6 +463,7 @@ export type DetailsOf = {
   rationale?: string
   rationaleFrom?: "gate"
   editedFrom?: string
+  about?: GateApprovalAbout
 }
 
 /**
@@ -476,7 +478,11 @@ export function AskedBy({
   summary: string
   of: DetailsOf
 }) {
-  const gateNote = of.rationaleFrom === "gate" ? of.rationale : undefined
+  const said =
+    of.rationale === undefined
+      ? undefined
+      : withoutNotes(of.rationale, aboutOf(of)) || undefined
+  const gateNote = of.rationaleFrom === "gate" ? said : undefined
   return (
     <Collapsible className="flex flex-col gap-2">
       <CollapsibleTrigger className="group/asked flex min-h-11 items-center gap-1 self-start rounded-lg text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 @md:pointer-fine:min-h-8">
@@ -489,10 +495,10 @@ export function AskedBy({
       <CollapsibleContent>
         <Facts>
           <Fact label="Waits because">{gateNote ?? waitsBecause(of.kind)}</Fact>
-          {of.rationale !== undefined && gateNote === undefined ? (
+          {said !== undefined && gateNote === undefined ? (
             <Fact label="Model's note">
               <span className="whitespace-pre-wrap">
-                <Exact>{of.rationale}</Exact>
+                <Exact>{said}</Exact>
               </span>
               <span className="block text-sm text-muted-foreground">
                 Not part of what you sign

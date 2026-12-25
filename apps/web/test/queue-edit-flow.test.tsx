@@ -221,6 +221,28 @@ describe("Edit before approving", () => {
     expect(fieldValue("Message")).toBe("Hello there")
   })
 
+  test("an edited email is read again before it is signed when the gate says something new of it", async () => {
+    const note = "examp1e.com looks like example.com, which you know."
+    await render({
+      status: 200,
+      body: {
+        ...editedPrepared,
+        about: { version: 1, notes: [{ text: note, warns: true }] },
+      },
+    })
+    act(() => {
+      editButton()?.click()
+    })
+    await settle()
+    await type("Subject", "Quote 2")
+    await submit()
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
+    expect(document.body.textContent).toContain(
+      "Edit saved. Read it again before you approve."
+    )
+  })
+
   test("a kind with no designed form has no Edit button", async () => {
     const trash = JSON.stringify({
       args: { messageIds: ["m-1"] },
@@ -241,6 +263,7 @@ describe("Edit before approving", () => {
               kind: "email.trash",
               payload: trash,
               payloadHash: createHash("sha256").update(trash).digest("hex"),
+              about: { version: 1, emails: [{ id: "m-1", subject: "Hi" }] },
             })
           )
         if (url.endsWith("/history"))
