@@ -16,21 +16,16 @@ struct PocketLife: ViewModifier {
                 await meet()
             }
             .onChange(of: model.session == nil) { _, hasEnded in
-                Task {
-                    // The app locked, and the copy is part of what it locks.
-                    if hasEnded { await pocket.close() }
-                    await meet()
-                }
+                // The app locked, and the copy is part of what it locks.
+                if hasEnded { pocket.close() }
+                Task { await meet() }
             }
             .onChange(of: scenePhase) { _, phase in
-                Task {
-                    switch phase {
-                    case .active: await meet()
-                    case .background:
-                        await pocket.close()
-                        PocketVisits.plan(for: pocket)
-                    default: break
-                    }
+                if phase == .active { Task { await meet() } }
+                if phase == .background {
+                    // At once: iOS may stop the app before anything later runs.
+                    pocket.close()
+                    PocketVisits.plan(for: pocket)
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in

@@ -13,28 +13,32 @@ final class Pocket {
         case asked
         /// The Mac turned it on. One Face ID takes it into use (`accept`).
         case offered
-        /// On, and its first files are still on their way.
+        /// On, and nothing of it can be opened yet.
         case arriving
-        /// It can be opened, unless `door` says why not.
+        /// It can be opened, unless `door` says why not. `missing` says how much is still to come.
         case on
+        /// It is here, and Face ID was set up anew since, so nothing opens it. `ask` gets a new one.
+        case lost
     }
 
     private(set) var record = PocketRecord()
-    /// When the copy that is here was made. Nil until the first one is whole.
+    /// When the copy that is here was made. Nil until its lists have come.
     private(set) var builtAt: Date?
     private(set) var bytes = 0
+    /// How many of its files are still to come. It opens without them.
+    private(set) var missing = 0
+    /// How the collecting that is under way gets on.
     private(set) var progress: PocketProgress?
     /// What the last visit to the Mac came to.
     private(set) var outcome: PocketOutcome?
-    /// Present only while the copy is open.
+    /// Present only while the copy is open. A newer copy brings a new one, with no further Face ID.
     private(set) var library: PocketLibrary?
-    /// Present only while it is open. It opens with the copy, or by itself.
-    private(set) var outbox: PocketOutbox?
-    /// How many entries there are, also while it is closed or can't be opened any more (`isOutboxLost`).
-    private(set) var outboxCount = 0
-    /// The outbox was sealed for a Face ID that is no longer set up. Only `clearLostOutbox` helps.
-    private(set) var isOutboxLost = false
     private(set) var isBusy = false
+    /// Signs for `approve`. While its `isSigning` is true, Face ID is over what is being approved, and that
+    /// stays in view.
+    private(set) var owner: OwnerSigner?
+    /// What was written and decided here. It opens by itself, with a Face ID of its own.
+    let outbox: PocketOutbox
 
     @ObservationIgnored let store: PocketStore
     @ObservationIgnored private let key: any PocketKey
@@ -45,16 +49,21 @@ final class Pocket {
     @ObservationIgnored private var opener: (any PocketOpener)?
     /// Goes up when the copy is closed, so that one that was being opened stays closed.
     @ObservationIgnored private var turn = 0
+    @ObservationIgnored private var isMeeting = false
 
+    /// `key` opens the copy and `draftKey` the outbox. `signer` is this iPhone's own key.
     init(
-        store: PocketStore, key: any PocketKey, signer: any DeviceSigner, transport: any HTTPTransport,
-        now: @escaping @Sendable () -> Date = { Date() }, origin: @escaping @MainActor () -> ServerOrigin?
+        store: PocketStore, key: any PocketKey, draftKey: any PocketKey, signer: any DeviceSigner,
+        transport: any HTTPTransport, now: @escaping @Sendable () -> Date = { Date() },
+        origin: @escaping @MainActor () -> ServerOrigin?
     ) {
         self.store = store
         self.key = key
         self.signer = signer
         self.now = now
         self.origin = origin
+        outbox = PocketOutbox(
+            folder: store.folder.appending(path: "outbox", directoryHint: .isDirectory), key: draftKey, now: now)
         let (steps, step) = AsyncStream.makeStream(of: PocketProgress?.self, bufferingPolicy: .bufferingNewest(1))
         sync = PocketSync(store: store, transport: transport, now: now) { _ = step.yield($0) }
         Task { [weak self] in
@@ -62,32 +71,32 @@ final class Pocket {
         }
     }
 
-    private var outboxFolder: URL { store.folder.appending(path: "outbox", directoryHint: .isDirectory) }
-
     // MARK: - How it stands
 
     var standing: Standing {
         // Also with a copy here: its ticket is lost, and the grant holds it.
         if record.offer != nil { return .offered }
-        if record.copy != nil { return builtAt == nil ? .arriving : .on }
-        return record.isAsked ? .asked : .off(end: record.end)
+        guard let copy = record.copy else { return record.isAsked ? .asked : .off(end: record.end) }
+        if copy.isLost { return record.isAsked ? .asked : .lost }
+        return builtAt == nil ? .arriving : .on
     }
 
     /// Why the copy does not open now. Nil when it does.
     var door: PocketError? {
         guard let copy = record.copy, builtAt != nil else { return .noCopy }
-        return copy.problem(at: now())
+        return copy.isLost ? .keyLost : copy.problem(at: now())
     }
 
     /// Reads what is known, at launch and after each step. It asks nobody.
     func load() async {
+        outbox.look()
         guard let known = try? await store.record() else { return }
-        let index = await store.index()
+        let index = await known.copy == nil ? nil : store.index()
+        let missing = await known.copy == nil ? 0 : store.missing()
         record = known
-        builtAt = known.copy == nil ? nil : index.flatMap { ISODate.parse($0.builtAt) }
-        bytes = known.copy == nil ? 0 : index?.bytes ?? 0
-        outboxCount = PocketOutbox.count(in: outboxFolder)
-        if outboxCount > 0, !key.hasKey() { isOutboxLost = true }
+        builtAt = index.flatMap { ISODate.parse($0.builtAt) }
+        bytes = index?.bytes ?? 0
+        self.missing = missing
     }
 
     /// The owner has read why the copy went.
@@ -99,11 +108,28 @@ final class Pocket {
     // MARK: - Turning it on
 
     /// Asks the Mac for a copy, signed with this iPhone's own key after Face ID. It then waits for the
-    /// owner's passkey on the Mac. Throws `ControlProblem` or `DeviceKeyError`.
+    /// owner's passkey on the Mac. A copy that is here stays until then. Throws `ControlProblem` or
+    /// `DeviceKeyError`.
     func ask(_ session: Session) async throws {
         try await busy {
-            // An outbox may be sealed to the key there is, so a new one is made only when there is none.
-            let point = try await self.key.hasKey() ? self.key.publicKey() : self.key.createKey()
+            let known = try await self.store.record()
+            if known.goodbye != nil {
+                // It was turned off here while the Mac was away. That comes first, or it would end the new one.
+                do {
+                    try await session.gate.pocketDisable(fingerprint: self.fingerprint(try self.credentialId()))
+                } catch {
+                    throw ControlProblem(error)
+                }
+                try await self.store.update { $0.goodbye = nil }
+            }
+            let point: Data
+            if self.key.hasKey(), known.copy?.isLost != true {
+                point = try self.key.publicKey()
+            } else {
+                point = try await self.key.createKey()
+                if let copy = known.copy { try await self.store.lose(generation: copy.offer.generation) }
+                self.closeLibrary()
+            }
             let credentialId = try self.credentialId()
             struct Asked: Encodable, Sendable { let publicKey: String }
             struct Signed: Encodable, Sendable {
@@ -127,18 +153,22 @@ final class Pocket {
                     body: { Signed(publicKey: publicKey, approval: $0) })
             } catch ControlProblem.unconfirmed {
                 // It may have arrived all the same, and the Mac knows.
-                let found = try? await session.gate.pocketMine()
-                guard let found, found.state != .off else { throw ControlProblem.unconfirmed }
+                guard let found = try? await session.gate.pocketMine(),
+                      found.state == .waiting || found.askedAgainAt != nil
+                else { throw ControlProblem.unconfirmed }
                 mine = found
             }
-            try await self.take(mine, credentialId: credentialId)
+            try await self.take(mine, credentialId: credentialId, gate: session.gate)
         }
     }
 
     /// Everything there is to do once the Mac is there: hear how the copy stands, collect what is new,
     /// and send what waits in an open outbox. Called when a session opens, and when the app comes back.
     func meet(_ session: Session) async {
-        guard !session.isDemo, let credentialId = try? credentialId() else { return }
+        guard !session.isDemo, !isMeeting, let credentialId = try? credentialId() else { return }
+        isMeeting = true
+        defer { isMeeting = false }
+        // No answer, or one to a session that is over, says nothing about the copy.
         if let mine = try? await session.gate.pocketMine() {
             try? await take(mine, credentialId: credentialId, gate: session.gate)
         }
@@ -146,19 +176,15 @@ final class Pocket {
         await sendOutbox(session)
     }
 
-    /// What the gate says about this iPhone's copy, against what is here.
-    private func take(_ mine: PocketMine, credentialId: String, gate: GateClient? = nil) async throws {
-        var known = try await store.record()
-        if let copy = known.copy, copy.offer.credentialId != credentialId {
-            // This iPhone was set up again, so the copy belongs to a key that is gone.
-            try await store.erase(because: .removed)
-            known = try await store.record()
-        }
-        let here = known.copy?.offer.generation
+    /// What the gate says about this iPhone's copy, against what is here. Only this and the end of its
+    /// ticket (`collect`) erase a copy, and only the one they are about.
+    private func take(_ mine: PocketMine, credentialId: String, gate: GateClient) async throws {
+        let known = try await store.record()
+        // One from before this iPhone was set up again is another device's to the gate. It ends with its ticket.
+        let here = known.copy.flatMap { $0.offer.credentialId == credentialId ? $0.offer.generation : nil }
         switch mine.state {
         case .off:
-            // Without a generation it says nothing about the copy that is here: its ticket will.
-            if let here, mine.generation == here { try await store.erase(because: .turnedOffOnMac, generation: here) }
+            if let here { try await erase(here) }
             try await store.update { record in
                 record.isAsked = false
                 record.offer = nil
@@ -171,20 +197,19 @@ final class Pocket {
             }
         case .on:
             guard let offer = mine.offer(for: credentialId) else { throw PocketError.unreadable }
+            let isAsked = mine.askedAgainAt != nil
             if known.goodbye == offer.generation {
                 // It was turned off here while the Mac was away.
-                guard let gate else { return }
                 try await gate.pocketDisable(fingerprint: fingerprint(credentialId))
                 try await store.update { $0.goodbye = nil }
             } else if here == offer.generation, await store.ticket() != nil {
                 try await store.reached(generation: offer.generation, at: now())
-                try await store.update { $0.copy?.offer.maxAgeDays = offer.maxAgeDays }
+                try await store.update { $0.isAsked = isAsked }
             } else {
-                // Another generation: the one that is here was turned off before this one was turned on.
-                if let here, here != offer.generation { try await store.erase(because: .turnedOffOnMac, generation: here) }
+                if let here, here != offer.generation { try await erase(here) }
                 try await store.update { record in
                     record.offer = offer
-                    record.isAsked = false
+                    record.isAsked = isAsked
                     record.goodbye = nil
                 }
             }
@@ -192,14 +217,26 @@ final class Pocket {
         await load()
     }
 
-    /// Opens what the Mac sealed to this iPhone, after Face ID, and starts to collect.
+    private func erase(_ generation: Int) async throws {
+        closeLibrary()
+        try await store.erase(because: .turnedOffOnMac, generation: generation)
+    }
+
+    /// Opens what the Mac sealed to this iPhone, after Face ID, and starts to collect. Throws
+    /// `PocketError.keyLost` when it was sealed to an earlier key: then only `ask` helps.
     func accept() async throws {
         try await busy {
             guard let offer = try await self.store.record().offer else { throw PocketError.noCopy }
-            let opener = try await self.unlock("Turn on the copy on this iPhone")
+            let opener = try await self.key.unlock(reason: "Turn on the copy on this iPhone")
             defer { opener.close() }
-            let grant = try PocketGrant.open(
-                offer.sealed, credentialId: offer.credentialId, generation: offer.generation, with: opener)
+            let grant: PocketGrant
+            do {
+                grant = try PocketGrant.open(
+                    offer.sealed, credentialId: offer.credentialId, generation: offer.generation, with: opener)
+            } catch PocketError.notOurs {
+                throw PocketError.keyLost
+            }
+            self.closeLibrary()
             try await self.store.adopt(offer, ticket: grant.ticket, at: self.now())
         }
         await collect()
@@ -211,106 +248,114 @@ final class Pocket {
     @discardableResult
     func collect() async -> PocketOutcome {
         guard let origin = origin() else { return .off }
-        let came = await sync.collect(from: origin)
+        let came = await sync.collect(from: origin) { [weak self] in await self?.renew() }
         outcome = came
-        if came == .turnedOff { await closeLibrary() }
+        if came == .turnedOff { closeLibrary() }
         await load()
         return came
     }
 
+    /// A newer copy takes the place of the open one at once, with the Face ID that opened it: what the
+    /// owner's rules closed since is gone from it.
+    private func renew() async {
+        await load()
+        guard let earlier = library, let opener else { return }
+        let started = turn
+        let newer = try? await PocketLibrary.open(from: store, with: opener, at: now())
+        guard started == turn, library === earlier else {
+            await newer?.close()
+            return
+        }
+        library = newer
+        await earlier.close()
+    }
+
     // MARK: - Opening
 
-    /// One Face ID, and the copy and the outbox are open. Throws `PocketError` for a copy that is too old
-    /// or not there, and then asks for no Face ID; `DeviceKeyError` when Face ID did not go through.
+    /// One Face ID, and the copy is open. Throws `PocketError` for a copy that is too old or not there,
+    /// and then asks for no Face ID; `DeviceKeyError` when Face ID did not go through.
     func open() async throws {
         guard library == nil else { return }
         try await busy {
-            _ = try await self.store.door(at: self.now())
+            let copy = try await self.store.door(at: self.now()).copy
             let started = self.turn
-            let opener = try await self.unlock("Open the copy on this iPhone")
             do {
-                let library = try await PocketLibrary.open(from: self.store, with: opener, at: self.now())
-                guard started == self.turn else {
-                    await library.close()
-                    throw PocketError.closed
+                let opener = try await self.key.unlock(reason: "Open the copy on this iPhone")
+                do {
+                    let library = try await PocketLibrary.open(from: self.store, with: opener, at: self.now())
+                    guard started == self.turn else {
+                        await library.close()
+                        throw PocketError.closed
+                    }
+                    self.opener = opener
+                    self.library = library
+                } catch {
+                    opener.close()
+                    throw error
                 }
-                self.library = library
             } catch {
-                opener.close()
+                // Nothing goes with its key: only the Mac ends a copy. But a new one has to be asked for.
+                if error as? DeviceKeyError == .keyMissing || error as? PocketError == .keyLost {
+                    try? await self.store.lose(generation: copy.offer.generation)
+                    await self.load()
+                }
                 throw error
             }
-            self.opener?.close()
-            self.opener = opener
-            self.openOutbox(with: opener)
+            await self.load()
         }
-    }
-
-    /// Opens only what was written here: to send it, or when the copy itself is off or too old.
-    func openOutbox() async throws {
-        guard outbox == nil, !isOutboxLost else { return }
-        try await busy {
-            let started = self.turn
-            let opener = try await self.unlock("Open what you wrote on this iPhone")
-            guard started == self.turn else {
-                opener.close()
-                throw PocketError.closed
-            }
-            self.opener?.close()
-            self.opener = opener
-            self.openOutbox(with: opener)
-        }
-    }
-
-    private func openOutbox(with opener: any PocketOpener) {
-        guard outbox == nil, let point = try? key.publicKey() else { return }
-        do {
-            outbox = try PocketOutbox(folder: outboxFolder, point: point, opener: opener, now: now)
-            isOutboxLost = false
-        } catch PocketError.notOurs {
-            isOutboxLost = true
-        } catch {
-            // The files could not be read just now. They are still there for the next time.
-        }
-        outboxCount = PocketOutbox.count(in: outboxFolder)
-    }
-
-    /// Drops an outbox that nothing opens any more, once the owner has read that it is lost.
-    func clearLostOutbox() {
-        guard isOutboxLost else { return }
-        try? FileManager.default.removeItem(at: outboxFolder)
-        isOutboxLost = false
-        outboxCount = 0
-        if let opener { openOutbox(with: opener) }
     }
 
     /// Drops everything that Face ID opened: when the app locks, when it leaves the screen, and when the
     /// owner closes the copy.
-    func close() async {
-        turn += 1
-        outbox?.close()
-        outbox = nil
-        opener?.close()
-        opener = nil
-        await closeLibrary()
-        outboxCount = PocketOutbox.count(in: outboxFolder)
+    func close() {
+        closeLibrary()
+        outbox.close()
     }
 
-    private func closeLibrary() async {
-        let open = library
+    private func closeLibrary() {
+        turn += 1
+        opener?.close()
+        opener = nil
+        guard let open = library else { return }
         library = nil
-        await open?.close()
+        Task { await open.close() }
     }
 
     /// iOS asks for memory.
     func trim() async { await library?.trim() }
 
-    /// Sends what waits in the outbox, if it is open and a session is.
+    // MARK: - Away from the Mac
+
+    /// Keeps an answer to something in the copy, with what the copy knows of its conversation.
+    @discardableResult
+    func reply(to row: PocketRow, _ body: String) async throws -> PocketEntry.ID {
+        guard let library else { throw PocketError.closed }
+        let newest = try await library.newest(inThreadOf: row)
+        return try await outbox.add(.reply(PocketDraft.Reply(to: row, newest: newest, body: body)))
+    }
+
+    /// Face ID over something that waited when the copy was made, exactly as it was shown. The yes stays in
+    /// the outbox until the Mac is back. `original` is the email that a forward passes on.
+    func approve(_ waiting: PocketWaiting, original: PocketItem? = nil) async throws {
+        guard let origin = origin() else { throw DeviceKeyError.keyMissing }
+        let owner = owner ?? OwnerSigner(signer: signer, origin: origin)
+        self.owner = owner
+        try await outbox.approve(waiting, original: original, signer: owner)
+    }
+
+    /// Sends what waits in the outbox, if it is open and a session is. Nil when nothing was tried.
     @discardableResult
     func sendOutbox(_ session: Session) async -> PocketOutbox.Sending? {
-        guard !session.isDemo, let outbox else { return nil }
-        let sending = await outbox.send(gate: session.gate, core: session.core, generation: record.copy?.offer.generation)
+        guard !session.isDemo, let credentialId = try? credentialId() else { return nil }
+        // An empty one needs no Face ID, and the gate's newest row is kept all the same.
+        if outbox.count == 0 { try? await outbox.open() }
+        guard outbox.isOpen, !outbox.isSending else { return nil }
+        let head = try? await store.record().head
+        let sending = await outbox.send(to: session.gate.api, as: credentialId, seen: head) { head in
+            try await store.update { $0.head = head }
+        }
         if sending == .sessionEnded { _ = await session.refused() }
-        outboxCount = PocketOutbox.count(in: outboxFolder)
+        await load()
         return sending
     }
 
@@ -323,55 +368,48 @@ final class Pocket {
         guard let offer = known.copy?.offer ?? known.offer else {
             // Only asked for so far, and that stands on the Mac alone.
             guard known.isAsked else { return }
-            guard let session else { throw APIError.unreachable }
+            guard let session, !session.isDemo else { throw APIError.unreachable }
             try await session.gate.pocketDisable(fingerprint: fingerprint(try credentialId()))
             try await store.update { $0.isAsked = false }
             await load()
             return
         }
-        await closeLibrary()
+        closeLibrary()
         try await store.erase(because: .turnedOffHere)
         try await store.update { record in
             record.goodbye = offer.generation
+            record.offer = nil
+            record.isAsked = false
             record.end = .turnedOffHere
         }
         await load()
-        guard let session, !session.isDemo else { return }
-        try await session.gate.pocketDisable(fingerprint: fingerprint(offer.credentialId))
+        // When the Mac does not hear it now, `goodbye` has it told at the next meeting.
+        guard let session, !session.isDemo,
+              (try? await session.gate.pocketDisable(fingerprint: fingerprint(offer.credentialId))) != nil
+        else { return }
         try await store.update { $0.goodbye = nil }
         await load()
     }
 
-    /// This iPhone is no longer one of eido's. The copy goes. What was written here goes too when the
-    /// owner took it off, and stays when the Mac did, for as long as its key does.
+    /// This iPhone is no longer one of eido's. When the owner took it off here, the copy goes with it. When
+    /// eido says so, the copy's own ticket has the last word. The outbox stays: nothing in it is the Mac's.
     func forget(because loss: EnrolmentLoss?) async {
-        await close()
-        switch loss {
-        case nil:
-            key.deleteKey()
-            await store.eraseAll()
-        case .revoked: try? await store.erase(because: .removed)
-        case .keyLost:
-            // Face ID was set up anew, which ended this key with the other.
-            key.deleteKey()
-            try? await store.erase(because: .faceChanged)
+        close()
+        owner = nil
+        if loss == nil {
+            try? await store.erase(because: .removed)
+            try? await store.update { record in
+                record.offer = nil
+                record.isAsked = false
+                record.head = nil
+            }
+            await load()
+        } else {
+            await collect()
         }
-        await load()
     }
 
     // MARK: - Parts
-
-    private func unlock(_ reason: String) async throws -> any PocketOpener {
-        do {
-            return try await key.unlock(reason: reason)
-        } catch DeviceKeyError.keyMissing {
-            // Nothing opens the copy any more, so it goes. A new one starts with `ask`.
-            key.deleteKey()
-            try? await store.erase(because: .faceChanged)
-            await load()
-            throw DeviceKeyError.keyMissing
-        }
-    }
 
     private func credentialId() throws -> String {
         guard let spki = WireFormat.spki(x963PublicKey: try signer.publicKey()) else { throw DeviceKeyError.keyMissing }

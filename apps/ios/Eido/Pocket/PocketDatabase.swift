@@ -4,8 +4,9 @@ import SQLite3
 /// One opened part of the copy: a SQLite file read straight from memory. Its bytes are never written
 /// anywhere, and are overwritten when it closes.
 ///
-/// The file is treated as if a stranger had made it. It is opened read-only, holds nothing but the
-/// tables it should, and an authorizer refuses every statement but plain reads with three functions.
+/// The file is treated as if a stranger had made it. It is opened read-only, its schema is the one of
+/// the format to the letter, its pages are checked before anything in them is used, and an authorizer
+/// refuses every statement but plain reads with three functions.
 /// `SQLITE_DBCONFIG_DEFENSIVE` can't be set from Swift, which imports no C function with variable
 /// arguments; the authorizer refuses all that it guards against, and more.
 ///
@@ -29,7 +30,10 @@ final class PocketDatabase {
         memory.copyBytes(from: file)
         do {
             try open(count: file.count)
-            try check(name)
+            try checkSchema()
+            try checkPages()
+            try lock()
+            try checkName(name)
         } catch {
             close()
             throw PocketError.unreadable
@@ -58,22 +62,30 @@ final class PocketDatabase {
         let read = sqlite3_deserialize(
             db, "main", start, Int64(count), Int64(count), UInt32(SQLITE_DESERIALIZE_READONLY))
         guard read == SQLITE_OK else { throw PocketError.unreadable }
-        for pragma in ["trusted_schema=OFF", "query_only=ON", "cell_size_check=ON", "temp_store=MEMORY"] {
+        for pragma in Self.pragmas {
             guard sqlite3_exec(db, "PRAGMA \(pragma)", nil, nil, nil) == SQLITE_OK else { throw PocketError.unreadable }
         }
+    }
+
+    /// `mmap_size` is for files. It is turned off so that no build of SQLite looks for one here.
+    private static let pragmas = [
+        "trusted_schema=OFF", "query_only=ON", "cell_size_check=ON", "temp_store=MEMORY", "mmap_size=0",
+    ]
+
+    /// From here on only reads, the functions the app's own queries use, and the one question the search
+    /// index asks about itself.
+    private func lock() throws {
         let set = sqlite3_set_authorizer(
             db, { _, action, first, second, _, _ in PocketDatabase.verdict(action, first, second) }, nil)
         guard set == SQLITE_OK else { throw PocketError.unreadable }
     }
 
     private static let limits: [(Int32, Int32)] = [
-        (SQLITE_LIMIT_ATTACHED, 0), (SQLITE_LIMIT_LENGTH, 24 << 20), (SQLITE_LIMIT_SQL_LENGTH, 20_000),
+        (SQLITE_LIMIT_ATTACHED, 0), (SQLITE_LIMIT_LENGTH, Int32(PocketFormat.mostOpenPartBytes)), (SQLITE_LIMIT_SQL_LENGTH, 20_000),
         (SQLITE_LIMIT_EXPR_DEPTH, 50), (SQLITE_LIMIT_COMPOUND_SELECT, 2), (SQLITE_LIMIT_TRIGGER_DEPTH, 1),
         (SQLITE_LIMIT_WORKER_THREADS, 0),
     ]
 
-    /// Only reads, the functions the app's own queries use, and the one question the search index asks
-    /// about itself.
     private static func verdict(
         _ action: Int32, _ first: UnsafePointer<CChar>?, _ second: UnsafePointer<CChar>?
     ) -> Int32 {
@@ -90,31 +102,58 @@ final class PocketDatabase {
 
     // MARK: - What it must be
 
-    private static let search = "CREATE VIRTUAL TABLE items_fts USING fts5("
-    private static let tables: Set<String> = [
-        "meta", "items", "items_fts", "items_fts_data", "items_fts_idx", "items_fts_docsize", "items_fts_config",
+    /// Everything a part holds, by kind and name, as `sqlite_master` keeps it. The last five rows are the
+    /// search index's own.
+    private static let schema: Set<[String]> = [
+        ["table", "meta", "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"],
+        ["index", "sqlite_autoindex_meta_1", ""],
+        ["table", "items", """
+            CREATE TABLE items (id INTEGER PRIMARY KEY, area TEXT NOT NULL, source TEXT NOT NULL, ref TEXT NOT NULL, \
+            at TEXT, ends TEXT, title TEXT, who TEXT, body TEXT, thread TEXT, \
+            shown TEXT NOT NULL CHECK (shown IN ('every','about','who','count')), facts TEXT NOT NULL)
+            """],
+        ["index", "items_at", "CREATE INDEX items_at ON items(at)"],
+        ["index", "items_thread", "CREATE INDEX items_thread ON items(thread)"],
+        ["table", "items_fts", """
+            CREATE VIRTUAL TABLE items_fts USING fts5(title, who, body, content='items', content_rowid='id', \
+            tokenize='unicode61 remove_diacritics 2')
+            """],
+        ["table", "items_fts_data", "CREATE TABLE 'items_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"],
+        ["table", "items_fts_idx",
+         "CREATE TABLE 'items_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"],
+        ["table", "items_fts_docsize", "CREATE TABLE 'items_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"],
+        ["table", "items_fts_config", "CREATE TABLE 'items_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"],
     ]
 
-    /// The tables of a part and nothing beside them: no view, no trigger, no other virtual table.
-    private func check(_ name: String) throws {
-        var found: Set<String> = []
-        try rows("SELECT type, name, sql FROM sqlite_master") { row in
-            switch (row.text(0), row.text(1), row.text(2)) {
-            case ("table"?, let table?, let sql?):
-                let isVirtual = sql.uppercased().hasPrefix("CREATE VIRTUAL")
-                guard Self.tables.contains(table), isVirtual == (table == "items_fts"),
-                      !isVirtual || sql.hasPrefix(Self.search)
-                else { throw PocketError.unreadable }
-                found.insert(table)
-            case ("index"?, _, _): break
-            default: throw PocketError.unreadable
-            }
+    /// Exactly the tables of the format: nothing missing, nothing beside them, nothing defined otherwise.
+    private func checkSchema() throws {
+        var found: Set<[String]> = []
+        var count = 0
+        try rows("SELECT type, name, sql FROM sqlite_master LIMIT 50") { row in
+            count += 1
+            // Only the gaps in a definition may differ: a line break is as good as a space.
+            let sql = (row.text(2) ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            found.insert([row.text(0) ?? "", row.text(1) ?? "", sql.replacingOccurrences(of: "( ", with: "(")])
         }
+        guard found == Self.schema, count == Self.schema.count else { throw PocketError.unreadable }
+    }
+
+    /// SQLite's own check of its pages, for each table that has some. The search index is a view of four
+    /// of them, and older versions of SQLite can't check one that is read-only.
+    private func checkPages() throws {
+        for table in ["meta", "items", "items_fts_data", "items_fts_idx", "items_fts_docsize", "items_fts_config"] {
+            var answers: [String?] = []
+            try rows("PRAGMA quick_check('\(table)')") { answers.append($0.text(0)) }
+            guard answers == ["ok"] else { throw PocketError.unreadable }
+        }
+    }
+
+    private func checkName(_ name: String) throws {
         var facts: [String: String] = [:]
         try rows("SELECT key, value FROM meta LIMIT 20") { row in
             if let key = row.text(0) { facts[key] = row.text(1) }
         }
-        guard found == Self.tables, facts["format"] == "1", facts["name"] == name else { throw PocketError.unreadable }
+        guard facts["format"] == "1", facts["name"] == name else { throw PocketError.unreadable }
     }
 
     // MARK: - Reading

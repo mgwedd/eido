@@ -147,7 +147,7 @@ final class AppModel {
     /// device's token from the gate with it.
     var signingOut: (() async -> Void)?
 
-    /// Runs after this iPhone was taken off eido, for what else it holds: the copy and its outbox.
+    /// Runs after this iPhone was taken off eido, for the copy it may still hold.
     var forgotten: ((EnrolmentLoss?) async -> Void)?
 
     private let dependencies: AppDependencies

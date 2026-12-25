@@ -16,13 +16,17 @@ enum PocketDraft: Codable, Equatable, Sendable {
         let ref: String
         /// What it answers, for the outbox to show. It is not sent.
         let about: String?
+        /// The newest thing of that conversation in the copy (`PocketLibrary.newest`). With it the Mac can
+        /// say that more was written since.
+        let newest: String?
         var body: String
 
-        init(to row: PocketRow, body: String) {
+        init(to row: PocketRow, newest: PocketRow?, body: String) {
             area = row.area
             source = row.source
             ref = row.ref
             about = row.title ?? row.who
+            self.newest = newest?.ref
             self.body = body
         }
     }
@@ -94,6 +98,7 @@ extension PocketDraft {
             fields["area"] = .string(reply.area.rawValue)
             fields["source"] = .string(reply.source)
             fields["ref"] = .string(reply.ref)
+            if let newest = reply.newest { fields["newest"] = ["ref": .string(newest)] }
             fields["body"] = .string(reply.body)
         case .email(let email):
             fields["kind"] = "email"
@@ -157,4 +162,8 @@ struct PocketDraftResult: Decodable, Equatable, Sendable {
     let target: String?
     let options: [ProposalResult.Option]?
     let reason: String?
+    /// How many messages the conversation has that the copy did not when a reply was written.
+    let newer: Int?
+    /// Other proposals in the same conversation that wait for a yes.
+    let alsoWaiting: [String]?
 }

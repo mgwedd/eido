@@ -22,7 +22,7 @@ struct PocketRow: Identifiable, Equatable, Sendable {
     let id: ID
     let area: PocketArea
     let source: String
-    /// What it is called where it came from: for an email, its message id there.
+    /// What eido on the Mac calls it: for an email, the hash of its text, as in a proposal about it.
     let ref: String
     /// When it was, or starts. Of an all-day event, the start of that day here.
     let date: Date?
@@ -68,14 +68,22 @@ struct PocketHit: Identifiable, Equatable, Sendable {
     var id: PocketRow.ID { row.id }
 }
 
+/// Some of the copy's rows, and whether they are all there are.
+struct PocketRows: Equatable, Sendable {
+    var rows: [PocketRow]
+    /// Parts these rows would also come from that are not here yet or can't be opened. The next visit to
+    /// the Mac fetches them.
+    var missing = 0
+}
+
 /// What a search found in one month, newest first. Months come newest first too.
 struct PocketFound: Equatable, Sendable {
     let hits: [PocketHit]
     /// How far the search is.
     let searched: Int
     let total: Int
-    /// Parts of the copy so far that could not be opened. The next visit to the Mac fetches them again.
-    let unreadable: Int
+    /// Parts so far that are not here yet or can't be opened. The next visit to the Mac fetches them.
+    let missing: Int
     /// There is more than was given: too many matches to list.
     let isCut: Bool
 }
@@ -89,16 +97,17 @@ struct PocketWaiting: Identifiable, Equatable, Sendable {
     let lapsesAt: Date?
     /// Checked as every approval is. Nil when it can't be shown in full, and then it can only be turned down.
     let approval: CheckedApproval?
-    let generation: Int
+    /// The Mac runs from an older copy of its data, and this may have been done after that was made.
+    let mayHaveRun: Bool
 
     var id: String { intentId }
 
-    fileprivate init(_ prepared: PreparedApproval, lapsesAt: Date?, generation: Int) {
+    fileprivate init(_ prepared: PreparedApproval, lapsesAt: Date?, mayHaveRun: Bool) {
         intentId = prepared.intentId
         kind = prepared.kind
         self.lapsesAt = lapsesAt
         approval = try? CheckedApproval(prepared)
-        self.generation = generation
+        self.mayHaveRun = mayHaveRun
     }
 }
 
@@ -107,10 +116,12 @@ struct PocketWaitingList: Equatable, Sendable {
     /// When the Mac wrote it down.
     let at: Date
     let items: [PocketWaiting]
-    /// How many more waited that the copy does not hold.
+    /// How many more waited that are not in the copy, or that this app can't read.
     let leftOut: Int
+    /// How many can only be decided on the Mac, since a password or a code is in them.
+    let onMac: Int
 
-    init(_ text: Data, generation: Int) throws {
+    init(_ text: Data) throws {
         guard let body = try? JSONDecoder().decode(Body.self, from: text), body.format == PocketFormat.version,
               let at = PocketDate.parse(body.at, isDay: false)
         else { throw PocketError.unreadable }
@@ -118,12 +129,13 @@ struct PocketWaitingList: Equatable, Sendable {
         let read = body.items.compactMap { item in
             item.prepared.map {
                 PocketWaiting(
-                    $0, lapsesAt: item.lapsesAt.flatMap { PocketDate.parse($0, isDay: false) }, generation: generation)
+                    $0, lapsesAt: item.beside.lapsesAt.flatMap { PocketDate.parse($0, isDay: false) },
+                    mayHaveRun: item.beside.mayHaveRun ?? false)
             }
         }
         items = read
-        // One this app can't read at all still waits, on the Mac.
         leftOut = (body.leftOut ?? 0) + body.items.count - read.count
+        onMac = body.onMac ?? 0
     }
 
     private struct Body: Decodable {
@@ -131,17 +143,21 @@ struct PocketWaitingList: Equatable, Sendable {
         let at: String
         let items: [Item]
         let leftOut: Int?
+        let onMac: Int?
     }
 
     private struct Item: Decodable {
-        let prepared: PreparedApproval?
-        let lapsesAt: String?
+        struct Beside: Decodable {
+            var lapsesAt: String?
+            var mayHaveRun: Bool?
+        }
 
-        private enum CodingKeys: String, CodingKey { case lapsesAt }
+        let prepared: PreparedApproval?
+        let beside: Beside
 
         init(from decoder: any Decoder) throws {
             prepared = try? PreparedApproval(from: decoder)
-            lapsesAt = try? decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .lapsesAt)
+            beside = (try? Beside(from: decoder)) ?? Beside()
         }
     }
 }

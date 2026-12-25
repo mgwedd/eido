@@ -18,8 +18,9 @@ struct EidoApp: App {
         PushBridge.shared.refreshWaiting = { [weak model] in await model?.session?.waiting.refresh() }
         model.signingOut = { [weak push] in await push?.signOut() }
         let pocket = Pocket(
-            store: .live(), key: SecureEnclavePocketKey(), signer: dependencies.signer,
-            transport: dependencies.transport, origin: { dependencies.store.origin })
+            store: .live(), key: SecureEnclavePocketKey.copy, draftKey: SecureEnclavePocketKey.draft,
+            signer: dependencies.signer, transport: dependencies.transport,
+            origin: { dependencies.store.origin })
         PocketVisits.register(pocket)
         model.forgotten = { [weak pocket] in await pocket?.forget(because: $0) }
         _pocket = State(initialValue: pocket)

@@ -14,12 +14,11 @@ enum Inflate {
         else { throw PocketError.unreadable }
         defer { compression_stream_destroy(stream) }
         let room = UnsafeMutablePointer<UInt8>.allocate(capacity: step)
+        room.initialize(repeating: 0, count: step)
         defer {
             room.update(repeating: 0, count: step)
             room.deallocate()
         }
-        // The last lines above read the whole room, so it has to hold something from the start.
-        room.initialize(repeating: 0, count: step)
         var unpacked = Data()
         try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             guard let start = bytes.bindMemory(to: UInt8.self).baseAddress else { throw PocketError.unreadable }

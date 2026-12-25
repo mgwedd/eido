@@ -1,24 +1,12 @@
 import Foundation
 import Security
 
-/// A place for one secret. The app uses the keychain, the tests and the demo their memory.
+/// A place for one secret: the keychain, and in the tests their own memory.
 protocol SecretSlot: Sendable {
     func read() -> Data?
     /// Replaces what is there. False when it was not kept.
     func write(_ secret: Data) -> Bool
     func delete()
-}
-
-final class MemorySecret: SecretSlot, @unchecked Sendable {
-    private let lock = NSLock()
-    private var secret: Data?
-
-    func read() -> Data? { lock.withLock { secret } }
-    func write(_ secret: Data) -> Bool {
-        lock.withLock { self.secret = secret }
-        return true
-    }
-    func delete() { lock.withLock { secret = nil } }
 }
 
 /// One secret in this app's keychain that never leaves this iPhone and is in no backup.
@@ -37,13 +25,23 @@ struct KeychainItem: SecretSlot, @unchecked Sendable {
         ]
     }
 
-    func read() -> Data? {
+    enum Found: Equatable, Sendable {
+        case secret(Data)
+        case nothing
+        /// It may be there, and can't be read now: the iPhone is locked.
+        case outOfReach
+    }
+
+    func find() -> Found {
         var query = self.query
         query[kSecReturnData as String] = true
         var found: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess else { return nil }
-        return found as? Data
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        if status == errSecSuccess, let secret = found as? Data { return .secret(secret) }
+        return status == errSecItemNotFound ? .nothing : .outOfReach
     }
+
+    func read() -> Data? { if case .secret(let secret) = find() { secret } else { nil } }
 
     func write(_ secret: Data) -> Bool {
         delete()

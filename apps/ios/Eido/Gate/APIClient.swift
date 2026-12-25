@@ -163,7 +163,7 @@ struct APIClient: Sendable {
     }
 
     /// No connection was made, so nothing was sent. A timeout does not say that.
-    private static func wasNeverSent(_ error: any Error) -> Bool {
+    static func wasNeverSent(_ error: any Error) -> Bool {
         guard let code = (error as? URLError)?.code else { return false }
         let beforeSending: [URLError.Code] = [
             .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .dataNotAllowed,
@@ -210,7 +210,7 @@ struct APIClient: Sendable {
     }
 
     /// Core sends `{"error": {"code": …}}` and the gate `{"code": …}`.
-    private static func errorCode(in data: Data) -> String? {
+    static func errorCode(in data: Data) -> String? {
         (try? JSONDecoder().decode(ErrorBody.self, from: data).error.code)
             ?? (try? JSONDecoder().decode(ErrorBody.Detail.self, from: data).code)
     }

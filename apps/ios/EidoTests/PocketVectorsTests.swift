@@ -90,6 +90,15 @@ struct PocketVectorsTests {
         #expect(throws: PocketError.unreadable) { try Inflate.raw(Data(), limit: 10) }
     }
 
+    @Test("the length in front of a packed text says where it ends, and one that can't be true is refused")
+    func padding() throws {
+        #expect(try PocketFormat.packed(in: Data([0, 0, 0, 2, 7, 8, 0, 0])) == Data([7, 8]))
+        #expect(try PocketFormat.packed(in: Data([0, 0, 0, 2, 7, 8])) == Data([7, 8]))
+        for bad in [[0, 0, 0, 3, 7, 8], [0, 0, 0, 0, 7, 8], [255, 255, 255, 255, 7, 8], [0, 0, 0, 2], []] as [[UInt8]] {
+            #expect(throws: PocketError.unreadable, "\(bad)") { try PocketFormat.packed(in: Data(bad)) }
+        }
+    }
+
     private func database() throws -> PocketDatabase {
         let file = try PocketFormat.open(
             vectors.bytes(vectors.part.sealed), key: vectors.contentKey(),
@@ -144,10 +153,16 @@ struct PocketVectorsTests {
         for extra in [
             "CREATE VIEW v AS SELECT * FROM items;", "CREATE TRIGGER t AFTER INSERT ON items BEGIN SELECT 1; END;",
             "CREATE TABLE more (a);", "UPDATE meta SET value = '2' WHERE key = 'format';",
+            "CREATE INDEX more ON items(ref);", "DROP INDEX items_at;", "ALTER TABLE items ADD COLUMN more TEXT;",
+            "DROP TABLE items_fts; CREATE VIRTUAL TABLE items_fts USING fts5(title, who, body, tokenize='ascii');",
         ] {
             let bad = try PocketPress.database(name: "email/2026-12", items: items, extra: extra)
             #expect(throws: PocketError.unreadable, "\(extra)") { try PocketDatabase(bad, name: "email/2026-12") }
         }
+        // A page of the search index is overwritten: the schema and the rows still read well.
+        var torn = good
+        torn.replaceSubrange((8 * 4096)..<(9 * 4096), with: Data(repeating: 0xEE, count: 4096))
+        #expect(throws: PocketError.unreadable) { try PocketDatabase(torn, name: "email/2026-12") }
         #expect(throws: PocketError.unreadable) { try PocketDatabase(good.prefix(good.count / 2), name: "email/2026-12") }
         #expect(throws: PocketError.unreadable) { try PocketDatabase(Data("no".utf8), name: "email/2026-12") }
         #expect(throws: PocketError.unreadable) { try PocketDatabase(Data(), name: "email/2026-12") }
@@ -177,7 +192,9 @@ struct PocketVectorsTests {
         #expect(hits.map(\.row.ref) == ["m-2", "m-1"])
         #expect(hits[1].excerpt.filter(\.isMatch).map(\.text) == ["tap"])
 
-        let rows = try await library.rows(of: .email, in: "2026-12")
+        let found = try await library.rows(of: .email, in: "2026-12")
+        #expect(found.missing == 0)
+        let rows = found.rows
         #expect(rows.map(\.ref) == ["m-3", "m-2", "m-1"])
         #expect(rows[0].shown == .about)
         #expect(rows[0].opening == nil)
@@ -187,11 +204,13 @@ struct PocketVectorsTests {
         var thread: [PocketItem] = []
         for try await piece in library.thread(of: rows[1]) { thread += piece }
         #expect(thread.map(\.row.ref) == ["m-1", "m-2"])
+        #expect(try await library.newest(inThreadOf: rows[2])?.ref == "m-2")
         #expect(thread[0].body == "We can come on Thursday at ten to fix the tap.\nThe visit costs $95.")
 
         let waiting = try #require(try await library.waiting())
         #expect(waiting.items.isEmpty)
         #expect(waiting.at == ISODate.parse("2026-12-24T12:00:00Z"))
+        #expect(waiting.leftOut == 0)
         await library.close()
         await #expect(throws: PocketError.closed) { try await library.rows(of: .email, in: "2026-12") }
         await #expect(throws: PocketError.closed) { try await library.waiting() }

@@ -31,7 +31,15 @@ enum PocketQuery {
         "\"" + word.replacingOccurrences(of: "\0", with: "").replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
+    /// Whether the index sees a word in it. It takes letters and digits and drops all else, and a word it
+    /// drops whole would match nothing.
     private static func hasWord(_ text: Substring) -> Bool {
-        text.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+        text.unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .decimalNumber, .letterNumber, .otherNumber, .privateUse: true
+            default: false
+            }
+        }
     }
 }

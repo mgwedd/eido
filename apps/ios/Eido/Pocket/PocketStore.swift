@@ -7,8 +7,6 @@ enum PocketEnd: String, Codable, Sendable {
     case turnedOffHere
     /// This iPhone is no longer one of eido's.
     case removed
-    /// Face ID was set up anew, which ended the key that opened it.
-    case faceChanged
 }
 
 /// A copy the Mac turned on, sealed to this iPhone (`GatePocketMine` with state `on`).
@@ -20,6 +18,13 @@ struct PocketOffer: Codable, Equatable, Sendable {
     let sealed: Data
 }
 
+/// A row of the gate's log (`GateAuditHead`). Its hash covers every row before it, so a gate that no
+/// longer has it runs from an older copy of its database.
+struct PocketHead: Codable, Equatable, Sendable {
+    let seq: Int
+    let rowHash: String
+}
+
 /// What this iPhone knows of its copy between launches. Nothing in it is secret: the grant is sealed.
 struct PocketRecord: Codable, Equatable, Sendable {
     /// How far behind the last contact the clock may be before the copy closes.
@@ -29,10 +34,15 @@ struct PocketRecord: Codable, Equatable, Sendable {
         var offer: PocketOffer
         /// When the Mac last answered for this copy, by this iPhone's clock.
         var lastContact: Date
-        /// The highest `seq` whose files all arrived. Nothing older is ever taken in this generation.
+        /// The highest `seq` the Mac has named. Nothing older is ever taken in this generation.
         var seq = 0
+        /// The highest `seq` of a list that was opened here. No older one opens.
+        var opened = 0
+        /// The key it is sealed to is gone, so nothing opens it any more. The Mac may still turn it off,
+        /// and a new one takes its place when it is turned on.
+        var isLost = false
 
-        /// Why it may not be opened now, by how long ago the Mac was reached. Nil when it may.
+        /// Why it may not be opened now, going by how long ago the Mac was reached. Nil when it may.
         func problem(at now: Date) -> PocketError? {
             let since = now.timeIntervalSince(lastContact)
             // Clocks are set right by a few seconds all the time.
@@ -41,7 +51,8 @@ struct PocketRecord: Codable, Equatable, Sendable {
         }
     }
 
-    /// The owner asked for a copy, and the Mac had not said yes when it was last asked.
+    /// The owner asked for a copy, or for a new one, and no passkey had allowed it when the Mac was
+    /// last asked.
     var isAsked = false
     /// The Mac said yes. One Face ID opens the grant, and then it is `copy`.
     var offer: PocketOffer?
@@ -50,13 +61,15 @@ struct PocketRecord: Codable, Equatable, Sendable {
     var goodbye: Int?
     /// Why there is no copy any more, until the owner has seen it.
     var end: PocketEnd?
+    /// The newest row of the gate's log this iPhone has seen. It outlives the copy.
+    var head: PocketHead?
 }
 
 /// The sealed files of the copy and what is known of them, in Application Support/Pocket.
 ///
 ///     record.json   PocketRecord
-///     index.json    the copy that is whole
-///     coming.json   the newer one whose files are being fetched
+///     index.json    the copy that opens
+///     coming.json   a newer one whose lists are still to come
 ///     files/        sealed files, named by their SHA-256
 ///     arriving/     files that have come in part
 ///     outbox/       what was written here (`PocketOutbox`)
@@ -64,11 +77,22 @@ struct PocketRecord: Codable, Equatable, Sendable {
 /// Every file can be read after the first unlock, so new files can be collected while the iPhone is
 /// locked, and none of them can be opened without the copy key. Nothing here is in a backup.
 actor PocketStore {
-    let folder: URL
+    nonisolated let folder: URL
     private let ticketSlot: any SecretSlot
     private var loaded: PocketRecord?
-    /// The files an open library reads. They stay until it closes, also when a newer copy is whole.
-    private var held: Set<String> = []
+    /// The two lists as they are on disk, so that not each of thousands of files reads them again.
+    private var opening: Listed?
+    private var coming: Listed?
+
+    private struct Listed {
+        let index: PocketIndex
+        let files: Set<PocketBlob>
+
+        init(_ index: PocketIndex) {
+            self.index = index
+            files = Set(index.files)
+        }
+    }
 
     init(folder: URL, ticket: any SecretSlot) {
         self.folder = folder
@@ -100,12 +124,8 @@ actor PocketStore {
             return PocketRecord()
         }
         guard let data = try? Data(contentsOf: recordFile) else { throw PocketError.damaged }
-        guard let record = try? JSONDecoder().decode(PocketRecord.self, from: data) else {
-            // Nothing says any more whose files these are.
-            removeCopy()
-            loaded = PocketRecord()
-            return PocketRecord()
-        }
+        // One that makes no sense says nothing. The gate then gives the grant again, and the files stay.
+        let record = (try? JSONDecoder().decode(PocketRecord.self, from: data)) ?? PocketRecord()
         loaded = record
         return record
     }
@@ -121,23 +141,26 @@ actor PocketStore {
 
     func ticket() -> Data? { ticketSlot.read() }
 
-    /// Takes an opened grant into use. The files of an earlier generation go: the copy they belong to
-    /// was turned off before this one was turned on.
+    /// Takes an opened grant into use. The files of another generation go: the copy they belong to was
+    /// turned off when this one was turned on.
     func adopt(_ offer: PocketOffer, ticket: Data, at now: Date) throws {
         let earlier = try record().copy
-        if earlier?.offer.generation != offer.generation || earlier?.offer.credentialId != offer.credentialId {
-            removeCopy()
-        }
+        let isSame = earlier?.offer.generation == offer.generation
+            && earlier?.offer.credentialId == offer.credentialId
+        if !isSame, let kept = newest(), !belongs(kept.index, to: offer) { removeCopy() }
         guard ticketSlot.write(ticket) else { throw PocketError.damaged }
         try update { record in
-            let isSame = record.copy?.offer.generation == offer.generation
-                && record.copy?.offer.credentialId == offer.credentialId
             record.copy = PocketRecord.Copy(
-                offer: offer, lastContact: now, seq: isSame ? record.copy?.seq ?? 0 : 0)
+                offer: offer, lastContact: now, seq: isSame ? record.copy?.seq ?? 0 : 0,
+                opened: isSame ? record.copy?.opened ?? 0 : 0)
             record.offer = nil
             record.isAsked = false
             record.end = nil
         }
+    }
+
+    private func belongs(_ index: PocketIndex, to offer: PocketOffer) -> Bool {
+        index.generation == offer.generation && index.credentialId == offer.credentialId
     }
 
     /// The Mac answered for the copy of this generation. Only that moves the time of the last contact,
@@ -150,34 +173,88 @@ actor PocketStore {
 
     /// Whether the copy may be opened now, and which. Throws the reason when it may not.
     func door(at now: Date) throws -> (copy: PocketRecord.Copy, index: PocketIndex) {
-        guard let copy = try record().copy, let index = index(), index.generation == copy.offer.generation,
-              index.credentialId == copy.offer.credentialId
+        guard let copy = try record().copy, let index = index(), belongs(index, to: copy.offer)
         else { throw PocketError.noCopy }
         if let problem = copy.problem(at: now) { throw problem }
         return (copy, index)
     }
 
+    /// Its list was opened. One from before the newest that was opened here is refused: whoever holds
+    /// the files can put old ones back, and what is no longer in them would show again.
+    func admit(seq: Int, generation: Int) throws {
+        guard let copy = try record().copy, copy.offer.generation == generation else { throw PocketError.noCopy }
+        guard seq >= copy.opened else { throw PocketError.older }
+        try update { record in
+            record.copy?.opened = seq
+            record.copy?.isLost = false
+        }
+    }
+
+    /// Nothing opens the copy of this generation any more.
+    func lose(generation: Int) throws {
+        try update { record in
+            if record.copy?.offer.generation == generation { record.copy?.isLost = true }
+        }
+    }
+
     // MARK: - Files
 
-    /// The copy that is whole. Nil until the first one is.
-    func index() -> PocketIndex? { Self.index(in: indexFile) }
+    /// The copy that opens. Nil until the lists of the first one are here.
+    func index() -> PocketIndex? { listed()?.index }
 
-    private static func index(in file: URL) -> PocketIndex? {
+    private func listed() -> Listed? {
+        if opening == nil { opening = Self.list(in: indexFile) }
+        return opening
+    }
+
+    /// What the Mac said last.
+    private func newest() -> Listed? {
+        if coming == nil { coming = Self.list(in: comingFile) }
+        return coming ?? listed()
+    }
+
+    private static func list(in file: URL) -> Listed? {
         guard let data = try? Data(contentsOf: file),
               let index = try? JSONDecoder().decode(PocketIndex.self, from: data), index.isSound
         else { return nil }
-        return index
+        return Listed(index)
     }
 
-    /// Starts, or goes on, fetching the files of `index`, and says which are not here yet. What came of
-    /// it earlier counts, also after the app was closed.
-    /// Nil when `index` is the copy that is here already, and whole.
-    func begin(_ index: PocketIndex) throws -> [PocketBlob]? {
-        let missing = self.missing(for: index)
-        if missing.isEmpty, index == self.index() { return nil }
-        try PocketFiles.write(try JSONEncoder().encode(index), to: comingFile)
-        return missing
+    /// Takes in what the Mac says the copy is now, and returns the files that are not here yet. A part
+    /// that is no longer in it goes at once, before anything new has come and also while the iPhone is
+    /// locked: the owner's rules may have closed it. Parts are few and mostly stay as they are, so the
+    /// copy is used with the ones that are here while the others come.
+    func begin(_ next: PocketIndex) throws -> [PocketBlob] {
+        guard let copy = try record().copy, belongs(next, to: copy.offer), next.seq >= copy.seq
+        else { throw PocketError.noCopy }
+        try update { $0.copy?.seq = next.seq }
+        if next == index() {
+            forgetComing()
+        } else {
+            try PocketFiles.write(try JSONEncoder().encode(next), to: comingFile)
+            coming = Listed(next)
+        }
+        try renew()
+        return missing(for: next)
     }
+
+    /// The newer copy opens in place of the one before as soon as its lists are here.
+    private func renew() throws {
+        if let next = coming, next.index.lists.allSatisfy({ has($0) }) {
+            try PocketFiles.write(try JSONEncoder().encode(next.index), to: indexFile)
+            opening = next
+            forgetComing()
+        }
+        sweep()
+    }
+
+    private func forgetComing() {
+        try? FileManager.default.removeItem(at: comingFile)
+        coming = nil
+    }
+
+    /// How many files of the copy are still to come.
+    func missing() -> Int { newest().map { missing(for: $0.index).count } ?? 0 }
 
     private func missing(for index: PocketIndex) -> [PocketBlob] { index.files.filter { !has($0) } }
 
@@ -197,7 +274,8 @@ actor PocketStore {
     /// Adds the next piece of a file. Once all of it is here it is checked against its name: true then.
     /// A file that is not the one named is dropped, and `PocketError.damaged` thrown.
     func add(_ piece: Data, to blob: PocketBlob, at offset: Int, generation: Int) throws -> Bool {
-        guard try record().copy?.offer.generation == generation else { throw PocketError.noCopy }
+        guard try record().copy?.offer.generation == generation, let newest = newest(), newest.files.contains(blob)
+        else { throw PocketError.noCopy }
         let part = arriving.appending(path: blob.sha256)
         guard offset + piece.count <= blob.bytes, offset == 0 || PocketFiles.size(part) == offset else {
             try? FileManager.default.removeItem(at: part)
@@ -211,27 +289,15 @@ actor PocketStore {
         try? FileManager.default.removeItem(at: part)
         guard PocketFormat.sha256(whole) == blob.sha256 else { throw PocketError.damaged }
         try PocketFiles.write(whole, to: files.appending(path: blob.sha256))
+        if newest.index.lists.contains(blob) { try renew() }
         return true
-    }
-
-    /// Makes `index` the copy, now that all its files are here, and drops the files of the one before.
-    /// Until this line the earlier copy is whole and is the one that opens.
-    func finish(_ index: PocketIndex) throws {
-        guard let copy = try record().copy, copy.offer.generation == index.generation, index.seq >= copy.seq
-        else { throw PocketError.noCopy }
-        guard missing(for: index).isEmpty else { throw PocketError.damaged }
-        // First, so that a stop between the two lines never lets an older copy back in.
-        try update { $0.copy?.seq = index.seq }
-        try PocketFiles.write(try JSONEncoder().encode(index), to: indexFile)
-        try? FileManager.default.removeItem(at: comingFile)
-        sweep()
     }
 
     /// One sealed file, checked against its name. A damaged one is dropped, so that it is fetched again.
     func read(_ sha256: String) throws -> Data {
         guard PocketFormat.isSHA256(sha256) else { throw PocketError.damaged }
         let file = files.appending(path: sha256)
-        guard let data = try? Data(contentsOf: file) else { throw PocketError.damaged }
+        guard let data = try? Data(contentsOf: file) else { throw PocketError.notHereYet }
         guard PocketFormat.sha256(data) == sha256 else {
             try? FileManager.default.removeItem(at: file)
             throw PocketError.damaged
@@ -239,32 +305,24 @@ actor PocketStore {
         return data
     }
 
-    /// Keeps the files of `index` while a library reads them.
-    func hold(_ index: PocketIndex) { held = Set(index.files.map(\.sha256)) }
-
-    func release() {
-        held = []
-        sweep()
-    }
-
-    /// Drops every file that no copy names: not the whole one, not the one on its way, and not the one
-    /// an open library reads.
+    /// Leaves exactly the parts that the Mac named last. The lists of the copy that opens stay beside them
+    /// until the newer ones are here.
     private func sweep() {
-        guard let index = index() else { return }
-        let coming = Set(Self.index(in: comingFile)?.files.map(\.sha256) ?? [])
-        let kept = held.union(coming).union(index.files.map(\.sha256))
+        guard let newest = newest() else { return }
+        let named = Set(newest.files.map(\.sha256))
+        let kept = named.union(index()?.lists.map(\.sha256) ?? [])
         for name in PocketFiles.names(in: files) where !kept.contains(name) {
             try? FileManager.default.removeItem(at: files.appending(path: name))
         }
-        for name in PocketFiles.names(in: arriving) where !coming.contains(name) {
+        for name in PocketFiles.names(in: arriving) where !named.contains(name) {
             try? FileManager.default.removeItem(at: arriving.appending(path: name))
         }
     }
 
     // MARK: - The end
 
-    /// Erases the copy and its ticket. What was written here stays: it is sealed to the copy key, not to
-    /// the copy. With `generation`, only when the copy is still of that one.
+    /// Erases the copy, its key and its ticket. What was written here stays: it has a key of its own.
+    /// With `generation`, only when the copy is still of that one.
     func erase(because end: PocketEnd, generation: Int? = nil) throws {
         let copy = try record().copy
         if let generation, copy?.offer.generation != generation { return }
@@ -272,22 +330,14 @@ actor PocketStore {
         try update { record in
             if record.copy != nil { record.end = end }
             record.copy = nil
-            record.offer = nil
-            record.isAsked = false
         }
     }
 
     private func removeCopy() {
         ticketSlot.delete()
-        held = []
+        opening = nil
+        coming = nil
         for item in [indexFile, comingFile, files, arriving] { try? FileManager.default.removeItem(at: item) }
-    }
-
-    /// Erases everything, the outbox too.
-    func eraseAll() {
-        removeCopy()
-        try? FileManager.default.removeItem(at: folder)
-        loaded = nil
     }
 }
 

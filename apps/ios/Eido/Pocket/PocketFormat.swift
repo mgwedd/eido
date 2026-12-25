@@ -13,6 +13,12 @@ enum PocketError: Error, Equatable, Sendable {
     case damaged
     /// The copy is not on, or nothing of it has arrived.
     case noCopy
+    /// A part that the copy names has not arrived yet.
+    case notHereYet
+    /// It was sealed to a key that this iPhone no longer has, so nothing opens it any more.
+    case keyLost
+    /// It is older than the one that was opened here last.
+    case older
     /// The Mac has not been reached for longer than the owner allows.
     case tooOld
     /// This iPhone's clock is behind the last time the Mac was reached.
@@ -30,14 +36,14 @@ enum PocketFormat {
 
     static let manifestName = "manifest"
 
-    /// Sealed sizes, a little above what the Mac makes. A part is at most 12 MB before it is packed.
-    static let mostPartBytes = 16 << 20
-    static let mostManifestBytes = 8 << 20
+    /// Opened sizes. A few KB can unpack to gigabytes, so unpacking stops here.
+    static let mostOpenPartBytes = 64 << 20
+    static let mostOpenManifestBytes = 4 << 20
+    /// Sealed sizes: what does not get smaller when it is packed, and what goes around it.
+    static let mostPartBytes = mostOpenPartBytes + (1 << 20)
+    static let mostManifestBytes = mostOpenManifestBytes + (1 << 20)
     static let mostWaitingBytes = 4 << 20
     static let mostIndexBytes = 4 << 20
-    /// Opened sizes. A few KB can unpack to gigabytes, so unpacking stops here.
-    static let mostOpenPartBytes = 24 << 20
-    static let mostOpenManifestBytes = 16 << 20
     static let mostParts = 10_000
 
     static func grantInfo(credentialId: String, generation: Int) -> Data {
@@ -55,10 +61,20 @@ enum PocketFormat {
     /// Opens a file sealed as `nonce (12) || ciphertext || tag (16)` and unpacks it.
     static func open(_ sealed: Data, key: SymmetricKey, aad: Data, limit: Int) throws -> Data {
         guard let box = try? AES.GCM.SealedBox(combined: sealed),
-              var packed = try? AES.GCM.open(box, using: key, authenticating: aad)
+              var padded = try? AES.GCM.open(box, using: key, authenticating: aad)
         else { throw PocketError.notOurs }
-        defer { packed.resetBytes(in: packed.startIndex..<packed.endIndex) }
-        return try Inflate.raw(packed, limit: limit)
+        defer { padded.resetBytes(in: padded.startIndex..<padded.endIndex) }
+        return try Inflate.raw(try packed(in: padded), limit: limit)
+    }
+
+    /// Takes off what hides a file's size: four bytes with the length of the packed text, big-endian,
+    /// in front of it, and zeros after it.
+    static func packed(in padded: Data) throws -> Data {
+        guard padded.count > 4 else { throw PocketError.unreadable }
+        let length = padded.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+        let text = padded.dropFirst(4)
+        guard length > 0, length <= text.count else { throw PocketError.unreadable }
+        return text.prefix(length)
     }
 
     static func sha256(_ data: Data) -> String {
@@ -87,10 +103,12 @@ struct PocketIndex: Codable, Equatable, Sendable {
     let waiting: PocketBlob?
     let parts: [PocketBlob]
 
-    /// Every file, the ones that say most first, so that a collection cut short has them.
+    /// What the copy holds and what waits. With these two it opens, whatever parts are still to come.
+    var lists: [PocketBlob] { [manifest] + [waiting].compactMap { $0 } }
+
     var files: [PocketBlob] {
         var seen: Set<String> = []
-        return ([manifest] + [waiting].compactMap { $0 } + parts).filter { seen.insert($0.sha256).inserted }
+        return (lists + parts).filter { seen.insert($0.sha256).inserted }
     }
 
     var bytes: Int { files.reduce(0) { $0 + $1.bytes } }
@@ -176,4 +194,15 @@ struct PocketManifest: Decodable, Equatable, Sendable {
     let builtAt: String
     let areas: [Area]
     let parts: [Part]
+
+    /// Whether it is the list of `index`, for that copy. Its parts are looked up by name, so no two
+    /// share one, and each lies in the area and month that its name says.
+    func isSound(for index: PocketIndex) -> Bool {
+        format == PocketFormat.version && generation == index.generation && seq == index.seq
+            && parts.count <= PocketFormat.mostParts && Set(parts.map(\.name)).count == parts.count
+            && parts.allSatisfy { part in
+                let place = "\(part.area.rawValue)/\(part.month)"
+                return PocketFormat.isSHA256(part.sha256) && (part.name == place || part.name.hasPrefix(place + "/"))
+            }
+    }
 }

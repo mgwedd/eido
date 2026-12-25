@@ -4,7 +4,7 @@ import Foundation
 enum PocketOutcome: Equatable, Sendable {
     /// No copy is on, so nothing was asked.
     case off
-    /// The copy here is the newest one. `isNew` when it was not before.
+    /// Everything of the newest copy is here. `isNew` when something of it was not before.
     case whole(isNew: Bool)
     /// The Mac turned this copy off, so it was erased here.
     case turnedOff
@@ -27,8 +27,6 @@ struct PocketProgress: Equatable, Sendable {
 }
 
 /// Collects sealed files. It opens nothing, so it also runs while the iPhone is locked.
-///
-/// The copy here stays whole and stays the one that opens until every file of the next one has come.
 actor PocketSync {
     /// How many files are fetched at once.
     private static let lanes = 4
@@ -50,11 +48,14 @@ actor PocketSync {
         self.report = report
     }
 
-    /// Brings the copy up to date. A second call while one runs waits for that one.
-    func collect(from origin: ServerOrigin) async -> PocketOutcome {
+    /// Brings the copy up to date. A second call while one runs waits for that one. `renewed` runs once the
+    /// newer copy opens in place of the one before, with some of its parts perhaps still to come.
+    func collect(
+        from origin: ServerOrigin, renewed: @escaping @Sendable () async -> Void = {}
+    ) async -> PocketOutcome {
         if let running { return await running.value }
         let client = PocketClient(origin: origin, transport: transport)
-        let visit = Task { await self.visit(client) }
+        let visit = Task { await self.visit(client, renewed) }
         running = visit
         let outcome = await withTaskCancellationHandler { await visit.value } onCancel: { visit.cancel() }
         running = nil
@@ -63,25 +64,34 @@ actor PocketSync {
         return outcome
     }
 
-    private func visit(_ client: PocketClient) async -> PocketOutcome {
+    private func visit(_ client: PocketClient, _ renewed: @Sendable () async -> Void) async -> PocketOutcome {
         guard let copy = try? await store.record().copy else { return .off }
         guard let ticket = await store.ticket() else { return .unknownTicket }
         let generation = copy.offer.generation
+        var isNew = false
         do {
             // A newer copy can take the place of the one being fetched, so its files are gone.
             for _ in 0..<3 {
                 let index = try await client.index(ticket: ticket)
                 guard index.credentialId == copy.offer.credentialId, index.generation == generation else { return .failed }
-                guard index.seq >= copy.seq else { return .older }
+                guard try await index.seq >= store.record().copy?.seq ?? 0 else { return .older }
                 try await store.reached(generation: generation, at: now())
-                guard let missing = try await store.begin(index) else { return .whole(isNew: false) }
+                let before = await store.index()
+                let missing = try await store.begin(index)
+                isNew = isNew || !missing.isEmpty || before != index
+                let lists = missing.filter { index.lists.contains($0) }
+                var isWhole = true
+                tell(PocketProgress(arrived: index.bytes - missing.reduce(0) { $0 + $1.bytes }, total: index.bytes))
                 do {
-                    try await fetch(missing, of: index, ticket: ticket, client: client)
+                    isWhole = try await fetch(lists, generation: generation, ticket: ticket, client: client)
+                    if isWhole, before != index { await renewed() }
+                    let parts = missing.filter { !lists.contains($0) }
+                    let came = try await fetch(parts, generation: generation, ticket: ticket, client: client)
+                    isWhole = isWhole && came
                 } catch PocketClient.Problem.gone {
                     continue
                 }
-                try await store.finish(index)
-                return .whole(isNew: true)
+                return isWhole ? .whole(isNew: isNew) : .failed
             }
             return .busy
         } catch PocketClient.Problem.turnedOff {
@@ -96,6 +106,8 @@ actor PocketSync {
     private static func outcome(_ error: any Error) -> PocketOutcome {
         switch error {
         case is CancellationError: .stopped
+        // It was turned off here meanwhile.
+        case PocketError.noCopy: .off
         case PocketClient.Problem.busy: .busy
         case PocketClient.Problem.offline: .offline
         case PocketClient.Problem.unknownTicket: .unknownTicket
@@ -104,22 +116,33 @@ actor PocketSync {
         }
     }
 
+    /// False when a file that came is not the one that was named. The others still arrive, and the next
+    /// visit asks for that one again.
     private func fetch(
-        _ files: [PocketBlob], of index: PocketIndex, ticket: Data, client: PocketClient
-    ) async throws {
-        let left = files.reduce(0) { $0 + $1.bytes }
-        tell(PocketProgress(arrived: index.bytes - left, total: index.bytes))
-        let generation = index.generation
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        _ files: [PocketBlob], generation: Int, ticket: Data, client: PocketClient
+    ) async throws -> Bool {
+        try await withThrowingTaskGroup(of: Bool.self) { group in
             var waiting = files.makeIterator()
             for _ in 0..<Self.lanes {
                 guard let file = waiting.next() else { break }
-                group.addTask { try await self.fetch(file, generation: generation, ticket: ticket, client: client) }
+                group.addTask { try await self.came(file, generation: generation, ticket: ticket, client: client) }
             }
-            while try await group.next() != nil {
+            var isSound = true
+            while let came = try await group.next() {
+                isSound = isSound && came
                 guard let file = waiting.next() else { continue }
-                group.addTask { try await self.fetch(file, generation: generation, ticket: ticket, client: client) }
+                group.addTask { try await self.came(file, generation: generation, ticket: ticket, client: client) }
             }
+            return isSound
+        }
+    }
+
+    private func came(_ file: PocketBlob, generation: Int, ticket: Data, client: PocketClient) async throws -> Bool {
+        do {
+            try await fetch(file, generation: generation, ticket: ticket, client: client)
+            return true
+        } catch PocketError.damaged {
+            return false
         }
     }
 

@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Observation
 
@@ -17,8 +16,6 @@ struct PocketDecision: Codable, Equatable, Sendable {
     let kind: String
     /// One line that tells it from another: "Email to ada@example.com".
     let title: String?
-    /// The copy it was read in. Its nonce lives as long as that one.
-    let generation: Int
     /// Nil for a no.
     let signed: Signed?
     /// Why it was turned down, when the owner said.
@@ -45,30 +42,62 @@ struct PocketEntry: Codable, Identifiable, Equatable, Sendable {
         let options: [Option]
     }
 
+    /// What core made of a draft.
+    struct Proposed: Codable, Equatable, Sendable {
+        let intentId: String
+        /// How many messages came in that conversation after the ones the copy had.
+        let newer: Int
+        /// Other proposals in the same conversation that wait for a yes.
+        let alsoWaiting: [String]
+    }
+
+    enum NotRun: String, Codable, Equatable, Sendable {
+        /// The copy it was signed in was turned off or replaced.
+        case copyOff
+        /// This iPhone was removed from eido, or set up anew.
+        case deviceRemoved
+        /// The Mac went back to an older copy of its data.
+        case restored
+    }
+
     enum State: Codable, Equatable, Sendable {
-        /// For the Mac to be back.
-        case waiting
-        /// The Mac has to know one thing first. `choose` sends it on.
+        /// On this iPhone only. It can be taken back.
+        case kept
+        /// The Mac has to know one thing first and has proposed nothing. `choose` sends it on.
         case needsChoice(Choice)
+        /// On its way. From here on it can't be changed or taken back.
+        case sending
+        /// It was sent and no answer came, so the Mac may have done it. With `canAsk` the next meeting finds
+        /// out; without, nobody can say any more.
+        case mayHaveRun(canAsk: Bool)
         /// A draft arrived. It is a proposal now and waits for a yes, or has gone on from there.
-        case sent(intentId: String)
-        /// A decision arrived. For a yes, `execution` says how the change ended (`DecisionResult.Execution`),
-        /// and is nil where there was nothing to run.
+        case proposed(Proposed)
+        /// The Mac took this decision. For a yes, `execution` says how the change ended
+        /// (`DecisionResult.Execution`); nil while that is not known, and for a no.
         case done(execution: String?)
-        /// It had been decided, changed or taken back before this arrived. This changed nothing.
-        case decidedElsewhere
+        /// It had been turned down before this arrived.
+        case turnedDownElsewhere
+        /// It had been approved before this arrived, with another yes than this one.
+        case approvedElsewhere
+        /// It had been changed before this arrived. The newer version has its own yes or no to give.
+        case replaced(by: String?)
         /// It waited too long, or its event had begun, so nothing was done.
         case lapsed
-        /// The copy it was signed in was turned off, and the signature with it. It still waits on the Mac.
-        case copyOff
         /// The Mac turned it down, by its code. Nothing was done.
         case refused(String)
+        /// This yes counts no more and nothing was done. The proposal still waits on the Mac.
+        case notRun(NotRun)
+
+        /// It leaves with the next meeting, or that asks what became of it.
+        var goesOut: Bool {
+            switch self {
+            case .kept, .sending, .mayHaveRun(canAsk: true): true
+            default: false
+            }
+        }
 
         var isOver: Bool {
-            switch self {
-            case .waiting, .needsChoice: false
-            default: true
-            }
+            if case .needsChoice = self { false } else { !goesOut }
         }
     }
 
@@ -76,18 +105,19 @@ struct PocketEntry: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let writtenAt: Date
     var content: Content
-    var state = State.waiting
-    /// It was sent and no clear answer came back, so the Mac may have it. It is sent again as it was:
-    /// the Mac does each only once.
-    var mayHaveArrived = false
+    var state = State.kept
+    /// It has left at least once, so what it says stays as it is.
+    var hasLeft = false
     var pick: String?
+
+    var decision: PocketDecision? { if case .decision(let decision) = content { decision } else { nil } }
 }
 
 /// What was written and decided on this iPhone while the Mac was away.
 ///
-/// Each entry is a file of its own, sealed with a key this iPhone made for itself, and that key is sealed
-/// to the copy key. So it opens with the same Face ID as the copy, and turning the copy off loses none of
-/// it. An entry ends in a state that says what became of it, and stays until the owner clears it.
+/// Each entry is a file of its own, sealed to a key that this iPhone made for itself and that has nothing
+/// to do with the copy. So writing asks for no Face ID and reading does, and turning the copy off loses
+/// none of it. An entry ends in a state that says what became of it, and stays until the owner clears it.
 @MainActor
 @Observable
 final class PocketOutbox {
@@ -98,11 +128,15 @@ final class PocketOutbox {
         case unreadable
         /// A forward passes on an email that has to be on screen first.
         case needsOriginal
-        /// This proposal was decided here already.
+        /// A yes or a no to this proposal is in the outbox already.
         case alreadyDecided
-        /// The Mac may have it, so it can't be changed or taken back any more.
-        case mayHaveArrived
+        /// It has left, so it can't be changed or taken back any more.
+        case hasLeft
         case notFound
+        /// What is in the outbox can't be opened any more. It has to be cleared before anything is added.
+        case isLost
+        /// The outbox is not open.
+        case closed
     }
 
     /// How a round of sending ended.
@@ -113,90 +147,109 @@ final class PocketOutbox {
         case sessionEnded
     }
 
-    /// The newest first.
+    /// The newest first. Empty while it is closed: `count` and `pending` are known then too.
     private(set) var entries: [PocketEntry] = []
-    /// Entries whose files are damaged. They can only be cleared.
-    private(set) var unreadable = 0
+    private(set) var isOpen = false
     private(set) var isSending = false
+    private(set) var count = 0
+    /// How many are not over: they wait for the Mac, or for a choice.
+    private(set) var pending = 0
+    /// Face ID was set up anew, which ended the key they were sealed to. Only `clearLost` helps.
+    private(set) var isLost = false
+    /// Entries whose files are damaged. They can only be cleared.
+    var unreadable: Int { isOpen ? damaged.count : 0 }
+    private var damaged: [String] = []
 
-    private let folder: URL
-    private let now: @Sendable () -> Date
-    private var key: SymmetricKey?
-    private var lost: [URL] = []
+    @ObservationIgnored private let folder: URL
+    @ObservationIgnored private let key: any PocketKey
+    @ObservationIgnored private let now: @Sendable () -> Date
+    /// Goes up when it closes, so that an opening that was under way stays closed.
+    @ObservationIgnored private var turn = 0
 
-    /// How many entries there are, opened or not.
-    nonisolated static func count(in folder: URL) -> Int { files(in: folder).count }
-
-    private nonisolated static func files(in folder: URL) -> [String] {
-        PocketFiles.names(in: folder).filter { $0.hasSuffix(".\(ending)") }
-    }
-
-    private static let info = Data("eido.pocket.v1|outbox".utf8)
-    private nonisolated static let ending = "sealed"
-
-    /// `point` is the copy key's own public point. The first time, a new key is made and sealed to it.
-    /// Throws `PocketError.notOurs` when the entries here were sealed with a key that this one does not
-    /// open, as after Face ID was set up anew. Nothing is dropped then: `count` says how many there are.
-    init(
-        folder: URL, point: Data, opener: any PocketOpener, now: @escaping @Sendable () -> Date = { Date() }
-    ) throws {
+    init(folder: URL, key: any PocketKey, now: @escaping @Sendable () -> Date = { Date() }) {
         self.folder = folder
+        self.key = key
         self.now = now
-        let files = Self.files(in: folder)
-        let keyFile = folder.appending(path: "key")
-        if FileManager.default.fileExists(atPath: keyFile.path) {
-            do {
-                key = SymmetricKey(data: try opener.open(try Data(contentsOf: keyFile), info: Self.info))
-            } catch PocketError.notOurs where files.isEmpty {
-                // It opened nothing, so nothing is lost with it.
-            }
-        }
-        if key == nil {
-            let fresh = SymmetricKey(size: .bits256)
-            let sealed = try PocketSeal.seal(fresh.withUnsafeBytes { Data($0) }, info: Self.info, to: point)
-            try PocketFiles.write(sealed, to: keyFile)
-            key = fresh
-        }
-        for name in files {
-            let file = folder.appending(path: name)
-            if let entry = read(file) { entries.append(entry) } else { lost.append(file) }
-        }
-        unreadable = lost.count
-        entries.sort { ($0.writtenAt, $0.id) > ($1.writtenAt, $1.id) }
+        look()
     }
 
-    /// How many still have to reach the Mac.
-    var waiting: Int { entries.filter { !$0.state.isOver }.count }
+    // MARK: - Opening
 
-    /// Drops the key and everything read with it. The files stay.
+    /// Face ID, unless there is nothing in it. Throws `DeviceKeyError`.
+    func open() async throws {
+        guard !isOpen else { return }
+        look()
+        let files = names
+        if files.isEmpty {
+            show([], damaged: [])
+            return
+        }
+        guard !isLost else { throw DeviceKeyError.keyMissing }
+        let started = turn
+        let opener: any PocketOpener
+        do {
+            opener = try await key.unlock(reason: "Open what you wrote on this iPhone")
+        } catch DeviceKeyError.keyMissing {
+            isLost = true
+            throw DeviceKeyError.keyMissing
+        }
+        let folder = folder
+        let read = await Task.detached {
+            defer { opener.close() }
+            return files.map { name -> (String, PocketEntry?) in (name, PocketOutbox.read(folder.appending(path: name), with: opener)) }
+        }.value
+        guard started == turn else { throw PocketError.closed }
+        // Something may have been written meanwhile, which needs no Face ID.
+        guard files == names else { return try await open() }
+        if read.allSatisfy({ $0.1 == nil }) {
+            // Not one opens, so it is the key.
+            isLost = true
+            throw DeviceKeyError.keyMissing
+        }
+        show(Self.latest(read.compactMap { $0.1 }), damaged: read.filter { $0.1 == nil }.map { $0.0 })
+    }
+
+    private func show(_ entries: [PocketEntry], damaged: [String]) {
+        self.entries = entries.map { entry in
+            // The app was closed while it was on its way, so no answer to it was heard.
+            var entry = entry
+            if entry.state == .sending, !isSending { entry.state = .mayHaveRun(canAsk: true) }
+            return entry
+        }.sorted { ($0.writtenAt, $0.id) > ($1.writtenAt, $1.id) }
+        self.damaged = damaged
+        isOpen = true
+    }
+
+    /// The app can be closed between writing an entry's new file and removing the old one. What became of
+    /// it is only in the new one.
+    private static func latest(_ entries: [PocketEntry]) -> [PocketEntry] {
+        Array(Dictionary(entries.map { ($0.id, $0) }) { $0.state.isOver ? $0 : $1 }.values)
+    }
+
+    /// Drops everything that was read. The files stay.
     func close() {
-        key = nil
+        turn += 1
+        isOpen = false
         entries = []
-    }
-
-    /// What was decided here about a proposal, while it is still in the outbox.
-    func decision(about intentId: String) -> PocketEntry? {
-        entries.first { entry in
-            if case .decision(let decision) = entry.content { decision.intentId == intentId } else { false }
-        }
+        damaged = []
     }
 
     // MARK: - Writing
 
     @discardableResult
-    func add(_ draft: PocketDraft) throws -> PocketEntry {
+    func add(_ draft: PocketDraft) async throws -> PocketEntry.ID {
         guard draft.isComplete else { throw Problem.incomplete }
+        try await makeKey()
         return try keep(new: .draft(draft))
     }
 
     /// Changes a draft that has not left.
     func change(_ id: PocketEntry.ID, to draft: PocketDraft) throws {
         guard draft.isComplete else { throw Problem.incomplete }
-        var entry = try unsent(id)
+        var entry = try find(id)
         guard case .draft = entry.content else { throw Problem.notFound }
+        guard entry.state == .kept, !entry.hasLeft else { throw Problem.hasLeft }
         entry.content = .draft(draft)
-        entry.state = .waiting
-        entry.pick = nil
         try keep(entry)
     }
 
@@ -206,26 +259,44 @@ final class PocketOutbox {
         guard case .needsChoice(let choice) = entry.state, choice.options.contains(where: { $0.value == value })
         else { throw Problem.notFound }
         entry.pick = value
-        entry.state = .waiting
+        entry.state = .kept
         try keep(entry)
     }
 
-    /// Takes back something that has not left, or clears something that is over.
+    /// Takes back something the Mac does not have, or clears something that is over.
     func remove(_ id: PocketEntry.ID) throws {
-        let entry = try find(id)
-        if !entry.state.isOver { _ = try unsent(id) }
-        try FileManager.default.removeItem(at: file(id))
+        switch try find(id).state {
+        case .sending, .mayHaveRun(canAsk: true): throw Problem.hasLeft
+        default: break
+        }
+        for name in names where Self.id(in: name) == id { try FileManager.default.removeItem(at: file(name)) }
         entries.removeAll { $0.id == id }
+        look()
     }
 
-    /// Drops what can't be opened any more, once the owner has read that it is lost.
+    /// Drops the damaged ones, once the owner has read that they are lost.
     func clearUnreadable() {
-        for file in lost { try? FileManager.default.removeItem(at: file) }
-        lost = []
-        unreadable = 0
+        for name in damaged { try? FileManager.default.removeItem(at: file(name)) }
+        damaged = []
+        look()
+    }
+
+    /// Drops an outbox that nothing opens any more, once the owner has read that it is lost.
+    func clearLost() {
+        guard isLost else { return }
+        for name in names { try? FileManager.default.removeItem(at: file(name)) }
+        key.deleteKey()
+        isLost = false
+        look()
     }
 
     // MARK: - Deciding
+
+    /// Whether a yes or a no to this proposal is on its way. Known also while the outbox is closed.
+    func isDecided(_ intentId: String) -> Bool {
+        let tag = Self.tag(of: intentId)
+        return names.contains { Self.tag(in: $0) == tag }
+    }
 
     /// Face ID over a proposal of the copy, exactly as it was checked and shown, and into the outbox with
     /// the signature. `original` is the email a forward passes on, which has to be read first.
@@ -233,16 +304,17 @@ final class PocketOutbox {
         guard let approval = waiting.approval, approval.kind != "confirm.field",
               let content = ApprovalContent(approval)
         else { throw Problem.unreadable }
-        guard decision(about: waiting.intentId) == nil else { throw Problem.alreadyDecided }
         if approval.kind == "email.forward" {
-            guard let original, original.body != nil, original.row.ref == approval.args["messageId"]?.string
+            guard let original, original.body != nil, original.row.ref == content.message?.original?.documentId
             else { throw Problem.needsOriginal }
         }
+        guard !isDecided(waiting.intentId) else { throw Problem.alreadyDecided }
+        try await makeKey()
         let assertion = try await signer.sign(challenge: approval.challenge, reason: content.faceReason)
         // It may have been decided on another screen while Face ID was up.
-        guard decision(about: waiting.intentId) == nil else { throw Problem.alreadyDecided }
+        guard !isDecided(waiting.intentId) else { throw Problem.alreadyDecided }
         try keep(new: .decision(PocketDecision(
-            intentId: approval.intentId, kind: approval.kind, title: content.title, generation: waiting.generation,
+            intentId: approval.intentId, kind: approval.kind, title: content.title,
             signed: PocketDecision.Signed(
                 nonce: approval.prepared.nonce, credentialId: assertion.credentialId,
                 authenticatorData: assertion.authenticatorData, clientDataJSON: assertion.clientDataJSON,
@@ -251,170 +323,290 @@ final class PocketOutbox {
     }
 
     /// A no needs no Face ID, here as on the Mac.
-    func turnDown(_ waiting: PocketWaiting, reason: RejectReason? = nil) throws {
-        guard decision(about: waiting.intentId) == nil else { throw Problem.alreadyDecided }
+    func turnDown(_ waiting: PocketWaiting, reason: RejectReason? = nil) async throws {
+        guard !isDecided(waiting.intentId) else { throw Problem.alreadyDecided }
+        try await makeKey()
         try keep(new: .decision(PocketDecision(
             intentId: waiting.intentId, kind: waiting.kind,
-            title: waiting.approval.flatMap { ApprovalContent($0)?.title }, generation: waiting.generation,
-            signed: nil, reason: reason?.rawValue)))
+            title: waiting.approval.flatMap { ApprovalContent($0)?.title }, signed: nil, reason: reason?.rawValue)))
     }
 
     // MARK: - Sending
 
-    /// Sends what waits, in the order it was written, with an open session. `generation` is the copy that
-    /// is on now. One that gets no clear answer stays and is sent again: the Mac does each only once.
-    func send(gate: GateClient, core: CoreClient, generation: Int?) async -> Sending {
-        guard !isSending else { return .later }
+    /// Meets the gate, then sends what waits, in the order it was written. `seen` is the newest row of the
+    /// gate's log this iPhone knows, and `remember` keeps the one that comes back.
+    func send(
+        to api: APIClient, as credentialId: String, seen: PocketHead?, remember: (PocketHead) async throws -> Void
+    ) async -> Sending {
+        guard isOpen, !isSending else { return .later }
         isSending = true
         defer { isSending = false }
-        for id in entries.reversed().filter({ $0.state == .waiting }).map(\.id) {
+        do {
+            let meeting = try await GateClient(api: api).pocketMeet(seen: seen)
+            guard isOpen else { return .later }
+            if !meeting.ok { try endSigned() }
+            // Only now. Closed before this line, the app hears again that the gate went back.
+            try await remember(meeting.head)
+        } catch APIError.http(status: 401, _) {
+            return .sessionEnded
+        } catch {
+            return .later
+        }
+        for id in entries.reversed().filter(\.state.goesOut).map(\.id) {
             // Closed, or taken back, while the one before was on its way.
-            guard key != nil else { return .later }
-            guard var entry = entries.first(where: { $0.id == id }), entry.state == .waiting else { continue }
-            let hadLeft = entry.mayHaveArrived
-            do {
-                // Written down first: the app can be closed before the answer comes.
-                entry.mayHaveArrived = true
-                try keep(entry)
-                switch entry.content {
-                case .draft(let draft): entry.state = try await send(draft, entry, core: core)
-                case .decision(let decision):
-                    entry.state = try await send(decision, hadLeft: hadLeft, gate: gate, generation: generation)
-                }
-                entry.mayHaveArrived = false
-                try keep(entry)
-            } catch APIError.http(status: 401, _) {
-                // Turned away at the door, so it did not arrive this time.
-                entry.mayHaveArrived = hadLeft
-                try? keep(entry)
-                return .sessionEnded
-            } catch {
-                return .later
-            }
+            guard isOpen else { return .later }
+            guard let entry = entries.first(where: { $0.id == id }), entry.state.goesOut else { continue }
+            if let stop = await deliver(entry, to: api, as: credentialId) { return stop }
         }
         return .finished
     }
 
-    private func send(_ draft: PocketDraft, _ entry: PocketEntry, core: CoreClient) async throws -> PocketEntry.State {
-        let result: PocketDraftResult
-        do {
-            result = try await core.api.post(
-                "/api/core/pocket/drafts", body: draft.body(id: entry.id, writtenAt: entry.writtenAt, pick: entry.pick),
-                timeout: 60)
-        } catch APIError.http(let status, let code) where [400, 409, 413, 422].contains(status) {
-            // Core refuses a draft in its answer. Any other status says nothing about the draft itself.
-            return .refused(code ?? "refused")
-        }
-        guard result.id == entry.id else { throw APIError.invalidResponse }
-        switch (result.status, result.intentId, result.target, result.options) {
-        case ("proposed", let intentId?, _, _): return .sent(intentId: intentId)
-        case ("needs_choice", _, let target?, let options?):
-            return .needsChoice(PocketEntry.Choice(
-                target: target, options: options.map { PocketEntry.Choice.Option(value: $0.value, label: $0.label) }))
-        case ("refused", _, _, _): return .refused(result.reason ?? "refused")
-        default: throw APIError.invalidResponse
+    /// The gate runs from an older copy of its database, so no yes from before is sent. One that had left may
+    /// have been done before the gate went back, and nothing can tell any more.
+    private func endSigned() throws {
+        for var entry in entries where entry.decision?.isApproval == true && entry.state.goesOut {
+            entry.state = entry.hasLeft ? .mayHaveRun(canAsk: false) : .notRun(.restored)
+            try keep(entry)
         }
     }
 
-    private func send(
-        _ decision: PocketDecision, hadLeft: Bool, gate: GateClient, generation: Int?
-    ) async throws -> PocketEntry.State {
+    private enum Answer: Equatable {
+        case said(PocketEntry.State)
+        /// Nothing arrived, or the Mac turned it away before it looked at it.
+        case notTaken
+        case signedOut
+        /// No answer, or none that says what happened.
+        case lost
+    }
+
+    /// Sends one entry and writes down what came of it. Nil to go on with the next one.
+    private func deliver(_ before: PocketEntry, to api: APIClient, as credentialId: String) async -> Sending? {
+        var entry = before
+        if let signed = entry.decision?.signed, signed.credentialId != credentialId, !entry.hasLeft {
+            entry.state = .notRun(.deviceRemoved)
+            return (try? keep(entry)) == nil ? .later : nil
+        }
+        // Written down first: the app can be closed before the answer comes.
+        entry.state = .sending
+        entry.hasLeft = true
+        guard (try? keep(entry)) != nil else { return .later }
+        var answer = await post(entry, isRepeat: before.hasLeft, to: api)
+        if answer == .lost {
+            // The Mac does each only once, so sending it again is how to ask what became of it.
+            let again = await post(entry, isRepeat: true, to: api)
+            if case .said = again { answer = again }
+        }
+        switch answer {
+        case .said(let state):
+            entry.state = state
+            return (try? keep(entry)) == nil ? .later : nil
+        case .notTaken, .signedOut:
+            try? keep(before)
+            return answer == .signedOut ? .sessionEnded : .later
+        case .lost:
+            entry.state = .mayHaveRun(canAsk: true)
+            try? keep(entry)
+            return .later
+        }
+    }
+
+    private func post(_ entry: PocketEntry, isRepeat: Bool, to api: APIClient) async -> Answer {
         do {
-            let result: DecisionResult
-            if let signed = decision.signed {
-                result = try await gate.decide(ApproveBody(
-                    intentId: decision.intentId, nonce: signed.nonce,
-                    assertion: DeviceAssertion(
-                        credentialId: signed.credentialId, authenticatorData: signed.authenticatorData,
-                        clientDataJSON: signed.clientDataJSON, signature: signed.signature)))
-            } else {
-                result = try await gate.decide(RejectBody(
-                    intentId: decision.intentId, reasonCode: decision.reason.flatMap(RejectReason.init(rawValue:))))
+            let reply = switch entry.content {
+            case .draft(let draft):
+                try await api.pocketPost(
+                    "/api/core/pocket/drafts",
+                    body: draft.body(id: entry.id, writtenAt: entry.writtenAt, pick: entry.pick), timeout: 60)
+            case .decision(let decision): try await Self.post(decision, to: api)
             }
-            guard result.intentId == decision.intentId, (result.state == .approved) == decision.isApproval
-            else { throw APIError.invalidResponse }
-            return .done(execution: result.execution?.rawValue)
-        } catch APIError.http(let status, let code) where Self.isAnswer(status) {
-            // The gate says no in few words, so its record of the proposal says what happened.
-            return Self.ending(
-                of: decision, code: code ?? "refused", steps: try await gate.activityHistory(decision.intentId),
-                hadLeft: hadLeft, generation: generation)
+            switch reply.status {
+            case 401: return .signedOut
+            case 408, 425, 429: return .notTaken
+            case 500...: return .lost
+            default: break
+            }
+            return switch entry.content {
+            case .draft: Self.answer(reply, about: entry.id)
+            case .decision(let decision):
+                await answer(reply, about: decision, isRepeat: isRepeat, gate: GateClient(api: api))
+            }
+        } catch APIError.unreachable {
+            return .notTaken
+        } catch {
+            return .lost
         }
     }
 
-    /// A 4xx that says something about the entry itself. The others pass: signed out, too many, timed out.
-    private static func isAnswer(_ status: Int) -> Bool {
-        (400..<500).contains(status) && ![401, 408, 425, 429].contains(status)
+    private static func post(_ decision: PocketDecision, to api: APIClient) async throws -> PocketReply {
+        let path = GateClient.approvalPath(decision.intentId, "decision")
+        guard let signed = decision.signed else {
+            let reason = decision.reason.flatMap(RejectReason.init(rawValue:))
+            return try await api.pocketPost(
+                path, body: RejectBody(intentId: decision.intentId, reasonCode: reason), timeout: 30)
+        }
+        // The gate runs what was approved before it answers.
+        return try await api.pocketPost(
+            path, body: ApproveBody(
+                intentId: decision.intentId, nonce: signed.nonce,
+                assertion: DeviceAssertion(
+                    credentialId: signed.credentialId, authenticatorData: signed.authenticatorData,
+                    clientDataJSON: signed.clientDataJSON, signature: signed.signature)), timeout: 90)
     }
 
-    /// What a decision that the gate did not take came to, from the steps of its proposal.
-    static func ending(
-        of decision: PocketDecision, code: String, steps: [ActivityStep], hadLeft: Bool, generation: Int?
-    ) -> PocketEntry.State {
-        // Undoing it later adds a step that says "executed" again.
-        guard let last = steps.last else { return .decidedElsewhere }
-        let isOwner = steps.contains { ["approver", "owner"].contains($0.actor) && ["approved", "rejected"].contains($0.to) }
-        switch last.to {
-        case "proposed", "pending":
-            // It still waits, so what the gate did not take is the signature.
-            return decision.isApproval && decision.generation != generation ? .copyOff : .refused(code)
-        case "rejected", "failed":
-            if last.reason?.hasPrefix("lapsed") == true { return .lapsed }
-            if last.reason == "closed" || last.reason == "approval_mismatch" { return .refused(last.reason ?? code) }
-            if last.to == "failed", decision.isApproval, hadLeft, isOwner { return .done(execution: "failed") }
-            if last.to == "rejected", !decision.isApproval, hadLeft, isOwner { return .done(execution: nil) }
-            return .decidedElsewhere
-        default:
-            // Approved and on its way, or done: by the same decision, if it had left before.
-            guard decision.isApproval, hadLeft, isOwner else { return .decidedElsewhere }
-            return .done(execution: last.to == "executed" ? "executed" : "running")
+    // MARK: - What the Mac says
+
+    private static func answer(_ reply: PocketReply, about id: String) -> Answer {
+        switch reply.status {
+        case 200..<300: break
+        case 400, 409, 413, 422:
+            return reply.code.map { .said(.refused($0)) } ?? .notTaken
+        // Core does not take drafts now. It did nothing with this one.
+        default: return .notTaken
         }
+        guard let result = try? JSONDecoder().decode(PocketDraftResult.self, from: reply.data), result.id == id
+        else { return .lost }
+        switch result.status {
+        case "proposed":
+            guard let intentId = result.intentId else { return .lost }
+            return .said(.proposed(PocketEntry.Proposed(
+                intentId: intentId, newer: result.newer ?? 0, alsoWaiting: result.alsoWaiting ?? [])))
+        case "needs_choice":
+            guard let target = result.target, let options = result.options, !options.isEmpty else { return .lost }
+            return .said(.needsChoice(PocketEntry.Choice(
+                target: target, options: options.map { PocketEntry.Choice.Option(value: $0.value, label: $0.label) })))
+        case "refused": return .said(.refused(result.reason ?? "refused"))
+        default: return .lost
+        }
+    }
+
+    private func answer(
+        _ reply: PocketReply, about decision: PocketDecision, isRepeat: Bool, gate: GateClient
+    ) async -> Answer {
+        if (200..<300).contains(reply.status) {
+            guard reply.body["intentId"]?.string == decision.intentId,
+                  reply.body["state"]?.string == (decision.isApproval ? "approved" : "rejected")
+            else { return .lost }
+            guard decision.isApproval else { return .said(.done(execution: nil)) }
+            if let execution = reply.body["execution"]?.string { return .said(.done(execution: execution)) }
+            // It was done, and the gate does not say here how it ended. Its list of what stopped may.
+            let stopped = try? await gate.activityNotRun().first { $0.id == decision.intentId }
+            return .said(.done(execution: stopped?.outcome))
+        }
+        // Without a code it is not the gate that speaks.
+        guard let code = reply.code else { return .notTaken }
+        switch code {
+        case "lapsed": return .said(.lapsed)
+        case "yes_ended":
+            let reasons: [String: PocketEntry.NotRun] = [
+                "copy_off": .copyOff, "device_revoked": .deviceRemoved, "restored": .restored,
+            ]
+            guard let reason = reply.detail("reason").flatMap({ reasons[$0] }) else { return .said(.refused("yes_ended")) }
+            return .said(.notRun(reason))
+        case "already_decided":
+            var how = reply.detail("how")
+            if how == nil {
+                guard let steps = try? await gate.activityHistory(decision.intentId) else { return .lost }
+                how = Self.how(steps)
+            }
+            switch how {
+            case "approved": return .said(.approvedElsewhere)
+            // A no that is sent twice finds itself.
+            case "turned_down": return .said(!decision.isApproval && isRepeat ? .done(execution: nil) : .turnedDownElsewhere)
+            case "edited": return .said(.replaced(by: reply.detail("replacedBy")))
+            case "lapsed": return .said(.lapsed)
+            default: return .said(.refused(how ?? "already_decided"))
+            }
+        default: return .said(.refused(code))
+        }
+    }
+
+    /// How a proposal was decided, from the gate's record of its steps, in the words of its own answer.
+    private static func how(_ steps: [ActivityStep]) -> String? {
+        guard let last = steps.last, last.to != "pending", last.to != "proposed" else { return nil }
+        guard last.to == "rejected" else { return "approved" }
+        if last.reason == "edited" { return "edited" }
+        if last.reason?.hasPrefix("lapsed") == true { return "lapsed" }
+        return ["approver", "owner"].contains(last.actor) ? "turned_down" : "let_go"
     }
 
     // MARK: - Files
 
-    private func file(_ id: PocketEntry.ID) -> URL { folder.appending(path: "\(id).\(Self.ending)") }
+    // An entry's file is `<id>.<tag>.sealed` until it is over and `<id>.sealed` from then on. The tag is
+    // "draft", or names the proposal a decision is about without saying which it is. So how many wait, and
+    // whether a proposal has its answer, is known without Face ID.
 
-    private static func aad(_ id: String) -> Data { Data("eido.pocket.v1|outbox|\(id)".utf8) }
+    private var names: [String] { PocketFiles.names(in: folder).filter { $0.hasSuffix(".sealed") }.sorted() }
 
-    private func read(_ file: URL) -> PocketEntry? {
-        let id = file.deletingPathExtension().lastPathComponent
-        guard let key, let data = try? Data(contentsOf: file), let box = try? AES.GCM.SealedBox(combined: data),
-              let text = try? AES.GCM.open(box, using: key, authenticating: Self.aad(id)),
+    private func file(_ name: String) -> URL { folder.appending(path: name) }
+
+    private nonisolated static func id(in name: String) -> String { String(name.prefix { $0 != "." }) }
+
+    private static func tag(in name: String) -> String? {
+        let parts = name.split(separator: ".")
+        return parts.count == 3 ? String(parts[1]) : nil
+    }
+
+    private static func tag(of intentId: String) -> String {
+        String(PocketFormat.sha256(Data("eido.pocket.v1|decided|\(intentId)".utf8)).prefix(32))
+    }
+
+    private static func name(of entry: PocketEntry) -> String {
+        if entry.state.isOver { return "\(entry.id).sealed" }
+        return "\(entry.id).\(entry.decision.map { tag(of: $0.intentId) } ?? "draft").sealed"
+    }
+
+    private nonisolated static func info(_ id: String) -> Data { Data("eido.pocket.v1|draft|\(id)".utf8) }
+
+    private nonisolated static func read(_ file: URL, with opener: any PocketOpener) -> PocketEntry? {
+        let id = Self.id(in: file.lastPathComponent)
+        guard let sealed = try? Data(contentsOf: file), let text = try? opener.open(sealed, info: info(id)),
               let entry = try? JSONDecoder().decode(PocketEntry.self, from: text), entry.id == id
         else { return nil }
         return entry
     }
 
+    /// Counts what is there, and whether it can still be opened.
+    func look() {
+        let names = names
+        count = names.count
+        pending = names.filter { Self.tag(in: $0) != nil }.count
+        isLost = !names.isEmpty && (isLost || !key.hasKey())
+    }
+
+    /// A key to seal to: the one there is, or a new one when nothing is sealed to an earlier one.
+    private func makeKey() async throws {
+        look()
+        guard !isLost else { throw Problem.isLost }
+        if !key.hasKey() { _ = try await key.createKey() }
+    }
+
     private func find(_ id: PocketEntry.ID) throws -> PocketEntry {
+        guard isOpen else { throw Problem.closed }
         guard let entry = entries.first(where: { $0.id == id }) else { throw Problem.notFound }
         return entry
     }
 
-    private func unsent(_ id: PocketEntry.ID) throws -> PocketEntry {
-        let entry = try find(id)
-        guard !entry.state.isOver else { throw Problem.notFound }
-        guard !entry.mayHaveArrived else { throw Problem.mayHaveArrived }
-        return entry
-    }
-
     @discardableResult
-    private func keep(new content: PocketEntry.Content) throws -> PocketEntry {
+    private func keep(new content: PocketEntry.Content) throws -> PocketEntry.ID {
         let entry = PocketEntry(id: UUID().uuidString.lowercased(), writtenAt: now(), content: content)
         try keep(entry)
-        return entry
+        return entry.id
     }
 
     /// On disk first, so nothing on screen is said to be kept that is not.
     private func keep(_ entry: PocketEntry) throws {
-        guard let key else { throw PocketError.closed }
-        let sealed = try AES.GCM.seal(JSONEncoder().encode(entry), using: key, authenticating: Self.aad(entry.id))
-        guard let data = sealed.combined else { throw PocketError.unreadable }
-        try PocketFiles.write(data, to: file(entry.id))
+        let sealed = try PocketSeal.seal(
+            JSONEncoder().encode(entry), info: Self.info(entry.id), to: key.publicKey())
+        let name = Self.name(of: entry)
+        try PocketFiles.write(sealed, to: file(name))
+        for other in names where other != name && Self.id(in: other) == entry.id {
+            try? FileManager.default.removeItem(at: file(other))
+        }
         if let place = entries.firstIndex(where: { $0.id == entry.id }) {
             entries[place] = entry
-        } else {
+        } else if isOpen {
             entries.insert(entry, at: 0)
         }
+        look()
     }
 }

@@ -50,28 +50,28 @@ actor PocketLibrary {
         calendar: Calendar = .current, limit: Int = 64 << 20
     ) async throws -> PocketLibrary {
         let (copy, index) = try await store.door(at: now)
-        await store.hold(index)
+        let offer = copy.offer
+        let grant: PocketGrant
         do {
-            let offer = copy.offer
-            let grant = try PocketGrant.open(
+            grant = try PocketGrant.open(
                 offer.sealed, credentialId: offer.credentialId, generation: offer.generation, with: opener)
-            let key = SymmetricKey(data: grant.key)
-            let text = try PocketFormat.open(
-                try await store.read(index.manifest.sha256), key: key,
-                aad: PocketFormat.aad(
-                    .manifest, credentialId: offer.credentialId, generation: offer.generation,
-                    name: PocketFormat.manifestName),
-                limit: PocketFormat.mostOpenManifestBytes)
-            guard let manifest = try? JSONDecoder().decode(PocketManifest.self, from: text),
-                  manifest.format == PocketFormat.version, manifest.generation == offer.generation
-            else { throw PocketError.unreadable }
-            return PocketLibrary(
-                store: store, copy: copy, index: index, opener: opener, key: key, manifest: manifest,
-                calendar: calendar, limit: limit)
-        } catch {
-            await store.release()
-            throw error
+        } catch PocketError.notOurs {
+            // It was sealed to the key before this one.
+            throw PocketError.keyLost
         }
+        let key = SymmetricKey(data: grant.key)
+        let text = try PocketFormat.open(
+            try await store.read(index.manifest.sha256), key: key,
+            aad: PocketFormat.aad(
+                .manifest, credentialId: offer.credentialId, generation: offer.generation,
+                name: PocketFormat.manifestName),
+            limit: PocketFormat.mostOpenManifestBytes)
+        guard let manifest = try? JSONDecoder().decode(PocketManifest.self, from: text), manifest.isSound(for: index)
+        else { throw PocketError.unreadable }
+        try await store.admit(seq: manifest.seq, generation: offer.generation)
+        return PocketLibrary(
+            store: store, copy: copy, index: index, opener: opener, key: key, manifest: manifest,
+            calendar: calendar, limit: limit)
     }
 
     private init(
@@ -96,10 +96,9 @@ actor PocketLibrary {
     }
 
     /// Drops everything that was opened. Whatever still reads gets `PocketError.closed`.
-    func close() async {
+    func close() {
         key = nil
         opened = [:]
-        await store.release()
     }
 
     /// Lets go of the opened parts, when iOS asks for memory. They open again as they are needed.
@@ -121,12 +120,23 @@ actor PocketLibrary {
     }
 
     /// Everything of one area and month, newest first.
-    func rows(of area: PocketArea, in month: String) async throws -> [PocketRow] {
-        var rows: [PocketRow] = []
-        for part in parts where part.area == area && part.month == month {
-            rows += try await self.rows(in: part)
+    func rows(of area: PocketArea, in month: String) async throws -> PocketRows {
+        var found = try await rows { $0.area == area && $0.month == month }
+        found.rows.sort(by: Self.isNewer)
+        return found
+    }
+
+    private func rows(where isWanted: (PocketManifest.Part) -> Bool) async throws -> PocketRows {
+        var found = PocketRows(rows: [])
+        for part in parts.filter(isWanted) {
+            try Task.checkCancellation()
+            if let rows = try await reading({ try await self.rows(in: part) }) {
+                found.rows += rows
+            } else {
+                found.missing += 1
+            }
         }
-        return rows.sorted(by: Self.isNewer)
+        return found
     }
 
     func item(_ id: PocketRow.ID) async throws -> PocketItem {
@@ -136,7 +146,8 @@ actor PocketLibrary {
         return item
     }
 
-    /// The email with this message id where it came from. Nil when the copy does not hold it.
+    /// The one that eido calls `ref`, such as the email that a proposal answers or passes on. Nil when the
+    /// copy does not hold it.
     func item(_ area: PocketArea, source: String?, ref: String) async throws -> PocketItem? {
         for part in parts where part.area == area {
             try Task.checkCancellation()
@@ -173,18 +184,34 @@ actor PocketLibrary {
         }
     }
 
+    /// The newest thing of the same conversation in the copy, for core to tell what came after it. Nil when
+    /// it stands alone. Parts that are not here can hide a newer one, and core compares with its own.
+    func newest(inThreadOf row: PocketRow) async throws -> PocketRow? {
+        guard let thread = row.thread else { return nil }
+        var newest: (row: PocketRow, month: String)?
+        for part in parts where part.area == row.area {
+            // Only together are the parts of one month complete, and the months before it hold older things.
+            if let newest, newest.month != part.month { break }
+            try Task.checkCancellation()
+            let found = try await reading {
+                try await self.items(in: part, where: "thread = ?1 AND source = ?2", [.text(thread), .text(row.source)])
+            }
+            for item in found ?? [] where newest.map({ Self.isNewer(item.row, $0.row) }) ?? true {
+                newest = (item.row, part.month)
+            }
+        }
+        return newest?.row
+    }
+
     /// The events of a stretch of time in the order they come, all-day ones first in each day. One that
     /// began before it and still goes on counts, up to three months back.
-    func events(from start: Date, to end: Date) async throws -> [PocketRow] {
-        guard start < end else { return [] }
+    func events(from start: Date, to end: Date) async throws -> PocketRows {
+        guard start < end else { return PocketRows(rows: []) }
         let back = calendar.date(byAdding: .month, value: -3, to: start) ?? start
         // A day here can lie in the next month of the copy, whose months are those of UTC.
         let months = Self.month(of: back)...Self.month(of: end.addingTimeInterval(86_400))
-        var rows: [PocketRow] = []
-        for part in parts where part.area == .calendar && months.contains(part.month) {
-            rows += try await self.rows(in: part)
-        }
-        return rows.filter { row in
+        var found = try await rows { $0.area == .calendar && months.contains($0.month) }
+        found.rows = found.rows.filter { row in
             guard let date = row.date, date < end else { return false }
             return date >= start || (row.ends ?? date) > start
         }.sorted { first, second in
@@ -193,6 +220,7 @@ actor PocketLibrary {
             if first.isAllDay != second.isAllDay { return first.isAllDay }
             return Self.isNewer(second, first)
         }
+        return found
     }
 
     /// The month a part of that time is named after.
@@ -201,10 +229,9 @@ actor PocketLibrary {
     }
 
     /// The to-dos that are not done: the ones due first, then the others by when they were made, newest first.
-    func openTodos() async throws -> [PocketRow] {
-        var rows: [PocketRow] = []
-        for part in parts where part.area == .todos { rows += try await self.rows(in: part).filter(\.isOpen) }
-        return rows.sorted { first, second in
+    func openTodos() async throws -> PocketRows {
+        var found = try await rows { $0.area == .todos }
+        found.rows = found.rows.filter(\.isOpen).sorted { first, second in
             switch (first.due, second.due) {
             case let (one?, other?) where one != other: one < other
             case (.some, nil): true
@@ -212,6 +239,7 @@ actor PocketLibrary {
             default: Self.isNewer(first, second)
             }
         }
+        return found
     }
 
     /// What waited for a yes when the copy was made. Nil when the Mac could not add it.
@@ -221,7 +249,7 @@ actor PocketLibrary {
         let sealed = try await store.read(file.sha256)
         let text = try opener.open(
             sealed, info: PocketFormat.waitingInfo(credentialId: offer.credentialId, generation: offer.generation))
-        return try PocketWaitingList(text, generation: offer.generation)
+        return try PocketWaitingList(text)
     }
 
     // MARK: - Search
@@ -243,7 +271,7 @@ actor PocketLibrary {
         let wanted = parts.filter { areas?.contains($0.area) ?? true }
         var searched = 0
         var given = 0
-        var unreadable = 0
+        var missing = 0
         while searched < wanted.count {
             // One month is several parts, and only together are they newest first.
             let month = wanted[searched...].prefix { $0.month == wanted[searched].month }
@@ -251,7 +279,7 @@ actor PocketLibrary {
             for part in month {
                 try Task.checkCancellation()
                 let found = try await reading { try await self.hits(for: query, in: part) }
-                if let found { hits += found } else { unreadable += 1 }
+                if let found { hits += found } else { missing += 1 }
             }
             searched += month.count
             hits.sort { Self.isNewer($0.row, $1.row) }
@@ -259,7 +287,7 @@ actor PocketLibrary {
             hits = Array(hits.prefix(Self.mostHits - given))
             given += hits.count
             give(PocketFound(
-                hits: hits, searched: searched, total: wanted.count, unreadable: unreadable, isCut: isCut))
+                hits: hits, searched: searched, total: wanted.count, missing: missing, isCut: isCut))
             if isCut { return }
         }
     }

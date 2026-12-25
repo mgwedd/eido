@@ -9,6 +9,8 @@ struct PocketMine: Decodable, Equatable, Sendable {
     let generation: Int?
     let maxAgeDays: Int?
     let sealed: String?
+    /// With `on`: this iPhone asked for a new copy with another key, and no passkey has allowed it yet.
+    let askedAgainAt: String?
 
     /// The copy to take into use. Nil unless it is on and whole.
     func offer(for credentialId: String) -> PocketOffer? {
@@ -19,6 +21,12 @@ struct PocketMine: Decodable, Equatable, Sendable {
     }
 }
 
+/// What the gate says before this iPhone sends anything it kept (`GatePocketMeet`).
+struct PocketMeeting: Decodable, Equatable, Sendable {
+    let ok: Bool
+    let head: PocketHead
+}
+
 extension GateClient {
     func pocketMine() async throws -> PocketMine { try await api.get("/api/gate/pocket/mine") }
 
@@ -26,7 +34,48 @@ extension GateClient {
     func pocketDisable(fingerprint: String) async throws {
         struct Body: Encodable { let fingerprint: String }
         struct List: Decodable {}
-        let _: List = try await api.post("/api/gate/pocket/disable", body: Body(fingerprint: fingerprint))
+        do {
+            let _: List = try await api.post("/api/gate/pocket/disable", body: Body(fingerprint: fingerprint))
+        } catch APIError.http(status: 404, _) {
+            // Nothing is on for this iPhone, which is what was asked for.
+        }
+    }
+
+    /// Shows the gate the newest row of its log that this iPhone has seen. When the gate no longer has it,
+    /// it runs from an older copy of its database, and every yes signed before is over.
+    func pocketMeet(seen: PocketHead?) async throws -> PocketMeeting {
+        let row: JSONValue = seen.map { ["seq": .number(Double($0.seq)), "rowHash": .string($0.rowHash)] } ?? .null
+        return try await api.post("/api/gate/pocket/meet", body: ["seen": row] as JSONValue)
+    }
+}
+
+/// An answer to something from the outbox, whatever its status. A refusal says there what became of it.
+struct PocketReply: Sendable {
+    let status: Int
+    let data: Data
+    let body: JSONValue
+
+    var code: String? { APIClient.errorCode(in: data) }
+    /// A field of a refusal, which core puts under `error` and the gate does not.
+    func detail(_ key: String) -> String? { (body["error"] ?? body)[key]?.string }
+}
+
+extension APIClient {
+    /// `APIError.unreachable` says that nothing left this iPhone, `.interrupted` that it may have arrived.
+    func pocketPost(_ path: String, body: some Encodable, timeout: TimeInterval) async throws -> PocketReply {
+        guard let url = origin.url(path) else { throw APIError.invalidResponse }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(body)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        do {
+            let (data, response) = try await transport.send(request)
+            let body = try? JSONDecoder().decode(JSONValue.self, from: data)
+            return PocketReply(status: response.statusCode, data: data, body: body ?? .null)
+        } catch {
+            throw Self.wasNeverSent(error) ? APIError.unreachable : APIError.interrupted
+        }
     }
 }
 
@@ -80,6 +129,20 @@ struct PocketClient: Sendable {
         return range.dropFirst("bytes ".count).split(separator: "-").first.flatMap { Int($0) }
     }
 
+    /// The hash of the ticket that the Mac says is over. Nil for any other answer.
+    private static func ended(in data: Data) -> String? {
+        struct Body: Decodable {
+            struct Detail: Decodable {
+                let code: String
+                let ticketSha256: String?
+            }
+            let error: Detail
+        }
+        guard let error = try? JSONDecoder().decode(Body.self, from: data).error, error.code == "pocket_off"
+        else { return nil }
+        return error.ticketSha256
+    }
+
     private func send(_ path: String, ticket: Data, range: String?) async throws -> (Data, HTTPURLResponse) {
         guard let url = origin.url(path) else { throw PocketError.unreadable }
         var request = URLRequest(url: url, timeoutInterval: 60)
@@ -97,7 +160,7 @@ struct PocketClient: Sendable {
         }
         switch response.statusCode {
         case 200, 206: return (data, response)
-        case 410 where APIClient.errorCode(in: data) == "pocket_off": throw Problem.turnedOff
+        case 410 where Self.ended(in: data) == PocketFormat.sha256(ticket): throw Problem.turnedOff
         case 401: throw Problem.unknownTicket
         case 404: throw Problem.gone
         case 503: throw Problem.busy
