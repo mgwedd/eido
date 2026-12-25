@@ -31,9 +31,9 @@ export function trimmed(
 
 /** More mails than this in one text are read as parts of the last. */
 const MOST_SUBJECTS = 50
-const SUBJECT = /^[ \t]*subject:([^\n]{1,300})$/gimu
+const SUBJECT = /^[ \t]*\*{0,2}subject:([^\n]{1,300})$/gimu
 const HEADER =
-  /^[ \t]*(?:from|to|cc|bcc|date|sent|reply-to|importance|attachments?):/iu
+  /^[ \t]*\*{0,2}(?:from|to|cc|bcc|date|sent|reply-to|importance|attachments?):/iu
 /** A first line that reads as a sentence or a greeting is no title. */
 const NO_TITLE = /[.!?,;]$/u
 
@@ -61,23 +61,46 @@ function titled(raw: string): Titled[] {
       .split("\n")
     const start = lines.findIndex((line) => !HEADER.test(line))
     return {
-      title: match[1]?.trim() ?? "",
+      title: (match[1] ?? "").replace(/^[*\s]+/u, "").trim(),
       body: start === -1 ? "" : lines.slice(start).join("\n").trim(),
     }
   })
 }
 
 const PASSWORD = /\bpass(?:word|code|phrase)\b/iu
-/** Mail about a password, which more often speaks of it than gives it. */
+/** Mail about passwords, which more often speaks of them than gives one. */
 const ABOUT_PASSWORD = /^re:|\b(?:change|reset|rotate|update|forgot|expire)/iu
-const CODE_TITLE =
-  /\b(?:pin|otp)$|\b(?:sign-?in|log-?in|security|verification|access|entry|door|gate|one-time|confirmation|authentication|your) (?:code|pin)\b/iu
-/** Four to eight digits, in one piece or as mails set a code: "482 913". */
+/** About passwords at large: "Password manager options" gives none. */
+const NO_PASSWORD = /\bpassword (?:manager|generator|rule|polic|tip)/iu
+const namesPassword = (title: string) =>
+  PASSWORD.test(title) && !NO_PASSWORD.test(title)
+const CODE_TITLE = [
+  /\b(?:sign[ -]?in|log[ -]?in|security|verification|access|entry|door|gate|garage|alarm|lockbox|one[ -]time|confirmation|authentication|otp|[2m]fa) (?:codes?|pins?)\b/iu,
+  /\byour (?:[\p{L}\p{N}&'\u2019.-]{1,30} ){0,3}(?:code|pin)\b/iu,
+  /\b(?:pin|otp)$/iu,
+  /\b(?:PIN|OTP)\b/u,
+]
+/** Codes that are no secret. */
+const OTHER_CODE =
+  /%|\b(?:off|discount|promo\w*|coupon|voucher|gift|sale|deal|area|zip|postal|dress|source|building|tax|country|colou?r|product|tracking|error) codes?\b|\bcodes? (?:of|review)\b|\b(?:discount|coupon|voucher|% off)\b/iu
+const givesCode = (title: string) =>
+  CODE_TITLE.some((form) => form.test(title)) && !OTHER_CODE.test(title)
+const givesPassword = (title: string) =>
+  namesPassword(title) && !ABOUT_PASSWORD.test(title)
+
+/** Four to eight digits, in one piece or as mails set a code: "482 913", "4 8 2 9 1 3". */
 const DIGITS =
-  /^(?:\d{4,8}|\d{3}[ -]\d{3}|\d{4}[ -]\d{4}|\d{2}(?:[ -]\d{2}){2})$/u
+  /^(?:\d{4,8}|\d{3}[ -]\d{3}|\d{4}[ -]\d{4}|\d{2}(?:[ -]\d{2}){2}|\d(?: \d){3,7})$/u
+/** As a machine writes a code: "GX7K-22PL". */
+const SET_CODE = /^(?=.*\d)(?=.*[A-Z])[A-Z\d]{1,8}(?:-[A-Z\d]{2,8}){0,3}$/u
 /** A line that says that the one below it is something else. */
 const OTHER_LABEL =
-  /^\W*(?:user ?names?|user|account|e-?mail|flight|train|ticket|order|invoice|booking|reference|case|phone|tel|fax|mobile|copyright|date|room|zip|postcode)\b[^\d\n]{0,20}$/iu
+  /^\W*(?:user ?names?|user|account|customer|member|guests?|e-?mail|flight|train|ticket|order|invoice|booking|reservation|reference|case|phone|tel|fax|mobile|copyright|date|room|unit|suite|apartment|apt|address|network|ssid|model|zip|postcode)\b[^\d\n]{0,20}$/iu
+const SECRET_LABEL = /(?<!\bzip )\b(?:code|pin|password|passcode)\b/iu
+/** The body starts with the word for a password alone, so that one stands below it, not above. */
+const LABEL_FIRST = /^\W*(?:the )?pass(?:word|code|phrase)\W*(?:\n|$)/iu
+const FILE =
+  /\.(?:png|jpe?g|gif|heic|pdf|docx?|xlsx?|pptx?|csv|txt|zip|ics|html?|mov|mp4)$/iu
 /** Letters and digits in one word: "Maple7Lantern". */
 const MIXED = /^(?=.*\d)(?=.*\p{L})\S{6,64}$/u
 const LETTERS = /^\p{L}{8,64}$/u
@@ -97,27 +120,36 @@ export function titleSecrets(
   isKnownName: (word: string) => boolean
 ): PrivatePlace[] {
   const parts = titled(raw)
-  const isPassword = parts.some(({ title }) => PASSWORD.test(title))
-  const givesWords = parts.some(
-    ({ title }) => PASSWORD.test(title) && !ABOUT_PASSWORD.test(title)
-  )
-  const isCode = isPassword || parts.some(({ title }) => CODE_TITLE.test(title))
+  const isPassword = parts.some(({ title }) => givesPassword(title))
   const bare = (text: string) => text.slice(...trimmed(text, 0, text.length))
   const titles = new Set(
     parts.flatMap(({ title, body }) =>
-      PASSWORD.test(body) ? [bare(title)] : []
-    )
-  )
-  if (!isCode && titles.size === 0) return []
-  const phrases = new Set(
-    parts.flatMap(({ title, body }) =>
-      PASSWORD.test(title) &&
-      !ABOUT_PASSWORD.test(title) &&
-      PHRASE.test(body) &&
-      !body.split(" ").some((word) => word.length < 4)
-        ? [body]
+      PASSWORD.test(body) && !PASSWORD.test(title) && !LABEL_FIRST.test(body)
+        ? [bare(title)]
         : []
     )
+  )
+  const underCode = new Set(
+    parts.flatMap(({ title, body }) =>
+      givesCode(title) || namesPassword(title)
+        ? body
+            .split("\n")
+            .map(bare)
+            .filter((line) => line !== "")
+        : []
+    )
+  )
+  if (underCode.size === 0 && titles.size === 0) return []
+  const phrases = new Set(
+    parts.flatMap(({ title, body }) => {
+      const words = body.split(" ")
+      return givesPassword(title) &&
+        PHRASE.test(body) &&
+        words.every((word) => word.length >= 4) &&
+        words.filter(isOrdinary).length * 2 < words.length
+        ? [body]
+        : []
+    })
   )
   /** Whether the finder knows this place, without the title, as something else. */
   const isElse = (from: number, to: number) =>
@@ -153,17 +185,20 @@ export function titleSecrets(
     return (
       !HAS_WORD.test(
         raw.slice(start, from) + raw.slice(to, end === -1 ? raw.length : end)
-      ) && !OTHER_LABEL.test(label)
+      ) &&
+      (!OTHER_LABEL.test(label) || SECRET_LABEL.test(label))
     )
   }
+  const mayBeCode = (from: number, to: number) =>
+    underCode.has(raw.slice(from, to)) && isAlone(from, to) && !isElse(from, to)
   const isSecret = (from: number, to: number): boolean => {
     const value = raw.slice(from, to)
     if (titles.has(value)) return LETTERS.test(value) || /\d/u.test(value)
     if (phrases.has(value)) return true
-    if (!isCode || !isAlone(from, to) || isElse(from, to)) return false
-    if (DIGITS.test(value) || MIXED.test(value)) return true
+    if (!mayBeCode(from, to)) return false
+    if (MIXED.test(value)) return !FILE.test(value)
     return (
-      givesWords &&
+      isPassword &&
       LETTERS.test(value) &&
       tops.has(value) &&
       !isName(from, to) &&
@@ -178,6 +213,13 @@ export function titleSecrets(
     const [from, to] = trimmed(raw, mark.from, mark.to)
     return mark.kind === "secret" && isSecret(from, to)
   })
+  // Digits alone below such a title are the code, whatever the finder makes of the title.
+  for (const line of raw.matchAll(/[^\n]+/gu)) {
+    const [from, to] = trimmed(raw, line.index, line.index + line[0].length)
+    const value = raw.slice(from, to).replace(/\s/gu, " ")
+    if ((DIGITS.test(value) || SET_CODE.test(value)) && mayBeCode(from, to))
+      kept.push({ kind: "secret", from, to })
+  }
   // A code that is said again in a sentence is the same code; "1420" may be a street number there.
   const values = new Set(
     kept

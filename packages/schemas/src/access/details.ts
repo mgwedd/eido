@@ -131,7 +131,11 @@ function typed(
       if (/^(?:https?:|www\.)/iu.test(value)) return piece("Link", 2)
       if (STREET.test(value)) return piece("Address", 3)
       if (/^[a-z0-9-]+\./iu.test(value)) return piece("Link", 2)
-      return piece("Phone", 6)
+      // "18 rue des Lilas", "97201-4120": an address or a postcode, which holds too few digits to call.
+      return value.replace(/\D/gu, "").length < 7 ||
+        /^\d{5}-\d{4}$/u.test(value)
+        ? piece("Address", 3)
+        : piece("Phone", 6)
     case "numbers": {
       // "account 4471 2290": the word stays, the number goes.
       const label =
