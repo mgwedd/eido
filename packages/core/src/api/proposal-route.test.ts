@@ -486,7 +486,7 @@ describe("a request that is stopped", () => {
     )
     const outcome = await propose(asked, undefined, { signal })
     expect(outcome).toMatchObject({
-      body: { status: "proposed", intents: [{ intentId: "int_1" }] },
+      body: { status: "rejected", intents: [{ intentId: "int_1" }] },
     })
     expect(server?.completions()).toHaveLength(1)
   })

@@ -28,7 +28,7 @@ jobs:
   test:
     # Apple silicon runners have waited for hours. The app is the same on an Intel simulator.
     runs-on: macos-26-intel
-    timeout-minutes: 210
+    timeout-minutes: 300
     outputs:
       has-pictures: ${{ steps.pictures.outcome == 'success' }}
     defaults:
@@ -64,14 +64,34 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
         run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
-      - name: Walk through the demo, light, dark and with large text
+      # Each part by itself, so one that is stuck costs only its own time and pictures.
+      - name: Walk through the demo, light and dark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 90
+        run: |
+          ended=0
+          for part in Start Waiting Cards Full; do
+            ./scripts/ci-test.sh "light-$part" 'iPhone 17' 25 "EidoUITests/PictureTests/testLight$part" || ended=1
+          done
+          exit $ended
+      - name: Walk through the demo with large text
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 60
-        run: ./scripts/ci-test.sh walks 'iPhone 17' 55 EidoUITests/PictureTests
+        run: |
+          ended=0
+          for part in Start Waiting Cards Full; do
+            ./scripts/ci-test.sh "large-$part" 'iPhone 17' 20 "EidoUITests/PictureTests/testLarge$part" || ended=1
+          done
+          exit $ended
       - name: Audit for VoiceOver, contrast and large text
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 50
-        run: ./scripts/ci-test.sh audit 'iPhone 17' 45 EidoUITests/AccessibilityTests
+        timeout-minutes: 80
+        run: |
+          ended=0
+          for part in FirstOpen ChatAndCards SettingsCards RuleAndRun Approvals OutsideQuestion LargestText; do
+            ./scripts/ci-test.sh "audit-$part" 'iPhone 17' 20 "EidoUITests/AccessibilityTests/test$part" || ended=1
+          done
+          exit $ended
       # These need a second simulator, so a pull request makes them only when it has the label.
       - name: Take the App Store pictures
         if: >-

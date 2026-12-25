@@ -150,9 +150,9 @@ struct ThingRow<Leading: View, Trailing: View>: View {
         HStack(spacing: 12) {
             leading
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body).foregroundStyle(Palette.ink)
+                AddressText(title).font(.body).foregroundStyle(Palette.ink)
                 if let detail, !detail.isEmpty {
-                    Text(detail).font(.subheadline).foregroundStyle(detailColor)
+                    AddressText(detail).font(.subheadline).foregroundStyle(detailColor)
                 }
             }
             .multilineTextAlignment(.leading)

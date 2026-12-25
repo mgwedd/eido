@@ -281,7 +281,10 @@ struct DemoApp {
         let bar = app.navigationBars.firstMatch
         guard !bar.exists else {
             let top = max(page.minY, bar.frame.maxY)
-            return CGRect(x: page.minX, y: top, width: page.width, height: page.maxY - top)
+            // The foot of an approval scrolls by itself, over the end of the page.
+            let foot = app.scrollViews.element(boundBy: 1)
+            let bottom = foot.exists && foot.frame.minY > top ? min(page.maxY, foot.frame.minY) : page.maxY
+            return CGRect(x: page.minX, y: top, width: page.width, height: bottom - top)
         }
         // The chat scrolls under its own bars.
         let head = app.buttons["Everything"], foot = app.scrollViews["Shortcuts"]

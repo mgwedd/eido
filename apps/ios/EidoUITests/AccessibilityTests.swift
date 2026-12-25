@@ -33,6 +33,12 @@ final class AccessibilityTests: XCTestCase {
             try demo.open(title)
             try audit(title, demo)
         }
+    }
+
+    /// Two things that open from a card, at full size.
+    func testRuleAndRun() throws {
+        let demo = try DemoApp.launch(.light)
+        try demo.enter()
         try demo.open("Who gets what")
         try demo.openRule()
         try audit("a rule of who gets what", demo)
@@ -70,13 +76,13 @@ final class AccessibilityTests: XCTestCase {
     func testLargestText() throws {
         let demo = try DemoApp.launch(.largest)
         try demo.enter()
-        try audit("chat, largest text", demo)
+        try audit("chat, largest text", demo, isLargest: true)
         try demo.open("Waiting for you")
         let rows = try demo.waitingRows()
         for word in ["Email", "invitation"] {
             guard let index = rows.firstIndex(where: { $0.contains(word) }) else { throw Stuck("no \(word) waits") }
             try demo.openRow(index)
-            try audit("\(word), largest text", demo)
+            try audit("\(word), largest text", demo, isLargest: true)
             // The foot takes half the screen at most, and what is left of it is a scroll away.
             let page = demo.app.scrollViews.element(boundBy: 0), foot = demo.app.scrollViews.element(boundBy: 1)
             XCTAssertGreaterThanOrEqual(page.frame.height, foot.frame.height)
@@ -85,15 +91,16 @@ final class AccessibilityTests: XCTestCase {
         }
     }
 
-    private func audit(_ screen: String, _ demo: DemoApp) throws {
+    private func audit(_ screen: String, _ demo: DemoApp, isLargest: Bool = false) throws {
         try demo.settle(screen)
         do {
-            try audit(screen, demo, for: .all)
+            try audit(screen, demo, for: .all, isLargest: isLargest)
         } catch let error as NSError where error.code == Self.ranOutOfTime {
             // On a slow Mac all checks at once can take longer than the audit gives itself.
             print("AUDIT once more, check by check: \(screen)")
-            for kind in Self.slowKinds { try audit(screen, demo, for: kind) }
-            try audit(screen, demo, for: .all.subtracting(XCUIAccessibilityAuditType(Self.slowKinds)))
+            for kind in Self.slowKinds { try audit(screen, demo, for: kind, isLargest: isLargest) }
+            let rest = XCUIAccessibilityAuditType.all.subtracting(XCUIAccessibilityAuditType(Self.slowKinds))
+            try audit(screen, demo, for: rest, isLargest: isLargest)
         }
     }
 
@@ -102,11 +109,13 @@ final class AccessibilityTests: XCTestCase {
     /// These draw the screen again at other text sizes, or measure its colours.
     private static let slowKinds: [XCUIAccessibilityAuditType] = [.dynamicType, .textClipped, .contrast]
 
-    private func audit(_ screen: String, _ demo: DemoApp, for kinds: XCUIAccessibilityAuditType) throws {
+    private func audit(
+        _ screen: String, _ demo: DemoApp, for kinds: XCUIAccessibilityAuditType, isLargest: Bool
+    ) throws {
         let visible = demo.visiblePage
         var hasFailed = false
         try demo.app.performAccessibilityAudit(for: kinds) { issue in
-            let artefact = Self.artefact(issue, visible: visible)
+            let artefact = Self.artefact(issue, visible: visible, isLargest: isLargest)
             // Name the screen and the element, since the log is all there is to go by on CI.
             let verdict = artefact.map { "let by (\($0))" } ?? "failed"
             let element = issue.element.map { "\($0.label) \($0.frame)" } ?? "no element"
@@ -129,8 +138,22 @@ final class AccessibilityTests: XCTestCase {
 
     /// Why a finding is none, or nil. Each entry is one kind of finding on one element, named or told by
     /// where it lies, with the proof. Fix the app before adding to this.
-    private static func artefact(_ issue: XCUIAccessibilityAuditIssue, visible: CGRect) -> String? {
-        guard let element = issue.element else { return nil }
+    private static func artefact(_ issue: XCUIAccessibilityAuditIssue, visible: CGRect, isLargest: Bool) -> String? {
+        // It names nothing, so nobody can tell what to fix. It comes on pages where a line of text shows
+        // through the bar above it, and stays away where none does.
+        guard let element = issue.element else {
+            return issue.auditType == .elementDetection || issue.auditType == .textClipped ? "names no element" : nil
+        }
+
+        // What would be cut at larger sizes, guessed from an ordinary one: the foot grows as well, and covers
+        // what the page scrolls. The largest size is audited itself, and there every cut counts.
+        if issue.auditType == .textClipped, !isLargest { return "judged at the largest size" }
+
+        // On a sheet the audit makes the text larger and looks before it has grown, so it says this of every
+        // line there. TextSizeTests holds that no text in the app has a size of its own.
+        if issue.auditType == .dynamicType, issue.detailedDescription.contains("will not be able to change") {
+            return "looked before it grew"
+        }
 
         // The system draws a button in the navigation bar and stops its growth at the largest ordinary
         // size. A long press shows it large instead.
@@ -152,6 +175,11 @@ final class AccessibilityTests: XCTestCase {
         // the half that shows, or what covers it. The colours are held by PaletteTests.
         if issue.auditType == .contrast || issue.auditType == .textClipped, isPastEdge(element, of: visible) {
             return "cut by the edge of the page"
+        }
+
+        // The audit takes the soft edge of small letters for their colour. The picture has the colour itself.
+        if issue.auditType == .contrast, let contrast = Contrast.measured(element), contrast >= 4.5 {
+            return "measured: \(String(format: "%.1f", contrast)) to 1"
         }
         return nil
     }

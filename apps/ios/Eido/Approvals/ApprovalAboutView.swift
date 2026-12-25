@@ -32,7 +32,7 @@ struct ApprovalFactsView: View {
     private func row(_ email: ApprovalFacts.Email) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: email.subject).foregroundStyle(Palette.ink)
-            Text(verbatim: email.sender).font(.subheadline).foregroundStyle(Palette.secondary)
+            AddressText(email.sender).font(.subheadline).foregroundStyle(Palette.secondary)
             if let date = email.date { Text(verbatim: date).font(.subheadline).foregroundStyle(Palette.muted) }
         }
         .accessibilityElement(children: .combine)

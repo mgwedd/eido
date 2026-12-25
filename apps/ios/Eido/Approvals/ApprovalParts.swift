@@ -87,7 +87,7 @@ struct ApprovalFieldList: View {
                     if let mail = names.mail[id] {
                         Text(verbatim: mail.subject).foregroundStyle(Palette.ink)
                         if let sender = mail.sender {
-                            Text(verbatim: "From \(sender)").font(.subheadline).foregroundStyle(Palette.secondary)
+                            AddressText("From \(sender)").font(.subheadline).foregroundStyle(Palette.secondary)
                         }
                     } else {
                         Text("eido has no name for this one").foregroundStyle(Palette.muted)
@@ -115,7 +115,7 @@ struct ApprovalFieldList: View {
                 ApprovalLongText(
                     reading: ApprovalReading(id: field.id, title: field.label, text: field.value), read: read)
             } else {
-                Text(verbatim: field.value)
+                AddressText(field.value)
                     .font(field.isId ? .footnote : .body)
                     .foregroundStyle(field.isId ? Palette.muted : Palette.ink)
             }
@@ -135,7 +135,7 @@ struct ApprovalReach: View {
 
     var body: some View {
         if let text {
-            Text(verbatim: text)
+            AddressText(text)
                 .fontWeight(.medium)
                 .foregroundStyle(Palette.ink)
                 .multilineTextAlignment(.leading)
@@ -157,7 +157,7 @@ struct ApprovalPeople: View {
                     FlowNode(symbol: "person", state: state)
                 } content: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: person.address).foregroundStyle(Palette.ink)
+                        AddressText(person.address).foregroundStyle(Palette.ink)
                         Text(verbatim: person.detail).font(.subheadline).foregroundStyle(Palette.muted)
                     }
                 }

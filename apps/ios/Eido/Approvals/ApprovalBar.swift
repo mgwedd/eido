@@ -234,10 +234,10 @@ struct EndingNote: View {
     var body: some View {
         FlowEnd(state: shown, isOpen: isRunning) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: head)
+                AddressText(head)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(isProblem ? Palette.stopped : Palette.ink)
-                if let rest { Text(verbatim: rest).foregroundStyle(isProblem ? Palette.stopped : Palette.secondary) }
+                if let rest { AddressText(rest).foregroundStyle(isProblem ? Palette.stopped : Palette.secondary) }
                 if isLast { Text("Nothing else waits for you.").foregroundStyle(Palette.secondary) }
             }
             .multilineTextAlignment(.leading)

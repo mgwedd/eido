@@ -25,9 +25,9 @@ struct ApprovalMessageView: View {
             FlowNode(symbol: "person.fill")
         } content: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: message.sender).foregroundStyle(Palette.ink)
+                AddressText(message.sender).foregroundStyle(Palette.ink)
                 if let detail = message.senderDetail {
-                    Text(verbatim: detail).font(.subheadline).foregroundStyle(Palette.muted)
+                    AddressText(detail).font(.subheadline).foregroundStyle(Palette.muted)
                 }
             }
         }
@@ -112,7 +112,7 @@ struct ApprovalOriginalView: View {
             if !found.signs.isEmpty { phishing(found.signs) }
             VStack(alignment: .leading, spacing: 2) {
                 if let subject = found.subject, !subject.isEmpty { Text(verbatim: subject).foregroundStyle(Palette.ink) }
-                Text(verbatim: "From \(found.sender)").font(.subheadline).foregroundStyle(Palette.muted)
+                AddressText("From \(found.sender)").font(.subheadline).foregroundStyle(Palette.muted)
                 if let date = found.date {
                     Text(verbatim: ApprovalClock.device.moment(date)).font(.subheadline).foregroundStyle(Palette.muted)
                 }
