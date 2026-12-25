@@ -31,7 +31,7 @@ beforeEach(() => {
   undone = []
   vi.stubGlobal(
     "fetch",
-    withAskThreads((input, init) => {
+    withAskThreads((input) => {
       const url = input instanceof Request ? input.url : input.toString()
       if (url.endsWith("/undo")) {
         undone.push(url)
