@@ -198,6 +198,20 @@ describe("signToolLimits", () => {
       message: "the tool limits approval was refused",
     })
   })
+
+  it("can be tried again when it waited too long to be signed", async () => {
+    stubPasskey(async () => new FakeCredential())
+    stubGate(
+      json(200, prepared),
+      json(409, { code: "stale", message: "ask for it again" })
+    )
+    const outcome = await signToolLimits(toolLimits, TOOLS_HASH)
+    expect(outcome).toEqual({ status: "late" })
+    expect(outcomeMessage(outcome)).toEqual({
+      role: "alert",
+      text: "This waited too long, or it changed since. Nothing was saved. Try again.",
+    })
+  })
 })
 
 /** The ceremony of the answer's first card. */

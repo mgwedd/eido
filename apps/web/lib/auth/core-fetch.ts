@@ -31,7 +31,7 @@ function traceIdOf(
   return headers.get(TRACE_HEADER) ?? newTraceId()
 }
 
-/** Whether `response` is core refusing for want of a valid role assertion. */
+/** Whether `response` is core refusing for want of a sign-in that still stands. */
 async function isUnauthenticated(response: Response): Promise<boolean> {
   if (response.status !== 401) return false
   try {
@@ -45,12 +45,30 @@ async function isUnauthenticated(response: Response): Promise<boolean> {
 }
 
 /**
+ * Wraps `fetch` for passkey sign-in, where nothing can be renewed without the owner: when core
+ * says that the session has ended, `leave` takes them to where they sign in again.
+ */
+export function withCoreSignIn(base: Fetch, leave: () => void): Fetch {
+  return async (input, init) => {
+    const response = await base(input, init)
+    if (
+      requestPath(input)?.startsWith(CORE_PREFIX) &&
+      (await isUnauthenticated(response))
+    )
+      leave()
+    return response
+  }
+}
+
+/**
  * Wraps `fetch` so a core request refused with 401 `unauthenticated` (the role assertion cookie
  * is missing or has lapsed, ADR 0010) gets a fresh cookie from the web app and is sent again,
- * once. A second 401 is returned as is, so a lost Auth0 session surfaces as before. Requests
- * that are not to /api/core, and every other response, pass through untouched.
+ * once. A second 401 is returned as is. When the web app has no assertion to give, because the
+ * Auth0 session is over or the optional key pair is not set, only a passkey sign-in helps, and
+ * `leave` takes the owner to it. Requests that are not to /api/core, and every other response,
+ * pass through untouched.
  */
-export function withCoreRoleRefresh(base: Fetch): Fetch {
+export function withCoreRoleRefresh(base: Fetch, leave: () => void): Fetch {
   return async (input, init) => {
     const response = await base(input, init)
     const path = requestPath(input)
@@ -62,6 +80,7 @@ export function withCoreRoleRefresh(base: Fetch): Fetch {
         cache: "no-store",
         headers: { [TRACE_HEADER]: traceIdOf(input, init) },
       })
+      if (refreshed.status === 401) leave()
       if (!refreshed.ok) return response
     } catch {
       return response

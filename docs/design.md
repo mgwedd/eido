@@ -25,6 +25,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `connections`   | Connections; opens the cards of the folders, messages, pass and drive |
 | `folders`       | The folders eido reads; `folders-review` signs a change to them       |
 | `messages`      | The Messages chats eido reads; `messages-review` signs a change       |
+| `passwords`     | Move a written-down password to your own password manager             |
 | `pass`, `drive` | Password manager and Proton Drive                                     |
 | `you`           | You and your accounts, and Sign out                                   |
 | `model`         | AI model: the local model, routes and provider keys                   |

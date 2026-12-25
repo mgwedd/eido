@@ -11,8 +11,8 @@ import type { ProfileStore } from "../profile/store"
 import type { DocumentsDeps } from "./documents-route"
 import type { ConversationStore } from "../conversation/store"
 import type { KeyObject } from "node:crypto"
-import { createCallerRole, createRoleGuard } from "./caller-role"
-import type { WebSessionKey } from "./caller-role"
+import { createAdmission } from "./caller-role"
+import type { GateSessions } from "./caller-role"
 import type { AppleTargetsDeps } from "./apple-targets-route"
 import type { FileFoldersDeps } from "./file-folders-route"
 import { ACCESS_TRY_PATH } from "../access/try"
@@ -35,11 +35,12 @@ import type { ReplyDrafter } from "./reply-draft-route"
 import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import type { SimpleFinSyncer } from "./simplefin-sync-route"
 import type { VoiceTurner } from "./voice-turn-route"
+import type { CleanNamer } from "./clean-names-route"
 import { createApiServer } from "./server"
 
-// Core's API has no auth of its own: the tailnet is the trust boundary, and `tailscale serve`
-// (#178) is the only way in from it. So core listens on loopback only, and answers only the
-// Host headers it is given (DNS rebinding).
+// Core has no sign-in of its own: it checks one that the web app or the gate signed (caller-role.ts,
+// ADR 0010). `tailscale serve` (#178) is the only way in from the tailnet, so core listens on
+// loopback only, and answers only the Host headers it is given (DNS rebinding).
 
 /** The only addresses core's API binds to. */
 export const LOOPBACK_HOSTS = ["127.0.0.1", "::1"] as const
@@ -104,6 +105,8 @@ export type CoreApiOptions = {
   ask?: ApiDeps["ask"]
   /** The voice turn behind `POST /voice/turn`; unset without a local model. */
   voiceTurn?: VoiceTurner
+  /** The name finder behind `POST /clean/names`. */
+  cleanNames?: CleanNamer
   /** The drafter behind `POST /replies/draft`; unset without a local model. */
   draftReply?: ReplyDrafter
   /** The proposer behind `POST /proposals`; unset without a local model. */
@@ -132,15 +135,15 @@ export type CoreApiOptions = {
   /** The data DB behind `/collections` and `GET /conversations` (#1304). */
   collections?: CollectionDeps
   /**
-   * The web app's role-assertion public key. Set: state-changing requests need an assertion
-   * that grants the route's permission (ADR 0010). Unset: no caller check.
+   * The web app's role-assertion public key (ADR 0010). Unset: no role cookie is accepted, and
+   * the gate's session is the only way in.
    */
   rolePublicKey?: KeyObject
   /**
-   * The gate's web-session public key. With `rolePublicKey` set, a valid `eido_web_session` is
-   * accepted as the owner when the request has no valid role cookie (the native app, #1330).
+   * The gate's sessions: a request whose `eido_web_session` still runs is the owner's when it has
+   * no valid role cookie (#1330). With this and `rolePublicKey` both unset, nobody is let in.
    */
-  webSessionKey?: WebSessionKey
+  sessions?: GateSessions
   host: LoopbackHost
   /** 0 picks a free port. */
   port: number
@@ -179,6 +182,8 @@ export function requestBodyLimit(
 export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
   // The listen address carries the port, which is known only once the server listens. Until
   // then no Host is allowed, so nothing is answered with anything but 421.
+  const admit = createAdmission(options)
+  const { sessions } = options
   const handlerFor = (allowedHosts: readonly string[]): ApiHandler =>
     createApiHandler({
       profile: options.profile,
@@ -191,6 +196,7 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       connectorSyncStatus: options.connectorSyncStatus,
       ask: options.ask,
       voiceTurn: options.voiceTurn,
+      cleanNames: options.cleanNames,
       draftReply: options.draftReply,
       proposeFromText: options.proposeFromText,
       confirmCard: options.confirmCard,
@@ -215,19 +221,13 @@ export async function listenCoreApi(options: CoreApiOptions): Promise<CoreApi> {
       allowedHosts,
       basePath: options.basePath,
       ...(options.log === undefined ? {} : { log: options.log }),
-      ...(options.rolePublicKey === undefined
+      admit,
+      ...(sessions === undefined
         ? {}
         : {
-            roleGuard: createRoleGuard(
-              options.rolePublicKey,
-              undefined,
-              options.webSessionKey
-            ),
-            callerRole: createCallerRole(
-              options.rolePublicKey,
-              undefined,
-              options.webSessionKey
-            ),
+            // No session is called this, so a gate that knows the question says that it has ended.
+            gateOutdated: async () =>
+              (await sessions.check("healthz")) === "outdated",
           }),
     })
   let handler = handlerFor([])

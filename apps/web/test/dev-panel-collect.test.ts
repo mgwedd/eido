@@ -89,7 +89,7 @@ describe("probe", () => {
   it("is down when the fetch fails", async () => {
     const result = await probe(
       "core",
-      "http://127.0.0.1:8789/connectors/health",
+      "http://127.0.0.1:8789/healthz",
       () => Promise.reject(new TypeError("fetch failed")),
       () => 5
     )
@@ -199,7 +199,7 @@ describe("collectDiagnostics", () => {
     })
     expect(urls.sort()).toEqual([
       "http://127.0.0.1:9001/passkey/status",
-      "http://127.0.0.1:9002/connectors/health",
+      "http://127.0.0.1:9002/healthz",
     ])
     expect(files.sort()).toEqual([
       "/g/gate.log",

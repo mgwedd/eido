@@ -124,6 +124,10 @@ export async function connectedRoute(
   return checkConnector(db, match[1] ?? "", probes, now, reviewed)
 }
 
+/** What the signed Connect of a connector that takes no credential is a change to. */
+export const enableTarget = (connector: string): string =>
+  `connector_enable:${connector}`
+
 const REVIEW_NEEDED = () =>
   apiError(
     403,

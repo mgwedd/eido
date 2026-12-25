@@ -8,7 +8,8 @@ import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
 import { fakeGate } from "./propose/propose.test-support"
 import type { StubModelServer, StubReply } from "./inference/stub-server"
-import { dataPlaneConfig, runDataPlane, serveDataPlane } from "./main"
+import { ownerFetch, serveSignedIn } from "./api/session.test-support"
+import { dataPlaneConfig, runDataPlane } from "./main"
 import type { DataPlane } from "./main"
 
 // The chat over the whole data plane: what a question waits for, what a stop leaves behind, and
@@ -96,7 +97,7 @@ async function serve(
     nextCursor: "{}",
   })
   markLookedThrough(plane.db, "a".repeat(64))
-  api = await serveDataPlane(plane, config.api)
+  api = await serveSignedIn(plane, config.api)
 }
 
 function post(
@@ -104,7 +105,7 @@ function post(
   body: unknown,
   headers: Record<string, string> = {}
 ): Promise<Response> {
-  return fetch(`http://127.0.0.1:${String(api.port)}${path}`, {
+  return ownerFetch(`http://127.0.0.1:${String(api.port)}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
@@ -389,7 +390,8 @@ describe("a question over the data plane", () => {
       reply: { deltas: [text], hang: true, onFirstChunk: () => writing() },
     }
   }
-  const open = () => fetch(`http://127.0.0.1:${String(api.port)}/conversations`)
+  const open = () =>
+    ownerFetch(`http://127.0.0.1:${String(api.port)}/conversations`)
 
   it("a question cuts off the summary being written ahead of it, and writes it itself", async () => {
     const early = endless('{"summary')
@@ -423,7 +425,7 @@ describe("a question over the data plane", () => {
   it("a list that was asked for wrongly has the model read nothing", async () => {
     await serve([])
     const wrong = `http://127.0.0.1:${String(api.port)}/conversations?limit=x`
-    expect((await fetch(wrong)).status).toBe(422)
+    expect((await ownerFetch(wrong)).status).toBe(422)
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(model.completions()).toHaveLength(0)
   }, 30_000)

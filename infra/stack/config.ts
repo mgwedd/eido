@@ -198,7 +198,7 @@ function passThrough(
 /** The path each process answers its health check on. */
 export const HEALTH_PATHS = {
   gate: "/passkey/status",
-  core: "/connectors/health",
+  core: "/healthz",
   web: "/healthz",
 } as const satisfies Record<ProcessName, string>
 

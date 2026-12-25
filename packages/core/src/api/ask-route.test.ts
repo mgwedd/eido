@@ -26,8 +26,11 @@ import {
 import { createCollection, updateCollection } from "../collections/collections"
 import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
+import { createAdmission } from "./caller-role"
+import type { Admission, SessionState } from "./caller-role"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
+import { OWNER_COOKIE, RUNNING } from "./session.test-support"
 
 const RESULT: AskResult = {
   status: "no_match",
@@ -77,6 +80,11 @@ function post(body: unknown, h: ApiHandler = handle): Promise<Response> {
   )
 }
 
+/** Lets every request in as `role`, on a session that does not end. */
+const letsIn = (role: "owner" | "assistant"): Admission => {
+  return () => Promise.resolve({ role, ended: () => Promise.resolve(null) })
+}
+
 describe("POST /ask", () => {
   test.each([
     ["a missing question", {}],
@@ -121,20 +129,17 @@ describe("POST /ask", () => {
 
   test("passes the caller's role to the pipeline, and the owner when no role check is configured", async () => {
     const roles: string[] = []
-    const withRole = (callerRole?: () => "owner" | "assistant") =>
+    const withRole = (role?: "owner" | "assistant") =>
       createApiHandler({
         profile: createProfileStore(db, { audit: () => Promise.resolve() }),
         allowedHosts: ["core.test"],
-        ...(callerRole === undefined ? {} : { callerRole }),
+        ...(role === undefined ? {} : { admit: letsIn(role) }),
         ask: (_question, caller) => {
           roles.push(caller.role)
           return Promise.resolve(RESULT)
         },
       })
-    await post(
-      { question: "Which tools are on?" },
-      withRole(() => "assistant")
-    )
+    await post({ question: "Which tools are on?" }, withRole("assistant"))
     await post({ question: "Which tools are on?" }, withRole())
     expect(roles).toEqual(["assistant", "owner"])
   })
@@ -444,6 +449,98 @@ describe("POST /ask as an event stream", () => {
     expect(text).not.toContain("/var/eido")
   })
 
+  test("invariant: nothing more of an answer is sent once the session has ended", async () => {
+    let live = true
+    const h = createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      admit: () =>
+        Promise.resolve({
+          role: "owner",
+          ended: () =>
+            Promise.resolve(
+              live ? null : Response.json({ error: "over" }, { status: 401 })
+            ),
+        }),
+      ask: async (_question, caller) => {
+        caller.onText?.("Paid ")
+        await heard
+        live = false
+        caller.onText?.("on 3 May.")
+        return RESULT
+      },
+    })
+    let hear = () => {}
+    const heard = new Promise<void>((resolve) => (hear = resolve))
+    const response = await postStream({ question: "When?" }, h)
+    const reader = response.body?.getReader()
+    if (reader === undefined) throw new Error("no stream")
+    const text = new TextDecoder()
+    let got = text.decode((await reader.read()).value)
+    hear()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      got += text.decode(value)
+    }
+    expect(parseEvents(got)).toEqual([
+      { event: "delta", data: { text: "Paid " } },
+      { event: "error", data: { error: "over" } },
+    ])
+
+    // The same for an answer that is sent whole.
+    live = true
+    const whole = await post({ question: "When?" }, h)
+    expect(whole.status).toBe(401)
+    expect(await whole.json()).toEqual({ error: "over" })
+  })
+
+  test("invariant: an answer is held while the gate does not answer, and is whole once it does", async () => {
+    let silent = 0
+    let state: SessionState = "runs"
+    const h = createApiHandler({
+      profile: createProfileStore(db, { audit: () => Promise.resolve() }),
+      allowedHosts: ["core.test"],
+      admit: createAdmission({
+        sessions: {
+          ...RUNNING,
+          check: () => {
+            if (silent === 0) return Promise.resolve(state)
+            silent -= 1
+            return Promise.resolve("unknown")
+          },
+        },
+      }),
+      ask: (_question, caller) => {
+        silent = 2
+        caller.onText?.("Paid ")
+        caller.onText?.("on 3 May.")
+        return Promise.resolve(RESULT)
+      },
+    })
+    const ask = (accept: string) =>
+      h(
+        new Request("http://core.test/ask", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            cookie: OWNER_COOKIE,
+            accept,
+          },
+          body: JSON.stringify({ question: "When?" }),
+        })
+      )
+    expect(await (await ask("application/json")).json()).toEqual(RESULT)
+    const streamed = parseEvents(await (await ask("text/event-stream")).text())
+    expect(streamed.map(({ event }) => event)).toEqual([
+      "delta",
+      "delta",
+      "final",
+    ])
+    state = "ended"
+    expect((await ask("application/json")).status).toBe(401)
+  })
+
   test("input that is refused before the stream starts is the ordinary JSON error", async () => {
     const h = handlerWith(() => {
       throw new Error("must not be asked")
@@ -459,7 +556,7 @@ describe("POST /ask as an event stream", () => {
     const h = createApiHandler({
       profile: createProfileStore(db, { audit: () => Promise.resolve() }),
       allowedHosts: ["core.test"],
-      callerRole: () => "assistant",
+      admit: letsIn("assistant"),
       ask: (_question, caller) => {
         seen.push({ role: caller.role, streams: caller.onText !== undefined })
         return Promise.resolve(RESULT)

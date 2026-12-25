@@ -8,9 +8,21 @@ import {
   bridgeConfig,
 } from "./internal/bridge/config"
 import type { BridgeConfig } from "./internal/bridge/config"
+import { settleRestored } from "./internal/restored"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
-import { gmailProbe, gmailWriteTransport } from "./internal/gmail-transport"
+import {
+  gmailConversation,
+  gmailProbe,
+  gmailWriteTransport,
+} from "./internal/gmail-transport"
+import {
+  bridgeConversation,
+  conversationCheck,
+  messagesConversation,
+} from "./internal/conversation"
+import { startLapseSweep } from "./internal/lapse-sweep"
+import type { LapseSweep } from "./internal/lapse-sweep"
 import { bridgeProbe } from "./internal/connector-connect"
 import type {
   ConnectorProbe,
@@ -129,6 +141,7 @@ import {
 import {
   OWNER_CONFIG_FILE,
   createStoredAttendeesReader,
+  createStoredStartReader,
 } from "./internal/policy"
 import type { StoredAttendees } from "./internal/policy"
 import {
@@ -152,6 +165,8 @@ import { createPassCli } from "./internal/pass/pass-cli"
 import type { PassReaders } from "./internal/pass/reader"
 import type { PassCommandStates } from "./internal/pass/routes"
 import { vendorKey } from "./internal/pass/vendor-keys"
+import { CLEAN_DB_FILE, openCleanStore } from "./internal/clean/store"
+import type { CleanStore } from "./internal/clean/store"
 import { createDriveReader } from "./internal/proton-drive/reader"
 import type { DriveReader } from "./internal/proton-drive/reader"
 import type { FileHelperCopy } from "./internal/files/file-helper-copy"
@@ -180,7 +195,8 @@ import type { ProfileAudit } from "./internal/profile-audit"
 import { GOOGLE_CALLBACK_PATH, GoogleFlows } from "./internal/google-connect"
 import type { GoogleTarget } from "./internal/google-connect"
 
-// The gate process (ADR 0003). It owns eido-control.db and opens no other database. It
+// The gate process (ADR 0003). It owns eido-control.db, and beside it only the text cleaner's
+// eido-clean.db, which no backup copies. It
 // listens on two local sockets: the data-plane socket, the only path the data plane is given,
 // and the control socket, which stays outside the data plane's configuration. When
 // EIDO_GATE_PHONE_PORT is set it also listens on one loopback TCP port, the phone listener
@@ -193,6 +209,7 @@ import type { GoogleTarget } from "./internal/google-connect"
 export const CONTROL_DB_FILE = "eido-control.db"
 export const CONTROL_LOCK_FILE = "eido-control.lock"
 export const GATE_LOG_FILE = "gate.log"
+const CLEAN_SWEEP_MS = 60 * 60 * 1000
 
 // The data-plane socket is group-accessible so the data-plane user can be given it (#70); the
 // control socket is the gate user's alone.
@@ -829,6 +846,9 @@ export async function runGate(
   secureDatabase(controlDbPath)
   const db: DatabaseSync = openControlDb(controlDbPath)
   secureDatabase(controlDbPath)
+  // Before anything can be approved or run: what waited in a backup may have run since.
+  const restored = settleRestored(db)
+  if (restored !== undefined) log("database_restored", { letGo: restored })
   if (config.googleDailyRequests !== undefined)
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
@@ -878,6 +898,9 @@ export async function runGate(
   let helperCopy: FileHelperCopy | undefined
   const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
+  let lapses: LapseSweep | undefined
+  let clean: CleanStore | undefined
+  let cleanSweep: NodeJS.Timeout | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -902,6 +925,7 @@ export async function runGate(
         allowedRoots: [],
         ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
         storedAttendees,
+        storedStart: createStoredStartReader(tracker),
         hasWriter: writerLookup(writers),
       },
       config.webAuthn
@@ -1094,6 +1118,24 @@ export async function runGate(
             config.messagesReader.socketPath,
             config.messagesReader.ownerUid
           )
+    const allowedConversations = () =>
+      approvedMessagesAllowlist(db).conversations
+    const conversation = conversationCheck(db, {
+      ...(gmailOptions === undefined
+        ? {}
+        : { [GMAIL_CONNECTOR]: gmailConversation(gmailOptions) }),
+      ...(mail === undefined
+        ? {}
+        : { [PROTON_CONNECTOR]: bridgeConversation(mail) }),
+      ...(messages === undefined
+        ? {}
+        : {
+            [MESSAGES_CONNECTOR]: messagesConversation(
+              messages,
+              allowedConversations
+            ),
+          }),
+    })
     const probes: ConnectorProbes = {
       ...readProbes,
       ...(config.appleHelper === undefined
@@ -1197,6 +1239,27 @@ export async function runGate(
         },
         vendor
       )
+    // The cleaner is a convenience: a file it can't open leaves it off, and the gate still starts.
+    if (secretVault !== undefined)
+      try {
+        clean = openCleanStore({
+          path: join(config.dataDir, CLEAN_DB_FILE),
+          vault: secretVault,
+          now,
+        })
+      } catch {
+        log("clean_store_unavailable")
+      }
+    const cleanStore = clean
+    // A saved text goes on its day, whether or not anyone opens the cleaner again.
+    if (cleanStore !== undefined)
+      cleanSweep = setInterval(() => {
+        try {
+          cleanStore.sweep()
+        } catch {
+          log("clean_sweep_failed")
+        }
+      }, CLEAN_SWEEP_MS).unref()
     const outside = createOutsideInference({
       db: gate.db,
       vendorKey: findKey,
@@ -1208,6 +1271,7 @@ export async function runGate(
       vendorKey: findKey,
       outside,
       probes,
+      conversation,
       ...(messages === undefined ? {} : { messages }),
       ...(google === undefined ? {} : { google }),
       ...(secretVault === undefined ? {} : { vault: secretVault }),
@@ -1215,6 +1279,7 @@ export async function runGate(
       ...(pass === undefined ? {} : { pass }),
       passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
+      ...(cleanStore === undefined ? {} : { clean: cleanStore }),
       fileHelper: nativeFiles,
       files: fileReads,
       assistantSurfaces: config.assistant?.surfaces ?? [],
@@ -1260,7 +1325,7 @@ export async function runGate(
       bridge: sessionBridge,
       direct: directSenderFor(config),
       reader: messages,
-      allowlist: () => approvedMessagesAllowlist(db).conversations,
+      allowlist: allowedConversations,
     })
     const executor = createExecutor(
       db,
@@ -1282,7 +1347,8 @@ export async function runGate(
                   : Promise.reject(
                       new Error("no write transport for connector")
                     ),
-      nativeFiles
+      nativeFiles,
+      conversation
     )
     const execute = (id: string) => executor.execute(id)
     // The owner is waiting on these: a decision or a retry.
@@ -1425,6 +1491,12 @@ export async function runGate(
         log,
       })
     }
+    lapses = startLapseSweep({
+      db,
+      now: () => now().getTime(),
+      check: conversation,
+      log,
+    })
     log("started", {
       socket: config.socketPath,
       controlSocket: config.controlSocketPath,
@@ -1439,6 +1511,7 @@ export async function runGate(
       settings: (config.settingNames ?? []).join(","),
     })
   } catch (error) {
+    await lapses?.stop()
     await assistantAgent?.stop()
     assistantWork?.stop()
     notifier?.close()
@@ -1450,6 +1523,8 @@ export async function runGate(
     await helperCopy?.remove()
     for (const copy of passCopies.values()) await copy.remove()
     drive?.close()
+    clearInterval(cleanSweep)
+    clean?.close()
     throw error
   }
   return {
@@ -1458,6 +1533,7 @@ export async function runGate(
       ? {}
       : { egress: { port: egressProxy.port } }),
     close: async () => {
+      await lapses?.stop()
       await assistantAgent?.stop()
       assistantWork?.stop()
       notifier?.close()
@@ -1469,6 +1545,8 @@ export async function runGate(
       await helperCopy?.remove()
       for (const copy of passCopies.values()) await copy.remove()
       drive?.close()
+      clearInterval(cleanSweep)
+      clean?.close()
       log("stopped")
     },
   }

@@ -2,7 +2,7 @@ import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
 import { EIDO } from "../decisions/places"
-import { partyOf, pendingIntents } from "../intents"
+import { lapseFor, partyOf, pendingIntents } from "../intents"
 import { intentIn } from "../stored-intent"
 import { titleKept } from "../things/things-undo"
 import { markUnseen } from "../unseen"
@@ -168,8 +168,12 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
   const named = pendingIntents(db).map((summary) => {
     const row = stored.get(summary.id)
     const json = String(row?.["payload_json"])
+    const lapse = lapseFor(db, summary.id)
     return {
       ...summary,
+      ...(lapse === undefined
+        ? {}
+        : { lapsesAt: new Date(lapse.at).toISOString() }),
       ...(summary.editedFrom === undefined
         ? {}
         : { createdAt: String(asked.get(summary.id)?.["created_at"]) }),

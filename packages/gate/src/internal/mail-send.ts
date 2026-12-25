@@ -9,6 +9,17 @@ export function sendOutcomeUnknown(message: string): Error {
   return new SessionBridgeOutcomeUnknownError(message)
 }
 
+/**
+ * The mail service was never reached, so nothing of the write was sent: the executor gives the
+ * claim back and keeps the approval, and Retry runs it.
+ */
+export class NothingSentError extends Error {
+  constructor(cause: unknown) {
+    super("the mail service was not reached", { cause })
+    this.name = "NothingSentError"
+  }
+}
+
 const NO_CONNECTION: ReadonlySet<string> = new Set([
   "ENOTFOUND",
   "EAI_AGAIN",

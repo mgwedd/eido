@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { validateGateAssistantLookFacts } from "@eido/schemas"
 import type { GateAccessInForce, GateAssistantWorkPoll } from "@eido/schemas"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { ownerFetch, serveSignedIn } from "./api/session.test-support"
 import { layer, line, topicGroup } from "./access/access.test-support"
 import type { UnaskedMail } from "./access/senders"
 import {
@@ -17,7 +18,7 @@ import { mail, sha } from "./context/context.test-support"
 import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
 import type { StubModelServer, StubReply } from "./inference/stub-server"
-import { dataPlaneConfig, runDataPlane, serveDataPlane } from "./main"
+import { dataPlaneConfig, runDataPlane } from "./main"
 import type { DataPlane } from "./main"
 
 // The access rules through the whole data plane (ADR 0023): a poll on a real socket carries the
@@ -348,19 +349,19 @@ it("serves the test bench and the password notice, and logs neither text", async
   ])
   store(run.plane.db, letter("p", "The wifi password is Maple7Lantern."))
   run.plane.scheduleReplyObligations()
-  const api = await serveDataPlane(run.plane, run.config.api)
+  const api = await serveSignedIn(run.plane, run.config.api)
   const url = `http://127.0.0.1:${String(api.port)}`
   try {
     await vi.waitFor(async () => {
       const notice: unknown = await (
-        await fetch(`${url}/password-notice`)
+        await ownerFetch(`${url}/password-notice`)
       ).json()
       expect(notice).toMatchObject({
         count: 1,
         items: [{ documentId: sha("p") }],
       })
     }, 10_000)
-    const tried = await fetch(`${url}/access/try`, {
+    const tried = await ownerFetch(`${url}/access/try`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

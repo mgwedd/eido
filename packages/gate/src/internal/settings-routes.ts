@@ -3,6 +3,7 @@ import {
   validateGateSettingsToolsCompletion,
   validateGateSettingsToolsRequest,
   validateGateToolCallAuditRequest,
+  validateGateWebSessionCheck,
 } from "@eido/schemas"
 import type {
   GateAuditRecordResult,
@@ -10,12 +11,15 @@ import type {
   GateSettingsToolsPrepared,
   GateSettingsView,
   GateWebSessionKey,
+  GateWebSessionLive,
 } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { getConnectorHealth } from "./connector-health"
+import { controlRefusal } from "./control-approvals"
 import { getConnectorState } from "./connectors"
 import { listPasskeys } from "./credentials"
+import { webSessionLive } from "./sessions"
 import { getWebSessionPublicKey } from "./web-sessions"
 import { supervisorFailure } from "./admin-routes"
 import { apiError } from "./http"
@@ -199,6 +203,26 @@ export function getWebSessionKey(db: DatabaseSync): Reply {
   return { status: 200, body }
 }
 
+/**
+ * `POST /web-session/live`: whether the session behind a cookie core was sent still runs. Core asks
+ * again every few seconds while it is in use, so a removed device loses core with the gate.
+ */
+async function webSessionLiveRoute(
+  request: GateRequest,
+  db: DatabaseSync
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  const checked = validateGateWebSessionCheck(parsed.value)
+  // The schema's own errors could quote the body, which holds the token.
+  if (!checked.ok)
+    return apiError(400, "invalid_request", "the body is not a web session")
+  const body: GateWebSessionLive = {
+    live: webSessionLive(db, checked.value.token, () => new Date()),
+  }
+  return { status: 200, body }
+}
+
 /** The data plane's settings routes, or undefined when the request is not one of them. */
 export async function settingsDataRoute(
   request: GateRequest,
@@ -214,6 +238,8 @@ export async function settingsDataRoute(
     return getSettingsModels(state.supervisor)
   if (request.method === "GET" && request.path === "/web-session/key")
     return getWebSessionKey(state.db)
+  if (request.method === "POST" && request.path === "/web-session/live")
+    return webSessionLiveRoute(request, state.db)
   if (request.method === "POST" && request.path === "/audit/tool-call")
     return toolCallAuditRoute(request, state.db)
   return undefined
@@ -282,10 +308,9 @@ export async function completeSettingsToolsRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
-    return apiError(
-      409,
-      "already_decided",
-      "the tool limits approval was refused"
+    return controlRefusal(
+      error,
+      apiError(409, "already_decided", "the tool limits approval was refused")
     )
   }
 }

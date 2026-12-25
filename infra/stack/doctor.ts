@@ -68,7 +68,7 @@ import type { ReaderReply } from "./messages-reader-client.ts"
 import { describeListeners, listenersOn, type Exec } from "./ports.ts"
 import { processControl, tailscaleBin } from "./process-control.ts"
 import type { FileStat } from "./settings.ts"
-import { parsePidRecord, recordRuns } from "./supervise.ts"
+import { healthProblem, parsePidRecord, recordRuns } from "./supervise.ts"
 import { findUpdate } from "./update-check.ts"
 import { mountOptions, parseDf, volumeProblem } from "./volume.ts"
 
@@ -1042,7 +1042,8 @@ async function checkMessagesReader(
 
 /**
  * Whether what the stack started still runs. A pid file whose process is gone is a crash (every
- * deliberate stop removes the file), and `start-failed` is what the last failed start left. A stack
+ * deliberate stop removes the file), and `start-failed` is what the last failed start left. Core can
+ * run and still say that something is wrong, such as a gate that is older than it. A stack
  * that was stopped on purpose is ok: there is nothing to fix.
  */
 export async function checkStack(
@@ -1083,6 +1084,11 @@ export async function checkStack(
   const failure = deps.files.read(runFilePath(config, "start-failed"))?.trim()
   if (failure !== undefined && failure !== "")
     return down(`the last start failed: ${failure}`)
+  const core = config.processes.find(({ name }) => name === "core")
+  if (core !== undefined && running.includes("core")) {
+    const problem = await healthProblem(deps.fetch, core.healthUrl)
+    if (problem !== undefined) return down(problem)
+  }
   return {
     check: ok(
       "stack",

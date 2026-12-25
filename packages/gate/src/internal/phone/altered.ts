@@ -16,7 +16,7 @@ import type { GateRequest, Reply } from "../http"
 import { messagesSendRefusal } from "../messages/refusal"
 import type { MessagesSendRefusalCode } from "../messages/refusal"
 import { prepared } from "./approvals"
-import { invalid, jsonBody } from "./shared"
+import { notEmptyRequest } from "./shared"
 import type { PhoneState } from "./types"
 
 /** The schema's limit on a payload shown. Every kind the owner writes text in fits whole. */
@@ -67,25 +67,6 @@ export function alteredView(state: PhoneState, id: string): Reply {
   return { status: 200, body }
 }
 
-/** The reply that refuses a POST that is not `{}` for an id that can exist. */
-async function badRequest(
-  request: GateRequest,
-  id: string
-): Promise<Reply | undefined> {
-  const body = await jsonBody(request)
-  if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  )
-    return invalid("an empty request", ["expected an empty object"])
-  return id.length > 64
-    ? apiError(400, "invalid_request", "the intent id is invalid")
-    : undefined
-}
-
 /**
  * POST: a new pending intent with what the owner approved, prepared as POST /approvals/:id/nonce
  * prepares any, so the device signs it through the ordinary decision route. Nothing is sent here.
@@ -95,7 +76,7 @@ export async function resendAltered(
   request: GateRequest,
   id: string
 ): Promise<Reply> {
-  const bad = await badRequest(request, id)
+  const bad = await notEmptyRequest(request, id)
   if (bad !== undefined) return bad
   const intent = approvedIntent(state.db, id)
   let messagesRefusal: MessagesSendRefusalCode | undefined
@@ -127,7 +108,7 @@ export async function discardAlteredRoute(
   request: GateRequest,
   id: string
 ): Promise<Reply> {
-  const bad = await badRequest(request, id)
+  const bad = await notEmptyRequest(request, id)
   if (bad !== undefined) return bad
   const result = discardAltered(state.db, id)
   if (!result.ok) return refusal(result.code)

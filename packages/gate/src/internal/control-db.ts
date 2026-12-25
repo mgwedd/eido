@@ -1,3 +1,11 @@
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+} from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
@@ -459,6 +467,21 @@ const MIGRATIONS: readonly (string | ((db: DatabaseSync) => void))[] = [
      'assistant.access.changed', 'pass.settings.changed', 'drive.folders.changed',
      'access.rules.changed', 'access.narrowed', 'credential.registered', 'credential.revoked',
      'connector.disabled_unanchored', 'control.epoch_established');`,
+  // `request_keys` holds the name a caller gave a proposal before its first try, with a hash of what
+  // it asked for, so the same request sent again finds that proposal (#1476). A key is never freed:
+  // forgetting one could make a second change of it. `event_start` is when the event a change is
+  // about begins as it stood when the change was proposed, for a payload that does not say it.
+  `CREATE TABLE request_keys (
+     party     TEXT NOT NULL,
+     key       TEXT NOT NULL,
+     call_hash TEXT NOT NULL,
+     intent_id TEXT NOT NULL REFERENCES intents (id),
+     PRIMARY KEY (party, key)
+   ) STRICT;
+   CREATE TRIGGER request_keys_no_update BEFORE UPDATE ON request_keys BEGIN SELECT RAISE(ABORT, 'request_keys is append-only'); END;
+   CREATE TRIGGER request_keys_no_delete BEFORE DELETE ON request_keys BEGIN SELECT RAISE(ABORT, 'request_keys is append-only'); END;
+   ALTER TABLE intents ADD COLUMN event_start TEXT;
+   CREATE INDEX intents_edited_from ON intents (edited_from) WHERE edited_from IS NOT NULL;`,
   // The access rules decide what an AI outside eido reads (ADR 0012). A call's row says which one
   // was asked, what opened the items, how many there were and how many details were hidden.
   // A call has two rows: one with outcome `started`, written before anything is sent, and one that
@@ -508,11 +531,47 @@ function userVersion(db: DatabaseSync): number {
 }
 
 /**
+ * The `application_id` the backup gives its copy of this file (infra/backup/copy-database.ts); the
+ * live file has none. "eido" in ASCII.
+ */
+export const COPY_MARK = 0x6569646f
+
+/** The audit row a gate leaves that was started on a restored backup (restored.ts). */
+export const RESTORED_ACTION = "control.restored"
+
+/** Why everything that waited then ended: the reason on its last history row. */
+export const RESTORED_REASON = "restored"
+
+/** Where SQLite's file header keeps the `application_id`, big-endian. */
+const APPLICATION_ID_AT = 68
+
+/**
+ * Deletes the write-ahead log beside a file that came out of a backup. The copy is whole without
+ * one, so a log found there belongs to the database that was replaced, and SQLite would write that
+ * one's pages into this file: what had run could wait again.
+ */
+function dropStaleLog(path: string): void {
+  if (!existsSync(path)) return
+  const id = Buffer.alloc(4)
+  const file = openSync(path, "r")
+  try {
+    readSync(file, id, 0, 4, APPLICATION_ID_AT)
+  } finally {
+    closeSync(file)
+  }
+  if (id.readUInt32BE() !== COPY_MARK) return
+  // SQLite keeps the log beside the file itself, not beside a link to it.
+  const real = realpathSync(path)
+  for (const suffix of ["-wal", "-shm"]) rmSync(real + suffix, { force: true })
+}
+
+/**
  * Opens (creating if needed) the gate's control database and applies pending migrations. Refuses
  * one from a newer eido before writing to it: an older gate would not read the settings that
  * replaced the ones it knows, so it could serve access the owner has since closed.
  */
 export function openControlDb(path: string): DatabaseSync {
+  dropStaleLog(path)
   const db = new DatabaseSync(path)
   const found = userVersion(db)
   if (found > MIGRATIONS.length) {

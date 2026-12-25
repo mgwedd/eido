@@ -24,6 +24,7 @@ import {
   syncTexts,
   text,
 } from "./connectors/messages/messages.test-support"
+import { ownerFetch, serveSignedIn } from "./api/session.test-support"
 import { markSentComplete } from "./connectors/mail/sent"
 import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
@@ -43,7 +44,6 @@ import {
   dataPlaneEnv,
   onDeviceSocketPath,
   runDataPlane,
-  serveDataPlane,
 } from "./main"
 import type { DataPlane } from "./main"
 
@@ -274,20 +274,19 @@ async function servePlane(env: Record<string, string>) {
     nextCursor: "{}",
   })
   markLookedThrough(plane.db, "a".repeat(64))
-  const api = await serveDataPlane(plane, config.api)
+  const api = await serveSignedIn(plane, config.api)
   const post = async (
     path: string,
     body: unknown,
     headers: Record<string, string> = {}
   ) => {
-    const response = await fetch(
-      `http://127.0.0.1:${String(api.port)}${path}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify(body),
-      }
-    )
+    // Signed in as the owner, unless the caller brings a cookie of its own.
+    const send = headers["cookie"] === undefined ? ownerFetch : fetch
+    const response = await send(`http://127.0.0.1:${String(api.port)}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    })
     const answer: unknown = await response.json()
     return { status: response.status, answer }
   }
@@ -296,7 +295,7 @@ async function servePlane(env: Record<string, string>) {
     ask: (headers?: Record<string, string>, rest: object = {}) =>
       post("/ask", { question: QUESTION, ...rest }, headers),
     get: async (path: string): Promise<unknown> =>
-      (await fetch(`http://127.0.0.1:${String(api.port)}${path}`)).json(),
+      (await ownerFetch(`http://127.0.0.1:${String(api.port)}${path}`)).json(),
     speak: () => post("/voice/turn", { transcript: QUESTION }),
     /** A new conversation's id. */
     create: async (): Promise<string> => {
@@ -679,12 +678,12 @@ describe("prepared replies", () => {
       nextCursor: "{}",
     })
     markSentComplete(db, "gmail")
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       plane.scheduleReplyObligations()
       await vi.waitFor(
         async () => {
-          const response = await fetch(
+          const response = await ownerFetch(
             `http://127.0.0.1:${String(api.port)}/replies/prepared`
           )
           expect(await response.json()).toMatchObject({
@@ -734,12 +733,12 @@ describe("prepared replies", () => {
         "Can you bring the ladder?"
       ),
     ])
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       plane.scheduleReplyObligations()
       await vi.waitFor(
         async () => {
-          const response = await fetch(
+          const response = await ownerFetch(
             `http://127.0.0.1:${String(api.port)}/replies/prepared`
           )
           expect(await response.json()).toMatchObject({

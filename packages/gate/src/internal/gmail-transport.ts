@@ -10,6 +10,7 @@ import {
   GMAIL_WRITERS,
 } from "./gmail-writers"
 import type { ConnectorProbe } from "./connector-connect"
+import type { ConversationCheck } from "./conversation"
 import { recordConnectorAccountEmail } from "./connector-health"
 import { takeDailyRequest } from "./connector-quota"
 import { getPinnedManifest } from "./connectors"
@@ -25,6 +26,7 @@ import type { UpstreamResult, WriteRequest, WriteTransport } from "./executor"
 import { readsAsWritten } from "./mail-read-back"
 import {
   neverConnected,
+  NothingSentError,
   sendOutcomeUnknown,
   sentFromApproved,
 } from "./mail-send"
@@ -38,8 +40,9 @@ import type { Vault } from "./vault/vault"
 // archive) it reads each message's labels, which batchModify's empty answer cannot give (#223),
 // and reports them in the result so the writer can build the undo.
 
-/** Pinned shape of the one read this transport makes: users.messages.get, labels only. */
+/** Pinned shapes of the reads this transport makes of a message and of a thread. */
 const MESSAGE_PATH_PATTERN = "/gmail/v1/users/me/messages/{id}"
+const THREAD_PATH_PATTERN = "/gmail/v1/users/me/threads/{id}"
 const PROFILE_PATH_PATTERN = "/gmail/v1/users/me/profile"
 const UNREAD = "UNREAD"
 
@@ -52,6 +55,8 @@ type Options = {
   now?: () => number
   random?: () => number
   sleep?: (ms: number) => Promise<void>
+  /** Told of each change Gmail took. */
+  onChanged?: () => void
 }
 
 const sleep = (ms: number): Promise<void> =>
@@ -61,13 +66,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 /**
- * The message read URL, built from a route the connector's pinned manifest declares on a read
+ * The read URL of a message or thread, built from a route the connector's pinned manifest declares on a read
  * operation. Never from the request: an unpinned or disabled connector has no route and fails.
  */
-function messageReadUrl(
+function itemReadUrl(
   db: DatabaseSync,
   connector: string,
-  messageId: string,
+  pattern: typeof MESSAGE_PATH_PATTERN | typeof THREAD_PATH_PATTERN,
+  id: string,
   format: "minimal" | "raw" = "minimal"
 ): string {
   const manifest = getPinnedManifest(db, connector)
@@ -78,22 +84,17 @@ function messageReadUrl(
         (route) =>
           route.host === GMAIL_HOST &&
           route.method === "GET" &&
-          route.pathPattern === MESSAGE_PATH_PATTERN
+          route.pathPattern === pattern
       )
   )
   const hostAllowed = (manifest?.egress.hosts ?? []).some(
     (entry) =>
       entry.host === GMAIL_HOST &&
       entry.methods.some((method) => method === "GET") &&
-      entry.pathPrefixes.some((prefix) =>
-        MESSAGE_PATH_PATTERN.startsWith(prefix)
-      )
+      entry.pathPrefixes.some((prefix) => pattern.startsWith(prefix))
   )
   if (!pinned || !hostAllowed) throw new Error("unpinned message read route")
-  const path = MESSAGE_PATH_PATTERN.replace(
-    "{id}",
-    encodeURIComponent(messageId)
-  )
+  const path = pattern.replace("{id}", encodeURIComponent(id))
   return `https://${GMAIL_HOST}${path}?format=${format}`
 }
 
@@ -121,6 +122,16 @@ function profileReadUrl(db: DatabaseSync, connector: string): string {
   return `https://${GMAIL_HOST}${PROFILE_PATH_PATTERN}`
 }
 
+/** A Gmail call that Gmail answered with a status that is no success. */
+class GmailStatusError extends Error {
+  readonly status: number
+  constructor(method: string, status: number) {
+    super(`gmail ${method} failed with ${String(status)}`)
+    this.name = "GmailStatusError"
+    this.status = status
+  }
+}
+
 /**
  * One Gmail call with the compose client. Every call to Google, a retry or a failed one included,
  * takes one request from the connector's daily budget; an empty budget stops the call, with no
@@ -134,7 +145,7 @@ async function call(
   options: Options,
   url: string,
   connector: string,
-  init: { method: string; body?: string; sends?: boolean }
+  init: { method: string; body?: string; sends?: boolean; signal?: AbortSignal }
 ): Promise<Response> {
   const send = options.fetch ?? fetch
   const now = options.now ?? Date.now
@@ -151,6 +162,7 @@ async function call(
             client: "write",
             clientId: options.clientId,
             ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+            ...(init.signal === undefined ? {} : { signal: init.signal }),
           },
           refreshToken
         ),
@@ -167,6 +179,7 @@ async function call(
           },
           ...(init.body === undefined ? {} : { body: init.body }),
           redirect: "manual",
+          ...(init.signal === undefined ? {} : { signal: init.signal }),
         }).catch((error: unknown) => {
           throw init.sends === true && !neverConnected(error)
             ? sendOutcomeUnknown("the connection to Gmail broke during a send")
@@ -177,7 +190,10 @@ async function call(
         return upstream
       },
     })
-    if (response.ok) return response
+    if (response.ok) {
+      if (init.method !== "GET") options.onChanged?.()
+      return response
+    }
     const body = response.status === 403 ? await response.text() : ""
     void response.body?.cancel().catch(() => undefined)
     if (isRateLimited(response.status, body) && retry < MAX_WRITE_RETRIES) {
@@ -195,7 +211,7 @@ async function call(
       throw sendOutcomeUnknown(
         `gmail send ended with ${String(response.status)}`
       )
-    throw new Error(`gmail ${init.method} failed with ${response.status}`)
+    throw new GmailStatusError(init.method, response.status)
   }
 }
 
@@ -209,7 +225,7 @@ async function labelsBefore(
   for (const id of messageIds) {
     const response = await call(
       options,
-      messageReadUrl(options.db, connector, id),
+      itemReadUrl(options.db, connector, MESSAGE_PATH_PATTERN, id),
       connector,
       { method: "GET" }
     )
@@ -352,7 +368,7 @@ async function originalMessage(
 ): Promise<OriginalMessage> {
   const response = await call(
     options,
-    messageReadUrl(options.db, connector, messageId, "raw"),
+    itemReadUrl(options.db, connector, MESSAGE_PATH_PATTERN, messageId, "raw"),
     connector,
     { method: "GET" }
   )
@@ -588,66 +604,165 @@ export function gmailProbe(options: Options): ConnectorProbe {
   }
 }
 
-export function gmailWriteTransport(options: Options): WriteTransport {
-  return async (request: WriteRequest): Promise<UpstreamResult> => {
-    if (
-      request.intentKind === "email.draft" ||
-      request.intentKind === "email.send"
-    )
-      return sendMail(options, request)
-    if (
-      request.intentKind === "email.reply" ||
-      request.intentKind === "email.forward"
-    )
-      return sendReplyOrForward(options, request)
-    const ids = await requestedIds(request)
-    const write = () =>
-      call(options, request.url, request.connector, {
-        method: request.method,
-        body: request.body,
-      })
-    switch (request.intentKind) {
-      case "email.markRead": {
-        const prior = await labelsBefore(options, request.connector, ids)
-        await write()
-        const previouslyUnread = ids.filter((id) => prior[id]?.includes(UNREAD))
-        return { upstreamRef: null, result: { previouslyUnread } }
+/** How long one read of a conversation may take: an approval waits for it. */
+const CONVERSATION_READ_MS = 10_000
+/** Labels of a thread's messages that nobody wrote to the others in it. */
+const NOT_WRITTEN = ["DRAFT", "TRASH", "SPAM"]
+
+/** One minimal read of a message or thread, which holds no body. The answer must be about `id`. */
+async function minimalRead(
+  options: Options,
+  pattern: typeof MESSAGE_PATH_PATTERN | typeof THREAD_PATH_PATTERN,
+  id: string
+): Promise<Record<string, unknown>> {
+  const response = await call(
+    options,
+    itemReadUrl(options.db, GMAIL_CONNECTOR, pattern, id),
+    GMAIL_CONNECTOR,
+    { method: "GET", signal: AbortSignal.timeout(CONVERSATION_READ_MS) }
+  )
+  const value: unknown = await response.json()
+  if (!isRecord(value) || value["id"] !== id)
+    throw new Error("Gmail answered about another item")
+  return value
+}
+
+/** Whether one message of a thread, as Gmail lists it, was written after `since`. */
+function writtenSince(
+  message: unknown,
+  threadId: string,
+  since: number
+): boolean {
+  const date = isRecord(message) ? message["internalDate"] : undefined
+  const labels = isRecord(message) ? (message["labelIds"] ?? []) : undefined
+  if (
+    !isRecord(message) ||
+    message["threadId"] !== threadId ||
+    typeof date !== "string" ||
+    !/^\d{1,15}$/.test(date) ||
+    !Array.isArray(labels) ||
+    !labels.every((label) => typeof label === "string")
+  )
+    throw new Error("unreadable Gmail thread")
+  return (
+    Number(date) > since && !labels.some((label) => NOT_WRITTEN.includes(label))
+  )
+}
+
+/**
+ * The check for a reply that goes out through Gmail, with the client that would send it. A message
+ * never changes its thread, so the thread's id is read once: a waiting reply is looked at every few
+ * minutes, and each read takes one request from the connector's daily budget. A message that is gone
+ * has not moved on: the send then says so itself.
+ */
+export function gmailConversation(options: Options): ConversationCheck {
+  const threads = new Map<string, string>()
+  return async (intent, since) => {
+    if (intent.kind !== "email.reply") throw new Error("not an email reply")
+    const { messageId } = intent.args
+    let threadId: unknown = threads.get(messageId)
+    if (threadId === undefined) {
+      try {
+        threadId = (
+          await minimalRead(options, MESSAGE_PATH_PATTERN, messageId)
+        )["threadId"]
+      } catch (error) {
+        if (error instanceof GmailStatusError && error.status === 404)
+          return false
+        throw error
       }
-      case "email.label":
-      case "email.archive":
-      case "email.trash": {
-        const priorLabels = await labelsBefore(options, request.connector, ids)
-        await write()
-        return { upstreamRef: null, result: { priorLabels } }
-      }
-      case "email.untrash": {
-        const body: unknown = JSON.parse(request.body)
-        if (!isRecord(body) || !Array.isArray(body["restores"]))
-          throw new Error("invalid Gmail untrash request")
-        for (const entry of body["restores"]) {
-          if (
-            !isRecord(entry) ||
-            typeof entry["messageId"] !== "string" ||
-            !Array.isArray(entry["labels"]) ||
-            !entry["labels"].every((label) => typeof label === "string")
-          )
-            throw new Error("invalid Gmail untrash request")
-          const labels = entry["labels"]
-          const wasTrashed = labels.includes("TRASH")
-          await call(options, request.url, request.connector, {
-            method: "POST",
-            body: JSON.stringify({
-              ids: [entry["messageId"]],
-              addLabelIds: labels,
-              ...(wasTrashed ? {} : { removeLabelIds: ["TRASH"] }),
-            }),
-          })
-        }
-        return { upstreamRef: null, result: {} }
-      }
-      default:
-        await write()
-        return { upstreamRef: null, result: {} }
     }
+    if (typeof threadId !== "string" || threadId === "")
+      throw new Error("Gmail message has no thread id")
+    threads.set(messageId, threadId)
+    const thread = await minimalRead(options, THREAD_PATH_PATTERN, threadId)
+    const messages = thread["messages"]
+    if (!Array.isArray(messages) || messages.length === 0)
+      throw new Error("unreadable Gmail thread")
+    // Every message is parsed before the answer, so an odd one is never passed over.
+    return messages
+      .map((message) => writtenSince(message, threadId, since))
+      .includes(true)
+  }
+}
+
+export function gmailWriteTransport(options: Options): WriteTransport {
+  return async (request) => {
+    let changed = false
+    try {
+      return await write(
+        { ...options, onChanged: () => (changed = true) },
+        request
+      )
+    } catch (error) {
+      throw neverConnected(error) && !changed
+        ? new NothingSentError(error)
+        : error
+    }
+  }
+}
+
+async function write(
+  options: Options,
+  request: WriteRequest
+): Promise<UpstreamResult> {
+  if (
+    request.intentKind === "email.draft" ||
+    request.intentKind === "email.send"
+  )
+    return sendMail(options, request)
+  if (
+    request.intentKind === "email.reply" ||
+    request.intentKind === "email.forward"
+  )
+    return sendReplyOrForward(options, request)
+  const ids = await requestedIds(request)
+  const send = () =>
+    call(options, request.url, request.connector, {
+      method: request.method,
+      body: request.body,
+    })
+  switch (request.intentKind) {
+    case "email.markRead": {
+      const prior = await labelsBefore(options, request.connector, ids)
+      await send()
+      const previouslyUnread = ids.filter((id) => prior[id]?.includes(UNREAD))
+      return { upstreamRef: null, result: { previouslyUnread } }
+    }
+    case "email.label":
+    case "email.archive":
+    case "email.trash": {
+      const priorLabels = await labelsBefore(options, request.connector, ids)
+      await send()
+      return { upstreamRef: null, result: { priorLabels } }
+    }
+    case "email.untrash": {
+      const body: unknown = JSON.parse(request.body)
+      if (!isRecord(body) || !Array.isArray(body["restores"]))
+        throw new Error("invalid Gmail untrash request")
+      for (const entry of body["restores"]) {
+        if (
+          !isRecord(entry) ||
+          typeof entry["messageId"] !== "string" ||
+          !Array.isArray(entry["labels"]) ||
+          !entry["labels"].every((label) => typeof label === "string")
+        )
+          throw new Error("invalid Gmail untrash request")
+        const labels = entry["labels"]
+        const wasTrashed = labels.includes("TRASH")
+        await call(options, request.url, request.connector, {
+          method: "POST",
+          body: JSON.stringify({
+            ids: [entry["messageId"]],
+            addLabelIds: labels,
+            ...(wasTrashed ? {} : { removeLabelIds: ["TRASH"] }),
+          }),
+        })
+      }
+      return { upstreamRef: null, result: {} }
+    }
+    default:
+      await send()
+      return { upstreamRef: null, result: {} }
   }
 }

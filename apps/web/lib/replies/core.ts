@@ -36,7 +36,8 @@ type Validate<T> = (
   input: unknown
 ) => { ok: true; value: T } | { ok: false; errors: unknown }
 
-async function call<T>(
+/** Asks core, and says why when there is no answer. */
+export async function call<T>(
   path: string,
   validate: Validate<T>,
   init: { method?: string; body?: unknown; signal?: AbortSignal } = {}
@@ -184,7 +185,7 @@ export const proposeArchive = (
   })
 
 /** What a refused step would have done. Sending and archiving also need the owner's signature. */
-type Undone = "sent" | "archived" | "saved" | "changed"
+type Undone = "sent" | "archived" | "moved" | "saved" | "changed"
 
 /** The line for something core or the gate did not take. */
 export function refusalText(reason: Refusal, undone: Undone): string {
