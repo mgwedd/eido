@@ -132,6 +132,43 @@ describe("one item of the password notice", () => {
     }
   )
 
+  test.each([
+    ["the text says it is in the title", "The password is in the subject."],
+    ["the text says it stands above", "Use the password above."],
+    [
+      "only the end of a long text says what it is",
+      `${"Notes about the cabin. ".repeat(1000)}The password is ${SECRET}.`,
+    ],
+  ])("gives no title when %s", async (_when, body) => {
+    await found({ id: "a", subject: `Password ${SECRET}`, body })
+    expect((await notice("a")).items[0]).not.toHaveProperty("title")
+    const list = await handled("GET", `/documents?ids=${sha("a")}`)
+    expect(list.body).toMatchObject({ documents: [{ name: null }] })
+  })
+
+  test("the owner's own long note keeps its name", async () => {
+    const body = `${"Notes about the cabin. ".repeat(1000)}\npassword: ${SECRET}`
+    ingestBatch(db, {
+      connector: "files",
+      stream: "notes",
+      documents: [
+        {
+          sha256: sha("note"),
+          source: "files",
+          sourceRef: "cabin.md",
+          mime: "text/markdown",
+          entityId: fixture.property.id,
+          title: "cabin.md",
+          body,
+        },
+      ],
+      heads: [{ source: "files", sourceRef: "cabin.md", sha256: sha("note") }],
+      nextCursor: "1",
+    })
+    await find()
+    expect((await notice("note")).items[0]?.title).toBe("cabin.md")
+  })
+
   test("a title without the password is shown as it is", async () => {
     await found({ id: "a", subject: "The wifi password" })
     expect((await notice("a")).items[0]?.title).toBe("The wifi password")
@@ -277,6 +314,45 @@ describe("POST /password-notice/tidy", () => {
       intent: { args: { messageIds: ["a"] } },
       sources: { documentIds: [sha("a")] },
     })
+  })
+
+  test("invariant: the mail it came with does not name the password either", async () => {
+    await found({ id: "a", body: "Attached.", subject: `Cabin ${SECRET}` })
+    addDocs(db, [
+      {
+        sha256: sha("file"),
+        source: "gmail",
+        sourceRef: "a#1",
+        mime: "text/plain",
+        entityId: fixture.property.id,
+        title: "codes.txt",
+        body: `password: ${SECRET}`,
+        headers: { attachmentOf: "a" },
+      },
+      {
+        sha256: sha("other"),
+        source: "gmail",
+        sourceRef: "a#2",
+        mime: "text/plain",
+        entityId: fixture.property.id,
+        title: `${SECRET}.txt`,
+        body: "The map.",
+        headers: { attachmentOf: "a" },
+      },
+    ])
+    await find()
+    const list = await handled(
+      "GET",
+      `/documents?ids=${["a", "file", "other"].map(sha).join(",")}`
+    )
+    expect(JSON.stringify(list.body)).toContain("Cabin [hidden]")
+    expect(JSON.stringify(list.body)).not.toContain(SECRET)
+    db.prepare(
+      `INSERT INTO links (src, dst, kind, confidence, origin) VALUES (?, ?, 'attachment_of', 1, 'header:attachment-of')`
+    ).run(`doc:${sha("file")}`, `doc:${sha("a")}`)
+    const one = await handled("GET", `/documents/${sha("file")}`)
+    expect(one.body).toMatchObject({ linked: { documents: [{}] } })
+    expect(JSON.stringify(one.body)).toContain("Cabin [hidden]")
   })
 
   test("invariant: proposes nothing for mail no password was found in", async () => {

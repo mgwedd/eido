@@ -108,7 +108,8 @@ export function usePasswordNotice() {
     })
     return () => controller.abort()
   }, [attempt])
-  useRefreshOnReturn(() => setAttempt((n) => n + 1), { paused: busy })
+  const retry = () => setAttempt((n) => n + 1)
+  useRefreshOnReturn(retry, { paused: busy })
   const onAnswer = (answer: Answer) => {
     // A read from before the answer must not bring back the notice as it was.
     reading.current?.abort()
@@ -119,7 +120,7 @@ export function usePasswordNotice() {
       if (next !== undefined) setNotice(next)
     })
   }
-  return { notice, unread, failed, busy, onAnswer }
+  return { notice, unread, retry, failed, busy, onAnswer }
 }
 
 /** The notice on My day. */

@@ -17,7 +17,7 @@ import { InfoTip } from "@/components/info-tip"
 import { RemindersOff, usePasswordNotice } from "@/components/password-notice"
 import { Note } from "@/components/replies/parts"
 import { useOpenThing } from "@/components/things/context"
-import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { Dot, Rest, ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { formatDocumentDate } from "@/lib/documents"
 import {
@@ -407,7 +407,7 @@ export function MovePassword({ id }: { id: string }) {
 
 /** Every password eido found written down, and the manager to move them to. */
 export function PasswordsFound() {
-  const { notice, unread, failed, busy, onAnswer } = usePasswordNotice()
+  const { notice, unread, retry, failed, busy, onAnswer } = usePasswordNotice()
   const hidden = notice === null ? 0 : notice.count - notice.items.length
   return (
     <div className="flex flex-col gap-4">
@@ -423,17 +423,17 @@ export function PasswordsFound() {
       </div>
       {notice === null ? (
         unread ? (
-          <Note alert>What eido found could not be read.</Note>
+          <ReadProblem
+            text="What eido found could not be read."
+            onRetry={retry}
+          />
         ) : (
           <Loading />
         )
       ) : notice.off ? (
         <RemindersOff failed={failed} busy={busy} onAnswer={onAnswer} />
       ) : notice.count === 0 ? (
-        <ThingRow
-          mark={<Dot mark="so" />}
-          title="No written-down password waits for you"
-        />
+        <Rest>No written-down password waits for you</Rest>
       ) : (
         <>
           <ThingRows>

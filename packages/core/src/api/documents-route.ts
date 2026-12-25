@@ -633,7 +633,7 @@ function linkedFor(
       .all(sha256, sha256, sha256) as Array<Record<string, unknown>>
   ).map((r) => ({
     sha256: String(r["sha256"]),
-    name: typeof r["name"] === "string" ? r["name"] : null,
+    name: documentName(db, String(r["sha256"]), nullableText(r, "name")),
     source: String(r["source"]),
   }))
 
