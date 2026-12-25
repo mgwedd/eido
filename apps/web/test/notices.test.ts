@@ -44,7 +44,7 @@ test("an update that did not go in is told once", () => {
 
 test("what stops eido, with how much else is wrong", () => {
   expect(notices(stopped, update({ last: last() }))).toEqual({
-    text: "Example mail: It is down. (1 more)",
+    text: "It is down. (1 more)",
     thing: "health",
     mark: "stopped",
   })
@@ -77,7 +77,7 @@ test("after an update: what to look at, else that it is in", () => {
 
 test("then what is broken, a newer version, and what is left to set up", () => {
   expect(notices(warned, update({ offer: offer() }))?.text).toBe(
-    "Example mail: The bridge is not running."
+    "The bridge is not running."
   )
   expect(notices(fresh, update({ offer: offer() }))).toEqual({
     text: "A newer eido is ready",
