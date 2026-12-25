@@ -595,12 +595,13 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
         "claude",
         "2000-01-01T00:00:00.000Z"
       )
-    const theirs = edit(by("See you at ten").intentId, "See you at noon")
+    const first = by("See you at ten").intentId
+    const theirs = edit(first, "See you at noon")
     expect(by("See you at noon")).not.toHaveProperty("duplicate")
-    // Put back as it was, it is what the party itself proposed.
+    // Put back as it was, it is what the party itself proposed, by the id it has.
     const back = edit(theirs, "See you at ten")
     expect(by("See you at ten")).toMatchObject({
-      intentId: back,
+      intentId: first,
       duplicate: true,
     })
     transition(s.db, edit(back, "See you at one"), "approved", "approver")

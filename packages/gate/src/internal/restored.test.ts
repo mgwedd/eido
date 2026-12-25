@@ -2,7 +2,15 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 import { verifyChain } from "./audit"
 import { COPY_MARK, openControlDb } from "./control-db"
 import {
@@ -76,6 +84,22 @@ describe("invariant: a restored backup never lets something run twice", () => {
       reason: "restored",
     })
     expect(verifyChain(db).ok).toBe(true)
+  })
+
+  it("says so too of what is long over by the time it is put back", () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    onTestFinished(() => void vi.useRealTimers())
+    openRules(s.db, 1)
+    const asked = waiting("email.send", "claude")
+    const approved = waiting("things.complete_todo", "claude")
+    decidePending(s.db, approved, "approved", "approver")
+    const db = restore()
+    vi.setSystemTime(Date.now() + 60 * 86_400_000)
+    expect(settleRestored(db)).toBe(2)
+    for (const id of [asked, approved])
+      expect(remoteIntentStatus(db, id, "claude")).toMatchObject({
+        reason: "restored",
+      })
   })
 
   it("keeps what is over, what may be running, and a field the owner answered", () => {

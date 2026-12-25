@@ -272,7 +272,7 @@ describe("a bill that looks paid in the morning brief", () => {
       windowEnd: "2026-11-01T07:00:00.000Z",
       skipped: 0,
     },
-    coverageLine: "Read 1 new message.",
+    coverageLine: "Looked through 1 new message.",
   }
   const links = () =>
     [...container.querySelectorAll("a[href^='/?open=bills']")].map(

@@ -68,6 +68,7 @@ import { LedgerError } from "../ledger/errors"
 import { ProfileError } from "../profile/errors"
 import type { ProfileErrorCode } from "../profile/errors"
 import type { ProfileStore } from "../profile/store"
+import { ownersTimezone } from "../profile/timezone"
 import type { ConversationStore } from "../conversation/store"
 import {
   CONVERSATION_SEARCH_PATH,
@@ -153,6 +154,12 @@ import {
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
+import {
+  CLEAN_NAMES_BODY_BYTES,
+  CLEAN_NAMES_PATH,
+  cleanNamesRoute,
+} from "./clean-names-route"
+import type { CleanNamer } from "./clean-names-route"
 import { VOICE_TURN_PATH, voiceTurnRoute } from "./voice-turn-route"
 import type { VoiceTurner } from "./voice-turn-route"
 
@@ -266,6 +273,8 @@ export interface ApiDeps {
    * task kind. When absent (no model configured), `/voice/turn` is not served.
    */
   voiceTurn?: VoiceTurner
+  /** Looks for the names in a text the owner is cleaning. Absent: `/clean/names` is not served. */
+  cleanNames?: CleanNamer
   /** Route-level events (`voice.turn` outcome). Absent: nothing is logged here. */
   log?: Logger
 }
@@ -771,6 +780,18 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       })
     }
 
+    if (path === CLEAN_NAMES_PATH && deps.cleanNames !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const result = await cleanNamesRoute(
+        deps.cleanNames,
+        await readJson(request, CLEAN_NAMES_BODY_BYTES)
+      )
+      if (result.ok) return json(result.body)
+      return failure("invalid", "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
+    }
+
     if (path === ACCESS_TRY_PATH) {
       if (method !== "POST") return notAllowed("POST")
       const validation = validateAccessTryRequest(
@@ -1176,7 +1197,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
     if (path === TODAY_EVENTS_PATH && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const timezone = await ownersTimezone(profile)
       // Health is context, not the answer: when the gate cannot report it the events still show.
       let connectors: GateConnectorHealth["connectors"] = []
       try {
@@ -1208,7 +1229,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
     if (path === MAIL_PATH && deps.mail !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const timezone = await ownersTimezone(profile)
       const result = await mailListRoute(
         deps.mail,
         url.searchParams,

@@ -9,7 +9,8 @@ import {
   wordsHeld,
 } from "@eido/schemas"
 import type { AccessDecision, GateAssistantAskAnswer } from "@eido/schemas"
-import type { AskAccess, SearchPlan, SourceView } from "../ask/types"
+import type { AskAccess, SourceView } from "../ask/types"
+import { inPeriod } from "../index/search"
 import { sourcesOf } from "./areas"
 import { factsOf } from "./facts"
 import { judgedUnit } from "./model"
@@ -41,14 +42,6 @@ export interface AskSources {
   /** The items behind these documents, as facts for the gate. */
   used: (documents: readonly string[]) => UsedSource[]
 }
-
-/** Whether a document is of the time a question asks about. One with no date is of none. */
-const inTime = (
-  { occurredAt }: Candidate,
-  { after, before }: Pick<SearchPlan, "after" | "before">
-): boolean =>
-  (after === undefined || (occurredAt !== undefined && occurredAt >= after)) &&
-  (before === undefined || (occurredAt !== undefined && occurredAt < before))
 
 export function createAskSources(deps: {
   db: DatabaseSync
@@ -198,11 +191,11 @@ export function createAskSources(deps: {
     sources: ACCESS_AREAS.filter(
       (area) => widest(layers, area, party).see >= ANSWER_FROM
     ).flatMap(sourcesOf),
-    async search(plan, enough) {
+    async search(query, enough) {
       const answer = await onStep(
         deps.signal,
         async (over) => {
-          const words = [...new Set(tokenize(plan.terms.join(" ")))]
+          const words = [...new Set(tokenize(query.terms.join(" ")))]
           const { found, spelled } = reader.candidates(words, access.sources)
           const byItem = new Map<string, Open | undefined>()
           const hits: { candidate: Candidate; open: Open }[] = []
@@ -221,7 +214,7 @@ export function createAskSources(deps: {
             if (
               open === undefined ||
               // Whoever is not given a date cannot find it by asking for one either.
-              (open.view.when && !inTime(candidate, plan)) ||
+              (open.view.when && !inPeriod(candidate.occurredAt, query)) ||
               fitOf(candidate.sha256, open, words) === undefined
             )
               continue

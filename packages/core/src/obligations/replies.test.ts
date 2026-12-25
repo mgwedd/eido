@@ -17,7 +17,7 @@ import {
 import type { RepliesConfig } from "./replies"
 
 let fixture: LedgerFixture
-let cfg: RepliesConfig
+let cfg: RepliesConfig & { timezone: string }
 const own = "owner@example.com"
 const other = "partner@example.com"
 const at = (day: number): string =>
@@ -28,6 +28,7 @@ beforeEach(async () => {
   markSentComplete(fixture.db, "gmail")
   markSentComplete(fixture.db, "proton")
   cfg = {
+    timezone: "Etc/UTC",
     db: fixture.db,
     me: [own, "alias@example.com"],
     repliesOwed: { afterDays: 2 },
@@ -112,6 +113,22 @@ const run = (day: number) =>
   syncReplyObligations(new Date(Date.UTC(2026, 0, day)), cfg)
 
 describe("reply obligations", () => {
+  test("a reply is due on the owner's day, not the UTC one", async () => {
+    // 8 PM on January 1 in New York, with two days to answer.
+    mail({
+      id: "evening",
+      at: "2026-01-02T01:00:00.000Z",
+      from: other,
+      to: [own],
+      body: "Can you confirm?",
+    })
+    cfg = { ...cfg, timezone: "America/New_York" }
+    await run(5)
+    expect(fixture.db.prepare("SELECT due_at FROM obligations").all()).toEqual([
+      { due_at: "2026-01-03" },
+    ])
+  })
+
   // Core runs this over the whole mailbox on its only thread: work per mail blocks every sync.
   test("runs the same statements for a tracked mailbox of any size", async () => {
     const statements = async (): Promise<number> => {

@@ -1929,7 +1929,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     areas: "status",
     title: "Proposal status",
     description:
-      "What became of proposals you made, by proposalId: pending (waits for the owner), approved (not finished), executed, rejected, failed or lapsed, with a reason code when there is one. A proposal lapses when the owner does not decide it in time: a reply after two days or once anyone writes in the conversation, a calendar change once the event begins, other email after a week, anything else after two weeks. Nothing was done then. lapsesAt says when one that waits will lapse on its own, except for a change to an event that is there already. edited means the owner changed it before deciding; the state is the changed one's. An id this connector did not propose reads as unknown. No content.",
+      "What became of proposals you made, by proposalId: pending (waits for the owner), approved (not finished), executed, rejected, failed or lapsed, with a reason code when there is one. A proposal lapses when the owner does not decide it in time: a reply after two days or once anyone writes in the conversation, a calendar change once the event begins or after four weeks, other email after a week, anything else after two weeks. Nothing was done then. lapsesAt says when one that waits will lapse on its own, except for a change to an event that is there already. edited means the owner changed it before deciding; the state is the changed one's. An id this connector did not propose reads as unknown. No content.",
     inputSchema: {
       type: "object",
       properties: {

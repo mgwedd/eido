@@ -1,6 +1,11 @@
 import type { AssistantSetting } from "@eido/schemas"
 import type { Log } from "../http"
-import { INTERNAL_ERROR, TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
+import {
+  INTERNAL_ERROR,
+  TOOLS_LIST_CHANGED,
+  UNFINISHED_CALL,
+  type JsonRpcResponse,
+} from "./mcp"
 
 // The gate's one outbound link to the remote assistant relay (#1186, ADR 0018). The relay runs
 // in its own container on this Mac and publishes its agent port on loopback only; the gate
@@ -9,6 +14,10 @@ import { INTERNAL_ERROR, TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 // relay never reaches the gate: it can only queue messages for the gate to answer. The agent
 // token stays in the gate's vault and only ever goes to the loopback address
 // `parseAssistantSetting` allows.
+//
+// An answer the relay did not take for a reason that may pass is posted again, as the relay's
+// own client does. Only the post is repeated, never the call: the relay takes the first answer to
+// a call and ignores any other, so one that arrived although its post failed does no harm.
 //
 // Each time it connects, after the gate starts or after the relay was out of reach, and whenever
 // the tools on offer change (the owner's access rules changed, ADR 0023), it tells the relay
@@ -19,6 +28,11 @@ import { INTERNAL_ERROR, TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 export const POLL_WAIT_SECONDS = 25
 const POLL_TIMEOUT_MS = (POLL_WAIT_SECONDS + 10) * 1000
 const DELIVER_TIMEOUT_MS = 10_000
+/** Posts of one answer in all, and the wait before the second, which doubles after that. */
+const DELIVER_TRIES = 3
+const DELIVER_RETRY_MS = 250
+/** The relay answers a call itself after this long, and ignores the answer that comes later. */
+const RELAY_CALL_MS = 60_000
 /** Under the gateway's 10 s grace, so eido's tools stay listed across a relay restart. */
 const MAX_BACKOFF_MS = 5_000
 /** How long to wait before looking for a token again when none is stored yet. */
@@ -51,15 +65,13 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
       resolve()
       return
     }
-    const timer = setTimeout(resolve, ms)
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer)
-        resolve()
-      },
-      { once: true }
-    )
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener("abort", done)
   })
 }
 
@@ -84,6 +96,9 @@ function withTimeout(signal: AbortSignal, ms: number): AbortSignal {
 }
 
 type Told = { announced: boolean; sending: boolean; tools: string }
+
+/** Why the relay did not take a post: `mayPass` when the same post could still go through. */
+type NotTaken = { mayPass: boolean; fields: Record<string, string> }
 
 const untold = (): Told => ({ announced: false, sending: false, tools: "" })
 
@@ -117,26 +132,32 @@ export function startAssistantAgent(
     options.onLink?.(up)
   }
 
-  const deliver = async (
+  /** Posts once; undefined when the relay took it. */
+  const post = async (
     token: string,
-    replies: ReadonlyArray<JsonRpcResponse | typeof TOOLS_LIST_CHANGED>
-  ): Promise<boolean> => {
-    const response = await fetchImpl(`${base}/agent/deliver`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(replies),
-      // A redirect would carry the token and what the owner's rules gave out to another address.
-      redirect: "error",
-      signal: withTimeout(abort.signal, DELIVER_TIMEOUT_MS),
-    })
-    if (!response.ok)
-      options.log("assistant.deliver_failed", {
-        status: String(response.status),
+    body: string
+  ): Promise<NotTaken | undefined> => {
+    try {
+      const { ok, status } = await fetchImpl(`${base}/agent/deliver`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body,
+        // A redirect would carry the token and what the owner's rules gave out to another address.
+        redirect: "error",
+        signal: withTimeout(abort.signal, DELIVER_TIMEOUT_MS),
       })
-    return response.ok
+      return ok
+        ? undefined
+        : {
+            mayPass: status === 429 || status >= 500,
+            fields: { status: String(status) },
+          }
+    } catch (error) {
+      return { mayPass: true, fields: { reason: reason(error) } }
+    }
   }
 
   /** The reply for one message; a handler that throws answers that id alone with an error. */
@@ -155,15 +176,32 @@ export function startAssistantAgent(
             id,
             error: {
               code: INTERNAL_ERROR,
-              message: "eido could not answer that call",
+              message: UNFINISHED_CALL,
             },
           }
     }
   }
 
-  const answer = async (token: string, message: unknown) => {
+  /** Runs a message once and posts its answer, again if need be until the relay stops waiting. */
+  const answer = async (token: string, message: unknown, until: number) => {
     const reply = await replyTo(message)
-    if (reply !== undefined) await deliver(token, [reply])
+    if (reply === undefined) return
+    const body = JSON.stringify([reply])
+    let wait = DELIVER_RETRY_MS
+    for (let tries = 1; !abort.signal.aborted; tries += 1) {
+      const notTaken = await post(token, body)
+      if (notTaken === undefined || abort.signal.aborted) return
+      if (
+        !notTaken.mayPass ||
+        tries === DELIVER_TRIES ||
+        Date.now() + wait >= until
+      ) {
+        options.log("assistant.deliver_failed", notTaken.fields)
+        return
+      }
+      await sleep(wait, abort.signal)
+      wait *= 2
+    }
   }
 
   /** Tells the relay the list changed; only a delivery it accepts counts, else the next poll retries. */
@@ -173,16 +211,14 @@ export function startAssistantAgent(
     tools: string | undefined
   ) => {
     told.sending = true
-    try {
-      if (await deliver(token, [TOOLS_LIST_CHANGED])) {
-        told.announced = true
-        if (tools !== undefined) told.tools = tools
-      }
-    } catch (error) {
-      options.log("assistant.announce_failed", { reason: reason(error) })
-    } finally {
-      told.sending = false
+    const notTaken = await post(token, JSON.stringify([TOOLS_LIST_CHANGED]))
+    told.sending = false
+    if (notTaken !== undefined) {
+      options.log("assistant.announce_failed", notTaken.fields)
+      return
     }
+    told.announced = true
+    if (tools !== undefined) told.tools = tools
   }
 
   const loop = async () => {
@@ -236,9 +272,10 @@ export function startAssistantAgent(
         if (response.status === 204) continue
         const body: unknown = await response.json()
         if (!Array.isArray(body)) throw new Error("poll body is not a list")
+        const until = Date.now() + RELAY_CALL_MS
         // Answer in the background so the next poll is not held up by a slow read.
         for (const message of body) {
-          void answer(token, message).catch((error: unknown) => {
+          void answer(token, message, until).catch((error: unknown) => {
             options.log("assistant.answer_failed", { reason: reason(error) })
           })
         }

@@ -752,19 +752,25 @@ export function answersSince(db: DatabaseSync, intentId: string): number {
 
 /** Whether an intent of this kind lapses when an event begins, and whether it makes that event. */
 const LIFETIMES: Readonly<Record<string, Lifetime | undefined>> = KIND_LIFETIME
-const hasEventTime = (kind: string): boolean => LIFETIMES[kind]?.event === true
+const hasEventTime = (kind: string): boolean =>
+  LIFETIMES[kind]?.event !== undefined
 const createsEvent = (kind: string): boolean =>
   kind === "calendar.create" || kind === "apple.event_create"
 
 const DAY_MS = 86_400_000
-const LAPSED_AS_IT_HAPPENED = "('lapsed_event_began', 'lapsed_moved_on')"
+const LAPSED_AS_IT_HAPPENED =
+  "('lapsed_event_began', 'lapsed_moved_on', 'lapsed_waited')"
+/** Whether the last that is noted of an intent is such a lapse, in SQL. */
+const LAST_LAPSED = `EXISTS (
+  SELECT 1 FROM intent_events e WHERE e.intent_id = intents.id AND e.reason IN ${LAPSED_AS_IT_HAPPENED}
+    AND e.audit_seq = (SELECT MAX(audit_seq) FROM intent_events WHERE intent_id = intents.id))`
 
 /**
  * What a party that is not shown when things happen is told of an intent that lapsed as something
- * did: that it stands as it did before, until its days are over, and only then that it lapsed. Its
- * end would tell the time otherwise. An event can be further off than the days last, so they are
- * counted again until they reach past it. Undefined for one that did not lapse so, and, with `own`,
- * for one whose time the party gave itself.
+ * did: that it stands as it did before, until the most days its kind may wait are over, and only then
+ * that it lapsed. Its end would tell the time otherwise, and so would one that depends in any way on
+ * the event. Undefined for one that did not lapse so, and, with `own`, for one whose time the party
+ * gave itself.
  */
 function lapseUntold(
   db: DatabaseSync,
@@ -773,21 +779,25 @@ function lapseUntold(
 ): { state: IntentState; until: number; reason: GateLapseReason } | undefined {
   const row = db
     .prepare(
-      `SELECT i.kind, i.created_at, i.tier, e.from_state, e.reason, a.ts
-       FROM intents i JOIN intent_events e ON e.intent_id = i.id JOIN audit_log a ON a.seq = e.audit_seq
+      `SELECT i.kind, i.created_at, i.tier, e.from_state, e.reason
+       FROM intents i JOIN intent_events e ON e.intent_id = i.id
        WHERE i.id = ? AND e.reason IN ${LAPSED_AS_IT_HAPPENED}
          AND e.audit_seq = (SELECT MAX(audit_seq) FROM intent_events WHERE intent_id = i.id)`
     )
     .get(intentId)
-  if (row === undefined || (own && row["reason"] === "lapsed_event_began"))
+  if (row === undefined) return undefined
+  const lifetime = LIFETIMES[String(row["kind"])]
+  if (
+    lifetime === undefined ||
+    (row["reason"] !== "lapsed_moved_on" && (own || !lifetime.event))
+  )
     return undefined
   const state = toState(row["from_state"])
-  const made = Date.parse(String(row["created_at"]))
-  const lasts = (LIFETIMES[String(row["kind"])]?.days ?? 1) * DAY_MS
-  const times = Math.ceil((Date.parse(String(row["ts"])) - made) / lasts)
   const waited = {
     state,
-    until: made + Math.max(1, times) * lasts,
+    until:
+      Date.parse(String(row["created_at"])) +
+      (lifetime.event?.most ?? lifetime.days) * DAY_MS,
     reason: "lapsed_waited" as const,
   }
   if (state !== "approved" || row["tier"] !== "approval") return waited
@@ -801,6 +811,58 @@ function lapseUntold(
   return until < waited.until
     ? { state, until, reason: "lapsed_approval_old" }
     : waited
+}
+
+/** Whether a party is shown when what a step is about happens, by the rules as they are. */
+const showsWhen = (db: DatabaseSync, party: string, intent: Intent): boolean =>
+  datesShown(readStep(stepRules(db), party, intent))
+
+/**
+ * Notes on each proposal whose party was not told yet that it lapsed what now ends those that still
+ * wait. Without it, the ones that go on as if nothing happened would be the ones that had lapsed.
+ * What is over by now lapses first, so that this ends none of those either. `reasonFor` says why one
+ * ends, or nothing.
+ */
+export function endUntold(
+  db: DatabaseSync,
+  now: number,
+  reasonFor: (id: string, intent: Intent, party: string) => string | undefined
+): void {
+  expireAllLapsed(db, now)
+  const rows = db
+    .prepare(
+      `SELECT id, state, payload_hash FROM intents
+       WHERE state IN ('rejected', 'failed') AND ${LAST_LAPSED}`
+    )
+    .all()
+  for (const row of rows) {
+    const id = String(row["id"])
+    const intent = storedPayload(db, id)
+    const party = partyOf(db, id)
+    if (intent === undefined) continue
+    // One of eido's own is counted for others, who may not be shown its time.
+    const knows = party !== EIDO
+    if (knows && showsWhen(db, party, intent)) continue
+    const untold = lapseUntold(db, id, knows && gaveTime(db, id, intent.kind))
+    if (untold === undefined || now >= untold.until) continue
+    const reason = reasonFor(id, intent, party)
+    if (reason === undefined) continue
+    const state = toState(row["state"])
+    record(db, {
+      intentId: id,
+      from: state,
+      to: state,
+      actor: "system",
+      reason,
+      action: "intent.transition",
+      detailHash: transitionDetail(
+        state,
+        state,
+        reason,
+        String(row["payload_hash"])
+      ),
+    })
+  }
 }
 
 /** What became of an intent, for whoever proposed it. */
@@ -832,12 +894,19 @@ export function remoteIntentStatus(
   expireLapsed(db, id, now)
   const intent = stored(db, id)
   if (intent === undefined) return undefined
+  const payload = storedPayload(db, id)
+  const when = payload !== undefined && dated(payload)
   // When an event begins is told by the tools that read it, as far as the owner opened it. So of a
   // change to one, or of a time the owner chose, neither the time nor the reason is said here.
   const ownTime =
     !hasEventTime(intent.kind) || (createsEvent(intent.kind) && !edited)
+  // One that answers a conversation would show by a later time that it was put up again.
   const lapse =
-    intent.state === "pending" && ownTime ? lapseFor(db, id) : undefined
+    intent.state === "pending" &&
+    ownTime &&
+    (when || LIFETIMES[intent.kind]?.conversation !== true)
+      ? lapseFor(db, id)
+      : undefined
   const last = db
     .prepare(
       "SELECT reason FROM intent_events WHERE intent_id = ? ORDER BY audit_seq DESC LIMIT 1"
@@ -845,17 +914,11 @@ export function remoteIntentStatus(
     .get(id)
   const stated = optionalText(last?.["reason"])
   const untold = lapseUntold(db, id, ownTime)
-  const payload = untold === undefined ? undefined : storedPayload(db, id)
-  if (untold !== undefined && (payload === undefined || !dated(payload))) {
+  if (untold !== undefined && !when) {
     const { state, until, reason } = untold
     return {
       ...(now < until
-        ? {
-            state,
-            ...(ownTime && state === "pending"
-              ? { lapsesAt: new Date(until).toISOString() }
-              : {}),
-          }
+        ? { state }
         : { state: "lapsed", ...(ownTime ? { reason } : {}) }),
       ...(edited ? { edited: true as const } : {}),
     }
@@ -914,6 +977,34 @@ const isSameProposal = (intent: Intent) => {
   return (row: Record<string, unknown>) => same(row["payload_json"])
 }
 
+/** The intent this one came from, by the owner's edits and what they put up again, and whether any was an edit. */
+function chainOf(
+  db: DatabaseSync,
+  intentId: string
+): { first: string; edited: boolean } {
+  const row = db
+    .prepare(
+      `WITH RECURSIVE before (id, edited_from) AS (
+         SELECT id, edited_from FROM intents WHERE id = ?
+         UNION SELECT i.id, i.edited_from FROM before b
+           LEFT JOIN altered_resends r ON r.intent_id = b.id
+           JOIN intents i ON i.id = COALESCE(b.edited_from, r.original_id))
+       SELECT (SELECT id FROM before WHERE edited_from IS NULL
+           AND id NOT IN (SELECT intent_id FROM altered_resends)) AS first,
+         EXISTS (SELECT 1 FROM before b JOIN intent_events e ON e.intent_id = b.id
+           WHERE e.from_state IS NULL AND e.reason = '${EDITED}') AS edited`
+    )
+    .get(intentId)
+  return {
+    first: String(row?.["first"] ?? intentId),
+    edited: row?.["edited"] === 1,
+  }
+}
+
+/** Whether the party gave the event its time itself: it made the event, and the owner changed nothing. */
+const gaveTime = (db: DatabaseSync, intentId: string, kind: string): boolean =>
+  createsEvent(kind) && !chainOf(db, intentId).edited
+
 /**
  * Whether what the party first proposed, before any edit of the owner's, is this same proposal. An
  * edit holds the owner's words, and nobody is told them, not even that a guess at them was right.
@@ -923,22 +1014,20 @@ function firstAlike(
   intentId: string,
   same: (row: Record<string, unknown>) => boolean
 ): boolean {
+  // What was altered holds other words since. The one put up again in its place has those approved.
   const first = db
     .prepare(
-      `WITH RECURSIVE before (id, edited_from, payload_json) AS (
-         SELECT id, edited_from, payload_json FROM intents WHERE id = ?
-         UNION SELECT i.id, i.edited_from, i.payload_json
-           FROM intents i JOIN before b ON i.id = b.edited_from)
-       SELECT payload_json FROM before WHERE edited_from IS NULL`
+      `WITH RECURSIVE again (id) AS (
+         SELECT ? UNION SELECT r.intent_id FROM again a JOIN altered_resends r ON r.original_id = a.id)
+       SELECT i.payload_json FROM again a JOIN intents i ON i.id = a.id
+       WHERE NOT EXISTS (SELECT 1 FROM altered_resends r WHERE r.original_id = a.id)`
     )
-    .get(intentId)
+    .get(chainOf(db, intentId).first)
   return first !== undefined && same(first)
 }
 
 /** Those that ended as something happened and became no other, which some parties are told still wait. */
-const ENDED_AS_IT_HAPPENED = `state = 'rejected' AND EXISTS (
-    SELECT 1 FROM intent_events e
-    WHERE e.intent_id = intents.id AND e.to_state = 'rejected' AND e.reason IN ${LAPSED_AS_IT_HAPPENED})
+const ENDED_AS_IT_HAPPENED = `state = 'rejected' AND ${LAST_LAPSED}
   AND NOT EXISTS (SELECT 1 FROM intents n WHERE n.edited_from = intents.id)`
 
 /** The oldest intent this party already has waiting, as far as it is told, that is the same proposal. */
@@ -954,8 +1043,7 @@ function pendingDuplicate(
     )
     .all(intent.kind)
   const now = Date.now()
-  const dated = datesShown(readStep(stepRules(db), party, intent))
-  const own = !hasEventTime(intent.kind) || createsEvent(intent.kind)
+  const dated = showsWhen(db, party, intent)
   const same = isSameProposal(intent)
   const id = rows
     .filter(same)
@@ -967,10 +1055,14 @@ function pendingDuplicate(
       // the party when something happened.
       expireLapsed(db, candidate, now)
       if (stored(db, candidate)?.state === "pending") return true
-      const untold = dated ? undefined : lapseUntold(db, candidate, own)
+      const untold = dated
+        ? undefined
+        : lapseUntold(db, candidate, gaveTime(db, candidate, intent.kind))
       return untold !== undefined && now < untold.until
     })
-  return id === undefined ? undefined : stored(db, id)
+  if (id === undefined) return undefined
+  // By the id the party has: another would say that the owner changed it or put it up again.
+  return stored(db, chainOf(db, id).first)
 }
 
 // Written once for each step a connector proposed that ran without asking, so Activity says so.
@@ -1573,6 +1665,14 @@ export function waitingSteps(
 export function expireAllClosed(db: DatabaseSync): number {
   let read: StepRules | undefined
   const rules = () => (read ??= stepRules(db))
+  // As `expireClosed` does, for those that lapsed and are still said to wait.
+  endUntold(db, Date.now(), (id, intent, party) => {
+    if (stored(db, id)?.state !== "rejected") return undefined
+    requireControlState(db)
+    return decideStep(rules(), party, intent).act > 0
+      ? undefined
+      : CLOSED_REASON
+  })
   return db
     .prepare("SELECT id FROM intents WHERE state = 'pending'")
     .all()
@@ -1602,6 +1702,20 @@ export function failUnstartedEmails(db: DatabaseSync): void {
  * settings (#1409).
  */
 export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
+  const reasonFor = (intent: Intent) => {
+    const decision = kindTier(
+      db,
+      policy,
+      intent.kind,
+      "connector" in intent ? intent.connector : undefined
+    )
+    return decision.tier === "forbidden" && decision.reason === "no_writer"
+      ? decision.reason
+      : undefined
+  }
+  endUntold(db, Date.now(), (id, intent) =>
+    stored(db, id)?.state === "rejected" ? reasonFor(intent) : undefined
+  )
   const rows = db
     .prepare(
       "SELECT id, payload_json, payload_hash FROM intents WHERE state = 'pending'"
@@ -1610,16 +1724,9 @@ export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
   for (const row of rows) {
     const intent = intactIntent(row)
     if (intent === undefined) continue
-    const decision = kindTier(
-      db,
-      policy,
-      intent.kind,
-      "connector" in intent ? intent.connector : undefined
-    )
-    if (decision.tier === "forbidden" && decision.reason === "no_writer")
-      decidePending(db, String(row["id"]), "rejected", "system", {
-        reason: "no_writer",
-      })
+    const reason = reasonFor(intent)
+    if (reason !== undefined)
+      decidePending(db, String(row["id"]), "rejected", "system", { reason })
   }
 }
 
@@ -2232,7 +2339,7 @@ export function pendingByKind(
   const found = new Map<string, { count: number; oldestAt: string | null }>()
   for (const row of db
     .prepare(
-      `SELECT id, state, created_at, edited_from FROM intents
+      `SELECT id, state, created_at FROM intents
        WHERE state = 'pending' OR (${ENDED_AS_IT_HAPPENED}) ORDER BY created_at`
     )
     .all()) {
@@ -2243,10 +2350,7 @@ export function pendingByKind(
     const { count, when } = told(intent, proposer)
     if (!count) continue
     if (row["state"] !== "pending") {
-      const own =
-        proposer === party &&
-        row["edited_from"] === null &&
-        createsEvent(intent.kind)
+      const own = proposer === party && gaveTime(db, id, intent.kind)
       const untold = when ? undefined : lapseUntold(db, id, own)
       if (untold === undefined || now >= untold.until) continue
     }

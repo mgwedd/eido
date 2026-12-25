@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanRestoreRequest",
+  "description": "POST /clean/restore: puts the real details back into an answer. `open` is the text on the screen, saved or not; `picked` is the saved text the owner chose when no stand-in kept its letters. `also` lists other saved texts the owner said may come back too.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "maxLength": 40000,
+      "minLength": 1
+    },
+    "picked": {
+      "type": "string",
+      "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+    },
+    "open": {
+      "$ref": "gate-clean-open.schema.json"
+    },
+    "also": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+      }
+    }
+  },
+  "required": ["text"],
+  "additionalProperties": false
+}

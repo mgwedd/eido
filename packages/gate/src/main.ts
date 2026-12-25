@@ -167,6 +167,8 @@ import { createPassCli } from "./internal/pass/pass-cli"
 import type { PassReaders } from "./internal/pass/reader"
 import type { PassCommandStates } from "./internal/pass/routes"
 import { vendorKey } from "./internal/pass/vendor-keys"
+import { CLEAN_DB_FILE, openCleanStore } from "./internal/clean/store"
+import type { CleanStore } from "./internal/clean/store"
 import { createDriveReader } from "./internal/proton-drive/reader"
 import type { DriveReader } from "./internal/proton-drive/reader"
 import type { FileHelperCopy } from "./internal/files/file-helper-copy"
@@ -195,7 +197,8 @@ import type { ProfileAudit } from "./internal/profile-audit"
 import { GOOGLE_CALLBACK_PATH, GoogleFlows } from "./internal/google-connect"
 import type { GoogleTarget } from "./internal/google-connect"
 
-// The gate process (ADR 0003). It owns eido-control.db and opens no other database. It
+// The gate process (ADR 0003). It owns eido-control.db, and beside it only the text cleaner's
+// eido-clean.db, which no backup copies. It
 // listens on two local sockets: the data-plane socket, the only path the data plane is given,
 // and the control socket, which stays outside the data plane's configuration. When
 // EIDO_GATE_PHONE_PORT is set it also listens on one loopback TCP port, the phone listener
@@ -208,6 +211,7 @@ import type { GoogleTarget } from "./internal/google-connect"
 export const CONTROL_DB_FILE = "eido-control.db"
 export const CONTROL_LOCK_FILE = "eido-control.lock"
 export const GATE_LOG_FILE = "gate.log"
+const CLEAN_SWEEP_MS = 60 * 60 * 1000
 
 // The data-plane socket is group-accessible so the data-plane user can be given it (#70); the
 // control socket is the gate user's alone.
@@ -898,6 +902,8 @@ export async function runGate(
   let drive: DriveReader | undefined
   let lapses: LapseSweep | undefined
   let outages: OutageWatch | undefined
+  let clean: CleanStore | undefined
+  let cleanSweep: NodeJS.Timeout | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
     // Stored attendees are read from the calendar connector's sent record (#21, #290).
@@ -1227,6 +1233,27 @@ export async function runGate(
             onUnreachable: (host) => log("proton_drive_unreachable", { host }),
           })
     const driveReader = drive
+    // The cleaner is a convenience: a file it can't open leaves it off, and the gate still starts.
+    if (secretVault !== undefined)
+      try {
+        clean = openCleanStore({
+          path: join(config.dataDir, CLEAN_DB_FILE),
+          vault: secretVault,
+          now,
+        })
+      } catch {
+        log("clean_store_unavailable")
+      }
+    const cleanStore = clean
+    // A saved text goes on its day, whether or not anyone opens the cleaner again.
+    if (cleanStore !== undefined)
+      cleanSweep = setInterval(() => {
+        try {
+          cleanStore.sweep()
+        } catch {
+          log("clean_sweep_failed")
+        }
+      }, CLEAN_SWEEP_MS).unref()
     const inference = createRemoteInference({
       db: gate.db,
       vendorKey: (vendor) =>
@@ -1254,6 +1281,7 @@ export async function runGate(
       ...(pass === undefined ? {} : { pass }),
       passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
+      ...(cleanStore === undefined ? {} : { clean: cleanStore }),
       fileHelper: nativeFiles,
       files: fileReads,
       assistantSurfaces: config.assistant?.surfaces ?? [],
@@ -1507,6 +1535,8 @@ export async function runGate(
     await helperCopy?.remove()
     for (const copy of passCopies.values()) await copy.remove()
     drive?.close()
+    clearInterval(cleanSweep)
+    clean?.close()
     throw error
   }
   return {
@@ -1528,6 +1558,8 @@ export async function runGate(
       await helperCopy?.remove()
       for (const copy of passCopies.values()) await copy.remove()
       drive?.close()
+      clearInterval(cleanSweep)
+      clean?.close()
       log("stopped")
     },
   }

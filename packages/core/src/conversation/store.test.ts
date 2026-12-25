@@ -322,7 +322,7 @@ describe("searchConversations", () => {
     const result = await compactConversation(
       [...turns, rawTurn(9, words(40))],
       { thresholdTokens: 30, keepRecentTokens: 5 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     expect(result.compacted).toBe(true)
     expect(fixture.store.searchConversations("zebrafish")).toEqual(before)
@@ -410,7 +410,7 @@ describe("source tags", () => {
     await compactConversation(
       fixture.store.getTurns("c1"),
       { thresholdTokens: 10, keepRecentTokens: 20 },
-      { queue: summarizingModel("S").queue }
+      { timezone: "Etc/UTC", queue: summarizingModel("S").queue }
     )
     await fixture.store.putDigest(
       "c1",

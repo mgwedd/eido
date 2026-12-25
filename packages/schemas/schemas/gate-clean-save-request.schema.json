@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanSaveRequest",
+  "description": "POST /clean/save: keeps the way back for one cleaned text on the Mac for `days`. The text itself is never sent.",
+  "type": "object",
+  "properties": {
+    "letters": {
+      "type": "string",
+      "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+    },
+    "days": {
+      "type": "integer",
+      "enum": [1, 7, 30]
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 9999,
+      "items": {
+        "$ref": "gate-clean-item.schema.json"
+      }
+    }
+  },
+  "required": ["letters", "days", "items"],
+  "additionalProperties": false
+}

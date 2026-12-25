@@ -1,8 +1,8 @@
 import { createServer } from "node:http"
 import type { RequestListener } from "node:http"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { startAssistantAgent } from "./agent"
-import type { JsonRpcResponse } from "./mcp"
+import { UNFINISHED_CALL, type JsonRpcResponse } from "./mcp"
 
 type Call = { url: string; method: string; auth: string; body?: string }
 
@@ -137,7 +137,7 @@ describe("startAssistantAgent", () => {
         .poll(() => [
           asked.includes("/agent/deliver"),
           states.includes("assistant.relay_unreachable"),
-          states.includes("assistant.answer_failed"),
+          states.includes("assistant.deliver_failed"),
         ])
         .toEqual([true, true, true])
     } finally {
@@ -395,7 +395,7 @@ describe("startAssistantAgent", () => {
           {
             jsonrpc: "2.0",
             id: 7,
-            error: { code: -32603, message: "eido could not answer that call" },
+            error: { code: -32603, message: UNFINISHED_CALL },
           },
         ],
         [{ jsonrpc: "2.0", id: 8, result: {} }],
@@ -615,4 +615,143 @@ describe("startAssistantAgent", () => {
     await agent.stop()
     expect(links).toEqual([false, true, false, true])
   }, 30_000)
+})
+
+describe("an answer the relay did not take", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const ANSWER = "Water the plants"
+  const status = (code: number) => () => new Response(null, { status: code })
+  const refusedConnection = () => {
+    throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } })
+  }
+
+  /** One tools/call, and a relay that meets each post of its answer with the next of `outcomes`. */
+  function oneCall(
+    outcomes: Array<() => Response>,
+    options: { sleep?: (ms: number) => Promise<void>; run?: () => void } = {}
+  ) {
+    const fake = relay([
+      () => Response.json([{ jsonrpc: "2.0", id: "r1", method: "tools/call" }]),
+    ])
+    const posts: string[] = []
+    const events: Array<[string, unknown]> = []
+    const seen = { runs: 0 }
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("t"),
+      handle: () => {
+        seen.runs += 1
+        options.run?.()
+        return Promise.resolve({
+          jsonrpc: "2.0",
+          id: "r1",
+          result: { title: ANSWER },
+        })
+      },
+      log: (event, fields) => events.push([event, fields]),
+      fetch: async (input, init) => {
+        if (typeof init?.body !== "string" || !init.body.includes('"r1"'))
+          return fake.fetchImpl(input, init)
+        posts.push(init.body)
+        const outcome = outcomes[posts.length - 1]
+        if (outcome === undefined) throw new Error("one post too many")
+        return Promise.resolve(outcome())
+      },
+      ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+    })
+    return { agent, posts, events, seen }
+  }
+
+  it.each([
+    ["the connection was refused", refusedConnection],
+    [
+      "the post timed out",
+      () => {
+        throw new DOMException("too slow", "TimeoutError")
+      },
+    ],
+    ["the relay failed", status(503)],
+    ["the relay was busy", status(429)],
+  ])("is posted again, unchanged, when %s", async (_, hiccup) => {
+    const waits: number[] = []
+    const call = oneCall([hiccup, status(204)], {
+      sleep: (ms) => {
+        waits.push(ms)
+        return Promise.resolve()
+      },
+    })
+    await settle()
+    await call.agent.stop()
+    expect(call.posts).toHaveLength(2)
+    expect(call.posts[1]).toBe(call.posts[0])
+    expect(call.seen.runs).toBe(1)
+    expect(waits).toEqual([250])
+    expect(call.events).toEqual([["assistant.connected", {}]])
+  })
+
+  it.each([400, 401, 404, 413])(
+    "is posted once when the relay refuses it with %i",
+    async (code) => {
+      const call = oneCall([status(code)], { sleep: noSleep })
+      await settle()
+      await call.agent.stop()
+      expect(call.posts).toHaveLength(1)
+      expect(call.events).toContainEqual([
+        "assistant.deliver_failed",
+        { status: String(code) },
+      ])
+    }
+  )
+
+  it("is given up after three posts, with one log line that holds none of it", async () => {
+    const waits: number[] = []
+    const call = oneCall([status(502), status(502), refusedConnection], {
+      sleep: (ms) => {
+        waits.push(ms)
+        return Promise.resolve()
+      },
+    })
+    await settle()
+    await call.agent.stop()
+    expect(call.posts).toHaveLength(3)
+    expect(call.seen.runs).toBe(1)
+    expect(waits).toEqual([250, 500])
+    expect(call.events).toEqual([
+      ["assistant.connected", {}],
+      ["assistant.deliver_failed", { reason: "ECONNREFUSED" }],
+    ])
+  })
+
+  it.each([
+    [59_700, 2],
+    [59_750, 1],
+  ])(
+    "is not posted again once the relay has stopped waiting: a call of %i ms gets %i",
+    async (ran, posts) => {
+      vi.useFakeTimers({ toFake: ["Date"] })
+      const call = oneCall([status(503), status(204)], {
+        sleep: noSleep,
+        run: () => vi.setSystemTime(Date.now() + ran),
+      })
+      await settle()
+      await call.agent.stop()
+      expect(call.posts).toHaveLength(posts)
+    }
+  )
+
+  it("is dropped at once, without a word, when the gate stops during the wait", async () => {
+    vi.useFakeTimers()
+    const call = oneCall([status(503), status(204)])
+    await vi.advanceTimersByTimeAsync(249)
+    expect(call.posts).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(1)
+    await call.agent.stop()
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(call.posts).toHaveLength(1)
+    expect(call.events).toEqual([["assistant.connected", {}]])
+  })
 })

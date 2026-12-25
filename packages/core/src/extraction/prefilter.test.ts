@@ -1,12 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { buildText } from "../parsers/offsets"
 import { parsedText } from "./extraction.test-support"
-import {
-  evenlySpaced,
-  paragraphs,
-  phraseRegExp,
-  selectCandidatePassages,
-} from "./prefilter"
+import { evenlySpaced, paragraphs, selectCandidatePassages } from "./prefilter"
 
 const select = (
   text: string,
@@ -20,59 +15,12 @@ const spans = (
   opts: Parameters<typeof selectCandidatePassages>[2] = {}
 ) => select(text, opts).passages.map(({ start, end }) => [start, end])
 
-describe("phraseRegExp", () => {
-  test("matches at word starts, case-insensitively, with any whitespace inside a phrase", () => {
-    const regex = phraseRegExp(["renew", "due by"])
-    const hits = (text: string) =>
-      [...text.matchAll(regex ?? /$^/g)].map((m) => m[0])
-    expect(hits("Renewal is DUE\n  by Friday")).toEqual(["Renew", "DUE\n  by"])
-    expect(hits("a nonrenewable term, overdue by")).toEqual([])
-    expect(hits("auto_renew or 2renew")).toEqual([])
-  })
-
-  test("escapes regex characters in a phrase", () => {
-    const regex = phraseRegExp(["fee (late)"])
-    expect(regex?.test("a fee (late) applies")).toBe(true)
-    expect(phraseRegExp(["fee (late)"])?.test("a fee late applies")).toBe(false)
-  })
-
-  test("an empty phrase is refused and no phrases give no regex", () => {
-    expect(() => phraseRegExp(["renew", "  "])).toThrow(
-      "a prefilter phrase is empty"
-    )
-    expect(phraseRegExp([])).toBeNull()
-  })
-})
-
 describe("paragraphs", () => {
   test("split at blank lines, including ones holding only spaces", () => {
-    const { text, offsets } = parsedText("ab\n\ncd\n \n\nef")
-    expect(paragraphs(text, offsets)).toEqual([
+    expect(paragraphs("ab\n\ncd\n \n\nef")).toEqual([
       [0, 2],
       [4, 6],
       [10, 12],
-    ])
-  })
-
-  test("split where the source message changes, with no blank line", () => {
-    const { text, offsets } = buildText([
-      { messageId: "<a@example.invalid>", lines: ["x y"] },
-      { messageId: "<b@example.invalid>", lines: ["z"] },
-    ])
-    expect(paragraphs(text, offsets)).toEqual([
-      [0, 3],
-      [4, 5],
-    ])
-  })
-
-  test("split where the message part changes", () => {
-    const { text, offsets } = buildText([
-      { messageId: "<a@example.invalid>", part: "1", lines: ["one"] },
-      { messageId: "<a@example.invalid>", part: "2", lines: ["two"] },
-    ])
-    expect(paragraphs(text, offsets)).toEqual([
-      [0, 3],
-      [4, 7],
     ])
   })
 })
@@ -134,18 +82,67 @@ describe("selectCandidatePassages", () => {
     ])
   })
 
+  test("neighbouring paragraphs give one passage while they fit the cap", () => {
+    const text = "Due date\n\nMay 5, 2031\n\nInvoice 7\n\nRenew."
+    expect(select(text)).toEqual({
+      passages: [{ start: 0, end: text.length, text }],
+      total: 1,
+    })
+    expect(spans(text, { windowChars: 30 })).toEqual([
+      [0, 21],
+      [23, 40],
+    ])
+  })
+
+  test("a passage never spans two messages or two parts of one", () => {
+    const { text, offsets } = buildText([
+      { messageId: "<a@example.invalid>", part: "1", lines: ["Payment due"] },
+      { messageId: "<a@example.invalid>", part: "2", lines: ["May 5: renew"] },
+      { messageId: "<b@example.invalid>", part: "2", lines: ["Invoice 7"] },
+    ])
+    expect(
+      selectCandidatePassages(text, offsets).passages.map((p) => p.text)
+    ).toEqual(["Payment due", "May 5: renew", "Invoice 7"])
+  })
+
+  test("the passages that ask are read before the ones that only might, wherever they stand", () => {
+    const filler = "Nothing else."
+    const text = [
+      ...Array.from({ length: 30 }, (_, i) => `Notice ${String(i)}.`),
+      "The deposit of $900 is due on May 5.",
+      ...Array.from({ length: 30 }, (_, i) => `Notice ${String(i + 30)}.`),
+      "Late fees apply after May 9.",
+    ].join(`\n\n${filler}\n\n`)
+    const read = (opts: Parameters<typeof select>[1]) =>
+      select(text, opts).passages.map((p) => p.text)
+    expect(read({ maxPassages: 2 })).toEqual([
+      "The deposit of $900 is due on May 5.",
+      "Late fees apply after May 9.",
+    ])
+    expect(read({ maxPassages: 4 })).toEqual([
+      "Notice 15.",
+      "The deposit of $900 is due on May 5.",
+      "Notice 45.",
+      "Late fees apply after May 9.",
+    ])
+    expect(read({ tokenBudget: 25 })).toEqual([
+      "The deposit of $900 is due on May 5.",
+      "Late fees apply after May 9.",
+    ])
+  })
+
   test("more windows than maxPassages are spread across the document and all are counted", () => {
     const text = Array.from(
       { length: 5 },
       (_, i) => `P${String(i)} renew`
-    ).join("\n\n")
+    ).join("\n\nNothing else.\n\n")
     const result = select(text, { maxPassages: 2 })
     expect(result.total).toBe(5)
     expect(result.passages.map((p) => p.text)).toEqual(["P1 renew", "P3 renew"])
   })
 
   test("the token budget lowers the count, keeping the spread; a budget below one passage gives none", () => {
-    const text = ["A renew", "B renew", "C renew"].join("\n\n")
+    const text = ["A renew", "B renew", "C renew"].join("\n\nNothing else.\n\n")
     // Each passage: ceil(7 / 3) = 3 tokens plus 10 overhead = 13.
     const two = select(text, { tokenBudget: 26, overheadTokens: 10 })
     expect(two.passages.map((p) => p.text)).toEqual(["A renew", "C renew"])
@@ -153,12 +150,6 @@ describe("selectCandidatePassages", () => {
       passages: [],
       total: 3,
     })
-  })
-
-  test("custom phrases replace the defaults", () => {
-    expect(
-      spans("Please renew.\n\nInvoice overdue.", { phrases: ["invoice"] })
-    ).toEqual([[15, 31]])
   })
 
   test("a non-positive window or passage count is refused", () => {

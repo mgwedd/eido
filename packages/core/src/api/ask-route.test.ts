@@ -296,7 +296,12 @@ describe("POST /ask over the real pipeline", () => {
       profile: createProfileStore(fileDb, { audit: () => Promise.resolve() }),
       allowedHosts: ["core.test"],
       ask: (question) =>
-        ask(question, { db: fileDb, queue, budgetTokens: 3000 }),
+        ask(question, {
+          db: fileDb,
+          queue,
+          budgetTokens: 3000,
+          timezone: "Etc/UTC",
+        }),
     })
     const response = await post({ question: "When was the invoice paid?" }, h)
     expect(response.status).toBe(200)
@@ -485,6 +490,7 @@ describe("POST /ask event stream over the real pipeline", () => {
       allowedHosts: ["core.test"],
       ask: (question, caller) =>
         ask(question, {
+          timezone: "Etc/UTC",
           db: fileDb,
           queue,
           budgetTokens: 3000,
