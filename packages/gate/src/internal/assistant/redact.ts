@@ -11,9 +11,10 @@ import type { SensitivityConfig } from "../sensitivity"
 // What a remote answer loses before it leaves the Mac (#1460, ADR 0018 "Amendment: redacted
 // answers and mail tools"): links, mail addresses, street addresses, phone numbers, account
 // numbers and codes become fixed labels. The rules of the Lumo masking (inference/masking.ts) find
-// them; the ones below cover forms that masking leaves, and read the text in the same pass. Names and subjects are kept, which
-// is the owner's choice. `detailLeft` then looks again, more loosely, for a detail in a form no
-// label covers ("five five five", "example dot com"); its caller withholds the whole answer.
+// them; the ones below cover forms that masking leaves, and read the text in the same pass. Names
+// and subjects are kept, which is the owner's choice. `detailLeft` then looks again, more loosely,
+// for a detail in a form no label covers ("five five five", "example dot com"); its caller
+// withholds the whole answer.
 
 export const LABELS = {
   LINK: "[link]",
