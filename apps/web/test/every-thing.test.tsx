@@ -272,6 +272,7 @@ const SHOWS: Readonly<
   messages: { shows: "friend@example.invalid" },
   "messages-review": { shows: "+1 555 0101" },
   pass: { shows: "Work key" },
+  passwords: { shows: "Garden papers" },
   drive: { shows: "Boat papers" },
   you: { shows: "Sam Example" },
   model: { shows: "Gemma 4 26B A4B" },

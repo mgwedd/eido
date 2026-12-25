@@ -102,6 +102,8 @@ export {
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
+  validatePasswordTidyRequest,
+  validatePasswordTidyResponse,
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
