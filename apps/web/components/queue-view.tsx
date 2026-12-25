@@ -204,7 +204,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
           </span>
         }
       >
-        {alert ? (
+        {alert || decision.kind === "already-decided" ? (
           <Button
             variant="outline"
             className="min-h-11 @md:pointer-fine:min-h-9"
@@ -215,7 +215,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
               })
             }
           >
-            See why
+            {alert ? "See why" : "What happened"}
           </Button>
         ) : null}
         {rule === undefined ? null : (

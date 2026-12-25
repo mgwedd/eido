@@ -183,6 +183,10 @@ export async function signApproval(
   )
 }
 
+/** It was sent, and what came of it is not known. */
+const UNCONFIRMED =
+  "No answer from your Mac, so this may or may not be approved. Nothing runs twice."
+
 /** Posts one approval and reads how it ended. */
 async function sendDecision(
   url: string,
@@ -199,16 +203,16 @@ async function sendDecision(
       signal,
     })
   } catch {
-    return failure("network", "No connection to your Mac.")
+    return failure("network", UNCONFIRMED)
   }
   if (!response.ok) return refusal(response)
   try {
     const parsed = validateGateDecisionResult(await response.json())
     return parsed.ok
       ? { ok: true, value: parsed.value }
-      : failure("invalid_response", "eido’s answer could not be read.")
+      : failure("invalid_response", UNCONFIRMED)
   } catch {
-    return failure("invalid_response", "eido’s answer could not be read.")
+    return failure("invalid_response", UNCONFIRMED)
   }
 }
 

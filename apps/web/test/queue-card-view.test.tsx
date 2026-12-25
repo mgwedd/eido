@@ -560,10 +560,14 @@ describe("Queue card", () => {
 
   test("a 409 on reject removes the card as already decided", async () => {
     routed({ decision: 409 })
-    const view = await render()
+    const open = vi.fn<Open>()
+    const view = await render(open)
     await click("Turn down")
     await click("No reason")
     expect(view.textContent).toContain("Already decided")
+    // Often it is this device's own approval, whose answer was lost.
+    await click("What happened")
+    expect(open).toHaveBeenCalledWith("done", { intent: "intent-a" })
   })
 
   test("approve signs over the prepared approval and then says Approved", async () => {
