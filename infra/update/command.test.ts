@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -32,7 +32,8 @@ const gone = async (pid: number) => {
 
 describe.skipIf(process.platform === "win32")("a long command", () => {
   it("runs where and with what it is told, and inherits nothing", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "eido-command-"))
+    const // A program names its directory without links, and the Mac's temporary one is behind one.
+      dir = realpathSync(mkdtempSync(join(tmpdir(), "eido-command-")))
     vi.stubEnv("EIDO_TEST_SECRET", "x")
     const heard: string[] = []
     const run = await sh(
