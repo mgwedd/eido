@@ -10,15 +10,13 @@ export type ChangeArea = GateAssistantChanges["areas"][number]["area"]
 export interface ChangeRow {
   seq: number
   key: string
-  /** It is no news, so it counts only when it is recent. */
-  old: boolean
-  /** It was no news when it was given, and is listed again for what was made of it since. */
-  again: boolean
+  /** It is in the backlog, so it counts only when it is recent. */
+  backlog: boolean
 }
 
 /**
- * The changes that are no news: up to `upTo`, and up to a place of its own for each source, by the
- * name its documents have. Of those, only items from `since` on count.
+ * What is no news: items that last changed up to `upTo`, or up to a place of its own for each
+ * source, by the name its documents have. Of those, only the ones from `since` on count.
  */
 export interface Backlog {
   since: string
@@ -108,7 +106,8 @@ export function changesAfter(
     upTo,
     ...(source === undefined ? sources.map((one) => one.upTo) : [])
   )
-  const old = `c.seq <= max(?, ${
+  // One that is listed again for what was made of it since did not change then.
+  const old = `COALESCE(c.changed_at, c.seq) <= max(?, ${
     places.length === 0
       ? "0"
       : `CASE ${String(source)} ${places.map(() => "WHEN ? THEN ?").join(" ")} ELSE 0 END`
@@ -117,7 +116,7 @@ export function changesAfter(
   // The + keeps SQLite on the numbers: they are the order, and the limit ends the search.
   return db
     .prepare(
-      `SELECT c.seq, c.key, c.backlog, ${old} AS old
+      `SELECT c.seq, c.key, ${old} AS backlog
        FROM item_changes c ${backlog === undefined ? "" : join}
        WHERE +c.area = ? AND c.seq > ? AND c.seq <= ?
          ${backlog === undefined ? "" : `AND (NOT ${old} OR ${date} IS NULL OR substr(${date}, 1, ${String(DAY)}) >= ?)`}
@@ -134,8 +133,7 @@ export function changesAfter(
     .map((row) => ({
       seq: Number(row["seq"]),
       key: String(row["key"]),
-      old: row["old"] === 1,
-      again: row["backlog"] === 1,
+      backlog: row["backlog"] === 1,
     }))
 }
 
@@ -187,20 +185,15 @@ export function todoNow(db: DatabaseSync, id: string): unknown {
   return row === undefined ? undefined : JSON.parse(String(row["item_json"]))
 }
 
-/**
- * Notes that a caller was given the item before the model was done with it. `backlog` when it was
- * no news to them; it is news once it was that to anyone.
- */
+/** Notes that a caller was given the item before the model was done with it. */
 export function awaitItem(
   db: DatabaseSync,
   area: ChangeArea,
-  key: string,
-  backlog = false
+  key: string
 ): void {
   db.prepare(
-    `INSERT INTO changes_awaited (area, key, backlog) VALUES (?, ?, ?)
-     ON CONFLICT DO UPDATE SET backlog = min(backlog, excluded.backlog)`
-  ).run(area, key, backlog ? 1 : 0)
+    "INSERT OR IGNORE INTO changes_awaited (area, key) VALUES (?, ?)"
+  ).run(area, key)
 }
 
 export function awaitedItems(
@@ -221,8 +214,9 @@ export function awaitedItems(
 }
 
 /**
- * Nobody waits for the item any more. When it became ready, it counts as changed once more, so a
- * caller that had it before gets it again.
+ * Nobody waits for the item any more. When it became ready, it is listed once more, so a caller
+ * that had it before gets it again. When it last changed stays as it was: to one who began after
+ * that, it is still no news.
  */
 export function settleItem(
   db: DatabaseSync,
@@ -230,13 +224,16 @@ export function settleItem(
   key: string,
   ready: boolean
 ): void {
-  const awaited = db
+  const { changes } = db
+    .prepare("DELETE FROM changes_awaited WHERE area = ? AND key = ?")
+    .run(area, key)
+  if (!ready || Number(changes) === 0) return
+  const row = db
     .prepare(
-      "DELETE FROM changes_awaited WHERE area = ? AND key = ? RETURNING backlog"
+      "SELECT COALESCE(changed_at, seq) AS changed_at FROM item_changes WHERE area = ? AND key = ?"
     )
     .get(area, key)
-  if (ready && awaited !== undefined)
-    db.prepare(
-      "INSERT INTO item_changes (area, key, backlog) VALUES (?, ?, ?)"
-    ).run(area, key, Number(awaited["backlog"]))
+  db.prepare(
+    "INSERT INTO item_changes (area, key, changed_at) VALUES (?, ?, ?)"
+  ).run(area, key, row === undefined ? null : Number(row["changed_at"]))
 }

@@ -160,10 +160,7 @@ type Sights = (area: FeedArea, entry: Entry) => Sight
 const placeOf = (
   after: number,
   window: GateAssistantChangesWindow | undefined
-): Place => ({
-  after,
-  ...(window !== undefined && after < window.upTo ? { window } : {}),
-})
+): Place => ({ after, ...(window === undefined ? {} : { window }) })
 
 const inOrder = ({ entries }: AreaRead): Entry[] =>
   [...entries.values()].sort((a, b) => a.seq - b.seq)
@@ -255,7 +252,7 @@ export async function changesSince(
       const seen = sightOf(at, live, refs, rules, area, entry)
       const dated =
         typeof seen === "object" &&
-        ("given" in seen ? seen.dated : datesGiven(seen))
+        ("given" in seen ? seen.dated : datesGiven(seen, entry.private))
       // How far back a read goes would tell a date: one that is hidden drops out of it on its day.
       return entry.backlog === true && !dated ? "nothing" : seen
     }
@@ -370,7 +367,7 @@ export async function changesSince(
       // What the model wrote can hold one of the owner's words for private subjects.
       const dated =
         view["withheld"] !== true &&
-        ("given" in seen ? seen.dated : datesGiven(seen))
+        ("given" in seen ? seen.dated : datesGiven(seen, entry.private))
       if (entry.backlog === true && !dated) {
         closed.add(ref)
         continue
@@ -491,8 +488,17 @@ function sightOf(
 }
 
 /** Whether the party gets the date of an item core has: one that is withheld comes without. */
-const datesGiven = ({ fact, level }: Decided): boolean =>
-  datesShown(level) && !(fact.sensitive && level.hide.includes("sensitive"))
+const datesGiven = (
+  { fact, level }: Decided,
+  flagged: Entry["private"]
+): boolean =>
+  datesShown(level) &&
+  !(
+    level.hide.includes("sensitive") &&
+    (fact.sensitive ||
+      flagged === "who" ||
+      (flagged === "about" && seeZone(level.see) !== "who"))
+  )
 
 /**
  * Asks core for the next page of these areas; false when it gave none that can be used. Only the

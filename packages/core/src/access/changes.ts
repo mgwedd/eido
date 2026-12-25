@@ -215,11 +215,7 @@ export function createChanges(deps: ChangesDeps): Changes {
    * that read goes on. What a mailbox held before it was connected is no news, however late it came
    * in; what another one brings meanwhile is.
    */
-  function readFirst(
-    area: ChangeArea,
-    after: number,
-    last: number
-  ): Backlog["sources"] {
+  function readFirst(area: ChangeArea, last: number): Backlog["sources"] {
     return firstReads(db)
       .filter(
         ({ connector }) => CONNECTOR_AREAS[connector]?.includes(area) === true
@@ -228,21 +224,19 @@ export function createChanges(deps: ChangesDeps): Changes {
         source: SOURCE_NAMES[connector] ?? connector,
         upTo: firstSeq,
       }))
-      .filter(({ upTo }) => upTo > after)
   }
 
   /** What became of one item, or undefined when there is nothing to say about it. */
   async function changeOf(
     area: ChangeArea,
-    { seq, key, old, again }: ChangeRow,
+    { seq, key, backlog }: ChangeRow,
     recent: string,
     job: ChangesJob,
     model: () => Promise<AccessModel | undefined>,
     signal: AbortSignal
   ): Promise<{ change: Change; report?: () => void } | undefined> {
     const id = idOf(area, key)
-    const since = old ? recent : undefined
-    const backlog = old || again
+    const since = backlog ? recent : undefined
     const mark = backlog ? { backlog } : {}
     if (area === "todos") {
       const stored = todoNow(db, key)
@@ -263,25 +257,30 @@ export function createChanges(deps: ChangesDeps): Changes {
       (since !== undefined && !isFrom(unit.when ?? null, since))
     )
       return undefined
-    const followed = backlog ? "backlog" : "news"
     const fact = await facts.factOf(
       unit,
       job.topics,
       await model(),
       signal,
-      followed
+      true
     )
-    // The gate leaves out one from before that it may only call private, since when that ends would
-    // tell its date. So it has to know now, and not from the text, when the page is full.
-    const sensitive =
-      fact.sensitive ||
-      (backlog &&
-        [unit.who, unit.about].some(
-          (text) => text !== undefined && sensitiveText(text, deps.terms())
-        ))
+    const holds = (text = "") => sensitiveText(text, deps.terms())
+    const flagged = !backlog
+      ? undefined
+      : holds(unit.who)
+        ? ("who" as const)
+        : holds(unit.about)
+          ? ("about" as const)
+          : undefined
     return {
-      change: { seq, id, fact: { ...fact, sensitive }, ...mark },
-      report: () => facts.report(unit, followed),
+      change: {
+        seq,
+        id,
+        fact,
+        ...(flagged === undefined ? {} : { private: flagged }),
+        ...mark,
+      },
+      report: () => facts.report(unit, true),
     }
   }
 
@@ -297,16 +296,17 @@ export function createChanges(deps: ChangesDeps): Changes {
     const window: Window | undefined = starts
       ? { upTo: last, since }
       : from.window
-    const first = readFirst(area, after, last)
-    const backlog: Backlog | undefined =
-      window === undefined && first.length === 0
-        ? undefined
-        : { since, upTo: 0, ...window, sources: first }
+    const backlog: Backlog = {
+      since,
+      upTo: 0,
+      ...window,
+      sources: readFirst(area, last),
+    }
     const page = (upTo: number, more: boolean, items: Change[]): Page => ({
       area,
       upTo,
       more,
-      ...(window !== undefined && upTo < window.upTo ? { window } : {}),
+      ...(window === undefined ? {} : { window }),
       items,
     })
     // The gate asks only about what is open. A mistake there must not get the owner's items, and
@@ -333,7 +333,7 @@ export function createChanges(deps: ChangesDeps): Changes {
         const found = await changeOf(
           area,
           row,
-          backlog?.since ?? since,
+          backlog.since,
           job,
           model,
           deadline

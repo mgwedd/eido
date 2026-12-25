@@ -109,6 +109,7 @@ function drive(ref: string, version: string | null, body = "Plans."): void {
               body,
               occurredAt: "2030-01-06T08:00:00.000Z",
               entityId,
+              ...(body === "" ? {} : { pages: [{ page: 1, text: body }] }),
             },
           ],
     heads: [{ source: "drive", sourceRef: ref, sha256 }],
@@ -379,6 +380,22 @@ describe("changes", () => {
     expect(ids(await run({ areas: next(second) }))).toEqual([])
   })
 
+  it("invariant: gives no text of a file that could not be read when it was judged", async () => {
+    drive("f1", "v1", "")
+    const { run, texts } = setUp()
+    const first = await run({ areas: [{ area: "docs" }] })
+    const id = page(first).items[0]?.fact?.id ?? ""
+    drive("f1", "v1", "The biopsy came back.")
+    const job = {
+      kind: "look_texts" as const,
+      items: [{ id, part: "every" as const, cap: 0, hide: [] }],
+    }
+    expect((await texts(job, never)).items).toEqual([{ id, later: true }])
+    const second = await run({ areas: next(first) })
+    expect(ids(second)).toEqual(ids(first))
+    expect((await texts(job, never)).items[0]?.text).toContain("biopsy")
+  })
+
   it("starts over with the last days when the list is another one, whatever places were named", async () => {
     letters(
       { id: "old", date: "2029-11-20T08:00:00.000Z" },
@@ -393,7 +410,10 @@ describe("changes", () => {
       })
       expect(answer.feed).toBe(feedId(db))
       expect(ids(answer)).toEqual([sha("new")])
-      expect(page(answer).window).toBeUndefined()
+      expect(page(answer).window).toEqual({
+        upTo: lastChange(db),
+        since: "2029-12-11T12:00:00.000Z",
+      })
     }
   })
 
@@ -432,7 +452,8 @@ describe("changes", () => {
     const second = await run({ areas: next(first), limit: 2 })
     expect(ids(second)).toEqual([sha("n3"), sha("late")])
     expect(page(second)).toMatchObject({ more: false, upTo: 5 })
-    expect(page(second)).not.toHaveProperty("window")
+    // Where it began is kept: an item from then can be listed again later.
+    expect(page(second).window).toEqual(page(first).window)
     // The gate is told which of them is here only for its date.
     expect(page(second).items.map(({ backlog }) => backlog)).toEqual([
       true,
@@ -465,14 +486,25 @@ describe("changes", () => {
   })
 
   it("says at once that an item from before is private by the owner's words, not one that is news", async () => {
-    letters({ id: "a", subject: "Your therapy session" }, { id: "b" })
+    const therapist = "Ada, your therapist <ada@example.com>"
+    letters(
+      { id: "a", subject: "Your therapy session" },
+      { id: "b" },
+      { id: "c", from: therapist }
+    )
     const { run } = setUp()
     const first = await run({})
-    const sensitive = (answer: GateAssistantChanges) =>
-      page(answer).items.map(({ fact }) => fact?.sensitive)
-    expect(sensitive(first)).toEqual([true, false])
-    letters({ id: "c", subject: "Your therapy session" })
-    expect(sensitive(await run({ areas: next(first) }))).toEqual([false])
+    const flagged = (answer: GateAssistantChanges) =>
+      page(answer).items.map((item) => item.private)
+    expect(flagged(first)).toEqual(["about", undefined, "who"])
+    // What the model says of it is another matter.
+    expect(page(first).items.map(({ fact }) => fact?.sensitive)).toEqual([
+      false,
+      false,
+      false,
+    ])
+    letters({ id: "d", subject: "Your therapy session" })
+    expect(flagged(await run({ areas: next(first) }))).toEqual([undefined])
   })
 
   it("dates a to-do by its day, down to the time for the rest", async () => {
@@ -704,7 +736,7 @@ describe("an item that was not ready", () => {
     expect(ids(await run({ areas: next(second) }))).toEqual([])
   })
 
-  it("invariant: is no news when it comes again and was none before, unless it was that to another", async () => {
+  it("invariant: is no news when it comes again and was none before, and stays news to one it was that to", async () => {
     letters({ id: "a", date: "2029-12-20T08:00:00.000Z" })
     const model = fakeModel()
     const at = { now: NOW }
@@ -730,8 +762,33 @@ describe("an item that was not ready", () => {
     await settled(model)
     expect(marks(await run({ areas: next(first) }))).toEqual([
       [sha("a"), true],
+      [sha("b"), true],
+    ])
+    expect(marks(await run({ areas: next(start) }))).toEqual([
+      [sha("a"), true],
       [sha("b"), undefined],
     ])
+  })
+
+  it("invariant: is news once it changed, also when it was not ready before", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-09T09:00:00Z", "Are you there?"),
+    ])
+    const model = fakeModel()
+    const { run, ahead, away } = together(model)
+    const areas: ChangesJob["areas"] = [{ area: "texts" }]
+    const first = await run({ areas })
+    expect(page(first).items).toMatchObject([{ backlog: true }])
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-09T09:00:00Z", "Are you there?"),
+      text("g2", "2030-01-09T10:00:00Z", "The boat is here."),
+    ])
+    away.model = false
+    ahead.schedule()
+    await settled(model)
+    const second = await run({ areas: next(first) })
+    expect(ids(second)).toEqual(ids(first))
+    expect(page(second).items[0]).not.toHaveProperty("backlog")
   })
 
   it("comes again after core starts anew before it was ready", async () => {

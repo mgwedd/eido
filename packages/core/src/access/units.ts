@@ -330,7 +330,8 @@ export function createUnitReader(
     return {
       area,
       id: ownId(area, row),
-      version: sha256,
+      // The text of a file is put in later when it could not be read at first.
+      version: body === "" ? `${sha256} unread` : sha256,
       ref: { kind: "document", sha256 },
       sources: [sha256],
       addresses,

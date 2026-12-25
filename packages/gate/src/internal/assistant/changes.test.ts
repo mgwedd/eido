@@ -1010,6 +1010,37 @@ describe("a date that is hidden", () => {
   })
 })
 
+describe("an item from before the first call that holds a private word", () => {
+  it.each([
+    ["who", 20, 0],
+    ["about", 20, 1],
+    ["who", 25, 0],
+    ["about", 25, 0],
+  ] as const)(
+    "invariant: counts by what is given: in its %s, at %i",
+    async (flagged, see, given) => {
+      const { m, run, context } = mac({
+        lines: [line("area:email", see, ["sensitive"])],
+      })
+      m.change("email", "m1")
+      const { work } = context()
+      const ask = workOf(async (job, options) => {
+        const answer = await work?.ask(job, options)
+        if (job.kind !== "changes") return answer
+        const read = answer as GateAssistantChanges
+        const areas = read.areas.map(({ items, ...area }) => ({
+          ...area,
+          items: items.map((item) => ({ ...item, private: flagged })),
+        }))
+        return { ...read, areas }
+      })
+      const answer = value(await run(undefined, { work: ask }))
+      expect(answer.items).toHaveLength(given)
+      expect(JSON.stringify(answer)).not.toContain("private")
+    }
+  )
+})
+
 describe("pages", () => {
   it("gives at most 50 at a time, across all areas, and each once", async () => {
     const { m, run } = mac(EVERY)

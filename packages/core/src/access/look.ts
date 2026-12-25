@@ -22,7 +22,7 @@ import {
   orNothing,
   within,
 } from "./facts"
-import type { Facts, FactsDeps, Followed } from "./facts"
+import type { Facts, FactsDeps } from "./facts"
 import { summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import { owedPlaces } from "./owed"
@@ -83,7 +83,7 @@ export function createLook(
   async function summary(
     unit: AccessUnit,
     wanted: SummaryWanted,
-    followed: Followed | undefined,
+    followed: boolean,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<string | undefined> {
@@ -111,7 +111,7 @@ export function createLook(
   async function textOf(
     asked: LookTextsJob["items"][number],
     unit: AccessUnit,
-    followed: Followed | undefined,
+    followed: boolean,
     model: AccessModel | undefined,
     signal: AbortSignal
   ): Promise<Text> {
@@ -324,8 +324,7 @@ export function createLook(
           // Something else than what the gate decided on. The next look judges it as it is now, and
           // for one that asked what changed it changes once more, since it asks for an item once.
           if (unit.version !== asked.version) {
-            if (known.followed !== undefined)
-              await facts.again(unit, known.followed)
+            if (known.followed) await facts.again(unit)
             items.push({ id: asked.id, later: true })
             continue
           }

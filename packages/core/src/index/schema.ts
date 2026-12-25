@@ -595,7 +595,8 @@ DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
   // INSERT OR IGNORE.
   // `change_feed` names this list. A new database has another name, so a place in one list is never
   // used in another. `changes_awaited` holds the items a caller was given before the model on the
-  // Mac was done with them: they count as changed once more when it is.
+  // Mac was done with them: they are listed once more when it is, and `changed_at` then keeps the
+  // number of their last real change.
   // `things_todo_now` is each to-do as Things last gave it, and `gone` once it left Things.
   // `sync_runs` says how far each source has been read. `synced_at` is when it was last read to the
   // end, `caught_up` is 0 while a first read or a backfill has more to fetch, `first_seq` is the last
@@ -608,7 +609,7 @@ CREATE TABLE item_changes (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   area TEXT NOT NULL CHECK (area IN ('email', 'texts', 'money', 'docs', 'todos')),
   key TEXT NOT NULL CHECK (length(key) > 0),
-  backlog INTEGER NOT NULL DEFAULT 0 CHECK (backlog IN (0, 1)),
+  changed_at INTEGER,
   UNIQUE (area, key)
 );
 INSERT INTO item_changes (area, key)
@@ -723,7 +724,6 @@ BEGIN INSERT INTO item_changes (area, key) VALUES ('todos', NEW.todo_id); END;
 CREATE TABLE changes_awaited (
   area TEXT NOT NULL,
   key TEXT NOT NULL,
-  backlog INTEGER NOT NULL CHECK (backlog IN (0, 1)),
   PRIMARY KEY (area, key)
 );
 CREATE TABLE change_feed (

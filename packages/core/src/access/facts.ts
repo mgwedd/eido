@@ -48,16 +48,11 @@ export interface FactsDeps {
   deadlineMs?: number
 }
 
-/**
- * Whether an item was reported as changed, so that it is reported again once what it lacks is
- * ready: as news, or as one from before that counts only because it is recent.
- */
-export type Followed = "news" | "backlog"
-
 /** Where an item is that was reported. */
 export interface Reported {
   ref: UnitRef
-  followed?: Followed
+  /** It was reported as changed, so it is reported again once what it lacks is ready. */
+  followed: boolean
 }
 
 export interface Facts {
@@ -69,18 +64,18 @@ export interface Facts {
     topics: readonly AccessTopic[],
     model: AccessModel | undefined,
     signal: AbortSignal,
-    followed?: Followed
+    followed?: boolean
   ) => Promise<GateAssistantLookFact>
-  report: (unit: AccessUnit, followed?: Followed) => void
+  report: (unit: AccessUnit, followed?: boolean) => void
   /** What was reported under this id. */
   known: (id: string) => Reported | undefined
   /** Has an item that could not be given count as changed once more. */
-  again: (unit: AccessUnit, followed: Followed) => Promise<void>
-  /** Asks for what an item lacks. */
+  again: (unit: AccessUnit) => Promise<void>
+  /** Asks for what an item lacks; `followed` as in `Reported`. */
   want: (
     unit: AccessUnit,
     topics: readonly AccessTopic[],
-    followed: Followed | undefined,
+    followed: boolean,
     summary?: SummaryWanted
   ) => Promise<void>
 }
@@ -155,10 +150,8 @@ export function createFacts(
 
   const want: Facts["want"] = async (unit, topics, followed, summary) => {
     const { area } = unit
-    if (followed !== undefined && area !== "calendar")
-      await writeQueueFor(db).run(() =>
-        awaitItem(db, area, keyOf(unit), followed === "backlog")
-      )
+    if (followed && area !== "calendar")
+      await writeQueueFor(db).run(() => awaitItem(db, area, keyOf(unit)))
     deps.wanted(unit, topics, summary)
   }
 
@@ -168,7 +161,7 @@ export function createFacts(
     topics: readonly AccessTopic[],
     model: AccessModel | undefined,
     signal: AbortSignal,
-    followed: Followed | undefined
+    followed: boolean
   ): Promise<{ matches: AccessTopicMatches; sensitive: boolean }> {
     const asked = [SENSITIVE_TOPIC, ...topics]
     if (model === undefined) {
@@ -194,11 +187,11 @@ export function createFacts(
 
   return {
     want,
-    async again(unit, followed) {
+    async again(unit) {
       const { area } = unit
       if (area === "calendar") return
       await writeQueueFor(db).run(() => {
-        awaitItem(db, area, keyOf(unit), followed === "backlog")
+        awaitItem(db, area, keyOf(unit))
         settleItem(db, area, keyOf(unit), true)
       })
     },
@@ -206,7 +199,7 @@ export function createFacts(
       for (const [id, { at }] of reported)
         if (now() - at > REPORTED_MS) reported.delete(id)
     },
-    async factOf(unit, topics, model, signal, followed) {
+    async factOf(unit, topics, model, signal, followed = false) {
       const { matches, sensitive } = await judge(
         unit,
         topics,
@@ -222,13 +215,11 @@ export function createFacts(
         length: unit.length,
       }
     },
-    report(unit, followed) {
-      const before = reported.get(unit.id)?.followed
-      const as = followed === "news" ? followed : (before ?? followed)
+    report(unit, followed = false) {
       reported.set(unit.id, {
         ref: unit.ref,
         at: now(),
-        ...(as === undefined ? {} : { followed: as }),
+        followed: followed || reported.get(unit.id)?.followed === true,
       })
     },
     known: (id) => reported.get(id),
