@@ -141,13 +141,10 @@ private struct SetupForm: View {
         SetupField(
             title: "One-time code",
             tip: "For a new code, open Passkeys and devices in eido on a device that is set up. Without one, run pnpm stack:gate enrol-code in Terminal, in eido's folder on your Mac.",
-            note: "Works once, for 10 minutes after your Mac shows it.",
+            note: "16 letters and digits. It works once, for 10 minutes after your Mac shows it.",
             problem: problem(at: .secret)
         ) {
-            TextField(
-                "One-time code", text: $code,
-                prompt: Text(verbatim: "XXXX-XXXX-XXXX-XXXX").foregroundStyle(Palette.muted)
-            )
+            TextField("One-time code", text: $code, prompt: Text(verbatim: ""))
             .keyboardType(.asciiCapable)
             .textInputAutocapitalization(.characters)
             .font(.body.monospaced())

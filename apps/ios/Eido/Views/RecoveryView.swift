@@ -74,11 +74,12 @@ struct RecoveryView: View {
     }
 
     private var keyField: some View {
-        SetupField(title: "Recovery key", problem: problem(at: .secret)) {
-            SecureField(
-                "Recovery key", text: $recoveryKey,
-                prompt: Text(verbatim: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX").foregroundStyle(Palette.muted)
-            )
+        SetupField(
+            title: "Recovery key",
+            note: "8 groups of 4 letters and digits, from when eido was first set up.",
+            problem: problem(at: .secret)
+        ) {
+            SecureField("Recovery key", text: $recoveryKey, prompt: Text(verbatim: ""))
             .textInputAutocapitalization(.characters)
             .font(.body.monospaced())
             .submitLabel(.done)

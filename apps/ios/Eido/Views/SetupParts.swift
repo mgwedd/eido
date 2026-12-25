@@ -41,7 +41,9 @@ struct SetupTrouble: View {
     }
 }
 
-/// A field with its name above it, and right under it what went wrong with it.
+/// A field with its name above it, and right under it what it takes or what went wrong with it. The
+/// field itself stays empty: an example inside it is cut off in large text, where the words under it
+/// go on to the next line.
 struct SetupField<Input: View>: View {
     let title: String
     /// More about it, behind a mark.
@@ -55,12 +57,13 @@ struct SetupField<Input: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
-                    // The field says its name itself.
+                    // VoiceOver hears it from the field.
                     Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).accessibilityHidden(true)
                     if let tip { Tip(about: "About the \(title.lowercased())", text: tip) }
                 }
                 .frame(minHeight: 44)
                 input
+                    .accessibilityLabel(title)
                     .foregroundStyle(Palette.ink)
                     .autocorrectionDisabled()
                     .frame(minHeight: 48)
@@ -91,12 +94,10 @@ struct AddressField: View {
         SetupField(
             title: "Address",
             tip: "The https address of eido on your Mac, port included. Your Mac shows it at the end of its setup, and you can paste it whole. This iPhone reaches it through Tailscale, so connect that first.",
+            note: "Like your-mac.example.ts.net:8443.",
             problem: problem
         ) {
-            TextField(
-                "Address", text: $text,
-                prompt: Text(verbatim: "your-mac.example.ts.net:8443").foregroundStyle(Palette.muted)
-            )
+            TextField("Address", text: $text, prompt: Text(verbatim: ""))
             .textContentType(.URL)
             .keyboardType(.URL)
             .textInputAutocapitalization(.never)

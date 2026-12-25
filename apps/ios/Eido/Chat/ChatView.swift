@@ -161,6 +161,8 @@ struct ChatView: View {
         }
         .buttonStyle(.press)
         .accessibilityLabel("Everything")
+        // Held down in the largest text sizes, it shows the name that had no room.
+        .accessibilityShowsLargeContentViewer { Label("Everything", systemImage: "square.grid.2x2") }
     }
 
     private var dock: some View {
