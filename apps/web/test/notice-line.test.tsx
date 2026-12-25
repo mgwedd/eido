@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fact } from "@eido/schemas"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { NoticeLine } from "@/components/setup/notice-line"
 import { putDefaultsOff } from "@/hooks/use-access-review"
@@ -19,6 +20,7 @@ import {
   run,
   settled,
   setup,
+  told,
   update,
 } from "./fixtures/setup"
 
@@ -48,8 +50,9 @@ describe("the line at the chat's start", () => {
 
   test("leaves the day its own question first, and speaks once that was put off", async () => {
     const broken = {
-      ...setup({ problems: [problem()], forYou: ["access/defaults"] }),
-      settled: true,
+      ...setup({
+        problems: [problem(), ...told(fact("access.defaults", "waiting"))],
+      }),
     }
     await show({ "/setup": json(broken), "/update": json(update()) }, "day")
     expect(card.box().innerHTML).toBe("")

@@ -32,7 +32,9 @@ export function fitsOver(
   const dayAsks =
     active === "day" &&
     !defaultsPutOff &&
-    setup?.forYou.includes(ON_THE_DAY) === true
+    setup?.problems.some(
+      ({ check, code }) => check === "access.defaults" && code === "waiting"
+    ) === true
   return !dayAsks && !ASKING.includes(active)
 }
 

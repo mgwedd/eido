@@ -1,3 +1,4 @@
+import { fact } from "@eido/schemas"
 import { expect, test } from "vitest"
 import { fitsOver, notices } from "@/lib/setup/notices"
 import {
@@ -11,6 +12,7 @@ import {
   settled,
   setup,
   step,
+  told,
   update,
 } from "./fixtures/setup"
 
@@ -107,7 +109,8 @@ test("new defaults for who gets what are the day's to tell, unless more is left"
 })
 
 test("the owner is asked for one thing at a time; what stops eido is always said", () => {
-  const defaults = setup({ settled: true, forYou: ["access/defaults"] })
+  // Also for an owner who linked an assistant only later, whose step was settled before.
+  const defaults = setup({ problems: told(fact("access.defaults", "waiting")) })
   const waits = { text: "Look", thing: "health", mark: "waits" } as const
   const over = (
     active: Parameters<typeof fitsOver>[1],
