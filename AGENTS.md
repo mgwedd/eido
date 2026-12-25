@@ -37,6 +37,8 @@ pnpm turbo run //#check:deps         # one repo check alone; also //#check:deps-
 pnpm format:check                    # prettier --check (uncached; verify runs it as the cached //#format:check task)
 ```
 
+`apps/ios` is not part of `pnpm verify`: `.github/workflows/ios.yml` builds and tests it, and `apps/ios/README.md` has the commands.
+
 ## Working rules
 
 Work is worktree-driven, and claimed on an issue. Read the rule file before you do the thing it covers:
