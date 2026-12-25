@@ -286,6 +286,37 @@ describe("the data plane's inference queue", () => {
     expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
   })
 
+  // What the owner agreed to on their device goes with each question, beside the signed list.
+  it.each([
+    [[], 0],
+    [["openai"], 0],
+    [["openai", "anthropic"], 1],
+  ])(
+    "asks no vendor but those the question names: %j",
+    async (outside, remoteCalls) => {
+      gate = await startFakeGate([PLAN_BUCKET])
+      const local = await startLocalModel([
+        ROUTE_SEARCH,
+        "The invoice was paid [M1].",
+      ])
+      model = local.model
+
+      const { status, answer } = await askPlane(
+        {
+          EIDO_GATE_SOCKET: gate.socketPath,
+          EIDO_LLAMA_HOST: "127.0.0.1",
+          EIDO_LLAMA_PORT: local.port,
+        },
+        { question: "Was the invoice paid?", outside }
+      )
+
+      expect(status).toBe(200)
+      expect(answer).toMatchObject(ANSWERED)
+      expect(gate.remoteBodies).toHaveLength(remoteCalls)
+      expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
+    }
+  )
+
   it("runs the plan step locally when the gate refuses the remote call", async () => {
     gate = await startFakeGate([PLAN_BUCKET])
     // The gate fails every remote call: the fake answers 404 for it.

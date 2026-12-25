@@ -86,6 +86,21 @@ const VENDORS: readonly InferenceVendor[] = Object.keys(
   return vendor.ok ? [vendor.value] : []
 })
 
+/** The vendors that have a key, so the gate can call them. Throws when the vault cannot be read. */
+export async function vendorsWithKey(
+  state: Pick<InferenceRouteState, "db" | "vault">
+): Promise<ReadonlySet<InferenceVendor>> {
+  // A vendor read from the password manager has a key when the owner signed where it is (ADR 0021).
+  const keyed = new Set(passVendors(state.db))
+  for (const vendor of VENDORS)
+    if (
+      state.vault !== undefined &&
+      (await state.vault.get(vendorKeyEntry(vendor))) !== undefined
+    )
+      keyed.add(vendor)
+  return keyed
+}
+
 /**
  * `GET /inference/capabilities` (phone listener with a session, and the data listener for the
  * settings toolkit's read tool): what the settings page may offer.
@@ -97,17 +112,8 @@ export async function getInferenceCapabilities(
   state: Pick<InferenceRouteState, "db" | "vault">
 ): Promise<Reply> {
   try {
-    // A vendor read from the password manager has a key when the owner signed where it is (ADR 0021).
-    const fromPass = passVendors(state.db)
-    const keys = await Promise.all(
-      VENDORS.map(async (vendor) => ({
-        vendor,
-        set:
-          fromPass.has(vendor) ||
-          (state.vault !== undefined &&
-            (await state.vault.get(vendorKeyEntry(vendor))) !== undefined),
-      }))
-    )
+    const keyed = await vendorsWithKey(state)
+    const keys = VENDORS.map((vendor) => ({ vendor, set: keyed.has(vendor) }))
     const body: GateInferenceCapabilities = {
       remoteEligibleKinds: [...REMOTE_ELIGIBLE_KINDS],
       vendors: [...VENDORS],

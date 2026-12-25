@@ -111,6 +111,9 @@ function labelOf(step: Step): string {
   return "remote"
 }
 
+const mayAsk = (vendor: string, opts: CompleteOptions | undefined): boolean =>
+  opts?.outside === undefined || opts.outside.includes(vendor)
+
 /**
  * Throws `ReplyRejectedError` when the reply is empty or, for a request in JSON-schema mode, is
  * not JSON or does not match the schema. A request with no schema takes free text, so only
@@ -344,6 +347,8 @@ export function createRoutedClient(deps: RoutedClientDeps): ModelClient {
       }
       for (const [index, provider] of steps.entries()) {
         if (index > 0) opts?.signal?.throwIfAborted()
+        if (typeof provider === "object" && !mayAsk(provider.vendor, opts))
+          continue
         try {
           const reply = await step(
             provider,
