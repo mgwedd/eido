@@ -15,10 +15,10 @@ import {
   type GateAccessRules,
 } from "@eido/schemas"
 import {
-  areasFor,
   dialNameOf,
   levelAt,
   lineOf,
+  midSentence,
   nameOf,
   partiesOf,
   partsOf,
@@ -34,6 +34,8 @@ export type ChangeRow = {
   /** The rule it shows on. */
   pair: AccessPair
   name: string
+  /** Its name in a list of names, where Claude goes without saying. */
+  short: string
   text: string
   /** It lets more through, or lets the party do more. */
   wider: boolean
@@ -70,7 +72,9 @@ function differenceWords(
     const was = seeInWords(before.see, area)
     if (is !== was) words.push(fromTo(was, is))
     else if (after.see !== before.see)
-      words.push(after.see > before.see ? "a longer summary" : "a shorter one")
+      words.push(
+        after.see > before.see ? "a longer summary" : "a shorter summary"
+      )
     if (before.see > 0 && after.see > 0) {
       const shown = minus(before.hide, after.hide)
       const hidden = minus(after.hide, before.hide)
@@ -130,6 +134,39 @@ export function ruleName(
   return `${nameOf(rules, thing)}${where}${forWhom(rules, party, always)}`
 }
 
+/** "about Garden from Example Nursery", "from email": what a rule is about, in a sentence. */
+export function aboutWords(rules: GateAccessRules, thing: string): string {
+  const { area, item, topic, who } = partsOf(rules, thing) ?? {}
+  if (item !== undefined) return "from this one item"
+  const where = area === undefined ? "" : areasInWords([area])
+  if (topic === undefined && who === undefined) return `from ${where}`
+  return [
+    topic === undefined ? "" : `about ${topic.name}`,
+    who === undefined ? "" : `from ${midSentence(who)}`,
+    where === "" ? "" : `in ${where}`,
+  ]
+    .filter((part) => part !== "")
+    .join(" ")
+}
+
+/**
+ * What opens where nothing differs for an item this rule alone is about. Another item changes: one
+ * that more rules speak of, or that a new name or address brings in.
+ */
+function openingWords(
+  { party, area, after, opens }: AccessChange,
+  reads: boolean
+): string {
+  if (reads && opens.includes("see"))
+    return after.see === 0
+      ? "other rules let more through now"
+      : `${seeInWords(after.see, area)} of more than before`
+  if (after.act > mostAct(party, area)) return "may do more there once eido can"
+  return after.act === 0
+    ? "other rules let it do more now"
+    : `${actInWords(party, area, after.act)}, for more than before`
+}
+
 /** Every rule a change shows on, once for each different thing it does there. */
 export function changeRows(
   saved: GateAccessRules,
@@ -144,13 +181,23 @@ export function changeRows(
     string,
     { change: AccessChange; words: string; areas: AccessArea[] }
   >()
+  const add = (change: AccessChange, words: string) => {
+    const { party, thing, area, wider } = change
+    const key = JSON.stringify([party, thing, wider, words])
+    const same = found.get(key)
+    if (same === undefined) found.set(key, { change, words, areas: [area] })
+    else same.areas.push(area)
+  }
+  /** What opens only on paper: eido has no way to do that there, or to be kept from reading. */
+  const onPaper: AccessChange[] = []
   const areaChanges = new Map(
     changes
       .filter(({ thing, area }) => thing === areaThing(area))
       .map((change) => [`${change.party} ${change.area}`, change])
   )
   for (const change of changes) {
-    const { party, thing, area, after, wider } = change
+    const { party, thing, area, after, wider, opens } = change
+    const canRead = reads.get(party) ?? true
     const parts = partsOf(known, thing) ?? {}
     // What only follows its area is told by the area's own line.
     const own = areaChanges.get(`${party} ${area}`)
@@ -164,7 +211,6 @@ export function changeRows(
     const before = follows
       ? { ...change.before, act: after.act }
       : change.before
-    if (!areasFor(parts).includes(area)) continue
     // What eido has no way to do there is no change, whatever a rule says.
     const most = mostAct(party, area)
     const can = (side: AccessDecision): Side =>
@@ -173,28 +219,31 @@ export function changeRows(
       { party, area, named: isNamed(parts) },
       can(before),
       can(after),
-      reads.get(party) ?? true
+      canRead
     ).join("; ")
-    if (words === "" && (follows || before.act !== after.act)) continue
-    const key = JSON.stringify([party, thing, wider, words])
-    const same = found.get(key)
-    if (same === undefined) found.set(key, { change, words, areas: [area] })
-    else same.areas.push(area)
+    if (words !== "") add(change, words)
+    else if (!wider || (follows && opens.length === 0)) continue
+    else if (canRead && opens.includes("see"))
+      add(change, openingWords(change, true))
+    else onPaper.push(change)
   }
+  // It takes the passkey all the same, so the rule is told once.
+  const told = new Set(
+    [...found.values()]
+      .filter(({ change }) => change.wider)
+      .map(({ change }) => `${change.party} ${change.thing}`)
+  )
+  for (const change of onPaper)
+    if (!told.has(`${change.party} ${change.thing}`))
+      add(change, openingWords(change, reads.get(change.party) ?? true))
   return [...found.values()].map(({ change, words, areas }) => {
-    const { party, thing, area, after, wider } = change
+    const { party, thing, wider } = change
     const pair = { party, thing }
     return {
       pair,
       name: ruleName(known, pair, areas),
-      text:
-        words !== ""
-          ? words
-          : // Nothing differs for an item this rule alone is about. Another item changes: one that
-            // more rules speak of, or that a new name or address brings in.
-            reads.get(party) === false
-            ? `${actInWords(party, area, after.act)}, for more than before`
-            : `${seeInWords(after.see, area)} of more than before`,
+      short: ruleName(known, pair, areas, false),
+      text: words,
       wider,
     }
   })
@@ -208,7 +257,7 @@ export function goneRules(
   const kept = new Set(draft.lines.map((line) => `${line.party} ${line.thing}`))
   return saved.lines
     .filter((line) => !kept.has(`${line.party} ${line.thing}`))
-    .map((line) => ruleName(saved, line))
+    .map((line) => ruleName(saved, line, undefined, false))
 }
 
 /** "Balanced → Open", when the main dial turned. */
@@ -245,15 +294,22 @@ export function offerRow({ party, area, before, after }: AccessOffer): {
     !reads || area !== "email"
       ? ""
       : [
-          before.see < 30 && after.see >= 30 ? "answers its questions" : "",
-          before.see < 11 && after.see >= 11 ? "says who’s owed a reply" : "",
+          before.see < 30 && after.see >= 30 ? "ask eido questions" : "",
+          before.see < 11 && after.see >= 11 ? "see who is owed a reply" : "",
         ]
           .filter((part) => part !== "")
           .join(" and ")
   return {
     name:
       party === "claude" ? AREA_WORDS[area] : `${AREA_WORDS[area]} for eido`,
-    text: `${closed ? words.join("; ").replace(fromTo("nothing", ""), "") : words.join("; ")}${more === "" ? "" : `. eido also ${more}`}`,
+    text: [
+      closed
+        ? words.join("; ").replace(fromTo("nothing", ""), "")
+        : words.join("; "),
+      more === "" ? "" : `can ${more}`,
+    ]
+      .filter((part) => part !== "")
+      .join("; "),
     closed,
   }
 }
@@ -270,7 +326,7 @@ export const hiddenInAll = (offers: readonly AccessOffer[]): AccessHide[] =>
 
 /** Said wherever a passkey lets a party outside the Mac have something. */
 export const leavesMac = (who: string): string =>
-  `What ${who} reads leaves your Mac and can’t be taken back. Hiding works well, not perfectly.`
+  `What ${who} reads leaves your Mac and can’t be taken back. Hiding can miss something.`
 
 /** The parties off the Mac that these rows let have more, by name: "Claude". */
 export function outsideNames(
@@ -313,6 +369,6 @@ export function guessWords(
   if (!noWider(level, missed))
     return `A wrong guess would show ${name ?? pair.party} ${seeInWords(level.see, here.area)} of something else.`
   if (!noWider(missed, level) || level.act < missed.act)
-    return "eido can miss one. What it misses follows the rule for the area."
+    return "eido can miss some. Those follow the rule for the area."
   return undefined
 }

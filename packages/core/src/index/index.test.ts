@@ -126,7 +126,7 @@ describe("schema", () => {
     migrated.close()
   })
 
-  test("migration reads sent mail through again, and nothing else", () => {
+  test("migration reads sent mail and all of Proton's through again, and nothing else", () => {
     const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "sent.db")
     const before = new DatabaseSync(path)
     for (const migration of MIGRATIONS.slice(0, 27)) before.exec(migration)
@@ -151,10 +151,17 @@ describe("schema", () => {
     const after = openIndex(path)
     expect(
       after
-        .prepare("SELECT connector, stream FROM cursors ORDER BY 1, 2")
+        .prepare(
+          "SELECT connector, stream, cursor FROM cursors ORDER BY connector, stream"
+        )
         .all()
-        .map((row) => [row["connector"], row["stream"]])
-    ).toEqual(kept)
+        .map((row) => [row["connector"], row["stream"], row["cursor"]])
+    ).toEqual([
+      ["gmail", "INBOX", "9"],
+      ["gmail", "sent-complete", "9"],
+      ["proton", "INBOX", "0"],
+      ["proton", "sent-from:owner@example.net", "9"],
+    ])
     after.close()
   })
 
@@ -1002,37 +1009,6 @@ describe("sound-alike names", () => {
     ).toEqual([sha("brown"), sha("smith")].sort())
     expect(search(db, { text: "Smyth lunch", source: "gmail" })).toHaveLength(1)
     expect(search(db, { text: "Smyth", after: "2030-01-01" })).toHaveLength(0)
-  })
-
-  test("a word used only in another source does not change what these match", () => {
-    ingest([
-      doc("text", { source: "files", body: "smithe says hi" }),
-      doc("mail", {
-        body: "The regatta starts at nine.",
-        names: [{ role: "from", name: "Avery Smyth" }],
-      }),
-    ])
-    const found = (sources?: string[]) =>
-      search(db, {
-        text: "smithe",
-        ...(sources === undefined ? {} : { sources }),
-      }).map((hit) => hit.sourceRef)
-    expect(found()).toEqual(["ref-text"])
-    expect(found(["gmail"])).toContain("ref-mail")
-    expect(found([])).toEqual([])
-  })
-
-  test("invariant: with sources, a document that holds a word leaves what it finds by sound as it was", () => {
-    const found = () => {
-      const query = { text: "smithe friday", sources: ["gmail"] }
-      const hits = search(db, query).map((hit) => hit.sourceRef)
-      expect(countMatches(db, query)).toBe(hits.length)
-      return hits
-    }
-    expect(found()).toEqual(["ref-smith"])
-    ingest([doc("kept", { body: "smithe is off on Friday" })])
-    // Whoever it is kept from still finds the other by its sound. The one with both words is first.
-    expect(found()).toEqual(["ref-kept", "ref-smith"])
   })
 
   test("accented names are keyed", () => {

@@ -13,6 +13,8 @@ import { sourcesOf } from "../access/areas"
 import { itemWithoutSecrets, withoutSecrets } from "../access/text"
 import { ask } from "../ask/ask"
 import type { AskAccess } from "../ask/types"
+import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
+import { prepareSearch } from "../index/search"
 import { abortable } from "../inference/abortable"
 import {
   InferenceError,
@@ -113,22 +115,49 @@ async function withModel(
   }
 }
 
-/** Everything the owner has, without the passwords and sign-in codes in it. */
-function withoutPasswords(about: string | undefined): AskAccess {
+/**
+ * Everything the owner has, without the passwords and sign-in codes in it. The document the step is
+ * about comes first, whatever the search finds.
+ */
+function withoutPasswords(
+  db: DatabaseSync,
+  about: string | undefined
+): AskAccess {
+  const live = db.prepare(
+    `SELECT 1 FROM documents d WHERE d.sha256 = ? AND ${LIVE_DOCUMENT_PREDICATE}`
+  )
   return {
     sources: ACCESS_AREAS.flatMap(sourcesOf),
     ...(about === undefined ? {} : { about }),
-    open: (documents, _words, enough) =>
-      Promise.resolve(
-        new Map(
-          documents
-            .slice(0, enough)
-            .map((sha256) => [
-              sha256,
-              { item: itemWithoutSecrets, people: true, when: true },
-            ])
-        )
-      ),
+    search({ terms, after, before }, enough) {
+      const found = prepareSearch(db, {
+        text: terms.join(" "),
+        ...(after === undefined ? {} : { after }),
+        ...(before === undefined ? {} : { before }),
+      })
+      const first =
+        about === undefined || live.get(about) === undefined
+          ? []
+          : [{ sha256: about, score: 0 }]
+      const hits = [
+        ...first,
+        ...found.ranked(enough).filter(({ sha256 }) => sha256 !== about),
+      ].slice(0, enough)
+      return Promise.resolve({
+        hits,
+        views: new Map(
+          hits.map(({ sha256 }) => [
+            sha256,
+            {
+              item: (whole) => itemWithoutSecrets(whole),
+              person: (who) => who,
+              when: true,
+            },
+          ])
+        ),
+        spelled: found.terms,
+      })
+    },
   }
 }
 
@@ -154,7 +183,7 @@ export function runAsk(
       budgetTokens,
       now: deps.now,
       signal,
-      access: withoutPasswords(document),
+      access: withoutPasswords(deps.db, document),
       store: deps.store,
     })
     if (result.status === "refused") return notRun("failed")

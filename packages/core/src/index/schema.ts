@@ -534,6 +534,9 @@ CREATE INDEX mail_addresses_address ON mail_addresses(lower(trim(address)), role
   // `mail_sent` names the stored mails that were read from a sent folder. Only those say whom the
   // owner wrote to: a From line that names the owner can be forged. The sent streams start over
   // once to fill it: what is stored is not stored again.
+  // `mail_checks` says of each mail whether its provider's own check shows that it is from its
+  // From address. A mail with no row was stored before this and is from nobody eido can vouch for.
+  // Proton's folders are read through once more to fill it; Gmail's sync reads each such mail again.
   `
 CREATE TABLE access_items (
   item TEXT PRIMARY KEY CHECK (length(item) > 0),
@@ -582,13 +585,21 @@ CREATE TABLE mail_sent (
 );
 DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
   OR (connector = 'proton' AND stream = 'Sent');
+CREATE TABLE mail_checks (
+  sha256 TEXT PRIMARY KEY REFERENCES documents(sha256),
+  vouched INTEGER NOT NULL CHECK (vouched IN (0, 1))
+);
+CREATE TRIGGER mail_checks_no_update BEFORE UPDATE ON mail_checks
+BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
+CREATE TRIGGER mail_checks_no_delete BEFORE DELETE ON mail_checks
+BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
+UPDATE cursors SET cursor = '0'
+  WHERE connector = 'proton' AND stream NOT LIKE 'sent-%';
 `,
-  // v29: the author of a mail, when the host that received it vouched for their domain. NULL when it
-  // did not, and for mail stored before this: nothing is inferred for it, and a mail that is read
-  // again keeps the facts it has. `content_hash` is over what a Proton mail says and brings, whatever
-  // the hosts on its way wrote around that, to know the mail again: one stored before this is known by its title, text and date.
+  // v29: `content_hash` is over what a Proton mail says and brings, whatever the hosts on its way
+  // wrote around that, to know the mail again: one stored before this is known by its title, text
+  // and date.
   `
-ALTER TABLE mail_message_facts ADD COLUMN vouched_author TEXT CHECK (length(vouched_author) > 0);
 ALTER TABLE mail_message_facts ADD COLUMN content_hash TEXT CHECK (length(content_hash) = 64);
 `,
 ]

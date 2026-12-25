@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
-import { GMAIL_CONNECTOR, gmailSendsExactly } from "../gmail-writers"
 import { intentStatus, propose, recentRemoteTwin, transition } from "../intents"
+import { encodedField } from "../mail-read-back"
 import type { MailSender } from "../mail-senders"
+import { sendsExactly } from "../sends-exactly"
 import { bindRequestKey, findRequestKey } from "../request-keys"
 import type { RequestKey } from "../request-keys"
 import {
@@ -98,6 +99,10 @@ function draftOf(args: Args) {
   )
   if (subject === "" || subject.includes("\n"))
     throw new ArgumentError("subject must be one line of text")
+  if (encodedField({ subject }) !== undefined)
+    throw new ArgumentError(
+      "subject holds an encoded word; write it as plain text"
+    )
   const body = visible(
     "body",
     requiredText(args, "body", { min: 1, max: 20_000 })
@@ -186,10 +191,9 @@ export async function proposeEmail(
     recipientDomains: recipientDomains(context.db, args),
     args,
   })
-  if (
-    sender.connector === GMAIL_CONNECTOR &&
-    !(await gmailSendsExactly(counted()))
-  )
+  // The executor sends only a message that reads back as exactly what was signed, so one that
+  // would not is refused now and not after the owner approved it.
+  if (!(await sendsExactly(sender.connector, counted())))
     return {
       outcome: "refused",
       message:

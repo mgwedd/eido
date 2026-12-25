@@ -316,6 +316,11 @@ describe("Edit before approving", () => {
       await press("e")
       expect(editButton()?.disabled).toBe(strength === null)
       expect(submitButton()?.dataset["strength"] ?? null).toBe(strength)
+      if (kind === "email.draft")
+        for (const place of ["article", "form"])
+          expect(document.querySelector(place)?.textContent).toContain(
+            "Takes effect at once. The draft stays until you delete it in your mail."
+          )
     }
   )
 
@@ -524,13 +529,9 @@ describe("Edit before approving", () => {
     await type("To", "nobody")
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
-    const alert = dialog()?.querySelector('[role="alert"]')
-    expect(alert?.querySelector('[data-slot="alert-title"]')?.textContent).toBe(
-      "eido could not accept this edit."
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "eido could not accept this edit. args.to: must be an address"
     )
-    expect(
-      alert?.querySelector('[data-slot="alert-description"]')?.textContent
-    ).toBe("args.to: must be an address")
   })
 
   test("an unreachable gate keeps the changes, and Retry sends the same values again", async () => {

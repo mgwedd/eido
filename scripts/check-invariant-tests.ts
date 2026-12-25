@@ -452,8 +452,52 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a word that is hidden from the reader finds nothing",
   ],
   [
-    "packages/core/src/access/units.test.ts",
+    "packages/core/src/access/look.test.ts",
     "invariant: whether an item is found never depends on what another item holds",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: cuts nothing hidden in two, in a long text, a title or a payment",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: a guess at what is hidden",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: leaves out by its date only what the party is given the date of",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: hides in one text what another of that day says is a password",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: what an event or a to-do is kept in",
+  ],
+  [
+    "packages/gate/src/internal/assistant/answers.test.ts",
+    "invariant: goes by what an item is kept in: %s",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: gives no password that only a text across midnight says is one",
+  ],
+  [
+    "packages/core/src/assistant/replies.test.ts",
+    "invariant: leaves no half of %s in a subject that is cut",
+  ],
+  [
+    "packages/core/src/access/summary.test.ts",
+    "invariant: keeps no sentence that repeats the item word for word",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: is found or not whatever any other mail holds",
+  ],
+  [
+    "packages/core/src/access/ahead.test.ts",
+    "invariant: a summary of one item that the rules give to nobody any more",
   ],
   [
     "packages/gate/src/internal/assistant/tools.test.ts",

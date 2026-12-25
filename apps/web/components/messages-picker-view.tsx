@@ -30,6 +30,7 @@ import {
   typeLabel,
 } from "@/components/messages-parts"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { goToUnlock } from "@/lib/auth/unlock"
 import { onConnectionsChanged } from "@/lib/connections"
 import {
@@ -160,18 +161,16 @@ function ReaderAlert({
   onAction: () => void
 }) {
   return (
-    <Alert role="none" variant="destructive">
-      <AlertDescription role="alert">
-        <strong>{title}</strong>
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <ProblemLine>
+        <strong className="font-medium">{title}</strong>
         {children === undefined ? null : <> {children}</>}
-      </AlertDescription>
-      <AlertAction>
-        <Button variant="outline" className="min-h-11" onClick={onAction}>
-          <RefreshCw aria-hidden />
-          {actionLabel}
-        </Button>
-      </AlertAction>
-    </Alert>
+      </ProblemLine>
+      <Button variant="outline" className="min-h-11" onClick={onAction}>
+        <RefreshCw aria-hidden />
+        {actionLabel}
+      </Button>
+    </div>
   )
 }
 

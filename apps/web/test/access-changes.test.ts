@@ -2,11 +2,11 @@ import { describe, expect, test } from "vitest"
 import {
   ACCESS_AREAS,
   accessOffers,
-  type AccessAct,
   type GateAccessLine,
   type GateAccessRules,
 } from "@eido/schemas"
 import {
+  aboutWords,
   changeRows,
   dialWords,
   goneRules,
@@ -24,8 +24,8 @@ import {
 } from "../lib/access/draft"
 import {
   beforeClosing,
-  offWords,
   stoppedWords,
+  toolWords,
   waitingIn,
 } from "../lib/access/extra"
 import {
@@ -63,8 +63,8 @@ describe("what a change does, one line for each rule", () => {
     }
     expect(said(bare(), next)).toEqual([
       "+ Email for Claude: a short summary → every word; contact details and amounts no longer hidden",
-      "- Texts for Claude: who, when and a line eido writes about what was said → nothing",
-      "- Documents for Claude: names and places and dates hidden too",
+      "- Texts for Claude: who, when and the gist → nothing",
+      "- Documents for Claude: names, places and dates hidden too",
       "+ Calendar for Claude: sensitive subjects no longer hidden",
       "- To-dos for Claude: asks before every change",
     ])
@@ -116,7 +116,9 @@ describe("what a change does, one line for each rule", () => {
     expect(said(at(35), at(50))).toEqual([
       "+ Email for Claude: a longer summary",
     ])
-    expect(said(at(50), at(35))).toEqual(["- Email for Claude: a shorter one"])
+    expect(said(at(50), at(35))).toEqual([
+      "- Email for Claude: a shorter summary",
+    ])
   })
 
   test("a group that means more people now is an opening, and says so", () => {
@@ -141,13 +143,52 @@ describe("what a change does, one line for each rule", () => {
     ])
   })
 
+  test("a topic that is looked for in fewer areas is said where it no longer counts", () => {
+    const saved = accessRules({
+      dial: 4,
+      groups: [{ ...GARDEN, areas: ["email", "texts", "docs"] }],
+      lines: [line("group:garden", { see: 0, hide: [], act: 0 })],
+    })
+    const next = saveGroup(saved, { ...GARDEN, areas: ["texts", "docs"] })
+    expect(said(saved, next)).toEqual([
+      "+ Garden in email for Claude: nothing → most; sends without asking to businesses you’ve emailed before, and asks for the rest",
+    ])
+  })
+
+  test("an opening with nothing different of its own says what opens", () => {
+    // Rowan's rule held back what the one for the nursery gives.
+    const held = accessRules({
+      lines: [
+        line("area:email", { see: 0, hide: [] }),
+        line("area:texts", { see: 0, hide: [] }),
+        line("group:rowan-hale", { see: 0, hide: [] }),
+        line("group:example-nursery", { see: 100, hide: [] }),
+      ],
+    })
+    const free = {
+      ...held,
+      lines: held.lines.filter(({ thing }) => thing !== "group:rowan-hale"),
+    }
+    expect(said(held, free)).toEqual([
+      "+ Rowan Hale in email and texts for Claude: other rules let more through now",
+    ])
+    // Nothing can be changed in money yet, and a rule that says otherwise is signed.
+    const kept = {
+      ...bare(),
+      lines: [{ ...line("area:money", { act: 0 }), party: "eido" }],
+    }
+    expect(said(kept, bare())).toEqual([
+      "+ Money for eido: may do more there once eido can",
+    ])
+  })
+
   test("a rule or a group that goes is named, though it is no longer there", () => {
     const saved = accessRules()
     const next = removeGroup(saved, "garden")
     expect(said(saved, next)).toEqual([
       "- Garden in email and documents for Claude: every word → a short summary; sensitive subjects, contact details and amounts hidden too",
     ])
-    expect(goneRules(saved, next)).toEqual(["Garden for Claude"])
+    expect(goneRules(saved, next)).toEqual(["Garden"])
     expect(goneRules(saved, saved)).toEqual([])
   })
 
@@ -231,8 +272,8 @@ describe("the offers of the newest defaults", () => {
 
   test("each is one short line with only what is different from now", () => {
     expect(short(first)).toEqual([
-      "closed, Email: a short summary. eido also answers its questions and says who’s owed a reply",
-      "closed, Texts: who, when and a line eido writes about what was said",
+      "closed, Email: a short summary; can ask eido questions and see who is owed a reply",
+      "closed, Texts: who, when and the gist",
       "closed, Money: who, when and the subject",
       "closed, Documents: a short summary",
       "Calendar: contact details no longer hidden",
@@ -278,7 +319,7 @@ describe("the offers of the newest defaults", () => {
       closed: false,
     })
     expect(offer("claude", 25).text).toBe(
-      "who, when and the subject. eido also says who’s owed a reply"
+      "who, when and the subject; can see who is owed a reply"
     )
     expect(offer("claude", 5).text).toBe("only a count")
   })
@@ -316,8 +357,7 @@ describe("what a wrong guess does", () => {
   })
 
   test("a topic that closes could miss one", () => {
-    const missed =
-      "eido can miss one. What it misses follows the rule for the area."
+    const missed = "eido can miss some. Those follow the rule for the area."
     expect(
       guess([line("group:garden", { see: 0, hide: [...ALL] })], "group:garden")
     ).toBe(missed)
@@ -341,26 +381,59 @@ describe("what a wrong guess does", () => {
 })
 
 describe("what was switched off before the rules", () => {
-  const off = ["ask_local", "calendar_events", "propose_things_update"]
-  const rules = (see: NonNullable<GateAccessLine["see"]>, act: AccessAct) =>
-    accessRules({
-      lines: [
-        { party: "claude", thing: "area:calendar", see, hide: [], act },
-        { party: "claude", thing: "area:todos", see, hide: [], act },
-      ],
-    })
-  test("is said before the signature that switches it on again", () => {
-    expect(offWords({ off }, rules(100, 2))).toBe(
-      "Also back on, though you had switched it off: questions to eido, events, changing to-dos."
-    )
-    // What reads or acts where nothing is given stays off by that rule.
-    expect(offWords({ off }, rules(100, 0))).toBe(
-      "Also back on, though you had switched it off: questions to eido, events."
-    )
-    expect(offWords({ off: ["events_v2"] }, rules(0, 0))).toBe(
-      "Also back on, though you had switched it off: events v2."
-    )
-    expect(offWords({}, rules(100, 2))).toBeUndefined()
+  test("every tool there was to switch off has words of its own", () => {
+    // The gate only reads that old setting, so this list is all there will ever be.
+    const words = [
+      "approvals_waiting",
+      "proposal_status",
+      "connector_health",
+      "reply_tracking",
+      "ask_local",
+      "things_list",
+      "things_due",
+      "things_todo",
+      "things_projects",
+      "things_areas_tags",
+      "reminders_list",
+      "calendar_busy",
+      "calendar_events",
+      "calendar_list",
+      "propose_email",
+      "propose_things_todo",
+      "propose_things_schedule",
+      "propose_things_complete",
+      "propose_things_update",
+      "propose_things_cancel",
+      "propose_things_project",
+      "propose_reminder",
+      "propose_reminder_complete",
+      "propose_calendar_event",
+      "propose_calendar_event_update",
+      "propose_routine",
+    ].map(toolWords)
+    expect(new Set(words).size).toBe(words.length)
+    // "Switches on what you had off: seeing events, writing email."
+    expect(words.filter((one) => !/^[a-z]+ing /.test(one))).toEqual([])
+    // One this version does not know is named as the gate names it, never left out.
+    expect(toolWords("events_v2")).toBe("events v2")
+  })
+})
+
+describe("what a rule is about, in a sentence", () => {
+  test.each([
+    ["area:calendar", "from the calendar"],
+    ["group:garden", "about Garden"],
+    ["group:docs/garden", "about Garden in documents"],
+    ["group:rowan-hale", "from Rowan Hale"],
+    ["group:garden+written", "about Garden from anyone I’ve written to"],
+    ["item:docs:one", "from this one item"],
+  ])("%s", (thing, words) => {
+    expect(
+      aboutWords(
+        accessRules({ groups: [...accessRules().groups, WRITTEN] }),
+        thing
+      )
+    ).toBe(words)
   })
 })
 

@@ -900,7 +900,6 @@ describe("invariant: old mail starts nothing", () => {
       list_unsubscribe: 1,
       auto_submitted: "no",
       precedence: "bulk",
-      vouched_author: null,
       content_hash: null,
     })
     const reader = createMailReader(after, () => new Set([OWNER]))

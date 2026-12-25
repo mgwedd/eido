@@ -16,6 +16,12 @@
             "minLength": 1,
             "maxLength": 200
           },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Changes with what the item says. The gate names it when it asks for the texts, so they are those of what it decided on."
+          },
           "addresses": {
             "type": "array",
             "maxItems": 60,
@@ -62,9 +68,22 @@
               "maxLength": 40
             },
             "description": "The kinds of sender whoever sent it is, by id. Left out when core cannot tell."
+          },
+          "words": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "For a search, how many of its words are in what the party is given of the item."
           }
         },
-        "required": ["id", "addresses", "matches", "sensitive", "length"],
+        "required": [
+          "id",
+          "version",
+          "addresses",
+          "matches",
+          "sensitive",
+          "length"
+        ],
         "additionalProperties": false
       }
     },

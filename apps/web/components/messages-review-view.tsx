@@ -1,11 +1,9 @@
 "use client"
 
-import { WifiOff } from "lucide-react"
 import * as React from "react"
 
 import type { AccessConfirm } from "@eido/schemas"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import {
@@ -27,6 +25,7 @@ import {
   ServiceChip,
 } from "@/components/messages-parts"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { goToUnlock } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
@@ -63,7 +62,7 @@ type MessagesReviewState =
   | ({ status: "review"; refused: boolean } & ReviewList)
   | ({ status: "waiting" } & ReviewList)
   | ({ status: "signed" } & ReviewList)
-  | { status: "failed"; message: string; unreachable: boolean }
+  | { status: "failed"; message: string }
 
 /** Reads the conversations, prepares the edited list for signing, then signs on request. */
 function useMessagesReview(device?: MessagesDevice) {
@@ -88,13 +87,11 @@ function useMessagesReview(device?: MessagesDevice) {
         return settle({
           status: "failed",
           message: MESSAGES_FAILURES.noAccess,
-          unreachable: false,
         })
       if (load.status === "unreachable")
         return settle({
           status: "failed",
           message: MESSAGES_FAILURES.readerDown,
-          unreachable: true,
         })
       // The list to sign is the edited one as the reader reports its conversations now.
       const request = allowlistFrom(
@@ -120,7 +117,6 @@ function useMessagesReview(device?: MessagesDevice) {
         settle({
           status: "failed",
           message: prepared.message,
-          unreachable: prepared.unreachable,
         })
     })()
     return () => controller.abort()
@@ -154,7 +150,6 @@ function useMessagesReview(device?: MessagesDevice) {
             setState({
               status: "failed",
               message: outcomeMessage(outcome).text,
-              unreachable: outcome.status === "unreachable",
             })
         }
       )
@@ -179,7 +174,6 @@ function useMessagesReview(device?: MessagesDevice) {
         setState({
           status: "failed",
           message: outcome.message,
-          unreachable: outcome.unreachable,
         })
     })
   }, [state, device])
@@ -290,17 +284,13 @@ function MessagesReviewBody({
   if (state.status === "empty" || state.status === "failed")
     return (
       <>
-        <p
-          role={state.status === "failed" ? "alert" : "status"}
-          className="flex items-center gap-2 text-sm"
-        >
-          {state.status === "failed" && state.unreachable ? (
-            <WifiOff aria-hidden className="size-4 shrink-0" />
-          ) : null}
-          {state.status === "failed"
-            ? state.message
-            : "There is no change to review."}
-        </p>
+        {state.status === "failed" ? (
+          <ProblemLine>{state.message}</ProblemLine>
+        ) : (
+          <p role="status" className="text-sm">
+            There is no change to review.
+          </p>
+        )}
         <Button
           variant="outline"
           className="min-h-11 self-start"
@@ -326,12 +316,10 @@ function MessagesReviewBody({
         ) : null}
       </p>
       {state.status === "review" && state.refused ? (
-        <Alert role="none" variant="destructive">
-          <AlertDescription role="alert">
-            <strong>The {label} was not accepted.</strong> Nothing changed. Sign
-            again.
-          </AlertDescription>
-        </Alert>
+        <ProblemLine>
+          <strong>The {label} was not accepted.</strong> Nothing changed. Sign
+          again.
+        </ProblemLine>
       ) : null}
       <ReviewRows rows={rows} compact={compact} />
       <div className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">

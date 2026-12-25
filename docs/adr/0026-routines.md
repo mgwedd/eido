@@ -74,14 +74,7 @@ A run is named by what it is for: its date in the owner's time zone, the mail, o
 
 The owner chooses the sender, by a whole address or by a domain that is somebody's own: not one of a mail provider, nor one that names are given out under, like `co.uk`. The gate takes an entry only as it is matched, in plain small letters and with nothing beside it, so what the owner reads is what counts.
 
-Core starts or ends a routine only for mail whose sender the receiving host vouched for, that arrived after the routine was turned on. When a mail is stored, core reads the `Authentication-Results` headers that the receiving host wrote as the mail came in, and keeps the author beside the mail’s other facts when they say that the author’s domain is behind it:
-
-- DMARC passed for the author's domain, or for one above it;
-- or the domain has no DMARC policy, and a DKIM signature or the SPF check of the envelope sender passed for that same domain.
-
-Which headers are the host's own is told by where they stand. Gmail writes one: the topmost with its name, with only Google's own `Received` headers above it. Proton writes one for each check: those that stand one after the other right above the first `Received` header, when that one is Proton's.
-
-No verdict is no proof. Nothing is kept for a header that is not well formed, or a mail that does not name exactly one author, and mail from before this was kept starts nothing. A domain is only what is written as one: letters, digits, hyphens and dots, with at least one dot. A check that names anything else says nothing, and an author's name has to be in plain ASCII. The address is kept with its domain in the ASCII form it is registered in. A pass for a domain below the author's says nothing either: that may be someone else's, and telling needs the public suffix list. This is stricter than the access rules (ADR 0023), which go by checks that did not fail.
+Core starts or ends a routine only for mail that arrived after the routine was turned on, and only when the mailbox's provider showed that it is from its From address. That is the same check as the access rules use (ADR 0023, `senderVouched`), so there is one answer to who a mail is from. No verdict is no proof: mail that has none, or that names more than one author, starts nothing. The author's name has to be in plain ASCII, and the domain is compared in the ASCII form it is registered in.
 
 A mail answers the owner when it names one that they sent, and its author is somebody that mail went to, or has an address at the same domain. For a domain that is not somebody's own only the address counts.
 

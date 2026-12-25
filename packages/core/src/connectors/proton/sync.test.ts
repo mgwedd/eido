@@ -449,8 +449,10 @@ describe("deduplication", () => {
     const stored = () =>
       db
         .prepare(
-          `SELECT t.body, f.vouched_author AS author, s.sha256 IS NOT NULL AS sent
-           FROM document_text t JOIN mail_message_facts f ON f.sha256 = t.sha256
+          `SELECT t.body, s.sha256 IS NOT NULL AS sent,
+             CASE c.vouched WHEN 1 THEN a.address END AS author
+           FROM document_text t LEFT JOIN mail_checks c ON c.sha256 = t.sha256
+           JOIN mail_addresses a ON a.sha256 = t.sha256 AND a.role = 'from'
            LEFT JOIN mail_sent s ON s.sha256 = t.sha256
            WHERE t.message_id = ? ORDER BY t.rowid`
         )
@@ -518,8 +520,8 @@ describe("deduplication", () => {
         ])
         await read("INBOX")
         db.exec(
-          `DROP TRIGGER mail_message_facts_no_update;
-           UPDATE mail_message_facts SET vouched_author = NULL, content_hash = NULL`
+          `DROP TRIGGER mail_message_facts_no_update; DROP TRIGGER mail_checks_no_delete;
+           UPDATE mail_message_facts SET content_hash = NULL; DELETE FROM mail_checks`
         )
         source.addFolder("INBOX", "2", [
           { uid: 1, raw: mail("The roof", ["X-Pm-Gluon-Id: 2"]) },

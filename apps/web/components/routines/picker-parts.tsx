@@ -7,6 +7,7 @@ import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { Textarea } from "@eido/ui/components/textarea"
 import { UnseenNote } from "@/components/exact"
+import { ProblemLine } from "@/components/trace-lines"
 import { InfoTip } from "@/components/info-tip"
 import { FilterPills } from "@/components/list-parts"
 
@@ -237,9 +238,9 @@ export function NumberField({
         onBlur={() => setTyped(undefined)}
       />
       {wrong ? (
-        <p id={`${id}-range`} className="text-sm text-destructive">
+        <ProblemLine id={`${id}-range`}>
           {`From ${String(min)} to ${String(max)}`}
-        </p>
+        </ProblemLine>
       ) : null}
     </Labelled>
   )

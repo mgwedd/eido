@@ -16,7 +16,7 @@ import { FromRoutine } from "@/components/from-routine"
 import { ApprovalBody } from "@/components/queue-bodies"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
-import { OutcomeLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine } from "@/components/trace-lines"
 import {
   UndoManyButton,
   UndoManyResult,
@@ -164,9 +164,7 @@ export function ReviewedItem({
           </h3>
         </div>
         {changed ? (
-          <OutcomeLine role="status">
-            Changed. This is how it is now.
-          </OutcomeLine>
+          <OutcomeLine>Changed. This is how it is now.</OutcomeLine>
         ) : null}
         {prepared.routine === undefined ? null : (
           <FromRoutine routine={prepared.routine} now={now} />
@@ -212,6 +210,7 @@ export function BatchResults({
     onSignedOut: onUnauthenticated,
   })
   const summary = resultSummary(results)
+  const said = `${summary.text}${left.length === 0 ? "" : ` Still waiting: ${left.join(", ")}.`}`
   const item = (id: string) =>
     items.find(({ prepared }) => prepared.intentId === id)
   const undoable = results.flatMap(({ intentId, execution }) => {
@@ -235,13 +234,11 @@ export function BatchResults({
       className="flex flex-col gap-3"
     >
       <div {...BATCH_FOCUS} className="outline-none">
-        <OutcomeLine
-          role={summary.attention ? "alert" : "status"}
-          icon={summary.attention ? undefined : <CircleCheck />}
-        >
-          {summary.text}
-          {left.length === 0 ? "" : ` Still waiting: ${left.join(", ")}.`}
-        </OutcomeLine>
+        {summary.attention ? (
+          <ProblemLine>{said}</ProblemLine>
+        ) : (
+          <OutcomeLine icon={<CircleCheck />}>{said}</OutcomeLine>
+        )}
       </div>
       <ThingRows>
         {results.map(({ intentId, execution }) => (

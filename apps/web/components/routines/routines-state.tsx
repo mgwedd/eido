@@ -3,6 +3,7 @@
 import * as React from "react"
 
 import { SignInLink } from "@/components/access/access-bar"
+import { ProblemLine } from "@/components/trace-lines"
 import { ReadProblem } from "@/components/day-section"
 import { LoadingRows } from "@/components/list-parts"
 import type { Routines, useRoutines } from "@/hooks/use-routines"
@@ -48,9 +49,9 @@ export function RoutinesState({
 export function Unverified({ view }: Pick<Routines, "view">) {
   if (view.verified) return null
   return (
-    <p role="alert" className="text-sm text-destructive">
+    <ProblemLine>
       eido could not read your saved routines, so only the morning brief runs.
       Saving one here starts a new list.
-    </p>
+    </ProblemLine>
   )
 }

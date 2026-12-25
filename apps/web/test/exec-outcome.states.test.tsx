@@ -99,7 +99,7 @@ describeStates("What did not run", [
     role: "status",
     selector: '[data-outcome="failed"] [data-outcome-text]',
     message:
-      "It did not go through. Check Apple Calendar & Reminders before you ask again.",
+      "It did not go through. Check Apple Calendar before you ask again.",
   },
   {
     state: "unknown outcome",
@@ -122,7 +122,7 @@ describeStates("What did not run", [
       />
     ),
     role: "status",
-    selector: "[data-outcome] button span.text-destructive",
+    selector: "[data-outcome] button span.text-foreground",
     message: "Did not go through",
   },
   {

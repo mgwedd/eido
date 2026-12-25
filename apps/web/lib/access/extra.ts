@@ -1,5 +1,4 @@
 import {
-  areaThing,
   type AccessArea,
   type GateAccessRules,
   type GateAccessView,
@@ -59,56 +58,38 @@ export const putBack = (
 ): GateAccessRules =>
   linesOnly === undefined ? before : { ...before, linesOnly }
 
-/** What the owner could switch off before there were rules, in words, with the area it is about. */
-const TOOLS: Readonly<Record<string, { words: string; area?: AccessArea }>> = {
-  approvals_waiting: { words: "what waits for you" },
-  proposal_status: { words: "how a change ended" },
-  connector_health: { words: "which apps work" },
-  reply_tracking: { words: "who is owed a reply", area: "email" },
-  ask_local: { words: "questions to eido" },
-  look: { words: "looking things up" },
-  things_list: { words: "to-do lists", area: "todos" },
-  things_due: { words: "to-dos that are due", area: "todos" },
-  things_todo: { words: "one to-do", area: "todos" },
-  things_projects: { words: "projects", area: "todos" },
-  things_areas_tags: { words: "tags", area: "todos" },
-  reminders_list: { words: "reminders", area: "todos" },
-  calendar_busy: { words: "busy times", area: "calendar" },
-  calendar_events: { words: "events", area: "calendar" },
-  calendar_list: { words: "calendars", area: "calendar" },
-  propose_email: { words: "writing email", area: "email" },
-  propose_things_todo: { words: "adding to-dos", area: "todos" },
-  propose_things_schedule: { words: "scheduling to-dos", area: "todos" },
-  propose_things_complete: { words: "completing to-dos", area: "todos" },
-  propose_things_update: { words: "changing to-dos", area: "todos" },
-  propose_things_cancel: { words: "cancelling to-dos", area: "todos" },
-  propose_things_project: { words: "adding projects", area: "todos" },
-  propose_reminder: { words: "adding reminders", area: "todos" },
-  propose_reminder_complete: { words: "completing reminders", area: "todos" },
-  propose_calendar_event: { words: "adding events", area: "calendar" },
-  propose_calendar_event_update: { words: "changing events", area: "calendar" },
+/**
+ * What the owner could switch off before there were rules, in words. No one can add to the list any
+ * more: the gate only reads that old setting.
+ */
+const TOOLS: Readonly<Record<string, string>> = {
+  approvals_waiting: "seeing what waits for you",
+  proposal_status: "seeing how a change ended",
+  connector_health: "seeing which apps work",
+  reply_tracking: "seeing who is owed a reply",
+  ask_local: "asking eido questions",
+  things_list: "seeing to-do lists",
+  things_due: "seeing to-dos that are due",
+  things_todo: "seeing one to-do",
+  things_projects: "seeing projects",
+  things_areas_tags: "seeing to-do areas and tags",
+  reminders_list: "seeing reminders",
+  calendar_busy: "seeing busy times",
+  calendar_events: "seeing events",
+  calendar_list: "seeing which calendars you have",
+  propose_email: "writing email",
+  propose_things_todo: "adding to-dos",
+  propose_things_schedule: "scheduling to-dos",
+  propose_things_complete: "completing to-dos",
+  propose_things_update: "changing to-dos",
+  propose_things_cancel: "cancelling to-dos",
+  propose_things_project: "adding projects",
+  propose_reminder: "adding reminders",
+  propose_reminder_complete: "completing reminders",
+  propose_calendar_event: "adding events",
+  propose_calendar_event_update: "changing events",
+  propose_routine: "suggesting routines",
 }
 
-/**
- * What signing these rules switches on again beside what they open, since a signature ends what the
- * owner had switched off before. One whose area gives nothing stays off by that rule.
- */
-export function offWords(
-  { off = [] }: Pick<GateAccessView, "off">,
-  rules: GateAccessRules
-): string | undefined {
-  const back = off.flatMap((name) => {
-    const { words, area } = TOOLS[name] ?? { words: name.replaceAll("_", " ") }
-    if (area === undefined) return [words]
-    const level = levelAt(
-      rules,
-      placeOf(rules, areaThing(area), area),
-      "claude"
-    )
-    const acts = name.startsWith("propose_")
-    return (acts ? level.act : level.see) > 0 ? [words] : []
-  })
-  return back.length === 0
-    ? undefined
-    : `Also back on, though you had switched it off: ${back.join(", ")}.`
-}
+export const toolWords = (name: string): string =>
+  TOOLS[name] ?? name.replaceAll("_", " ")

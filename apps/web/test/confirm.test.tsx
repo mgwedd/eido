@@ -59,6 +59,28 @@ describe("the confirm button", () => {
     expect(button().querySelector("svg")).toBeNull()
   })
 
+  test("a long name wraps in the button and never runs out of a small phone", () => {
+    act(() =>
+      root.render(
+        <ConfirmButton
+          strength="passkey"
+          action="Send what I approved"
+          className="min-h-11"
+        />
+      )
+    )
+    const classes = [...button().classList]
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "h-auto",
+        "min-h-11",
+        "max-w-full",
+        "whitespace-normal",
+      ])
+    )
+    expect(classes).not.toContain("whitespace-nowrap")
+  })
+
   test("calls the passkey what this device does", () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(IPHONE_UA)
     act(() =>

@@ -18,7 +18,9 @@ const LOOKUPS = [
   {
     name: "a Proton message already indexed",
     step: "SEARCH t USING INDEX document_text_message_id (message_id=?)",
-    sql: `SELECT d.sha256, f.vouched_author, f.content_hash
+    sql: `SELECT d.sha256, f.content_hash,
+            (SELECT a.address FROM mail_checks c JOIN mail_addresses a ON a.sha256 = c.sha256
+              WHERE c.sha256 = d.sha256 AND c.vouched = 1 AND a.role = 'from' LIMIT 1) AS author
           FROM document_text t JOIN documents d ON d.sha256 = t.sha256
           JOIN mail_message_mailboxes m ON m.sha256 = d.sha256 AND m.mailbox_id = ?
           LEFT JOIN mail_message_facts f ON f.sha256 = d.sha256
@@ -45,6 +47,12 @@ const LOOKUPS = [
     sql: `SELECT 1 FROM documents d JOIN document_text t ON t.sha256 = d.sha256
           WHERE d.source = ? AND t.attachment_of = ? AND d.mime = 'application/pdf'
             AND t.body = '' LIMIT 1`,
+  },
+  {
+    name: "the files attached to a mail",
+    step: "SEARCH t USING INDEX document_text_attachment_of (attachment_of=?)",
+    sql: `SELECT t.title, t.body FROM document_text t CROSS JOIN documents d ON d.sha256 = t.sha256
+          WHERE t.attachment_of = ? AND d.source = ?`,
   },
   {
     name: "the mail of a thread",

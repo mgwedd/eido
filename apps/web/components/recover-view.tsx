@@ -6,12 +6,12 @@ import { useRouter } from "next/navigation"
 import { KeyRound, Loader2 } from "lucide-react"
 import type { GateRecoveryWindow } from "@eido/schemas"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { RecoveryKeyCard } from "@/components/recovery-key-card"
 import { RecoveryKeyField } from "@/components/recovery-key-field"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   DelayProgress,
   PendingHeader,
@@ -172,13 +172,16 @@ function RecoverCard({
             </h1>
           </header>
 
-          <div role="status" className="flex items-center gap-2 text-sm">
+          <div
+            role="status"
+            className="flex items-center gap-2 text-sm empty:sr-only"
+          >
             {progress !== "" ? (
               <>
                 {state.status === "checking" || starting || creating ? (
                   <Loader2
                     aria-hidden
-                    className="size-4 animate-spin text-muted-foreground"
+                    className="size-4 text-muted-foreground motion-safe:animate-spin"
                   />
                 ) : null}
                 <span>{progress}</span>
@@ -186,11 +189,7 @@ function RecoverCard({
             ) : null}
           </div>
 
-          {error !== null ? (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
+          {error !== null ? <ProblemLine>{error}</ProblemLine> : null}
 
           {state.status === "check-failed" ? (
             <Button size="lg" onClick={onRetry} className="h-12 rounded-xl">

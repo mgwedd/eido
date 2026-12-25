@@ -66,6 +66,62 @@ describe("parseMessage", () => {
     )
   })
 
+  test("reads everyone in every From and Sender header, lists and groups too", async () => {
+    const parsed = await parseMessage(
+      raw([
+        "From: Ada Example <ada@example.com>, eve@example.org",
+        "From: Team: cy@example.net, Di <di@example.net>;",
+        "Sender: Desk <desk@example.com>",
+        "Sender: ed@example.org",
+        "",
+        "hello",
+      ])
+    )
+    expect(parsed.from).toEqual([
+      { name: "Ada Example", address: "ada@example.com" },
+      { address: "eve@example.org" },
+      { address: "cy@example.net" },
+      { name: "Di", address: "di@example.net" },
+    ])
+    expect(parsed.sender).toEqual([
+      { name: "Desk", address: "desk@example.com" },
+      { address: "ed@example.org" },
+    ])
+  })
+
+  test("reads each address in brackets as someone, with a comma between them or not", async () => {
+    const parsed = await parseMessage(
+      raw(["From: Ada <ada@example.com> <eve@example.org>", "", "hello"])
+    )
+    expect(parsed.from.map(({ address }) => address)).toEqual([
+      "ada@example.com",
+      "eve@example.org",
+    ])
+  })
+
+  test("keeps the results at the top, and none a sender wrote further down", async () => {
+    const parsed = await parseMessage(
+      raw([
+        "Received: from out.example.org by mx.example.com; Mon, 05 Oct 2026",
+        "Authentication-Results: mx.example.com; dkim=none",
+        "Authentication-Results: mx.example.com; dmarc=fail",
+        "Received: from desk by out.example.org; Mon, 05 Oct 2026",
+        "Authentication-Results: mx.example.com; dmarc=pass",
+        "From: ada@example.com",
+        "",
+        "hello",
+      ])
+    )
+    expect(parsed.authenticationResults).toEqual([
+      "mx.example.com; dkim=none",
+      "mx.example.com; dmarc=fail",
+    ])
+    expect(parsed.received).toEqual([
+      "from out.example.org by mx.example.com; Mon, 05 Oct 2026",
+      "from desk by out.example.org; Mon, 05 Oct 2026",
+    ])
+  })
+
   test("retains Bcc and delivery automation headers as explicit parsed facts", async () => {
     const parsed = await parseMessage(
       raw([
@@ -257,45 +313,5 @@ describe("stripInvisible", () => {
     expect(
       attachmentText({ filename: "n.txt", mime: "text/plain", content })
     ).toBe("notes")
-  })
-})
-
-describe("the author of a message", () => {
-  const authorOf = async (...from: string[]) =>
-    (await parseMessage(raw([...from, "Subject: Rent", "", "Hello"]))).author
-
-  test.each([
-    ["Rowan Hill <Rowan@Hill.example>"],
-    ['"Hill, Rowan (office)" <rowan@hill.example>'],
-    ["Hill, Rowan <rowan@hill.example>"],
-    ["=?utf-8?Q?Rowan_H=2C?= <rowan@hill.example>"],
-    ["rowan@hill.example (Rowan)"],
-    ['"eve@evil.example.org" <rowan@hill.example>'],
-  ])("is the one address of its From header: %s", async (from) => {
-    expect(await authorOf(`From: ${from}`)).toBe("rowan@hill.example")
-  })
-
-  test.each([
-    ["rowan@hill.example, eve@evil.example.org"],
-    ["rowan@hill.example, Eve <eve@evil.example.org>"],
-    ["Rowan <rowan@hill.example>, Eve <eve@evil.example.org>"],
-    ["<rowan@hill.example> <eve@evil.example.org>"],
-    ["<rowan@hill.example eve@evil.example.org>"],
-    ["rowan@hill.example eve@evil.example.org"],
-    ["Hill: rowan@hill.example, eve@evil.example.org;"],
-    ["Rowan Hill"],
-    [""],
-  ])("is nobody when that is not one address: %s", async (from) => {
-    expect(await authorOf(`From: ${from}`)).toBeUndefined()
-  })
-
-  test("is nobody when there is no From header or more than one", async () => {
-    expect(await authorOf()).toBeUndefined()
-    const two = ["From: rowan@hill.example", "FROM: eve@hill.example"]
-    expect(await authorOf(...two)).toBeUndefined()
-    // What is shown is still the first.
-    expect((await parseMessage(raw([...two, "", "Hello"]))).from).toEqual([
-      { address: "rowan@hill.example" },
-    ])
   })
 })

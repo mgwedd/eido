@@ -19,8 +19,9 @@ import { rejectIntent } from "@/lib/queue/api"
 import { thingHref } from "@/lib/things"
 
 const QUIET = "min-h-11 px-3 text-muted-foreground"
+const ARCHIVE_KIND = "email.archive"
 /** What the button says it takes, before the gate has the archive. */
-const ARCHIVE = confirmFor("email.archive", false)
+const ARCHIVE = confirmFor(ARCHIVE_KIND, false)
 const NOTHING = "Nothing was archived."
 
 /** Said above the list, since what it is about may have left the list. */
@@ -207,6 +208,7 @@ export function SenderActions({
                 variant="ghost"
                 className={QUIET}
                 action={`Archive ${String(archive.count)}`}
+                kind={ARCHIVE_KIND}
                 strength={archive.strength}
                 signing={signing}
                 returnTo={returnTo}
@@ -230,6 +232,7 @@ export function SenderActions({
               variant="ghost"
               className={QUIET}
               action={archiveLabel(sender)}
+              kind={ARCHIVE_KIND}
               strength={ARCHIVE}
               signing={signing}
               returnTo={returnTo}

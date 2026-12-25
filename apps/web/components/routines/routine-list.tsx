@@ -62,7 +62,7 @@ function Row({
           className={cn(
             "max-w-24 shrink-0 text-right text-sm text-muted-foreground @sm:max-w-none",
             mark === "waits" && "text-wait",
-            mark === "stopped" && "text-destructive"
+            mark === "stopped" && "text-foreground"
           )}
         >
           {side}

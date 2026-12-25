@@ -12,7 +12,7 @@ import {
 } from "@eido/schemas"
 import type { GateRoutine, GateRoutinePeople } from "@eido/schemas"
 import { authorReader, bareId, vouchedReader } from "../access/senders"
-import { asciiAddress, domainOf } from "../connectors/mail/auth-results"
+import { asciiAddress, domainOf } from "../connectors/mail/address"
 import { MAIL_SOURCES } from "../connectors/mail/sent"
 import { sha256Hex } from "../digest/fingerprint"
 import { billAmounts } from "../ledger/looks-paid"
@@ -433,12 +433,18 @@ const openBills = (
 function heardFrom(db: DatabaseSync, by: Date): Set<string> {
   const authors = db
     .prepare(
-      `SELECT DISTINCT f.vouched_author AS author FROM mail_message_facts f
-       JOIN documents d ON d.sha256 = f.sha256
-       WHERE f.vouched_author IS NOT NULL AND d.ingested_at <= ?`
+      `SELECT DISTINCT a.address FROM mail_addresses a
+       JOIN mail_checks c ON c.sha256 = a.sha256 AND c.vouched = 1
+       JOIN documents d ON d.sha256 = a.sha256
+       WHERE a.role = 'from' AND d.ingested_at <= ?`
     )
     .all(by.toISOString())
-  return new Set(authors.map((row) => companyOf(String(row["author"]))))
+  return new Set(
+    authors.flatMap((row) => {
+      const address = asciiAddress(String(row["address"]).trim())
+      return address === undefined ? [] : companyOf(address.toLowerCase())
+    })
+  )
 }
 
 /** Reads whether a sender is of a company, or is a person, that the owner never wrote to. */

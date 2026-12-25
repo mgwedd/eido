@@ -5,6 +5,7 @@ import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { RowActions } from "@/components/list-parts"
 import { Dot, type Mark } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import type { LooksPaidActions } from "@/hooks/use-looks-paid"
 import type { ObligationItem } from "@/lib/ledger"
 import { markPaidFailureMessage } from "@/lib/looks-paid"
@@ -127,9 +128,9 @@ export function BillFailure({
 }) {
   const { failed } = actions.stateOf(row)
   return failed === undefined ? null : (
-    <p role="alert" className="pb-2 pl-6.5 text-sm text-destructive">
+    <ProblemLine className="pb-2 pl-6.5">
       {markPaidFailureMessage(failed)}
-    </p>
+    </ProblemLine>
   )
 }
 

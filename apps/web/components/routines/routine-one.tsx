@@ -107,7 +107,7 @@ function More({
           ) : null}
           <Button
             variant="outline"
-            className="min-h-11 text-destructive"
+            className="min-h-11"
             onClick={() => setOpen("delete")}
           >
             Delete

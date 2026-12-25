@@ -1204,7 +1204,7 @@ describe("why a step was not proposed", () => {
     expect(await refusal()).toEqual([409, "connection"])
   })
 
-  it("is that Gmail would not send it as it is", async () => {
+  it("is that it would not be read as it was written", async () => {
     // As a list saved before eido knew this about Gmail.
     const since = "2027-01-01T00:00:00.000Z"
     controlTransaction(gate.db, "narrowing", () => {

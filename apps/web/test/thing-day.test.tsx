@@ -304,6 +304,33 @@ test("a change to the routines in another card is read here", async () => {
   expect(suggests()).toBe(false)
 })
 
+test("the chips come together, so a late one never moves the one under the thumb", async () => {
+  let connect = () => undefined as void
+  const refused = { ...gmail, enabled: false, lastError: "auth_failed" }
+  serveAnswers(full())
+  const answered = globalThis.fetch
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url, init) =>
+      typeof url === "string" && url.startsWith(CONNECTORS)
+        ? new Promise((resolve) => {
+            connect = () => resolve(Response.json({ connectors: [refused] }))
+          })
+        : answered(url, init)
+    )
+  )
+  await show()
+  const asks = () => chips().slice(0, 2)
+  expect(container.textContent).not.toContain("waiting for you")
+  expect(container.querySelector("[data-slot=skeleton]")).not.toBeNull()
+  await settled(connect)
+  expect(asks()).toEqual([
+    ["Gmail stopped", "/?open=connections&connector=gmail"],
+    ["2 waiting for you", "/?open=waiting"],
+  ])
+  expect(container.querySelector("[data-slot=skeleton]")).toBeNull()
+})
+
 test("a day that asks nothing is one line", async () => {
   serveAnswers({
     ...full(),
@@ -340,6 +367,16 @@ test("with nothing answering the card says it once, and Retry reads what failed"
   expect(alerts()).toEqual([])
   expect(chips()[0]?.[0]).toBe("2 waiting for you")
   expect(asked.some(({ url }) => url === EVENTS)).toBe(false)
+})
+
+test("a day of which nothing can be read says so in one short sentence", async () => {
+  serveAnswers(
+    Object.fromEntries(Object.keys(full()).map((path) => [path, "network"]))
+  )
+  await show()
+  expect(
+    [...container.querySelectorAll("[role=alert]")].map((a) => a.textContent)
+  ).toEqual(["Couldn't load your day."])
 })
 
 test("says when it could not check whether changes went through", async () => {

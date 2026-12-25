@@ -413,7 +413,10 @@ function letter(spec: Letter, entityId: string): IndexedDocument {
       ...(spec.threadId === undefined ? {} : { threadId: spec.threadId }),
     },
     addresses: [
-      ...[from].flat().map((address) => ({ role: "from" as const, address })),
+      ...[from].flat().map((written) => ({
+        role: "from" as const,
+        address: written.replace(/^.*<(.*)>$/, "$1"),
+      })),
       ...to.map((address) => ({ role: "to" as const, address })),
     ],
     names: [{ role: "from", name: name ?? [from].flat()[0] ?? "" }],
@@ -422,10 +425,8 @@ function letter(spec: Letter, entityId: string): IndexedDocument {
       ...(spec.autoSubmitted === undefined
         ? {}
         : { autoSubmitted: spec.autoSubmitted }),
-      ...(author === null || spec.vouched === false
-        ? {}
-        : { vouchedAuthor: author }),
     },
+    senderVouched: author !== null && spec.vouched !== false,
     mailSignals: (spec.signals ?? []).map((kind) => ({ kind, detail: "fail" })),
     mailboxId: spec.mailbox ?? OWNER,
   }

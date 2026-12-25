@@ -164,7 +164,7 @@ describe("the routine routes", () => {
     ).toEqual({
       code: "invalid_request",
       message:
-        "Note to the landlord: Gmail would not send this email exactly as written; use simpler characters or shorter lines",
+        "Note to the landlord: this email would not read exactly as written; use simpler characters or shorter lines",
     })
     expect((await view()).hash).toBe(hash)
     for (const path of ["save", "suggestions/decline"])

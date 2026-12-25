@@ -98,7 +98,7 @@ describe("row view-model", () => {
     const of = (action: string, target: string) =>
       entryConnector(entry(5, { action, target }))
     expect(of("connector.disabled_auth_failed", "gmail")).toBe("Gmail")
-    expect(of("egress_allowed.failed.503", "simplefin")).toBe("SimpleFIN")
+    expect(of("egress_allowed.failed.503", "simplefin")).toBe("Bank")
     expect(of("things.read.lists", "things")).toBeNull()
     expect(of("execute", INTENT_ID)).toBeNull()
   })

@@ -134,7 +134,6 @@ describeStates("Messages review", [
     render: body({
       status: "failed",
       message: MESSAGES_FAILURES.mismatch,
-      unreachable: false,
     }),
     role: "alert",
     message: "eido prepared another list, so nothing was signed.",

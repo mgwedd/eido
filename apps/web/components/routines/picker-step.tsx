@@ -5,6 +5,7 @@ import * as React from "react"
 import type { GateRoutineStep } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { OpenButton } from "@/components/list-parts"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   AddressesField,
   NumberField,
@@ -50,9 +51,7 @@ function AccountField({
   return (
     <>
       {known === true || account === NO_ACCOUNT ? null : (
-        <p className="text-sm text-destructive">
-          The account it went from cannot send now.
-        </p>
+        <ProblemLine>The account it went from cannot send now.</ProblemLine>
       )}
       <Pills
         label="From"

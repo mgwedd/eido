@@ -30,7 +30,7 @@ import type {
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
-import { GMAIL_CONNECTOR, gmailSendsExactly } from "../gmail-writers"
+import { sendsExactly } from "../sends-exactly"
 import { foresee, intentStatus, latestOf, propose } from "../intents"
 import type { ProposeInput } from "../intents"
 import type { MailSender } from "../mail-senders"
@@ -298,8 +298,8 @@ async function inputOf(
     return refused("account", "there is no account to send this from now")
   const intent = emailOf(step, facts, from)
   // The executor sends only what reads back as approved, so the owner is not asked for less.
-  if (from.connector === GMAIL_CONNECTOR && !(await gmailSendsExactly(intent)))
-    return refused("failed", "Gmail would not send this exactly as written")
+  if (!(await sendsExactly(from.connector, intent)))
+    return refused("failed", "it would not be sent exactly as written")
   return { ok: true, input: { ...about, intent, origin: "task", waits: true } }
 }
 

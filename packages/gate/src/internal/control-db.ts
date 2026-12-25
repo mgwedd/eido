@@ -573,19 +573,22 @@ export function openControlDb(path: string): DatabaseSync {
   }
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA journal_mode = WAL")
-  for (let v = userVersion(db); v < MIGRATIONS.length; v++) {
-    const sql = MIGRATIONS[v]
+  if (found < MIGRATIONS.length) {
+    // One transaction for all of them: an update that fails leaves the file as the last eido left
+    // it, and a new file takes one durable write where it took one for each step.
     db.exec("BEGIN IMMEDIATE")
     try {
-      // Re-check under the write lock so two openers never apply the same migration twice.
-      if (userVersion(db) === v && sql !== undefined) {
+      // Read again under the write lock, so two openers never apply the same migration twice.
+      const pending = MIGRATIONS.slice(userVersion(db))
+      for (const sql of pending)
         if (typeof sql === "string") db.exec(sql)
         else sql(db)
-        db.exec(`PRAGMA user_version = ${v + 1}`)
-      }
+      if (pending.length > 0)
+        db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
       db.exec("COMMIT")
     } catch (error) {
       db.exec("ROLLBACK")
+      db.close()
       throw error
     }
   }

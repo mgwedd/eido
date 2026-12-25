@@ -6,6 +6,7 @@ import type {
   CoreApiAskResponse,
   CoreApiRoutineDraft,
 } from "@eido/schemas"
+import type { SearchHit } from "../index/search"
 import type { InferenceQueue } from "../inference/queue"
 import type { DigestService } from "../digest/service"
 import type { Turn } from "../conversation/types"
@@ -110,16 +111,18 @@ export interface AskAccess {
   /** The document the question is about: read first, whatever the search finds. */
   about?: string
   /**
-   * Which of these documents, found by `words`, are open, each with how it may be read: the
-   * first `enough` of them, best first. Runs inside the turn's own queue job, so it asks the
-   * model through that job's client.
+   * The best `enough` documents for a plan, going by what this reader is given of each, its date
+   * too, and by nothing else. Says nothing of what was left out.
    */
-  open: (
-    documents: readonly string[],
-    words: readonly string[],
-    enough: number,
-    client: ModelClient
-  ) => Promise<ReadonlyMap<string, SourceView>>
+  search: (plan: SearchPlan, enough: number) => Promise<OpenHits>
+}
+
+export interface OpenHits {
+  hits: readonly Pick<SearchHit, "sha256" | "score">[]
+  /** How each may be read. */
+  views: ReadonlyMap<string, SourceView>
+  /** The plan's words as they may be spelled in them. */
+  spelled: ReadonlySet<string>
 }
 
 export interface AskDeps {

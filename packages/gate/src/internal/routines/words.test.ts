@@ -171,16 +171,17 @@ describe("words that cannot be saved", () => {
     )
   })
 
-  it("finds the email Gmail would not send as it was written", async () => {
+  it("finds the email that would not be read as it was written", async () => {
     const good = routine([email()])
     // Mail software reads such a subject as something else than its letters.
     const coded = email({ subject: "=?utf-8?q?Rent?=" })
     const garbled = routine([coded], { name: "Coded" })
     expect(await unsendable([good])).toBe(undefined)
     expect(await unsendable([good, garbled])).toBe("Coded")
-    // Proton's own writer sends it, so nothing is wrong with it there.
-    expect(
-      await unsendable([routine([{ ...coded, account: "proton-mail" }])])
-    ).toBe(undefined)
+    const proton = { account: "proton-mail" } as const
+    expect(await unsendable([routine([email(proton)])])).toBe(undefined)
+    expect(await unsendable([routine([{ ...coded, ...proton }])])).toBe(
+      "Note to the landlord"
+    )
   })
 })

@@ -5,6 +5,7 @@ import Link from "next/link"
 import { Inbox, Newspaper, Receipt } from "lucide-react"
 
 import { buttonVariants } from "@eido/ui/components/button"
+import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
 import { AccessReviewLine } from "@/components/access-review-line"
 import { AlertsStoppedLine } from "@/components/alerts-stopped-line"
@@ -26,7 +27,7 @@ import {
 } from "@/components/morning-brief-card"
 import { PasswordNoticeOnDay } from "@/components/password-notice"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
-import { Dot, ThingRows } from "@/components/things/marks"
+import { Dot, Rest, ThingRows } from "@/components/things/marks"
 import { TodayEvents } from "@/components/today-events-card"
 import { useNotPaid } from "@/hooks/use-looks-paid"
 import { useNow } from "@/hooks/use-now"
@@ -120,13 +121,17 @@ function Chip({
   )
 }
 
-/** What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing. */
+/**
+ * What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing.
+ * The first time they come together: one that came late would push the others from under a finger.
+ */
 export function DayChips({
   needs,
   routines,
   bill,
   connectors,
   brief,
+  loading,
   now,
   day,
 }: {
@@ -135,10 +140,22 @@ export function DayChips({
   bill: ReturnType<typeof nextBill>
   connectors: ConnectorsState
   brief: BriefState
+  /** Whether any of these is still being read. */
+  loading: boolean
   now: Date
   /** Any moment of the owner's day, which bills are counted from. */
   day: Date
 }) {
+  const [read, setRead] = React.useState(false)
+  if (!read) {
+    if (loading)
+      return (
+        <div aria-hidden className="flex gap-2">
+          <Skeleton className="h-11 w-40 rounded-full" />
+        </div>
+      )
+    setRead(true)
+  }
   const waiting = needs.status === "ready" ? needs.waiting : 0
   const notRun = needs.status === "ready" ? (needs.notRun ?? []) : []
   const inBrief = brief.status === "ready" ? briefCount(brief.brief) : 0
@@ -267,9 +284,7 @@ export function NeedsYouSection({
       !unchecked &&
       total === 0 &&
       notRun !== null ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Nothing waiting for you.
-        </p>
+        <Rest>Nothing waiting for you.</Rest>
       ) : null}
       {!loading && total > 0 ? (
         <>
@@ -424,13 +439,20 @@ export function TodayView({
           bill={bill}
           connectors={connectors.state}
           brief={brief.state}
+          loading={[needs, due, connectors, brief].some(
+            ({ state }) => state.status === "loading"
+          )}
           now={now}
           day={day}
         />
         <MorningBriefWarnings state={brief.state} now={day} bill={bill?.id} />
         {failed.length > 0 ? (
           <ReadProblem
-            text={`Couldn't load ${listed.format(failed.map(({ name }) => name))}.`}
+            text={
+              failed.length === parts.length
+                ? "Couldn't load your day."
+                : `Couldn't load ${listed.format(failed.map(({ name }) => name))}.`
+            }
             onRetry={() => failed.forEach(({ read }) => read.retry())}
           />
         ) : null}

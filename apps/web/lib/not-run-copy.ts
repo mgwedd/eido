@@ -68,7 +68,7 @@ const REASONS: Readonly<
     link: CONNECTORS,
   }),
   file_helper_unavailable: () => ({
-    text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders under Connections, then retry.",
+    text: "Changing files is not set up on your Mac. Nothing changed. Check Folders under Connections, then retry.",
     link: CONNECTORS,
   }),
   root_not_allowed: () => ({
@@ -117,6 +117,9 @@ const REASONS: Readonly<
   }),
   sender_changed: () => ({
     text: "The account it sends from changed since you approved it, so nothing was sent. Ask for it again.",
+  }),
+  not_as_written: () => ({
+    text: "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words.",
   }),
   undelivered: () => ({
     text: "Messages tried to send it and could not deliver it. Try again in Messages.",

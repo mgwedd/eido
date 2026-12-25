@@ -26,7 +26,13 @@ import {
   useThingTitle,
   type ThingSize,
 } from "@/components/things/context"
-import { Dot, FlowLine, ThingRow, type Mark } from "@/components/things/marks"
+import {
+  Dot,
+  FlowLine,
+  RestMark,
+  ThingRow,
+  type Mark,
+} from "@/components/things/marks"
 import { OutcomeLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
@@ -225,7 +231,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
           </span>
         }
       >
-        {alert ? (
+        {alert || decision.kind === "already-decided" ? (
           <Button
             variant="outline"
             className="min-h-11 @md:pointer-fine:min-h-9"
@@ -236,7 +242,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
               })
             }
           >
-            See why
+            {alert ? "See why" : "What happened"}
           </Button>
         ) : null}
         {rule === undefined ? null : (
@@ -255,7 +261,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
         ) : null}
       </ThingRow>
       {latest && decision.kind === "approved" ? (
-        <FlowLine from="You" to={decision.act.to} mark={mark} />
+        <FlowLine from="You" to={decision.act.to} mark={mark} waited />
       ) : null}
     </div>
   )
@@ -381,6 +387,8 @@ export function QueueView({
   const [selectedId, setSelectedId] = React.useState<string | null | undefined>(
     initialId
   )
+  /** What is open now took the place of another by itself. */
+  const [cameUp, setCameUp] = React.useState(false)
   const [decided, setDecided] = React.useState<readonly Decided[]>([])
   /** What an edit whose signature did not complete says; the proposal still waits. */
   const [notice, setNotice] = React.useState<string | null>(null)
@@ -467,6 +475,7 @@ export function QueueView({
         root.current
           ?.querySelector("article")
           ?.contains(document.activeElement) === true
+      setCameUp(false)
       setSelectedId(intents[next]?.id)
     } else if (
       event.key === "Escape" &&
@@ -526,12 +535,14 @@ export function QueueView({
     ])
     remove(intent.id)
     changed()
+    setCameUp(true)
     setSelectedId(nextAfter(intent.id))
   }
 
   const replaced = (id: string, text: string) => {
     pendingRefocusId.current = id
     setNotice(text)
+    setCameUp(true)
     setSelectedId(id)
     reload()
     changed()
@@ -560,6 +571,7 @@ export function QueueView({
 
   const skip = (id: string) => {
     refocus.current = true
+    setCameUp(true)
     setSelectedId(nextAfter(id))
   }
 
@@ -629,13 +641,11 @@ export function QueueView({
         />
       ) : null}
       {notice !== null ? (
-        <OutcomeLine role="status" icon={<CircleAlert />}>
-          {notice}
-        </OutcomeLine>
+        <OutcomeLine icon={<CircleAlert />}>{notice}</OutcomeLine>
       ) : null}
       {gone && !batching ? (
         <div className="flex flex-wrap items-center gap-x-3">
-          <OutcomeLine role="status" icon={<CircleAlert />}>
+          <OutcomeLine icon={<CircleAlert />}>
             That one is no longer waiting.
           </OutcomeLine>
           <Button
@@ -648,7 +658,7 @@ export function QueueView({
         </div>
       ) : null}
       {offline && count > 0 ? (
-        <OutcomeLine role="status" icon={<CircleAlert />}>
+        <OutcomeLine icon={<CircleAlert />}>
           Can&apos;t reach your Mac, so nothing here can be approved. This is
           from {clock(now)}.
         </OutcomeLine>
@@ -710,6 +720,7 @@ export function QueueView({
                     open={open}
                     staysOpen={full}
                     onToggle={() => {
+                      setCameUp(false)
                       if (!open) setSelectedId(intent.id)
                       else if (!full) setSelectedId(null)
                     }}
@@ -723,6 +734,7 @@ export function QueueView({
                       asked={words.asked}
                       todos={todos}
                       size={size}
+                      cameUp={cameUp || gone}
                       passkeyEnrolled={passkeyEnrolled !== false}
                       isKey={isKey}
                       onTitle={(title) =>
@@ -748,10 +760,16 @@ export function QueueView({
         </p>
       ) : null}
       {state.status === "ready" && count === 0 && !batching ? (
-        <div ref={clearMessage} tabIndex={-1} className="outline-none">
+        <div
+          ref={clearMessage}
+          tabIndex={-1}
+          className="flex items-center gap-3 outline-none"
+        >
           <p role="status" className="sr-only">
             Nothing is waiting
           </p>
+          {/* After a decision its own row says how it ended. */}
+          {rows.length === 0 ? <RestMark /> : null}
           <Button
             variant="ghost"
             className="-ml-3 min-h-11 text-muted-foreground"

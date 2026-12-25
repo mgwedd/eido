@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { asciiAddress } from "./auth-results"
+import { asciiAddress } from "./address"
 
 // What the sent streams (Gmail `SENT`, Proton `Sent`) tell the rest of core. Two facts are kept as
 // rows of the sync cursor table, beside the streams they come from: whether a connector's first

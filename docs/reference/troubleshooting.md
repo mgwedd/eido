@@ -71,7 +71,7 @@ What eido did names it, as `routine.refused.<why>`.
 - `stopped`: the routine was paused, changed or deleted when the run got to this step.
 - `passed`: a later date had come, the bill was past due, or the routine had ended by then.
 - `limit`: mail or bills started it 20 times in a day. Core leaves what is more for the next day, so this is rare.
-- `failed` or `invalid`: the change was not one that can be made. For an email, Gmail would not send the text exactly as written; use simpler characters.
+- `failed` or `invalid`: the change was not one that can be made. For an email, the text would not read exactly as written; use simpler characters.
 
 ## Messages: the reader is missing or has no Full Disk Access
 

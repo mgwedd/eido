@@ -192,7 +192,7 @@ describe("AdminProvider elevated", () => {
     expect(run).not.toHaveBeenCalled()
   })
 
-  it("shows Not confirmed when the gate refuses the passkey, and Try again works", async () => {
+  it("shows Not confirmed when the gate refuses the passkey, and Retry works", async () => {
     stubGate(null, 400)
     stubPasskey(async () => new FakeCredential())
     await mount()
@@ -208,7 +208,7 @@ describe("AdminProvider elevated", () => {
     await click("Confirm with passkey")
     expect(promptText()).toContain("Not confirmed")
     stubGate(null)
-    await click("Try again with passkey")
+    await click("Retry with passkey")
     expect(await pending).toEqual({ kind: "ok", status: 200, value: 3 })
   })
 

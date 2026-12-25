@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import { isPersonalDomain, matchEntry } from "@eido/schemas"
 import type { AssistantWorkAccess } from "@eido/gate"
+import { asciiAddress } from "../connectors/mail/address"
 import { sentMailUnknown } from "../connectors/mail/sent"
 import { senderKey } from "../mail/marks"
 import { automated } from "../obligations/replies"
@@ -40,9 +41,9 @@ export interface MailAuthor {
 
 export interface SenderReader {
   /**
-   * Who a mail is really from, by its document id, as far as eido can say: exactly one sender, no
-   * failed check of the mail against its domain, and the owner only for mail read from their sent
-   * folder. Undefined for any other: then nobody on it may open anything.
+   * Who a mail is really from, by its document id, as far as eido can say: exactly one sender, whose
+   * domain the provider's own check showed it to be from, and the owner only for mail read from
+   * their sent folder. Undefined for any other: then nobody on it may open anything.
    */
   authorOf: (sha256: string) => MailAuthor | undefined
   /** Of a mail, by its document id. */
@@ -80,32 +81,40 @@ function answered(inReplyTo: unknown, references: unknown): string | undefined {
 export const bareId = (id: string): string =>
   id.trim().replace(/^<(.*)>$/u, "$1")
 
-/** The checks of a sender's address that a mail failed, so its From says nothing. */
-const FORGED = `SELECT 1 FROM mail_message_signals
-  WHERE sha256 = ? AND kind IN ('spf_fail', 'dkim_fail', 'dmarc_fail') LIMIT 1`
 const IN_SENT = "SELECT 1 FROM mail_sent WHERE sha256 = ?"
+/**
+ * The mails whose provider showed them to be from their From address. A pass is needed, and with
+ * one a failed check still tells against the mail.
+ */
+const SHOWN = `SELECT 1 FROM mail_checks c WHERE c.sha256 = ? AND c.vouched = 1
+  AND NOT EXISTS (SELECT 1 FROM mail_message_signals s WHERE s.sha256 = c.sha256
+    AND s.kind IN ('spf_fail', 'dkim_fail', 'dmarc_fail'))`
 
 /**
- * Who wrote each stored mail, in lower case, where the host that received it vouched for them and no
- * check of the mail failed. Undefined for mail from before eido kept that.
+ * Who wrote each stored mail, in lower case and with their domain in ASCII form, where its provider
+ * showed that it is from them.
  */
 export function vouchedReader(
   db: DatabaseSync
 ): (sha256: string) => string | undefined {
-  const vouched = db.prepare(
-    "SELECT vouched_author FROM mail_message_facts WHERE sha256 = ?"
+  const shown = db.prepare(SHOWN)
+  const authors = db.prepare(
+    "SELECT address FROM mail_addresses WHERE sha256 = ? AND role = 'from'"
   )
-  const forged = db.prepare(FORGED)
-  return (sha256) =>
-    forged.get(sha256) === undefined
-      ? (text(vouched.get(sha256)?.["vouched_author"]) ?? undefined)
-      : undefined
+  return (sha256) => {
+    if (shown.get(sha256) === undefined) return undefined
+    const [author, ...more] = authors.all(sha256)
+    // Before it is put in lower case, which makes a plain letter of some that only look like one.
+    const address = asciiAddress(String(author?.["address"]).trim())
+    return address === undefined || more.length > 0
+      ? undefined
+      : (parseAddress(address) ?? undefined)
+  }
 }
 
 /**
- * Whose mail each stored mail is, for what a mail may start by itself (ADR 0026). It asks for more
- * than `authorOf` below, which goes by checks that did not fail: here one must have passed. A
- * mail of the owner's has no author here: they start their routines themselves.
+ * Whose mail each stored mail is, for what a mail may start by itself (ADR 0026). A mail of the
+ * owner's has no author here: they start their routines themselves.
  */
 export function authorReader(
   db: DatabaseSync,
@@ -195,7 +204,11 @@ export function createSenderReader(
         const replyTo = roles.filter((one) => one.role === "reply_to")
         const answers = replyTo.length === 1 ? "reply_to" : "from"
         const on = roles.filter((one) => one.address === address)
-        return on.length === 0 || on.some((one) => one.role === answers)
+        // One that names several people is answered to all of them, whoever put them there.
+        const alone = roles.filter((one) => one.role === answers).length === 1
+        return (
+          on.length === 0 || (alone && on.some((one) => one.role === answers))
+        )
       })
     )
   }
@@ -273,7 +286,7 @@ export function createSenderReader(
   }
 
   const sent = db.prepare(IN_SENT)
-  const forged = db.prepare(FORGED)
+  const shown = db.prepare(SHOWN)
   // A message of the owner's with nothing to index, such as a photo, counts as well.
   const wrote = db.prepare(
     `SELECT 1 FROM message_facts WHERE chat = ?1 AND from_me = 1
@@ -290,7 +303,11 @@ export function createSenderReader(
     ]
   }
 
-  const vouched = db.prepare(
+  const unchecked = db.prepare(
+    `SELECT count(*) AS n FROM documents d WHERE d.mime = 'message/rfc822'
+       AND NOT EXISTS (SELECT 1 FROM mail_checks c WHERE c.sha256 = d.sha256)`
+  )
+  const listed = db.prepare(
     `SELECT count(*) AS n FROM mail_sent s JOIN documents d ON d.sha256 = s.sha256
      WHERE d.ingested_at < ?`
   )
@@ -302,9 +319,7 @@ export function createSenderReader(
     // A mail that only says it is the owner's could be from anyone.
     if (own().has(address))
       return sent.get(sha256) === undefined ? undefined : { address, own: true }
-    return forged.get(sha256) === undefined
-      ? { address, own: false }
-      : undefined
+    return shown.get(sha256) === undefined ? undefined : { address, own: false }
   }
 
   return {
@@ -350,7 +365,8 @@ export function createSenderReader(
       JSON.stringify([
         sentMailUnknown(db),
         unasked()?.mails,
-        vouched.get(unasked()?.asOf ?? "")?.["n"],
+        listed.get(unasked()?.asOf ?? "")?.["n"],
+        unchecked.get()?.["n"],
         ...["mail_sent", "mail_sender_marks"].map((table) => {
           const row = db
             .prepare(`SELECT count(*) AS n, max(rowid) AS last FROM ${table}`)

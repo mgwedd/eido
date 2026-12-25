@@ -2,7 +2,8 @@ import { addDays, fillBlanks, validateIntent } from "@eido/schemas"
 import type { BlankFacts, GateRoutine, GateRoutineStep } from "@eido/schemas"
 import { plainAddress } from "../assistant/email-rules"
 import { PROTON_CONNECTOR } from "../bridge/config"
-import { GMAIL_CONNECTOR, gmailSendsExactly } from "../gmail-writers"
+import { GMAIL_CONNECTOR } from "../gmail-writers"
+import { sendsExactly } from "../sends-exactly"
 import type { MailSender } from "../mail-senders"
 import { unseenProblem } from "../unseen"
 
@@ -132,7 +133,7 @@ export function wordsProblem(routine: GateRoutine): string | undefined {
 }
 
 /**
- * The name of the first routine with an email that Gmail would not send exactly as written, or
+ * The name of the first routine with an email that would not be sent exactly as written, or
  * undefined. No date changes that, so the owner hears it before they save it and not on every run.
  */
 export async function unsendable(
@@ -142,9 +143,9 @@ export async function unsendable(
     for (const step of steps)
       if (
         step.do === "email" &&
-        step.account === GMAIL_CONNECTOR &&
-        !(await gmailSendsExactly(
-          emailOf(step, LONGEST, sampleSender(GMAIL_CONNECTOR))
+        !(await sendsExactly(
+          step.account,
+          emailOf(step, LONGEST, sampleSender(step.account))
         ))
       )
         return name

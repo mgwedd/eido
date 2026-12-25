@@ -33,6 +33,7 @@ import {
 import { Textarea } from "@eido/ui/components/textarea"
 import { SignInLink } from "@/components/access/access-bar"
 import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import type { AccessTry } from "@/lib/access/api"
 import {
   areasFor,
@@ -246,7 +247,7 @@ function Result({
         {problem !== null ? (
           problem === "expired" ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p role="alert">{PROBLEMS[problem]}</p>
+              <ProblemLine>{PROBLEMS[problem]}</ProblemLine>
               <SignInLink />
             </div>
           ) : (
@@ -478,8 +479,8 @@ export function AccessBench(props: AccessBenchProps) {
     >
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2">
         <h3 id={`${id}-title`} className="font-medium">
-          What {example === undefined ? props.party.name : "an outside agent"}{" "}
-          gets
+          Test: what{" "}
+          {example === undefined ? props.party.name : "an outside agent"} gets
         </h3>
         <NativeSelect
           aria-label="Rule to test"

@@ -5,7 +5,8 @@ import { pageOffsetsInBody } from "./page-offsets"
 import type { PageText } from "./page-offsets"
 import { soundex, tokenize } from "./text"
 
-export type MailAddressRole = "from" | "reply_to" | "to" | "cc" | "bcc"
+export type MailAddressRole =
+  "from" | "sender" | "reply_to" | "to" | "cc" | "bcc"
 
 export interface IndexedDocument {
   sha256: string
@@ -34,13 +35,13 @@ export interface IndexedDocument {
     listUnsubscribe: boolean
     autoSubmitted?: string
     precedence?: string
-    /** The author's address, when the receiving host vouched for it (`vouchedAuthor`). */
-    vouchedAuthor?: string
     /** SHA-256 of what the mail says and brings, to know it again when other headers are on it. */
     contentHash?: string
   }
   /** Phishing signals computed when the message was parsed; absent or empty means none. */
   mailSignals?: MailSignal[]
+  /** Whether the provider's own check shows that a mail is from its From address. */
+  senderVouched?: boolean
   /** Account identity used to scope connector-native mail thread ids. */
   mailboxId?: string
   /** The canonical bytes the sha256 was computed from. When given, the digest is verified. */
@@ -85,13 +86,12 @@ function storeMailMetadata(db: DatabaseSync, doc: IndexedDocument): void {
   }
   if (doc.mailFacts !== undefined) {
     db.prepare(
-      "INSERT OR IGNORE INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence, vouched_author, content_hash) VALUES (?, ?, ?, ?, ?, ?)"
+      "INSERT OR IGNORE INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence, content_hash) VALUES (?, ?, ?, ?, ?)"
     ).run(
       doc.sha256,
       doc.mailFacts.listUnsubscribe ? 1 : 0,
       doc.mailFacts.autoSubmitted ?? null,
       doc.mailFacts.precedence ?? null,
-      doc.mailFacts.vouchedAuthor ?? null,
       doc.mailFacts.contentHash ?? null
     )
   }
@@ -100,6 +100,26 @@ function storeMailMetadata(db: DatabaseSync, doc: IndexedDocument): void {
   )
   for (const { kind, detail } of doc.mailSignals ?? [])
     insertSignal.run(doc.sha256, kind, detail)
+  if (doc.senderVouched !== undefined)
+    db.prepare(
+      "INSERT OR IGNORE INTO mail_checks (sha256, vouched) VALUES (?, ?)"
+    ).run(doc.sha256, doc.senderVouched ? 1 : 0)
+}
+
+/**
+ * Adds what the headers say to mail stored before its sender was checked, once. A mail that is not
+ * stored, or that was checked, is left alone. Run it inside the caller's transaction.
+ */
+export function checkStoredMail(
+  db: DatabaseSync,
+  documents: readonly IndexedDocument[]
+): void {
+  const unchecked = db.prepare(
+    `SELECT 1 FROM documents d WHERE d.sha256 = ? AND d.mime = 'message/rfc822'
+     AND NOT EXISTS (SELECT 1 FROM mail_checks c WHERE c.sha256 = d.sha256)`
+  )
+  for (const doc of documents)
+    if (unchecked.get(doc.sha256) !== undefined) storeMailMetadata(db, doc)
 }
 
 export function getCursor(

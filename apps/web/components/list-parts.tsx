@@ -7,6 +7,7 @@ import { Skeleton } from "@eido/ui/components/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import type { ThingKind, ThingParams } from "@/lib/things"
 import type { FilterEntity } from "@/lib/today-due-soon"
 
@@ -140,9 +141,7 @@ export function LoadMore({
   return (
     <>
       {more === "error" ? (
-        <p role="alert" className="text-sm text-destructive">
-          Couldn&apos;t load more.
-        </p>
+        <ProblemLine>Couldn&apos;t load more.</ProblemLine>
       ) : null}
       {hasNext ? (
         <Button

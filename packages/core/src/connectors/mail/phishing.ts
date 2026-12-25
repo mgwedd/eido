@@ -2,7 +2,7 @@ import { domainToASCII, domainToUnicode } from "node:url"
 import { isTag, isText, type ChildNode } from "domhandler"
 import { parseDocument } from "htmlparser2"
 import type { MailSignal } from "../../index/mail-signals"
-import { domainOf, failedChecks } from "./auth-results"
+import { trustedAuthResults } from "./auth-results"
 import { stripInvisible } from "./html-text"
 import type { Mailbox } from "./parse"
 
@@ -12,7 +12,7 @@ import type { Mailbox } from "./parse"
 export interface SignalInput {
   from: Mailbox[]
   replyTo: Mailbox[]
-  /** Every Authentication-Results header, in message order, top first. */
+  /** The topmost Authentication-Results headers, top first. */
   authenticationResults: string[]
   html?: string
 }
@@ -25,6 +25,12 @@ export interface SignalOptions {
 
 const MAX_DETAIL = 200
 const MAX_LINK_SIGNALS = 5
+
+const domainOf = (address: string): string =>
+  address
+    .slice(address.lastIndexOf("@") + 1)
+    .toLowerCase()
+    .replace(/\.$/, "")
 
 /** Equal, or one is a subdomain of the other: `mail.example.com` and `example.com` are one site. */
 const sameSite = (a: string, b: string): boolean =>
@@ -157,15 +163,20 @@ function senderDomainSignals(
   return signals
 }
 
-/** The checks of the sender's address that failed, going by the header of a trusted host. */
-export const authSignals = (
-  headers: readonly string[],
+function authSignals(
+  headers: string[],
   trusted: readonly string[] | undefined
-): MailSignal[] =>
-  failedChecks(headers, trusted).map((method) => ({
-    kind: `${method}_fail`,
-    detail: "fail",
-  }))
+): MailSignal[] {
+  const results = trustedAuthResults(headers, trusted)
+  if (results === undefined) return []
+  const signals: MailSignal[] = []
+  if (results.spf === "fail") signals.push({ kind: "spf_fail", detail: "fail" })
+  if (results.dkim === "fail")
+    signals.push({ kind: "dkim_fail", detail: "fail" })
+  if (results.dmarc === "fail")
+    signals.push({ kind: "dmarc_fail", detail: "fail" })
+  return signals
+}
 
 // Text that is a URL or a bare domain, so a reader takes it for where the link goes.
 const URL_TEXT =

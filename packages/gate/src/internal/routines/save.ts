@@ -80,7 +80,7 @@ export async function saveRoutines(
   const garbled = await unsendable(next.routines)
   if (garbled !== undefined)
     throw new RoutinesInvalid(
-      `${garbled}: Gmail would not send this email exactly as written; use simpler characters or shorter lines`
+      `${garbled}: this email would not read exactly as written; use simpler characters or shorter lines`
     )
   controlTransaction(db, "narrowing", () => {
     const { routines: before } = routinesState(db)

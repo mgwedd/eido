@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import { getCursor, ingestBatch } from "../../index/index"
+import { checkStoredMail, getCursor, ingestBatch } from "../../index/index"
 import type { IndexedDocument } from "../../index/index"
 import { ingestEntityId } from "../ingest-entity"
 import { writeQueueFor } from "../../db/write-queue"
 import type { IngestAccount } from "../ingest-entity"
+import { GMAIL_AUTHSERV_IDS, senderVouched } from "../mail/auth-results"
+import { correspondentDomains } from "../mail/correspondents"
 import { isPdfMime, attachmentText, parseMessage } from "../mail/parse"
+import type { ParsedMessage } from "../mail/parse"
+import { computeMailSignals } from "../mail/phishing"
 import { pdfAttachmentText } from "../mail/pdf-text"
-import { GMAIL_AUTHSERV_IDS, vouchedAuthor } from "../mail/auth-results"
-import { authSignals } from "../mail/phishing"
 import {
   GMAIL_SENT_LABEL,
   markSentComplete,
@@ -66,29 +68,28 @@ function readCursor(db: DatabaseSync, label: string): StreamCursor | undefined {
   }
 }
 
-async function toDocuments(
+/** The mail itself as a document, without its attachments. */
+function mailDocument(
   message: RawMessage,
+  parsed: ParsedMessage,
   entityId: string,
-  parser: Parser | undefined,
   mailboxId: string,
-  label: string
-): Promise<IndexedDocument[]> {
-  const parsed = await parseMessage(message.raw)
-  // Gmail delivers a mail whose From is forged when that domain asks for no more than a report, so
-  // its verdict has to be kept. The owner's own mail has none.
-  const mailSignals =
-    label === GMAIL_SENT_LABEL
-      ? []
-      : authSignals(parsed.authenticationResults, GMAIL_AUTHSERV_IDS)
-  const vouched = vouchedAuthor(parsed, "gmail")
-  const contentHash = sha256(message.raw)
+  knownDomains: ReadonlySet<string>
+): IndexedDocument {
   const occurredAt =
     parsed.date ??
     (message.internalDate === undefined
       ? undefined
       : new Date(Number(message.internalDate)).toISOString())
-  const mail: IndexedDocument = {
-    sha256: contentHash,
+  // The owner's own mail is not checked: a reply quoting a phishing mail would be flagged as one.
+  const mailSignals = message.labelIds.includes(GMAIL_SENT_LABEL)
+    ? []
+    : computeMailSignals(parsed, {
+        knownDomains,
+        trustedAuthservIds: GMAIL_AUTHSERV_IDS,
+      })
+  return {
+    sha256: sha256(message.raw),
     source: GMAIL_SOURCE,
     // Gmail's message id: stable for the life of the message, and what write verbs take.
     sourceRef: message.id,
@@ -124,6 +125,7 @@ async function toDocuments(
     addresses: extractAddresses(parsed),
     mailboxId,
     ...(mailSignals.length === 0 ? {} : { mailSignals }),
+    senderVouched: senderVouched(parsed, "gmail"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
       ...(parsed.autoSubmitted === undefined
@@ -132,10 +134,20 @@ async function toDocuments(
       ...(parsed.precedence === undefined
         ? {}
         : { precedence: parsed.precedence }),
-      ...(vouched === undefined ? {} : { vouchedAuthor: vouched }),
     },
     content: message.raw,
   }
+}
+
+async function toDocuments(
+  message: RawMessage,
+  entityId: string,
+  parser: Parser | undefined,
+  mailboxId: string,
+  knownDomains: ReadonlySet<string>
+): Promise<IndexedDocument[]> {
+  const parsed = await parseMessage(message.raw)
+  const mail = mailDocument(message, parsed, entityId, mailboxId, knownDomains)
   const attachments: IndexedDocument[] = []
   for (const [index, attachment] of parsed.attachments.entries()) {
     // A PDF's text and pages come from the sandboxed parser. If parsing fails, it has no
@@ -148,7 +160,7 @@ async function toDocuments(
       pdf?.text ??
       (isPdfMime(attachment.mime) ? null : attachmentText(attachment))
     attachments.push({
-      sha256: sha256(`${contentHash}:${index}`),
+      sha256: sha256(`${mail.sha256}:${index}`),
       source: GMAIL_SOURCE,
       sourceRef: `${message.id}#${index}`,
       mime: attachment.mime,
@@ -185,6 +197,90 @@ type LabelRun = {
   parser: Parser | undefined
   onIngested: SyncOptions["onIngested"]
   onBatchCommitted: SyncOptions["onBatchCommitted"]
+}
+
+/** A message, or undefined for one that was deleted or is over the gate's size limit. */
+async function readable(
+  client: GmailClient,
+  id: string
+): Promise<RawMessage | undefined> {
+  try {
+    return await client.getMessage(id)
+  } catch (error) {
+    if (
+      error instanceof GmailError &&
+      (error.code === "not_found" || error.code === "too_large")
+    )
+      return undefined
+    throw error
+  }
+}
+
+/**
+ * Reads mail again that was stored before its sender was checked, newest first and up to
+ * `fullSyncLimit` messages a run, until none is left. Only what the headers say is added. Gmail's
+ * id stands for one message for good, so what is read now is what was stored. A message that can
+ * no longer be read is from nobody eido can vouch for.
+ */
+async function checkSenders(
+  db: DatabaseSync,
+  client: GmailClient,
+  config: GmailConfig,
+  accountRef: string,
+  onBatchCommitted: SyncOptions["onBatchCommitted"]
+): Promise<void> {
+  const unchecked = db
+    .prepare(
+      `SELECT d.sha256, d.source_ref FROM documents d
+       LEFT JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
+       LEFT JOIN document_text t ON t.sha256 = d.sha256
+       WHERE d.source = ? AND d.mime = 'message/rfc822'
+         AND (m.mailbox_id = ? OR m.mailbox_id IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM mail_checks c WHERE c.sha256 = d.sha256)
+       ORDER BY t.occurred_at DESC, d.sha256 LIMIT ?`
+    )
+    .all(GMAIL_SOURCE, accountRef.trim().toLowerCase(), config.fullSyncLimit)
+  for (let from = 0; from < unchecked.length; from += config.batchSize) {
+    const knownDomains = correspondentDomains(db, GMAIL_SOURCE)
+    const documents: IndexedDocument[] = []
+    for (const row of unchecked.slice(from, from + config.batchSize)) {
+      const digest = String(row["sha256"])
+      const id = String(row["source_ref"])
+      const message = await readable(client, id)
+      documents.push(
+        message === undefined
+          ? {
+              sha256: digest,
+              source: GMAIL_SOURCE,
+              sourceRef: id,
+              mime: "message/rfc822",
+              body: "",
+              senderVouched: false,
+            }
+          : {
+              ...mailDocument(
+                message,
+                await parseMessage(message.raw),
+                "",
+                accountRef,
+                knownDomains
+              ),
+              sha256: digest,
+            }
+      )
+    }
+    await writeQueueFor(db).run(() => {
+      db.exec("BEGIN")
+      try {
+        checkStoredMail(db, documents)
+        db.exec("COMMIT")
+      } catch (error) {
+        db.exec("ROLLBACK")
+        throw error
+      }
+    })
+    onBatchCommitted?.()
+  }
 }
 
 /**
@@ -230,6 +326,7 @@ async function commitBatch(
        )
      LIMIT 1`
   )
+  const knownDomains = correspondentDomains(db, GMAIL_SOURCE)
   const documents: IndexedDocument[] = []
   for (const id of new Set(ids)) {
     if (
@@ -240,19 +337,10 @@ async function commitBatch(
       totals.skipped++
       continue
     }
-    let message: RawMessage
-    try {
-      message = await client.getMessage(id)
-    } catch (error) {
-      if (
-        error instanceof GmailError &&
-        (error.code === "not_found" || error.code === "too_large")
-      )
-        continue
-      throw error
-    }
+    const message = await readable(client, id)
+    if (message === undefined) continue
     documents.push(
-      ...(await toDocuments(message, entityId, parser, mailboxId, label))
+      ...(await toDocuments(message, entityId, parser, mailboxId, knownDomains))
     )
   }
   const result = await writeQueueFor(db).run(() =>
@@ -407,8 +495,8 @@ export async function syncGmailLabel(
  * (`grant_revoked`) or an unreachable gate is not retried per label or in a loop. Health (#24)
  * decides when to try again.
  *
- * Afterwards it reads which mail is unread and still in the inbox (#1424); that read failing does
- * not fail the sync.
+ * Afterwards it checks who sent the mail that was stored before senders were checked. Last it reads
+ * which mail is unread and still in the inbox (#1424); that read failing does not fail the sync.
  */
 export async function syncGmail(
   db: DatabaseSync,
@@ -426,6 +514,13 @@ export async function syncGmail(
     if (label === GMAIL_SENT_LABEL)
       await writeQueueFor(db).run(() => markSentComplete(db, GMAIL_CONNECTOR))
   }
+  await checkSenders(
+    db,
+    client,
+    config,
+    account.accountRef,
+    options.onBatchCommitted
+  )
   await refreshInboxState(db, GMAIL_SOURCE, account.accountRef, (now) =>
     readGmailInboxState(client, now)
   )

@@ -23,6 +23,7 @@ import {
 import { Textarea } from "@eido/ui/components/textarea"
 import { InfoTip } from "@/components/info-tip"
 import { useUnsavedForm } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   FIELD_MESSAGES,
   MAX_TAG_LENGTH,
@@ -96,11 +97,7 @@ function FormDialog({
           className="flex flex-col gap-4"
         >
           {children}
-          {failed ? (
-            <p role="alert" className="text-sm text-destructive">
-              {FIELD_MESSAGES.generic}
-            </p>
-          ) : null}
+          {failed ? <ProblemLine>{FIELD_MESSAGES.generic}</ProblemLine> : null}
           <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:flex-wrap">
             {extraActions}
             <Button
@@ -579,11 +576,7 @@ function EntityForm({
           })
         )}
       </fieldset>
-      {removeMessage ? (
-        <p role="alert" className="text-sm text-destructive">
-          {removeMessage}
-        </p>
-      ) : null}
+      {removeMessage ? <ProblemLine>{removeMessage}</ProblemLine> : null}
     </FormDialog>
   )
 }

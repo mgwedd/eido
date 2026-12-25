@@ -235,9 +235,7 @@ function ChainBanner({
       mark={<Dot mark={broken !== null ? "stopped" : read ? "so" : "past"} />}
       title={
         broken !== null ? (
-          <p role="alert" className="text-destructive">
-            {chainBrokenMessage(broken)}
-          </p>
+          <p role="alert">{chainBrokenMessage(broken)}</p>
         ) : (
           <p role="status">
             {read && state.chain.ok
@@ -294,7 +292,7 @@ function ActivityRow({
             detail={
               <>
                 {label === null ? null : (
-                  <span className="text-destructive">{label}, </span>
+                  <span className="text-foreground">{label}, </span>
                 )}
                 {name === undefined ? null : `${title}, `}
                 {connector === null ? null : `${connector}, `}
