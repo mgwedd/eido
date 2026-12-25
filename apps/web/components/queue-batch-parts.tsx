@@ -22,6 +22,7 @@ import {
   UndoManyResult,
   useUndoMany,
 } from "@/components/undo-many"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import { changesText } from "@/lib/activity-runs"
 import { strengthOf } from "@/lib/approval/sign"
 import { askedText, whoAsked } from "@/lib/queue/acts"
@@ -208,6 +209,8 @@ export function BatchResults({
     onSettled: () => undefined,
     onSignedOut: onUnauthenticated,
   })
+  // It comes up where the button that approved them was.
+  const pressable = useSecondPressOver(results, true)
   const summary = resultSummary(results)
   const said = `${summary.text}${left.length === 0 ? "" : ` Still waiting: ${left.join(", ")}.`}`
   const item = (id: string) =>
@@ -267,6 +270,7 @@ export function BatchResults({
             of={results.length}
             label={`Undo ${changesText(undoable.length)}`}
             busy={busy}
+            disabled={!pressable}
             onUndo={() => void undo(undoable)}
           />
         ) : null}

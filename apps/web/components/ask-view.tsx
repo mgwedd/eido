@@ -62,6 +62,7 @@ import { OpenThingProvider } from "@/components/things/context"
 import { Dot } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
 import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   actionableFollowUps,
@@ -621,6 +622,7 @@ export function AskView() {
   const queue = useQueueCount()
   const recount = useRefreshQueueCount()
   const workChanged = useWorkChanged()
+  const settingsChanged = useSettingsChanged(() => undefined)
   const { text: input, setText: setInput } = useTextDraft("ask")
   const typed = React.useRef(input)
   React.useEffect(() => {
@@ -1170,6 +1172,8 @@ export function AskView() {
     // The chat may have moved to another conversation meanwhile, with a question of its own.
     if (lock.current === signing) lock.current = undefined
     setSettings((states) => withCard(states, id, index, outcome))
+    if (outcome.status === "saved" || outcome.status === "closed")
+      settingsChanged()
     // Closing access lets go of what waited under it.
     if (outcome.status === "closed") workChanged()
   }

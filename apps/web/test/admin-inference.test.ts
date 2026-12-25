@@ -32,7 +32,9 @@ import {
   emptyRoutes,
   routes,
   routesPrepared,
+  sentRoutes,
 } from "./fixtures/inference"
+import { settingHash } from "./owner-gate"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -405,9 +407,21 @@ describe("summarize", () => {
         "Facts in documents added",
         "Shortening long chats removed",
         "Max input 8000 → no limit",
-        "Provider Anthropic claude-example-1 → Anthropic claude-example-2",
+        "Provider Anthropic claude-example-1 through Headroom → Anthropic claude-example-2 through Headroom",
         "step 2 Local model added",
       ].join(" · ")
+    )
+  })
+
+  it("says that a vendor is no longer reached through Headroom", () => {
+    const { provider } = summaries
+    if (typeof provider === "string") throw new Error("expected a vendor")
+    const direct: DraftBucket = {
+      ...summaries,
+      provider: { ...provider, headroomProxy: false },
+    }
+    expect(changedRows(summarize([summaries], [direct]))[0]?.detail).toBe(
+      "Provider Anthropic claude-example-1 through Headroom → Anthropic claude-example-1"
     )
   })
 
@@ -515,7 +529,7 @@ describe("saveRoutes", () => {
   const wire = toRoutes(draft)
   const fields = [["Summaries", "Edited"]] as const
   /** Nothing saved before, so every bucket is new and takes the passkey. */
-  const none: DraftBucket[] = []
+  const none = emptyRoutes
 
   function stub(extra: Record<string, () => Response> = {}) {
     const gate = fakeGate({
@@ -524,7 +538,7 @@ describe("saveRoutes", () => {
           200,
           routesPrepared(
             // The gate answers with the list it was sent.
-            (call.body ?? emptyRoutes) as GateInferenceRoutes
+            sentRoutes(call.body)
           )
         ),
       "POST /inference/routes/complete": () => json(200, { saved: true }),
@@ -547,7 +561,10 @@ describe("saveRoutes", () => {
       "POST /inference/routes/prepare",
       "POST /inference/routes/complete",
     ])
-    expect(gate.calls[0]?.body).toStrictEqual(wire)
+    expect(gate.calls[0]?.body).toStrictEqual({
+      routes: wire,
+      replaces: settingHash(emptyRoutes),
+    })
     expect(gate.calls[1]?.body).toStrictEqual({
       routes: wire,
       authorization: {
@@ -659,13 +676,17 @@ describe("saveRoutes", () => {
     stubPasskey(passkey)
     const { confirm, shown } = confirming()
     const left = draft.slice(0, 2)
-    expect(await saveRoutes(confirm, draft, left, fields)).toStrictEqual({
+    expect(await saveRoutes(confirm, routes, left, fields)).toStrictEqual({
       kind: "saved",
     })
     expect(gate.calls).toMatchObject([
       {
         path: "/control/narrow",
-        body: { target: "inference-routes", value: toRoutes(left) },
+        body: {
+          target: "inference-routes",
+          value: toRoutes(left),
+          replaces: settingHash(routes),
+        },
       },
     ])
     expect(passkey).not.toHaveBeenCalled()
@@ -674,11 +695,12 @@ describe("saveRoutes", () => {
 
   it("asks for the passkey after all when the gate says it opens something", async () => {
     const gate = stub({
-      "POST /control/narrow": () => json(409, { code: "unknown" }),
+      "POST /control/narrow": () =>
+        json(409, { code: "opens_access", message: "opens" }),
     })
     const { confirm } = confirming()
     expect(
-      await saveRoutes(confirm, draft, draft.slice(0, 2), fields)
+      await saveRoutes(confirm, routes, draft.slice(0, 2), fields)
     ).toStrictEqual({ kind: "saved" })
     expect(gate.calls.map((call) => call.path)).toStrictEqual([
       "/control/narrow",
@@ -686,6 +708,26 @@ describe("saveRoutes", () => {
       "/inference/routes/complete",
     ])
   })
+
+  it.each([
+    ["to sign", "POST /inference/routes/prepare", none],
+    ["to take a route away", "POST /control/narrow", routes],
+  ])(
+    "saves nothing when another list is in force: %s",
+    async (_name, route, inForce) => {
+      const gate = stub({
+        [route]: () => json(409, { code: "stale", message: "changed" }),
+      })
+      const passkey = vi.fn(() => Promise.resolve(new FakeCredential()))
+      stubPasskey(passkey)
+      const { confirm } = confirming()
+      expect(
+        await saveRoutes(confirm, inForce, draft.slice(0, 2), fields)
+      ).toStrictEqual({ kind: "stale" })
+      expect(gate.calls).toHaveLength(1)
+      expect(passkey).not.toHaveBeenCalled()
+    }
+  )
 
   it("does not call a removal closed when it hands requests to a vendor below", () => {
     const [local, vendor] = [

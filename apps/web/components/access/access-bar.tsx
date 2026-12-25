@@ -146,17 +146,22 @@ export function ArrowText({ text }: { text: string }) {
   ))
 }
 
-/** The rules a change shows on, each with what it does there. */
-export function ChangeRows({ rows }: { rows: readonly ChangeRow[] }) {
+/** What a change shows on, a rule or a setting, each with what it does there. */
+export function ChangeRows({
+  rows,
+}: {
+  rows: readonly (Pick<ChangeRow, "name" | "text"> &
+    Partial<Pick<ChangeRow, "holdings">>)[]
+}) {
   return (
     <ul className="flex flex-col gap-1">
-      {rows.map(({ pair, name, text, holdings }, index) => (
-        <li key={`${pair.party} ${pair.thing} ${String(index)}`}>
+      {rows.map(({ name, text, holdings }, index) => (
+        <li key={`${name} ${String(index)}`}>
           <span className="font-medium">
             <Exact>{name}</Exact>:
           </span>{" "}
           <ArrowText text={text} />
-          <Holdings holdings={holdings} />
+          {holdings === undefined ? null : <Holdings holdings={holdings} />}
         </li>
       ))}
     </ul>

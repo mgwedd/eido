@@ -48,20 +48,22 @@ export async function checkSettingsPrepared<T>(
 /**
  * Prepares `settings` under `path`, checks them, signs them with the passkey and stores them.
  * `secrets` is read only at send time, so a secret is taken from its field at the last moment and
- * is never held in state. It is not part of what is signed.
+ * is never held in state. It is not part of what is signed. `replaces` is the `settingHash` of the
+ * settings in force that the page showed.
  */
 export async function signSettings<T>(options: {
   /** The route both steps are under: `<path>/prepare` and `<path>/complete`. */
   path: string
   target: string
   settings: T
+  replaces: string
   validatePrepared: (value: unknown) => ValidationResult<PreparedSettings<T>>
   secrets?: () => Record<string, unknown>
 }): Promise<ToolLimitOutcome> {
-  const { path, target, settings, secrets } = options
+  const { path, target, settings, replaces, secrets } = options
   const prepared = await callGate(`${path}/prepare`, options.validatePrepared, {
     method: "POST",
-    body: settings,
+    body: { settings, replaces },
   })
   if (prepared.kind !== "ok") return failedOutcome(prepared)
   if (!(await checkSettingsPrepared(prepared.value, { target, settings })))

@@ -6,8 +6,7 @@ import {
   REVIEWED_MANIFESTS,
   validateConnectorManifest,
 } from "@eido/schemas"
-import type { ConnectorManifest } from "@eido/schemas"
-import { canonicalize } from "./canonical"
+import type { ConnectorManifest, GateRepinPrepare } from "@eido/schemas"
 import {
   controlApprovalChallenge,
   type ControlAuthorization,
@@ -18,6 +17,7 @@ import {
   pinManifest,
   prepareManifestPin,
 } from "./connectors"
+import type { ConnectorState } from "./connectors"
 
 // Re-pinning a drift-disabled connector (#97), or one that is on and whose reviewed manifest has a
 // newer version: it keeps running on its pin until the owner signs. It is a signed `manifest.pin`
@@ -41,6 +41,7 @@ export type RepinRefusal =
   | "no_reviewed_manifest"
   | "invalid_manifest"
   | "mismatch"
+  | "changed"
 
 /** What a newer reviewed manifest would add to and take from what the pin allows, a line each. */
 export type PinUpdate = {
@@ -49,49 +50,29 @@ export type PinUpdate = {
   removed: string[]
 }
 
-/**
- * What the reviewed manifest would change on a connector that is on, or that drift turned off, in
- * full: what each tool may do and when eido asks, not only which tools there are. Undefined when
- * there is none the owner could sign now. Nothing changes until they sign the re-pin.
- */
-export function pinUpdate(
-  db: DatabaseSync,
-  name: string,
-  reviewed: unknown
-): PinUpdate | undefined {
-  const checked = checkReviewed(db, name, reviewed)
-  return checked.ok ? changeOf(checked.pinned, checked.manifest) : undefined
-}
-
-/** The lines of a manifest as it is stored and signed, so its keys' order makes no difference. */
-function storedFacts(manifest: ConnectorManifest): string[] {
-  const stored = validateConnectorManifest(JSON.parse(canonicalize(manifest)))
-  if (!stored.ok) throw new Error("a valid manifest did not read back")
-  return manifestFacts(stored.value)
-}
-
-function changeOf(
-  current: ConnectorManifest,
-  manifest: ConnectorManifest
-): PinUpdate {
-  const pinned = storedFacts(current)
-  const proposed = storedFacts(manifest)
-  return {
-    manifestHash: manifestHash(manifest),
-    added: proposed.filter((fact) => !pinned.includes(fact)),
-    removed: pinned.filter((fact) => !proposed.includes(fact)),
-  }
-}
-
 type Checked =
-  | { ok: true; pinned: ConnectorManifest; manifest: ConnectorManifest }
+  | { ok: true; manifest: ConnectorManifest; pinned: ConnectorManifest }
   | { ok: false; code: RepinRefusal }
 
+/** The tools a server reported, or undefined when the gate's own newer copy turned it off. */
+function reportedTools({
+  manifest,
+  drift,
+}: ConnectorState): Set<string> | undefined {
+  if (drift === null || drift.manifestHash !== undefined) return undefined
+  const { added, removed } = drift
+  // No server's report is empty: this row is from before the reviewed manifest's hash was kept.
+  if (added.length === 0 && removed.length === 0) return undefined
+  const kept = manifest.operations
+    .map((op) => op.name)
+    .filter((tool) => !removed.includes(tool))
+  return new Set([...kept, ...added])
+}
+
 /**
- * The reviewed manifest, when it can replace the pin of this connector. For one that is on, a newer
- * version is enough (`pinUpdate` shows the owner what differs). For a drifted one: same name, a
- * higher version, and exactly the tool names the server reported (the pinned names, less the
- * removed, plus the added). The names tie what is signed to the drift the owner was shown.
+ * The reviewed manifest, when it can replace the pin of this connector: one that is on, or that was
+ * turned off for drift, and a reviewed manifest of the same name and a higher version. Where a
+ * server reported other tools it must hold exactly those.
  */
 function checkReviewed(
   db: DatabaseSync,
@@ -100,45 +81,69 @@ function checkReviewed(
 ): Checked {
   const current = getConnectorState(db, name)
   if (current === undefined) return { ok: false, code: "not_found" }
-  const pinned = current.manifest
-  if (current.enabled) {
-    const newer = validateConnectorManifest(reviewed)
-    return newer.ok &&
-      newer.value.name === name &&
-      newer.value.version > pinned.version
-      ? { ok: true, pinned, manifest: newer.value }
-      : { ok: false, code: "not_drifted" }
+  if (!current.enabled) {
+    if (current.drift === null) return { ok: false, code: "not_drifted" }
+    if (reviewed === undefined)
+      return { ok: false, code: "no_reviewed_manifest" }
   }
-  if (current.drift === null) return { ok: false, code: "not_drifted" }
-  if (reviewed === undefined) return { ok: false, code: "no_reviewed_manifest" }
   const checked = validateConnectorManifest(reviewed)
-  if (!checked.ok) return { ok: false, code: "invalid_manifest" }
-  const manifest = checked.value
-  if (manifest.name !== name || manifest.version <= pinned.version)
-    return { ok: false, code: "invalid_manifest" }
-  const observed = new Set(
-    pinned.operations
-      .map((op) => op.name)
-      .filter((tool) => !current.drift?.removed.includes(tool))
+  if (
+    !checked.ok ||
+    checked.value.name !== name ||
+    checked.value.version <= current.manifest.version
   )
-  for (const tool of current.drift.added) observed.add(tool)
+    return {
+      ok: false,
+      code: current.enabled ? "not_drifted" : "invalid_manifest",
+    }
+  const manifest = checked.value
+  const reported = current.enabled ? undefined : reportedTools(current)
   const proposed = new Set(manifest.operations.map((op) => op.name))
   if (
-    proposed.size !== observed.size ||
-    [...proposed].some((tool) => !observed.has(tool))
+    reported !== undefined &&
+    (proposed.size !== reported.size ||
+      [...proposed].some((tool) => !reported.has(tool)))
   )
     return { ok: false, code: "mismatch" }
-  return { ok: true, pinned, manifest }
+  return { ok: true, manifest, pinned: current.manifest }
 }
 
-/** Starts the ceremony. Changes no pin and no connector state; a new call supersedes an old card. */
-export function prepareRepin(
+/**
+ * Everything the reviewed manifest would change on a connector, or undefined when it cannot replace
+ * the pin. The owner reviews this list, whether the connector is on or was turned off, and nothing
+ * changes until they sign the re-pin.
+ */
+export function pinUpdate(
   db: DatabaseSync,
   name: string,
   reviewed: unknown
+): PinUpdate | undefined {
+  const checked = checkReviewed(db, name, reviewed)
+  if (!checked.ok) return undefined
+  const pinned = manifestFacts(checked.pinned)
+  const proposed = manifestFacts(checked.manifest)
+  return {
+    manifestHash: manifestHash(checked.manifest),
+    added: proposed.filter((fact) => !pinned.includes(fact)),
+    removed: pinned.filter((fact) => !proposed.includes(fact)),
+  }
+}
+
+/**
+ * Starts the ceremony. Changes no pin and no connector state; a new call supersedes an old card.
+ * `shown` is the hash of the manifest whose changes the owner has on screen (`pinUpdate`): any other
+ * one is not put before the passkey.
+ */
+export function prepareRepin(
+  db: DatabaseSync,
+  name: string,
+  reviewed: unknown,
+  { manifestHash: shown }: GateRepinPrepare
 ): { ok: true; prepared: RepinPrepared } | { ok: false; code: RepinRefusal } {
   const checked = checkReviewed(db, name, reviewed)
   if (!checked.ok) return checked
+  if (manifestHash(checked.manifest) !== shown)
+    return { ok: false, code: "changed" }
   return { ok: true, prepared: ceremony(db, checked.manifest) }
 }
 

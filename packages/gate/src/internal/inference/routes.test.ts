@@ -17,6 +17,7 @@ import { canonicalize, payloadHash } from "../canonical"
 import { openControlDb } from "../control-db"
 import type { GateRequest, Reply } from "../http"
 import { WEBAUTHN, auditRows, controlAuthorization } from "../test-fixtures"
+import { approvedInferenceRoutes, inferenceRoutes } from "./assignments"
 import { inferenceRoute } from "./routes"
 
 const ROUTES: GateInferenceRoutes = {
@@ -85,13 +86,19 @@ function errorCode(reply: Reply): string | undefined {
   return checked.ok ? checked.value.code : undefined
 }
 
+/** A change made from the list in force, as the owner's device sends it. */
+const asked = ({ db }: State, routes: unknown) => ({
+  routes,
+  replaces: payloadHash(approvedInferenceRoutes(db)),
+})
+
 /** Prepares over the route and signs the ceremony the way the owner's device does. */
 async function prepareAndSign(state: State, routes: unknown) {
   const reply = await control(
     state,
     "POST",
     "/inference/routes/prepare",
-    routes
+    asked(state, routes)
   )
   const prepared = validateGateInferenceRoutesPrepared(reply.body)
   if (!prepared.ok) throw new Error(`prepare refused: ${JSON.stringify(reply)}`)
@@ -343,15 +350,20 @@ describe("the signed change over the control routes", () => {
 
   it("refuses to prepare a vendor for a kind outside the remote-eligible kinds and names the kind", async () => {
     const state = newState()
-    const reply = await control(state, "POST", "/inference/routes/prepare", {
-      buckets: [
-        {
-          name: "bad",
-          kinds: ["conversation.compact"],
-          provider: { vendor: "anthropic", model: "example-model" },
-        },
-      ],
-    })
+    const reply = await control(
+      state,
+      "POST",
+      "/inference/routes/prepare",
+      asked(state, {
+        buckets: [
+          {
+            name: "bad",
+            kinds: ["conversation.compact"],
+            provider: { vendor: "anthropic", model: "example-model" },
+          },
+        ],
+      })
+    )
     expect([reply.status, errorCode(reply)]).toEqual([400, "invalid_request"])
     expect(JSON.stringify(reply.body)).toContain("conversation.compact")
   })
@@ -373,7 +385,7 @@ describe("the signed change over the control routes", () => {
         state,
         "POST",
         "/inference/routes/prepare",
-        routes
+        asked(state, routes)
       )
       expect([prepare.status, errorCode(prepare)]).toEqual([
         400,
@@ -397,6 +409,50 @@ describe("the signed change over the control routes", () => {
       ])
     }
     expect((await served(state)).body).toEqual({ buckets: [] })
+  })
+
+  it("prepares nothing for a list made from one that is no longer in force", async () => {
+    const state = newState()
+    const stale = asked(state, {
+      buckets: [
+        { name: "all-local", kinds: ["ask.answer"], provider: "local" },
+      ],
+    })
+    const { authorization } = await prepareAndSign(state, ROUTES)
+    await control(state, "POST", "/inference/routes/complete", {
+      routes: ROUTES,
+      authorization,
+    })
+    const prepare = (body: unknown) =>
+      control(state, "POST", "/inference/routes/prepare", body)
+    const refused = await prepare(stale)
+    expect([refused.status, errorCode(refused)]).toEqual([409, "stale"])
+    // Made again from what is in force, the same list is taken.
+    expect((await prepare(asked(state, stale.routes))).status).toBe(200)
+  })
+
+  it("refuses the signature when a route was taken away after it was prepared", async () => {
+    const state = newState()
+    const first = await prepareAndSign(state, ROUTES)
+    await control(state, "POST", "/inference/routes/complete", {
+      routes: ROUTES,
+      authorization: first.authorization,
+    })
+    const [planner, onDevice] = ROUTES.buckets
+    if (planner === undefined || onDevice === undefined)
+      throw new Error("expected two routes")
+    // What the owner reads: the second route goes to the Mac's own model. It still has the first.
+    const change: GateInferenceRoutes = {
+      buckets: [planner, { ...onDevice, provider: "local" }],
+    }
+    const { authorization } = await prepareAndSign(state, change)
+    inferenceRoutes.narrow(state.db, { buckets: [onDevice] })
+    const reply = await control(state, "POST", "/inference/routes/complete", {
+      routes: change,
+      authorization,
+    })
+    expect([reply.status, errorCode(reply)]).toEqual([409, "already_decided"])
+    expect((await served(state)).body).toEqual({ buckets: [onDevice] })
   })
 
   it("refuses a body that is not JSON, a completion without authorization, and an oversized body", async () => {

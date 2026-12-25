@@ -14,7 +14,11 @@ import {
   type GatePrepareApproval,
   type GateRejectReason,
 } from "@eido/schemas"
-import type { ApprovalResult } from "@/lib/approval/sign"
+import {
+  confirmAnswer,
+  stillAsShown,
+  type ApprovalResult,
+} from "@/lib/approval/sign"
 import type { ConfirmFieldCardData } from "@/lib/queue/card"
 import type { PendingIntent } from "@/lib/today"
 
@@ -320,14 +324,17 @@ export async function editIntent(
 }
 
 /**
- * Confirms the value that was on screen, or saves the owner's correction of it, then closes the
- * card. Core refuses when it holds another value by now.
+ * Keeps the owner's answer about a field eido read. Core keeps it as a fact and then the gate closes
+ * the question, so the gate is asked first whether the question is still the one on screen. Core
+ * refuses when it holds another value by now, unless `correction` takes its place.
  */
 export async function confirmFieldIntent(
-  intentId: string,
+  shown: GatePrepareApproval,
   { extractionId, field, value }: ConfirmFieldCardData,
   correction?: string
-): Promise<{ ok: true; state: string } | { ok: false; message: string }> {
+): Promise<ApprovalResult<GateDecisionResult>> {
+  const held = await stillAsShown(shown)
+  if (!held.ok) return held
   try {
     const coreRes = await tracedFetch(
       `/api/core/extractions/${encodeURIComponent(extractionId)}/confirm`,
@@ -344,41 +351,20 @@ export async function confirmFieldIntent(
       }
     )
     if (!coreRes.ok) {
-      let msg = `eido could not save this (${String(coreRes.status)}).`
+      let message = `eido could not save this (${String(coreRes.status)}).`
       try {
         const errJson = (await coreRes.json()) as {
           error?: { message?: string }
         }
-        if (errJson.error?.message) msg = errJson.error.message
+        if (errJson.error?.message) message = errJson.error.message
       } catch {}
-      return { ok: false, message: msg }
+      return { ok: false, error: { code: "invalid_response", message } }
     }
   } catch {
-    return { ok: false, message: "No connection to your Mac." }
-  }
-
-  const body: GateDecisionRequest = {
-    intentId,
-    decision: "approved",
-  }
-  try {
-    const gateRes = await tracedFetch(
-      `/api/gate/approvals/${encodeURIComponent(intentId)}/decision`,
-      {
-        method: "POST",
-        cache: "no-store",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }
-    )
-    if (!gateRes.ok) {
-      return {
-        ok: false,
-        message: `eido could not do this (${String(gateRes.status)}).`,
-      }
+    return {
+      ok: false,
+      error: { code: "network", message: "No connection to your Mac." },
     }
-    return { ok: true, state: "approved" }
-  } catch {
-    return { ok: false, message: "No connection to your Mac." }
   }
+  return confirmAnswer(shown)
 }

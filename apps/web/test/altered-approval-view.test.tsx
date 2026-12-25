@@ -319,24 +319,38 @@ describe("a change altered after it was approved", slow, () => {
     expect(onSettled).toHaveBeenCalledTimes(1)
   })
 
-  test("signs nothing under a warning that is not on screen, and opens the card that shows it", async () => {
-    gate({
-      [GET]: [ready()],
-      [RESEND]: [
-        {
-          body: {
-            ...prepared(),
-            injection: { reasons: ["hidden-characters"] },
-          },
-        },
-      ],
-    })
-    await render(SEND)
-    press(SEND)
-    await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
-    expect(open).toHaveBeenCalledWith("waiting", { intent: NEXT_ID })
-    expect(signApproval).not.toHaveBeenCalled()
-  })
+  test.each([
+    [
+      "text that tried to give orders",
+      { injection: { reasons: ["hidden-characters"] } },
+    ],
+    [
+      "a warning of the gate's",
+      {
+        party: "claude",
+        rationale: "The text may hold a password.",
+        rationaleFrom: "gate",
+        warnings: ["The text may hold a password."],
+      },
+    ],
+    [
+      "a note on a draft",
+      { rationale: "It may hold a password or a code, so eido asks." },
+    ],
+  ])(
+    "signs nothing under %s that is not on screen, and opens the card that shows it",
+    async (_, said) => {
+      gate({
+        [GET]: [ready()],
+        [RESEND]: [{ body: { ...prepared(), ...said } }],
+      })
+      await render(SEND)
+      press(SEND)
+      await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
+      expect(open).toHaveBeenCalledWith("waiting", { intent: NEXT_ID })
+      expect(signApproval).not.toHaveBeenCalled()
+    }
+  )
 
   test("a long text the owner approved is folded and named beside the button, never in a box that scrolls", async () => {
     const lines = Array.from({ length: 30 }, (_, n) => `Line ${String(n)}.`)

@@ -69,12 +69,16 @@ export function formatDocumentDate(isoString: string): string {
   }
 }
 
+/** The types a mail itself is stored under; any other came with one. */
+const MAIL_TYPES: ReadonlySet<string> = new Set([
+  "message/rfc822",
+  "application/x-eido-mail-not-read",
+  "application/x-eido-proton-skipped",
+])
+
 /** The source a document came from; a file that came with an email says so. */
 export function formatDocumentSource(source: string, mime: string): string {
-  if (
-    mime !== "message/rfc822" &&
-    mime !== "application/x-eido-mail-not-read"
-  ) {
+  if (!MAIL_TYPES.has(mime)) {
     if (source === "gmail") return "Gmail attachment"
     if (source === "proton") return "Proton attachment"
   }

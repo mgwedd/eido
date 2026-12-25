@@ -14,6 +14,7 @@ import type {
   GateFileRoots,
   Intent,
   GateAuditActor,
+  GateTapRequest,
 } from "@eido/schemas"
 import { accessHash, accessLayers, accessTable } from "./access/layers"
 import { issueNonce, verifyApproval } from "./approvals"
@@ -748,6 +749,15 @@ export function socketAddress(
     ? `\\\\.\\pipe\\eido-gate-${basename(dir)}-${name}`
     : join(dir, name)
 }
+
+/** What a tap on this step names while the owner has it on screen: the payload stored now. */
+export const shownNow = (db: DatabaseSync, id: string): GateTapRequest => ({
+  payloadHash: String(
+    db.prepare("SELECT payload_hash FROM intents WHERE id = ?").get(id)?.[
+      "payload_hash"
+    ] ?? "0".repeat(64)
+  ),
+})
 
 /** Enrols one passkey and answers with what signs an intent with it, as the owner's device does. */
 export function passkeyApprover(db: DatabaseSync): (id: string) => void {
