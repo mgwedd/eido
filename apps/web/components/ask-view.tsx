@@ -62,6 +62,7 @@ import { OpenThingProvider } from "@/components/things/context"
 import { Dot } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
 import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
+import { useReloadAfterUpdate } from "@/hooks/use-reload-after-update"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
@@ -679,6 +680,7 @@ export function AskView() {
     status === "running" ||
     anyIs(proposals, "proposing") ||
     anyIs(settings, "signing")
+  useReloadAfterUpdate(busy)
 
   /** Puts a card at the end of the conversation, or over it at full size. */
   function open(
