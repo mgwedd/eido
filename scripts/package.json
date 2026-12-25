@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "@eido/eslint-config": "workspace:*",
+    "@eido/schemas": "workspace:*",
     "@eido/typescript-config": "workspace:*",
     "@types/node": "24.19.2",
     "eslint": "10.12.0",
