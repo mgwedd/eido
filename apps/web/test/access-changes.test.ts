@@ -214,8 +214,8 @@ describe("the offers of the newest defaults", () => {
   const PARTIES = ["eido", "claude"]
   const short = (rules: GateAccessRules, chosen = false) =>
     accessOffers(rules, chosen, PARTIES).map((offer) => {
-      const { name, text } = offerRow(offer)
-      return `${name}: ${text}`
+      const { name, text, closed } = offerRow(offer)
+      return `${closed ? "closed, " : ""}${name}: ${text}`
     })
   /** What the first rules are for an owner who changed nothing: to-dos and the calendar are read. */
   const PRIVATE = ["numbers", "sensitive", "contact"] as const
@@ -231,13 +231,24 @@ describe("the offers of the newest defaults", () => {
 
   test("each is one short line with only what is different from now", () => {
     expect(short(first)).toEqual([
-      "Email: nothing → a short summary. eido also answers its questions and says who’s owed a reply",
-      "Texts: nothing → who, when and a line Eido writes about what was said",
-      "Money: nothing → who, when and the subject",
-      "Documents: nothing → a short summary",
+      "closed, Email: a short summary. eido also answers its questions and says who’s owed a reply",
+      "closed, Texts: who, when and a line Eido writes about what was said",
+      "closed, Money: who, when and the subject",
+      "closed, Documents: a short summary",
       "Calendar: contact details no longer hidden",
       "To-dos: contact details no longer hidden; changes them without asking",
     ])
+  })
+
+  test("what gets something today is not called closed, and says from what", () => {
+    const some = accessRules({
+      dial: 0,
+      groups: [],
+      lines: [line("area:docs", { see: 5, hide: [...ALL], act: 0 })],
+    })
+    expect(short(some)[3]).toMatch(
+      /^Documents: only a count → a short summary; .* no longer hidden$/
+    )
   })
 
   test("what is hidden in all of them is said once", () => {
@@ -261,11 +272,15 @@ describe("the offers of the newest defaults", () => {
         before: LEVEL(0),
         after: LEVEL(see),
       })
-    expect(offer("eido", 0)).toEqual({ name: "Email for Eido", text: "" })
+    expect(offer("eido", 0)).toEqual({
+      name: "Email for Eido",
+      text: "",
+      closed: false,
+    })
     expect(offer("claude", 25).text).toBe(
-      "nothing → who, when and the subject. eido also says who’s owed a reply"
+      "who, when and the subject. eido also says who’s owed a reply"
     )
-    expect(offer("claude", 5).text).toBe("nothing → only a count")
+    expect(offer("claude", 5).text).toBe("only a count")
   })
 })
 
