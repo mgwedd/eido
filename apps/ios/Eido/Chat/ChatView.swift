@@ -8,6 +8,7 @@ struct ChatView: View {
     @State private var grown: ThingRef?
     @Namespace private var zoom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The last card and the last question. Whichever is new is what the chat moves to.
     private struct Newest: Equatable {
@@ -135,45 +136,53 @@ struct ChatView: View {
 
     private var header: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            RowOrStack(spacing: 12, stackSpacing: 0, spreads: true) {
                 HStack(spacing: 8) {
                     EidoMark()
-                    Text("eido").font(.headline).foregroundStyle(Palette.ink)
+                    // At the largest text sizes the mark alone keeps the header to one line, and the
+                    // room goes to the chat.
+                    if !typeSize.isAccessibilitySize {
+                        Text("eido").font(.headline).foregroundStyle(Palette.ink)
+                    }
                 }
-                .fixedSize()
+                .frame(minHeight: 44)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("eido")
                 .accessibilityAddTraits(.isHeader)
-                everything.frame(maxWidth: .infinity, alignment: .trailing)
+                everything
             }
             if session.isDemo {
                 DemoNote().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
             }
         }
         .padding(.horizontal, 16)
-        .background(.bar)
+        .background(ground)
         .overlay(alignment: .bottom) { edge }
         // The chat scrolls under the bars, and VoiceOver still reads them before and after it.
         .accessibilityElement(children: .contain)
         .accessibilitySortPriority(1)
     }
 
-    /// Its name goes, and only the symbol stays, where the text is too large for both.
+    /// What the bars stand on. Large words that pass behind a clear one make its own hard to read.
+    private var ground: AnyShapeStyle {
+        typeSize.isAccessibilitySize ? AnyShapeStyle(Palette.background) : AnyShapeStyle(.bar)
+    }
+
     private var everything: some View {
         Button { session.chat.isEverythingShown = true } label: {
-            ViewThatFits(in: .horizontal) {
-                Label("Everything", systemImage: "square.grid.2x2").labelStyle(.titleAndIcon)
-                Label("Everything", systemImage: "square.grid.2x2").labelStyle(.iconOnly)
+            Group {
+                if typeSize.isAccessibilitySize {
+                    Text("Everything")
+                } else {
+                    Label("Everything", systemImage: "square.grid.2x2")
+                }
             }
             .font(.subheadline)
             .foregroundStyle(Palette.secondary)
-            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
-        .accessibilityLabel("Everything")
-        // Held down in the largest text sizes, it shows the name that had no room.
-        .accessibilityShowsLargeContentViewer { Label("Everything", systemImage: "square.grid.2x2") }
     }
 
     private var dock: some View {
@@ -184,7 +193,7 @@ struct ChatView: View {
         }
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .background(.bar)
+        .background(ground)
         .overlay(alignment: .top) { edge }
         .accessibilityElement(children: .contain)
         .accessibilitySortPriority(-1)
