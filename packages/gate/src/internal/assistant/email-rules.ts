@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  findPrivate,
   foldText,
   isPersonalDomain,
+  mentionsSecret,
   parseThing,
   PERSONAL_DOMAINS,
 } from "@eido/schemas"
@@ -386,21 +388,56 @@ const DECIDED: readonly EmailHold[] = [
   "altered_record",
 ]
 
-/** Text that always waits, whatever the rules say: a password, a key, a code or a long number. */
-const SECRETS: readonly RegExp[] = [
-  /\b(?:pass(?:word|code|phrase|wd)|pin code|one[- ]time code|verification code|security code|recovery (?:code|phrase|key)|seed phrase|private key|secret key|api[- _]?key|access token|bearer)\b/i,
-  /-----BEGIN /,
-  /\b(?:sk|pk|rk|ghp|gho|ghs|xox[abprs]|AKIA|eyJ)[-_A-Za-z0-9]{12,}/,
-  // A card, account, IBAN or identity number, spaced or not.
-  /(?:\d[ .-]?){12}/,
-  /\bcodes?\b.{0,20}\d{4}/i,
-  /\b[A-Z]{2}\d{2}[ ]?(?:[A-Z0-9]{4}[ ]?){3}/,
-  /\b\d{3}-\d{2}-\d{4}\b/,
-  // A long run of letters and digits reads as encoded data.
-  /[A-Za-z0-9+/_=-]{60}/,
-  // So does any unbroken run this long, on which the patterns below would also take seconds.
-  /[!-~]{200}/,
+/**
+ * A run this long is encoded data and no word: whatever it holds, nobody can read it on the card.
+ */
+const ENCODED = /[A-Za-z0-9+/_=-]{60}|[!-~]{200}/
+
+type Words = { subject: string; body: string }
+
+/**
+ * The two parts of an email, each beside the other, since one can say what the other gives. A
+ * subject of one plain word is no password because the text speaks of a sign-in somewhere.
+ */
+const partsOf = ({ subject, body }: Words) => [
+  { text: subject, under: /\d/.test(subject) ? body : "" },
+  { text: body, under: subject },
 ]
+
+/**
+ * Whether an email gives a password, a sign-in code or a key away, by the finder everything that
+ * leaves the Mac goes through (ADR 0023).
+ */
+export function givesSecret(words: Words): boolean {
+  const item = partsOf(words)
+  return item.some(({ text, under }) =>
+    findPrivate(text, { hide: [], terms: {}, under, item }).stretches.some(
+      ({ kind }) => kind === "secret"
+    )
+  )
+}
+
+/** Whether an email gives a secret away, or holds what nobody can read. */
+const givesSecretOrUnread = (words: Words): boolean =>
+  // Encoded data first, since every pattern after it would take long on such a text.
+  [words.subject, words.body].some(
+    (text) => ENCODED.test(text) || ENCODED.test(foldText(text))
+  ) || givesSecret(words)
+
+/**
+ * Whether an email speaks of a password or a code at all, or holds a card, account or other long
+ * number. The finder can miss a secret that is said in a way it does not know.
+ */
+const nearSecret = (words: Words): boolean =>
+  partsOf(words).some(
+    ({ text }) =>
+      mentionsSecret(text) ||
+      findPrivate(text, { hide: ["numbers"], terms: {} }).stretches.length > 0
+  )
+
+/** Whether an email holds something of a secret that always waits, whatever the rules say. */
+export const holdsSecret = (words: Words): boolean =>
+  givesSecretOrUnread(words) || nearSecret(words)
 
 /**
  * A link, or a bare domain that mail apps turn into one: whoever gets it trusts it, because it
@@ -419,11 +456,6 @@ const WEIGHTY: readonly RegExp[] = [
   /\b(?:tax(?:es|able|ed)?|irs|w-?[29]|1099|1040|k-?1|deduct\w*|audit\w*|accountant\w*|cpa|bookkeep\w*|filing|filed|llc|incorporat\w*)\b/i,
   /\b(?:legal\w*|law(?:yer|yers|suit|suits|s)?|attorney\w*|counsel|court\w*|judge\w*|sue[ds]?|suing|litigat\w*|settle(?:ment|d|s)?|subpoena\w*|arbitrat\w*|complaint\w*|police|visa|immigra\w*|passport\w*|licen[cs]\w*)\b/i,
 ]
-
-/** Whether the text holds something that always waits: it reads as a secret or an identity number. */
-export function holdsSecret(text: string): boolean {
-  return SECRETS.some((pattern) => pattern.test(text))
-}
 
 /** Whether the text looks to be about money, contracts, taxes, legal matters or health. */
 export function looksWeighty(text: string, config: SensitivityConfig): boolean {
@@ -600,11 +632,13 @@ export function judgeEmail(
   }
   if (recipients.length > MAX_UNASKED_RECIPIENTS)
     return { go: false, hold: "many_recipients" }
-  if (textHolds(intent, holdsSecret)) return { go: false, hold: "secret" }
+  if (givesSecretOrUnread(intent.args)) return { go: false, hold: "secret" }
   if (textHolds(intent, (text) => LINK.test(text)))
     return { go: false, hold: "link" }
   if (textHolds(intent, (text) => looksWeighty(text, config)))
     return { go: false, hold: "sensitive_text" }
+  // Last, so that the card names the plainer reason where there is one.
+  if (nearSecret(intent.args)) return { go: false, hold: "secret" }
   return { go: true, rule }
 }
 
@@ -629,7 +663,7 @@ export function emailWarnings(
 ): EmailHold[] {
   const known = knownNow(db, access)
   const found = new Set<EmailHold>(decided)
-  if (textHolds(intent, holdsSecret)) found.add("secret")
+  if (holdsSecret(intent.args)) found.add("secret")
   for (const address of recipientsOf(intent.args)) {
     if (isLookalike(address, known)) found.add("lookalike")
     const judged = judge(address, known)
@@ -652,7 +686,7 @@ function hasNewDomain(db: DatabaseSync, email: EmailSend): boolean {
 }
 
 /** What the card tells the owner about an email that waits. */
-const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
+export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
   asks: "Your rules ask you about every email.",
   listed_ask: "Your rules always ask for someone it goes to.",
   topic_ask:
@@ -676,6 +710,19 @@ const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
     "The record of an earlier email was altered, so eido asks about every email for a while.",
   daily_limit:
     "The most emails you let go without asking in a day have gone already.",
+}
+
+/** What the card tells the owner about a draft of eido's own that waits for what is in it. */
+export const DRAFT_HOLD_WORDS =
+  "It may hold a password or a code, so eido asks before it saves the draft in your mail."
+
+/** What the gate writes on the card of a draft that waits, after the words it came with. */
+export function draftNote(
+  said: string | undefined,
+  draft: Words
+): string | null {
+  const parts = [said, givesSecret(draft) ? DRAFT_HOLD_WORDS : undefined]
+  return parts.filter((part) => part !== undefined).join(" ") || null
 }
 
 /**
@@ -715,10 +762,13 @@ function takenOff(note: string, among: readonly string[]) {
   }
 }
 
-/** The words an email came with: a stored note without what `emailNote` added to them. */
+/** The words an email or a draft came with: a stored note without what the gate added to them. */
 export const saidBefore = (note: string | null): string | undefined =>
-  takenOff(note ?? "", [...Object.values(HOLD_WORDS), NEW_DOMAIN_NOTE]).said ||
-  undefined
+  takenOff(note ?? "", [
+    ...Object.values(HOLD_WORDS),
+    NEW_DOMAIN_NOTE,
+    DRAFT_HOLD_WORDS,
+  ]).said || undefined
 
 /** The sentences at the end of a note that warn the owner, which the card marks. */
 export const warningsIn = (note: string): string[] =>

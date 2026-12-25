@@ -37,6 +37,7 @@ import {
   AGAIN_REASON,
   CLAIM_RELEASED,
   CLOSED_REASON,
+  FAILED_REASON,
   answersSince,
 } from "./intents"
 import { atomically } from "./transaction"
@@ -1431,7 +1432,7 @@ export function createExecutor(
         id,
         direction,
         error,
-        "upstream_error",
+        FAILED_REASON,
         prepared.request.connector
       )
     }
@@ -1465,7 +1466,7 @@ export function createExecutor(
         inverse = prepared.restore ?? prepared.intent
       }
     } catch {
-      return fail(id, direction, "upstream_error")
+      return fail(id, direction, FAILED_REASON)
     }
     return atomically(db, () => {
       const current = readIntent(db, id)

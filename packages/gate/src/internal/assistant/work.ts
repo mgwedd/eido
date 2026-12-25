@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto"
-import type { GateAccessRules, GateAssistantWorkPoll } from "@eido/schemas"
+import type {
+  GateAccessRules,
+  GateAssistantWorkPoll,
+  SensitiveWords,
+} from "@eido/schemas"
 import { apiError, NOT_FOUND } from "../http"
 import type { GateRequest, Reply } from "../http"
 
@@ -75,15 +79,14 @@ const MAX_PATTERNS = 50
 const MAX_PATTERN_LENGTH = 1000
 
 /**
- * The rules in force and the owner's words for private subjects, as every poll answer carries them,
- * so core can prepare only what some party could be given. Core decides nothing by them. What the
- * schema cannot take is left out, since one long word must not stop core from taking jobs.
+ * The rules in force and what makes a text sensitive to the owner, as every poll answer carries
+ * them, so core can prepare only what some party could be given. Core decides nothing by them. What
+ * the schema cannot take is left out, since one long word must not stop core from taking jobs.
  */
 export function workAccess(
   layers: readonly GateAccessRules[],
-  terms: Readonly<Record<string, readonly string[]>>,
-  unasked?: WorkAccess["unasked"],
-  patterns: Readonly<Record<string, string>> = {}
+  { terms, flags }: SensitiveWords,
+  unasked?: WorkAccess["unasked"]
 ): WorkAccess {
   const fits = (text: string, most: number): boolean =>
     text !== "" && text.length <= most
@@ -98,7 +101,7 @@ export function workAccess(
           .filter((word) => fits(word, MAX_WORD_LENGTH))
           .slice(0, MAX_WORDS),
       })),
-    patterns: Object.values(patterns)
+    patterns: flags
       .filter((pattern) => fits(pattern, MAX_PATTERN_LENGTH))
       .slice(0, MAX_PATTERNS),
     ...(unasked === undefined ? {} : { unasked }),

@@ -103,7 +103,9 @@ const SETTINGS_SECTIONS: Readonly<Record<string, HashTarget>> = {
 export function hashTarget(kind: ThingKind, hash: string): HashTarget | null {
   const part = decodePart(hash.replace(/^#/, ""))
   if (part === "") return null
-  if (kind === "connections") return { kind, params: { connector: part } }
+  // The old page marked each connection as `connector-<name>`.
+  if (kind === "connections")
+    return { kind, params: { connector: part.replace(/^connector-/, "") } }
   if (kind === "look" && Object.hasOwn(SETTINGS_SECTIONS, part))
     return SETTINGS_SECTIONS[part] ?? null
   return null

@@ -6,6 +6,7 @@ import * as React from "react"
 import type { GateNotPutBack } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { NotPutBack } from "@/components/not-put-back"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   nextUndoState,
   requestUndo,
@@ -67,11 +68,11 @@ function UndoControl({
   if (state === "failed")
     return (
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-        <span role="alert" className="text-sm text-destructive">
+        <ProblemLine>
           {left === undefined
             ? "Couldn't undo."
             : "Changed again since, so not undone."}
-        </span>
+        </ProblemLine>
         {left === undefined ? null : <NotPutBack parts={left} />}
         <Button variant="outline" onClick={run} className="min-h-11">
           Retry

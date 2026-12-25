@@ -75,6 +75,7 @@ describe("listMatchingReminders", () => {
       ],
       matched: 1,
       ambiguous: false,
+      unread: false,
     })
     expect(client.listReminders).toHaveBeenCalledWith({
       listId: "list-1",
@@ -99,6 +100,7 @@ describe("listMatchingReminders", () => {
       reminders: [],
       matched: 0,
       ambiguous: false,
+      unread: false,
     })
   })
 
@@ -243,6 +245,7 @@ describe("listMatchingReminders", () => {
     )
     const found = await list(client, "complete the passport reminder")
     expect(found.reminders.map((r) => r.id)).toEqual(["r2"])
+    expect(found.unread).toBe(true)
   })
 
   test("when the Helper cannot list the reminder lists nothing is listed", async () => {
@@ -252,6 +255,7 @@ describe("listMatchingReminders", () => {
       reminders: [],
       matched: 0,
       ambiguous: false,
+      unread: true,
     })
   })
 })

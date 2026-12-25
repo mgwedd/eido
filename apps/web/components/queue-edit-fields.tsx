@@ -20,6 +20,7 @@ import { Switch } from "@eido/ui/components/switch"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { UnseenNote } from "@/components/exact"
+import { ProblemLine } from "@/components/trace-lines"
 import { ALL_DAY_KEY, type EditField, isChanged } from "@/lib/queue/edit"
 import {
   type ChoiceLoad,
@@ -93,10 +94,10 @@ function ChoiceControl({
         </p>
       ) : null}
       {load.status === "error" ? (
-        <p role="alert" className="text-sm text-destructive">
+        <ProblemLine>
           Couldn&apos;t load the {choiceNoun(field)} options. The current value
           is kept.
-        </p>
+        </ProblemLine>
       ) : null}
       {load.status === "ready" && load.truncated ? (
         <p className="text-sm text-muted-foreground">

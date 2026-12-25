@@ -34,6 +34,8 @@ export interface MatchingReminders {
    * as large a share of their own title. The request does not say which one it means.
    */
   ambiguous: boolean
+  /** A list could not be read, so a reminder that matches may be missing. */
+  unread: boolean
 }
 
 export interface RemindersRequest {
@@ -89,9 +91,10 @@ export async function listMatchingReminders(
   try {
     lists = (await request.client.listReminderLists()).calendars
   } catch {
-    return { reminders: [], matched: 0, ambiguous: false }
+    return { reminders: [], matched: 0, ambiguous: false, unread: true }
   }
   const since = request.now.toISOString()
+  let unread = false
   const read = await Promise.all(
     lists
       .filter((l) => l.writable && copyable(l.id))
@@ -105,6 +108,7 @@ export async function listMatchingReminders(
             })
           ).reminders
         } catch {
+          unread = true
           return []
         }
       })
@@ -146,6 +150,7 @@ export async function listMatchingReminders(
       second !== undefined &&
       first.score === second.score &&
       first.coverage === second.coverage,
+    unread,
   }
 }
 

@@ -102,7 +102,7 @@ export function MailSignalsBody({
       <span role="status" className="inline-flex">
         <Badge
           variant="outline"
-          className={`${WARN} relative overflow-visible after:absolute after:-inset-x-2 after:-inset-y-3`}
+          className={`${WARN} relative overflow-visible after:absolute after:-inset-x-2 after:-inset-y-3.25`}
           render={
             <button
               type="button"

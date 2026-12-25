@@ -107,7 +107,7 @@ describe("connectorProblem", () => {
         }),
         NOW
       )?.why
-    ).toBe("An eido update changed how it reads SimpleFIN.")
+    ).toBe("An eido update changed how it reads Bank.")
   })
 
   test("a connector turned off for no reason the gate gives offers no step it cannot take", () => {
@@ -153,7 +153,7 @@ describe("connectorProblem", () => {
       needsOwner: true,
     })
     expect(connectorProblem(failing("simplefin", "Daily limit"), NOW)).toEqual({
-      why: "eido used up today's SimpleFIN reads.",
+      why: "eido used up today's Bank reads.",
       step: "It reads again after midnight.",
       needsOwner: false,
     })

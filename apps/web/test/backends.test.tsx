@@ -27,6 +27,8 @@ const networkError: Answer = () => Promise.reject(new TypeError("network"))
 
 let container: HTMLElement
 let root: Root
+/** Asleep, the Mac takes the request and never answers. */
+let asleep: boolean
 let web: Answer
 let core: Answer
 let gate: Answer
@@ -37,14 +39,21 @@ const retry = vi.fn()
 beforeEach(() => {
   vi.useFakeTimers()
   web = core = gate = ok
+  asleep = false
   asked = []
   refresh.mockReset()
   retry.mockReset()
   vi.stubGlobal(
     "fetch",
-    vi.fn<typeof fetch>((input) => {
+    vi.fn<typeof fetch>((input, init) => {
       const url = input instanceof Request ? input.url : input.toString()
       asked.push(url)
+      if (asleep)
+        return new Promise((_resolve, reject) =>
+          init?.signal?.addEventListener("abort", () =>
+            reject(init.signal?.reason as Error)
+          )
+        )
       if (url.startsWith("/api/core/")) return core()
       return url.startsWith("/api/gate/") ? gate() : web()
     })
@@ -203,4 +212,51 @@ test("with no connection at all only that is said, and core is not asked", async
   await request("/api/core/today/events")
   expect(banner()).toBe("Can't reach eido. Check that Tailscale is connected.")
   expect(probes()).toBe(0)
+})
+
+const AWAY = "Can't reach eido"
+
+test("a Mac that is asleep gets its banner, and loses it once it is awake", async () => {
+  asleep = true
+  await mount()
+  await later(8_000)
+  expect(banner()).toContain(AWAY)
+  asleep = false
+  await later(15_000)
+  expect(banner()).toBe("")
+})
+
+test("a change that hangs says that the Mac is away, and is not given up", async () => {
+  await mount()
+  asleep = true
+  const ended = vi.fn()
+  tracedFetch("/api/gate/intents/i-1/tap", { method: "POST" }).then(
+    ended,
+    ended
+  )
+  await later(16_000)
+  expect(banner()).toContain(AWAY)
+  await later(60 * 60_000)
+  expect(ended).not.toHaveBeenCalled()
+})
+
+test("a slow answer from a Mac that is there says nothing", async () => {
+  await mount()
+  core = () => new Promise(() => undefined)
+  void tracedFetch("/api/core/proposals", { method: "POST" })
+  await later(60_000)
+  expect(banner()).toBe("")
+  expect(probes()).toBe(0)
+})
+
+test("a read of a part that hangs names it, though the web server answers", async () => {
+  await mount()
+  core = () =>
+    new Promise((_resolve, reject) => {
+      // As a real one does when it is given up.
+      setTimeout(() => reject(new TypeError("no answer in time")), 20_000)
+    })
+  void tracedFetch("/api/core/today/events").catch(() => undefined)
+  await later(40_000)
+  expect(banner()).toContain(CORE)
 })

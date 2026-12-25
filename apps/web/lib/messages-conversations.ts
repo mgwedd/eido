@@ -198,7 +198,7 @@ export type PreparedAllowlist = {
 /** A failed step: a session that expired (401), or what to show. */
 export type MessagesFailure =
   | { ok: false; expired: true }
-  | { ok: false; expired?: undefined; unreachable: boolean; message: string }
+  | { ok: false; expired?: undefined; message: string }
 
 export type PrepareOutcome =
   { ok: true; value: PreparedAllowlist } | MessagesFailure
@@ -222,9 +222,8 @@ export const MESSAGES_FAILURES = {
   cannotCheck: "eido can't check the signature right now. Nothing changed.",
 } as const
 
-const failure = (message: string, unreachable = false): MessagesFailure => ({
+const failure = (message: string): MessagesFailure => ({
   ok: false,
-  unreachable,
   message,
 })
 
@@ -247,7 +246,7 @@ async function post(
       signal,
     })
   } catch {
-    return { ok: false, outcome: failure(MESSAGES_FAILURES.unreachable, true) }
+    return { ok: false, outcome: failure(MESSAGES_FAILURES.unreachable) }
   }
   if (response.status === 401)
     return { ok: false, outcome: { ok: false, expired: true } }
@@ -261,7 +260,7 @@ async function post(
     return {
       ok: false,
       outcome: gateDown
-        ? failure(MESSAGES_FAILURES.unreachable, true)
+        ? failure(MESSAGES_FAILURES.unreachable)
         : failure(MESSAGES_FAILURES.unreadable),
     }
   }
@@ -323,7 +322,7 @@ export async function prepareAllowlist(
       if (code === "invalid_request")
         return failure(MESSAGES_FAILURES.unknownConversation)
       return status >= 500
-        ? failure(MESSAGES_FAILURES.readerDown, true)
+        ? failure(MESSAGES_FAILURES.readerDown)
         : failure(MESSAGES_FAILURES.unreadable)
     },
     signal

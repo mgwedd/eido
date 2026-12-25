@@ -66,6 +66,62 @@ describe("parseMessage", () => {
     )
   })
 
+  test("reads everyone in every From and Sender header, lists and groups too", async () => {
+    const parsed = await parseMessage(
+      raw([
+        "From: Ada Example <ada@example.com>, eve@example.org",
+        "From: Team: cy@example.net, Di <di@example.net>;",
+        "Sender: Desk <desk@example.com>",
+        "Sender: ed@example.org",
+        "",
+        "hello",
+      ])
+    )
+    expect(parsed.from).toEqual([
+      { name: "Ada Example", address: "ada@example.com" },
+      { address: "eve@example.org" },
+      { address: "cy@example.net" },
+      { name: "Di", address: "di@example.net" },
+    ])
+    expect(parsed.sender).toEqual([
+      { name: "Desk", address: "desk@example.com" },
+      { address: "ed@example.org" },
+    ])
+  })
+
+  test("reads each address in brackets as someone, with a comma between them or not", async () => {
+    const parsed = await parseMessage(
+      raw(["From: Ada <ada@example.com> <eve@example.org>", "", "hello"])
+    )
+    expect(parsed.from.map(({ address }) => address)).toEqual([
+      "ada@example.com",
+      "eve@example.org",
+    ])
+  })
+
+  test("keeps the results at the top, and none a sender wrote further down", async () => {
+    const parsed = await parseMessage(
+      raw([
+        "Received: from out.example.org by mx.example.com; Mon, 05 Oct 2026",
+        "Authentication-Results: mx.example.com; dkim=none",
+        "Authentication-Results: mx.example.com; dmarc=fail",
+        "Received: from desk by out.example.org; Mon, 05 Oct 2026",
+        "Authentication-Results: mx.example.com; dmarc=pass",
+        "From: ada@example.com",
+        "",
+        "hello",
+      ])
+    )
+    expect(parsed.authenticationResults).toEqual([
+      "mx.example.com; dkim=none",
+      "mx.example.com; dmarc=fail",
+    ])
+    expect(parsed.received).toEqual([
+      "from out.example.org by mx.example.com; Mon, 05 Oct 2026",
+      "from desk by out.example.org; Mon, 05 Oct 2026",
+    ])
+  })
+
   test("retains Bcc and delivery automation headers as explicit parsed facts", async () => {
     const parsed = await parseMessage(
       raw([

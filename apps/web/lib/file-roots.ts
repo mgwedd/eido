@@ -44,7 +44,7 @@ export type PreparedFolders = {
 /** A failed step: a session that expired (401), or what to show. */
 export type FileRootsFailure =
   | { ok: false; expired: true }
-  | { ok: false; expired?: undefined; unreachable: boolean; message: string }
+  | { ok: false; expired?: undefined; message: string }
 
 export type PrepareOutcome =
   { ok: true; value: PreparedFolders } | FileRootsFailure
@@ -74,9 +74,8 @@ const folderMissingMessage = (id: string) =>
 const folderNotApprovedMessage = (id: string) =>
   `${id} is not on the Mac's approved folders list. Add it on the Mac first.`
 
-const fail = (message: string, unreachable = false): FileRootsFailure => ({
+const fail = (message: string): FileRootsFailure => ({
   ok: false,
-  unreachable,
   message,
 })
 
@@ -133,7 +132,7 @@ async function post(
       signal,
     })
   } catch {
-    return { ok: false, outcome: fail(FILE_ROOTS_MESSAGES.unreachable, true) }
+    return { ok: false, outcome: fail(FILE_ROOTS_MESSAGES.unreachable) }
   }
   if (response.status === 401)
     return { ok: false, outcome: { ok: false, expired: true } }
@@ -150,7 +149,7 @@ async function post(
     return {
       ok: false,
       outcome: gateDown
-        ? fail(FILE_ROOTS_MESSAGES.unreachable, true)
+        ? fail(FILE_ROOTS_MESSAGES.unreachable)
         : fail(FILE_ROOTS_MESSAGES.unreadable),
     }
   }

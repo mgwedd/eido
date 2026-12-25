@@ -229,7 +229,7 @@ describe("proxy with Auth0 (AUTH0_DOMAIN set)", () => {
     const response = await proxy(request("/"))
     expect(response.status).toBe(503)
     expect(await response.text()).toBe(
-      "Eido's sign-in allow-list is misconfigured."
+      "eido's sign-in allow-list is misconfigured."
     )
   })
 

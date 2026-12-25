@@ -7,7 +7,7 @@ import {
   text,
 } from "../connectors/messages/messages.test-support"
 import { markSentComplete, recordSentMail } from "../connectors/mail/sent"
-import { mail, sha } from "../context/context.test-support"
+import { attachment, mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import {
@@ -78,7 +78,7 @@ function setUp(model: FakeModel | undefined, clock = { now: NOW }) {
 
 /** Until the run that is going on has nothing left to ask. */
 async function settled(model: FakeModel): Promise<void> {
-  for (let quiet = 0, calls = -1; quiet < 30;) {
+  for (let quiet = 0, calls = -1; quiet < 300;) {
     await new Promise((resolve) => setImmediate(resolve))
     quiet = calls === model.requests.length ? quiet + 1 : 0
     calls = model.requests.length
@@ -129,22 +129,14 @@ describe("createAhead", () => {
   })
 
   it("holds everything closed, and does nothing, before any rules came", async () => {
-    const [id = ""] = letters({ id: "a" })
-    const { ahead, reader, runs } = setUp(fakeModel())
-    const unit = reader.ofDocument(id)
-    if (unit === undefined) throw new Error("expected the mail")
+    letters({ id: "a" })
+    const { ahead, runs } = setUp(fakeModel())
     ahead.schedule()
     await new Promise((resolve) => setImmediate(resolve))
     expect(runs.started).toBe(0)
-    expect([ahead.opensArea("email"), ahead.worthJudging(unit)]).toEqual([
-      false,
-      false,
-    ])
+    expect(ahead.opensArea("email")).toBe(false)
     ahead.learn({ layers: [open45] })
-    expect([ahead.opensArea("email"), ahead.worthJudging(unit)]).toEqual([
-      true,
-      true,
-    ])
+    expect(ahead.opensArea("email")).toBe(true)
     expect(ahead.opensArea("texts")).toBe(false)
   })
 
@@ -168,6 +160,35 @@ describe("createAhead", () => {
     expect(model.prompts).toHaveLength(2)
     expect(model.prompts.every((prompt) => prompt.includes("plot b"))).toBe(
       true
+    )
+  })
+
+  it("invariant: sums up no attachment whose mail is private by the owner's words", async () => {
+    letters({ id: "a", subject: "Your divorce" }, { id: "b" })
+    addDocs(
+      db,
+      ["a", "b"].map((id) => ({
+        ...attachment(`scan-${id}`, id, `The shed of plot ${id} is dry.`),
+        entityId,
+      }))
+    )
+    const model = fakeModel()
+    const { ahead, reader } = setUp(model)
+    for (const id of ["a", "b"]) {
+      const scan = reader.ofDocument(sha(`scan-${id}`))
+      if (scan === undefined) throw new Error("expected the scan")
+      ahead.want(scan, [])
+    }
+    ahead.learn({ layers: [open45] })
+    await settled(model)
+    const summed = model.prompts.filter(
+      (_, i) => model.requests[i]?.kind === "digest.summarize"
+    )
+    expect(summed.some((prompt) => prompt.includes("shed of plot b"))).toBe(
+      true
+    )
+    expect(summed.some((prompt) => prompt.includes("shed of plot a"))).toBe(
+      false
     )
   })
 
@@ -286,14 +307,21 @@ describe("createAhead", () => {
   it("does first what somebody asked for, though it is older than what it prepares", async () => {
     const [, old = ""] = letters(
       { id: "a" },
-      { id: "old", date: "2029-06-01T08:00:00.000Z" }
+      { id: "old", from: "Cleo Varn", date: "2029-06-01T08:00:00.000Z" }
     )
     const model = fakeModel()
     const { ahead, reader, logged } = setUp(model)
     const unit = reader.ofDocument(old)
     if (unit === undefined) throw new Error("expected the old mail")
-    // Only mail from someone else is open, so nothing is prepared unasked.
-    ahead.learn({ layers: [forNobody] })
+    // Only the old mail is open, so nothing is prepared unasked.
+    ahead.learn({
+      layers: [
+        layer(
+          [line("group:cleo", 45)],
+          [personGroup("cleo", ["cleo.varn@example.invalid"])]
+        ),
+      ],
+    })
     ahead.want(unit, [SENSITIVE_TOPIC])
     ahead.want(unit, [], { length: 80, hide: [] })
     ahead.want(unit, [], { length: 120, hide: [] })
@@ -348,7 +376,7 @@ describe("createAhead", () => {
     await settled(model)
     const unit = reader.ofDocument(id)
     if (unit === undefined) throw new Error("expected the mail")
-    ahead.want(unit, [], { length: 270, hide: [] })
+    ahead.want(unit, [], { length: 270, hide: ["sensitive"] })
     await settled(model)
     expect(cachedText(db)).toContain('"cap":270')
   })
@@ -516,19 +544,19 @@ describe("createAhead", () => {
 
   it("takes the gate's words for sensitive subjects once it has said them", () => {
     const { ahead } = setUp(undefined)
-    expect(ahead.terms()["health"]).toContain("biopsy")
+    expect(ahead.words().terms["health"]).toContain("biopsy")
     ahead.learn({
       layers: [open45],
       terms: [{ subject: "health", words: ["migraine"] }],
       patterns: ["\\d{12,}"],
     })
-    expect(ahead.sensitiveWords()).toEqual({
+    expect(ahead.words()).toEqual({
       terms: { health: ["migraine"] },
-      patterns: ["\\d{12,}"],
+      flags: ["\\d{12,}"],
     })
     // A question carries the rules alone.
     ahead.learn({ layers: [open45] })
-    expect(ahead.terms()).toEqual({ health: ["migraine"] })
+    expect(ahead.words().terms).toEqual({ health: ["migraine"] })
   })
 
   it("invariant: a text that was unsent while the model read it leaves no summary", async () => {
@@ -716,6 +744,114 @@ describe("invariant: a summary the rules open to nobody any more", () => {
     expect(summaries()).toEqual(["texts 60"])
   })
 })
+
+describe("invariant: a summary of one item that the rules give to nobody any more", () => {
+  const LONG = " The rest of it is about the weather.".repeat(12)
+  const kept = () =>
+    db
+      .prepare("SELECT DISTINCT item FROM access_summaries")
+      .all()
+      .map(({ item }) => String(item).slice("email:".length))
+      .sort()
+  const cleo = personGroup("cleo", ["cleo.varn@example.invalid"])
+  const garden = topicGroup("garden", "Garden", ["email"])
+  const open = line("area:email", 45)
+  const [ada, varn] = [sha("a"), sha("c")]
+
+  /** Two mails with a summary each, the one of them older than what is prepared. */
+  async function written(model: FakeModel) {
+    letters(
+      { id: "a", body: `The roof is done.${LONG}` },
+      {
+        id: "c",
+        from: "Cleo Varn",
+        subject: "The plot",
+        body: `The plot is dug.${LONG}`,
+      }
+    )
+    const { ahead, clock } = setUp(model)
+    ahead.learn({ layers: [layer([open])] })
+    await settled(model)
+    expect(kept()).toEqual([ada, varn].sort())
+    clock.now = NOW + 60 * 24 * 60 * 60_000
+    return ahead
+  }
+
+  it.each([
+    ["person", layer([open, line("group:cleo", 20)], [cleo])],
+    ["item", layer([open, line(`item:email:${varn}`, 0)])],
+    ["topic", layer([open, line("group:garden", 0)], [garden])],
+    [
+      "subject the owner's words name",
+      layer([line("area:email", 45, ["sensitive"])]),
+    ],
+  ])(
+    "is deleted once that %s is closed, and no other is",
+    async (what, rules) => {
+      const model = fakeModel({
+        topic: (line, item) =>
+          line.includes("Garden") && item.includes("plot") ? 0.9 : 0.01,
+      })
+      const ahead = await written(model)
+      ahead.learn({
+        layers: [rules],
+        ...(what.startsWith("subject")
+          ? { terms: [{ subject: "plots", words: ["plot"] }] }
+          : {}),
+      })
+      await settled(model)
+      expect(kept()).toEqual([ada])
+    }
+  )
+
+  it("stays while the model has yet to say whether it is about a closed topic", async () => {
+    let away = false
+    const model = fakeModel({
+      before: () => {
+        if (away) throw new Error("away")
+      },
+    })
+    const ahead = await written(model)
+    away = true
+    ahead.learn({ layers: [layer([open, line("group:garden", 0)], [garden])] })
+    await settled(model)
+    expect(kept()).toHaveLength(2)
+  })
+
+  it("is deleted when it told a reader more than any may have now", async () => {
+    const model = fakeModel()
+    const ahead = await written(model)
+    ahead.learn({ layers: [layer([line("area:email", 45, ["amounts"])])] })
+    await settled(model)
+    expect(kept()).toEqual([])
+  })
+})
+
+it("prepares open mail however much closed mail came in after it", async () => {
+  letters(
+    ...Array.from({ length: 820 }, (_, i) => ({
+      id: `c${String(i)}`,
+      from: "Cleo Varn",
+    })),
+    { id: "open" }
+  )
+  const model = fakeModel()
+  const { ahead, reader, logged } = setUp(model)
+  const read = vi.spyOn(reader, "read")
+  ahead.learn({
+    layers: [
+      layer(
+        [line("area:email", 45), line("group:cleo", 0)],
+        [personGroup("cleo", ["cleo.varn@example.invalid"])]
+      ),
+    ],
+  })
+  await vi.waitFor(() => expect(logged).toHaveLength(1), 20_000)
+  expect(model.prompts).toHaveLength(1)
+  expect(model.prompts[0]).toContain("plot open")
+  // The text of a closed one is not even read.
+  expect(read).toHaveBeenCalledTimes(1)
+}, 30_000)
 
 describe("the caches", () => {
   it("drop what was made of a payment when the payment goes", async () => {

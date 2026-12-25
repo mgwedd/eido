@@ -25,6 +25,7 @@ import {
 import { MailSignals } from "@/components/mail-signals"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import { askAboutDocument } from "@/lib/ask-about"
@@ -315,7 +316,7 @@ function Linked({ linked }: { linked: CoreApiDocumentView["linked"] }) {
   )
 }
 
-/** Move to Eido Trash: a proposal, which then waits for the owner. Only a file on the Mac has one. */
+/** Move to eido trash: a proposal, which then waits for the owner. Only a file on the Mac has one. */
 function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
   const [waits, setWaits] = React.useState<{ intent?: string } | null>(null)
   const [busy, setBusy] = React.useState(false)
@@ -370,12 +371,12 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
         aria-busy={busy}
         onClick={() => void move()}
       >
-        {busy ? "Asking…" : "Move to Eido Trash"}
+        {busy ? "Asking…" : "Move to eido trash"}
       </Button>
       {failed ? (
-        <p role="alert" className="basis-full text-sm text-destructive">
+        <ProblemLine className="basis-full">
           Couldn&apos;t ask to move it. Try again.
-        </p>
+        </ProblemLine>
       ) : null}
     </>
   )

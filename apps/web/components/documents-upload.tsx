@@ -12,6 +12,7 @@ import { cn } from "@eido/ui/lib/utils"
 import { DocumentsCollect } from "@/components/documents-collect"
 import { InfoTip } from "@/components/info-tip"
 import { useReachability } from "@/components/reachability"
+import { ProblemLine } from "@/components/trace-lines"
 import { loadEntityChoice, type EntityChoice } from "@/lib/profile"
 import {
   rowDisplay,
@@ -66,16 +67,19 @@ function UploadRow({
         <span className="text-sm break-words text-foreground">
           {row.file.name}
         </span>
-        <span
-          role={display.role}
-          className={cn(
-            "text-sm text-muted-foreground",
-            display.tone === "warn" && "text-wait",
-            display.tone === "error" && "text-destructive"
-          )}
-        >
-          {display.message}
-        </span>
+        {display.tone === "error" ? (
+          <ProblemLine role={display.role}>{display.message}</ProblemLine>
+        ) : (
+          <span
+            role={display.role}
+            className={cn(
+              "text-sm",
+              display.tone === "warn" ? "text-wait" : "text-muted-foreground"
+            )}
+          >
+            {display.message}
+          </span>
+        )}
         {row.phase.kind === "uploading" ? (
           <Progress
             value={row.phase.percent}
@@ -286,9 +290,9 @@ export function DocumentsUpload({
           <InfoTip label="Supported file types">{SUPPORTED_TYPES}</InfoTip>
         </div>
         {reachable ? null : (
-          <p role="alert" className="basis-full text-sm text-destructive">
+          <ProblemLine className="basis-full">
             Upload needs a connection to the Mac.
-          </p>
+          </ProblemLine>
         )}
       </section>
 
