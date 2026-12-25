@@ -555,6 +555,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     expect(partyOf(s.db, edited.intentId)).toBe("scout")
     expect(remoteIntentStatus(s.db, first.intentId, "scout")).toEqual({
       state: "pending",
+      lapsesAt: expect.any(String) as string,
       edited: true,
     })
     // Another connection is told nothing of it.
@@ -594,12 +595,13 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
         "claude",
         "2000-01-01T00:00:00.000Z"
       )
-    const theirs = edit(by("See you at ten").intentId, "See you at noon")
+    const first = by("See you at ten").intentId
+    const theirs = edit(first, "See you at noon")
     expect(by("See you at noon")).not.toHaveProperty("duplicate")
-    // Put back as it was, it is what the party itself proposed.
+    // Put back as it was, it is what the party itself proposed, by the id it has.
     const back = edit(theirs, "See you at ten")
     expect(by("See you at ten")).toMatchObject({
-      intentId: back,
+      intentId: first,
       duplicate: true,
     })
     transition(s.db, edit(back, "See you at one"), "approved", "approver")
@@ -1492,7 +1494,7 @@ describe("more waiting than a list holds", () => {
     expect(pendingIntents(s.db).map(({ id }) => id)).toEqual(ids.slice(7))
     expect(pendingCount(s.db)).toBe(507)
     const all = () => ({ count: true, when: true })
-    expect(pendingByKind(s.db, all)).toMatchObject([
+    expect(pendingByKind(s.db, Date.now(), "claude", all)).toMatchObject([
       { kind: "things.add_todo", count: 507 },
     ])
   })

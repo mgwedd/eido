@@ -48,6 +48,14 @@ describe("notRunCopy", () => {
     )
   })
 
+  test("one that lapsed after it was approved says why, in the words every screen uses", () => {
+    expect(failed("lapsed_moved_on")).toEqual({
+      label: "Lapsed before it ran",
+      text: "Lapsed. The conversation moved on. Nothing was done.",
+      canSettle: false,
+    })
+  })
+
   test("says in a few words how it ended", () => {
     for (const code of [
       "closed",

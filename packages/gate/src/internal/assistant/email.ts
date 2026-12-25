@@ -5,6 +5,8 @@ import { intentStatus, propose, recentRemoteTwin, transition } from "../intents"
 import { payloadHash } from "../canonical"
 import { encodedField, readsAsWritten } from "../mail-read-back"
 import type { MailSender } from "../mail-senders"
+import { bindRequestKey, findRequestKey } from "../request-keys"
+import type { RequestKey } from "../request-keys"
 import {
   ArgumentError,
   onlyKeys,
@@ -175,6 +177,16 @@ function neverStarted(db: DatabaseSync, id: string): boolean {
   )
 }
 
+/** Names an email that was already sent or is on its way by this call's key too. */
+function keepRequestKey(
+  { db, party }: AssistantContext,
+  requestKey: RequestKey,
+  intentId: string
+): void {
+  if (findRequestKey(db, party, requestKey) === undefined)
+    bindRequestKey(db, party, requestKey, intentId)
+}
+
 type EmailSend = Extract<Intent, { kind: "email.send" }>
 
 /** Whether whoever gets this email would read exactly what the owner is shown. */
@@ -220,13 +232,15 @@ export async function proposeEmail(
     }
   // Counted again now: nothing waits between here and storing it, so the owner's answer holds.
   const intent = counted()
+  const { requestKey } = context
   const twin = recentRemoteTwin(
     context.db,
     intent,
     context.party,
     new Date(context.now() - DAY_MS).toISOString()
   )
-  if (twin !== undefined)
+  if (twin !== undefined) {
+    if (requestKey !== undefined) keepRequestKey(context, requestKey, twin.id)
     return {
       outcome: "ok",
       value: {
@@ -236,6 +250,7 @@ export async function proposeEmail(
         next: `This same email was already sent or is on its way, so nothing new was made. ${NEVER_AGAIN}`,
       },
     }
+  }
   // `propose` reads the owner's rules as it stores the email, so closing a line holds for a call
   // that had already begun. Without the executor nothing could be sent, so nothing is let go.
   const result = propose(context.db, context.policy, {
@@ -244,6 +259,7 @@ export async function proposeEmail(
     party: context.party,
     ...(context.execute === undefined ? { waits: true as const } : {}),
     rationale: tool.rationale,
+    ...(requestKey === undefined ? {} : { requestKey }),
   })
   if (!result.ok)
     return result.code === "invalid_payload"

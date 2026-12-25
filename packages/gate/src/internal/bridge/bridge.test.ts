@@ -771,6 +771,167 @@ describe("listFlags against the fake Bridge", () => {
   })
 })
 
+describe("threadMoved against the fake Bridge", () => {
+  const SINCE = new Date("2026-12-20T10:00:00.500Z")
+  const BEFORE = "2026-12-20T10:00:00Z"
+  const AFTER = "2026-12-20T10:00:01Z"
+  // The message a reply answers: the third of its thread.
+  const target = rawMessage({
+    messageId: "<target@example.invalid>",
+    subject: "Three",
+    body: "lorem",
+    references: "<root@example.invalid> <parent@example.invalid>",
+    inReplyTo: "<parent@example.invalid>",
+  })
+  const mail = (
+    names: { references?: string; inReplyTo?: string },
+    received = AFTER,
+    messageId = "<later@example.invalid>"
+  ) => ({
+    uid: 0,
+    raw: rawMessage({ messageId, subject: "Later", body: "ipsum", ...names }),
+    received,
+  })
+  type Mail = ReturnType<typeof mail>
+  const folder = (messages: Mail[], listFlags: string[] = []): FakeMailbox => ({
+    uidValidity: 17,
+    uidNext: messages.length + 1,
+    messages: messages.map((message, at) => ({
+      ...message,
+      uid: at + 1,
+      flags: [],
+    })),
+    listFlags,
+  })
+  const original: Mail = { uid: 0, raw: target, received: BEFORE }
+  const moved = async (boxes: Record<string, FakeMailbox>) => {
+    const { fake, bridge } = await start({ mailboxes: boxes })
+    const answer = await bridge.threadMoved(
+      "<target@example.invalid>",
+      rawSha256(target),
+      SINCE
+    )
+    return { fake, answer }
+  }
+  const answersTarget = { inReplyTo: "<target@example.invalid>" }
+
+  it.each<[string, Record<string, FakeMailbox>, boolean]>([
+    [
+      "someone answered it",
+      { INBOX: folder([original, mail(answersTarget)]) },
+      true,
+    ],
+    [
+      "someone wrote elsewhere in its thread, in a folded header",
+      {
+        INBOX: folder([original]),
+        Archive: folder([
+          mail({
+            references: "<root@example.invalid>\r\n <sibling@example.invalid>",
+          }),
+        ]),
+      },
+      true,
+    ],
+    [
+      "the owner answered it",
+      {
+        INBOX: folder([original]),
+        "Sent mail": folder([mail(answersTarget)], ["\\Sent"]),
+      },
+      true,
+    ],
+    ["nobody wrote", { INBOX: folder([original]) }, false],
+    [
+      "an answer was there already, that same day",
+      { INBOX: folder([original, mail(answersTarget, BEFORE)]) },
+      false,
+    ],
+    [
+      "a new message names only a lookalike of its id",
+      {
+        INBOX: folder([
+          original,
+          mail({ inReplyTo: "<target@example.invalid.example.com>" }),
+          mail({ references: "<x-root@example.invalid>" }),
+        ]),
+      },
+      false,
+    ],
+    [
+      "the answer is a draft, in Trash or spam, also where All Mail lists it",
+      {
+        INBOX: folder([original]),
+        Archive: folder(
+          [
+            mail(answersTarget, AFTER, "<draft@example.invalid>"),
+            mail(answersTarget, AFTER, "<trash@example.invalid>"),
+            mail(answersTarget, AFTER, "<spam@example.invalid>"),
+          ],
+          ["\\All"]
+        ),
+        Drafts: folder(
+          [mail(answersTarget, AFTER, "<draft@example.invalid>")],
+          ["\\Drafts"]
+        ),
+        Trash: folder(
+          [mail(answersTarget, AFTER, "<trash@example.invalid>")],
+          ["\\Trash"]
+        ),
+        Spam: folder(
+          [mail(answersTarget, AFTER, "<spam@example.invalid>")],
+          ["\\Junk"]
+        ),
+      },
+      false,
+    ],
+  ])("when %s", async (_case, boxes, expected) => {
+    expect((await moved(boxes)).answer).toBe(expected)
+  })
+
+  it("opens folders read-only and fetches only the ids of what it finds", async () => {
+    const { fake } = await moved({
+      INBOX: folder([original, mail(answersTarget)]),
+    })
+    expect(destructive(fake.imapCommands)).toEqual([])
+    expect(fake.imapCommands.some((c) => c.startsWith("SELECT"))).toBe(false)
+    // The message itself is found too, by the ids it names, and dropped by its date.
+    expect(fake.imapCommands).toContain(
+      "UID FETCH 1,2 (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (message-id references in-reply-to)])"
+    )
+  })
+
+  it("answers while core holds the one mail read", async () => {
+    const { bridge } = await start({
+      mailboxes: { INBOX: folder([original]) },
+      fetchDelayMs: 50,
+    })
+    const page = bridge.fetchRaw("INBOX", 1, 1)
+    expect(
+      await bridge.threadMoved(
+        "<target@example.invalid>",
+        rawSha256(target),
+        SINCE
+      )
+    ).toBe(false)
+    expect((await page)?.messages).toHaveLength(1)
+  })
+
+  it("says no when the message is gone or its bytes are another's, and throws when Bridge is away", async () => {
+    const { fake, bridge } = await start({
+      mailboxes: { INBOX: folder([original]) },
+    })
+    const ask = (id: string, sha256: string) =>
+      bridge.threadMoved(id, sha256, SINCE)
+    expect(await ask("<gone@example.invalid>", rawSha256(target))).toBe(false)
+    expect(await ask("<target@example.invalid>", rawSha256(first))).toBe(false)
+    await fake.close()
+    await expect(
+      ask("<target@example.invalid>", rawSha256(target))
+    ).rejects.toBeInstanceOf(BridgeError)
+  })
+})
+
 describe("writes against the fake Bridge", () => {
   it("appends a draft to Drafts with the Draft flag", async () => {
     const { bridge, fake } = await start({ mailboxes: mailboxes() })

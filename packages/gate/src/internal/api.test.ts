@@ -185,6 +185,60 @@ describe("POST /intents", () => {
     ).toEqual({ task_id: "task-1" })
   })
 
+  it("answers a request key that came back with the proposal it made, as it is now", async () => {
+    const keyed = { ...proposal, requestKey: "triage:0001" }
+    const first = await client.propose(keyed)
+    const stored = auditRows(s.db).length
+    expect(await client.propose(keyed)).toEqual(first)
+    expect(auditRows(s.db)).toHaveLength(stored)
+    const again = await raw(
+      dataSocket,
+      "POST",
+      "/intents",
+      JSON.stringify(keyed)
+    )
+    expect(again.status).toBe(200)
+    s.db
+      .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+      .run("2026-01-01T00:00:00.000Z", first.id)
+    expect(await client.propose(keyed)).toEqual({
+      ...first,
+      state: "rejected",
+      reason: "lapsed_waited",
+    })
+  })
+
+  it("refuses a request key that names something else, and one that is no key", async () => {
+    await client.propose({ ...proposal, requestKey: "triage:0001" })
+    await expect(
+      client.propose({
+        intent: sample("email.archive"),
+        origin: "reactive",
+        requestKey: "triage:0001",
+      })
+    ).rejects.toMatchObject({ status: 409, code: "key_reused" })
+    for (const requestKey of ["short", "has a space", 7])
+      expect(
+        (
+          await raw(
+            dataSocket,
+            "POST",
+            "/intents",
+            JSON.stringify({ ...proposal, requestKey })
+          )
+        ).status
+      ).toBe(400)
+  })
+
+  it("does not list what has lapsed as waiting", async () => {
+    const { id } = await client.propose(proposal)
+    s.db
+      .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+      .run("2026-01-01T00:00:00.000Z", id)
+    const reply = await raw(dataSocket, "GET", "/intents?state=pending")
+    expect(JSON.parse(reply.text)).toMatchObject({ intents: [], total: 0 })
+  })
+
   it("lands an auto-tier intent in approved", async () => {
     const result = await client.propose({
       intent: sample("email.archive"),

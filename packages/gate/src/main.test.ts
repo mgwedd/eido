@@ -2116,6 +2116,46 @@ describe("runGate with Bridge", () => {
     }
   })
 
+  it("lets a waiting reply go at start when someone answered in its thread meanwhile", async () => {
+    const c = await bridged(BRIDGE_SECRET)
+    const first = await runGate(c)
+    pinProton()
+    const proposed = await createIntentClient({
+      socketPath: c.socketPath,
+    }).propose({
+      intent: sample("email.reply", {
+        messageId: "<one@example.invalid>",
+        messageSha256: createHash("sha256").update(message).digest("hex"),
+      }),
+      origin: "reactive",
+    })
+    await first.close()
+    expect(proposed).toMatchObject({ state: "pending" })
+    fake?.mailboxes.get("INBOX")?.messages.push({
+      uid: 5,
+      raw: rawMessage({
+        messageId: "<answer@example.invalid>",
+        inReplyTo: "<one@example.invalid>",
+        subject: "Re",
+        body: "lorem ipsum",
+      }),
+      flags: [],
+      received: new Date(Date.now() + 5000).toISOString(),
+    })
+    const again = await runGate(c)
+    try {
+      await vi.waitFor(
+        () =>
+          expect(
+            runningGate().db.prepare("SELECT state, reason FROM intents").all()
+          ).toEqual([{ state: "rejected", reason: "lapsed_moved_on" }]),
+        { timeout: 10_000 }
+      )
+    } finally {
+      await again.close()
+    }
+  }, 30_000)
+
   it("closes a due Proton breaker only after the gate observes a successful Bridge read", async () => {
     const c = await bridged(BRIDGE_SECRET)
     const gate = await runGate(c)

@@ -16,6 +16,7 @@ import type { PassReaders } from "../pass/reader"
 import type { PassCommandStates } from "../pass/routes"
 import type { Seen } from "../health/seen"
 import type { DriveReader } from "../proton-drive/reader"
+import type { ConversationCheck } from "../conversation"
 
 export type PhoneState = {
   db: DatabaseSync
@@ -59,6 +60,8 @@ export type PhoneState = {
   google?: GoogleConnect
   /** The Messages reader client (#1147); undefined off macOS or without the reader's env. */
   messages?: MessagesReader
+  /** Whether the conversation a waiting reply answers moved on since it was proposed (#1476). */
+  conversation?: ConversationCheck
   /** The assistant connector's Mac-local ceiling (ADR 0019); empty when the link is not set up. */
   assistantSurfaces?: readonly AssistantSurface[]
   /** The password managers' readers (ADR 0021); undefined without a vault. */

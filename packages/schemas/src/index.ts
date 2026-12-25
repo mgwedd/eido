@@ -548,6 +548,14 @@ export {
 } from "./access/words"
 export type { RuleBlank, RulePart } from "./access/words"
 export { unreadApps } from "./unread-apps"
+export {
+  APPROVAL_LASTS_MS,
+  KIND_LIFETIME,
+  LAPSE_REASONS,
+  isLapseReason,
+  lapseOf,
+} from "./lifetimes"
+export type { Lifetime } from "./lifetimes"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"
 export * from "./setup/index"

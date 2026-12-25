@@ -7,7 +7,8 @@ import { canonicalize } from "../canonical"
 import { beginRegistration, registerCredential } from "../credentials"
 import { createExecutor } from "../executor"
 import type { WriteRequest } from "../executor"
-import { propose } from "../intents"
+import { intentStatus, propose } from "../intents"
+import { NothingSentError } from "../mail-send"
 import {
   BODY_MARKER,
   MAIL_OPS,
@@ -25,8 +26,9 @@ import {
 import type { Setup, TestAuthenticator } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
 import { BRIDGE_PASSWORD_KEY, createProtonBridge, rawSha256 } from "./bridge"
-import type { FoundMessage } from "./bridge"
+import type { FoundMessage, ProtonBridge } from "./bridge"
 import { PROTON_CONNECTOR } from "./config"
+import { BridgeNotOpenedError } from "./errors"
 import { rawMessage, startFakeBridge } from "./fake-bridge"
 import type { FakeBridge, FakeBridgeOptions, FakeMessage } from "./fake-bridge"
 import {
@@ -329,6 +331,86 @@ describe("Bridge writers through the executor", () => {
       expect(w.fake.sent).toHaveLength(1)
     }
   )
+
+  it("keeps the approval of a send while Bridge is closed, and sends it once it is open again", async () => {
+    const w = await world(protonManifest(), [])
+    const id = w.propose(hello)
+    approve(w, id)
+    const { smtpPort } = w.fake
+    await w.fake.close()
+    expect(await w.run(id)).toEqual({
+      ok: false,
+      code: "connector_unavailable",
+    })
+    expect(intentStatus(w.db, id)?.state).toBe("approved")
+    expect(
+      w.db.prepare("SELECT COUNT(*) AS n FROM execution_attempts").get()
+    ).toEqual({ n: 0 })
+    fake = await startFakeBridge({
+      username: USER,
+      password: PASSWORD,
+      smtpPort,
+    })
+    expect(await w.run(id)).toMatchObject({ ok: true })
+    expect(fake.sent).toHaveLength(1)
+  })
+
+  it("does the same for a write that first reads the mailbox", async () => {
+    const w = await world()
+    const id = w.propose(
+      sample("email.trash", { messageIds: ["<original@example.invalid>"] })
+    )
+    approve(w, id)
+    await w.fake.close()
+    expect(await w.run(id)).toEqual({
+      ok: false,
+      code: "connector_unavailable",
+    })
+  })
+
+  it("is not told that nothing was sent when Bridge goes away after a first change", async () => {
+    const gone = new BridgeNotOpenedError("handshake_failed", "gone")
+    const stub = {
+      identity: USER,
+      send: () => Promise.resolve({ messageId: "<sent@example.invalid>" }),
+      appendDraft: () => Promise.reject(gone),
+      moveToTrash: () => Promise.reject(gone),
+    } as unknown as ProtonBridge
+    const request = async (intent: Intent): Promise<WriteRequest> => {
+      const writer = BRIDGE_WRITERS.find(({ kind }) => kind === intent.kind)
+      if (writer === undefined) throw new Error("no writer")
+      const { method, url, body } = await writer.buildRequest(intent)
+      return {
+        method,
+        url,
+        body: canonicalize(body),
+        connector: writer.connector,
+        operation: "write",
+        intentKind: intent.kind,
+        idempotencyKey: "id",
+      }
+    }
+    await expect(
+      bridgeTransport(stub)(await request(sample("email.draft")))
+    ).rejects.toBeInstanceOf(NothingSentError)
+    // The invitation went out, and only what follows it failed.
+    await expect(
+      bridgeTransport(stub, {
+        ownerAddress: USER,
+        tracker: {
+          get: () => undefined,
+          has: () => false,
+          set: () => {
+            throw gone
+          },
+        },
+      })(
+        await request(
+          sample("calendar.create", { guests: ["guest@example.invalid"] })
+        )
+      )
+    ).rejects.toBe(gone)
+  })
 
   it("records a failure when Bridge itself refuses the message", async () => {
     const w = await world(protonManifest(), [], { afterData: "refuse" })
