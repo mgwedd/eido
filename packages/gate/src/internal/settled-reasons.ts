@@ -8,6 +8,11 @@ export const SETTLED_REASONS = {
   reminder_completed: "Already done in Apple Reminders, so eido let it go",
 } as const
 
+/** The reasons the owner's own word on a change that did not run leaves on its history row. */
+export const ALTERED_DISCARDED = "altered_discarded"
+export const RESOLVED_HAPPENED = "owner_resolved_happened"
+export const RESOLVED_NOT_HAPPENED = "owner_resolved_not_happened"
+
 export type SettledReason = keyof typeof SETTLED_REASONS
 
 export function isSettledReason(reason: unknown): reason is SettledReason {

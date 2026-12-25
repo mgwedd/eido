@@ -1396,8 +1396,15 @@ describe("a kind with no writer (#1409)", () => {
       )
     ).intentId
     const runnable = ok(proposeKind(s, sample("email.send"))).intentId
+    const altered = ok(proposeKind(s, sample("email.reply"))).intentId
+    s.db
+      .prepare("UPDATE intents SET payload_json = 'not json' WHERE id = ?")
+      .run(altered)
     rejectWithoutWriter(s.db, noCalendar(s))
-    expect(pendingIntents(s.db).map((row) => row.id)).toEqual([runnable])
+    expect(pendingIntents(s.db).map((row) => row.id)).toEqual([
+      runnable,
+      altered,
+    ])
     expect(intentHistory(s.db, stuck)?.at(-1)).toMatchObject({
       from: "pending",
       to: "rejected",

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateIntent } from "@eido/schemas"
 import { approvedRecipients, plainAddress } from "./assistant/email-rules"
 import type { WorkAccess } from "./assistant/work"
+import { intactIntent } from "./stored-intent"
 
 // The mail that eido sent without asking the owner (ADR 0023). It lands in their sent folder like
 // any other, and core takes a mail there as proof that they wrote to someone. An agent whose email
@@ -23,7 +23,7 @@ const SENDS = JSON.stringify(["email.send", "email.reply", "email.forward"])
 export function mailsSentUnasked(db: DatabaseSync): UnaskedMails | undefined {
   const rows = db
     .prepare(
-      `SELECT i.payload_json, a.started_at, e.upstream_ref
+      `SELECT i.payload_json, i.payload_hash, a.started_at, e.upstream_ref
        FROM intents i
        JOIN execution_attempts a ON a.intent_id = i.id AND a.direction = 'execute'
        LEFT JOIN executions e ON e.intent_id = i.id
@@ -35,18 +35,17 @@ export function mailsSentUnasked(db: DatabaseSync): UnaskedMails | undefined {
     .all(SENDS)
   if (rows.length === 0) return []
   const known = approvedRecipients(db)
-  const vouched = (json: unknown): boolean => {
-    const intent = validateIntent(JSON.parse(String(json)))
+  const vouched = (row: Record<string, unknown>): boolean => {
+    const intent = intactIntent(row)
     return (
-      intent.ok &&
-      intent.value.kind === "email.send" &&
-      intent.value.args.to.every((address) =>
+      intent?.kind === "email.send" &&
+      intent.args.to.every((address) =>
         known.has(plainAddress(address)?.toLowerCase() ?? "")
       )
     )
   }
   const mails = rows
-    .filter((row) => !vouched(row["payload_json"]))
+    .filter((row) => !vouched(row))
     .map((row) => {
       const ref = row["upstream_ref"]
       return {
