@@ -13,6 +13,7 @@
     "eval-ask": "node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/eval/ask-cli.ts",
     "eval-route": "node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/eval/route-cli.ts",
     "eval-content": "node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/eval/content-cli.ts",
+    "eval-settings": "node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/eval/settings-cli.ts",
     "eval-injection": "node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./src/eval/injection-cli.ts",
     "connector-manifest": "node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./scripts/connector-manifest.ts",
     "mail-list-bench": "node --disable-warning=ExperimentalWarning --import ./src/ts-hooks.ts ./scripts/mail-list-bench.ts",
