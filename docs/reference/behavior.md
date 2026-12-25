@@ -165,6 +165,7 @@ Core pulls from each pinned connector on a timer. Intervals in the code (`packag
 - A question about your settings (connectors, tool limits, permissions, passkeys, push) runs in settings mode on the local model with the settings toolkit below. It never runs on a remote model.
 - A proposed settings change shows as a card. A change to tool limits or to where work goes is confirmed in place, and the card lists everything it changes, read from the setting itself, with the vendor's name where text would leave your Mac: with a tap when it only takes something away, with your passkey otherwise. If the setting changed after eido proposed it, the card says so and cannot be confirmed; ask again. A folder card opens the review page. A connector re-pin card opens Connections. Nothing changes until you confirm.
 - Asked through the assistant role, settings mode only reads; it proposes nothing.
+- A page left open while eido is updated loads itself again when you come back to it, unless something in it is unsaved or still under way. If you are in it, it says that eido was updated and offers Reload. What you typed and the cards you had open come back.
 
 ## Voice turns
 

@@ -267,6 +267,8 @@ export interface ApiDeps {
   mail?: MailDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
+  /** Told that the app reads its conversations, which it does when it opens. */
+  onOpened?: () => void
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
   now?: () => Date
   /**
@@ -1162,7 +1164,10 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       if (method !== "GET") return notAllowed("GET", "POST")
       const result = conversationListRoute(deps.collections, url.searchParams)
-      if (result.ok) return json(result.body)
+      if (result.ok) {
+        deps.onOpened?.()
+        return json(result.body)
+      }
       return failure(result.code, result.message, { fields: result.fields })
     }
 
