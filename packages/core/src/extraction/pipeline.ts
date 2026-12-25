@@ -11,11 +11,7 @@ import {
 import type { InjectionReason } from "../inference/fence"
 import type { ChatMessage, ModelClient } from "../inference/types"
 import { insertExtraction, insertObligation } from "../ledger/store"
-import {
-  DEFAULT_MAX_PASSAGES,
-  DEFAULT_PHRASES,
-  selectCandidatePassages,
-} from "./prefilter"
+import { DEFAULT_MAX_PASSAGES, selectCandidatePassages } from "./prefilter"
 import {
   EXTRACTION_SYSTEM_PROMPT,
   checkReply,
@@ -39,6 +35,7 @@ import { triageConfigFrom } from "../triage/config"
 import type { TriageConfig } from "../triage/config"
 import { emitEvent } from "../triage/store"
 import { triageTick } from "../triage/tick"
+import { askedBefore } from "./same-ask"
 import { summarize } from "./summary"
 import type {
   ConfirmCandidate,
@@ -48,6 +45,7 @@ import type {
   FieldScorer,
   Passage,
 } from "./types"
+import { PASSED_OVER_BY_FIRST_SEARCH, WORD_SEARCH } from "./word-search"
 import { extractionCandidatesJsonSchema } from "@eido/schemas"
 
 export const DEFAULT_CONFIDENCE_THRESHOLD = 0.8
@@ -60,7 +58,6 @@ export type ExtractionConfig = {
   model: string
   /** A field scoring below this becomes a confirm candidate. Default 0.8. */
   threshold?: number
-  phrases?: readonly string[]
   windowChars?: number
   maxPassages?: number
   /** Estimated tokens (prompts plus reply reservations) one document may use. Default 32,000. */
@@ -89,7 +86,11 @@ export type ExtractorDeps = {
   now?: () => Date
 }
 
-export type ExtractOptions = { signal?: AbortSignal }
+export type ExtractOptions = {
+  signal?: AbortSignal
+  /** Look once more through a document that only the first word search has passed over. */
+  again?: boolean
+}
 
 export type ExtractionErrorCode = "document_not_found" | "no_stored_text"
 
@@ -273,7 +274,9 @@ function savepoint<T>(db: DatabaseSync, work: () => Promise<T>): Promise<T> {
 /**
  * The extraction pipeline: the only consumer of raw untrusted text. For a document and schema,
  * it skips work once any extraction record exists, preserving the first run and preventing
- * retries or re-syncs from duplicating ledger rows. It has no tools and proposes no write; it
+ * retries or re-syncs from duplicating ledger rows. The one exception (`again`) is a document the
+ * first word search passed over: it has no ledger rows, and what it asks is left out when another
+ * document already put it in the ledger. It has no tools and proposes no write; it
  * stores verified fields in the ledger and returns uncertain ones as confirm candidates.
  */
 export function createExtractor(deps: ExtractorDeps): Extractor {
@@ -327,13 +330,15 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
     opts: ExtractOptions = {}
   ): Promise<ExtractionResult> {
     const doc = loadDocument(docId)
-    if (
-      db
-        .prepare(
-          "SELECT 1 FROM extractions WHERE doc_id = ? AND schema = ? LIMIT 1"
-        )
-        .get(docId, EXTRACTION_SCHEMA) !== undefined
-    ) {
+    const passedOver = db
+      .prepare(
+        `SELECT ${PASSED_OVER_BY_FIRST_SEARCH} AS passed_over FROM extractions e
+         WHERE e.doc_id = ? AND e.schema = ?`
+      )
+      .all(docId, EXTRACTION_SCHEMA)
+      .map((row) => row["passed_over"] === 1)
+    const readBefore = passedOver.length > 0
+    if (readBefore && !(opts.again === true && passedOver.every(Boolean))) {
       const result = {
         docId,
         status: "already_processed" as const,
@@ -359,7 +364,7 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
           docId,
           schema: EXTRACTION_SCHEMA,
           status: "processed_empty",
-          model: "none",
+          model: WORD_SEARCH,
           createdAt: now().toISOString(),
         })
       )
@@ -395,7 +400,7 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
     let remaining = tokenBudget
     if (
       config.classifyDocumentType !== false &&
-      getDocumentType(db, docId)?.source !== "user"
+      getDocumentType(db, docId) === null
     ) {
       const classification = await classifyDocumentType(
         model,
@@ -424,7 +429,6 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
       normalized.text,
       normalized.offsets,
       {
-        phrases: config.phrases ?? DEFAULT_PHRASES,
         windowChars: config.windowChars,
         maxPassages: config.maxPassages ?? DEFAULT_MAX_PASSAGES,
         tokenBudget: remaining,
@@ -463,7 +467,7 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
         docId,
         schema: EXTRACTION_SCHEMA,
         status: "processed_empty",
-        model: "none",
+        model: WORD_SEARCH,
         createdAt,
       })
       return finish("no_candidates", { passagesRead: 0 })
@@ -607,7 +611,15 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
     let dropped = 0
     await savepoint(db, async () => {
       for (const { outcome, reasons } of outcomes) {
-        if (outcome.kind === "dropped") {
+        if (
+          outcome.kind === "dropped" ||
+          (readBefore &&
+            askedBefore(
+              db,
+              { docId, entityId: doc.entityId, schema: EXTRACTION_SCHEMA },
+              outcome.fields
+            ))
+        ) {
           dropped += 1
           continue
         }

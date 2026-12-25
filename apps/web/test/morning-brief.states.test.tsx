@@ -29,12 +29,12 @@ describeStates("My day: morning brief", [
         ...briefWith([]),
         lines: [],
         coverageLine:
-          "Everything in this brief is settled. Read 4 new messages and 1 document.",
+          "Everything in this brief is settled. Looked through 4 new messages and 1 document.",
       },
     }),
     role: "status",
     message:
-      "Everything in this brief is settled. Read 4 new messages and 1 document.",
+      "Everything in this brief is settled. Looked through 4 new messages and 1 document.",
   },
   {
     state: "error",

@@ -6,8 +6,9 @@ import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"
 import { buildText } from "../parsers/offsets"
 import type { Section } from "../parsers/offsets"
 import type { ModelClient } from "../inference/types"
-import { createExtractor } from "./pipeline"
+import { EXTRACTION_SCHEMA, createExtractor } from "./pipeline"
 import type { ExtractionConfig, Extractor, ExtractorDeps } from "./pipeline"
+import { WORD_SEARCH } from "./word-search"
 
 // Synthetic documents only: invented parties, amounts, dates and reference numbers.
 
@@ -122,6 +123,21 @@ export async function harness(
       ),
     close: () => server.close(),
   }
+}
+
+/**
+ * Records stored documents as looked through, so the backfill leaves them alone and a test's model
+ * replies go to what it tests. Synchronous, to be done before a plane's first backfill tick.
+ */
+export function markLookedThrough(
+  db: DatabaseSync,
+  ...docIds: readonly string[]
+): void {
+  const add = db.prepare(
+    `INSERT INTO extractions (doc_id, schema, status, fields_json, model, created_at)
+     VALUES (?, ?, 'processed_empty', '{}', ?, '2030-01-01T00:00:00.000Z')`
+  )
+  for (const docId of docIds) add.run(docId, EXTRACTION_SCHEMA, WORD_SEARCH)
 }
 
 /** The chat completion requests the stub received, parsed. */

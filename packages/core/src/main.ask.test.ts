@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CoreApi } from "./api/index"
+import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
 import { fakeGate } from "./propose/propose.test-support"
@@ -93,6 +94,7 @@ async function serve(
     ],
     nextCursor: "{}",
   })
+  markLookedThrough(plane.db, "a".repeat(64))
   api = await serveDataPlane(plane, config.api)
 }
 
