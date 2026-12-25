@@ -43,13 +43,6 @@ enum DemoActivity {
         fileprivate var proposals = 0
         /// The proposal made from what was approved of an altered change, by the id of that change.
         fileprivate var resends: [String: String] = [:]
-        /// Who gets what, as far as this card asks: Claude may change to-dos without asking.
-        fileprivate var access: JSONValue = [
-            "edition": 1, "dial": 3, "groups": [],
-            "lines": [["party": "claude", "thing": "area:todos", "see": 100, "hide": ["numbers"], "act": 2]],
-        ]
-        fileprivate var accessChanges = 0
-        fileprivate var accessHash: String { ApprovalChallenge.hash(of: "demo rules \(accessChanges)") }
 
         init(now: Date) {
             for days in stride(from: 14, through: 3, by: -1) { quietDay(now.addingTimeInterval(TimeInterval(-days) * 86_400), days) }
@@ -119,7 +112,7 @@ enum DemoActivity {
             steps[id, default: []].append(Step(at: at, from: from, to: to, actor: actor, reason: reason))
         }
 
-        fileprivate mutating func write(
+        mutating func write(
             _ action: String, _ target: String, _ actor: String, _ shown: String, description: String? = nil,
             title: String? = nil, at: Date, undo: String = "none", kind: String? = nil
         ) {
@@ -235,8 +228,6 @@ enum DemoActivity {
             let ids = request.body["ids"]?.strings ?? []
             return ids.isEmpty ? .refuse(400, "invalid_request") : .ok(["items": .array(ids.map { undo($0, &world) })])
         }
-        if request.matches("GET", "/api/gate/access") { return .ok(access(world.activity)) }
-        if request.matches("POST", "/api/gate/access/close") { return close(request.body, &world) }
         if request.matches("POST", "/api/gate/executions/*/retry") { return retry(request.path[3], &world) }
         if request.matches("POST", "/api/gate/executions/*/discard-draft") { return discardDraft(request.path[3], &world) }
         if request.matches("POST", "/api/gate/executions/*/resolve") {
@@ -339,22 +330,6 @@ enum DemoActivity {
         guard id == "demo-many-6" else { return ["id": .string(id), "outcome": "undone"] }
         let left: JSONValue = ["field": "notes", "before": "Tape, markers, spare cables, the blue folder"]
         return ["id": .string(id), "outcome": "undone", "notPutBack": [left]]
-    }
-
-    private static func access(_ state: State) -> JSONValue {
-        [
-            "verified": true, "chosen": true, "review": false, "suggestions": [], "rules": state.access,
-            "hash": .string(state.accessHash),
-        ]
-    }
-
-    private static func close(_ body: JSONValue, _ world: inout DemoWorld) -> DemoReply {
-        guard let rules = body["rules"], rules.members != nil else { return .refuse(400, "invalid_request") }
-        guard body["replaces"]?.string == world.activity.accessHash else { return .refuse(409, "stale") }
-        world.activity.access = rules
-        world.activity.accessChanges += 1
-        world.activity.write("access.narrowed", "access-rules", "owner", "you", at: Date())
-        return .ok(access(world.activity))
     }
 
     private static func retry(_ id: String, _ world: inout DemoWorld) -> DemoReply {

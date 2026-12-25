@@ -168,7 +168,7 @@ struct VoiceIntentTests {
     func blank() async throws {
         let transport = mac { _ in (200, Data()) }
         let spoken = await reply(for: "  ", store: try enrolled(), transport: transport)
-        #expect(spoken == "What do you want to ask Eido?")
+        #expect(spoken == "What do you want to ask eido?")
         #expect(transport.requests.isEmpty)
     }
 
@@ -177,7 +177,7 @@ struct VoiceIntentTests {
         arguments: [
             (401, "Open Eido to sign in, then ask again."),
             (403, "Open Eido to sign in, then ask again."),
-            (503, "Eido couldn't answer that right now."),
+            (503, "eido couldn't answer that right now."),
         ])
     func refusals(status: Int, expected: String) async throws {
         let transport = mac { _ in (status, Data(#"{"error":{"code":"busy","message":"x"}}"#.utf8)) }
@@ -189,7 +189,7 @@ struct VoiceIntentTests {
     func unreachable() async throws {
         let transport = mac { _ in throw URLError(.notConnectedToInternet) }
         let spoken = await reply(for: "Anything due?", store: try enrolled(), transport: transport)
-        #expect(spoken == "I can't reach Eido right now.")
+        #expect(spoken == "I can't reach eido right now.")
     }
 
     @Test("a question over 2000 characters is cut to 2000")

@@ -197,7 +197,7 @@ struct ApprovalModelTests {
         #expect(t.gate.count("nonce") == 2)
         #expect(t.model.step == .ready)
         #expect(t.model.canApprove)
-        #expect(t.model.notice?.text == "Eido refused this. Nothing was approved.")
+        #expect(t.model.notice?.text == "eido refused this. Nothing was approved.")
         #expect(t.model.approval?.prepared.nonce == "nonce-2")
         #expect(t.model.version == 1)
     }
@@ -222,7 +222,7 @@ struct ApprovalModelTests {
         t.gate.failPrepare(409, "already_decided")
         await t.model.approve()
         #expect(t.model.step == .gone(.alreadyDecided))
-        #expect(t.model.notice?.text == "Eido refused this. Nothing was approved.")
+        #expect(t.model.notice?.text == "eido refused this. Nothing was approved.")
     }
 
     @Test("a refusal that can't be followed by a fresh preparation can't be approved again")

@@ -216,7 +216,7 @@ final class ActivityChanges {
             if case APIError.http(403, "forbidden") = error {
                 notes[id] = ActivityNote(text: "Your rules do not allow this now. Nothing was sent.", isProblem: true)
             } else if LoadProblem(error) == .refused {
-                notes[id] = ActivityNote(text: "Eido turned this down.", isProblem: true)
+                notes[id] = ActivityNote(text: "eido turned this down.", isProblem: true)
                 if await refused() { return }
             } else {
                 notes[id] = ActivityNote(text: problem(error), isProblem: true)

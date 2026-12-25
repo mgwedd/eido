@@ -5,7 +5,7 @@ import Foundation
 enum ThingKind: String, CaseIterable, Sendable {
     case day, waiting, bills, replies
     case documents, document, money, done, chats
-    case clean, connections
+    case access, clean, connections
     case you, devices, look, setup, update, health, recovery
 }
 
@@ -50,10 +50,10 @@ struct Thing: Identifiable, Sendable {
               words: "respond answer owed mail email texts write"),
         Thing(kind: .documents, title: "Documents", group: .find, symbol: "doc.text",
               phrases: ["documents", "my documents", "show my documents", "files", "my files"],
-              words: "files search upload lease"),
+              words: "files search upload lease", opensFull: true),
         Thing(kind: .money, title: "Money", group: .find, symbol: "banknote",
               phrases: ["money", "my money", "transactions", "my transactions", "show my transactions"],
-              words: "transactions bank spending"),
+              words: "transactions bank spending", opensFull: true),
         Thing(kind: .done, title: "What eido did", group: .find, symbol: "clock.arrow.circlepath",
               phrases: ["what did you do", "what have you done", "what eido did", "activity", "my activity", "history",
                         "my history"],
@@ -61,7 +61,11 @@ struct Thing: Identifiable, Sendable {
         Thing(kind: .chats, title: "Past chats", group: .find, symbol: "bubble.left.and.bubble.right",
               phrases: ["past chats", "my past chats", "my chats", "my conversations", "search conversations",
                         "search past chats"],
-              words: "conversations threads search questions"),
+              words: "conversations threads search questions", opensFull: true),
+        Thing(kind: .access, title: "Who gets what", group: .change, symbol: "person.badge.key",
+              phrases: ["who gets what", "access", "my access rules", "permissions", "my permissions",
+                        "what can claude see", "claude access"],
+              words: "access permissions rules claude privacy dial", opensFull: true),
         Thing(kind: .clean, title: "Clean a text", group: .change, symbol: "eraser",
               phrases: ["clean a text", "clean this", "clean text", "clean before i share"],
               words: "redact hide share private cleaner", opensFull: true),

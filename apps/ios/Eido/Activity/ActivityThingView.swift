@@ -58,7 +58,7 @@ struct ActivityThingView: View {
                     text: words, detail: story.what,
                     state: ActivityHistoryWords.state(last, isLast: true))
             }
-            if let page = story.rulePage { ActivityRuleLink(session: session, page: page) }
+            if let rule = story.rule { ActivityRuleLink(session: session, rule: rule) }
         case .waiting:
             ActivityLine(text: FlowState.waiting.spoken, detail: story.what, state: .waiting)
             Button("Open it") { session.chat.show(ThingRef(.waiting, ["intent": id])) }.buttonStyle(.primary)
@@ -111,7 +111,7 @@ private struct ActivityNotRunView: View {
         ActivityLine(text: issue.label, detail: what, state: issue.state)
         Text(issue.text).foregroundStyle(Palette.ink)
         if let settled { Text(settled).foregroundStyle(Palette.ink) }
-        if let page = ActivityIssue.rulePage(item) { ActivityRuleLink(session: session, page: page) }
+        if let rule = ActivityIssue.rule(item) { ActivityRuleLink(session: session, rule: rule) }
         if let connection = issue.connection {
             Button("Open Connections") { connect(connection) }.buttonStyle(.outline)
         }
@@ -138,20 +138,13 @@ private struct ActivityNotRunView: View {
     }
 }
 
-/// The way to the rule that decided, which is changed in eido on the web.
+/// The way to the rule that decided.
 struct ActivityRuleLink: View {
     let session: Session
-    let page: String
-    @Environment(\.openURL) private var openURL
+    let rule: ThingRef
 
     var body: some View {
-        if session.isDemo {
-            Text("The rule is under Who gets what, in eido on your Mac.").font(.subheadline).foregroundStyle(Palette.muted)
-        } else if let address = session.origin.url(page) {
-            Button("See the rule", systemImage: "arrow.up.right") { openURL(address) }
-                .buttonStyle(.outline)
-                .accessibilityHint("Opens eido in your browser")
-        }
+        Button("See the rule") { session.chat.show(rule) }.buttonStyle(.outline)
     }
 }
 

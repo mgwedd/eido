@@ -477,7 +477,7 @@ private struct DueRow: View {
 
     var body: some View {
         DayRow(gutter: gutter) {
-            MarkRail { DueDiamond() }
+            MarkRail { DueDiamond(color: isLate ? Palette.stopped : Palette.ink) }
         } content: {
             Button(action: open) {
                 TitleAndTime(title: title, time: words, stressesTime: isLate)
@@ -506,7 +506,7 @@ private struct LateRow: View {
                     title: first.action, words: DayWords.due(first.day, today: today), isLate: true, gutter: gutter
                 ) { session.chat.show(ThingRef(.bills, ["obligation": String(first.id)])) }
             } else {
-                DueRow(title: "\(items.count) are late", words: "Bills and dates", gutter: gutter) {
+                DueRow(title: "\(items.count) are late", words: "Bills and dates", isLate: true, gutter: gutter) {
                     session.chat.show(ThingRef(.bills))
                 }
             }

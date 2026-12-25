@@ -18,6 +18,8 @@ eido grew one access control for each thing that needed one. A table said which 
 
 `decide(layers, place, party)` in `packages/schemas/src/access/decide.ts` answers every question of access. The gate, core and the web app call the same code, so the screen that shows a rule and the code that enforces it cannot drift apart. The gate always decides last, on everything that leaves the Mac and again just before a change runs.
 
+The iPhone app has the same function in Swift (`apps/ios/Eido/Access`). It only draws the rules with it and says what a change opens before Face ID signs it, from the very rules that are signed. It lets nothing through, and shared vectors (`packages/schemas/vectors/access-rules-vectors.json`) fail a build where the two differ.
+
 A decision has three parts:
 
 - **How much gets through** (`see`, 0 to 100).

@@ -31,16 +31,17 @@ final class MoneyModel {
     private let core: CoreClient
     private let onRefused: @MainActor () async -> Bool
 
-    init(core: CoreClient, onRefused: @escaping @MainActor () async -> Bool) {
+    init(core: CoreClient, account: String? = nil, onRefused: @escaping @MainActor () async -> Bool) {
         let choices = Choices()
         self.core = core
         self.onRefused = onRefused
         known = choices
-        list = Self.list(of: core, account: nil, choices: choices, onRefused: onRefused)
+        list = Self.list(of: core, account: account, choices: choices, onRefused: onRefused)
         bank = Loader(onRefused: onRefused) {
             let accounts = try await core.bankAccounts()
             return Bank(isConnected: accounts != nil, accounts: accounts ?? [])
         }
+        self.account = account
     }
 
     /// The accounts to choose from. With one there is nothing to choose.

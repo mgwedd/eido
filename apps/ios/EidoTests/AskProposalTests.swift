@@ -327,7 +327,10 @@ struct CardLinksTests {
             .text("Do it at Connections "), .card(ThingRef(.connections, [:])), .text("."),
         ])
         #expect(CardLinks.pieces("(/?open=waiting&intent=a%2Fb)") == [.card(ThingRef(.waiting, ["intent": "a/b"]))])
-        // The iPhone has no card for the model or for access.
+        #expect(CardLinks.pieces("Who gets what (/?open=access&thing=area:email&party=claude)") == [
+            .text("Who gets what "), .card(ThingRef(.access, ["thing": "area:email", "party": "claude"])),
+        ])
+        // The iPhone has no card for the model.
         #expect(CardLinks.pieces("Settings (/?open=model)") == [.text("Settings "), .elsewhere])
         for text in [
             "https://example.com/?open=connections", "[Open](https://example.com)", "(https://example.com/?open=waiting)",

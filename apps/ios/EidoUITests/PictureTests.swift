@@ -67,13 +67,22 @@ final class PictureTests: XCTestCase {
             try demo.open(title)
             try keep(name, demo)
         }
-        for (title, name) in [("What eido did", "did"), ("Clean a text", "clean"), ("Connections", "connections")] {
+        for (title, name) in [("What eido did", "did"), ("Who gets what", "access"), ("Clean a text", "clean"),
+                              ("Connections", "connections")] {
             try demo.open(title)
             try keep(name, demo)
             try demo.openFull()
             try keepAll("\(name)-full", demo)
             try demo.close()
         }
+
+        try demo.open("Who gets what")
+        try demo.openRule()
+        try keepAll("access-rule", demo)
+        try demo.stopRule()
+        try keepAll("access-change", demo)
+        try demo.close()
+        try demo.close()
 
         try demo.open("What eido did")
         try demo.openRun()

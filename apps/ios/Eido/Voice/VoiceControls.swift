@@ -69,10 +69,10 @@ struct VoiceStatus: View {
 
     static func message(_ notice: VoiceNotice) -> String {
         switch notice {
-        case .microphoneDenied: "Eido needs the microphone to hear you. Allow it in Settings."
-        case .speechDenied: "Eido needs speech recognition to understand you. Allow it in Settings."
+        case .microphoneDenied: "eido needs the microphone to hear you. Allow it in Settings."
+        case .speechDenied: "eido needs speech recognition to understand you. Allow it in Settings."
         case .speechRestricted: "Speech recognition is turned off on this iPhone."
-        case .onDeviceUnavailable: "On-device speech recognition is not available for your language. Eido never sends your voice off the iPhone."
+        case .onDeviceUnavailable: "On-device speech recognition is not available for your language. eido never sends your voice off the iPhone."
         case .recognitionFailed: "Speech recognition stopped. Tap Talk to start again."
         case .microphoneUnavailable: "The microphone isn't available right now. If a call or another app is using it, end that and tap Talk again."
         case .interrupted: "Another app or a call took the microphone. Tap Talk to start again."

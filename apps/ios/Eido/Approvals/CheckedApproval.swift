@@ -128,18 +128,18 @@ enum ApprovalProblem: Error, Equatable, Sendable {
     var message: String {
         switch self {
         case .changed: "This is not what eido was going to do any more. Nothing was approved."
-        case .unreadable: "Eido can't show all of this, so it can't be approved here. You can still turn it down."
+        case .unreadable: "eido can't show all of this, so it can't be approved here. You can still turn it down."
         case .alreadyDecided: "This was already decided."
         case .notFound: "This is no longer waiting."
         case .closed: "Your rules no longer let eido do this, so it was let go."
         case .tierChanged: "This change needs a different kind of approval, so it was not saved. Turn it down and ask again."
-        case .invalid: "Eido could not accept these changes."
+        case .invalid: "eido could not accept these changes."
         case .cancelled: "Nothing was approved."
         case .faceNotMatched: "\(Biometry.here.name) did not match. Nothing was approved."
         case .keyMissing: "This iPhone can no longer approve. Set it up again from the Mac."
         case .offline: "Can't reach your Mac. Nothing was approved."
         case .unconfirmed: "No answer came back, so this may or may not be approved. It never runs twice. Check What eido did."
-        case .refused: "Eido refused this. Nothing was approved."
+        case .refused: "eido refused this. Nothing was approved."
         }
     }
 }

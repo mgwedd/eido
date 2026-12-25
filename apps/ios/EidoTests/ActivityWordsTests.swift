@@ -73,19 +73,19 @@ struct ActivityWordsTests {
     }
 
     @Test("a change that a rule stopped leads to that rule, and no other does", arguments: [
-        ("closed", "email.send", "/?open=access&thing=area:email&party=claude"),
-        ("asks_now", "email.archive", "/?open=access&thing=area:email&party=eido"),
-        ("closed", "things.add_todo", "/?open=access&thing=area:todos&party=claude"),
-        ("closed", "calendar.create", "/?open=access&thing=area:calendar&party=eido"),
-        ("closed", "apple.event_update", "/?open=access&thing=area:calendar&party=claude"),
-        ("closed", "messages.send", "/?open=access&thing=area:texts&party=eido"),
-        ("closed", "file.move", "/?open=access&thing=area:docs&party=eido"),
+        ("closed", "email.send", "email claude"),
+        ("asks_now", "email.archive", "email eido"),
+        ("closed", "things.add_todo", "todos claude"),
+        ("closed", "calendar.create", "calendar eido"),
+        ("closed", "apple.event_update", "calendar claude"),
+        ("closed", "messages.send", "texts eido"),
+        ("closed", "file.move", "docs eido"),
         ("closed", "kite.fly", nil), ("hash_mismatch", "email.send", nil), ("event_changed", "calendar.edit", nil),
     ] as [(String, String, String?)])
-    func rules(code: String, kind: String, page: String?) throws {
-        #expect(ActivityIssue.rulePage(item("failed", code, kind: kind)) == page)
-        let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid"))
-        if let page { #expect(origin.url(page) != nil) }
+    func rules(code: String, kind: String, rule: String?) {
+        let found = ActivityIssue.rule(item("failed", code, kind: kind))
+        let words = rule.map { $0.split(separator: " ").map(String.init) }
+        #expect(found == words.map { ThingRef(.access, ["thing": "area:\($0[0])", "party": $0[1]]) })
     }
 
     @Test("the steps say what the rules did, and what was asked for again", arguments: [
