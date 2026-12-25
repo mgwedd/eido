@@ -38,6 +38,20 @@ enum WaitingQueue {
     /// "3 waiting for you", or nil when nothing waits.
     static func title(count: Int) -> String? { count == 0 ? nil : "\(count) waiting for you" }
 
+    /// Said under a list the gate cut.
+    static func cut(listed: Int, of count: Int) -> String? {
+        listed < count ? "These are the newest \(listed) of \(count)." : nil
+    }
+
+    /// How it is approved. None where the gate does not say, or says it in a word this version does not know.
+    static func badge(_ item: WaitingItem) -> RowBadge? {
+        switch item.confirm {
+        case "passkey": RowBadge(symbol: "faceid", spoken: "Needs Face ID")
+        case "tap": RowBadge(symbol: "hand.tap", spoken: "A tap approves it")
+        default: nil
+        }
+    }
+
     /// One line that says what waits: the gate's title, else the name Things has for the to-do, else
     /// what it does.
     static func name(_ item: WaitingItem, todo: ApprovalTodo?) -> String {

@@ -81,6 +81,45 @@ struct ActivityDemoTests {
         #expect(try await t.story("demo-altered").lastStep == "You discarded it")
     }
 
+    @Test("Claude's run opens from any of its changes, goes back but for one that stays, and says what was left")
+    func run() async throws {
+        let t = Self()
+        let before = try await t.gate.activityRun("demo-many-3")
+        let run = try #require(before.run)
+        #expect(before.entries.count == 9)
+        #expect(ActivityRunPart.of(run).map { $0.words(run) } == ["8 can be undone", "1 can't be undone: Back up the laptop"])
+        #expect(run.changedTodosUnasked(before.entries))
+        await t.changes.undoAll(run) { id in before.entries.first { $0.target == id }?.title }
+        let note = try #require(t.changes.notes[ActivityChanges.key(run)])
+        #expect(note.text == "8 undone.")
+        #expect(note.left.map(\.name) == ["Pack the workshop box"])
+        let after = try #require(try await t.gate.activityRun("demo-many-1").run)
+        #expect(after.undone == 8)
+        #expect(after.undoIds.isEmpty)
+    }
+
+    @Test("a change made on its own has no run, and nothing by an id is an empty one")
+    func alone() async throws {
+        let t = Self()
+        let one = try await t.gate.activityRun("demo-camera")
+        #expect(one.run == nil)
+        #expect(one.entries.map(\.title) == ["Charge the camera"])
+        #expect(try await t.gate.activityRun("demo-gone").entries.isEmpty)
+    }
+
+    @Test("stopping Claude holds, and is seen the next time")
+    func stop() async throws {
+        let t = Self()
+        let first = ActivityStop(party: "claude", gate: t.gate, changed: {}, refused: { false })
+        await first.look()
+        #expect(first.state == .open)
+        await first.stop()
+        #expect(first.state == .stopped)
+        let next = ActivityStop(party: "claude", gate: t.gate, changed: {}, refused: { false })
+        await next.look()
+        #expect(next.state == .stopped)
+    }
+
     @Test("what failed runs when tried again, and can then be undone")
     func tryAgain() async throws {
         let t = Self()

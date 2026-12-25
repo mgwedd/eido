@@ -85,6 +85,9 @@ const REASONS: Readonly<
   item_changed: (place) => ({
     text: `The item changed in ${place} after you approved this, so Eido left it alone. Ask for the change again.`,
   }),
+  old_text_not_kept: (place) => ({
+    text: `Eido could not keep what stood there, so it changed nothing. Make this change yourself in ${place}.`,
+  }),
   event_changed: () => ({
     text: "The event changed after you approved this, so Eido left it alone. Ask for the change again.",
   }),

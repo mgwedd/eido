@@ -55,7 +55,7 @@ struct ActivityIssue: Equatable, Sendable {
     }
 
     /// The part of the rules that decides about a kind of change.
-    private static func accessArea(_ kind: String) -> String? {
+    static func accessArea(_ kind: String) -> String? {
         switch kind {
         case "messages.send": "texts"
         case "confirm.field": "docs"
@@ -174,6 +174,8 @@ struct ActivityIssue: Equatable, Sendable {
             Reason(text: "Eido could not match this to the message it moved to the trash. Nothing was sent. Restore the message in \(place).")
         case "item_changed":
             Reason(text: "The item changed in \(place) after you approved this, so eido left it alone. Ask for the change again.")
+        case "old_text_not_kept":
+            Reason(text: "eido could not keep what stood there, so it changed nothing. Make this change yourself in \(place).")
         case "event_changed":
             Reason(text: "The event changed after you approved this, so eido left it alone. Ask for the change again.")
         case "automation_denied":

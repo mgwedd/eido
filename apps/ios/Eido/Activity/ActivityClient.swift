@@ -19,6 +19,8 @@ struct ActivityEntry: Decodable, Equatable, Identifiable, Sendable {
     let description: String?
     let title: String?
     let thingsTodoId: String?
+    /// The run this row belongs to, by its id. Nil for a change on its own.
+    var run: String? = nil
 
     var id: Int { seq }
 
@@ -54,6 +56,8 @@ struct ActivityPage: Decodable, Equatable, Sendable {
     let entries: [ActivityEntry]
     /// Absent on the last page.
     let nextBefore: Int?
+    /// Every run that a row here belongs to, whole. Absent when there is none.
+    var runs: [ActivityRun]? = nil
 }
 
 /// How a change that did not complete ended.
@@ -212,15 +216,6 @@ extension GateClient {
             Self.activityPath(intentId, "retry"), body: NoFields(), timeout: 90)
         guard result.id == intentId else { throw APIError.invalidResponse }
         return result
-    }
-
-    func activityUndo(_ intentId: String) async throws {
-        struct Result: Decodable {
-            let id: String
-            let undone: Bool
-        }
-        let result: Result = try await api.post(Self.activityPath(intentId, "undo"), body: NoFields(), timeout: 90)
-        guard result.id == intentId, result.undone else { throw APIError.invalidResponse }
     }
 
     /// Records whether a change happened. It sends nothing and runs nothing again.

@@ -44,6 +44,9 @@ struct ActivityDaysTests {
         ("You rejected it", "you", ActivityDeed.Group.yours, "you said no" as String?),
         ("You approved it", "you", .yours, "you approved it"),
         ("Already done in Things, so eido let it go", "gate", .alone, "you had done it"),
+        ("Not allowed by your rules", "gate", .alone, "your rules do not allow it"),
+        ("Your rules no longer let this be done, so eido let it go", "gate", .alone, "your rules do not allow it"),
+        ("Asked for again meanwhile, so eido let this one go", "gate", .alone, "it was asked for again"),
         ("Stopped, because it no longer matched what was shown", "gate", .stopped, nil),
     ])
     func decisions(sentence: String, actor: String, group: ActivityDeed.Group, note: String?) {
@@ -60,6 +63,8 @@ struct ActivityDaysTests {
         let rows = [
             activityRow(5, "alert.hash_mismatch", "altered", by: "you"),
             activityRow(4, "intent.transition", "edited", by: "you", "Replaced by your edit"),
+            // Allowed and not run yet.
+            activityRow(1, "intent.transition", "allowed", "Allowed by your rules"),
             activityRow(3, "intent.transition", "waits", "Asked for your approval"),
             activityRow(2, "intent.proposed", "waits"),
         ]

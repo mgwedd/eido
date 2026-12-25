@@ -52,6 +52,11 @@ final class PictureTests: XCTestCase {
             try demo.close()
         }
 
+        try demo.open("What eido did")
+        try demo.openRun()
+        try keepAll("run", demo)
+        try demo.close()
+
         demo.app.buttons["Everything"].firstMatch.tap()
         try demo.settle("the Everything list")
         keep("everything")

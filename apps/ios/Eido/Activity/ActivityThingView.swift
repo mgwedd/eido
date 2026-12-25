@@ -58,6 +58,7 @@ struct ActivityThingView: View {
                     text: words, detail: story.what,
                     state: ActivityHistoryWords.state(last, isLast: true))
             }
+            if let page = story.rulePage { ActivityRuleLink(session: session, page: page) }
         case .waiting:
             ActivityLine(text: FlowState.waiting.spoken, detail: story.what, state: .waiting)
             Button("Open it") { session.chat.show(ThingRef(.waiting, ["intent": id])) }.buttonStyle(.primary)
@@ -103,7 +104,6 @@ private struct ActivityNotRunView: View {
     let isIdle: Bool
     let changes: ActivityChanges
     let connect: (String) -> Void
-    @Environment(\.openURL) private var openURL
 
     private var issue: ActivityIssue { ActivityIssue(item) }
 
@@ -111,22 +111,11 @@ private struct ActivityNotRunView: View {
         ActivityLine(text: issue.label, detail: what, state: .stopped)
         Text(issue.text).foregroundStyle(Palette.ink)
         if let settled { Text(settled).foregroundStyle(Palette.ink) }
-        if let page = ActivityIssue.rulePage(item) { rule(page) }
+        if let page = ActivityIssue.rulePage(item) { ActivityRuleLink(session: session, page: page) }
         if let connection = issue.connection {
             Button("Open Connections") { connect(connection) }.buttonStyle(.outline)
         }
         if isIdle { remedy }
-    }
-
-    @ViewBuilder
-    private func rule(_ page: String) -> some View {
-        if session.isDemo {
-            Text("The rule is under Who gets what, in eido on your Mac.").font(.subheadline).foregroundStyle(Palette.muted)
-        } else if let address = session.origin.url(page) {
-            Button("See the rule", systemImage: "arrow.up.right") { openURL(address) }
-                .buttonStyle(.outline)
-                .accessibilityHint("Opens eido in your browser")
-        }
     }
 
     @ViewBuilder
@@ -146,6 +135,23 @@ private struct ActivityNotRunView: View {
 
     private func say(_ happened: Bool) {
         Task { await changes.say(item.id, happened: happened) }
+    }
+}
+
+/// The way to the rule that decided, which is changed in eido on the web.
+struct ActivityRuleLink: View {
+    let session: Session
+    let page: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if session.isDemo {
+            Text("The rule is under Who gets what, in eido on your Mac.").font(.subheadline).foregroundStyle(Palette.muted)
+        } else if let address = session.origin.url(page) {
+            Button("See the rule", systemImage: "arrow.up.right") { openURL(address) }
+                .buttonStyle(.outline)
+                .accessibilityHint("Opens eido in your browser")
+        }
     }
 }
 

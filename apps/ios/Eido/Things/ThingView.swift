@@ -30,7 +30,7 @@ struct ThingView: View {
         case .documents: DocumentsCard(session: session, entity: ref.params["entity"])
         case .document: DocumentCard(session: session, id: ref.params["id"] ?? "")
         case .money: MoneyCard(session: session)
-        case .done: DoneCard(session: session, intent: ref.params["intent"], size: size)
+        case .done: DoneCard(session: session, intent: ref.params["intent"], run: ref.params["run"], size: size)
         case .chats: ChatsCard(session: session, search: ref.params["search"], conversation: ref.params["conversation"])
         case .clean: CleanCard(session: session, size: size)
         case .connections: ConnectionsCard(session: session, connector: ref.params["connector"], size: size)

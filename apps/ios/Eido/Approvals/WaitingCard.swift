@@ -47,7 +47,7 @@ struct WaitingRows: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .thingTitle(only == nil ? WaitingQueue.title(count: items.count) : nil)
+        .thingTitle(only == nil ? WaitingQueue.title(count: waiting.count) : nil)
         .task { await waiting.refresh() }
         .task(id: waiting.hasLoaded) {
             guard !waiting.hasLoaded else { return }
@@ -69,6 +69,9 @@ struct WaitingRows: View {
         ThingRows {
             ForEach(items) { item in row(item) }
         }
+        if only == nil, let cut = WaitingQueue.cut(listed: items.count, of: waiting.count) {
+            Text(cut).font(.subheadline).foregroundStyle(Palette.muted)
+        }
         if let only {
             Button("Review") { review(only) }.buttonStyle(.primaryWide)
         } else if BatchRules.eligible(items).count >= BatchRules.least {
@@ -84,7 +87,7 @@ struct WaitingRows: View {
             title: WaitingQueue.name(item, todo: todo),
             detail: isFlagged ? "\(detail) \u{00B7} Contains flagged text" : detail,
             detailColor: isFlagged ? Palette.stopped : Palette.muted, opens: true,
-            spokenState: FlowState.waiting.spoken, action: { review(item.id) },
+            spokenState: FlowState.waiting.spoken, badge: WaitingQueue.badge(item), action: { review(item.id) },
             leading: { StateDot(state: .waiting) })
     }
 

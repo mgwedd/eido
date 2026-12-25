@@ -55,7 +55,10 @@ enum DemoApprovals {
 
     static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
         if request.matches("GET", "/api/gate/approvals") {
-            return .ok(["intents": .array(world.approvals.waiting.map(summary))])
+            return .ok([
+                "intents": .array(world.approvals.waiting.map(summary)),
+                "total": .number(Double(world.approvals.waiting.count)),
+            ])
         }
         if request.matches("POST", "/api/gate/approvals/batch/decision") { return decideBatch(request, &world) }
         if request.matches("POST", "/api/gate/intents/tap") { return tapSeveral(request, &world) }
@@ -213,7 +216,7 @@ enum DemoApprovals {
         row["rationaleFrom"] = proposal.isFromGate ? "gate" : nil
         row["payloadHash"] = .string(proposal.hash)
         row["event"] = proposal.event
-        if proposal.isAlwaysSigned { row["confirm"] = "passkey" }
+        row["confirm"] = proposal.needsFace ? "passkey" : "tap"
         if proposal.isBatchable { row["batchEligible"] = true }
         return .object(row)
     }
