@@ -124,7 +124,7 @@ final class PocketOutbox {
     enum Problem: Error, Equatable {
         /// The draft lacks something or is too long.
         case incomplete
-        /// The proposal can't be shown in full, so it can't be approved here.
+        /// The proposal can't be shown in full, or nobody can say what it is about, so it can't be approved here.
         case unreadable
         /// A forward passes on an email that has to be on screen first.
         case needsOriginal
@@ -313,7 +313,7 @@ final class PocketOutbox {
     /// the signature. `original` is the email a forward passes on, which has to be read first.
     func approve(_ waiting: PocketWaiting, original: PocketItem? = nil, signer: OwnerSigner) async throws {
         guard let approval = waiting.approval, approval.kind != "confirm.field",
-              let content = ApprovalContent(approval)
+              let content = ApprovalContent(approval), ApprovalFacts(approval.prepared).held == nil
         else { throw Problem.unreadable }
         if approval.kind == "email.forward" {
             guard let original, original.body != nil, original.row.ref == content.message?.original?.documentId
@@ -352,25 +352,56 @@ final class PocketOutbox {
         guard isOpen, !isSending else { return .later }
         isSending = true
         defer { isSending = false }
+        let gate = GateClient(api: api)
+        var seen = seen
+        if let stop = await meet(gate, seen: &seen, remember) { return stop }
+        var hasDecided = false
+        for id in entries.reversed().filter(\.state.goesOut).map(\.id) {
+            var hasMetAgain = false
+            sending: while true {
+                // Closed, or taken back, while the one before was on its way.
+                guard isOpen else { return .later }
+                guard let entry = entries.first(where: { $0.id == id }), entry.state.goesOut else { break sending }
+                switch await deliver(entry, to: api, as: credentialId) {
+                case .stop(let sending): return sending
+                case .over:
+                    hasDecided = hasDecided || entry.decision != nil
+                    break sending
+                case .meetFirst:
+                    // The gate has started since the two met. It decided nothing, so the same goes out again.
+                    guard !hasMetAgain else { return .later }
+                    hasMetAgain = true
+                    if let stop = await meet(gate, seen: &seen, remember) { return stop }
+                }
+            }
+        }
+        // So that the row this iPhone keeps covers what was just decided.
+        if hasDecided { _ = await meet(gate, seen: &seen, remember) }
+        return .finished
+    }
+
+    /// Nil when the two have met, and otherwise why nothing more is sent.
+    private func meet(
+        _ gate: GateClient, seen: inout PocketHead?, _ remember: (PocketHead) async throws -> Void
+    ) async -> Sending? {
+        let unanswered = entries.filter { $0.hasLeft && $0.state.goesOut }.compactMap { $0.decision?.signed?.nonce }
         do {
-            let meeting = try await GateClient(api: api).pocketMeet(seen: seen)
+            let meeting = try await gate.pocketMeet(seen: seen, unanswered: Array(unanswered.prefix(Self.mostUnanswered)))
             guard isOpen else { return .later }
             if !meeting.ok { try endSigned() }
             // Only now. Closed before this line, the app hears again that the gate went back.
             try await remember(meeting.head)
+            seen = meeting.head
+            return nil
         } catch APIError.http(status: 401, _) {
             return .sessionEnded
         } catch {
             return .later
         }
-        for id in entries.reversed().filter(\.state.goesOut).map(\.id) {
-            // Closed, or taken back, while the one before was on its way.
-            guard isOpen else { return .later }
-            guard let entry = entries.first(where: { $0.id == id }), entry.state.goesOut else { continue }
-            if let stop = await deliver(entry, to: api, as: credentialId) { return stop }
-        }
-        return .finished
     }
+
+    /// As many as the gate takes at once.
+    private static let mostUnanswered = 200
 
     /// The gate runs from an older copy of its database, so no yes from before is sent. One that had left may
     /// have been done before the gate went back, and nothing can tell any more.
@@ -385,39 +416,48 @@ final class PocketOutbox {
         case said(PocketEntry.State)
         /// Nothing arrived, or the Mac turned it away before it looked at it.
         case notTaken
+        /// The gate has started since the two met, and decided nothing.
+        case stale
         case signedOut
         /// No answer, or none that says what happened.
         case lost
     }
 
-    /// Sends one entry and writes down what came of it. Nil to go on with the next one.
-    private func deliver(_ before: PocketEntry, to api: APIClient, as credentialId: String) async -> Sending? {
+    private enum Delivery {
+        case over, meetFirst
+        case stop(Sending)
+    }
+
+    /// Sends one entry and writes down what came of it.
+    private func deliver(_ before: PocketEntry, to api: APIClient, as credentialId: String) async -> Delivery {
         var entry = before
+        func write(_ state: PocketEntry.State) -> Delivery {
+            entry.state = state
+            return (try? keep(entry)) == nil ? .stop(.later) : .over
+        }
         if let signed = entry.decision?.signed, signed.credentialId != credentialId, !entry.hasLeft {
-            entry.state = .notRun(.deviceRemoved)
-            return (try? keep(entry)) == nil ? .later : nil
+            return write(.notRun(.deviceRemoved))
         }
         // Written down first: the app can be closed before the answer comes.
         entry.state = .sending
         entry.hasLeft = true
-        guard (try? keep(entry)) != nil else { return .later }
+        guard (try? keep(entry)) != nil else { return .stop(.later) }
         var answer = await post(entry, isRepeat: before.hasLeft, to: api)
+        var wasLost = false
         if answer == .lost {
+            wasLost = true
             // The Mac does each only once, so sending it again is how to ask what became of it.
-            let again = await post(entry, isRepeat: true, to: api)
-            if case .said = again { answer = again }
+            answer = await post(entry, isRepeat: true, to: api)
         }
         switch answer {
-        case .said(let state):
-            entry.state = state
-            return (try? keep(entry)) == nil ? .later : nil
-        case .notTaken, .signedOut:
-            try? keep(before)
-            return answer == .signedOut ? .sessionEnded : .later
+        case .said(let state): return write(state)
+        case .notTaken, .stale, .signedOut:
+            // The first of two may have arrived, whatever became of the second.
+            if wasLost { _ = write(.mayHaveRun(canAsk: true)) } else { try? keep(before) }
+            return answer == .stale ? .meetFirst : .stop(answer == .signedOut ? .sessionEnded : .later)
         case .lost:
-            entry.state = .mayHaveRun(canAsk: true)
-            try? keep(entry)
-            return .later
+            _ = write(.mayHaveRun(canAsk: true))
+            return .stop(.later)
         }
     }
 
@@ -506,12 +546,15 @@ final class PocketOutbox {
         // Without a code it is not the gate that speaks.
         guard let code = reply.code else { return .notTaken }
         switch code {
+        case "stale": return .stale
         case "lapsed": return .said(.lapsed)
         case "yes_ended":
             let reasons: [String: PocketEntry.NotRun] = [
                 "copy_off": .copyOff, "device_revoked": .deviceRemoved, "restored": .restored,
             ]
             guard let reason = reply.detail("reason").flatMap({ reasons[$0] }) else { return .said(.refused("yes_ended")) }
+            // Sent before without an answer, it may have run and the gate be a copy from before that.
+            if reason == .restored, isRepeat { return .said(.mayHaveRun(canAsk: false)) }
             return .said(.notRun(reason))
         case "already_decided":
             var how = reply.detail("how")

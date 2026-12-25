@@ -65,6 +65,9 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
     private var _turnedDown: [String] = []
     private var _disabled: [String] = []
     private var _meetings: [[String: Any]?] = []
+    private var _unanswered: [[String]] = []
+    /// The iPhone has met the gate since it started.
+    private var hasMet = false
     private var breaks: [String: Int] = [:]
     private var lostAnswers = 0
     private var ignoresRanges = false
@@ -94,12 +97,15 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
     func before(_ work: @escaping @Sendable (String) async -> Void) { lock.withLock { beforeAnswering = work } }
     /// A gate that does not say how a proposal was decided, only that it was.
     func keepHowToItself() { lock.withLock { saysHow = false } }
+    /// The gate stops and starts again, on the database it had.
+    func restart() { lock.withLock { hasMet = false } }
     func keepExecutionToItself() { lock.withLock { saysExecution = false } }
 
     /// The gate runs from an older copy of its database: it has none of the rows it wrote since.
     func goBack() {
         lock.withLock {
             log = ["older-1", "older-2", "older-3"]
+            hasMet = false
             for id in proposals.keys { proposals[id]?.ended = "restored" }
         }
     }
@@ -113,6 +119,8 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
     func draft(_ id: String) -> [String: Any]? { lock.withLock { drafts[id] } }
     /// The row each meeting named, as `seq`. Nil when it had seen none.
     var meetings: [Int?] { lock.withLock { _meetings.map { $0?["seq"] as? Int } } }
+    /// The nonces each meeting named as sent without an answer.
+    var unanswered: [[String]] { lock.withLock { _unanswered } }
 
     /// The owner turns the copy on with a passkey on the Mac.
     @discardableResult
@@ -305,9 +313,17 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
 
     /// Whether the log still holds the row this iPhone has seen.
     private func meet(_ body: [String: Any]) -> (Int, Data) {
-        guard let seen = body["seen"] else { return say(400, ["code": "invalid_request"]) }
+        guard let seen = body["seen"], let unanswered = body["unanswered"] as? [String], body.count == 2 else {
+            return say(400, ["code": "invalid_request"])
+        }
         let row = seen as? [String: Any]
         _meetings.append(row)
+        _unanswered.append(unanswered)
+        // After a start, one that was sent and has left no trace may have run before a backup was put back.
+        for (id, proposal) in proposals where !hasMet && proposal.isPending && unanswered.contains(proposal.nonce) {
+            proposals[id]?.ended = "restored"
+        }
+        hasMet = true
         let head: [String: Any] = ["seq": log.count, "rowHash": independentSHA256(Data(log[log.count - 1].utf8))]
         guard let row, let seq = row["seq"] as? Int else { return say(200, ["ok": true, "head": head]) }
         guard log.indices.contains(seq - 1), row["rowHash"] as? String == independentSHA256(Data(log[seq - 1].utf8))
@@ -361,6 +377,7 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
     /// own payload. The very yes that approved it is answered again as done, and runs nothing.
     private func decide(_ proposal: Proposal, _ body: [String: Any]) throws -> (Int, Data) {
         let isYes = body["decision"] as? String == "approved"
+        if isYes, !hasMet { return say(409, ["code": "stale", "message": "No."]) }
         guard proposal.isPending else {
             if isYes, let nonce = proposal.approvedWith, body["nonce"] as? String == nonce {
                 try loseIfAsked()

@@ -41,11 +41,13 @@ extension GateClient {
         }
     }
 
-    /// Shows the gate the newest row of its log that this iPhone has seen. When the gate no longer has it,
-    /// it runs from an older copy of its database, and every yes signed before is over.
-    func pocketMeet(seen: PocketHead?) async throws -> PocketMeeting {
+    /// Shows the gate the newest row of its log that this iPhone has seen, and the nonces of the yeses it
+    /// sent without hearing an answer. When the gate has no such row, it runs from an older copy of its
+    /// database, and every yes signed before is over. It takes a yes from away only after this.
+    func pocketMeet(seen: PocketHead?, unanswered: [String]) async throws -> PocketMeeting {
         let row: JSONValue = seen.map { ["seq": .number(Double($0.seq)), "rowHash": .string($0.rowHash)] } ?? .null
-        return try await api.post("/api/gate/pocket/meet", body: ["seen": row] as JSONValue)
+        let body: JSONValue = ["seen": row, "unanswered": .array(unanswered.map(JSONValue.string))]
+        return try await api.post("/api/gate/pocket/meet", body: body)
     }
 }
 

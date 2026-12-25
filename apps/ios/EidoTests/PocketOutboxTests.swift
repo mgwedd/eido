@@ -205,15 +205,16 @@ struct PocketOutboxTests {
         let phone = try await approved()
         await phone.pocket.sendOutbox(phone.session)
         let order = phone.mac.requests.compactMap { $0.url?.path }.filter { $0.hasSuffix("/meet") || $0.hasSuffix("/decision") }
-        #expect(order.suffix(2) == ["/api/gate/pocket/meet", "/api/gate/approvals/i-1/decision"])
+        // And once more after it, so that the row it keeps covers the decision.
+        #expect(order.suffix(3) == [
+            "/api/gate/pocket/meet", "/api/gate/approvals/i-1/decision", "/api/gate/pocket/meet",
+        ])
         // The newest row is kept, and named the next time, also after the app was closed.
         await phone.relaunch()
         await phone.pocket.sendOutbox(phone.session)
         try await phone.pocket.outbox.open()
         await phone.pocket.sendOutbox(phone.session)
-        #expect(phone.mac.meetings.last == 1)
-        await phone.pocket.sendOutbox(phone.session)
-        #expect(phone.mac.meetings.last == 2)
+        #expect(phone.mac.meetings == [nil, 1, 1, 2])
     }
 
     @Test("a lost answer is asked for again: the yes ran once, and is told as done")
@@ -241,6 +242,40 @@ struct PocketOutboxTests {
         #expect(state(phone) == .done(execution: "executed"))
         #expect(phone.mac.executed == ["i-1"])
         #expect(!phone.pocket.outbox.isDecided("i-1"))
+    }
+
+    @Test("a gate that has started since they met decides nothing until they meet again, and then the same yes runs")
+    func stale() async throws {
+        let phone = try await approved()
+        phone.mac.before { [mac = phone.mac] path in
+            // Between the meeting and the yes, once.
+            if path.hasSuffix("/decision"), mac.paths("/decision").isEmpty { mac.restart() }
+        }
+        #expect(await phone.pocket.sendOutbox(phone.session) == .finished)
+        #expect(phone.mac.executed == ["i-1"])
+        #expect(state(phone) == .done(execution: "executed"))
+        #expect(phone.mac.paths("/decision").count == 2)
+        // It had its answer, so it is not named as one without.
+        #expect(phone.mac.unanswered.count == 4)
+        #expect(phone.mac.unanswered.allSatisfy(\.isEmpty))
+    }
+
+    @Test("a yes that was sent without an answer is named after the gate started again, and never runs a second time")
+    func unanswered() async throws {
+        let phone = try await approved()
+        phone.mac.loseAnswers(2)
+        await phone.pocket.sendOutbox(phone.session)
+        // The backup is from just before the yes, and holds every row this iPhone has seen.
+        phone.mac.change("i-1") { proposal in
+            proposal.isPending = true
+            proposal.approvedWith = nil
+        }
+        phone.mac.restart()
+        #expect(await phone.pocket.sendOutbox(phone.session) == .finished)
+        #expect(phone.mac.unanswered.suffix(2) == [[PocketMac.Proposal(id: "i-1").nonce], []])
+        #expect(phone.mac.executed == ["i-1"])
+        // It did run, which nobody can tell any more, so it is never told as not done.
+        #expect(state(phone) == .mayHaveRun(canAsk: false))
     }
 
     @Test("closed in the middle of sending, the app opens again with a yes that may have run")
@@ -361,7 +396,7 @@ struct PocketOutboxTests {
 
         // The gate as it is now is the one this iPhone knows from here on.
         await phone.pocket.sendOutbox(phone.session)
-        #expect(phone.mac.meetings.last == 3)
+        #expect(phone.mac.meetings.last == 4)
         for id in phone.pocket.outbox.entries.map(\.id) { try phone.pocket.outbox.remove(id) }
         #expect(phone.pocket.outbox.count == 0)
     }
@@ -402,6 +437,17 @@ struct PocketOutboxTests {
         await phone.pocket.sendOutbox(phone.session)
         #expect(state(phone) == .replaced(by: "i-2"))
         #expect(phone.pocket.outbox.entries.first?.decision?.isApproval == false)
+    }
+
+    @Test("what the gate could not name can't be approved away from it")
+    func held() async throws {
+        let phone = try await phone(PocketMac.Proposal(
+            id: "i-1", kind: "calendar.delete", payload: #"{"args":{"eventUid":"e-1"},"kind":"calendar.delete"}"#))
+        let waiting = try await phone.waiting("i-1")
+        #expect(waiting.approval != nil)
+        await #expect(throws: PocketOutbox.Problem.unreadable) { try await phone.pocket.approve(waiting) }
+        try await phone.pocket.outbox.turnDown(waiting)
+        #expect(phone.pocket.outbox.isDecided("i-1"))
     }
 
     @Test("what can't be shown in full can't be approved, and a forward needs its email first")
