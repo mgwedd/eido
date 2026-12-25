@@ -97,7 +97,8 @@ export function openSteps(feature: SetupFeature): StepAt[] {
 
 /**
  * Where the person is. `within` is what they are working through: "you" for what the Mac says
- * needs them, "later" for what they left, or one feature. `key` is the step on screen, or null for the list.
+ * needs them, "later" for what they left, or one feature. `key` is the step on screen, or null for
+ * the list.
  */
 export type Position = {
   within: string

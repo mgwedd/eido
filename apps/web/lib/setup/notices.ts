@@ -19,8 +19,8 @@ const worthALine = (steps: readonly StepAt[]): readonly StepAt[] =>
 
 /**
  * At most one line, the one that matters most: what stops eido, how an update ended, what it
- * changed for this person, what is broken, what is new, what is left to set up. Null when all is well. Leave
- * out what could not be read; a card says that better.
+ * changed for this person, what is broken, what is new, what is left to set up. Null when all is
+ * well. Leave out what could not be read; a card says that better.
  */
 export function notices(
   setup: GateSetup | undefined,
