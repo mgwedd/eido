@@ -5,7 +5,11 @@ import {
   datesOnEarth,
   dueEverywhere,
   endedBy,
+  EVENT_RUNS_A_DAY,
+  FIRST_ZONE,
   isCalendarDate,
+  LAST_ZONE,
+  localInstant,
   localParts,
   parseSlot,
   runsOn,
@@ -34,15 +38,17 @@ import type { MessagesReader } from "../messages/reader-client"
 import { messagesSendRefusal } from "../messages/refusal"
 import { isExecuting } from "../phone/approvals"
 import type { ForbiddenReason, Policy } from "../policy"
+import { restoredLately } from "../restored"
 import { atomically } from "../transaction"
+import { stepsHash } from "./behind"
 import {
+  hasProposed,
   lapseEarlier,
   newestDate,
   otherRunsSince,
   proposedFor,
   recordProposed,
   routineRequestKey,
-  stepsHash,
 } from "./record"
 import { verifiedRoutines } from "./table"
 import { emailOf, todoOf } from "./words"
@@ -53,8 +59,6 @@ import { emailOf, todoOf } from "./words"
 // eido's own: a routine has no access of its own.
 
 const DAY_MS = 86_400_000
-/** The most runs of one routine that mail or a bill can start in a day. */
-export const EVENT_RUNS_PER_DAY = 20
 
 export type RoutineRunState = {
   db: DatabaseSync
@@ -108,18 +112,25 @@ function factsOf(
   }
 }
 
+/** Why a run is none that this routine could ever have, or undefined. */
+function kindProblem(routine: GateRoutine, slot: string): Refused | undefined {
+  const run = parseSlot(slot)
+  const date = run.type === "time" ? run.date : run.type === "bill" && run.due
+  if (typeof date === "string" && !isCalendarDate(date))
+    return refused("invalid", "the run has no real date")
+  return run.type === routine.when.type
+    ? undefined
+    : refused("stopped", "the routine is no longer started this way")
+}
+
 /** The step a run may propose, or why it has none. */
 function stepOf(
   routine: GateRoutine,
   slot: string,
   at: number
 ): { ok: true; step: ChangeStep } | Refused {
-  const run = parseSlot(slot)
-  const date = run.type === "time" ? run.date : run.type === "bill" && run.due
-  if (typeof date === "string" && !isCalendarDate(date))
-    return refused("invalid", "the run has no real date")
-  if (run.type !== routine.when.type)
-    return refused("stopped", "the routine is no longer started this way")
+  const problem = kindProblem(routine, slot)
+  if (problem !== undefined) return problem
   const step = routine.steps[at]
   if (step === undefined)
     return refused("stopped", "the routine no longer has this step")
@@ -138,11 +149,11 @@ function dateProblem(
 ): Refused | undefined {
   if (!runsOn(when, date))
     return refused("stopped", "the routine does not run on this date")
-  if (date > datesOnEarth(now).latest)
-    return refused("invalid", "this date has not come anywhere yet")
-  // `since` is an instant, and the owner may have been a day behind or ahead of UTC then.
-  if (date < addDays(since.slice(0, 10), -1))
-    return refused("stopped", "the routine was turned on after this date")
+  // The gate does not know the owner's zone, so the time counts where it comes first or last.
+  if (localInstant(date, when.time, FIRST_ZONE) > now)
+    return refused("invalid", "this time has not come anywhere yet")
+  if (localInstant(date, when.time, LAST_ZONE) < new Date(since))
+    return refused("stopped", "the routine was turned on after this time")
   const passed = [
     newestDate(db, routine.id, now),
     dueEverywhere(when, now),
@@ -165,6 +176,25 @@ function billProblem(
     : undefined
 }
 
+/** Why a run is none that the routine has now, or undefined. */
+function slotProblem(
+  db: DatabaseSync,
+  held: GateRoutineInForce,
+  slot: string,
+  now: Date
+): Refused | undefined {
+  const { when } = held.routine
+  const run = parseSlot(slot)
+  return (
+    kindProblem(held.routine, slot) ??
+    (when.type === "time" && run.type === "time"
+      ? dateProblem(db, held, when, run.date, now)
+      : when.type === "bill" && run.type === "bill"
+        ? billProblem(when, run.due, now)
+        : undefined)
+  )
+}
+
 /** The step to propose as the routines stand now, or why there is none. */
 function planOf(
   db: DatabaseSync,
@@ -177,34 +207,28 @@ function planOf(
   )
   if (held === undefined)
     return refused("stopped", "no such routine is turned on")
-  const { routine, since } = held
-  const { when } = routine
+  const { routine, endsSince } = held
   if (!routine.on) return refused("stopped", "the routine is paused")
   const run = parseSlot(slot)
   // An event has no date, so its routine has ended once the last date is past everywhere.
   const date = run.type === "time" ? run.date : datesOnEarth(now).earliest
   // Only runs that proposed something are known here. Core counts them all, and it alone knows
   // when a mail ended the routine.
-  const runs = otherRunsSince(db, routineId, slot, new Date(since))
+  const runs = otherRunsSince(db, routineId, slot, new Date(endsSince))
   if (endedBy(routine, { date, runs }) !== undefined)
     return refused("stopped", "the routine has ended")
+  const problem = slotProblem(db, held, slot, now)
+  if (problem !== undefined) return problem
   const found = stepOf(routine, slot, at)
   if (!found.ok) return found
-  const problem =
-    when.type === "time"
-      ? dateProblem(db, held, when, date, now)
-      : when.type === "bill" && run.type === "bill"
-        ? billProblem(when, run.due, now)
-        : undefined
-  if (problem !== undefined) return problem
+  const dayAgo = new Date(now.getTime() - DAY_MS)
   if (
-    when.type !== "time" &&
-    otherRunsSince(db, routineId, slot, new Date(now.getTime() - DAY_MS)) >=
-      EVENT_RUNS_PER_DAY
+    run.type !== "time" &&
+    otherRunsSince(db, routineId, slot, dayAgo, now) >= EVENT_RUNS_A_DAY
   )
     return refused(
       "limit",
-      `the routine ran ${String(EVENT_RUNS_PER_DAY)} times in a day`
+      `the routine ran ${String(EVENT_RUNS_A_DAY)} times in a day`
     )
   return { ok: true, routine, step: found.step }
 }
@@ -212,7 +236,9 @@ function planOf(
 /**
  * The change a step makes, for `propose`. The owner's words come from the step alone. What the
  * model wrote comes from core. That waits for the owner whatever the rules say, and so does every
- * email: a routine takes only a tap to save, so it must never be what lets one go.
+ * email: a routine takes only a tap to save, so it must never be what lets one go. For a day after
+ * a restore everything does: a run from after the backup may have done the step already, and
+ * nothing here would know.
  */
 async function inputOf(
   gate: RoutineRunState,
@@ -227,6 +253,7 @@ async function inputOf(
     ...(request.injection === undefined
       ? {}
       : { injection: request.injection }),
+    ...(restoredLately(gate.db, now) ? { waits: true as const } : {}),
   }
   if (step.do === "write") {
     if (request.intent === undefined)
@@ -262,7 +289,7 @@ async function inputOf(
   if (from === undefined)
     return refused("account", "there is no account to send this from now")
   const intent = emailOf(step, facts, from)
-  // The executor sends only what reads back as signed, so the owner is not asked for less.
+  // The executor sends only what reads back as approved, so the owner is not asked for less.
   if (from.connector === GMAIL_CONNECTOR && !(await gmailSendsExactly(intent)))
     return refused("failed", "Gmail would not send this exactly as written")
   return { ok: true, input: { ...about, intent, origin: "task", waits: true } }
@@ -487,7 +514,9 @@ export async function checkStep(
 
 /**
  * `POST /routines/:id/alert`, once its body is checked: one alert for each run and kind, with
- * nothing in it. That a run has something to show alerts only when the owner asked for it.
+ * nothing in it, and only for a run the routine has now. That a run has something to show alerts
+ * only when the owner asked for it. Of one that proposed something the owner also hears that the
+ * rest did not run when they paused or changed the routine meanwhile.
  */
 export function alertRun(
   gate: RoutineRunState,
@@ -502,21 +531,30 @@ export function alertRun(
     )
     if (held === undefined)
       return refused("stopped", "no such routine is turned on")
+    const problem = held.routine.on
+      ? slotProblem(db, held, slot, now)
+      : refused("stopped", "the routine is paused")
+    if (
+      problem !== undefined &&
+      (about === "result" || !hasProposed(db, routineId, slot))
+    )
+      return problem
     if (about === "result" && !held.routine.alert)
       return refused("stopped", "the routine now shows its result quietly")
     const told = Number(
       db
         .prepare(
-          "SELECT COUNT(*) AS n FROM routine_alerts WHERE routine_id = ? AND about = ? AND at > ? AND slot <> ?"
+          "SELECT COUNT(*) AS n FROM routine_alerts WHERE routine_id = ? AND about = ? AND at > ? AND at <= ? AND slot <> ?"
         )
         .get(
           routineId,
           about,
           new Date(now.getTime() - DAY_MS).toISOString(),
+          now.toISOString(),
           slot
         )?.["n"]
     )
-    if (told >= EVENT_RUNS_PER_DAY)
+    if (told >= EVENT_RUNS_A_DAY)
       return refused("limit", "the routine alerted too often in a day")
     const { changes } = db
       .prepare(

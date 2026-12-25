@@ -17,14 +17,13 @@ import { invalid, jsonBody } from "../phone/shared"
 import { routineProposals } from "./record"
 import { alertRun, checkStep, proposeStep } from "./run"
 import type { BadIntent, Refused, RoutineRunState } from "./run"
+import { RoutinesStale, saveRoutines } from "./save"
 import { declineSuggested, suggestedRoutines } from "./suggestions"
 import {
   routinesHash,
   RoutinesInvalid,
-  RoutinesStale,
   routinesState,
   RoutinesUnverified,
-  saveRoutines,
   verifiedRoutines,
 } from "./table"
 import { wordsProblem } from "./words"

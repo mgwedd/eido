@@ -7,6 +7,8 @@ import { hashCanonicalString, canonicalize } from "./canonical"
 // them: one assistant never meets another's.
 
 export type RequestKey = {
+  /** Whose it is where that is not the party that proposes: a routine's steps have keys of their own. */
+  of?: string
   key: string
   /** A hash of what was asked for, so a key that comes back for something else is refused. */
   call: string
@@ -28,13 +30,13 @@ export function callHash(asked: unknown): string {
 export function findRequestKey(
   db: DatabaseSync,
   party: string,
-  { key, call }: RequestKey
+  { of = party, key, call }: RequestKey
 ): { intentId: string } | "other" | undefined {
   const row = db
     .prepare(
       "SELECT call_hash, intent_id FROM request_keys WHERE party = ? AND key = ?"
     )
-    .get(party, key)
+    .get(of, key)
   if (row === undefined) return undefined
   return row["call_hash"] === call
     ? { intentId: String(row["intent_id"]) }
@@ -45,10 +47,10 @@ export function findRequestKey(
 export function bindRequestKey(
   db: DatabaseSync,
   party: string,
-  { key, call }: RequestKey,
+  { of = party, key, call }: RequestKey,
   intentId: string
 ): void {
   db.prepare(
     "INSERT INTO request_keys (party, key, call_hash, intent_id) VALUES (?, ?, ?, ?)"
-  ).run(party, key, call, intentId)
+  ).run(of, key, call, intentId)
 }

@@ -11,13 +11,21 @@ import { EIDO } from "../decisions/places"
 import { decidePending, intentSummary, lastReason, latestOf } from "../intents"
 import { findRequestKey } from "../request-keys"
 import type { RequestKey } from "../request-keys"
+import { proposedBehind, stepsHash } from "./behind"
+import type { Proposed } from "./behind"
 
 // What routines proposed (ADR 0026): one row for each step of a run that became an intent. It is
 // what makes a step propose once, what an approval's card is told about the routine behind it, and
 // what a routine still has waiting when it runs again, changes or goes.
 
 /** One step of one run. */
-export type RoutineStepKey = { routineId: string; slot: string; step: number }
+type RoutineStepKey = { routineId: string; slot: string; step: number }
+
+/**
+ * Whose the request keys of the steps are: no party's, so that no key that core or an assistant
+ * chooses names one. A party's id holds no space.
+ */
+const STEP_KEYS = "routine steps"
 
 /** The request key of a step of a run (`request-keys.ts`): asked for twice, it is the same proposal. */
 export function routineRequestKey({
@@ -26,12 +34,8 @@ export function routineRequestKey({
   step,
 }: RoutineStepKey): RequestKey {
   const call = payloadHash({ routineId, slot, step })
-  return { key: `routine:${call.slice(0, 56)}`, call }
+  return { of: STEP_KEYS, key: call, call }
 }
-
-/** What a routine's waiting changes were made by: other steps, and they no longer stand. */
-export const stepsHash = (routine: GateRoutine): string =>
-  payloadHash(routine.steps)
 
 /** The intent this step of this run proposed, with the hash of the steps it came from, or undefined. */
 export function proposedFor(
@@ -93,58 +97,39 @@ export function newestDate(
   return typeof slot === "string" ? slot : undefined
 }
 
-/** How many runs of this routine other than `slot` proposed something since `since`. */
+/** Whether this run of a routine proposed anything. */
+export const hasProposed = (
+  db: DatabaseSync,
+  routineId: string,
+  slot: string
+): boolean =>
+  db
+    .prepare("SELECT 1 FROM routine_intents WHERE routine_id = ? AND slot = ?")
+    .get(routineId, slot) !== undefined
+
+/**
+ * How many runs of this routine other than `slot` proposed something since `since`: all of them, or
+ * those up to `until`, which leaves out what was proposed while the clock was ahead.
+ */
 export function otherRunsSince(
   db: DatabaseSync,
   routineId: string,
   slot: string,
-  since: Date
+  since: Date,
+  until?: Date
 ): number {
   return Number(
     db
       .prepare(
-        "SELECT COUNT(DISTINCT slot) AS runs FROM routine_intents WHERE routine_id = ? AND slot <> ? AND at >= ?"
+        "SELECT COUNT(DISTINCT slot) AS runs FROM routine_intents WHERE routine_id = ? AND slot <> ? AND at >= ? AND at <= coalesce(?, at)"
       )
-      .get(routineId, slot, since.toISOString())?.["runs"]
+      .get(
+        routineId,
+        slot,
+        since.toISOString(),
+        until?.toISOString() ?? null
+      )?.["runs"]
   )
-}
-
-type Proposed = {
-  place: number
-  routineId: string
-  name: string
-  step: number
-  subject: string | null
-  stepsHash: string
-}
-
-/** What a routine proposed that this intent is, or is an edit of. */
-function proposedBehind(
-  db: DatabaseSync,
-  intentId: string
-): Proposed | undefined {
-  const row = db
-    .prepare(
-      `WITH RECURSIVE made (id) AS (
-         SELECT ? UNION
-         SELECT coalesce(i.edited_from, r.original_id) FROM made m
-         JOIN intents i ON i.id = m.id
-         LEFT JOIN altered_resends r ON r.intent_id = i.id
-         WHERE coalesce(i.edited_from, r.original_id) IS NOT NULL)
-       SELECT p.rowid AS place, p.routine_id, p.name, p.step, p.subject, p.steps_hash
-       FROM made m JOIN routine_intents p ON p.intent_id = m.id`
-    )
-    .get(intentId)
-  return row === undefined
-    ? undefined
-    : {
-        place: Number(row["place"]),
-        routineId: String(row["routine_id"]),
-        name: String(row["name"]),
-        step: Number(row["step"]),
-        subject: typeof row["subject"] === "string" ? row["subject"] : null,
-        stepsHash: String(row["steps_hash"]),
-      }
 }
 
 /** Lets go of every waiting change of a routine that `ends` picks, the owner's edits included. */

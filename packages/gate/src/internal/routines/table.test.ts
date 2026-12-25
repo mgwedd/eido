@@ -16,13 +16,8 @@ import {
   routineGate,
 } from "./routine-gate.test-support"
 import type { RoutineGate } from "./routine-gate.test-support"
-import {
-  routinesHash,
-  RoutinesInvalid,
-  RoutinesStale,
-  routinesState,
-  saveRoutines,
-} from "./table"
+import { RoutinesStale, saveRoutines } from "./save"
+import { routinesHash, RoutinesInvalid, routinesState } from "./table"
 
 const NOW = "2027-01-20T14:00:00.000Z"
 
