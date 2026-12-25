@@ -50,7 +50,7 @@ export function checkpointFacts(db: DatabaseSync): Fact[] {
   ]
 }
 
-/** The log is read from end to end at start and by the Activity page, never for this. */
+/** The log is read from end to end at start and by the activity card, never for this. */
 export const activityFacts = (seen: Pick<Seen, "chain">): Fact[] => [
   fact(
     "activity.chain",
