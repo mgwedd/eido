@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
+import { NEWEST_CONTROL_ROW } from "./control-checkpoint"
 import { openControlDb } from "./control-db"
 import { MAIL_OPS, auditRows, manifest } from "./test-fixtures"
 
@@ -30,7 +31,7 @@ describe("openControlDb", () => {
     { timeout: DISK_TIMEOUT_MS },
     () => {
       const db = openControlDb(tempPath())
-      expect(version(db)).toBe(36)
+      expect(version(db)).toBe(37)
       const connectorColumns = db
         .prepare("PRAGMA table_info(connectors)")
         .all()
@@ -71,7 +72,7 @@ describe("openControlDb", () => {
       )
       first.close()
       const second = openControlDb(path) // re-running migration 1 would throw "table already exists"
-      expect(version(second)).toBe(36)
+      expect(version(second)).toBe(37)
       expect(
         second.prepare("SELECT COUNT(*) AS n FROM audit_log").get()?.["n"]
       ).toBe(1)
@@ -103,7 +104,7 @@ describe("openControlDb", () => {
 
   it("works with :memory:", () => {
     const db = openControlDb(":memory:")
-    expect(version(db)).toBe(36)
+    expect(version(db)).toBe(37)
     db.close()
   })
 
@@ -163,7 +164,7 @@ describe("openControlDb", () => {
       legacy.close()
 
       const upgraded = openControlDb(path)
-      expect(version(upgraded)).toBe(36)
+      expect(version(upgraded)).toBe(37)
       expect(
         upgraded
           .prepare(
@@ -189,4 +190,23 @@ describe("openControlDb", () => {
       upgraded.close()
     }
   )
+
+  it("answers what the gate asks the log most from an index, not by reading the log", () => {
+    const db = openControlDb(tempPath())
+    const plan = (sql: string, ...values: string[]) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...values)
+        .map((row) => String(row["detail"]))
+    // An edit of CONTROL_ACTIONS needs a migration that builds `audit_log_control` again.
+    expect(plan(NEWEST_CONTROL_ROW)).toEqual([
+      "SCAN audit_log USING INDEX audit_log_control",
+    ])
+    expect(
+      plan("SELECT action FROM audit_log WHERE target = ?", "mail")
+    ).toEqual([
+      "SEARCH audit_log USING COVERING INDEX audit_log_target (target=?)",
+    ])
+    db.close()
+  })
 })
