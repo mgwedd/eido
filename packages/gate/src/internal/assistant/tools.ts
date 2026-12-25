@@ -49,10 +49,10 @@ import {
 import { stepRules } from "../decisions/step-rules"
 import type { Reply } from "../http"
 import {
+  expireAllLapsed,
   intentStatus,
   pendingByKind,
   propose,
-  remoteIntentStatus,
 } from "../intents"
 import type { StepTold } from "../intents"
 import { THINGS_CONNECTOR } from "../things/things-routes"
@@ -87,6 +87,7 @@ import {
   showItem,
 } from "./shown"
 import type { Shown } from "./shown"
+import { proposalStatus, repeatedAnswer } from "./request-key"
 import { NOT_FOR_YOU } from "./types"
 import type { AccessNow, AssistantContext, ToolResult } from "./types"
 import { MAX_PENDING_ASKS } from "./work"
@@ -1023,7 +1024,7 @@ async function proposeEventUpdate(
       modifiedAt: event.modifiedAt,
     },
     context,
-    { unseen: true }
+    { unseen: true, eventStart: event.start }
   )
 }
 
@@ -1279,10 +1280,17 @@ async function proposal(
   {
     unseen = false,
     within = [],
-  }: { unseen?: boolean; within?: readonly string[] } = {}
+    eventStart,
+  }: {
+    unseen?: boolean
+    within?: readonly string[]
+    /** When the event it changes begins as it stands. */
+    eventStart?: string
+  } = {}
 ): Promise<ToolResult> {
   const act = actIn(context, KIND_ACCESS[kind].area, within)
   if (act === 0) return NOT_FOR_YOU
+  const { requestKey } = context
   const result = propose(context.db, context.policy, {
     intent: { kind, args: intentArgs },
     origin: "reactive",
@@ -1292,7 +1300,16 @@ async function proposal(
       : {}),
     ...(unseen ? { apart: true as const } : {}),
     rationale: proposedBy(context.party),
+    ...(requestKey === undefined ? {} : { requestKey }),
+    ...(eventStart === undefined ? {} : { eventStart }),
   })
+  // The same call sent twice at once: the other one stored it first.
+  const repeated =
+    requestKey !== undefined &&
+    (result.ok ? result.repeated === true : result.code === "key_reused")
+      ? repeatedAnswer(context, requestKey)
+      : undefined
+  if (repeated !== undefined) return repeated
   if (!result.ok) {
     if (result.code !== "invalid_payload") return NOT_FOR_YOU
     return unseen ? FIXED_EVENT : refusedAs(result.errors[0] ?? result.code)
@@ -1722,7 +1739,13 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     readOnly: true,
     run: (args, context) => {
       onlyKeys(args, [])
-      const pending = pendingByKind(context.db, toldBy(context))
+      expireAllLapsed(context.db, context.now())
+      const pending = pendingByKind(
+        context.db,
+        context.now(),
+        context.party,
+        toldBy(context)
+      )
       return Promise.resolve({
         outcome: "ok",
         value: {
@@ -1742,7 +1765,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     areas: "status",
     title: "Proposal status",
     description:
-      "What became of proposals you made, by proposalId: pending (waits for the owner), approved (not finished), executed, rejected or failed, with a reason code when there is one. edited means the owner changed it before deciding; the state is the changed one's. An id this connector did not propose reads as unknown. No content.",
+      "What became of proposals you made, by proposalId: pending (waits for the owner), approved (not finished), executed, rejected, failed or lapsed, with a reason code when there is one. A proposal lapses when the owner does not decide it in time: a reply after two days or once anyone writes in the conversation, a calendar change once the event begins, other email after a week, anything else after two weeks. Nothing was done then. lapsesAt says when one that waits will lapse on its own, except for a change to an event that is there already. edited means the owner changed it before deciding; the state is the changed one's. An id this connector did not propose reads as unknown. No content.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1767,9 +1790,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         value: {
           proposals: ids.map((proposalId) => ({
             proposalId,
-            ...(remoteIntentStatus(context.db, proposalId, context.party) ?? {
-              state: "unknown",
-            }),
+            ...(proposalStatus(context, proposalId) ?? { state: "unknown" }),
           })),
         },
       })

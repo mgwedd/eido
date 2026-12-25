@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRequestKey",
+  "description": "A name the caller makes up for one proposal before its first try. The gate stores it with the proposal, so the same request sent again with the same key returns that proposal as it is now and never makes a second one.",
+  "type": "string",
+  "minLength": 8,
+  "maxLength": 64,
+  "pattern": "^[A-Za-z0-9._:-]+$"
+}

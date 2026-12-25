@@ -26,6 +26,8 @@ import { openRules } from "./assistant/rules.test-support"
 import { append, verifyChain } from "./audit"
 import { verifyBatchApproval } from "./batch-approval"
 import { canonicalize, payloadHash } from "./canonical"
+import { COPY_MARK } from "./control-db"
+import { settleRestored } from "./restored"
 import { createExecutor } from "./executor"
 import type { UpstreamWriter, WriteRequest } from "./executor"
 import type { FileHelper } from "./files/file-helper"
@@ -110,7 +112,7 @@ beforeEach(async () => {
     inverse: () => null,
   }
   const executor = () => createExecutor(s.db, [writer], transport, helper)
-  at = new Date("2030-01-01T12:00:00Z")
+  at = new Date()
   state = {
     db: s.db,
     policy: s.policy,
@@ -811,6 +813,16 @@ describe("never a second send", () => {
     expect((await view(id)).resend).toBe("available")
   })
 
+  it("offers nothing that was stopped before the database was put back from a backup", async () => {
+    const id = await altered()
+    expect((await view(id)).resend).toBe("available")
+    s.db.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
+    expect(settleRestored(s.db)).toBe(0)
+    cookie = await signIn(s, handler)
+    expect((await view(id)).resend).toBe("may_have_run")
+    expect((await resend(id)).status).toBe(409)
+  })
+
   it("offers nothing when the same email was asked for again since", async () => {
     const id = await altered()
     proposed()
@@ -1020,7 +1032,9 @@ describe("never a second send", () => {
       reason: "hash_mismatch",
     })
     const { intentId } = await resent(id)
-    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
+    expect(remoteIntentStatus(s.db, id, "claude")).toMatchObject({
+      state: "pending",
+    })
     expect(
       propose(s.db, s.policy, {
         intent: email(),

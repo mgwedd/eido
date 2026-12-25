@@ -40,12 +40,15 @@ import { draftDiscarded } from "./draft-discard"
 import { executionReceipt } from "./executor"
 import type { ExecutionResult } from "./executor"
 import {
+  expireAllLapsed,
   intentHistory,
   intentSummary,
+  lapsedIntent,
   pendingCount,
   pendingIntents,
   propose,
 } from "./intents"
+import { callHash } from "./request-keys"
 import type { Policy } from "./policy"
 import { settingsDataRoute } from "./settings-routes"
 import type { Clock } from "./sessions"
@@ -199,7 +202,28 @@ async function proposeRoute(
     ...(proposal.sensitivity === undefined
       ? {}
       : { sensitivity: proposal.sensitivity }),
+    ...(proposal.requestKey === undefined
+      ? {}
+      : {
+          requestKey: {
+            key: proposal.requestKey,
+            call: callHash({
+              intent: proposal.intent,
+              origin: proposal.origin,
+            }),
+          },
+        }),
   })
+  if (result.ok && result.repeated === true) {
+    const lapsed = lapsedIntent(gate.db, result.intentId)
+    const stored: GateProposeResult = {
+      id: result.intentId,
+      tier: result.tier,
+      state: result.state,
+      ...(lapsed === undefined ? {} : { reason: lapsed.reason }),
+    }
+    return { status: 200, body: stored }
+  }
   if (result.ok) {
     if (result.state === "pending") gate.notifyPending?.()
     if (result.tier === "auto" && execute !== undefined) {
@@ -219,6 +243,8 @@ async function proposeRoute(
     }
     return { status: 422, body: refusal }
   }
+  if (result.code === "key_reused")
+    return apiError(409, "key_reused", result.errors[0] ?? result.code)
   if (result.code === "closed")
     return apiError(403, "forbidden", result.errors[0] ?? result.code)
   const refused: GateProposeResult = {
@@ -458,6 +484,7 @@ function readRoute(request: GateRequest, gate: GateState): Reply | undefined {
     if (query.length !== 1 || query[0]?.join("=") !== "state=pending") {
       return undefined
     }
+    expireAllLapsed(gate.db, Date.now())
     const list: GatePendingIntentList = {
       intents: pendingIntents(gate.db),
       total: pendingCount(gate.db),

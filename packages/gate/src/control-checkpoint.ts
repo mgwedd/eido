@@ -6,6 +6,7 @@ import {
   inspectControlCheckpoint,
 } from "./internal/control-checkpoint"
 import type { ControlStore } from "./internal/control-checkpoint"
+import { settleRestored } from "./internal/restored"
 import { KeychainControlStore } from "./internal/vault/keychain-checkpoint"
 import { CONTROL_DB_FILE, CONTROL_LOCK_FILE } from "./main"
 
@@ -55,6 +56,9 @@ export async function controlCheckpointCli(
   const store = cli.store ?? new KeychainControlStore({ path: keychainPath })
   const db = openControlDb(join(dataDir, CONTROL_DB_FILE))
   try {
+    // As the gate does: until then the file is marked as one from a backup, and a gate started
+    // beside this would drop the log it is writing.
+    settleRestored(db)
     if (command === "status") {
       const report = inspectControlCheckpoint(db, store)
       output.out(`Control checkpoint: ${report.state}`)

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { goToUnlock } from "@/components/approval-parts"
+import { isOver } from "@/lib/approval/sign"
 import {
   approvalText,
   differenceText,
@@ -144,8 +145,7 @@ export function useReplies(
       })
     }
     if (load.code === "unauthenticated") return goToUnlock()
-    if (load.code === "already_decided")
-      return decided(waiter, { intentId, kind })
+    if (isOver(load.code)) return decided(waiter, { intentId, kind })
     setPhase(waiter, {
       step: "unread",
       intentId,
@@ -188,7 +188,7 @@ export function useReplies(
       })
     const { code, held } = outcome
     if (code === "unauthenticated") return goToUnlock()
-    if (code === "already_decided") return decided(waiter, { intentId, kind })
+    if (isOver(code)) return decided(waiter, { intentId, kind })
     const note = approvalText(code, NOTHING_SENT)
     setPhase(
       waiter,
@@ -338,8 +338,7 @@ export function useReplies(
           return setPhase(waiter, { ...WRITE, over: intentId })
         }
         if (result.error.code === "unauthenticated") return goToUnlock()
-        if (result.error.code === "already_decided")
-          return decided(waiter, intent)
+        if (isOver(result.error.code)) return decided(waiter, intent)
         const note = "It was not discarded. Try again."
         setPhase(
           waiter,
