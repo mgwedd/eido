@@ -133,8 +133,9 @@ describe("what a version brings", () => {
     [OLD]: { "whats-new/a.json": news("Old") },
     [NEW]: {
       "whats-new/a.json": news("Old"),
-      "whats-new/b.json": news("Second"),
-      "whats-new/c.json": news("Third\u202e"),
+      "whats-new/2026-12-24-80-b.json": news("Older"),
+      "whats-new/2026-12-25-20-a.json": news("Second\u202e"),
+      "whats-new/2026-12-25-10-b.json": news("First"),
       "whats-new/d.json": '{"title":"No text"}',
       "whats-new/e.json": "{",
       "whats-new/f.json": news("x".repeat(9_000)),
@@ -145,10 +146,11 @@ describe("what a version brings", () => {
     },
   })
 
-  it("shows only news the running version does not have, checked, newest name first", async () => {
+  it("shows only news the running version does not have, checked, newest day first and then by number", async () => {
     expect((await newsBetween(source, OLD, NEW)).map((n) => n.title)).toEqual([
-      "Third",
+      "First",
       "Second",
+      "Older",
     ])
     expect(await newsBetween(source, NEW, OLD)).toEqual([])
   })

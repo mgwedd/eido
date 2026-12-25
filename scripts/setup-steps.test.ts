@@ -132,15 +132,16 @@ describe("noteProblem", () => {
   const problem = (name: string, value: unknown) =>
     noteProblem(name, JSON.stringify(value))
 
-  test("takes a dated note that fits the schema", () => {
-    expect(problem("2026-12-24-faster-mail.json", note)).toBeUndefined()
+  test("takes a dated and numbered note that fits the schema", () => {
+    expect(problem("2026-12-24-10-faster-mail.json", note)).toBeUndefined()
   })
 
   test("refuses another name, another shape, broken JSON and dashes", () => {
-    const name = "2026-12-24-faster.json"
+    const name = "2026-12-24-10-faster.json"
     expect(problem("faster.json", note)).toMatch(/^faster\.json: name it/)
+    expect(problem("2026-12-24-faster.json", note)).toMatch(/: name it/)
     expect(problem(name, { ...note, kind: "big" })).toMatch(
-      /^2026-12-24-faster\.json: .*kind/
+      /^2026-12-24-10-faster\.json: .*kind/
     )
     expect(noteProblem(name, "{")).toBe(`${name}: not JSON`)
     expect(problem(name, { ...note, text: "Fast — very." })).toBe(
@@ -177,7 +178,7 @@ describe("the repo", () => {
     })
     expect(problemsIn(root, [])).toEqual([
       "steps.json is not what the setup declares now; run: pnpm check:setup-steps --write",
-      "notes.txt: name it <year>-<month>-<day>-<words>.json",
+      "notes.txt: name it <year>-<month>-<day>-<two digits>-<words>.json",
     ])
     expect(
       problemsIn(repoWith({ "whats-new/steps.json": "[]\n" }), [])
