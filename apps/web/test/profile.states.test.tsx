@@ -43,7 +43,7 @@ describeStates("Profile", [
     state: "gate unreachable (data store down)",
     render: body({ status: "unreachable" }),
     role: "alert",
-    message: "Could not reach the data store.",
+    message: "Couldn't load your profile.",
   },
   {
     state: "no entities",

@@ -108,7 +108,7 @@ private struct CleanCheckNote: View {
                 text: problem == .offline
                     ? "Can't reach your Mac, and only your Mac can find what is private. Your text is still here."
                     : "Your Mac could not check this text. Your text is still here.",
-                action: ("Try again", { model.checkAgain() }))
+                action: ("Retry", { model.checkAgain() }))
         } else if model.isChecking {
             HStack(spacing: 10) {
                 ProgressView()

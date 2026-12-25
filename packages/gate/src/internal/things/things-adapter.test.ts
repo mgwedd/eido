@@ -84,6 +84,27 @@ describe("ThingsReads adapter", () => {
     expect(item?.name).toBe("Sample Project")
   })
 
+  test("getItem finds nothing where a separator in the text moved the parts of a row", async () => {
+    const adapterFor = (todo: string, project: string) =>
+      createThingsReads((script) =>
+        Promise.resolve(script === "get-todo" ? todo : project)
+      )
+    for (const cut of [FIELD_SEPARATOR, RECORD_SEPARATOR]) {
+      const text = `Some${cut}notes`
+      expect(
+        await adapterFor(sampleTodoRow.replace("Some notes", text), "").getItem(
+          "todo-1"
+        )
+      ).toBeNull()
+      expect(
+        await adapterFor(
+          "",
+          sampleProjectRow.replace("Proj notes", text)
+        ).getItem("proj-1")
+      ).toBeNull()
+    }
+  })
+
   test("getItem returns null when not found as to-do or project", async () => {
     const runner: ThingsScriptRunner = () => Promise.resolve("")
     const adapter = createThingsReads(runner)

@@ -5,12 +5,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import type { GateApprovalAbout, GatePrepareApproval } from "@eido/schemas"
 import { QueueView } from "../components/queue-view"
-import {
-  heldBecause,
-  saysMore,
-  warnsAnew,
-  withoutNotes,
-} from "../lib/approval/about"
+import { heldBecause, saysMore, warnsAnew } from "../lib/approval/about"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -215,7 +210,7 @@ describe("what the gate says beside a payload", () => {
     await settle()
     expect(signApproval).not.toHaveBeenCalled()
 
-    act(() => button("Try again").click())
+    act(() => button("Retry").click())
     await settle()
     expect(slot("approval-about")).toContain("Slip 22")
     expect(button("Move to trash").disabled).toBe(false)
@@ -236,62 +231,46 @@ describe("what the gate says beside a payload", () => {
     expect(button("Complete").disabled).toBe(false)
   })
 
-  test("a warning comes first beside the button, and the fold does not say it again", async () => {
+  test("a warning comes first beside the button, before what is only said", async () => {
     const warning = "examp1e.com looks like example.com, which you know."
+    const told = "Each guest gets the whole event by email."
+    await show(
+      preparedAs(
+        "calendar.edit",
+        { eventUid: "event-1", guests: ["billing@examp1e.com"] },
+        {
+          version: 1,
+          event: { now: NOW, sent: NOW },
+          notes: [
+            { text: told, warns: false },
+            { text: warning, warns: true },
+          ],
+        }
+      )
+    )
+    expect(slot("approval-notes")).toBe(`Warning: ${warning}${told}`)
+    // What is so of every changed event is not said beside what is so of this one.
+    expect(slot("why")).toBe("")
+  })
+
+  test("each warning of the gate's note is marked once, and nothing is said twice", async () => {
+    const sent = "This same email was already sent once."
     const link = "It has a link in it."
     await show(
       preparedAs(
         "email.send",
-        { to: ["billing@examp1e.com"], subject: "Fees", body: "Hi" },
-        {
-          version: 1,
-          notes: [
-            { text: link, warns: false },
-            { text: warning, warns: true },
-          ],
-        },
-        { rationale: `Proposed by Claude. ${link}`, rationaleFrom: "gate" }
-      )
-    )
-    expect(slot("approval-notes")).toBe(warning + link)
-    expect(
-      withoutNotes(`Proposed by Claude. ${link}`, {
-        version: 1,
-        notes: [{ text: link, warns: false }],
-      })
-    ).toBe("Proposed by Claude.")
-  })
-
-  test("the gate's warning is marked once: in its note, or beside the button where it warns there", async () => {
-    const warning = "This same email was already sent once."
-    const card = (about?: GateApprovalAbout) =>
-      preparedAs(
-        "email.send",
         { to: ["ada@example.com"], subject: "Fees", body: "Hi" },
-        about,
+        undefined,
         {
           party: "claude",
-          rationale: `Proposed by Claude. ${warning}`,
+          rationale: `Proposed by Claude. ${link} ${sent}`,
           rationaleFrom: "gate",
-          warning,
+          warnings: [sent],
         }
       )
-    await show(card())
-    expect(slot("warning")).toBe(`Warning: ${warning}`)
-    expect(slot("why")).toBe(`Proposed by Claude.Warning: ${warning}`)
-    document.body.innerHTML = ""
-
-    await show(card({ version: 1, notes: [{ text: warning, warns: true }] }))
-    expect(slot("approval-notes")).toBe(warning)
-    expect(slot("why")).toBe("Proposed by Claude.")
-    document.body.innerHTML = ""
-
-    // Another warning beside the button marks none in the note, which still says all of it.
-    const other = "examp1e.com looks like example.com, which you know."
-    await show(card({ version: 1, notes: [{ text: other, warns: true }] }))
-    expect(slot("approval-notes")).toBe(other)
-    expect(slot("warning")).toBe("")
-    expect(slot("why")).toBe(`Proposed by Claude. ${warning}`)
+    )
+    expect(slot("why")).toBe(`Proposed by Claude. ${link}Warning: ${sent}`)
+    expect(slot("approval-notes")).toBe("")
   })
 })
 
@@ -321,9 +300,20 @@ describe("when Approve waits for the gate", () => {
     expect(saysMore(said)).toBe(true)
     expect(saysMore(said, structuredClone(said))).toBe(false)
     expect(saysMore({ kind: "calendar.delete" })).toBe(true)
-    const warned = { kind: "email.send", warning: "It was sent before." }
+    const warned = { kind: "email.send", warnings: ["It was sent before."] }
     expect(saysMore(warned)).toBe(true)
     expect(saysMore(warned, { ...warned })).toBe(false)
-    expect(warnsAnew(warned, { ...warned, warning: "Another one." })).toBe(true)
+    expect(warnsAnew(warned, { ...warned, warnings: ["Another one."] })).toBe(
+      true
+    )
+    expect(
+      warnsAnew(
+        {
+          kind: "calendar.create",
+          about: { version: 1, notes: [{ text: "Alike.", warns: true }] },
+        },
+        { kind: "calendar.create" }
+      )
+    ).toBe(true)
   })
 })

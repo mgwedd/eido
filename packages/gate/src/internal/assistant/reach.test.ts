@@ -76,6 +76,7 @@ describe("what the owner's session can do", () => {
   it("lists the routes this file is about", () => {
     expect(CONTROL_ROUTES.map(({ path }) => path)).toEqual(
       expect.arrayContaining([
+        "/access/prepare/tools",
         "/access/complete",
         "/access/close",
         "/control/narrow",

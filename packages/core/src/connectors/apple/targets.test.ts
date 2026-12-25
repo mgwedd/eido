@@ -31,6 +31,7 @@ describe("loadAppleTargets", () => {
     expect(targets).toEqual({
       calendars: [{ id: "c1", title: "Personal" }],
       reminderLists: [{ id: "l1", title: "Tasks" }],
+      unread: [],
     })
   })
 
@@ -70,6 +71,7 @@ describe("loadAppleTargets", () => {
     const targets = await loadAppleTargets({ client: c, want: both })
     expect(targets.calendars).toEqual([])
     expect(targets.reminderLists).toEqual([{ id: "l1", title: "l1" }])
+    expect(targets.unread).toEqual(["calendar"])
   })
 
   test("caps the count, cuts long titles and collapses whitespace", async () => {

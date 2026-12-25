@@ -120,6 +120,7 @@ describe("the access routes", () => {
   it.each([
     ["GET", "/access"],
     ["POST", "/access/prepare"],
+    ["POST", "/access/prepare/tools"],
     ["POST", "/access/complete"],
     ["POST", "/access/close"],
     ["POST", "/access/close/drops"],
@@ -274,6 +275,7 @@ describe("closing over the routes", () => {
 
   it.each([
     ["/access/prepare", {}],
+    ["/access/prepare/tools", {}],
     ["/access/complete", {}],
     ["/access/close", {}],
     ["/access/close/drops", {}],
@@ -588,7 +590,23 @@ describe("what the screen says beside the rules", () => {
     const first = await view()
     expect(first.off).toEqual(["calendar_events", "reply_tracking"])
     expect(first.stopped).toBeUndefined()
-    expect(viewOf(await sign(email(20), first.hash)).off).toBeUndefined()
+    const told = (rules: GateAccessRules, replaces = first.hash) =>
+      call("POST", "/access/prepare/tools", { rules, replaces })
+    expect(await told(email(20))).toMatchObject({
+      status: 200,
+      body: { tools: ["reply_tracking"] },
+    })
+    // Asking changes nothing, and is refused for what a signature would be refused.
+    expect(await view()).toEqual(first)
+    expect(refused(await told(email(20), "0".repeat(64)))).toEqual([
+      409,
+      "stale",
+    ])
+    const signed = viewOf(await sign(email(20), first.hash))
+    expect(signed.off).toBeUndefined()
+    expect(await told(email(45), signed.hash)).toMatchObject({
+      body: { tools: [] },
+    })
   })
 })
 

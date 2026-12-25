@@ -11,7 +11,6 @@ import {
 } from "../bridge/calendar"
 import type { CalendarIntent, CalendarTracker } from "../bridge/calendar"
 import type { OutgoingMail, ProtonBridge } from "../bridge/bridge"
-import { hashCanonicalString } from "../canonical"
 import { propose, transition } from "../intents"
 import type { ProposeInput } from "../intents"
 import { mailSummary } from "../mail-summary"
@@ -88,7 +87,7 @@ function gate(...connectors: string[]) {
     return proposed.intentId
   }
   const about = (id: string, sources: AboutSources, waitMs?: number) =>
-    aboutApproval(fixture, sources, id, {
+    aboutApproval(fixture.db, sources, id, {
       now: NOW,
       ...(waitMs === undefined ? {} : { waitMs }),
     })
@@ -423,7 +422,7 @@ describe("what the gate says of who a change reaches", () => {
     expect(await g.about(right, {})).toBeUndefined()
   })
 
-  it("says beside the button why an assistant's email waits, and judges it again after an edit", async () => {
+  it("leaves an assistant's email to the gate's own note, which warns of all that is in it", async () => {
     const g = known()
     signedAccess(g.db, mailRules(1, { allow: ["example.com"] }))
     const handler = phoneHandler({
@@ -433,11 +432,10 @@ describe("what the gate says of who a change reaches", () => {
       now: () => NOW,
     })
     const cookie = await signIn(g, handler)
-    const LINK = { text: "It has a link in it.", warns: false }
-    const id = g.waiting(
-      letter({ subject: "Plans", body: "See https://example.com/x" }),
-      { party: "claude", rationale: "Proposed by Claude." }
-    )
+    const id = g.waiting(letter({ to: ["billing@examp1e.com"] }), {
+      party: "claude",
+      rationale: "Proposed by Claude.",
+    })
     const read = async (path: string, body: unknown = {}) => {
       const reply = await call(handler, path, cookie, "POST", body)
       const parsed = validateGatePrepareApproval(reply.body)
@@ -445,28 +443,27 @@ describe("what the gate says of who a change reaches", () => {
       return parsed.value
     }
     const first = await read(`/approvals/${id}/nonce`)
-    expect(first.about?.notes).toEqual([LINK])
-    expect(first.rationale).toBe(`Proposed by Claude. ${LINK.text}`)
-    // Beside the payload, never in it.
-    expect(first.payloadHash).toBe(hashCanonicalString(first.payload))
-    expect(first.payload).not.toContain(LINK.text)
+    expect(first.about).toBeUndefined()
+    const LOOKALIKE =
+      "Someone it goes to has a domain that looks like another one you know."
+    expect(first.warnings).toContain(LOOKALIKE)
+    expect(first.rationale).toContain(LOOKALIKE)
 
-    const typo = await read(`/approvals/${id}/edit`, {
-      intent: letter({ subject: "Plan", body: "See https://example.com/x" }),
+    const right = await read(`/approvals/${id}/edit`, {
+      intent: letter({ subject: "Plan" }),
     })
-    expect(typo.about?.notes).toEqual([LINK])
-    expect(typo.rationale).toBe(`Proposed by Claude. ${LINK.text}`)
+    expect(right.about).toBeUndefined()
+    expect(right.warnings).toBeUndefined()
 
-    // Its earlier wordings are this same email, not others the owner turned down.
-    const clean = await read(`/approvals/${typo.intentId}/edit`, {
-      intent: letter({ subject: "Plan", body: "See you there" }),
+    // That an event's guest looks like someone else is said nowhere but here, whoever asks.
+    signedAccess(g.db, {
+      ...mailRules(1),
+      lines: [{ party: "claude", thing: "area:calendar", act: 1 }],
     })
-    expect(clean.about).toBeUndefined()
-    expect(clean.rationale).toBe("Proposed by Claude.")
-
-    const alike = await read(`/approvals/${clean.intentId}/edit`, {
-      intent: letter({ to: ["billing@examp1e.com"], subject: "Plan" }),
+    const event = g.waiting(edit({ guests: [ADA, "billing@examp1e.com"] }), {
+      party: "claude",
     })
-    expect(alike.about?.notes?.[0]).toEqual(ALIKE)
+    const about = await g.about(event, { calendar: g.tracker })
+    expect(about?.notes?.[0]).toEqual(ALIKE)
   })
 })

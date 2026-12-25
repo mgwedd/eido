@@ -2,13 +2,13 @@ import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiDocumentList,
   validateCoreApiDocumentType,
-  validateGatePendingIntentList,
   validateGateProposeResult,
   type CoreApiDocumentList,
   type CoreApiDocumentType,
   type CoreApiDocumentTypeRequest,
   type DocumentTypeLabel,
 } from "@eido/schemas"
+import { loadQueue } from "@/lib/queue/api"
 
 export type DocumentItem = CoreApiDocumentList["documents"][number]
 
@@ -24,7 +24,7 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   messages: "Messages",
   drive: "Google Drive",
   "proton-drive": "Proton Drive",
-  files: "Files",
+  files: "Folders",
   upload: "Uploads",
   "apple-eventkit": "Apple Calendar",
   things: "Things",
@@ -40,6 +40,7 @@ const TYPE_LABELS: Readonly<Record<string, string>> = {
   "application/x-eido-calendar-event": "Event",
   "application/x-eido-message": "Text message",
   "application/x-eido-proton-skipped": "Email, not read",
+  "application/x-eido-mail-not-read": "Email, not read",
   "message/rfc822": "Email",
   "application/pdf": "PDF",
 }
@@ -70,7 +71,10 @@ export function formatDocumentDate(isoString: string): string {
 
 /** The source a document came from; a file that came with an email says so. */
 export function formatDocumentSource(source: string, mime: string): string {
-  if (mime !== "message/rfc822") {
+  if (
+    mime !== "message/rfc822" &&
+    mime !== "application/x-eido-mail-not-read"
+  ) {
     if (source === "gmail") return "Gmail attachment"
     if (source === "proton") return "Proton attachment"
   }
@@ -211,7 +215,7 @@ export function parseFileLocation(
 
 export type ProposeTrashResult = { ok: true; intentId: string } | { ok: false }
 
-/** Proposes moving a local file to Eido Trash (file.delete intent). */
+/** Proposes moving a local file to eido trash (file.delete intent). */
 export async function proposeMoveToTrash(
   root: string,
   path: string,
@@ -248,30 +252,16 @@ export async function loadPendingTrashKeys(
   signal?: AbortSignal
 ): Promise<Set<string>> {
   const keys = new Set<string>()
-  try {
-    const response = await tracedFetch("/api/gate/approvals", {
-      cache: "no-store",
-      signal,
-    })
-    if (!response.ok) return keys
-    const parsed = validateGatePendingIntentList(await response.json())
-    if (!parsed.ok) return keys
-    for (const item of parsed.value.intents) {
-      if (item.kind === "file.delete") {
-        if (item.subtitle) {
-          keys.add(item.subtitle)
-          const slash = item.subtitle.indexOf("/")
-          if (slash !== -1) {
-            keys.add(item.subtitle.slice(slash + 1))
-          }
-        }
-        if (item.title && item.title.startsWith("Move to Eido Trash: ")) {
-          keys.add(item.title.replace("Move to Eido Trash: ", ""))
-        }
-      }
+  const queue = await loadQueue(signal)
+  for (const item of queue.ok ? queue.value : []) {
+    if (item.kind !== "file.delete") continue
+    if (item.subtitle) {
+      keys.add(item.subtitle)
+      const slash = item.subtitle.indexOf("/")
+      if (slash !== -1) keys.add(item.subtitle.slice(slash + 1))
     }
-  } catch {
-    // Ignore network error on pending check
+    if (item.title?.startsWith("Move to eido trash: "))
+      keys.add(item.title.replace("Move to eido trash: ", ""))
   }
   return keys
 }

@@ -34,10 +34,8 @@ export type AssistantAskDeps = Pick<
   "db" | "queue" | "budgetTokens"
 > & {
   reader: UnitReader
-  model: Pick<AccessModel, "modelId" | "contextTokens">
-  /** Hears of items whose judgement was not ready in time. */
-  wanted?: Parameters<typeof createAskSources>[0]["wanted"]
-}
+  model: Pick<AccessModel, "modelId">
+} & Pick<Parameters<typeof createAskSources>[0], "wanted" | "stepMs">
 
 export type AssistantAskOptions = {
   /** Aborted when core stops; the ask stops with it. */
@@ -60,7 +58,7 @@ export async function assistantAsk(
   options.signal?.addEventListener("abort", stop, { once: true })
   let material = ""
   let documents: readonly string[] = []
-  const { db, queue, budgetTokens, reader, model, wanted } = deps
+  const { db, queue, budgetTokens, reader, model, wanted, stepMs } = deps
   const sources = createAskSources({
     db,
     reader,
@@ -69,6 +67,7 @@ export async function assistantAsk(
     party,
     signal: controller.signal,
     ...(wanted === undefined ? {} : { wanted }),
+    ...(stepMs === undefined ? {} : { stepMs }),
   })
   const nothing = (
     status: "refused" | "no_match" | "withheld"

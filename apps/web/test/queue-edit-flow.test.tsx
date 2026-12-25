@@ -229,27 +229,38 @@ describe("Edit before approving", () => {
     expect(fieldValue("Message")).toBe("Hello there")
   })
 
-  test("an edited email is read again before it is signed when the gate says something new of it", async () => {
-    const note = "examp1e.com looks like example.com, which you know."
-    await render({
-      status: 200,
-      body: {
-        ...editedPrepared,
-        about: { version: 1, notes: [{ text: note, warns: true }] },
-      },
-    })
-    act(() => {
-      editButton()?.click()
-    })
-    await settle()
-    await type("Subject", "Quote 2")
-    await submit()
-    expect(signApproval).not.toHaveBeenCalled()
-    expect(dialog()).toBeNull()
-    expect(document.body.textContent).toContain(
-      "Edit saved. Read it again before you approve."
-    )
-  })
+  test.each([
+    [
+      "Each guest gets the whole event by email.",
+      false,
+      "Edit saved. Read it again before you approve.",
+    ],
+    [
+      "examp1e.com looks like example.com, which you know.",
+      true,
+      "Edit saved. It has a warning now, so it still waits.",
+    ],
+  ])(
+    "an edit the gate says %j of is read again before it is signed",
+    async (note, warns, said) => {
+      await render({
+        status: 200,
+        body: {
+          ...editedPrepared,
+          about: { version: 1, notes: [{ text: note, warns }] },
+        },
+      })
+      act(() => {
+        editButton()?.click()
+      })
+      await settle()
+      await type("Subject", "Quote 2")
+      await submit()
+      expect(signApproval).not.toHaveBeenCalled()
+      expect(dialog()).toBeNull()
+      expect(document.body.textContent).toContain(said)
+    }
+  )
 
   test("a kind with no designed form has no Edit button", async () => {
     const trash = JSON.stringify({
@@ -339,6 +350,11 @@ describe("Edit before approving", () => {
       await press("e")
       expect(editButton()?.disabled).toBe(strength === null)
       expect(submitButton()?.dataset["strength"] ?? null).toBe(strength)
+      if (kind === "email.draft")
+        for (const place of ["article", "form"])
+          expect(document.querySelector(place)?.textContent).toContain(
+            "Takes effect at once. The draft stays until you delete it in your mail."
+          )
     }
   )
 
@@ -401,7 +417,7 @@ describe("Edit before approving", () => {
       ...editedPrepared,
       rationale: `Proposed. ${LOOKALIKE}`,
       rationaleFrom: "gate",
-      warning: LOOKALIKE,
+      warnings: [LOOKALIKE],
     }
     await render({ status: 200, body: warned })
     await press("e")
@@ -423,7 +439,7 @@ describe("Edit before approving", () => {
     const warned = {
       rationale: `Proposed. ${LOOKALIKE}`,
       rationaleFrom: "gate",
-      warning: LOOKALIKE,
+      warnings: [LOOKALIKE],
     }
     stubbed = warned
     await render({ status: 200, body: { ...editedPrepared, ...warned } })
@@ -434,6 +450,29 @@ describe("Edit before approving", () => {
     await type("Subject", "Quote 2")
     await submit()
     expect(signApproval).toHaveBeenCalledTimes(1)
+  })
+
+  test("signs no edit that brings a second warning beside the one the card showed", async () => {
+    const secret = "The text may hold a password."
+    stubbed = {
+      rationale: `Proposed. ${LOOKALIKE}`,
+      rationaleFrom: "gate",
+      warnings: [LOOKALIKE],
+    }
+    await render({
+      status: 200,
+      body: {
+        ...editedPrepared,
+        rationale: `Proposed. ${LOOKALIKE} ${secret}`,
+        rationaleFrom: "gate",
+        warnings: [LOOKALIKE, secret],
+      },
+    })
+    await press("e")
+    await type("Subject", "Quote 2")
+    await submit()
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain("It has a warning now")
   })
 
   test("Approve stays off until a value changes", async () => {
@@ -524,13 +563,9 @@ describe("Edit before approving", () => {
     await type("To", "nobody")
     await submit()
     expect(signApproval).not.toHaveBeenCalled()
-    const alert = dialog()?.querySelector('[role="alert"]')
-    expect(alert?.querySelector('[data-slot="alert-title"]')?.textContent).toBe(
-      "eido could not accept this edit."
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "eido could not accept this edit. args.to: must be an address"
     )
-    expect(
-      alert?.querySelector('[data-slot="alert-description"]')?.textContent
-    ).toBe("args.to: must be an address")
   })
 
   test("an unreachable gate keeps the changes, and Retry sends the same values again", async () => {

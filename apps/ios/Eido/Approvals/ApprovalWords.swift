@@ -91,16 +91,6 @@ enum ApprovalWords {
         "sourceIntentId": "Undoes action", "priorLabels": "Labels to restore",
     ]
 
-    /// The mail account's service, or a connector's name as the web app shows it.
-    static func connector(_ name: String) -> String { connectors[name] ?? ApprovalText.line(name) }
-
-    private static let connectors: [String: String] = [
-        "gmail": "Gmail", "proton-mail": "Proton Mail", "drive": "Drive",
-        "proton-calendar": "Proton Calendar (invitations via Bridge)", "simplefin": "SimpleFIN",
-        "files": "Local folders", "things": "Things", "apple-eventkit": "Apple Calendar & Reminders",
-        "messages": "Messages",
-    ]
-
     /// How a kind of hidden instruction is called. One this app does not know keeps its own name.
     static func flagReason(_ reason: String) -> String {
         switch reason {
@@ -122,7 +112,7 @@ enum ApprovalWords {
         case "punycode_domain": "Sender domain is punycode"
         case "mixed_script_domain": "Sender domain mixes scripts"
         case "lookalike_domain": "Sender domain looks like one you write to"
-        case "link_mismatch": "A link's text shows another domain"
+        case "link_mismatch": "A link may not go where it says"
         default: ApprovalText.line(kind)
         }
     }

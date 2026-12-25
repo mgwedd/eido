@@ -22,6 +22,7 @@ import {
 } from "./google-rest"
 import { WriteRefusedError } from "./executor"
 import type { UpstreamResult, WriteRequest, WriteTransport } from "./executor"
+import { readsAsWritten } from "./mail-read-back"
 import {
   neverConnected,
   sendOutcomeUnknown,
@@ -586,12 +587,17 @@ async function sendReplyOrForward(
     const messageId = headerText(parsed, "message-id")
     const priorReferences = referencesText(parsed)
     const references = [priorReferences, messageId].filter(Boolean).join(" ")
-    const composer = new MailComposer({
-      from,
+    const written = {
       to: args.to,
       ...(args.cc === undefined ? {} : { cc: args.cc }),
       subject: prefixedSubject("Re", parsed.subject),
       text: args.body,
+    }
+    if (!(await readsAsWritten(written)))
+      throw new WriteRefusedError("not_as_written")
+    const composer = new MailComposer({
+      from,
+      ...written,
       ...(messageId === undefined ? {} : { inReplyTo: messageId }),
       ...(references === "" ? {} : { references }),
       disableFileAccess: true,
@@ -604,11 +610,16 @@ async function sendReplyOrForward(
     }
   } else {
     const args = checked.value.args
-    const composer = new MailComposer({
-      from,
+    const written = {
       to: args.to,
       subject: prefixedSubject("Fwd", parsed.subject),
       text: args.note ?? "",
+    }
+    if (!(await readsAsWritten(written)))
+      throw new WriteRefusedError("not_as_written")
+    const composer = new MailComposer({
+      from,
+      ...written,
       attachments: [
         {
           filename: "forwarded.eml",

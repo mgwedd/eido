@@ -130,4 +130,19 @@ struct LibraryTextTests {
         #expect(hit.snippet.contains("\u{E000}stern\u{E001}"))
         #expect(try await core.conversation(id: hit.conversationId).turns.count == 2)
     }
+
+    @Test("each source has the one name its connection has on every card", arguments: [
+        ("gmail", "message/rfc822", "Gmail"), ("gmail", "application/pdf", "Gmail attachment"),
+        ("gmail", "application/x-eido-mail-not-read", "Gmail"), ("proton", "application/pdf", "Proton attachment"),
+        ("proton", "message/rfc822", "Proton Mail"), ("drive", "application/pdf", "Google Drive"),
+        ("files", "text/plain", "Folders"), ("upload", "text/plain", "Uploads"), ("fax", "text/plain", "fax"),
+    ])
+    func sources(source: String, mime: String, name: String) {
+        #expect(DocumentText.source(source, mime: mime) == name)
+    }
+
+    @Test("an email that eido could not read says so")
+    func unreadMail() {
+        #expect(DocumentText.kind(type: nil, mime: "application/x-eido-mail-not-read") == "Email, not read")
+    }
 }

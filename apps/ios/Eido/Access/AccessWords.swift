@@ -46,10 +46,10 @@ enum AccessWords {
 
     static func capital(_ words: String) -> String { words.prefix(1).uppercased() + words.dropFirst() }
 
-    /// "a, b and c".
+    /// "a, b and c". One that has an "and" of its own ends the list with it.
     static func list(_ items: [String]) -> String {
         guard items.count > 1, let last = items.last else { return items.first ?? "" }
-        return "\(items.dropLast().joined(separator: ", ")) and \(last)"
+        return "\(items.dropLast().joined(separator: ", "))\(last.contains(" and ") ? ", " : " and ")\(last)"
     }
 
     /// "Email, Texts, Money and 2 more".
@@ -76,7 +76,7 @@ enum AccessWords {
     static func see(_ see: Int, _ area: AccessArea?) -> String {
         switch see {
         case ...0: "nothing"
-        case ...10: area == .calendar ? "only busy times" : "only a count"
+        case ...10: "only a count"
         case ...20: "only who and when"
         case ..<30: about(area)
         case ..<55: "a short summary"
@@ -88,7 +88,7 @@ enum AccessWords {
 
     private static func about(_ area: AccessArea?) -> String {
         switch area {
-        case .texts?: "who, when and a line eido writes about what was said"
+        case .texts?: "who, when and the gist"
         case .docs?, .calendar?, .todos?: "who, when and the title"
         default: "who, when and the subject"
         }
@@ -105,7 +105,7 @@ enum AccessWords {
     private static func unasked(_ party: String, _ area: AccessArea?) -> String? {
         switch (party, area) {
         case ("claude", .email?): "sends without asking to businesses you\u{2019}ve emailed before, and asks for the rest"
-        case ("claude", .todos?): "changes to-dos without asking; you can undo them; reminders still ask"
+        case ("claude", .todos?): "changes to-dos without asking, and asks before it changes a reminder"
         case ("eido", .email?): "drafts, labels, archives and marks read without asking, and asks for the rest"
         case ("eido", .calendar?): "changes events that are only yours without asking, and asks for the rest"
         case ("eido", .docs?): "creates, renames and moves files without asking, and asks for the rest"
@@ -121,7 +121,7 @@ enum AccessWords {
             "At most 10 emails a day, to 5 people each. Links, secrets, and words about money, contracts, taxes, law or health always ask."
         case ("claude", .todos): "What eido did shows the changes together, with one Undo."
         case ("eido", .email), ("eido", .calendar), ("eido", .docs), ("eido", .todos):
-            "What you didn\u{2019}t ask for, or looks private, waits too."
+            "What you didn\u{2019}t ask for, or what looks private, waits too."
         default: nil
         }
     }
@@ -137,11 +137,16 @@ enum AccessWords {
 
     /// Said wherever a signature lets a party outside the Mac have something.
     static func leavesMac(_ who: String) -> String {
-        "What \(who) reads leaves your Mac and can\u{2019}t be taken back. Hiding works well, not perfectly."
+        "What \(who) reads leaves your Mac and can\u{2019}t be taken back. Hiding can miss something."
     }
 
     static func drops(_ count: Int) -> String {
-        count == 1 ? "1 change that waits for you will be dropped." : "\(count) changes that wait for you will be dropped."
+        count == 1 ? "1 change waiting for you will be dropped." : "\(count) changes waiting for you will be dropped."
+    }
+
+    /// "Removes your rules: Garden, Email."
+    static func gone(_ rules: [String]) -> String {
+        "Removes your \(rules.count == 1 ? "rule" : "rules"): \(shortList(rules))."
     }
 }
 
@@ -193,14 +198,14 @@ extension AccessBook {
         if reads {
             said.append(AccessPhrase(text: " gets "))
             said.append(followsReading
-                ? AccessPhrase(text: "as much as it does now", blank: .see, isEmpty: true)
+                ? AccessPhrase(text: "as much as usual", blank: .see, isEmpty: true)
                 : AccessPhrase(text: AccessWords.see(level.see, only), blank: .see))
             said.append(AccessPhrase(text: level.see == 0 && !followsReading ? " from " : " of "))
         } else {
             said.append(AccessPhrase(text: " works on "))
         }
         said.append(Self.areaPhrase(parts))
-        said += Self.aboutPhrases(parts)
+        said += Self.aboutPhrases(parts, in: areas)
         if reads, level.see > 0, !followsReading {
             said.append(AccessPhrase(text: ", with "))
             said.append(level.hide.isEmpty
@@ -212,7 +217,7 @@ extension AccessBook {
         if !acting.isEmpty {
             if isWide, line?.act == nil {
                 said.append(AccessPhrase(text: ", and "))
-                said.append(AccessPhrase(text: "asks as it does now", blank: .act, isEmpty: true))
+                said.append(AccessPhrase(text: "asks as usual", blank: .act, isEmpty: true))
             } else {
                 let words = AccessWords.act(
                     pair.party, acting.count == 1 ? acting.first : nil, level.act, isNamed: parts.isNamed)
@@ -236,14 +241,32 @@ extension AccessBook {
             isEmpty: areas.count == widest.areas.count)
     }
 
-    private static func aboutPhrases(_ parts: AccessParts) -> [AccessPhrase] {
+    private static func aboutPhrases(_ parts: AccessParts, in areas: [AccessArea]) -> [AccessPhrase] {
         if parts.item != nil { return [AccessPhrase(text: ", for this one item only")] }
-        return [
+        var said = [
             AccessPhrase(text: parts.topic == nil ? " about " : " that looks to be about "),
             AccessPhrase(text: parts.topic.map { ApprovalText.line($0.name) } ?? "any topic", blank: .topic, isEmpty: parts.topic == nil),
-            AccessPhrase(text: " from "),
-            AccessPhrase(text: parts.who.map { ApprovalText.line(inSentence($0)) } ?? "anyone", blank: .who, isEmpty: parts.who == nil),
         ]
+        // Nobody sends a to-do, so where nothing has a sender the sentence names none.
+        let hasSenders = areas.isEmpty || areas.contains { $0 == .email || $0 == .texts || $0 == .calendar }
+        if parts.who != nil || hasSenders {
+            said.append(AccessPhrase(text: " from "))
+            said.append(AccessPhrase(
+                text: parts.who.map { ApprovalText.line(inSentence($0)) } ?? "anyone", blank: .who, isEmpty: parts.who == nil))
+        }
+        return said
+    }
+
+    /// "about Garden from Example Nursery", "from email": what a rule is about, in a sentence.
+    func about(_ thing: String) -> String {
+        let parts = self.parts(thing) ?? AccessParts()
+        if parts.item != nil { return "from this one item" }
+        let place = parts.area.map { AccessWords.areas([$0]) } ?? ""
+        if parts.groups.isEmpty { return "from \(place)" }
+        return [
+            parts.topic.map { "about \(ApprovalText.line($0.name))" }, parts.who.map { "from \(ApprovalText.line(Self.inSentence($0)))" },
+            place.isEmpty ? nil : "in \(place)",
+        ].compactMap { $0 }.joined(separator: " ")
     }
 
     /// What a wrong guess does, for a rule about a topic: it is never certain, so the owner sees this
@@ -260,7 +283,7 @@ extension AccessBook {
             return "A wrong guess would show \(name) \(AccessWords.see(level.see, here.area)) of something else."
         }
         if !missed.readsNoMore(than: level) || level.act < missed.act {
-            return "eido can miss one. What it misses follows the rule for the area."
+            return "eido can miss some. Those follow the rule for the area."
         }
         return nil
     }
@@ -303,28 +326,42 @@ enum AccessRows {
             AccessParty.all(in: saved, draft).map { ($0.id, $0.reads) }, uniquingKeysWith: { first, _ in first })
         let whole = changes.filter { $0.thing == $0.area.thing }
         var order: [Key] = []
-        var found: [Key: (change: AccessChange, areas: [AccessArea])] = [:]
+        var found: [Key: [AccessArea]] = [:]
+        func add(_ change: AccessChange, _ words: String) {
+            let key = Key(party: change.party, thing: change.thing, isWider: change.isWider, words: words)
+            if found[key] == nil { order.append(key) }
+            found[key, default: []].append(change.area)
+        }
+        // What opens only on paper: eido has no way to do that there, or to be kept from reading.
+        var onPaper: [AccessChange] = []
         for change in changes {
             let parts = known.parts(change.thing) ?? AccessParts()
-            guard parts.areas.contains(change.area) else { continue }
+            let canRead = reads[change.party] ?? true
             // What only follows its area is told by the area's own line.
             let own = whole.first { $0.party == change.party && $0.area == change.area }
             let follows = Self.follows(change, own)
             let before = follows ? withAct(change.before.level, change.after.level.act) : change.before.level
-            let words = difference(
-                change, isNamed: parts.isNamed, before: before, reads: reads[change.party] ?? true)
-            if words.isEmpty, follows || before.act != change.after.level.act { continue }
-            let key = Key(party: change.party, thing: change.thing, isWider: change.isWider, words: words)
-            if found[key] == nil { order.append(key) }
-            found[key, default: (change: change, areas: [])].areas.append(change.area)
+            let words = difference(change, isNamed: parts.isNamed, before: before, reads: canRead)
+            if !words.isEmpty {
+                add(change, words)
+            } else if change.isWider, !follows || !change.opens.isEmpty {
+                if canRead, change.opens.contains(.see) {
+                    add(change, opening(change, reads: true))
+                } else {
+                    onPaper.append(change)
+                }
+            }
         }
-        return order.compactMap { key in
-            guard let one = found[key] else { return nil }
+        // It is signed all the same, so the rule is told once.
+        let told = Set(order.filter(\.isWider).map { AccessPair(thing: $0.thing, party: $0.party) })
+        for change in onPaper where !told.contains(AccessPair(thing: change.thing, party: change.party)) {
+            add(change, opening(change, reads: reads[change.party] ?? true))
+        }
+        return order.map { key in
             let pair = AccessPair(thing: key.thing, party: key.party)
             return AccessRow(
-                pair: pair, name: known.ruleName(pair, in: one.areas),
-                text: key.words.isEmpty ? forMore(one.change, reads: reads[key.party] ?? true) : key.words,
-                isWider: key.isWider, holdings: known.holdings(key.thing))
+                pair: pair, name: known.ruleName(pair, in: found[key] ?? []), text: key.words, isWider: key.isWider,
+                holdings: known.holdings(key.thing))
         }
     }
 
@@ -338,12 +375,18 @@ enum AccessRows {
         AccessLevel(see: level.see, hide: level.hide, act: act)
     }
 
-    /// Nothing differs for an item this rule alone is about. Another item changes: one that more rules
-    /// speak of, or that a new name or address brings in.
-    private static func forMore(_ change: AccessChange, reads: Bool) -> String {
-        reads
-            ? "\(AccessWords.see(change.after.level.see, change.area)) of more than before"
-            : "\(AccessWords.act(change.party, change.area, change.after.level.act)), for more than before"
+    /// What opens where nothing differs for an item this rule alone is about. Another item changes: one
+    /// that more rules speak of, or that a new name or address brings in.
+    private static func opening(_ change: AccessChange, reads: Bool) -> String {
+        let after = change.after.level
+        if reads, change.opens.contains(.see) {
+            return after.see == 0
+                ? "other rules let more through now" : "\(AccessWords.see(after.see, change.area)) of more than before"
+        }
+        if after.act > AccessKinds.mostAct(change.party, change.area) { return "may do more there once eido can" }
+        return after.act == 0
+            ? "other rules let it do more now"
+            : "\(AccessWords.act(change.party, change.area, after.act)), for more than before"
     }
 
     private static func difference(_ change: AccessChange, isNamed: Bool, before: AccessLevel, reads: Bool) -> String {
@@ -365,7 +408,7 @@ enum AccessRows {
             if now != was {
                 words.append(AccessRows.fromTo(was, now))
             } else if after.see != before.see {
-                words.append(after.see > before.see ? "a longer summary" : "a shorter one")
+                words.append(after.see > before.see ? "a longer summary" : "a shorter summary")
             }
             if before.see > 0, after.see > 0 {
                 let shown = before.hide.subtracting(after.hide), hidden = after.hide.subtracting(before.hide)
@@ -386,10 +429,11 @@ enum AccessRows {
 }
 
 extension AccessBook {
-    /// "Garden in email and documents for Claude".
-    func ruleName(_ pair: AccessPair, in areas: [AccessArea] = []) -> String {
+    /// "Garden in email and documents for Claude". With `isShort`, that it is for Claude goes without saying.
+    func ruleName(_ pair: AccessPair, in areas: [AccessArea] = [], isShort: Bool = false) -> String {
         let isPlaced = parts(pair.thing)?.area != nil
         let place = areas.isEmpty || isPlaced ? "" : " in \(AccessWords.areas(areas))"
+        if isShort, pair.party == "claude" { return "\(name(pair.thing))\(place)" }
         let party = AccessParty.all(in: self).first { $0.id == pair.party }?.name ?? pair.party
         return "\(name(pair.thing))\(place) for \(party)"
     }
@@ -397,7 +441,7 @@ extension AccessBook {
     /// The rules of these that `next` no longer has, by name.
     func gone(in next: AccessBook) -> [String] {
         let kept = Set(next.lines.map(\.pair))
-        return lines.filter { !kept.contains($0.pair) }.map { ruleName($0.pair) }
+        return lines.filter { !kept.contains($0.pair) }.map { ruleName($0.pair, isShort: true) }
     }
 
     var dialStop: AccessDial? {
@@ -407,19 +451,23 @@ extension AccessBook {
 }
 
 extension AccessOffer {
+    /// Nothing gets through today, which the head of its list says.
+    var isClosed: Bool { party != "eido" && before.see <= 0 }
+
     /// The offer as short as its difference from today.
     var row: (name: String, text: String) {
         let reads = party != "eido"
-        let words = AccessRows.difference(party: party, area: area, before: before, after: after, reads: reads)
+        let difference = AccessRows.difference(party: party, area: area, before: before, after: after, reads: reads)
+        let words = isClosed ? difference.replacingOccurrences(of: AccessRows.fromTo("nothing", ""), with: "") : difference
         // A summary of the mail is also what eido answers from, and who wrote is who is owed a reply.
         var more: [String] = []
         if reads, area == .email {
-            if before.see < 30, after.see >= 30 { more.append("answers its questions") }
-            if before.see < 11, after.see >= 11 { more.append("says who\u{2019}s owed a reply") }
+            if before.see < 30, after.see >= 30 { more.append("ask eido questions") }
+            if before.see < 11, after.see >= 11 { more.append("see who is owed a reply") }
         }
         return (
             name: party == "claude" ? AccessWords.area(area) : "\(AccessWords.area(area)) for eido",
-            text: more.isEmpty ? words : "\(words). eido also \(more.joined(separator: " and "))")
+            text: [words, more.isEmpty ? "" : "can \(more.joined(separator: " and "))"].filter { !$0.isEmpty }.joined(separator: "; "))
     }
 }
 
@@ -435,31 +483,50 @@ enum AccessLeftovers {
         return parts.isEmpty ? nil : "Claude can\u{2019}t \(parts.joined(separator: " or ")) until you let it."
     }
 
-    /// What signing these rules switches on again beside what they open, because a signature ends what
-    /// the owner had switched off before there were rules. One whose area gives nothing stays off.
-    static func backOn(_ off: [String], with book: AccessBook) -> String? {
-        let back = off.filter { name in
-            guard let tool = tools[name], let area = tool.area else { return true }
-            let level = book.decision(AccessPair(thing: area.thing, party: "claude"), in: area).level
-            return (name.hasPrefix("propose_") ? level.act : level.see) > 0
-        }.map { tools[$0]?.words ?? $0.replacingOccurrences(of: "_", with: " ") }
-        return back.isEmpty ? nil : "Also back on, though you had switched it off: \(back.joined(separator: ", "))."
+    /// What the owner could switch off before there were rules, in words. No one can add to the list any
+    /// more: the gate only reads that old setting.
+    static func tool(_ name: String) -> String { tools[name] ?? name.replacingOccurrences(of: "_", with: " ") }
+
+    private static let tools = [
+        "approvals_waiting": "seeing what waits for you", "proposal_status": "seeing how a change ended",
+        "connector_health": "seeing which apps work", "reply_tracking": "seeing who is owed a reply",
+        "ask_local": "asking eido questions", "things_list": "seeing to-do lists",
+        "things_due": "seeing to-dos that are due", "things_todo": "seeing one to-do",
+        "things_projects": "seeing projects", "things_areas_tags": "seeing to-do areas and tags",
+        "reminders_list": "seeing reminders", "calendar_busy": "seeing busy times", "calendar_events": "seeing events",
+        "calendar_list": "seeing which calendars you have", "propose_email": "writing email",
+        "propose_things_todo": "adding to-dos", "propose_things_schedule": "scheduling to-dos",
+        "propose_things_complete": "completing to-dos", "propose_things_update": "changing to-dos",
+        "propose_things_cancel": "cancelling to-dos", "propose_things_project": "adding projects",
+        "propose_reminder": "adding reminders", "propose_reminder_complete": "completing reminders",
+        "propose_calendar_event": "adding events", "propose_calendar_event_update": "changing events",
+    ]
+}
+
+/// What a signature switches on again that the owner had switched off before there were rules. Only the
+/// gate can say it, since it is what offers those tools, and until it has, nothing is signed.
+enum AccessSwitches: Equatable, Sendable {
+    case known([String])
+    /// The rules could not be checked, so nobody can say which were off.
+    case unnamed
+    case asking
+    case failed
+
+    static let nothing = AccessSwitches.known([])
+
+    var isKnown: Bool {
+        switch self {
+        case .known, .unnamed: true
+        case .asking, .failed: false
+        }
     }
 
-    private static let tools: [String: (words: String, area: AccessArea?)] = [
-        "approvals_waiting": ("what waits for you", nil), "proposal_status": ("how a change ended", nil),
-        "connector_health": ("which apps work", nil), "reply_tracking": ("who is owed a reply", .email),
-        "ask_local": ("questions to eido", nil), "look": ("looking things up", nil),
-        "things_list": ("to-do lists", .todos), "things_due": ("to-dos that are due", .todos),
-        "things_todo": ("one to-do", .todos), "things_projects": ("projects", .todos),
-        "things_areas_tags": ("tags", .todos), "reminders_list": ("reminders", .todos),
-        "calendar_busy": ("busy times", .calendar), "calendar_events": ("events", .calendar),
-        "calendar_list": ("calendars", .calendar), "propose_email": ("writing email", .email),
-        "propose_things_todo": ("adding to-dos", .todos), "propose_things_schedule": ("scheduling to-dos", .todos),
-        "propose_things_complete": ("completing to-dos", .todos), "propose_things_update": ("changing to-dos", .todos),
-        "propose_things_cancel": ("cancelling to-dos", .todos), "propose_things_project": ("adding projects", .todos),
-        "propose_reminder": ("adding reminders", .todos), "propose_reminder_complete": ("completing reminders", .todos),
-        "propose_calendar_event": ("adding events", .calendar),
-        "propose_calendar_event_update": ("changing events", .calendar),
-    ]
+    /// "Switches on what you had off: writing email." Nil when nothing was, or it is not known yet.
+    var words: String? {
+        switch self {
+        case .unnamed: "Switches on anything you had off."
+        case .known(let tools) where !tools.isEmpty: "Switches on what you had off: \(tools.joined(separator: ", "))."
+        default: nil
+        }
+    }
 }

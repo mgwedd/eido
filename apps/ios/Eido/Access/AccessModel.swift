@@ -92,8 +92,6 @@ struct AccessPlan: Equatable, Sendable {
     let gone: [String]
     /// The parties outside the Mac that it lets have more, by name.
     let outside: String?
-    /// What signing switches on again beside this.
-    let backOn: String?
     /// It ends what still runs from a setting older than the rules.
     let endsCarried: Bool
     /// Something opens, or the Mac says so, so it takes Face ID. Closing never does.
@@ -111,13 +109,12 @@ struct AccessPlan: Equatable, Sendable {
         groups = AccessGroupChange.all(in: book, over: sheet)
         // Who a group stands for is signed too, whatever it does.
         needsFace = comparison.opens || !sheet.isVerified || book.groups != sheet.book.groups
-        isUnclear = comparison.opens && rows.filter(\.isWider).isEmpty
+        isUnclear = comparison.opens && opens.isEmpty && groups.isEmpty
         let from = sheet.book.dialStop?.name, to = book.dialStop?.name
         dial = sheet.isVerified && from != to ? "\(from ?? "") to \(to ?? "")" : nil
         let wider = Set(rows.filter(\.isWider).map(\.pair.party))
         let names = AccessParty.all(in: book).filter { !$0.isOnMac && wider.contains($0.id) }.map(\.name)
         outside = names.isEmpty ? nil : AccessWords.list(names)
-        backOn = needsFace ? AccessLeftovers.backOn(sheet.off, with: book) : nil
         // A signature ends it, and so does any closing about to-dos.
         let todos = AccessPair(thing: AccessArea.todos.thing, party: "claude")
         endsCarried = !sheet.carried.isEmpty
@@ -144,6 +141,8 @@ final class AccessModel {
     private(set) var plan: AccessPlan?
     /// How many waiting changes the plan lets go of, once the gate said so.
     private(set) var drops = 0
+    /// What signing the plan switches on again. Nothing is signed before this is known.
+    private(set) var switches = AccessSwitches.nothing
     private(set) var isSaving = false
     private(set) var note: Note?
 
@@ -211,6 +210,37 @@ final class AccessModel {
         drops = 0
         base = sheet.hash
         plan = book == sheet.book ? nil : AccessPlan(book, over: sheet)
+        switches = switchesToAsk(over: sheet)
+    }
+
+    /// Only an owner who had switched something off and has signed no rules yet has anything to be told.
+    private func switchesToAsk(over sheet: AccessSheet) -> AccessSwitches {
+        guard plan?.needsFace == true else { return .nothing }
+        if !sheet.isVerified { return .unnamed }
+        return sheet.off.isEmpty ? .nothing : .asking
+    }
+
+    /// All that the gate has to say of the plan before the press.
+    func ask() async {
+        await countDrops()
+        await askSwitches()
+    }
+
+    /// Which tools the owner had switched off come back when exactly these rules are signed. Nothing is
+    /// changed.
+    func askSwitches() async {
+        guard let plan, let sheet, base == sheet.hash, switches == .asking || switches == .failed else { return }
+        struct Answer: Decodable, Sendable { let tools: [String] }
+        switches = .asking
+        do {
+            let answer: Answer = try await session.gate.api.post(
+                "\(Self.path)/prepare/tools", body: Self.value(plan.book, over: sheet))
+            if self.plan == plan { switches = .known(answer.tools.map(AccessLeftovers.tool)) }
+        } catch {
+            guard self.plan == plan else { return }
+            switches = .failed
+            await session.check(after: ControlProblem(error))
+        }
     }
 
     func discard() {
@@ -241,7 +271,7 @@ final class AccessModel {
     /// Puts the plan in force. True once the Mac said so.
     @discardableResult
     func save() async -> Bool {
-        guard let plan, let sheet, !isSaving, base == sheet.hash, !plan.isUnclear else { return false }
+        guard let plan, let sheet, !isSaving, base == sheet.hash, !plan.isUnclear, switches.isKnown else { return false }
         let value = Self.value(plan.book, over: sheet)
         isSaving = true
         note = nil
@@ -318,6 +348,7 @@ final class AccessModel {
             return await lookUp()
         case .refused("opens_access"):
             plan?.mustBeSigned()
+            if let sheet { switches = switchesToAsk(over: sheet) }
             note = Note(text: "This opens something after all, so it needs \(Biometry.here.name). Nothing was changed.", isProblem: true)
         case .refused("stale"):
             plan = nil

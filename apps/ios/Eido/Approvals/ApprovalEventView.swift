@@ -67,7 +67,7 @@ struct ApprovalEventView: View {
         .font(.subheadline)
         .foregroundStyle(Palette.muted)
         if loader.problem != nil {
-            Button("Try again") { Task { await loader.refresh() } }.buttonStyle(.outline)
+            Button("Retry") { Task { await loader.refresh() } }.buttonStyle(.outline)
         }
     }
 

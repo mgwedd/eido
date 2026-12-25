@@ -180,20 +180,50 @@ struct AccessModelTests {
         await t.model.countDrops()
         #expect(t.model.drops == 4)
         let plan = try #require(t.model.plan)
-        #expect(AccessPlanView.after(plan, drops: 4).contains("4 changes that wait for you will be dropped."))
+        #expect(AccessPlanView.after(plan, drops: 4, switches: t.model.switches).contains("4 changes waiting for you will be dropped."))
     }
 
-    @Test("signing says what it switches on again and what it ends")
+    @Test("nothing is signed before the gate has said what that switches on again")
     func leftovers() async throws {
         let t = try Self()
         t.gate.answers("GET /api/gate/access", Self.view(
             more: #","off":["calendar_events","propose_email"],"carried":[{"kind":"things.add_todo","act":2}]"#))
         await t.model.loader.refresh()
+        t.takesSigned()
         try t.turn(4)
         let plan = try #require(t.model.plan)
-        #expect(plan.backOn == "Also back on, though you had switched it off: events, writing email.")
         #expect(plan.endsCarried)
         #expect(AccessPlanView.button(plan) == "Allow")
+        #expect(t.model.switches == .asking)
+        #expect(await !t.model.save())
+
+        t.gate.answers("POST /api/gate/access/prepare/tools", 503, #"{"error":{"code":"unavailable","message":"No."}}"#)
+        await t.model.ask()
+        #expect(t.model.switches == .failed)
+        #expect(await !t.model.save())
+        #expect(t.signer.signCount == 0)
+
+        t.gate.answers("POST /api/gate/access/prepare/tools") { body in
+            #expect(body["replaces"] as? String == Self.first)
+            #expect((body["rules"] as? [String: Any])?["dial"] as? Int == 4)
+            return (200, #"{"tools":["calendar_events","propose_email"]}"#)
+        }
+        await t.model.askSwitches()
+        #expect(AccessPlanView.after(plan, drops: 0, switches: t.model.switches)
+            .contains("Switches on what you had off: seeing events, writing email."))
+        #expect(await t.model.save())
+        #expect(t.gate.accepted == ["access-rules"])
+    }
+
+    @Test("closing asks nothing of what was switched off, since only a signature brings it back")
+    func closesWithToolsOff() async throws {
+        let t = try Self()
+        t.gate.answers("GET /api/gate/access", Self.view(more: #","off":["propose_email"]"#))
+        await t.model.loader.refresh()
+        try t.turn(2)
+        await t.model.ask()
+        #expect(t.model.switches == .nothing)
+        #expect(!t.gate.asked.contains("POST /api/gate/access/prepare/tools"))
     }
 
     @Test("rules that failed their check are signed whatever the change is")
@@ -203,6 +233,40 @@ struct AccessModelTests {
         await t.model.loader.refresh()
         try t.turn(2)
         #expect(t.model.plan?.needsFace == true)
+        #expect(t.model.switches.words == "Switches on anything you had off.")
+    }
+
+    @Test("the words of a change say what goes, and that nothing changes only when nothing does")
+    func words() async throws {
+        let t = try Self()
+        await t.model.loader.refresh()
+        var book = try #require(t.model.book)
+        book.lines = []
+        t.model.edit(book)
+        let plan = try #require(t.model.plan)
+        #expect(AccessPlanView.after(plan, drops: 0, switches: .nothing).first == "Removes your rule: Money.")
+        #expect(AccessWords.gone(["Garden", "Email", "Texts", "Money"]) == "Removes your rules: Garden, Email, Texts and 1 more.")
+        book = try #require(t.model.sheet?.book)
+        book.groups = [AccessGroup(id: "ada", kind: .person, name: "Ada", match: ["ada@example.com"], about: "", areas: [])]
+        t.model.edit(book)
+        let new = try #require(t.model.plan)
+        #expect(AccessPlanView.after(new, drops: 0, switches: .nothing) == ["Nothing changes for anyone."])
+        #expect(!new.isUnclear)
+    }
+
+    @Test("the button that closes a rule says what it takes away")
+    func stopTitles() throws {
+        let ada = AccessGroup(id: "ada", kind: .person, name: "Ada", match: ["ada@example.com"], about: "", areas: [])
+        let trip = AccessGroup(id: "trip", kind: .topic, name: "Trip", match: [], about: "", areas: [.email])
+        let book = AccessBook(edition: 1, dial: 0, groups: [ada, trip], lines: [])
+        let eido = try #require(AccessParty.known.first), claude = try #require(AccessParty.known.last)
+        let title = { (thing: String, party: AccessParty) in AccessRuleView.stopTitle(book, thing, party) }
+        #expect(title("area:email", claude) == "Stop all email for Claude")
+        #expect(title("area:calendar", claude) == "Stop the whole calendar for Claude")
+        #expect(title("area:todos", eido) == "Stop eido changing to-dos")
+        #expect(title("group:email/trip+ada", claude) == "Stop everything about Trip from Ada in email for Claude")
+        #expect(title("group:ada", eido) == "Stop eido changing anything from Ada")
+        #expect(title("item:docs:one", claude) == "Stop this item for Claude")
     }
 
     @Test("rules from a newer eido, and an eido without rules, are said and not guessed")
@@ -318,7 +382,7 @@ struct AccessModelTests {
         #expect(model.shownThing(in: book) == "group:marina")
         let pair = AccessPair(thing: "group:marina", party: "claude")
         #expect(book.sentence(pair, in: .email).map(\.text).joined()
-            == "Claude gets every word of email and texts about any topic from Harbor Marina, with account numbers hidden, and asks as it does now.")
+            == "Claude gets every word of email and texts about any topic from Harbor Marina, with account numbers hidden, and asks as usual.")
         model.edit(book.stopping(pair, carried: false))
         #expect(model.plan?.needsFace == false)
         #expect(await model.save())

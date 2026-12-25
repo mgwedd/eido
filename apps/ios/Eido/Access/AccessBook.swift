@@ -249,11 +249,11 @@ struct AccessDial: Equatable, Sendable {
         AccessDial(name: "Privacy gateway", says: "Almost nothing gets through.", parties: ["claude": [
             .email: count, .texts: .nothing, .money: .nothing, .docs: .nothing, .calendar: count, .todos: level(15, most, 1),
         ]]),
-        AccessDial(name: "Guarded", says: "Who, when and what about. You approve each change.", parties: ["claude": [
+        AccessDial(name: "Guarded", says: "Who, when and what it\u{2019}s about. You approve each change.", parties: ["claude": [
             .email: level(25, most, 1), .texts: count, .money: count, .docs: level(25, most, 0),
             .calendar: level(25, most, 1), .todos: level(100, some, 1),
         ]]),
-        AccessDial(name: "Balanced", says: "Short summaries, private details out.", parties: ["claude": [
+        AccessDial(name: "Balanced", says: "Short summaries, private details hidden. To-dos change without asking.", parties: ["claude": [
             .email: level(45, most, 1), .texts: level(25, most, 0), .money: level(25, most, 0), .docs: level(45, most, 0),
             .calendar: level(80, some, 1), .todos: level(100, some, 2),
         ]]),
@@ -261,7 +261,7 @@ struct AccessDial: Equatable, Sendable {
             .email: level(80, some, 2), .texts: level(45, most, 0), .money: level(80, some, 0), .docs: level(80, some, 0),
             .calendar: level(100, some, 1), .todos: level(100, some, 2),
         ]]),
-        AccessDial(name: "Relay", says: "Word for word. Codes stay hidden.", parties: ["claude": [
+        AccessDial(name: "Relay", says: "Every word but passwords, codes and account numbers.", parties: ["claude": [
             .email: level(100, few, 2), .texts: level(100, few, 0), .money: level(100, few, 0), .docs: level(100, few, 0),
             .calendar: level(100, few, 1), .todos: level(100, few, 2),
         ]]),

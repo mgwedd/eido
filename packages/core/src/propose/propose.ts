@@ -10,6 +10,7 @@ import {
 } from "../connectors/apple-calendar/sync"
 import { loadAppleTargets } from "../connectors/apple/targets"
 import type {
+  AppleApp,
   AppleTargets,
   AppleTargetsRequest,
 } from "../connectors/apple/targets"
@@ -211,6 +212,10 @@ export const PART_FAILED = "part_failed"
 function intentTitle(intent: Intent): string | undefined {
   return "title" in intent.args ? intent.args.title || undefined : undefined
 }
+
+/** The reason of a request that came to nothing while an app it needed could not be read. */
+const unreadReason = (apps: ReadonlySet<AppleApp>): string =>
+  `${[...apps].sort().join("_and_")}_unread`
 
 /** Every intent kind as a write verb, so `selectTools` picks the kinds a request may propose. */
 const INTENT_TOOLS: ToolDef[] = INTENT_KINDS.map((name) => ({
@@ -512,7 +517,7 @@ async function run(
           text: request.text,
           now: deps.now?.() ?? new Date(),
         })
-      : { reminders: [], matched: 0, ambiguous: false }
+      : { reminders: [], matched: 0, ambiguous: false, unread: false }
   const reminders = listedReminders.ambiguous
     ? { reminders: [], matched: 0 }
     : listedReminders
@@ -533,11 +538,15 @@ async function run(
     )
   const appleTargets =
     deps.apple === undefined || !(wantsEvent || wantsList)
-      ? { calendars: [], reminderLists: [] }
+      ? { calendars: [], reminderLists: [], unread: [] }
       : await loadAppleTargets({
           ...deps.apple,
           want: { calendars: wantsEvent, reminderLists: wantsList },
         })
+  const unread = new Set<AppleApp>([
+    ...appleTargets.unread,
+    ...(listedReminders.unread ? (["reminders"] as const) : []),
+  ])
   const kinds = picked.filter(
     (k) =>
       !(todos.todos.length === 0 && ID_DEPENDENT_THINGS_KINDS.has(k)) &&
@@ -745,6 +754,13 @@ async function run(
       }
       if (failures.length === 0) {
         const intents = [...stored.values()]
+        if (intents.length === 0 && unread.size > 0)
+          return {
+            ...base,
+            retried,
+            status: "refused",
+            reason: unreadReason(unread),
+          }
         return {
           intents,
           retried,
@@ -774,6 +790,13 @@ async function run(
       limited,
       status: "proposed",
       reason: PART_FAILED,
+    }
+  if (stored.size === 0 && unread.size > 0)
+    return {
+      ...base,
+      retried: true,
+      status: "refused",
+      reason: unreadReason(unread),
     }
   return {
     intents: [...stored.values()],

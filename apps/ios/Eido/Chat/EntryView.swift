@@ -29,7 +29,7 @@ struct EntryView: View {
             case .failed(.unclear):
                 UnclearNote(session: session)
             case .failed(let failure):
-                ProblemNote(text: AskPresentation.message(for: failure), action: ("Try again", { session.ask.retry(entry.id) }))
+                ProblemNote(text: AskPresentation.message(for: failure), action: ("Retry", { session.ask.retry(entry.id) }))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

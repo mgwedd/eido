@@ -4,6 +4,7 @@ import { Geist, Geist_Mono } from "next/font/google"
 import "@eido/ui/globals.css"
 import { CoreRoleRefresh } from "@/components/core-role-refresh"
 import { ServiceWorkerRegister } from "@/components/service-worker-register"
+import { SignOutFollower } from "@/components/sign-out-follower"
 import { ReachabilityProvider } from "@/components/reachability"
 import { ThemeProvider } from "@/components/theme-provider"
 
@@ -14,11 +15,11 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: { default: "Eido", template: "%s · Eido" },
-  applicationName: "Eido",
+  title: { default: "eido", template: "%s · eido" },
+  applicationName: "eido",
   appleWebApp: {
     capable: true,
-    title: "Eido",
+    title: "eido",
     statusBarStyle: "black-translucent",
   },
 }
@@ -48,6 +49,7 @@ export default function RootLayout({
           <ReachabilityProvider>{children}</ReachabilityProvider>
         </ThemeProvider>
         <ServiceWorkerRegister />
+        <SignOutFollower />
       </body>
     </html>
   )

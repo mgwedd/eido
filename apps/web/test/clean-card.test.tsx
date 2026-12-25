@@ -518,19 +518,18 @@ const clean = async (into: HTMLElement) => {
   })
 }
 
+test("clean card: empty, it says nothing", () => {
+  expect(field("Text to clean").value).toBe("")
+  expect(container.querySelector("[role=alert]")).toBeNull()
+})
+
 describeStates("clean card", [
-  {
-    state: "empty",
-    render: card,
-    role: "status",
-    message: null,
-  },
   {
     state: "gate unreachable",
     render: card,
     fetch: { kind: "network-failure" },
     settle: clean,
-    role: "status",
+    role: "alert",
     message: "Your Mac isn’t answering. Check that it’s on and connected.",
   },
   {
@@ -538,7 +537,7 @@ describeStates("clean card", [
     render: card,
     fetch: { kind: "response", status: 401 },
     settle: clean,
-    role: "status",
+    role: "alert",
     message: "Your session ended. Sign in again.",
   },
   {
@@ -546,7 +545,7 @@ describeStates("clean card", [
     render: card,
     fetch: { kind: "response", status: 500 },
     settle: clean,
-    role: "status",
+    role: "alert",
     message: "eido can’t do that right now. Try again.",
   },
 ])

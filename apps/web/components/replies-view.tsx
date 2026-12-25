@@ -34,6 +34,7 @@ import { useCardKeys } from "@/hooks/use-card-keys"
 import { usePages } from "@/hooks/use-pages"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { SECOND_PRESS_MS } from "@/hooks/use-second-press"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadConnectors, type Connector } from "@/lib/connectors"
 import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
@@ -96,6 +97,7 @@ interface Line {
   item: Item
   title: string
   detail: string
+  unread?: boolean
   aside: string | null
   channel?: Channel
   /** What Done closes, for what is the owner's to close. */
@@ -106,11 +108,12 @@ const ofWaiter = (waiter: Waiter, now: Date): Line => ({
   key: `reply ${waiter.id}`,
   item: { group: "waiter", waiter },
   title: waiter.who,
+  // The row is one line, so what comes last is what is cut.
   detail: [
-    waiter.about,
     ...(waiter.deadline === null ? [] : [answerBy(waiter.deadline, now)]),
-    ...(waiter.unread === true ? ["unread"] : []),
+    waiter.about,
   ].join(", "),
+  unread: waiter.unread === true,
   aside: waitedText(waiter.since, now),
   channel: waiter.channel,
   closable: {
@@ -133,10 +136,8 @@ const ofPerson = (row: CoreApiMailRow, now: Date): Line => ({
   key: `mail ${row.documentId}`,
   item: { group: "person", row },
   title: partyName(row.sender),
-  detail: [
-    oneLine(row.subject, "No subject"),
-    ...(row.unread === true ? ["unread"] : []),
-  ].join(", "),
+  detail: oneLine(row.subject, "No subject"),
+  unread: row.unread === true,
   aside: waitedText(row.date, now),
   channel: row.kind,
 })
@@ -386,11 +387,16 @@ export function RepliesView({
     closing.finish(closable)
   }
 
+  /** The row in hand, and since when. A row that closed gives the keyboard to the one after it. */
+  const inHand = React.useRef<{ key: string | undefined; since: number }>({
+    key: undefined,
+    since: 0,
+  })
+  const keyOf = (element: Element | null) =>
+    element?.closest<HTMLElement>("[data-reply-item]")?.dataset["replyItem"]
   const keys = useCardKeys(root, "j k Escape m", (event) => {
     const buttons = rowButtons()
-    const key =
-      document.activeElement?.closest<HTMLElement>("[data-reply-item]")
-        ?.dataset["replyItem"]
+    const key = keyOf(document.activeElement)
     if (event.key === "j" || event.key === "k") {
       if (buttons.length === 0) return
       event.preventDefault()
@@ -398,7 +404,10 @@ export function RepliesView({
         (button) => button.dataset["replyRow"] === key
       )
       const to = at === -1 ? 0 : event.key === "j" ? at + 1 : at - 1
-      buttons[Math.min(Math.max(to, 0), buttons.length - 1)]?.focus()
+      const row = buttons[Math.min(Math.max(to, 0), buttons.length - 1)]
+      row?.focus()
+      // The owner went to this one, so it can be done at once.
+      inHand.current = { key: row?.dataset["replyRow"], since: -Infinity }
     } else if (event.key === "Escape") {
       // Full size always shows one, and there Escape is the way back to the chat.
       if (full || open === undefined) return
@@ -409,6 +418,7 @@ export function RepliesView({
       const line = all.find((candidate) => candidate.key === key)
       if (line?.closable === undefined) return
       event.preventDefault()
+      if (event.timeStamp - inHand.current.since < SECOND_PRESS_MS) return
       if (!signing.offline && closing.stateOf(line.closable).status === "open")
         finish(line)
     }
@@ -425,6 +435,7 @@ export function RepliesView({
         signing={signing}
         full={full}
         now={now}
+        cameUp={opened === null}
         saving={
           line?.closable !== undefined &&
           closing.stateOf(line.closable).status === "saving"
@@ -463,6 +474,7 @@ export function RepliesView({
         itemKey={line.key}
         title={line.title}
         detail={line.detail}
+        unread={line.unread === true}
         aside={(phase && phaseWord(phase)) ?? line.aside}
         {...(line.channel === undefined ? {} : { channel: line.channel })}
         {...(phase === undefined ? {} : { mark: markOf(phase) })}
@@ -492,6 +504,11 @@ export function RepliesView({
       ref={root}
       {...keys}
       className="@container flex flex-col gap-3"
+      onFocus={({ target, timeStamp }) => {
+        const key = keyOf(target)
+        if (key !== inHand.current.key)
+          inHand.current = { key, since: timeStamp }
+      }}
       onKeyDown={(event) => {
         // Out of the text and back to its row, before Escape means anything else.
         if (event.key !== "Escape" || !(event.target instanceof HTMLElement))

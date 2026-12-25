@@ -118,10 +118,10 @@ struct DemoApp {
 
     /// Asks to close the open rule, which first shows what that does.
     func stopRule() throws {
-        let stop = app.buttons["Stop email for Claude"].firstMatch
-        try reach(stop, "Stop email for Claude", in: app.scrollViews.firstMatch)
+        let stop = app.buttons["Stop all email for Claude"].firstMatch
+        try reach(stop, "Stop all email for Claude", in: app.scrollViews.firstMatch)
         stop.tap()
-        try expect(app.buttons["Close now"], "what stopping it does")
+        try expect(app.buttons["Save"], "what stopping it does")
         try settle("what stopping it does")
     }
 

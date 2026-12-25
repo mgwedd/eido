@@ -20,6 +20,8 @@ const ReachabilityContext = React.createContext<Reachability>("reachable")
 
 const PROBE_URL = "/healthz"
 const RETRY_MS = 15_000
+/** The web server answers this one from memory. */
+const PROBE_LIMIT_MS = 8_000
 const BACKENDS: readonly Backend[] = ["core", "gate"]
 
 const isVisible = () => document.visibilityState === "visible"
@@ -56,6 +58,8 @@ function useBackendWatch(probeWeb: () => Promise<boolean>) {
         setBackend(backend, true)
         return
       }
+      // It may only be busy, and what was sent still runs: this asks about the Mac, nothing else.
+      if (heard === "slow") return void probeWeb()
       if (isDown(backendsDown(), backend)) return
       if (checking.has(backend)) return
       checking.add(backend)
@@ -108,7 +112,7 @@ function ReachabilityProvider({ children }: { children: React.ReactNode }) {
 
   const probe = React.useCallback(
     () =>
-      tracedFetch(PROBE_URL, { cache: "no-store" }).then(
+      tracedFetch(PROBE_URL, { cache: "no-store" }, PROBE_LIMIT_MS).then(
         (response) => {
           setState(response.ok ? "reachable" : "unreachable")
           return response.ok

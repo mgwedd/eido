@@ -27,6 +27,9 @@ const overlap = (a: Box, b: Box) =>
 // Under STACKED_WIDTH there are no two sides; with text twice as large, that is twice as wide.
 describe.each([
   [STACKED_WIDTH, 1],
+  // A card on a phone.
+  [356, 1],
+  [400, 1],
   [559, 1],
   [640, 1],
   [760, 1],

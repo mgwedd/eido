@@ -23,6 +23,9 @@ const STEPS: Readonly<
   failed: { text: "Did not go through", mark: "stopped" },
 }
 
+/** Who asked for a change, as the line over its history says it. */
+export type Asker = "Claude" | "you" | "eido"
+
 const BY: Readonly<Record<HistoryEntry["actor"], string>> = {
   "data-plane": "eido",
   policy: "your rules",
@@ -54,10 +57,14 @@ const reasonText = (reason: string): string =>
   (Object.hasOwn(REASONS, reason) ? REASONS[reason] : undefined) ??
   `Reason: ${/^[a-z]+(?:_[a-z]+)+$/.test(reason) ? reason.replaceAll("_", " ") : reason}`
 
-/** One step of a change. `last` is the newest: a change that waits there still waits. */
+/**
+ * One step of a change. `last` is the newest: a change that waits there still waits. The history
+ * itself does not say who asked, so the first step names nobody without `asker`.
+ */
 export function stepOf(
   { from, to, actor, reason }: HistoryEntry,
-  last: boolean
+  last: boolean,
+  asker: Asker | undefined
 ): Step {
   // The gate records an undo as a move from done to done, under its own name.
   if (from === "executed" && to === "executed")
@@ -66,11 +73,12 @@ export function stepOf(
     return { text: "Replaced by your edit", mark: "past" }
   if (reason === "edited" && from === null)
     return { text: "Made by your edit", mark: "so" }
+  const by = to === "proposed" ? asker : BY[actor]
   return {
     ...(last && to === "pending"
       ? { text: "Waits for you", mark: "waits" }
       : STEPS[to]),
-    by: BY[actor],
+    ...(by === undefined ? {} : { by }),
     ...(reason === undefined || reason === "" || reason === "edited"
       ? {}
       : { why: reasonText(reason) }),

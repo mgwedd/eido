@@ -15,8 +15,8 @@ final class ApprovalScriptGate: @unchecked Sendable {
         var confirm: String?
         /// What the gate says beside the payload, as JSON.
         var about: String?
-        /// The sentence of the gate's that warns.
-        var warning: String?
+        /// The sentences of the gate's that warn.
+        var warnings: [String]?
     }
 
     static func mail(_ to: String) -> String {
@@ -89,7 +89,7 @@ final class ApprovalScriptGate: @unchecked Sendable {
         ]
         if item.injected { body["injection"] = ["reasons": ["hidden-characters"]] }
         if let confirm = item.confirm { body["confirm"] = confirm }
-        if let warning = item.warning { body["warning"] = warning }
+        if let warnings = item.warnings { body["warnings"] = warnings }
         if let about = item.about { body["about"] = try JSONSerialization.jsonObject(with: Data(about.utf8)) }
         return (200, try JSONSerialization.data(withJSONObject: body))
     }

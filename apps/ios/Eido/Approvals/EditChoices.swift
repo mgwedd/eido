@@ -89,7 +89,7 @@ struct EditChoices: Equatable, Sendable {
 
             /// An account eido can send from: a mail connector that is on and whose address is known.
             var option: Option? {
-                guard enabled, update == nil, EditAccount.names[name] != nil, let accountEmail,
+                guard enabled, update == nil, EditAccount.connectors.contains(name), let accountEmail,
                       let account = EditAccount(connector: .string(name), address: .string(accountEmail))
                 else { return nil }
                 return Option(value: account.value, label: account.label)

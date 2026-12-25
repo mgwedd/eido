@@ -29,6 +29,26 @@ describe("buildCard", () => {
     ])
   })
 
+  test.each(["gmail", "proton-mail"])(
+    "invariant: an email from %s shows the exact subject and text that are signed",
+    (connector) => {
+      const subject = `Re: 50% =C3=A9 & <b> ${"and what is left to do ".repeat(6)}`
+      const body = `<b>Not</b> markup &amp; not =20\n\n  Caf\u00e9.\n${"x".repeat(5_000)}\n.\nEnd`
+      const to = ["ada@example.invalid"]
+      const payload = JSON.stringify({
+        kind: "email.send",
+        connector,
+        args: { to, subject, body },
+      })
+      expect(buildCard("email.send", payload)?.fields).toEqual(
+        expect.arrayContaining([
+          { label: "Subject", value: subject },
+          { label: "Message", value: body, block: true },
+        ])
+      )
+    }
+  )
+
   const account = (kind: string, top: Record<string, unknown>) =>
     buildCard(kind, JSON.stringify({ kind, args: { subject: "Hi" }, ...top }))
       ?.fields[0]
@@ -444,6 +464,13 @@ describe("card titles", () => {
       { to: ["a@x.invalid", "b@x.invalid", "c@x.invalid"] },
       "Email to a@x.invalid and 2 more",
     ],
+    // Copies counted, as in the row over the card.
+    [
+      "email.reply",
+      { to: ["a@x.invalid"], cc: ["b@x.invalid"], bcc: ["c@x.invalid"] },
+      "Reply to a@x.invalid and 2 more",
+    ],
+    ["email.draft", { cc: ["b@x.invalid"] }, "Draft to b@x.invalid"],
     ["email.label", { messageIds: ["1"] }, "Label 1 message"],
     ["email.archive", { messageIds: ["1", "2"] }, "Archive 2 messages"],
     [
@@ -514,13 +541,37 @@ test("each domain an email goes to is named beside its recipients, with how eido
     })
   )
   expect(view?.fields.map(({ label, value }) => [label, value])).toEqual([
-    ["To", "ada@example.com"],
-    // What makes it wait comes first.
-    [
-      "Domains",
-      "gmail.com: Personal, example.org: Personal, example.com: Business",
-    ],
+    ["To", "ada@example.com · Business"],
+    // Every domain that stands beside no address is still in view.
+    ["Domains", "gmail.com: Personal, example.org: Personal"],
     ["From", "owner@example.invalid (Gmail)"],
+    ["Subject", "Hi"],
+    ["Message", "Hello"],
+  ])
+})
+
+test("a domain whose addresses are folded away keeps a row of its own, what makes it wait first", () => {
+  const to = Array.from({ length: 6 }, (_, n) => `p${String(n)}@example.com`)
+  const fields = (rest: object) =>
+    buildCard(
+      "email.send",
+      JSON.stringify({
+        kind: "email.send",
+        recipientDomains: [
+          { domain: "example.com", kind: "business" },
+          { domain: "gmail.com", kind: "provider" },
+        ],
+        args: { subject: "Hi", body: "Hello", ...rest },
+      })
+    )?.fields.map(({ label, value }) => [label, value])
+  expect(fields({ to: [...to, "kai@gmail.com"] })?.[1]).toEqual([
+    "Domain",
+    "gmail.com: Personal",
+  ])
+  // Written another way it is the same domain; the kind stands beside each address.
+  expect(fields({ to: ["a@Example.com"], cc: ["kai@gmail.com"] })).toEqual([
+    ["To", "a@Example.com · Business"],
+    ["Cc", "kai@gmail.com · Personal"],
     ["Subject", "Hi"],
     ["Message", "Hello"],
   ])

@@ -108,27 +108,27 @@ describeStates("Connections", [
     role: "status",
     selector: '[data-slot="session-notice"]',
     message:
-      "Things, Apple Calendar & Reminders and Local folders come back when you sign in on the Mac.",
+      "Things, Apple Calendar and Folders come back when you sign in on the Mac.",
   },
   {
     state: "back from Google, connected",
     render: ready(data({ connectors: [connector("drive")] }), {
-      notice: { role: "status", text: "Drive connected." },
+      notice: { role: "status", text: "Google Drive connected." },
       only: "drive",
     }),
     role: "status",
-    message: "Drive connected.",
+    message: "Google Drive connected.",
   },
   {
     state: "back from Google, denied",
     render: ready(data(), {
       notice: {
         role: "alert",
-        text: "Drive was not connected. Google sign-in was denied.",
+        text: "Google Drive was not connected. Google sign-in was denied.",
       },
     }),
     role: "alert",
-    message: "Drive was not connected. Google sign-in was denied.",
+    message: "Google Drive was not connected. Google sign-in was denied.",
   },
   {
     state: "Messages reader not configured",

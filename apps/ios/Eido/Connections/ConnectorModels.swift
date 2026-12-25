@@ -92,10 +92,10 @@ struct ConnectorHealth: Decodable, Equatable, Sendable {
     func row(_ name: String) -> Row? { connectors.first { $0.name == name } }
 }
 
-/// The connections eido knows, in the order the web app lists them.
+/// The connections eido knows, in the order the web app lists them, each with the one name it has on
+/// every card.
 struct KnownConnector: Identifiable, Equatable, Sendable {
     let id: String
-    /// Short, for the picture.
     let name: String
     /// Who answers for it, for a sentence about what went wrong.
     let service: String
@@ -103,11 +103,11 @@ struct KnownConnector: Identifiable, Equatable, Sendable {
 
     static let all: [KnownConnector] = [
         KnownConnector(id: "gmail", name: "Gmail", service: "Google", symbol: "envelope"),
-        KnownConnector(id: "drive", name: "Drive", service: "Google", symbol: "externaldrive"),
+        KnownConnector(id: "drive", name: "Google Drive", service: "Google", symbol: "externaldrive"),
         KnownConnector(id: "proton-mail", name: "Proton Mail", service: "Proton Bridge", symbol: "envelope"),
         KnownConnector(id: "proton-calendar", name: "Proton Calendar", service: "Proton Bridge", symbol: "calendar"),
         KnownConnector(id: "simplefin", name: "Bank", service: "SimpleFIN", symbol: "building.columns"),
-        KnownConnector(id: "files", name: "Files", service: "The folder reader", symbol: "folder"),
+        KnownConnector(id: "files", name: "Folders", service: "The folder reader", symbol: "folder"),
         KnownConnector(id: "things", name: "Things", service: "Things", symbol: "checklist"),
         KnownConnector(id: "apple-eventkit", name: "Apple Calendar", service: "Apple Calendar", symbol: "calendar"),
         KnownConnector(id: "messages", name: "Messages", service: "The Messages reader", symbol: "message"),
@@ -117,6 +117,8 @@ struct KnownConnector: Identifiable, Equatable, Sendable {
     static func of(_ id: String) -> KnownConnector {
         all.first { $0.id == id } ?? KnownConnector(id: id, name: id, service: id, symbol: "link")
     }
+
+    static func name(_ id: String) -> String { ApprovalText.line(of(id).name) }
 
     /// Both Proton connections go through Proton Bridge, an app on the Mac.
     static let bridge: Set<String> = ["proton-mail", "proton-calendar"]

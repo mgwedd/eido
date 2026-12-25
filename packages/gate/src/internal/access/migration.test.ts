@@ -36,34 +36,22 @@ import {
   THINGS_OPS,
   WEBAUTHN,
 } from "../test-fixtures"
+import { BEFORE_RULES, fields, isFields } from "./before-rules.test-support"
+import type { Fields } from "./before-rules.test-support"
 import { accessHash, accessLayers, accessState, closeAccess } from "./layers"
 import { signedAssistantAccess } from "./old-settings.test-support"
 
 // The day an owner's Mac gets the access rules. The database in fixtures/access was made by the
-// gate as it was the commit before them, and so was the list of what each party could do with it:
+// gate as it was the commit before them (its hashes and signatures are made again here, from the
+// texts that gate hashed), and so was the list of what each party could do with it:
 // Things tools of every approval mode, one of them off, email rules signed and then changed,
 // questions and reply tracking on, a kind that eido itself had to ask about, and three changes
 // that wait. Here the same calls are made of this gate.
 
-const fixture = (name: string) =>
-  readFileSync(
-    new URL(`../../../../../fixtures/access/${name}`, import.meta.url),
-    "utf8"
-  )
-
-type Fields = Readonly<Record<string, unknown>>
-const isFields = (value: unknown): value is Fields =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-function fields(value: unknown): Fields {
-  if (!isFields(value)) throw new Error("not an object")
-  return value
-}
-
 const listOf = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : []
 
-const SQL = fixture("before-access-rules.sql")
-const BEFORE = fields(JSON.parse(fixture("before-access-rules.json")))
+const { sql: SQL, record: RECORD, file: BEFORE } = BEFORE_RULES
 const DATA = fields(BEFORE["data"])
 const CORE = fields(BEFORE["core"])
 const CALLS = listOf(BEFORE["claude"]).map((call) => {
@@ -103,7 +91,7 @@ beforeEach(() => {
   const path = join(dir, CONTROL_DB_FILE)
   oldDatabase(path)
   store = new MemoryControlStore()
-  store.value = JSON.stringify(BEFORE["record"])
+  store.value = RECORD
   db = openControlDb(path)
   guard = attachControlCheckpoint(db, { store })
 })
@@ -196,6 +184,21 @@ const leaves = (value: unknown, at = ""): string[] =>
  * section 7). Everything else is what it was.
  */
 const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
+  // eido's own step about a mail is in a part that is closed.
+  approvals_waiting: (before) => {
+    const byKind = { ...fields(fields(before)["byKind"]) }
+    delete byKind["email.trash"]
+    return { ...fields(before), waiting: 2, byKind }
+  },
+  // How many to-dos it holds would count those that are private.
+  things_projects: (before) => ({
+    ...fields(before),
+    projects: listOf(fields(before)["projects"]).map((project) => {
+      const rest = { ...fields(project) }
+      delete rest["todos"]
+      return rest
+    }),
+  }),
   // Both draw on mail, which stays closed until the owner's own rules open it.
   reply_tracking: () => "not offered",
   ask_local: () => "not offered",
@@ -310,7 +313,7 @@ describe("what the owner had set", () => {
       chosen: false,
       carriedOver: true,
     })
-    expect(store.value).toBe(JSON.stringify(BEFORE["record"]))
+    expect(store.value).toBe(RECORD)
     expect(verifyChain(db)).toMatchObject({ ok: true })
     // Nothing was ever sent in this database: the gate stopped before the email went.
     expect(mailsSentUnasked(db)).toEqual([])

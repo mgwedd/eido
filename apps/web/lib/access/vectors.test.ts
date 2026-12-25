@@ -38,7 +38,7 @@ import {
   setReading,
   stopArea,
 } from "@/lib/access/draft"
-import { offWords } from "@/lib/access/extra"
+import { TOOLS } from "@/lib/access/extra"
 import { sentenceOf } from "@/lib/access/sentence"
 
 // What the access rules come to, written down for the iPhone app, which has this code in Swift. It
@@ -110,6 +110,9 @@ const THINGS = [
   "group:health+new",
   "item:todos:one",
   "item:email:letter",
+  // Two occurrences of one event: a line about one also closes the other.
+  "item:calendar:recurrence:yoga@example.com:2026-03-02T17:00:00.000Z",
+  "item:calendar:recurrence:yoga@example.com:2026-03-09T17:00:00.000Z",
 ]
 
 function drawnRules(seed: number): GateAccessRules {
@@ -303,8 +306,6 @@ function editsOf(rules: GateAccessRules, seed: number): Edit[] {
   ]
 }
 
-const OFF = ["approvals_waiting", "things_list", "propose_email"]
-
 const changes = () =>
   RULES.flatMap((rules, index) =>
     editsOf(rules, index).map(({ does, to }) => {
@@ -321,7 +322,6 @@ const changes = () =>
         ),
         gone: goneRules(rules, to),
         dial: dialWords(rules, to) ?? "",
-        off: offWords({ off: OFF }, to) ?? "",
       }
     })
   )
@@ -352,6 +352,7 @@ const vectors = () => ({
       tip: actTip(party, area) ?? "",
     }))
   ),
+  tools: Object.entries(TOOLS).map(([name, words]) => ({ name, words })),
   rules: RULES,
   levels: levels(),
   changes: changes(),

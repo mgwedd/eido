@@ -4,7 +4,7 @@ import Testing
 @testable import Eido
 
 /// The access rules in Swift against what the shared code comes to (`access-rules-vectors.json`,
-/// written by `apps/web/lib/access/vectors.test.ts`). The web writes "Eido" where this app writes "eido".
+/// written by `apps/web/lib/access/vectors.test.ts`).
 struct AccessVectorTests {
     private final class BundleMarker {}
 
@@ -20,8 +20,6 @@ struct AccessVectorTests {
     private func books() throws -> [AccessBook] {
         try cases("rules").map { try #require(AccessBook($0), "rules this app cannot read") }
     }
-
-    private static func own(_ text: String?) -> String? { text?.replacingOccurrences(of: "Eido", with: "eido") }
 
     private static func level(_ json: JSONValue) throws -> AccessLevel {
         AccessLevel(
@@ -58,8 +56,16 @@ struct AccessVectorTests {
             let party = try #require(one["party"]?.string)
             let area = try #require(one["area"]?.string.flatMap(AccessArea.init(rawValue:)))
             #expect(AccessKinds.mostAct(party, area) == one["act"]?.whole, "\(party) \(area)")
-            #expect(AccessWords.limits(party, area) ?? "" == Self.own(one["tip"]?.string), "\(party) \(area)")
+            #expect(AccessWords.limits(party, area) ?? "" == one["tip"]?.string, "\(party) \(area)")
         }
+    }
+
+    @Test("what the owner could switch off before there were rules has the shared words")
+    func tools() throws {
+        for one in try Self().cases("tools") {
+            #expect(AccessLeftovers.tool(try #require(one["name"]?.string)) == one["words"]?.string)
+        }
+        #expect(AccessLeftovers.tool("look_far_away") == "look far away")
     }
 
     @Test("every rule decides, names itself and reads as the shared code has it")
@@ -80,8 +86,8 @@ struct AccessVectorTests {
             #expect(limit?.see == one["mostSee"]?.whole, what)
             #expect(limit.map { AccessHide.ordered($0.hide).map(\.rawValue) } == one["leastHide"]?.strings, what)
             #expect(book.name(pair.thing) == one["name"]?.string, what)
-            #expect(book.sentence(pair, in: area).map(\.text).joined() == Self.own(one["sentence"]?.string), what)
-            #expect(book.guess(pair, in: area) ?? "" == Self.own(one["guess"]?.string), what)
+            #expect(book.sentence(pair, in: area).map(\.text).joined() == one["sentence"]?.string, what)
+            #expect(book.guess(pair, in: area) ?? "" == one["guess"]?.string, what)
         }
     }
 
@@ -123,14 +129,12 @@ struct AccessVectorTests {
             }
             let shared = try #require(one["rows"]?.items).map { row in
                 [
-                    row["party"]?.string, row["thing"]?.string, Self.own(row["name"]?.string), Self.own(row["text"]?.string),
+                    row["party"]?.string, row["thing"]?.string, row["name"]?.string, row["text"]?.string,
                     row["wider"]?.bool == true ? "wider" : "",
                 ].compactMap { $0 }
             }
             #expect(rows == shared, what)
-            #expect(book.gone(in: next) == one["gone"]?.strings?.compactMap { Self.own($0) }, what)
-            let off = AccessLeftovers.backOn(["approvals_waiting", "things_list", "propose_email"], with: next)
-            #expect(off ?? "" == Self.own(one["off"]?.string), what)
+            #expect(book.gone(in: next) == one["gone"]?.strings, what)
         }
     }
 
@@ -141,9 +145,12 @@ struct AccessVectorTests {
         for one in try t.cases("offers") {
             let book = books[try #require(one["rules"]?.whole)]
             let isChosen = try #require(one["chosen"]?.bool)
-            let found = book.offers(isChosen: isChosen).map { [$0.id, $0.row.name, $0.row.text] }
+            let found = book.offers(isChosen: isChosen).map { [$0.id, $0.row.name, $0.row.text, $0.isClosed ? "closed" : ""] }
             let shared = try #require(one["offers"]?.items).map { offer in
-                [offer["id"]?.string, Self.own(offer["name"]?.string), Self.own(offer["text"]?.string)].compactMap { $0 }
+                [
+                    offer["id"]?.string, offer["name"]?.string, offer["text"]?.string,
+                    offer["closed"]?.bool == true ? "closed" : "",
+                ].compactMap { $0 }
             }
             #expect(found == shared)
             let picked = Set(try #require(one["picked"]?.strings))

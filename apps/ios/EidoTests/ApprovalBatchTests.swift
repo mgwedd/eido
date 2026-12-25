@@ -338,7 +338,7 @@ struct ApprovalBatchTests {
             id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"),
             about: #"{"version":1,"notes":[{"text":"It is in another list now.","warns":false}]}"#),
         ApprovalScriptGate.Prepared(
-            id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"), warning: "This one repeats another."),
+            id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"), warnings: ["This one repeats another."]),
         ApprovalScriptGate.Prepared(
             id: "t-2", kind: "things.add_todo", payload: ApprovalScriptGate.todo("Second"), injected: true),
     ])

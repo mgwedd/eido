@@ -27,7 +27,7 @@ struct AccessPlanView: View {
                 }
             }
         }
-        .task(id: model.plan) { await model.countDrops() }
+        .task(id: model.plan) { await model.ask() }
     }
 
     static func title(_ plan: AccessPlan) -> String {
@@ -37,7 +37,7 @@ struct AccessPlanView: View {
 
     static func button(_ plan: AccessPlan) -> String {
         if plan.needsFace { return plan.opens.isEmpty ? "Sign" : "Allow" }
-        return plan.closes.isEmpty && !plan.endsCarried ? "Save" : "Close now"
+        return "Save"
     }
 
     @ViewBuilder
@@ -52,8 +52,17 @@ struct AccessPlanView: View {
         part("Opens", plan.opens, symbol: "plus.circle.fill")
         part("Closes", plan.closes, symbol: "minus.circle")
         AccessGroupChanges(changes: plan.groups)
-        let after = Self.after(plan, drops: model.drops)
+        let after = Self.after(plan, drops: model.drops, switches: model.switches)
         if !after.isEmpty { BeforeYouPress(lines: after) }
+        switch model.switches {
+        case .asking:
+            Text("Checking what this switches on\u{2026}").font(.subheadline).foregroundStyle(Palette.muted)
+        case .failed:
+            ProblemNote(
+                text: "Couldn\u{2019}t check what this switches on.", action: ("Retry", { Task { await model.askSwitches() } }))
+        case .known, .unnamed:
+            EmptyView()
+        }
         if plan.isUnclear {
             ProblemNote(text: "This opens something that this app can't show, so it isn't signed here. Change it in eido on your Mac.")
         } else {
@@ -63,20 +72,22 @@ struct AccessPlanView: View {
             ) {
                 Task { if await model.save() { dismiss() } }
             }
-            .disabled(model.isSaving)
+            .disabled(model.isSaving || !model.switches.isKnown)
         }
     }
 
     /// What else goes, and what can't be taken back.
-    static func after(_ plan: AccessPlan, drops: Int) -> [String] {
+    static func after(_ plan: AccessPlan, drops: Int, switches: AccessSwitches) -> [String] {
         var lines: [String] = []
-        if plan.opens.isEmpty, plan.closes.isEmpty, plan.groups.isEmpty, !plan.endsCarried {
-            lines.append("Nobody gets more or less than now.")
+        // Someone or something new, with no rule that makes a difference, changes nothing yet.
+        if plan.opens.isEmpty, plan.closes.isEmpty, plan.gone.isEmpty, plan.groups.allSatisfy({ $0.what == "New" }),
+           !plan.endsCarried, switches == .nothing {
+            lines.append("Nothing changes for anyone.")
         }
-        if !plan.gone.isEmpty { lines.append("Takes out your rule for \(AccessWords.list(plan.gone)).") }
+        if !plan.gone.isEmpty { lines.append(AccessWords.gone(plan.gone)) }
         if plan.endsCarried { lines.append("Changes to to-dos that still run from your earlier settings end.") }
         if drops > 0 { lines.append(AccessWords.drops(drops)) }
-        if let backOn = plan.backOn { lines.append(backOn) }
+        if let words = switches.words { lines.append(words) }
         if let outside = plan.outside { lines.append(AccessWords.leavesMac(outside)) }
         return lines
     }
@@ -135,8 +146,10 @@ struct AccessDefaults: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Palette.ink)
                 .accessibilityAddTraits(.isHeader)
-            ThingRows {
-                ForEach(offers) { offer in row(offer) }
+            part("Gets nothing today", offers.filter(\.isClosed))
+            part("Open today, gets more", offers.filter { !$0.isClosed })
+            if let hidden = Self.hidden(offers.filter { !left.contains($0.id) }) {
+                Text(verbatim: hidden).font(.subheadline).foregroundStyle(Palette.ink)
             }
             if let note = model.note { AccessNoteView(note: note, model: model) }
             VStack(spacing: 10) {
@@ -153,6 +166,13 @@ struct AccessDefaults: View {
         }
     }
 
+    /// What stays hidden whichever of these are taken: "Hidden in all of these: account numbers."
+    static func hidden(_ picked: [AccessOffer]) -> String? {
+        guard let first = picked.first else { return nil }
+        let kinds = picked.reduce(first.after.hide) { $0.intersection($1.after.hide) }
+        return kinds.isEmpty ? nil : "Hidden in all of these: \(AccessWords.hidden(kinds))."
+    }
+
     static func names(_ sheet: AccessSheet) -> String {
         AccessWords.list(AccessParty.all(in: sheet.book).filter { party in
             sheet.offers.contains { $0.party == party.id }
@@ -163,6 +183,18 @@ struct AccessDefaults: View {
     private func keep() {
         model.edit(sheet.book.taking([], isChosen: sheet.isChosen))
         if model.plan?.needsFace == true { showPlan() } else { Task { await model.save() } }
+    }
+
+    @ViewBuilder
+    private func part(_ title: String, _ offers: [AccessOffer]) -> some View {
+        if !offers.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                PartTitle(text: title)
+                ThingRows {
+                    ForEach(offers) { offer in row(offer) }
+                }
+            }
+        }
     }
 
     private func row(_ offer: AccessOffer) -> some View {

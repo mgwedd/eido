@@ -81,7 +81,7 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
   return parts.flatMap((part, index): RulePart[] => {
     if (line.see === undefined && see >= 0) {
       if (index === see)
-        return [{ blank: "see", text: "as much as it does now", empty: true }]
+        return [{ blank: "see", text: "as much as usual", empty: true }]
       if (index === see + 1) return [{ text: " of " }]
       // What is hidden goes with how much gets through.
       if (hide >= 0 && Math.abs(index - hide) <= 1) return []
@@ -89,7 +89,7 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
     if (line.act === undefined && act >= 0) {
       if (index === act - 1) return [{ text: ", and " }]
       if (index === act)
-        return [{ blank: "act", text: "asks as it does now", empty: true }]
+        return [{ blank: "act", text: "asks as usual", empty: true }]
     }
     return [part]
   })

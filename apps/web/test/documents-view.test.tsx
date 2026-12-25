@@ -60,7 +60,7 @@ const waitingToGo = {
       state: "pending",
       origin: "reactive",
       createdAt: "2026-10-18T10:00:00Z",
-      title: "Move to Eido Trash: boat/Slip 22 lease.pdf",
+      title: "Move to eido trash: boat/Slip 22 lease.pdf",
       subtitle: "docs/boat/Slip 22 lease.pdf",
     },
   ],
@@ -120,9 +120,14 @@ describe("the documents card", () => {
       nextOffset: null,
     }))
     await page.show(<DocumentsView size="card" />)
+    const says = () => page.text().includes("SearchEnter")
+    expect(says()).toBe(false)
     await page.type("Search documents", " keel ")
     expect(reads(asked)).toHaveLength(1)
+    // Typing alone finds nothing, so the box says what does, until it has.
+    expect(says()).toBe(true)
     await page.submit()
+    expect(says()).toBe(false)
     expect(reads(asked).at(-1)).toEqual({ q: "keel", limit: "50" })
     expect(page.text()).toContain("No documents about “keel”.")
     await page.press("All documents")
@@ -152,7 +157,7 @@ describe("the documents card", () => {
   test("a file that waits to be moved says so", async () => {
     core(undefined, waitingToGo)
     await page.show(<DocumentsView size="card" />)
-    expect(rows()[0]).toContain("Move to Eido Trash waits for you")
+    expect(rows()[0]).toContain("Move to eido trash waits for you")
     expect(rows()[1]).not.toContain("Waiting for you")
   })
 })
@@ -162,7 +167,7 @@ describe("documents, full size", () => {
     core()
     await page.show(<DocumentsView />)
     expect(rows()).toEqual([
-      "Slip 22 lease.pdfOct 17 · Lease · Files · Rental · Type set by youTotal $4,950.00",
+      "Slip 22 lease.pdfOct 17 · Lease · Folders · Rental · Type set by youTotal $4,950.00",
       "Proton Mail (22222222)Nov 5 · Email · Proton Mail · Rental1 field to confirm",
     ])
     expect(page.href("1 field to confirm")).toBe(
@@ -183,7 +188,7 @@ describe("documents, full size", () => {
       { source: "proton", entity: PROPERTY.id, limit: "50" },
     ])
     // The other source stays on offer though none of its documents show now.
-    expect(page.find("Files")).toHaveLength(1)
+    expect(page.find("Folders")).toHaveLength(1)
     await page.press("Anywhere")
     expect(reads(asked).at(-1)).toEqual({ entity: PROPERTY.id, limit: "50" })
   })

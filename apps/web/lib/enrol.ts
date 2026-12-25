@@ -42,11 +42,11 @@ export function creationOptions(
 ): CredentialCreationOptions {
   return {
     publicKey: {
-      rp: { id: rpId, name: "Eido" },
+      rp: { id: rpId, name: "eido" },
       user: {
         id: userId.buffer as ArrayBuffer,
         name: "owner",
-        displayName: "Eido owner",
+        displayName: "eido owner",
       },
       challenge: fromBase64url(options.challenge).buffer as ArrayBuffer,
       pubKeyCredParams: [{ type: "public-key", alg: ES256 }],

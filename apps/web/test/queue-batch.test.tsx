@@ -6,6 +6,7 @@ import { InCard } from "./in-card"
 import type { GatePrepareApproval } from "@eido/schemas"
 import { QueueView } from "../components/queue-view"
 import { OpenThingProvider } from "../components/things/context"
+import { forgetQueue } from "../lib/queue/api"
 import { hashOf, press, ready, stubBatchGate, tick } from "./batch-gate-stub"
 import { batchQueue } from "./fixtures/queue-batch"
 import { Shell } from "./thing-harness"
@@ -87,6 +88,7 @@ async function review() {
 
 describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
   test("is not offered when only one waiting proposal may be batched", async () => {
+    forgetQueue()
     stubBatchGate({ intents: batchQueue.slice(1) })
     act(() => root.render(<QueueView key="one-eligible" />))
     await waitUntil(
@@ -328,6 +330,7 @@ describe("A batch that needs no passkey", () => {
     async () => {
       const [todo] = batchQueue
       if (todo === undefined) throw new Error("no to-do")
+      forgetQueue()
       fetchMock = stubBatchGate({
         intents: todos.map((id) => ({ ...todo, id })),
         payloads: {

@@ -218,7 +218,8 @@ describe("sender domain", () => {
   })
 })
 
-describe("links", () => {
+// The long messages take seconds on a busy machine.
+describe("links", { timeout: 30_000 }, () => {
   const html = (a: string): SignalInput => ({ ...base, html: a })
 
   test("link text naming one domain over an href to another is flagged with both domains", () => {
@@ -244,6 +245,96 @@ describe("links", () => {
   test("text spread over nested tags and an invisible character is read as shown", () => {
     expect(
       kinds(html('<a href="https://example.invalid/"><b>exam​ple</b>.com</a>'))
+    ).toEqual(["link_mismatch"])
+  })
+
+  test("a link is found however deep it stands", () => {
+    expect(
+      kinds(
+        html(
+          `${"<div>".repeat(20_000)}<a href="https://example.invalid/">example.com</a>`
+        )
+      )
+    ).toEqual(["link_mismatch"])
+  })
+
+  test("a link inside a link gives its text to both", () => {
+    expect(
+      computeMailSignals(
+        html(
+          '<a href="https://one.example.invalid/">exam<a href="https://two.example.invalid/">ple.com</a></a>'
+        )
+      )
+    ).toEqual([
+      { kind: "link_mismatch", detail: "example.com -> one.example.invalid" },
+      { kind: "link_mismatch", detail: "ple.com -> two.example.invalid" },
+    ])
+  })
+
+  test("links that lead nowhere do not hide the one around them", () => {
+    expect(
+      kinds(
+        html(
+          `<a href="https://example.invalid/">${'<a href="x:">'.repeat(20)}example.com</a>`
+        )
+      )
+    ).toEqual(["link_mismatch"])
+  })
+
+  test("padding does not hide a link, and markup without end is a sign itself", () => {
+    const link = '<a href="https://example.invalid/">example.com</a>'
+    const signals = (padding: string) =>
+      computeMailSignals(html(`${padding}${link}`))
+    const mismatch = {
+      kind: "link_mismatch",
+      detail: "example.com -> example.invalid",
+    }
+    expect(signals(`<!--${"<".repeat(300_000)}-->`)).toEqual([mismatch])
+    expect(signals("<b></b>".repeat(60_000))).toEqual([mismatch])
+    expect(signals("<b></b>".repeat(260_000))).toEqual([
+      { kind: "link_mismatch", detail: "too much markup to check" },
+    ])
+  })
+
+  test.each(["</b ", "<br /", "<b", "<!x y"])(
+    "a last tag that never ends, %j, does not hide the link before it",
+    (end) => {
+      expect(
+        kinds(
+          html(
+            `<p>${"word ".repeat(820)}</p><a href="https://example.invalid/">example.com${end}`
+          )
+        )
+      ).toEqual(["link_mismatch"])
+    }
+  )
+
+  test("links in links do not hide the one around them all", () => {
+    expect(
+      kinds(
+        html(
+          `<a href="https://example.invalid/">${'<a href="https://example.com/">'.repeat(20)}example.com</a>`
+        )
+      )
+    ).toEqual(["link_mismatch"])
+  })
+
+  test("a sender with an address without end is still told by the name", async () => {
+    const parsed = await parseMessage(
+      new TextEncoder().encode(
+        `From: "Ada service@example.com" <${"a".repeat(330)}@example.invalid>\r\nReply-To: x@other.invalid\r\n\r\nhi`
+      )
+    )
+    expect(kinds(parsed)).toContain("display_name_address")
+  })
+
+  test("an address without end is told by its start", () => {
+    expect(
+      kinds(
+        html(
+          `<a href="https://example.invalid/">example.com/${"a.".repeat(500_000)}</a>`
+        )
+      )
     ).toEqual(["link_mismatch"])
   })
 

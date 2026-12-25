@@ -4,7 +4,13 @@ import type {
   GateAccessGroup,
 } from "../generated/types"
 import { groupAreas, parseThing } from "./decide"
-import { ACCESS_AREAS, ACCESS_HIDES, ACCESS_PARTIES, mostAct } from "./model"
+import {
+  ACCESS_AREAS,
+  ACCESS_HIDES,
+  ACCESS_PARTIES,
+  mostAct,
+  SENDER_KINDS,
+} from "./model"
 import type { AccessAct, AccessLevel } from "./model"
 import { seeZone } from "./view"
 
@@ -32,11 +38,12 @@ export const HIDE_WORDS: Readonly<Record<AccessHide, string>> = {
 const capital = (words: string): string =>
   words.charAt(0).toUpperCase() + words.slice(1)
 
+/** "a, b and c". One that has an "and" of its own ends the list with it: "a, b and c". */
 function listInWords(items: readonly string[]): string {
   const last = items.at(-1) ?? ""
-  return items.length < 2
-    ? last
-    : `${items.slice(0, -1).join(", ")} and ${last}`
+  if (items.length < 2) return last
+  const joined = last.includes(" and ") ? ", " : " and "
+  return `${items.slice(0, -1).join(", ")}${joined}${last}`
 }
 
 /** "account numbers and names", most harmful first. */
@@ -49,8 +56,8 @@ export const hideInWords = (hide: readonly AccessHide[]): string =>
 
 const ABOUT_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   email: "who, when and the subject",
-  // A conversation has no subject, so the model on the Mac writes one.
-  texts: "who, when and a line Eido writes about what was said",
+  // A conversation has no subject, so the model on the Mac writes a line about it.
+  texts: "who, when and the gist",
   money: "who, when and the subject",
   docs: "who, when and the title",
   calendar: "who, when and the title",
@@ -63,7 +70,7 @@ export function seeInWords(see: number, area?: AccessArea): string {
     case "nothing":
       return "nothing"
     case "count":
-      return area === "calendar" ? "only busy times" : "only a count"
+      return "only a count"
     case "who":
       return "only who and when"
     case "about":
@@ -78,16 +85,10 @@ export function seeInWords(see: number, area?: AccessArea): string {
 export const seeWords = (see: number, area?: AccessArea): string =>
   capital(seeInWords(see, area))
 
-export function hideWords(hide: readonly AccessHide[]): string {
-  const [only] = hide
-  if (only === undefined) return "Nothing"
-  if (hide.length === ACCESS_HIDES.length) return "All six kinds"
-  return hide.length === 1 ? HIDE_WORDS[only] : `${String(hide.length)} kinds`
-}
-
 type Unasked = { does: string; tip: string }
 
-const LOOKS_PRIVATE = "What you didn’t ask for, or looks private, waits too."
+const LOOKS_PRIVATE =
+  "What you didn’t ask for, or what looks private, waits too."
 
 /**
  * What each party does without asking where the rules let it, area by area. It has to say what
@@ -102,7 +103,7 @@ const UNASKED: Readonly<
       tip: "At most 10 emails a day, to 5 people each. Links, secrets, and words about money, contracts, taxes, law or health always ask.",
     },
     todos: {
-      does: "changes to-dos without asking; you can undo them; reminders still ask",
+      does: "changes to-dos without asking, and asks before it changes a reminder",
       tip: "What eido did shows the changes together, with one Undo.",
     },
   },
@@ -161,16 +162,53 @@ export const actWords = (
   named = false
 ): string => capital(actInWords(party, area, act, named))
 
-/** A level in a few words, for a node on the graph. */
+const ACT_SHORT = ["nothing", "asks first", "some without asking"] as const
+
+/** What a party may do in two or three words, beside a sentence that says it in full. */
+export const actShort = (act: AccessAct): string => capital(ACT_SHORT[act])
+
+/** What a party gets and may do in a few words, for a node on the graph. */
 export function levelWords(
   level: { see: number; act: AccessAct },
   area?: AccessArea
 ): string {
-  const act = ["", "asks", "some unasked"][level.act] ?? ""
-  if (level.see <= 0) return act === "" ? "Nothing" : capital(act)
+  const act = level.act === 0 ? "" : ACT_SHORT[level.act]
   return [seeWords(level.see, area), act]
     .filter((part) => part !== "")
     .join(" · ")
+}
+
+/**
+ * The same for a small node, whose line already draws how much gets through and the stop where it
+ * asks. What runs unasked comes first, so that it is not what a narrow node cuts off.
+ */
+export function shortLevelWords(level: {
+  see: number
+  act: AccessAct
+}): string {
+  const see = ((): string => {
+    switch (seeZone(level.see)) {
+      case "nothing":
+        return "Nothing"
+      case "count":
+        return "Count"
+      case "who":
+        return "Who and when"
+      case "about":
+        return "Who, when, what"
+      case "summary":
+        return level.see < 55
+          ? "Short summary"
+          : level.see < 80
+            ? "Summary"
+            : "Most"
+      case "every":
+        return "Every word"
+    }
+  })()
+  if (level.see <= 0)
+    return ["Nothing", "Asks", "Some unasked"][level.act] ?? see
+  return level.act === 2 ? `Some unasked · ${see.toLowerCase()}` : see
 }
 
 /** The areas a group can count in at all: for a topic, every one it could be looked for in. */
@@ -178,6 +216,13 @@ export const possibleAreas = (
   group: Pick<GateAccessGroup, "kind" | "match">
 ): readonly AccessArea[] =>
   group.kind === "topic" ? ACCESS_AREAS : groupAreas({ ...group, areas: [] })
+
+/** Whether eido can know who anything is from there. Nobody sends a to-do. */
+const hasSenders = (area: AccessArea): boolean =>
+  [
+    { kind: "person" as const, match: [] },
+    ...SENDER_KINDS.map(({ id }) => ({ kind: "sender" as const, match: [id] })),
+  ].some((group) => possibleAreas(group).includes(area))
 
 /** What the owner can change in a rule's sentence. */
 export type RuleBlank =
@@ -267,20 +312,26 @@ export function ruleSentence(
       { text: topic === undefined ? " about " : " that looks to be about " },
       topic === undefined
         ? { blank: "topic", text: "any topic", empty: true }
-        : { blank: "topic", text: topic.name },
-      { text: " from " },
-      who === undefined
-        ? { blank: "who", text: "anyone", empty: true }
-        : {
-            blank: "who",
-            text:
-              who.kind === "sender"
-                ? who.name.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) =>
-                    letter.toLowerCase()
-                  )
-                : who.name,
-          }
+        : { blank: "topic", text: topic.name }
     )
+    if (who !== undefined)
+      parts.push(
+        { text: " from " },
+        {
+          blank: "who",
+          text:
+            who.kind === "sender"
+              ? who.name.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) =>
+                  letter.toLowerCase()
+                )
+              : who.name,
+        }
+      )
+    else if (counts.length === 0 || counts.some(hasSenders))
+      parts.push(
+        { text: " from " },
+        { blank: "who", text: "anyone", empty: true }
+      )
   }
   if (party?.reads !== false && rule.see > 0)
     parts.push(

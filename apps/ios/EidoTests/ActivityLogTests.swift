@@ -40,13 +40,13 @@ struct ActivityDaysTests {
         #expect(deeds.map(\.undo) == [.done])
     }
 
-    @Test("who decided puts a change among theirs or among eido's own", arguments: [
+    @Test("who decided puts a change among theirs, and one that was only let go is not among what eido did", arguments: [
         ("You rejected it", "you", ActivityDeed.Group.yours, "you said no" as String?),
         ("You approved it", "you", .yours, "you approved it"),
-        ("Already done in Things, so eido let it go", "gate", .alone, "you had done it"),
-        ("Not allowed by your rules", "gate", .alone, "your rules do not allow it"),
-        ("Your rules no longer let this be done, so eido let it go", "gate", .alone, "your rules do not allow it"),
-        ("Asked for again meanwhile, so eido let this one go", "gate", .alone, "it was asked for again"),
+        ("Already done in Things, so eido let it go", "gate", .other, "you had done it"),
+        ("Not allowed by your rules", "gate", .other, "your rules do not allow it"),
+        ("Your rules no longer let this be done, so eido let it go", "gate", .other, "your rules do not allow it"),
+        ("Asked for again meanwhile, so eido let this one go", "gate", .other, "it was asked for again"),
         ("Stopped, because it no longer matched what was shown", "gate", .stopped, nil),
     ])
     func decisions(sentence: String, actor: String, group: ActivityDeed.Group, note: String?) {

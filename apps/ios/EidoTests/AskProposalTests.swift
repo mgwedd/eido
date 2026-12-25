@@ -297,6 +297,18 @@ struct AskProposalTests {
         #expect(proposals.value == 1)
     }
 
+    @Test("a request that came to nothing says which app on the Mac could not be read", arguments: [
+        ("calendar_unread", "Can't reach Calendar on your Mac. Nothing was proposed."),
+        ("reminders_unread", "Can't reach Reminders on your Mac. Nothing was proposed."),
+        ("calendar_and_reminders_unread", "Can't reach Calendar and Reminders on your Mac. Nothing was proposed."),
+        ("another", "eido couldn't work on that request. Try again."),
+    ])
+    func refusedRequests(reason: String, words: String) throws {
+        let result = try JSONDecoder().decode(
+            ProposalResult.self, from: Data(#"{"status":"refused","intents":[],"reason":"\#(reason)"}"#.utf8))
+        #expect(ProposalWords.nothing(result) == words)
+    }
+
     @Test("only an answer that turns a request away says that nothing was proposed", arguments: [
         (503, "gate_unavailable", nil), (503, "busy", nil), (502, "unconfirmed", nil), (500, "internal", nil),
         (429, "rate_limited", "eido has taken all the requests it can this hour. Nothing was proposed. Try again later."),

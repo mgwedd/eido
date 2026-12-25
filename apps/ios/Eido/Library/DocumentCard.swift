@@ -267,7 +267,7 @@ private struct TrashSection: View {
                 }
                 .accessibilityElement(children: .combine)
             case .refused:
-                ProblemNote(text: "eido turned this down. Nothing will be moved.", action: ("Try again", { ask() }))
+                ProblemNote(text: "eido turned this down. Nothing will be moved.", action: ("Retry", { ask() }))
             case .unknown:
                 ProblemNote(
                     text: "No answer came back, so this may or may not wait for you.",

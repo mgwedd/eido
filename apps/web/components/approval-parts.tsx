@@ -19,11 +19,11 @@ import { ThingRow, ThingRows } from "@/components/things/marks"
 import { ReadProblem } from "@/components/day-section"
 import { RunningLine } from "@/components/trace-lines"
 import { formatDayTime, formatTimestamp, intentHref } from "@/lib/activity"
-import { stepOf } from "@/lib/activity-steps"
-import { aboutOf, withoutNotes } from "@/lib/approval/about"
+import { stepOf, type Asker } from "@/lib/activity-steps"
+import { aboutOf } from "@/lib/approval/about"
 import { shortHash } from "@/lib/approval/challenge"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
-import { waitsBecause } from "@/lib/queue/acts"
+import { askerOf, waitsBecause } from "@/lib/queue/acts"
 import { loadHistory } from "@/lib/queue/api"
 import type { CardField, CardFile } from "@/lib/queue/card"
 import type { ChoiceSource } from "@/lib/queue/edit"
@@ -41,12 +41,9 @@ export function goToUnlock() {
   )
 }
 
-/** How much room there is: full size shows long texts whole, a card can open full size. */
-const RoomContext = React.createContext<{
-  whole: boolean
-  openFull?: () => void
-}>({ whole: false })
-export const RoomProvider = RoomContext.Provider
+/** Whether there is room for long texts whole, as at full size. */
+const WholeContext = React.createContext(false)
+export const WholeProvider = WholeContext.Provider
 
 type FoldMap = ReadonlyMap<string, string>
 type SetFold = (id: string, text: string | null) => void
@@ -175,7 +172,7 @@ export function FoldedText({
   label: string
   pieces: readonly Piece[]
 }) {
-  const { whole, openFull } = React.useContext(RoomContext)
+  const whole = React.useContext(WholeContext)
   // Until the owner folds or opens it, it goes by the size the card has now.
   const [chosen, setChosen] = React.useState<boolean>()
   const shown = pieces.map((piece) => ({ ...piece, text: exact(piece.text) }))
@@ -196,23 +193,11 @@ export function FoldedText({
         <Pieces pieces={folded ? head.filter(({ text }) => text) : pieces} />
       </p>
       {fold === null ? null : (
-        <div className="flex flex-wrap items-center gap-x-4">
-          <FoldButton
-            label={label}
-            open={open}
-            onToggle={() => setChosen(!open)}
-          />
-          {openFull === undefined || open ? null : (
-            <Button
-              type="button"
-              variant="ghost"
-              className="min-h-11 text-muted-foreground @md:pointer-fine:min-h-8"
-              onClick={openFull}
-            >
-              Full size
-            </Button>
-          )}
-        </div>
+        <FoldButton
+          label={label}
+          open={open}
+          onToggle={() => setChosen(!open)}
+        />
       )}
     </>
   )
@@ -238,9 +223,11 @@ function LongText({ label, text }: { label: string; text: string }) {
 function ItemList({
   label,
   items,
+  notes = [],
 }: {
   label: string
   items: readonly string[]
+  notes?: CardField["notes"]
 }) {
   const [open, setOpen] = React.useState(false)
   const fold = foldList(items)
@@ -252,6 +239,9 @@ function ItemList({
         {(folded ? fold.head : items).map((item, index) => (
           <li key={`${item}-${String(index)}`} className="break-words">
             <Exact>{item}</Exact>
+            {notes[index] === undefined ? null : (
+              <span className="text-muted-foreground"> · {notes[index]}</span>
+            )}
           </li>
         ))}
       </ul>
@@ -413,7 +403,11 @@ export function PayloadFields({
           {short.map((field, index) => (
             <Fact key={`${field.label}-${String(index)}`} label={field.label}>
               {field.items ? (
-                <ItemList label={field.label} items={field.items} />
+                <ItemList
+                  label={field.label}
+                  items={field.items}
+                  notes={field.notes}
+                />
               ) : field.source ? (
                 <TargetName source={field.source} id={field.value} />
               ) : (
@@ -454,9 +448,11 @@ type HistoryState =
 /** What the gate recorded about it, read when the owner opens the fold it stands in. */
 function HistoryList({
   intentId,
+  asker,
   editedFrom,
 }: {
   intentId: string
+  asker: Asker
   /** The id of the intent this one replaced, when it was created by an edit. */
   editedFrom?: string
 }) {
@@ -493,7 +489,11 @@ function HistoryList({
   return (
     <ol className="flex flex-col gap-1">
       {entries.map((entry, index) => {
-        const { text, by, why } = stepOf(entry, index === entries.length - 1)
+        const { text, by, why } = stepOf(
+          entry,
+          index === entries.length - 1,
+          asker
+        )
         return (
           <li key={`${entry.at}-${String(index)}`}>
             {by === undefined ? text : `${text} by ${by}`}
@@ -527,38 +527,49 @@ export type DetailsOf = {
   payloadHash: string
   documentIds: readonly string[]
   rationale?: string
-  rationaleFrom?: "gate"
   editedFrom?: string
+} & Parameters<typeof askerOf>[0]
+
+/** What the gate warns of before a signature. */
+export function Warning({ text }: { text: string }) {
+  return (
+    <p
+      data-slot="warning"
+      className="flex items-start gap-2 text-sm font-medium text-destructive"
+    >
+      <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="sr-only">Warning: </span>
+        <Exact>{text}</Exact>
+      </span>
+    </p>
+  )
 }
 
 /**
- * Why it waits, in view over the action: the gate's own note, with the sentence that warns marked,
- * or what is so of every change of its kind. What `ApprovalNotes` says of this very change is not
- * said twice, nor is anything marked here where that warns, and a model's note is never here.
+ * Why it waits, in view over the action: the gate's own note whole, with each sentence that
+ * warns marked, or what is so of every change of its kind, unless `ApprovalNotes` says what is so
+ * of this one. A model's note is never here.
  */
 export function WhyItWaits({
-  of,
+  of: { kind, about, rationale, rationaleFrom, warnings = [] },
 }: {
   of: Pick<
     GatePrepareApproval,
-    "kind" | "rationale" | "rationaleFrom" | "warning" | "about"
+    "kind" | "about" | "rationale" | "rationaleFrom" | "warnings"
   >
 }) {
-  const about = aboutOf(of)
   const note =
-    of.rationaleFrom === "gate" && of.rationale !== undefined
-      ? withoutNotes(of.rationale, about)
-      : about?.notes?.some(({ warns }) => !warns)
-        ? ""
-        : waitsBecause(of.kind)
-  const warning = about?.notes?.some(({ warns }) => warns)
-    ? undefined
-    : of.warning
-  const rest =
-    warning !== undefined && note.endsWith(warning)
-      ? note.slice(0, -warning.length).trimEnd()
-      : note
-  if (rest === "" && warning === undefined) return null
+    (rationaleFrom === "gate" ? rationale : undefined) ??
+    (aboutOf({ about })?.notes?.some(({ warns }) => !warns)
+      ? ""
+      : waitsBecause(kind))
+  const rest = warnings.reduceRight(
+    (left, warning) =>
+      left.endsWith(warning) ? left.slice(0, -warning.length).trimEnd() : left,
+    note
+  )
+  if (rest === "" && warnings.length === 0) return null
   return (
     <div data-slot="why" className="flex flex-col gap-1.5 text-sm">
       {rest === "" ? null : (
@@ -566,18 +577,9 @@ export function WhyItWaits({
           <Exact>{rest}</Exact>
         </p>
       )}
-      {warning === undefined ? null : (
-        <p
-          data-slot="warning"
-          className="flex items-start gap-2 font-medium text-destructive"
-        >
-          <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0">
-            <span className="sr-only">Warning: </span>
-            <Exact>{warning}</Exact>
-          </span>
-        </p>
-      )}
+      {warnings.map((warning) => (
+        <Warning key={warning} text={warning} />
+      ))}
     </div>
   )
 }
@@ -621,7 +623,11 @@ export function AskedBy({
             </Fact>
           )}
           <Fact label="History">
-            <HistoryList intentId={of.intentId} editedFrom={of.editedFrom} />
+            <HistoryList
+              intentId={of.intentId}
+              asker={askerOf(of)}
+              editedFrom={of.editedFrom}
+            />
           </Fact>
           <Fact label="Hash">
             <code title={of.payloadHash}>{shortHash(of.payloadHash)}</code>

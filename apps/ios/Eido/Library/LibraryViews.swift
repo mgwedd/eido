@@ -84,7 +84,7 @@ struct MoreRows<Item: Identifiable & Sendable>: View where Item.ID: Sendable {
         } else if list.isLoadingMore {
             WaitNote()
         } else if let problem = list.moreProblem {
-            ProblemNote(text: problem.message, action: ("Try again", { Task { await list.loadMore() } }))
+            ProblemNote(text: problem.message, action: ("Retry", { Task { await list.loadMore() } }))
         } else if list.hasMore {
             Button("Show more") { Task { await list.loadMore() } }.buttonStyle(.outline)
         }

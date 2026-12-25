@@ -348,20 +348,7 @@ struct DayConnection: Decodable, Equatable, Sendable {
     let credentialStored: Bool?
     let drift: Drift?
 
-    var title: String {
-        switch name {
-        case "gmail": "Gmail"
-        case "drive": "Drive"
-        case "proton-mail": "Proton Mail"
-        case "proton-calendar": "Proton Calendar"
-        case "simplefin": "SimpleFIN"
-        case "files": "Local folders"
-        case "things": "Things"
-        case "apple-eventkit": "Apple Calendar and Reminders"
-        case "messages": "Messages"
-        default: name
-        }
-    }
+    var title: String { KnownConnector.name(name) }
 
     /// Why it does not work, in a few words. Nil while it works or tries again by itself, and when
     /// it was never set up: that is a choice, not a problem.

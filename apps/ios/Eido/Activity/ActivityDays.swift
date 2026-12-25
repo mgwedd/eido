@@ -7,9 +7,9 @@ struct ActivityDeed: Identifiable, Equatable, Sendable {
         case stopped
         /// The owner decided it.
         case yours
-        /// Eido did it, or let it go, without asking.
+        /// eido did it without asking.
         case alone
-        /// Anything else in the record: sign-ins, settings, connections.
+        /// Anything else in the record: sign-ins, settings, connections, a suggestion that was let go.
         case other
         /// Something eido only looked at.
         case read
@@ -166,7 +166,7 @@ enum ActivityDays {
             case .allowed: return nil
             case .approved: return deed(row, .yours, name: name, what: "A change", note: "you approved it")
             case .rejected: return deed(row, .yours, name: name, what: "A suggested change", note: "you said no")
-            case .settled(let why): return deed(row, .alone, name: name, what: "Let a suggestion go", note: why)
+            case .settled(let why): return deed(row, .other, name: name, what: "Let a suggestion go", note: why)
             case .saidDone: return deed(row, .yours, name: name, what: "A change", note: "you said it happened")
             case .saidNotDone: return deed(row, .yours, name: name, what: "A change", note: "it did not happen")
             case .mismatch: return deed(row, .stopped, name: name, what: ActivityWords.title(row), note: nil)

@@ -5,9 +5,14 @@ import { Info } from "lucide-react"
 
 import type { GateApprovalAbout, GatePrepareApproval } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { Fact, Facts, PayloadFields } from "@/components/approval-parts"
+import {
+  Fact,
+  Facts,
+  PayloadFields,
+  Warning,
+} from "@/components/approval-parts"
 import { Exact } from "@/components/exact"
-import { OutcomeLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine } from "@/components/trace-lines"
 import { aboutOf, heldBecause } from "@/lib/approval/about"
 import { eventFields, momentText } from "@/lib/queue/card"
 
@@ -149,20 +154,18 @@ export function ApprovalNotes({
     <div data-slot="approval-notes" className="flex flex-col gap-1.5">
       {notes.map(({ text, warns }) =>
         warns ? (
-          <OutcomeLine key={text} role="alert">
-            <Exact>{text}</Exact>
-          </OutcomeLine>
+          <Warning key={text} text={text} />
         ) : (
-          <OutcomeLine key={text} role="status" icon={<Info />}>
+          <OutcomeLine key={text} icon={<Info />}>
             <Exact>{text}</Exact>
           </OutcomeLine>
         )
       )}
       {missing === undefined ? null : (
-        <OutcomeLine role="alert">
+        <ProblemLine>
           <Exact>{missing}</Exact>
           {held === undefined ? "" : " Approve stays off."}
-        </OutcomeLine>
+        </ProblemLine>
       )}
       {held === undefined || onRetry === undefined ? null : (
         <Button
@@ -171,7 +174,7 @@ export function ApprovalNotes({
           className="min-h-11 self-start"
           onClick={onRetry}
         >
-          Try again
+          Retry
         </Button>
       )}
     </div>

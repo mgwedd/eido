@@ -13,7 +13,7 @@ import {
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import { MODEL_DOWN_TEXT, UNCONFIRMED_TEXT } from "@/lib/ask"
 import { goToUnlock } from "@/lib/auth/unlock"
 import {
@@ -90,13 +90,22 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
 }
 
 /**
- * Core's `refused`: it stopped before the model gave a usable reply, so the gate was never asked.
- * A request carries no seed, so `prompt_too_large` is the reason it can get.
+ * Core's `refused`: it got no usable reply from the model, so the gate was never asked. A request
+ * carries no seed, so it was too long, or an app on the Mac that it needed could not be read.
  */
 export function refusedMessage(reason: string | undefined): string {
-  return reason === "prompt_too_large"
-    ? "That request is too long to read. Shorten it."
-    : "eido couldn't work on that. Try again."
+  switch (reason) {
+    case "prompt_too_large":
+      return "That request is too long to read. Shorten it."
+    case "calendar_unread":
+      return "Can't reach Calendar on your Mac. Nothing was proposed."
+    case "reminders_unread":
+      return "Can't reach Reminders on your Mac. Nothing was proposed."
+    case "calendar_and_reminders_unread":
+      return "Can't reach Calendar and Reminders on your Mac. Nothing was proposed."
+    default:
+      return "eido couldn't work on that. Try again."
+  }
 }
 
 /** Some of a request reached the gate and the rest did not pass its checks. */
@@ -119,7 +128,7 @@ function ChoiceSuggestions({
 }) {
   return (
     <section aria-label={name} className="flex flex-col gap-3">
-      <OutcomeLine role="status" icon={<CircleHelp />}>
+      <OutcomeLine icon={<CircleHelp />}>
         <span className="text-foreground">{question}</span>
       </OutcomeLine>
       <div className="flex flex-wrap gap-2">
@@ -210,34 +219,22 @@ function OutcomeBody({
 }) {
   if (outcome.status === "unreachable")
     return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
+      <ProblemLine>
         Can&apos;t reach eido on the Mac. Nothing was proposed.
-      </OutcomeLine>
+      </ProblemLine>
     )
   if (outcome.status === "unconfirmed")
-    return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        {UNCONFIRMED_TEXT}
-      </OutcomeLine>
-    )
+    return <ProblemLine>{UNCONFIRMED_TEXT}</ProblemLine>
   if (outcome.status === "model_down")
-    return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        {MODEL_DOWN_TEXT} Nothing was proposed.
-      </OutcomeLine>
-    )
+    return <ProblemLine>{MODEL_DOWN_TEXT} Nothing was proposed.</ProblemLine>
   if (outcome.status === "limited")
     return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
+      <ProblemLine>
         Too many requests this hour. Nothing was proposed. Try again later.
-      </OutcomeLine>
+      </ProblemLine>
     )
   if (outcome.status === "error")
-    return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        Couldn&apos;t send the request. Try again.
-      </OutcomeLine>
-    )
+    return <ProblemLine>Couldn&apos;t send the request. Try again.</ProblemLine>
   const { response } = outcome
   switch (response.status) {
     case "proposed":
@@ -250,7 +247,7 @@ function OutcomeBody({
             </div>
           ) : (
             <Trace>
-              <OutcomeLine role="status" icon={<CircleCheck />}>
+              <OutcomeLine icon={<CircleCheck />}>
                 <span className="text-foreground">
                   {proposedMessage(response.intents)}
                 </span>
@@ -259,7 +256,7 @@ function OutcomeBody({
             </Trace>
           )}
           {response.reason === "part_failed" ? (
-            <OutcomeLine role="status" icon={<TriangleAlert />}>
+            <OutcomeLine icon={<TriangleAlert />}>
               {PART_FAILED_TEXT}
             </OutcomeLine>
           ) : null}
@@ -267,7 +264,7 @@ function OutcomeBody({
       )
     case "empty":
       return (
-        <OutcomeLine role="status" icon={<Info />}>
+        <OutcomeLine icon={<Info />}>
           eido found nothing to do in that.
         </OutcomeLine>
       )
@@ -288,9 +285,7 @@ function OutcomeBody({
         ? LIST_CHOICES[response.choice.target]
         : undefined
       return target === undefined || response.choice === undefined ? (
-        <OutcomeLine role="alert" icon={<TriangleAlert />}>
-          Couldn&apos;t send the request. Try again.
-        </OutcomeLine>
+        <ProblemLine>Couldn&apos;t send the request. Try again.</ProblemLine>
       ) : (
         <ChoiceSuggestions
           name={target.name}
@@ -302,16 +297,12 @@ function OutcomeBody({
     }
     case "rejected":
       return (
-        <OutcomeLine role="alert" icon={<TriangleAlert />}>
+        <ProblemLine>
           eido couldn&apos;t turn that into an action. Say it another way.
-        </OutcomeLine>
+        </ProblemLine>
       )
     case "refused":
-      return (
-        <OutcomeLine role="alert" icon={<TriangleAlert />}>
-          {refusedMessage(response.reason)}
-        </OutcomeLine>
-      )
+      return <ProblemLine>{refusedMessage(response.reason)}</ProblemLine>
   }
 }
 

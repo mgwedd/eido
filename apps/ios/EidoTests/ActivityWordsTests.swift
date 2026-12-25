@@ -53,6 +53,21 @@ struct ActivityWordsTests {
         #expect(issue.state == (remedy == .sayWhether ? .waiting : .stopped))
     }
 
+    @Test("a refusal says whether eido may not or could not", arguments: [
+        ("refused", "asks_now", "Not allowed to run"), ("refused", "root_not_allowed", "Not allowed to run"),
+        ("refused", "connector_unavailable", "Did not run"), ("failed", "not_started", "Did not run"),
+        ("failed", "not_as_written", "Did not go through"),
+    ])
+    func refusals(outcome: String, code: String, label: String) {
+        #expect(ActivityIssue(item(outcome, code)).label == label)
+    }
+
+    @Test("an email that would not have read as approved asks for plainer words")
+    func notAsWritten() {
+        #expect(ActivityIssue(item("failed", "not_as_written")).text
+            == "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words.")
+    }
+
     @Test("a change that may have been sent never says that nothing was sent")
     func unknownText() {
         for code in ["outcome_unknown", "outcome_unresolved", "changed_during_execution"] {

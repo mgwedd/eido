@@ -319,10 +319,10 @@ enum DemoApprovals {
         ]
         prepared["editedFrom"] = proposal.editedFrom.map(JSONValue.string)
         if proposal.isFromGate {
-            let warning = caution(proposal)
+            let warnings = cautions(proposal)
             prepared["rationaleFrom"] = "gate"
-            prepared["rationale"] = .string([asked, warning].compactMap { $0 }.joined(separator: " "))
-            prepared["warning"] = warning.map(JSONValue.string)
+            prepared["rationale"] = .string(([asked] + warnings).joined(separator: " "))
+            prepared["warnings"] = warnings.isEmpty ? nil : .array(warnings.map(JSONValue.string))
         } else {
             prepared["rationale"] = proposal.rationale.map(JSONValue.string)
         }
@@ -337,10 +337,10 @@ enum DemoApprovals {
     // MARK: - What the gate says beside the payload
 
     /// What the gate warns of in an email that Claude asked for. Sam wrote to the marina before.
-    private static func caution(_ proposal: Proposal) -> String? {
+    private static func cautions(_ proposal: Proposal) -> [String] {
         let to = (try? StrictJSON.parse(proposal.payload))?["args"]?["to"]?.strings ?? []
-        if to.contains(where: { $0.hasSuffix("@\(alikeDomain)") }) { return alikeWarning }
-        return to.allSatisfy { $0.hasSuffix("@harbormarina.example.com") } ? nil : firstEmail
+        return (to.contains { $0.hasSuffix("@\(alikeDomain)") } ? [alikeWarning] : [])
+            + (to.allSatisfy { $0.hasSuffix("@harbormarina.example.com") } ? [] : [firstEmail])
     }
 
     /// What an id in the payload names, and the gate's own sentences, worked out again each time.
@@ -383,21 +383,11 @@ enum DemoApprovals {
             return ["reminder": [
                 "title": "Ask about the bilge pump", "list": "Boat", "due": demoStamp(world.at(17, day: 1)),
             ]]
-        case "email.send":
-            let to = args["to"]?.strings ?? []
-            if to.contains(where: { $0.hasSuffix("@\(alikeDomain)") }) {
-                let words = "\(alikeDomain) looks like harbormarina.example.com, which you know, but it is another address."
-                return ["notes": [note(words, warns: true)]]
-            }
-            guard proposal.isFromGate, let words = caution(proposal) else { return nil }
-            return ["notes": [note(words, warns: true)]]
         default: return nil
         }
     }
 
-    private static func note(_ text: String, warns: Bool = false) -> JSONValue {
-        ["text": .string(text), "warns": .bool(warns)]
-    }
+    private static func note(_ text: String) -> JSONValue { ["text": .string(text), "warns": false] }
 
     private static func missing(_ text: String) -> [String: JSONValue] {
         ["missing": ["text": .string(text), "waits": true]]

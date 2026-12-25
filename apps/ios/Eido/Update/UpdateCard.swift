@@ -22,7 +22,7 @@ struct UpdateCard: View {
                     mark: .stopped, text: "The part that keeps eido running is not answering on your Mac.",
                     isHeadline: false)
                 LookInTerminal()
-                Button("Try again") { model.readNow() }.buttonStyle(.outline)
+                Button("Retry") { model.readNow() }.buttonStyle(.outline)
             } else {
                 Loaded(loader: model.loader) { update in standing(update) }
             }

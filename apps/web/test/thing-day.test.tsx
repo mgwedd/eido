@@ -99,7 +99,7 @@ const show = (
 const chips = () =>
   linksOf(container).filter(([, href]) => !href?.startsWith("/?open=document"))
 
-test("the card is the day, what asks for the owner, and the first of the brief", async () => {
+test("the card is the day and what asks for the owner, the brief one of them", async () => {
   serveAnswers(full())
   await show()
   expect(title).toBe("Sunday")
@@ -109,10 +109,33 @@ test("the card is the day, what asks for the owner, and the first of the brief",
   expect(chips()).toEqual([
     ["2 waiting for you", "/?open=waiting"],
     ["Dolor fee, Tomorrow", "/?open=bills&obligation=1"],
-    ["Lorem ipsum dolor sit amet.", "/?open=bills&obligation=10"],
+    ["Morning brief, 1", "/?open=day&full=1"],
   ])
   expect(container.querySelector("h1, h2")).toBeNull()
   expect(container.querySelector("[role=alert]")).toBeNull()
+})
+
+test("what the brief says is overdue stays on the card, but for the bill a chip names", async () => {
+  const overdue = (id: string) => ({
+    kind: "overdue" as const,
+    text: `Lorem ${id}: 3 days overdue`,
+    ledger: { type: "obligation" as const, id },
+    source: { documentId: "b".repeat(64), span: { start: 0, end: 4 } },
+  })
+  serveAnswers({
+    ...full(),
+    "/api/core/brief/latest": briefWith([
+      overdue("1"),
+      overdue("21"),
+      { kind: "more", text: "4 more", count: 4, ledger: { type: "ledger" } },
+    ]),
+  })
+  await show()
+  expect(chips().slice(1)).toEqual([
+    ["Dolor fee, Tomorrow", "/?open=bills&obligation=1"],
+    ["Morning brief, 7", "/?open=day&full=1"],
+    ["Lorem 21: 3 days overdue", "/?open=bills&obligation=21"],
+  ])
 })
 
 test("what stopped comes first among the chips", async () => {
@@ -138,6 +161,33 @@ test("what stopped comes first among the chips", async () => {
     "Several connections stopped",
     "/?open=connections",
   ])
+})
+
+test("the chips come together, so a late one never moves the one under the thumb", async () => {
+  let connect = () => undefined as void
+  const refused = { ...gmail, enabled: false, lastError: "auth_failed" }
+  serveAnswers(full())
+  const answered = globalThis.fetch
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url, init) =>
+      typeof url === "string" && url.startsWith(CONNECTORS)
+        ? new Promise((resolve) => {
+            connect = () => resolve(Response.json({ connectors: [refused] }))
+          })
+        : answered(url, init)
+    )
+  )
+  await show()
+  const asks = () => chips().slice(0, 2)
+  expect(container.textContent).not.toContain("waiting for you")
+  expect(container.querySelector("[data-slot=skeleton]")).not.toBeNull()
+  await settled(connect)
+  expect(asks()).toEqual([
+    ["Gmail stopped", "/?open=connections&connector=gmail"],
+    ["2 waiting for you", "/?open=waiting"],
+  ])
+  expect(container.querySelector("[data-slot=skeleton]")).toBeNull()
 })
 
 test("a day that asks nothing is one line", async () => {
@@ -176,6 +226,16 @@ test("with nothing answering the card says it once, and Retry reads what failed"
   expect(alerts()).toEqual([])
   expect(chips()[0]?.[0]).toBe("2 waiting for you")
   expect(asked.some(({ url }) => url === EVENTS)).toBe(false)
+})
+
+test("a day of which nothing can be read says so in one short sentence", async () => {
+  serveAnswers(
+    Object.fromEntries(Object.keys(full()).map((path) => [path, "network"]))
+  )
+  await show()
+  expect(
+    [...container.querySelectorAll("[role=alert]")].map((a) => a.textContent)
+  ).toEqual(["Couldn't load your day."])
 })
 
 test("says when it could not check whether changes went through", async () => {
