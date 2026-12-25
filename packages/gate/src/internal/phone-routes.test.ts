@@ -8,6 +8,7 @@ import {
   ACCESS_DIAL,
   KIND_ACCESS,
   REVIEWED_MANIFESTS,
+  manifestFacts,
   validateConnectorManifest,
   validateGateAuditChainStatus,
   validateGateAuditPage,
@@ -4886,6 +4887,30 @@ describe("phoneHandler: a newer reviewed manifest for a connector that is on", (
     )
     expect(row?.update?.removed).toContain("trash_file")
     expect(row?.update?.manifestHash).toBe(manifestHash(newer()))
+  })
+
+  it("lists the lines of the manifest it puts up to sign, whatever order the file has its keys in", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    // Not in the order of the stored text.
+    const trigger = {
+      stream: "files",
+      intervalSeconds: 60,
+      kind: "poll" as const,
+    }
+    state.reviewedManifest = () => ({ ...newer(), triggers: [trigger] })
+    const update = (await files(cookie))?.update
+    const reply = await call("POST", REPIN, {
+      cookie,
+      body: { manifestHash: update?.manifestHash },
+    })
+    const prepared = validateGateRepinPrepared(reply.body)
+    if (!prepared.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
+    const signed = validateConnectorManifest(JSON.parse(prepared.value.payload))
+    if (!signed.ok) throw new Error("the payload is no manifest")
+    expect(manifestFacts(signed.value)).toEqual(
+      expect.arrayContaining(update?.added ?? [])
+    )
   })
 
   it.each([

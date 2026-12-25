@@ -7,6 +7,7 @@ import {
   validateConnectorManifest,
 } from "@eido/schemas"
 import type { ConnectorManifest, GateRepinPrepare } from "@eido/schemas"
+import { canonicalize } from "./canonical"
 import {
   controlApprovalChallenge,
   type ControlAuthorization,
@@ -108,6 +109,13 @@ function checkReviewed(
   return { ok: true, manifest, pinned: current.manifest }
 }
 
+/** The lines of a manifest as it is stored and signed, so that its keys' order makes no difference. */
+function storedFacts(manifest: ConnectorManifest): string[] {
+  const stored = validateConnectorManifest(JSON.parse(canonicalize(manifest)))
+  if (!stored.ok) throw new Error("a valid manifest did not read back")
+  return manifestFacts(stored.value)
+}
+
 /**
  * Everything the reviewed manifest would change on a connector, or undefined when it cannot replace
  * the pin. The owner reviews this list, whether the connector is on or was turned off, and nothing
@@ -120,8 +128,8 @@ export function pinUpdate(
 ): PinUpdate | undefined {
   const checked = checkReviewed(db, name, reviewed)
   if (!checked.ok) return undefined
-  const pinned = manifestFacts(checked.pinned)
-  const proposed = manifestFacts(checked.manifest)
+  const pinned = storedFacts(checked.pinned)
+  const proposed = storedFacts(checked.manifest)
   return {
     manifestHash: manifestHash(checked.manifest),
     added: proposed.filter((fact) => !pinned.includes(fact)),
