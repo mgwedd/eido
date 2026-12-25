@@ -5,16 +5,24 @@ struct EidoApp: App {
     @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var pushDelegate
     @State private var model: AppModel
     @State private var push: PushCoordinator
+    @State private var pocket: Pocket
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        let model = AppModel(dependencies: .live())
+        let dependencies = AppDependencies.live()
+        let model = AppModel(dependencies: dependencies)
         let push = PushCoordinator(
             gate: { [weak model] in model?.gateClient() }, open: { [weak model] in model?.session?.chat.show($0) },
             system: LivePushSystem(), sessionRefused: { [weak model] in await model?.refreshSession() })
         PushBridge.shared.coordinator = push
         PushBridge.shared.refreshWaiting = { [weak model] in await model?.session?.waiting.refresh() }
         model.signingOut = { [weak push] in await push?.signOut() }
+        let pocket = Pocket(
+            store: .live(), key: SecureEnclavePocketKey(), signer: dependencies.signer,
+            transport: dependencies.transport, origin: { dependencies.store.origin })
+        PocketVisits.register(pocket)
+        model.forgotten = { [weak pocket] in await pocket?.forget(because: $0) }
+        _pocket = State(initialValue: pocket)
         _model = State(initialValue: model)
         _push = State(initialValue: push)
     }
@@ -23,6 +31,7 @@ struct EidoApp: App {
         WindowGroup {
             RootView(model: model)
                 .environment(model)
+                .modifier(PocketLife(pocket: pocket, model: model))
                 .preferredColorScheme(model.appearance.colorScheme)
                 .task { await model.start() }
                 .onChange(of: model.phase) { _, phase in

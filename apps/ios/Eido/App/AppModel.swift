@@ -147,6 +147,9 @@ final class AppModel {
     /// device's token from the gate with it.
     var signingOut: (() async -> Void)?
 
+    /// Runs after this iPhone was taken off eido, for what else it holds: the copy and its outbox.
+    var forgotten: ((EnrolmentLoss?) async -> Void)?
+
     private let dependencies: AppDependencies
     /// Goes up when the owner locks the app, signs in or takes this iPhone off, so an answer the gate
     /// gave before that opens and closes nothing.
@@ -771,6 +774,7 @@ final class AppModel {
         enrolmentFailure = nil
         dropSession()
         phase = .enrolment
+        await forgotten?(reason)
     }
 
     private func show(_ next: Phase) {
