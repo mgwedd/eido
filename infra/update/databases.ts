@@ -139,6 +139,19 @@ const DID: readonly Mark[] = [
     sql: `SELECT total(length(replace(fields_json, '"confirmed_at"', '"confirmed_at" ')) - length(fields_json)) AS n, max(confirmed_at) AS at FROM extractions`,
   },
   {
+    table: "document_types",
+    sql: "SELECT count(*) AS n, max(set_at) AS at FROM document_types WHERE source = 'user'",
+  },
+  {
+    // A sync gives a new account what this compares with (connectors/simplefin/sync.ts).
+    table: "accounts",
+    sql: `SELECT count(*) AS n, group_concat(id || '=' || coalesce(entity_id, ''), char(31)) AS at FROM (
+      SELECT id, entity_id FROM accounts WHERE entity_id IS NOT coalesce(
+        (SELECT entity_id FROM default_entity WHERE id = 1),
+        (SELECT min(id) FROM entities HAVING count(*) = 1)
+      ) ORDER BY id)`,
+  },
+  {
     table: "profile_history",
     sql: "SELECT count(*) AS n, max(at) AS at FROM profile_history",
   },

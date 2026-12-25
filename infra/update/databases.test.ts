@@ -244,9 +244,16 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
           "mail_sender_marks",
           "password_finds",
           "password_notice",
+          "document_types",
+          "accounts",
         ].map((name) => table("index/schema.ts", name)),
         table("ledger/migration.ts", "extractions"),
-        table("profile/migration.ts", "profile_history"),
+        ...["profile_history", "entities", "default_entity"].map((name) =>
+          table("profile/migration.ts", name)
+        ),
+        // A sync gives a new account the only one there is, and leaves one from before it alone.
+        "INSERT INTO entities VALUES ('home', 'personal', 'Home', 'home', 't1');",
+        "INSERT INTO accounts VALUES ('a', 'simplefin', 'Savings', 'USD', NULL, NULL, NULL);",
       ].join("\n")
     )
     const seen = [databaseState(path).did]
@@ -258,7 +265,9 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
     then(`INSERT INTO conversation_turns VALUES ('1', 'c', 1, 'assistant', 'Hello', 't1', '[]');
       INSERT INTO extractions VALUES (1, 'd', 'bill', 'extracted', '{"a":{"value":1},"b":{"value":2}}', 'm', 't1', NULL);
       INSERT INTO password_finds VALUES ('d', 't1', NULL);
-      INSERT INTO password_notice VALUES (1, 7, NULL)`)
+      INSERT INTO password_notice VALUES (1, 7, NULL);
+      INSERT INTO document_types VALUES ('d', 'Quote', 'model', 't1');
+      INSERT INTO accounts VALUES ('b', 'simplefin', 'Checking', 'USD', 'home', NULL, NULL)`)
     expect(new Set(seen).size).toBe(1)
     const doings = [
       "INSERT INTO conversation_turns VALUES ('2', 'c', 2, 'user', 'What is due?', 't2', '[]')",
@@ -273,6 +282,13 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
       "UPDATE password_finds SET seen_at = 't2'",
       "UPDATE password_notice SET off_at = 't2'",
       "INSERT INTO ask_leanings_reset VALUES (1, 't2')",
+      "UPDATE document_types SET type = 'Bill', source = 'user', set_at = 't2'",
+      "UPDATE document_types SET type = 'Tax bill', set_at = 't3'",
+      "UPDATE accounts SET entity_id = 'home' WHERE id = 'a'",
+      "INSERT INTO entities VALUES ('work', 'company', 'Work', 'work', 't2')",
+      "UPDATE accounts SET entity_id = 'work' WHERE id = 'b'",
+      "UPDATE accounts SET entity_id = 'work' WHERE id = 'a'",
+      "UPDATE accounts SET entity_id = 'home' WHERE id = 'b'",
     ]
     for (const doing of doings) then(doing)
     expect(new Set(seen).size).toBe(1 + doings.length)
