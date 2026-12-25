@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { NoticeLine } from "@/components/setup/notice-line"
+import { putDefaultsOff } from "@/hooks/use-access-review"
 import { firstCard, setupWasShown } from "@/lib/setup/first-card"
 import {
   cardPerTest,
@@ -43,6 +44,18 @@ describe("the line at the chat's start", () => {
   test("says nothing the open card says already", async () => {
     await show({ "/setup": json(fresh), "/update": json(update()) }, "setup")
     expect(card.box().innerHTML).toBe("")
+  })
+
+  test("leaves the day its own question first, and speaks once that was put off", async () => {
+    const broken = {
+      ...setup({ problems: [problem()], forYou: ["access/defaults"] }),
+      settled: true,
+    }
+    await show({ "/setup": json(broken), "/update": json(update()) }, "day")
+    expect(card.box().innerHTML).toBe("")
+    putDefaultsOff()
+    await card.render(<NoticeLine active="day" />)
+    expect(card.region("notice")).toBe("The bridge is not running.")
   })
 
   test("says nothing when all is well", async () => {
@@ -112,6 +125,11 @@ describe("the first card of a new chat", () => {
     expect(setupWasShown()).toBe(false)
     expect(await firstCard()).toBe("setup")
     expect(setupWasShown()).toBe(true)
+  })
+
+  test("is the day for an owner of long standing, whatever an update asks", async () => {
+    stubGate({ "/setup": json(changed) })
+    expect(await firstCard()).toBe("day")
   })
 
   test("is the day when nothing is left", async () => {

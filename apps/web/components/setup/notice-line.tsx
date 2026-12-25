@@ -6,7 +6,9 @@ import * as React from "react"
 
 import { Bullet } from "@/components/setup/marks"
 import { useLate, useLive, type Live } from "@/hooks/use-live"
-import { notices } from "@/lib/setup/notices"
+import { defaultsPutOff } from "@/hooks/use-access-review"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
+import { fitsOver, notices } from "@/lib/setup/notices"
 import { broken, forPerson, loadSetup } from "@/lib/setup/setup"
 import { thingHref, type ThingKind } from "@/lib/things"
 import { loadUpdate } from "@/lib/update/update"
@@ -22,7 +24,8 @@ const valueOf = <T,>(live: Live<T>): T | undefined =>
 /**
  * At most one calm line at the chat's start: what stops eido, what an update left to look at, a
  * newer version, or what is left to set up. It opens the card that has the rest. It waits for both
- * answers, so it never says one thing and then another.
+ * answers, so it never says one thing and then another, and it keeps quiet while the open card asks
+ * the owner for something, so they are asked one thing at a time.
  */
 export function NoticeLine({ active }: { active: ThingKind | undefined }) {
   /** Since when the part that keeps eido running does not answer. */
@@ -42,6 +45,8 @@ export function NoticeLine({ active }: { active: ThingKind | undefined }) {
         mac === "answering" ? null : (since ?? Date.now())
       )
   )
+  // The day's question was answered or put off, so this line may have its turn.
+  useSettingsChanged(setup.refresh)
   const quiet = useLate(quietSince, QUIET_MS)
   const update = useLive(loadUpdate, (now) => {
     if (now.status !== "ready") return null
@@ -56,8 +61,8 @@ export function NoticeLine({ active }: { active: ThingKind | undefined }) {
     known?.mac === "answering" || quiet ? known : undefined,
     valueOf(update.live)
   )
-  // The card the owner is looking at says it already.
-  if (notice === null || notice.thing === active) return null
+  if (notice === null || !fitsOver(notice, active, known, defaultsPutOff()))
+    return null
   return (
     <div role="status" data-region="notice" className="px-4 md:px-5">
       <Link

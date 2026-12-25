@@ -15,10 +15,13 @@ import {
 } from "@/components/setup/card-state"
 import { Fold } from "@/components/setup/fold"
 import { Bullet, Headline, StepLine } from "@/components/setup/marks"
-import type { ThingProps } from "@/components/things/context"
+import { useThingTitle, type ThingProps } from "@/components/things/context"
 import type { Mark } from "@/components/things/marks"
 import { useHeadingFocus } from "@/hooks/use-heading-focus"
 import { gentle, useLive } from "@/hooks/use-live"
+import { putDefaultsOff } from "@/hooks/use-access-review"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
+import { ON_THE_DAY } from "@/lib/setup/notices"
 import {
   broken,
   findStep,
@@ -33,6 +36,8 @@ import {
   startAt,
   startLater,
   takeIn,
+  titleOf,
+  waitingWords,
   type Position,
   type SetupFeature,
   type StepAt,
@@ -40,14 +45,13 @@ import {
 import { count } from "@/lib/setup/words"
 import { thingHref } from "@/lib/things"
 
-/** Dashed only while a step waits for the person; what they left for later stays quiet. */
-function markOf({ state, needed, steps }: SetupFeature): Mark {
-  if (state === "on") return "so"
-  const waits =
-    (needed || state === "part") &&
-    steps.some((step) => step.state === "todo" && !step.optional)
-  return waits ? "waits" : "past"
-}
+/** Dashed only while a step of it waits for the person; what they left or never began stays quiet. */
+const markOf = (setup: GateSetup, { id, state }: SetupFeature): Mark =>
+  forPerson(setup).some(({ feature }) => feature.id === id)
+    ? "waits"
+    : state === "on"
+      ? "so"
+      : "past"
 
 type HeadingRef = React.Ref<HTMLHeadingElement>
 
@@ -232,9 +236,11 @@ const doneCount = (feature: SetupFeature): number =>
 
 function FeatureRow({
   feature,
+  mark,
   onOpen,
 }: {
   feature: SetupFeature
+  mark: Mark
   onOpen: (id: string) => void
 }) {
   const open = feature.steps.some((step) => step.state !== "done")
@@ -248,7 +254,7 @@ function FeatureRow({
     <li className="flex min-h-12 flex-wrap items-center gap-x-2.5 py-0.5">
       {/* With large text the state goes under the name, so no word is cut in two. */}
       <span className="flex min-w-0 flex-1 basis-36 items-center gap-2.5">
-        <Bullet mark={markOf(feature)} />
+        <Bullet mark={mark} />
         <span className="flex min-w-0 items-center gap-1">
           <span className="min-w-0 text-sm break-words">{feature.title}</span>
           <InfoTip label={`About ${feature.title}`}>{feature.tip}</InfoTip>
@@ -275,10 +281,12 @@ function FeatureRow({
 }
 
 function FeatureList({
+  setup,
   features,
   label,
   onOpen,
 }: {
+  setup: GateSetup
   features: readonly SetupFeature[]
   label: string
   onOpen: (id: string) => void
@@ -289,15 +297,24 @@ function FeatureList({
       className="grid grid-cols-1 gap-x-10 @2xl:grid-cols-2"
     >
       {features.map((feature) => (
-        <FeatureRow key={feature.id} feature={feature} onOpen={onOpen} />
+        <FeatureRow
+          key={feature.id}
+          feature={feature}
+          mark={markOf(setup, feature)}
+          onOpen={onOpen}
+        />
       ))}
     </ul>
   )
 }
 
 /** What is left, and never that all is done while something was only put off. */
-function standing(left: number, later: number): { text: string; mark: Mark } {
-  if (left > 0) return { text: `${count(left, "step")} left`, mark: "waits" }
+function standing(
+  setup: GateSetup,
+  left: number,
+  later: number
+): { text: string; mark: Mark } {
+  if (left > 0) return { text: waitingWords(setup, left), mark: "waits" }
   return later > 0
     ? { text: `${count(later, "step")} left for later`, mark: "past" }
     : { text: "Setup is done", mark: "so" }
@@ -323,7 +340,7 @@ function Overview({
 }) {
   const left = forPerson(setup).length
   const later = leftForLater(setup).length
-  const now = standing(left, later)
+  const now = standing(setup, left, later)
   const wrong = broken(setup).length
   const on = setup.features.filter(({ state }) => state === "on")
   const begun = setup.features.filter(
@@ -333,9 +350,16 @@ function Overview({
     ({ state, needed }) => state === "off" && !needed
   )
   const offer = (
-    <FeatureList features={could} label="Not in use" onOpen={onOpen} />
+    <FeatureList
+      setup={setup}
+      features={could}
+      label="Not in use"
+      onOpen={onOpen}
+    />
   )
-  const works = <FeatureList features={on} label="On" onOpen={onOpen} />
+  const works = (
+    <FeatureList setup={setup} features={on} label="On" onOpen={onOpen} />
+  )
   return (
     <div className="flex flex-col gap-4">
       {finished === null ? null : (
@@ -371,11 +395,18 @@ function Overview({
         </Link>
       )}
       {begun.length === 0 ? null : (
-        <FeatureList features={begun} label="Not done yet" onOpen={onOpen} />
+        <FeatureList
+          setup={setup}
+          features={begun}
+          label="Not done yet"
+          onOpen={onOpen}
+        />
       )}
       {/* In the chat the long lists wait behind one press each; full size shows everything. */}
       {could.length === 0 ? null : size === "card" ? (
-        <Fold title={`${String(could.length)} more you could use`}>
+        <Fold
+          title={`${String(could.length)} more ${could.length === 1 ? "thing" : "things"} eido can do`}
+        >
           {offer}
         </Fold>
       ) : (
@@ -414,7 +445,14 @@ export default function SetupCard({ params, size }: ThingProps) {
       )
   )
 
+  // An answer given in another card, such as who gets what, moves this one on at once.
+  const changed = useSettingsChanged(refresh)
   const { box, heading, tell } = useHeadingFocus(position?.key ?? "")
+  useThingTitle(
+    live.status === "ready" && position !== null
+      ? titleOf(live.value, position)
+      : null
+  )
 
   if (live.status === "failed")
     return <CardFailed why={live.why} onRetry={refresh} />
@@ -433,6 +471,11 @@ export default function SetupCard({ params, size }: ThingProps) {
     if (refused !== null) {
       setProblem(refused)
       return
+    }
+    // The day asks the same; what was put off here is put off there.
+    if (step.key === ON_THE_DAY && state === "skipped") {
+      putDefaultsOff()
+      changed()
     }
     tell("moved")
     setPosition((now) =>

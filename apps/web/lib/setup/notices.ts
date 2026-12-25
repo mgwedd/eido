@@ -1,7 +1,7 @@
 import type { GateSetup, StackUpdate } from "@eido/schemas"
 import type { Mark } from "@/components/things/marks"
-import { broken, forPerson, type StepAt } from "@/lib/setup/setup"
-import { count } from "@/lib/setup/words"
+import { broken, forPerson, waitingWords } from "@/lib/setup/setup"
+import type { ThingKind } from "@/lib/things"
 
 /** One calm line for the start of the chat, and the card that has the rest. */
 export type Notice = {
@@ -11,11 +11,30 @@ export type Notice = {
 }
 
 /** The day says itself that new defaults wait, and lets the owner put that off (`AccessReviewLine`). */
-const ON_THE_DAY = "access/defaults"
+export const ON_THE_DAY = "access/defaults"
 
-/** The steps worth a line: none when all there is stands on the day already. */
-const worthALine = (steps: readonly StepAt[]): readonly StepAt[] =>
-  steps.every(({ key }) => key === ON_THE_DAY) ? [] : steps
+/** The cards that ask for one thing themselves, and say what else needs a look. */
+const ASKING: readonly (ThingKind | undefined)[] = ["setup", "update", "health"]
+
+/**
+ * Whether the line stands over the card that is open: never what that card says already, and what
+ * waits for the owner only while nothing there asks them for something. What stops eido is always
+ * said. `defaultsPutOff`: the owner put the day's own question off on this device.
+ */
+export function fitsOver(
+  notice: Notice,
+  active: ThingKind | undefined,
+  setup: GateSetup | undefined,
+  defaultsPutOff: boolean
+): boolean {
+  if (notice.thing === active) return false
+  if (notice.mark !== "waits") return true
+  const dayAsks =
+    active === "day" &&
+    !defaultsPutOff &&
+    setup?.forYou.includes(ON_THE_DAY) === true
+  return !dayAsks && !ASKING.includes(active)
+}
 
 /**
  * At most one line, the one that matters most: what stops eido, how an update ended, what it
@@ -56,15 +75,16 @@ export function notices(
     }
 
   const mine = setup === undefined ? [] : forPerson(setup)
-  const changed = worthALine(
-    mine.filter(({ step }) => step.state === "changed")
-  )
-  if (changed.length > 0)
-    return {
-      text: `${count(changed.length, "thing")} to look at after the update`,
-      thing: "setup",
-      mark: "waits",
-    }
+  const steps: Notice | null =
+    setup === undefined || mine.every(({ key }) => key === ON_THE_DAY)
+      ? null
+      : {
+          text: `${waitingWords(setup, mine.length)}${setup.settled ? "" : " to set up"}`,
+          thing: "setup",
+          mark: "waits",
+        }
+  if (steps !== null && mine.some(({ step }) => step.changed !== undefined))
+    return steps
   if (last?.result === "installed" && !last.seen)
     return {
       text: "eido is updated. See what's new",
@@ -74,12 +94,5 @@ export function notices(
   if (problem !== null) return problem
   if (update?.offer !== undefined)
     return { text: "A newer eido is ready", thing: "update", mark: "waits" }
-  const left = worthALine(mine)
-  if (left.length > 0)
-    return {
-      text: `${count(left.length, "step")} left to set up`,
-      thing: "setup",
-      mark: "waits",
-    }
-  return null
+  return steps
 }

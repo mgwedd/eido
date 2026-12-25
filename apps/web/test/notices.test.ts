@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { notices } from "@/lib/setup/notices"
+import { fitsOver, notices } from "@/lib/setup/notices"
 import {
   changed,
   feature,
@@ -64,7 +64,7 @@ test("after an update: what to look at, else that it is in", () => {
     "eido is updated. See what's new"
   )
   expect(notices(changed, update({ last: last({ seen: true }) }))).toEqual({
-    text: "One thing to look at after the update",
+    text: "One thing to look at",
     thing: "setup",
     mark: "waits",
   })
@@ -99,8 +99,33 @@ test("new defaults for who gets what are the day's to tell, unless more is left"
     "eido is updated. See what's new"
   )
   const two = setup({
+    settled: true,
     features: [defaults, feature("mail", "part", [step("connect")])],
     forYou: ["access/defaults", "mail/connect"],
   })
-  expect(notices(two, undefined)?.text).toBe("Two steps left to set up")
+  expect(notices(two, undefined)?.text).toBe("Two things to look at")
+})
+
+test("the owner is asked for one thing at a time; what stops eido is always said", () => {
+  const defaults = setup({ settled: true, forYou: ["access/defaults"] })
+  const waits = { text: "Look", thing: "health", mark: "waits" } as const
+  const over = (
+    active: Parameters<typeof fitsOver>[1],
+    notice: Parameters<typeof fitsOver>[0] = waits,
+    putOff = false
+  ) => fitsOver(notice, active, defaults, putOff)
+  // These cards ask for something themselves.
+  for (const active of ["setup", "update", "health"] as const)
+    expect(over(active), active).toBe(false)
+  // The day asks about the new defaults, until the owner says not now.
+  expect(over("day")).toBe(false)
+  expect(over("day", waits, true)).toBe(true)
+  expect(fitsOver(waits, "day", settled, false)).toBe(true)
+  expect(over("money")).toBe(true)
+  // News and what has stopped are no question.
+  for (const mark of ["stopped", "busy", "so"] as const) {
+    expect(over("setup", { ...waits, mark }), mark).toBe(true)
+    expect(over("day", { ...waits, mark }), mark).toBe(true)
+  }
+  expect(over("health", { ...waits, mark: "stopped" })).toBe(false)
 })

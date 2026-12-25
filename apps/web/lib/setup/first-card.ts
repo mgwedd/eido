@@ -1,7 +1,7 @@
 import { forPerson, loadSteps } from "@/lib/setup/setup"
 
-// Which card a new chat starts with. The first time on a device with setup left to do, that is the
-// guided setup; after that it is the day, and one line at the top says what is left.
+// Which card a new chat starts with. For someone who is still setting eido up, that is the guided
+// setup, the first time on a device. For everyone else it is the day, and one line says what waits.
 
 const KEY = "eido.setup-shown"
 /** A Mac that is slow to answer does not keep the chat empty. */
@@ -30,7 +30,9 @@ export async function firstCard(): Promise<"setup" | "day"> {
     // Nobody answered: the next visit asks again.
     if (answer.kind !== "ok") return "day"
     remember()
-    return forPerson(answer.value).length > 0 ? "setup" : "day"
+    return !answer.value.settled && forPerson(answer.value).length > 0
+      ? "setup"
+      : "day"
   } catch {
     return "day"
   }

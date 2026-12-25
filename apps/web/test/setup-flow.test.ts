@@ -13,6 +13,7 @@ import {
   startAt,
   startLater,
   takeIn,
+  titleOf,
   typedHint,
   type SetupFeature,
 } from "@/lib/setup/setup"
@@ -292,7 +293,7 @@ test("what the person left for later is not brought up as broken", () => {
   expect(broken(later("calendar"))).toHaveLength(1)
 })
 
-test("what an update changed is gone through by itself, and the rest once the person goes on", () => {
+test("what waits is one list: what an update changed first, then the rest", () => {
   const value = {
     ...fresh,
     features: [
@@ -303,9 +304,23 @@ test("what an update changed is gone through by itself, and the rest once the pe
   }
   const at = startAt(value)
   expect(at.key).toBe("claude/may")
-  expect(progress(value, at).steps).toHaveLength(1)
-  expect(goOn(value, at, "done").key).toBeNull()
-  expect(progress(fresh, startAt(fresh)).steps).toHaveLength(4)
+  expect(progress(value, at)).toMatchObject({ place: 1 })
+  expect(progress(value, at).steps).toHaveLength(5)
+  expect(goOn(value, at, "done").key).toBe("basics/phone")
+})
+
+test("the card is called after what the person came for", () => {
+  const owner = { ...fresh, settled: true }
+  const title = (value: typeof fresh, ...of: [string?]) =>
+    titleOf(value, startAt(value, ...of))
+  // Null keeps "Set up eido", for whoever is doing that.
+  expect(title(fresh)).toBeNull()
+  expect(title(fresh, "mail")).toBeNull()
+  expect(title(owner)).toBe("Four things to look at")
+  const second = goOn(owner, startAt(owner), "later")
+  expect(titleOf(owner, second)).toBe("Four things to look at")
+  expect(title(owner, "mail")).toBe("What eido can do")
+  expect(title(settled)).toBe("What eido can do")
 })
 
 test("of a feature that is finished, the list says so once", () => {
