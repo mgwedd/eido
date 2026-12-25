@@ -17,11 +17,11 @@ import { partyOf } from "../intents"
 // content, and a suggestion does nothing by itself: relaxing one is a change the owner signs.
 
 const DAY_MS = 86_400_000
-export const SUGGEST_WINDOW_MS = 30 * DAY_MS
-export const RELAX_AFTER = 8
-export const TIGHTEN_AFTER = 4
+const SUGGEST_WINDOW_MS = 30 * DAY_MS
+const RELAX_AFTER = 8
+const TIGHTEN_AFTER = 4
 /** An approval faster than this after the card was opened was a reflex, so it says nothing. */
-export const REFLEX_MS = 3_000
+const REFLEX_MS = 3_000
 const MOST_SUGGESTIONS = 10
 
 type Answer = "read" | "reflex" | "rejected" | "changed"

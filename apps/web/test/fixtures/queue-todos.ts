@@ -52,6 +52,7 @@ export function todoPrepared(
     intentId,
     kind:
       [...todoQueue, todoEdit].find(({ id }) => id === intentId)?.kind ?? "",
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload: TODO_PAYLOADS[intentId] ?? "{}",

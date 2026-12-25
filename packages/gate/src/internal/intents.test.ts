@@ -461,7 +461,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     ).toEqual([])
   })
 
-  it("waits at 'asks every time' where the same step of eido's own runs", () => {
+  it("waits where a rule asks before every change and the same step of eido's own runs", () => {
     const s = fresh()
     rules(s, 1)
     expect(ok(proposeKind(s, sample("things.add_todo")))).toMatchObject({
@@ -473,7 +473,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     expect(partyOf(s.db, waits.intentId)).toBe("claude")
   })
 
-  it("runs at 'asks when it matters' only a kind a connector may ever run, and audits it", () => {
+  it("runs unasked, where a rule lets it, only a kind a connector may ever run, and audits it", () => {
     const s = fresh()
     rules(s, 2)
     const ran = ok(fromClaude(s, sample("things.add_todo")))

@@ -23,7 +23,7 @@ export type GraphLayout = {
  * last a plain list stands in for it. All are for text of the usual size: larger text needs more
  * room, so they grow with it.
  */
-export const SMALL_WIDTH = 560
+const SMALL_WIDTH = 560
 export const STACKED_WIDTH = 400
 export const LIST_WIDTH = 264
 

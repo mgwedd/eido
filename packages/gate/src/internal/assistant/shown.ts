@@ -12,6 +12,7 @@ import type {
   AccessTopicMatches,
   GateAccessGroup,
   GateAssistantLookFacts,
+  MaskedItem,
 } from "@eido/schemas"
 import { decideItem, NOBODY } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
@@ -30,8 +31,11 @@ export type Shown = {
   about: boolean
   /** Every word of it may be given. */
   every: boolean
-  /** The text with what the owner hides taken out; `under` is the title it stands under. */
-  text: (value: string, under?: string) => string
+  /**
+   * The text with what the owner hides taken out. `under` is the title it stands under, `item`
+   * every part of the item it is a part of.
+   */
+  text: (value: string, under?: string, item?: MaskedItem) => string
   /** A date or time, or that it is hidden. */
   when: <T extends string | null>(value: T) => T | typeof HIDDEN
 }
@@ -88,11 +92,12 @@ export function showItem(
     level,
     about: zone !== "who",
     every: zone === "every",
-    text: (value, under) => {
+    text: (value, under, item) => {
       const parts = maskText(value, {
         hide: level.hide,
         terms: access.policy.sensitivity.terms,
         ...(under === undefined ? {} : { under }),
+        ...(item === undefined ? {} : { item }),
       })
       // Nothing to hide: the owner's own spelling, which masking would fold.
       return parts.some((part) => "hidden" in part) ? maskedText(parts) : value

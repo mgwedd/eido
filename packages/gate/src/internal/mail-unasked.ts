@@ -11,7 +11,7 @@ import type { WorkAccess } from "./assistant/work"
 export type UnaskedMails = NonNullable<WorkAccess["unasked"]>["mails"]
 
 /** What the poll's schema takes. With more, core is told nothing and then counts nobody as known. */
-export const MAX_UNASKED_MAILS = 2000
+const MAX_UNASKED_MAILS = 2000
 
 /** The changes that put a mail in the owner's sent folder. A draft lands there when they send it. */
 const SENDS = JSON.stringify(["email.send", "email.reply", "email.forward"])

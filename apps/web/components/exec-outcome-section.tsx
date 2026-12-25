@@ -91,7 +91,14 @@ function NotRunItem({
   // Until the list is read again, its code is about the attempt before a retry that ended otherwise.
   const known = outcome === row.outcome
   const copy = notRunCopy(
-    known ? row : { kind: row.kind, connector: row.connector, outcome }
+    known
+      ? row
+      : {
+          kind: row.kind,
+          party: row.party,
+          connector: row.connector,
+          outcome,
+        }
   )
   const altered = known && isAltered(row)
   const what = describeKind(row.kind)

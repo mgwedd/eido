@@ -88,7 +88,7 @@ export type Decision =
   | { kind: "turned-down"; act: Act; title: string }
   | { kind: "already-decided"; title: string }
   /** The owner's access rules changed since it was asked, and no longer let it be done. */
-  | { kind: "let-go"; title: string }
+  | { kind: "let-go"; title: string; party: string }
 
 type CardState =
   | { status: "loading" }
@@ -379,7 +379,11 @@ export function ApprovalCard({
       return onDecided({ kind: "already-decided", title })
     // The gate's one meaning of this here.
     if (result.error.code === "forbidden")
-      return onDecided({ kind: "let-go", title })
+      return onDecided({
+        kind: "let-go",
+        title,
+        party: prepared.party,
+      })
     if (result.error.code === "payload_changed") {
       setAction({ status: "idle" })
       return mismatch()

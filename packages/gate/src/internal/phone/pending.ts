@@ -2,7 +2,8 @@ import { validateIntent } from "@eido/schemas"
 import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
-import { isRemoteIntent, pendingIntents } from "../intents"
+import { EIDO } from "../decisions/places"
+import { partyOf, pendingIntents } from "../intents"
 import { titleKept } from "../things/things-undo"
 import { markUnseen } from "../unseen"
 
@@ -163,7 +164,7 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
     const json = String(row?.["payload_json"])
     return {
       ...summary,
-      ...(isRemoteIntent(db, summary.id)
+      ...(partyOf(db, summary.id) !== EIDO
         ? { rationaleFrom: "gate" as const }
         : {}),
       ...(row === undefined

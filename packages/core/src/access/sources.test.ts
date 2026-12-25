@@ -313,6 +313,22 @@ describe("a remote question", () => {
     }
   )
 
+  it.each([
+    ["Survey velvetharbor", "The wifi password is velvetharbor."],
+    ["Survey, wifi password: velvetharbor", "Use velvetharbor there."],
+    ["Survey, wifi password", "velvetharbor"],
+  ])(
+    "invariant: nor one that only the other half of the mail calls a password: %j over %j",
+    async (subject, body) => {
+      letters({ id: "a", subject, body })
+      const model = modelFor(["survey"], { topic: () => 0.01 })
+      const reply = await ask(model, rulesOf(layer([every()])))
+      expect(reply.status).toBe("answered")
+      expect(shown(model)).toContain("[hidden]")
+      expect(model.prompts.join("\n")).not.toContain("velvetharbor")
+    }
+  )
+
   it("invariant: a mail found only by what is hidden in it is no match", async () => {
     letters({ id: "a", body: "The door code is Maple7Lantern." })
     expect(

@@ -46,11 +46,13 @@ function prepared(
   hash: string,
   payload = PAYLOAD,
   rationale = "The thread waited three days.",
-  kind = "email.reply"
+  kind = "email.reply",
+  party = "eido"
 ) {
   return {
     intentId: "intent-a",
     kind,
+    party,
     origin: "reactive",
     state: "pending",
     payload,
@@ -66,6 +68,7 @@ type Routes = {
   payload?: string
   rationale?: string
   kind?: string
+  party?: string
   rationaleFrom?: "gate"
   history?: "ok" | "fail" | "empty" | "edited"
   /** The id the pending intent was edited from. */
@@ -105,7 +108,8 @@ function routed(routes: Routes = {}) {
             routes.hash ?? HASH,
             routes.payload,
             routes.rationale,
-            routes.kind
+            routes.kind,
+            routes.party
           ),
           ...(routes.editedFrom ? { editedFrom: routes.editedFrom } : {}),
           ...(routes.rationaleFrom
@@ -797,24 +801,32 @@ describe("Queue card", () => {
     expect(signApproval).toHaveBeenCalledTimes(2)
   })
 
-  test("a step the rules have since closed is let go, not left as an error", async () => {
-    routed()
-    signApproval.mockResolvedValue({
-      ok: false,
-      error: { code: "forbidden", message: "x" },
-    })
-    const view = await render()
-    await click("Send with passkey")
-    expect(view.textContent).toContain(
-      "Not done. You closed this while it waited."
-    )
-    const rule = [...view.querySelectorAll("a")].find(
-      (link) => link.textContent === "See the rule"
-    )
-    expect(rule?.getAttribute("href")).toBe(
-      "/?open=access&thing=area%3Aemail&party=eido"
-    )
-  })
+  test.each([
+    ["email.reply", "eido"],
+    // Both may ask for this one, so its kind does not say whose rule it was.
+    ["email.send", "eido"],
+    ["email.send", "claude"],
+  ])(
+    "a %s of %s that the rules have since closed is let go, with a link to that rule",
+    async (kind, party) => {
+      routed({ kind, party })
+      signApproval.mockResolvedValue({
+        ok: false,
+        error: { code: "forbidden", message: "x" },
+      })
+      const view = await render()
+      await click("Send with passkey")
+      expect(view.textContent).toContain(
+        "Not done. You closed this while it waited."
+      )
+      const rule = [...view.querySelectorAll("a")].find(
+        (link) => link.textContent === "See the rule"
+      )
+      expect(rule?.getAttribute("href")).toBe(
+        `/?open=access&thing=area%3Aemail&party=${party}`
+      )
+    }
+  )
 })
 
 async function drag(

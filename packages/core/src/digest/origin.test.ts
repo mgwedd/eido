@@ -89,6 +89,22 @@ describe("protonMailOrigin", () => {
     expect(origin?.names.some((name) => name.includes("@"))).toBe(false)
   })
 
+  test.each([
+    ["Roof", "The wifi password is velvetharbor."],
+    ["Wifi password cabin", "velvetharbor"],
+    ["Roof", "The gate code is Maple7Lantern."],
+  ])(
+    "invariant: keeps a thread with a password or a code in it on the Mac: %j over %j",
+    (title, body) => {
+      expect(
+        originOf([
+          message("m1", DANA, [ME], { title, body }),
+          message("m2", ME, [DANA], { body: "velvetharbor did not work." }),
+        ])
+      ).toBeUndefined()
+    }
+  )
+
   test("keeps Gmail on the Mac", () => {
     expect(
       originOf(
