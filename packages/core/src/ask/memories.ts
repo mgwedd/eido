@@ -100,5 +100,5 @@ export function withCapture(result: AskResult, captured: Captured): AskResult {
     result.status === "refused"
       ? { reason: `${result.reason ?? "no answer"}. ${note}` }
       : { answer: `${result.answer}\n\n${note}` }
-  return { ...result, ...said, ...saved(captured) }
+  return { ...result, ...said, memoryNote: note, ...saved(captured) }
 }

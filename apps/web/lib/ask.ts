@@ -171,19 +171,6 @@ export function answerParts(
     })
 }
 
-/**
- * What core added after its own sentence, where the chat shows words of its own in that sentence's
- * place: what it kept from the message, or did not keep.
- */
-export function addedNote(result: CoreApiAskResponse): string {
-  const [text, end] =
-    result.status === "refused"
-      ? [result.reason ?? "", ". "]
-      : [result.answer, "\n\n"]
-  const at = text.indexOf(end)
-  return at === -1 ? "" : text.slice(at + end.length)
-}
-
 /** Stable references identify computed values; prose and coincidental matching digits do not. */
 export function computedFigures(result: CoreApiAskResponse): AskFigure[] {
   return result.figures.filter(

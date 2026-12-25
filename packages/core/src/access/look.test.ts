@@ -13,6 +13,7 @@ import {
 } from "../connectors/messages/messages.test-support"
 import { attachment, mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
+import { createMemoryStore } from "../memory/store"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import { cachedText, fakeModel, nothingUnasked } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
@@ -407,6 +408,45 @@ describe("an attachment", () => {
 
 describe("look_texts", () => {
   const BODY = "The inspection of plot a is booked."
+
+  it.each([
+    ["changed", [{ later: true }]],
+    ["deleted", []],
+  ])(
+    "does not give a memory as it was once it is %s, whatever the model is still writing",
+    async (how, given) => {
+      const memories = createMemoryStore({ db })
+      const id = async (text: string) => {
+        const saved = await memories.save(text, { origin: "list" })
+        return saved.ok ? saved.memory.id : ""
+      }
+      const tea = await id("My budget for tea is 1250")
+      const slow = await id("I like long walks by the river in spring")
+      let writing: (() => Promise<unknown>) | undefined
+      const model = fakeModel({
+        before: async (request) => {
+          if (request.kind === "digest.summarize") await writing?.()
+        },
+      })
+      const { look, texts: read } = setUp(model)
+      await look(ask({ area: "memories", topics: [] }), never)
+      writing = () =>
+        how === "changed"
+          ? memories.change(tea, "I like tea")
+          : memories.remove(tea)
+      const { items } = await read(
+        texts(
+          { id: tea, part: "every" },
+          { id: slow, part: "summary", cap: 80 }
+        ),
+        never
+      )
+      expect(items.filter((item) => item.id === tea)).toEqual(
+        given.map((item) => ({ id: tea, ...item }))
+      )
+      expect(items.find((item) => item.id === slow)).toHaveProperty("summary")
+    }
+  )
 
   it("gives each part only what it names", async () => {
     const [a = "", b = "", c = "", d = ""] = letters(

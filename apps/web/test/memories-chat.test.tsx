@@ -144,10 +144,12 @@ describe("that a turn kept nothing is said, with a way to Memories, under every 
   const said = (result: CoreApiAskResponse) => ({
     ...result,
     answer: `${result.answer}\n\n${NOT_SAVED}`,
+    memoryNote: NOT_SAVED,
   })
   const refusedWith = (reason: string) => ({
     ...refused,
     reason: `${reason}. ${NOT_SAVED}`,
+    memoryNote: NOT_SAVED,
   })
   test.each<[string, CoreApiAskResponse, Thread | undefined]>([
     ["small talk", said(chatReply), MAIN_THREAD],

@@ -26,7 +26,6 @@ import {
 import { InjectionFlag } from "@/components/injection-flag"
 import { CitationSignalMark } from "@/components/mail-signals"
 import {
-  addedNote,
   answerParts,
   computedFigures,
   FIGURE_LABELS,
@@ -359,7 +358,6 @@ function SearchReply({
     else wanted.current = tag
     setOpen(true)
   }
-  const note = addedNote(result)
   const byTag = new Map(
     result.citations.map((citation) => [citation.tag, citation])
   )
@@ -376,7 +374,9 @@ function SearchReply({
             ) : noMatch !== undefined ? (
               <>
                 {noMatch}
-                {note !== "" && <AnswerText text={`\n\n${note}`} />}
+                {result.memoryNote !== undefined && (
+                  <AnswerText text={`\n\n${result.memoryNote}`} />
+                )}
               </>
             ) : (
               answerParts(result).map((part, index) => {

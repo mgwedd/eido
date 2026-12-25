@@ -221,6 +221,12 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/memories(\/[^/]+)?$/,
     anyOf: ["approval:decide"],
   },
+  // So is the chat they were said in.
+  {
+    methods: ["GET"],
+    path: /^\/conversations(\/[^/]*)?$/,
+    anyOf: ["approval:decide"],
+  },
   // An owner-only read: the names of the to-dos waiting approvals are about. Only the person who
   // decides approvals has a use for them, so the assistant role is refused.
   {

@@ -46,7 +46,6 @@ import {
 import { RunningLine } from "@/components/trace-lines"
 import {
   actionableFollowUps,
-  addedNote,
   MODEL_DOWN_TEXT,
   type AskState,
   type ProposalLoad,
@@ -511,9 +510,9 @@ export function TurnReply({
         </Message>
       )
     case "ready": {
-      const { proposalResult, remembered, route, status } = turn.result
-      if (proposalResult !== undefined) {
-        const note = addedNote(turn.result)
+      const { memoryNote, proposalResult, remembered, route, status } =
+        turn.result
+      if (proposalResult !== undefined)
         return (
           <Message>
             <MessageContent className="gap-3">
@@ -522,16 +521,15 @@ export function TurnReply({
                 response={proposalResult}
                 onProposed={onProposed}
               />
-              {note !== "" && (
+              {memoryNote !== undefined && (
                 <p className="text-base leading-relaxed whitespace-pre-wrap">
-                  <AnswerText text={note} />
+                  <AnswerText text={memoryNote} />
                 </p>
               )}
               <Remembered items={remembered} />
             </MessageContent>
           </Message>
         )
-      }
       return (
         <AskReply
           result={turn.result}

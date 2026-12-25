@@ -426,6 +426,7 @@ export function createLook(deps: LookDeps): Look {
           ? await orNothing(deps.model(), deadline)
           : undefined
         const items: Text[] = []
+        const given = new Map<string, AccessUnit>()
         for (const asked of job.items) {
           await breathe()
           const known = reported.get(asked.id)
@@ -440,10 +441,23 @@ export function createLook(deps: LookDeps): Look {
             items.push({ id: asked.id, later: true })
             continue
           }
+          given.set(asked.id, unit)
           items.push(await textOf(asked, unit, model, deadline))
         }
         signal.throwIfAborted()
-        return { items: fitted(items) }
+        // Nothing waits from here on, so what goes out is what is stored as it goes: an item that
+        // was deleted or changed while the model wrote is not given as it was.
+        const current = items.flatMap((item): Text[] => {
+          const unit = given.get(item.id)
+          if (unit === undefined) return [item]
+          const { version } = reader.read(unit.ref) ?? {}
+          return version === undefined
+            ? []
+            : version === unit.version
+              ? [item]
+              : [{ id: item.id, later: true }]
+        })
+        return { items: fitted(current) }
       }),
   }
 }
