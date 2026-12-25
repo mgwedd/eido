@@ -157,23 +157,26 @@ export function titleSecrets(
         : []
     })
   )
-  /** Whether the finder knows this place, without the title, as something else. */
+  // Read once into the places they cover, since a text can hold thousands of both.
+  const isOther = new Uint8Array(raw.length)
+  const inNumber = new Uint8Array(raw.length)
+  const isPerson = new Uint8Array(raw.length)
+  for (const { kind, from, to } of plain) {
+    if (kind === "people") isPerson.fill(1, from, to)
+    else if (kind === "numbers") inNumber.fill(1, from + 1, to)
+    else if (kind === "contact" || kind === "amounts" || kind === "when")
+      isOther.fill(1, from, to)
+  }
+  /**
+   * Whether the finder knows this place, without the title, as something else. A number that starts
+   * here is the code itself; one that started before it is longer than the code.
+   */
   const isElse = (from: number, to: number) =>
-    plain.some(
-      (mark) =>
-        mark.from < to &&
-        mark.to > from &&
-        (mark.kind === "contact" ||
-          mark.kind === "amounts" ||
-          mark.kind === "when" ||
-          (mark.kind === "numbers" && mark.from < from))
-    )
+    inNumber[from] === 1 || isOther.subarray(from, to).includes(1)
   const isName = (from: number, to: number) =>
     isKnownName(raw.slice(from, to)) ||
     isFirstName(raw.slice(from, to)) ||
-    plain.some(
-      (mark) => mark.kind === "people" && mark.from < to && mark.to > from
-    )
+    isPerson.subarray(from, to).includes(1)
   /** The lines that a password without a digit may stand on: at the top, below a greeting at most. */
   const tops = new Set(
     parts.flatMap(({ body }) =>
@@ -187,7 +190,8 @@ export function titleSecrets(
   const isAlone = (from: number, to: number) => {
     const start = raw.lastIndexOf("\n", from - 1) + 1
     const end = raw.indexOf("\n", to)
-    const label = /[^\n]{0,80}$/u.exec(raw.slice(0, start).trimEnd())?.[0] ?? ""
+    const above = raw.slice(Math.max(0, start - 200), start).trimEnd()
+    const label = above.slice(above.lastIndexOf("\n") + 1)
     return (
       !HAS_WORD.test(
         raw.slice(start, from) + raw.slice(to, end === -1 ? raw.length : end)
