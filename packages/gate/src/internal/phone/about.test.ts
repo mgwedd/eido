@@ -193,7 +193,10 @@ describe("what an approval says of an event", () => {
       text: "This event was cancelled. This change puts it back on.",
       warns: true,
     })
-    expect((await mailOf(intent, g.tracker)).icalEvent?.method).toBe("REQUEST")
+    expect(await mailOf(intent, g.tracker)).toHaveProperty(
+      "icalEvent.method",
+      "REQUEST"
+    )
     expect(await g.about(id, { calendar: g.tracker })).not.toHaveProperty(
       "notes.0.warns",
       true

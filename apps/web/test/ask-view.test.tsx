@@ -1039,9 +1039,10 @@ test("a dropped question core never stored is kept for a reload and can be asked
 })
 
 test("a question asked again keeps its name in core, and a new one gets another", async () => {
-  const sent: { askId?: unknown }[] = []
+  const sent: (string | undefined)[] = []
   stubFetch((_url, init) => {
-    sent.push(JSON.parse(String(init?.body)) as { askId?: unknown })
+    const body = typeof init?.body === "string" ? init.body : ""
+    sent.push(/"askId":"([^"]+)"/.exec(body)?.at(1))
     return Promise.resolve(
       sent.length === 1
         ? new Response(null, { status: 500 })
@@ -1054,7 +1055,7 @@ test("a question asked again keeps its name in core, and a new one gets another"
   await click("Retry")
   await fill("Add milk to my list")
   await send()
-  const [first, again, other] = sent.map(({ askId }) => askId)
+  const [first, again, other] = sent
   expect(first).toMatch(/^[0-9a-f-]{36}$/)
   expect(again).toBe(first)
   expect(other).toMatch(/^[0-9a-f-]{36}$/)
