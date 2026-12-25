@@ -300,4 +300,88 @@ describe("a question over the data plane", () => {
     ])
     expect(users[4]).toContain("They spoke of boats.")
   }, 30_000)
+
+  /** A conversation one answer short of a summary. */
+  const nearlyDue = async () => {
+    for (let n = 0; n < 14; n++)
+      await plane.conversation?.appendTurn("ask", {
+        id: `old-${String(n)}`,
+        role: n % 2 === 0 ? "user" : "assistant",
+        text: `${String(n)} ${"boat ".repeat(60)}`,
+        at: new Date(Date.UTC(2030, 0, 1, 0, n)).toISOString(),
+        sources: [],
+      })
+  }
+  const LONG_ANSWER = "boat ".repeat(120)
+
+  /** The owner's turn of every prompt the model was sent. */
+  const asked = () =>
+    model
+      .completions()
+      .map((c) => c.turns.find((t) => t.role === "user")?.content ?? "")
+
+  it("a summary that an answer made due is written after it, before the next question", async () => {
+    const summary = JSON.stringify({ summary: "They spoke of boats." })
+    await serve([CHAT, LONG_ANSWER, summary, CHAT, { deltas: ["Second."] }])
+    await nearlyDue()
+    const ask = async (question: string): Promise<unknown> =>
+      (await post("/ask", { question })).json()
+    await ask("Why is the sky blue?")
+    await vi.waitFor(
+      () => expect(plane.conversation?.digestStart("ask")).toBeDefined(),
+      { timeout: 10_000 }
+    )
+    expect(asked().at(-1)).toContain("Summarize the turns above.")
+    expect(await ask("Why is the sea blue?")).toMatchObject({
+      answer: "Second.",
+    })
+    expect(
+      asked().map((u) => u.includes("Summarize the turns above."))
+    ).toEqual([false, false, true, false, false])
+  }, 30_000)
+
+  it("a question cuts off the summary being written ahead of it, and writes it itself", async () => {
+    const summary = JSON.stringify({ summary: "They spoke of boats." })
+    let writing: () => void = () => undefined
+    const started = new Promise<void>((resolve) => (writing = resolve))
+    await serve([
+      CHAT,
+      LONG_ANSWER,
+      { deltas: ['{"summary'], hang: true, onFirstChunk: () => writing() },
+      summary,
+      CHAT,
+      "Second.",
+    ])
+    await nearlyDue()
+    await post("/ask", { question: "Why is the sky blue?" })
+    await started
+    const next = await post("/ask", { question: "Why is the sea blue?" })
+    expect(await next.json()).toMatchObject({ answer: "Second." })
+    expect(plane.conversation?.digestStart("ask")?.summary).toContain(
+      "They spoke of boats."
+    )
+  }, 30_000)
+
+  it("the model reads what every question begins with when the app opens, and a question stops it", async () => {
+    let writing: () => void = () => undefined
+    const started = new Promise<void>((resolve) => (writing = resolve))
+    await serve([
+      ".",
+      { deltas: ["."], hang: true, onFirstChunk: () => writing() },
+      CHAT,
+      "Because.",
+    ])
+    const open = () =>
+      fetch(`http://127.0.0.1:${String(api.port)}/conversations`)
+    // Opened twice at once, as with two devices: it is read once.
+    expect((await Promise.all([open(), open()])).map((r) => r.status)).toEqual([
+      200, 200,
+    ])
+    await started
+    expect(asked()).toEqual([".", "."])
+    const answer = await post("/ask", { question: "Why is the sky blue?" })
+    expect(await answer.json()).toMatchObject({ answer: "Because." })
+    // The three beginnings that were left are not read behind the question's back.
+    expect(asked()).toHaveLength(4)
+  }, 30_000)
 })

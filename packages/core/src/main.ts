@@ -50,6 +50,7 @@ import { ask } from "./ask/ask"
 import { computeLeanings } from "./ask/capabilities"
 import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
+import { warmAsk } from "./ask/warm"
 import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
@@ -763,6 +764,8 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
+  /** The same queue, whose jobs run on the local model whatever the routes say. */
+  getLocalQueue: () => Promise<InferenceQueue>
   /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
   tryAccess?: NonNullable<ApiDeps["tryAccess"]>
   /** The model-backed digest service; Ask reads thread digests through it. */
@@ -2110,6 +2113,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     mailOwner,
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
+    getLocalQueue: model.getLocalQueue,
     ...(config.api.modelBaseUrl === undefined
       ? {}
       : {
@@ -2187,6 +2191,25 @@ export async function serveDataPlane(
   const conversation = plane.conversation
   const getQueue = plane.getInferenceQueue
   const getDigestService = plane.getDigestService
+  // Model work done ahead of the next question. Any question ends it, so it is never waited for.
+  const ahead = new Set<AbortController>()
+  const giveWay = (): void => {
+    for (const work of ahead) work.abort()
+  }
+  const doAhead = (work: (signal: AbortSignal) => Promise<unknown>): void => {
+    const own = new AbortController()
+    ahead.add(own)
+    void Promise.resolve(own.signal)
+      .then(work)
+      .catch(() => undefined)
+      .finally(() => ahead.delete(own))
+  }
+  const warm = (): void => {
+    if (modelBaseUrl === undefined || ahead.size > 0) return
+    doAhead(async (stop) =>
+      warmAsk(abortable(await plane.getLocalQueue(), stop))
+    )
+  }
   const ask =
     modelBaseUrl === undefined
       ? undefined
@@ -2242,6 +2265,7 @@ export async function serveDataPlane(
               ...turn,
             })
           }
+          giveWay()
           const queue = await getQueue()
           const { conversationId } = caller
           const collectionId =
@@ -2327,6 +2351,23 @@ export async function serveDataPlane(
             sources: result.citations.map((citation) => citation.tag),
             ...(result.route === undefined ? {} : { route: result.route }),
           })
+          // What the next question would summarize before anything else, from the same turns and
+          // options. Cut short, it stores nothing and that question does it itself.
+          doAhead((stop) =>
+            compactConversation(
+              conversation.getTurns(conversationId),
+              compactOptions,
+              {
+                queue: abortable(queue, stop),
+                lane: "background",
+                stored: storedSummary(
+                  conversation,
+                  conversationId,
+                  () => new Date()
+                ),
+              }
+            )
+          )
           return result
         }
   // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).
@@ -2463,7 +2504,7 @@ export async function serveDataPlane(
     fileFolders: plane.files,
     connectorAccounts: plane.connectorAccounts,
     connectorSyncStatus: plane.connectorSyncStatus,
-    ...(ask === undefined ? {} : { ask }),
+    ...(ask === undefined ? {} : { ask, onOpened: warm }),
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
@@ -2497,6 +2538,7 @@ export async function serveDataPlane(
   const closeApi = api.close.bind(api)
   api.close = async () => {
     stopDigestTimer()
+    giveWay()
     await closeApi()
   }
   plane.log("listening", {
