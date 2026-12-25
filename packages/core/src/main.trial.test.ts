@@ -242,6 +242,7 @@ describe("a trial of core", () => {
   }, 30_000)
 
   it("says what stopped a migration, also after SQLite rolled it back by itself", async () => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with .call on the database
     const { exec } = DatabaseSync.prototype
     const spy = vi
       .spyOn(DatabaseSync.prototype, "exec")

@@ -468,6 +468,7 @@ describe("what a trial refuses", () => {
     const breaks =
       "DROP TRIGGER audit_log_no_update; UPDATE audit_log SET target = 'edited' WHERE seq = 2"
     // The last migration of the version that is tried, which stands in for a bad one.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with .call on the database
     const { exec } = DatabaseSync.prototype
     db.exec(`PRAGMA user_version = ${CONTROL_SCHEMA_VERSION - 1}`)
     db.close()
