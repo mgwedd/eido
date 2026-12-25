@@ -424,7 +424,7 @@ describe("the backup and the record", () => {
     expect(card.alert()).toBe("A row does not link to the one before it.")
     table["/audit/chain"] = offline
     await card.press("Check now")
-    expect(slot("record")).toBe("Can't reach the gate to check")
+    expect(slot("record")).toBe("No answer from your Mac")
   })
 })
 

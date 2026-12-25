@@ -141,10 +141,10 @@ export default function AccessCard({
                   ? savedNotice("passkey")
                   : { role: "status", text: "Kept as it was." }
               )
-              setListed("closed")
+              setListed(false)
             }}
             onStale={adopt}
-            onSkip={() => setListed("closed")}
+            onSkip={() => setListed(false)}
           />
         )
       return (
@@ -164,7 +164,7 @@ export default function AccessCard({
               ? {
                   onReview: () => {
                     setAnswered(undefined)
-                    setListed("asked")
+                    setListed(true)
                   },
                 }
               : {})}
