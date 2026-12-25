@@ -166,6 +166,15 @@ export function createAssistantServer(
     return `retry after ${String(seconds)} seconds`
   }
 
+  /** Counts a call, or refuses it when the window is full. */
+  const tooMany = (): Answered | undefined =>
+    allowAttempt(rate, "calls", now(), CALL_LIMIT, CALL_WINDOW_MS)
+      ? undefined
+      : refused(
+          "rate_limited",
+          `Too many calls; ${retryAfter(rate, "calls", CALL_WINDOW_MS)}`
+        )
+
   /** Runs a call, or refuses it. A call whose request_key is known runs nothing. */
   const answer = async (
     tool: AssistantTool,
@@ -177,7 +186,8 @@ export function createAssistantServer(
       if (tool.proposes !== undefined)
         keyed = readRequestKey(tool.name, rawArgs)
     } catch (error) {
-      return invalid(error)
+      // It ran nothing. It writes a row, so it is still a call.
+      return tooMany() ?? invalid(error)
     }
     const repeated = keyed && repeatedAnswer(context, keyed.requestKey)
     const inFlight = running.get(tool.name) ?? 0
@@ -191,11 +201,8 @@ export function createAssistantServer(
         "busy",
         `eido is busy with ${String(inFlight)} other ${tool.name} calls; try again when one has answered`
       )
-    if (!allowAttempt(rate, "calls", now(), CALL_LIMIT, CALL_WINDOW_MS))
-      return refused(
-        "rate_limited",
-        `Too many calls; ${retryAfter(rate, "calls", CALL_WINDOW_MS)}`
-      )
+    const full = tooMany()
+    if (full !== undefined) return full
     // A lost answer can always be asked for again: a repeat costs none of the tool's own calls.
     if (repeated !== undefined)
       return { result: repeated, outcome: repeated.outcome }

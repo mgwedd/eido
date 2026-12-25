@@ -228,6 +228,15 @@ describe("a key", () => {
     expect(count()).toBe(0)
   })
 
+  it("counts as a call without a usable key too, so no client can fill the log", async () => {
+    const client = connect()
+    const bad = () => client.call("propose_things_todo", { title: "Buy rope" })
+    for (let i = 0; i < CALL_LIMIT; i += 1) await bad()
+    const last = await bad()
+    expect(last.content[0].text).toMatch(/^Too many calls/)
+    expect(count()).toBe(0)
+  })
+
   it("is free again when the call was refused", async () => {
     const refused = await add({ deadline: "soon" })
     expect(refused.isError).toBe(true)
