@@ -1351,9 +1351,12 @@ describe("pages", () => {
               ["dora", 90],
             ] as const) {
               const hidden =
-                area === "docs"
-                  ? { sensitive: true }
-                  : { from: `${name}@example.org` }
+                area !== "docs"
+                  ? { from: `${name}@example.org` }
+                  : // Of some only the text shows it.
+                    name === "bea"
+                    ? { text: { about: "Your therapy session" } }
+                    : { sensitive: true }
               for (let i = shared(most); i > 0; i -= 1)
                 rest.push(
                   part > 0 && i % 3 === 0
@@ -1390,6 +1393,69 @@ describe("pages", () => {
       for (const twin of [2, 3]) expect(await told(twin)).toEqual(first)
     },
     20_000
+  )
+
+  it.each([true, false])(
+    "invariant: does not tell where one stands that only its text shows to be private (bookmark: %s)",
+    async (known) => {
+      const answers: string[][] = []
+      for (const place of [2, 55, 60]) {
+        const made = mac({
+          lines: [
+            line("area:texts", 60, ["sensitive"]),
+            line("area:email", 100),
+          ],
+        })
+        const { m, run } = made
+        const start = known ? value(await run()).bookmark : undefined
+        for (let i = 0; i <= 60; i += 1)
+          if (i === place)
+            m.change("texts", "own", {
+              text: { about: "Your therapy session" },
+            })
+          else m.change("texts", `t${String(i < place ? i : i - 1)}`)
+        m.change("email", "m1")
+        const first = value(await run(start))
+        const pages = [first, ...(await pagesOf(made, first.bookmark))]
+        expect(pages[0]?.items).toHaveLength(CHANGES_MOST)
+        expect(pages.flatMap(said)).toHaveLength(known ? 62 : 61)
+        answers.push(pages.map(apart))
+      }
+      expect(answers[1]).toEqual(answers[0])
+      expect(answers[2]).toEqual(answers[0])
+    }
+  )
+
+  it.each([
+    ["in time", 0],
+    ["when core is slow", 9_000],
+  ])(
+    "goes on past many in a row that only their texts show to be private, %s",
+    async (_case, ms) => {
+      const made = mac({
+        lines: [line("area:texts", 60, ["sensitive"]), line("area:email", 100)],
+      })
+      const { m, run, context } = made
+      let { bookmark } = value(await run())
+      for (let i = 0; i < 120; i += 1)
+        m.change("texts", `own${String(i)}`, {
+          text: { about: "Your therapy session" },
+        })
+      m.change("texts", "t1")
+      m.change("email", "m1")
+      const { work } = context()
+      const slow = workOf((job, options) => {
+        m.now += ms
+        return work?.ask(job, options) ?? Promise.reject(new Error("no core"))
+      })
+      const all: unknown[] = []
+      for (let page = 0; page < 12; page += 1) {
+        const answer = value(await run(bookmark, { work: slow }))
+        all.push(...answer.items)
+        ;({ bookmark } = answer)
+      }
+      expect(all).toHaveLength(122)
+    }
   )
 
   it("gives nothing of a later area while an earlier one has more to read", async () => {

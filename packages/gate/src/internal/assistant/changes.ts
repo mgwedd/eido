@@ -43,6 +43,7 @@ import {
   LOOK_AREAS,
   passwordsIn,
   TEXTS_PER_JOB,
+  TEXTS_TIMEOUT_MS,
   textsOf,
   UNAVAILABLE,
 } from "./look"
@@ -188,10 +189,15 @@ type Sight =
   | "nothing"
   | "count"
   | { given: Record<string, unknown>; dated: boolean }
-  | Decided
+  /** `hidden` once its texts showed that it is private. */
+  | (Decided & { hidden?: true })
 type Sights = (area: FeedArea, entry: Entry) => Sight
 
-type Due = { entry: Entry; ref: string; seen: Sight }
+type Due = { area: FeedArea; entry: Entry; ref: string; seen: Sight }
+type Texts = {
+  asked: ReadonlyMap<string, Decided>
+  found: ReadonlyMap<string, Text>
+}
 /**
  * What of an area is given in this answer: those that waited, then what changed since with a date,
  * then what has none.
@@ -217,7 +223,8 @@ const placeOf = (
 })
 
 const isDated = (seen: Sight): boolean =>
-  typeof seen === "object" && ("given" in seen ? seen.dated : datesGiven(seen))
+  typeof seen === "object" &&
+  ("given" in seen ? seen.dated : seen.hidden !== true && datesGiven(seen))
 
 /** The names of those whose turn it is, in an order that tells nothing of them. */
 const waitedIn = ({ held }: AreaRead): string[] =>
@@ -232,6 +239,7 @@ function turnOf(refs: ItemRefs, read: AreaRead, sight: Sights): Turn {
   const { area, held, entries } = read
   const names = waitedIn(read)
   const dueAs = (entry: Entry, ref = refs.ref(area, entry.id)): Due => ({
+    area,
     entry,
     ref,
     seen: sight(area, entry),
@@ -366,30 +374,56 @@ export async function changesSince(
     },
   ] as const
 
+  /** The ids of those that only their texts show to be private. */
+  const hidden = new Set<string>()
   const sights = (at: AssistantContext): Sights => {
     const rules = accessHash(at.access().layers)
     return (area, entry) => {
       const seen = sightOf(at, todos, refs, rules, area, entry)
+      const isHidden =
+        typeof seen === "object" && "fact" in seen && hidden.has(seen.fact.id)
       // How far back a read goes would tell a date: one that is hidden drops out of it on its day.
-      return entry.backlog === true && !isDated(seen) ? "nothing" : seen
+      if (entry.backlog === true && (isHidden || !isDated(seen)))
+        return "nothing"
+      return isHidden ? { ...seen, hidden: true } : seen
     }
   }
-  await readFurther(context, refs, core, left, sights)
-
-  const before = asNow(context)
-  const sightBefore = sights(before)
-  const listed = lists.reduce(
-    (sum, { area, read, before: seen }) =>
-      read === undefined
-        ? sum
-        : sum + compare(before, refs, area, read, seen).changes.length,
-    0
-  )
-  const { due } = dueIn(core, refs, sightBefore)
-  const texts = await readTexts(core, due, CHANGES_MOST - listed)
-  if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
-  // One that any of these items gives away is hidden in all of them.
-  const passwords = passwordsIn(texts.found.values())
+  let texts: Texts = { asked: new Map(), found: new Map() }
+  let passwords: readonly string[] = []
+  for (let known = -1; known < hidden.size;) {
+    known = hidden.size
+    await readFurther(context, refs, core, left, sights)
+    const before = asNow(context)
+    const listed = lists.reduce(
+      (sum, { area, read, before: seen }) =>
+        read === undefined
+          ? sum
+          : sum + compare(before, refs, area, read, seen).changes.length,
+      0
+    )
+    const { due } = dueIn(core, refs, sights(before))
+    // All of them anew, since a password that one gives away is hidden in all.
+    const read = await readTexts(core, due, CHANGES_MOST - listed)
+    if (read === undefined) return { outcome: "failed", message: UNAVAILABLE }
+    texts = read
+    passwords = passwordsIn(texts.found.values())
+    // What the model wrote can hold one of the owner's words for private subjects. Then the item is
+    // one without a date, and where it stood must not tell: the answer is made again without it.
+    for (const { area, seen } of due) {
+      if (typeof seen !== "object" || !("fact" in seen)) continue
+      const { id } = seen.fact
+      const [asked, text] = [texts.asked.get(id), texts.found.get(id)]
+      if (
+        asked !== undefined &&
+        text !== undefined &&
+        isLookArea(area) &&
+        isDated(seen) &&
+        givenView(before, area, asked, text, passwords)?.["withheld"] === true
+      )
+        hidden.add(id)
+    }
+    if (left() < TEXTS_TIMEOUT_MS) break
+  }
 
   // Decided again: core and the lists took a while. From here on nothing waits.
   const now = asNow(context)
@@ -547,8 +581,8 @@ export async function changesSince(
     }
     const gave = items.length + onlyCounted > gaveBefore
     stopped = at < list.length || read.more
-    if (at < list.length && !gave && !holds(read)) {
-      // Nothing of it is in this answer, so it begins in the next one.
+    if (at < list.length && !gave && gaveBefore > 0 && !holds(read)) {
+      // Others filled this answer, so it begins in the next one.
       next.places[area] = placeOf(read.from, window)
       continue
     }
