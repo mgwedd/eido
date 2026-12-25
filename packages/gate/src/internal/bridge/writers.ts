@@ -324,20 +324,18 @@ export function bridgeTransport(
 ): WriteTransport {
   return async (request) => {
     let wrote = false
-    const writing =
-      <A extends unknown[], R>(write: (...args: A) => Promise<R>) =>
-      async (...args: A): Promise<R> => {
-        const result = await write(...args)
-        wrote = true
-        return result
-      }
+    const writing = async <R>(write: Promise<R>): Promise<R> => {
+      const result = await write
+      wrote = true
+      return result
+    }
     try {
       return await run(
         {
           ...bridge,
-          send: writing(bridge.send),
-          appendDraft: writing(bridge.appendDraft),
-          moveToTrash: writing(bridge.moveToTrash),
+          send: (mail) => writing(bridge.send(mail)),
+          appendDraft: (raw) => writing(bridge.appendDraft(raw)),
+          moveToTrash: (refs) => writing(bridge.moveToTrash(refs)),
         },
         bridgeIntent(request),
         options

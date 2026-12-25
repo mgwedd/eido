@@ -24,7 +24,7 @@ export function settleRestored(db: DatabaseSync): number | undefined {
     return undefined
   return atomically(db, () => {
     const gone = unfinished(db).filter((id) => letGo(db, id, RESTORED_REASON))
-    db.exec("DELETE FROM sessions")
+    db.prepare("DELETE FROM sessions").run()
     append(db, {
       actor: "gate",
       action: "control.restored",

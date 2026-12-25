@@ -75,7 +75,36 @@ An intent that was not stopped this way, or was discarded, answers 409 `already_
 
 A pending intent whose to-do or reminder is already as it asks is withdrawn: `pending` to `rejected`, actor `system`, with the reason `todo_completed`, `todo_canceled` or `reminder_completed` (`packages/gate/src/internal/settled.ts`). It uses the same conditional update as every decision (`decidePending`), so an approval and a withdrawal cannot both win, and it never reaches the executor. The evidence is only what Things answered when the gate asked it for that one to-do by id, as one whole row, or what the Eido Helper listed for reminders. A Things list is never evidence: its rows hold the text of other to-dos, which could be made to look like one. Core and the assistant can start a read but cannot say what it found, and no route takes a withdrawal. An intent whose current nonce is less than ten minutes old is skipped, because preparing a card issues that nonce. The assistant's proposal status says `rejected` with no reason.
 
-## A conversation that moved on
+## Request keys
+
+A caller that loses an answer cannot know whether its proposal was stored. So it names a proposal before the first try, and sends the same request with the same name again (`packages/gate/src/internal/request-keys.ts`). One key means one proposal and at most one run:
+
+- **The same request:** the answer is that proposal as it is now, at any point of its life. Nothing is stored and nothing runs. After the owner's edit, or once they put it up again, the answer is about the one it became.
+- **A different request:** refused as `key_reused`, and nothing is stored.
+- **A request that was refused** and stored nothing leaves its key free.
+
+Keys belong to the party that made them up. A key is stored in the transaction that stores its proposal, with a hash of what was asked for, and is never changed or freed. Every proposing tool of the assistant requires `request_key` (`packages/gate/src/internal/assistant/request-key.ts`): it is checked before the tool reads anything, and a repeat costs none of the tool's own hourly calls. Core may send `requestKey` with `POST /intents`: a repeat answers 200 with `GateProposeResult`, another request 409. Triage names each card by its event.
+
+## Lifetimes
+
+A proposal answers a moment, so it waits only so long. `KIND_LIFETIME` in `packages/schemas/src/lifetimes.ts` is the one table:
+
+| What                                        | Lapses                                                                   |
+| ------------------------------------------- | ------------------------------------------------------------------------ |
+| A reply or a text                           | after 2 days, or once someone writes in the conversation                 |
+| Other mail                                  | after 7 days                                                             |
+| A calendar event                            | when it begins; after 14 days where the gate cannot tell or it had begun |
+| A to-do, a reminder or a file               | after 14 days                                                            |
+| A detail to confirm                         | after 30 days                                                            |
+| Anything approved that has not begun to run | a day after the approval, or at its own time if that is sooner           |
+
+The time is worked out from the stored proposal each time and never stored, so proposals from before lifetimes follow it too. For a change to an event, the start as it was when the change was proposed counts as well (`intents.event_start`).
+
+A waiting proposal that lapses goes `pending` to `rejected`, and an approved one `approved` to `failed`, both by `system` with a reason: `lapsed_waited`, `lapsed_event_began`, `lapsed_moved_on` or `lapsed_approval_old`. A write that a run has claimed never lapses, since its call may have gone out. The gate checks when a card is prepared, signed, tapped, edited or listed, once more before a write runs, and every minute (`lapse-sweep.ts`). A signature that comes too late answers 409 `lapsed`. There is no ten-minute hold: a change whose time is up must not be signed. No route lets a proposal go on a caller's word.
+
+`GET /api/gate/approvals` lists what lapsed in the last three days as `lapsed`. `POST /api/gate/approvals/:id/again` with `{}` (a signed-in session) puts one up as a new proposal with the same payload and answers with its `GatePrepareApproval`. Nothing runs: it always waits, policy runs on it again, and a text's conversation is checked again. One whose event has begun answers 409 `lapsed`.
+
+### A conversation that moved on
 
 A proposed reply (`email.reply`, `messages.send`) answers the conversation as it stood. When anyone, the owner included, wrote there after the intent was created, it lapses with the reason `lapsed_moved_on` (`packages/gate/src/internal/conversation.ts`). Drafts, Trash and spam do not count. Only the gate decides this, from its own reads through the connector the reply would go out through:
 
@@ -83,7 +112,15 @@ A proposed reply (`email.reply`, `messages.send`) answers the conversation as it
 - **Proton Bridge:** the References and In-Reply-To headers of newer messages in the search folders (`EIDO_BRIDGE_SEARCH_FOLDERS`) and Sent.
 - **Messages:** the newest 50 messages of that conversation, while it is on the signed allowlist.
 
-A waiting reply is withdrawn, `pending` to `rejected` by `system`. `lapse-sweep.ts` looks when the gate starts and every five minutes. There is no ten-minute hold, since a reply that no longer fits must not be signed. An approved reply is looked at once more right before its write is claimed, and fails if the conversation moved on. A conversation that cannot be read settles nothing: what waits stays, and an approved reply is refused as `connector_unavailable` with its approval kept.
+A waiting reply is withdrawn, `pending` to `rejected` by `system`. `lapse-sweep.ts` looks when the gate starts and every five minutes, and opening the card looks too. An approved reply is looked at once more right before its write is claimed, and fails if the conversation moved on. A conversation that cannot be read settles nothing: what waits stays, and an approved reply is refused as `connector_unavailable` with its approval kept.
+
+## After a restore
+
+A restored control database stands where it stood when the backup was made, so a change that ran since then would wait again. The backup marks its copy of that file (`application_id`), and a gate that opens a marked file first lets go of everything that waits or was approved and had not begun to run, with the reason `restored`, and ends all sessions (`packages/gate/src/internal/restored.ts`). Then it takes the mark off. Nothing offers these again, because nothing on the Mac can say whether they ran.
+
+## A mail service that was not reached
+
+A write to Gmail or Proton Bridge whose connection never opened sent nothing. The claim is given back and the answer is `connector_unavailable`, so the approval stands and Retry runs it, for a day. Once one change of several was taken, or a connection that was open broke, this does not hold: the write failed, or its outcome is unknown.
 
 ## Proactive intents
 

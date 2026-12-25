@@ -433,7 +433,7 @@ describe("invariant: an approval counts for a day", () => {
     expect(stateOf(id)).toBe("approved")
   })
 
-  it("does not outlast the time its kind has", async () => {
+  it("does not outlast the time its kind has", () => {
     const id = waiting(sample("email.reply"))
     wait(2 * DAY - HOUR)
     decidePending(s.db, id, "approved", "approver")

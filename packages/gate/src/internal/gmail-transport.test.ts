@@ -2195,12 +2195,12 @@ describe("a Gmail write while the Mac is offline", () => {
       }),
     }
   }
-  const untrash = async (ids: string[]): Promise<WriteRequest> => {
+  const untrash = (ids: string[]): WriteRequest => {
     const intent = sample("email.untrash", {
       messageIds: ids,
       priorLabels: ids.map((messageId) => ({ messageId, labels: ["INBOX"] })),
     })
-    const { method, url, body } = await gmailUntrashWriter.buildRequest({
+    const { method, url, body } = gmailUntrashWriter.buildRequest({
       ...intent,
       connector: "gmail",
     } as Intent)
@@ -2240,12 +2240,12 @@ describe("a Gmail write while the Mac is offline", () => {
 
   it("is a plain failure once Gmail took one change of several", async () => {
     const { write } = await transport(2, OFFLINE)
-    await expect(write(await untrash(["a", "b"]))).rejects.toBe(OFFLINE)
+    await expect(write(untrash(["a", "b"]))).rejects.toBe(OFFLINE)
   })
 
   it("is a plain failure when a connection that was open broke", async () => {
     const broken = failure("ECONNRESET", "read")
     const { write } = await transport(1, broken)
-    await expect(write(await untrash(["a"]))).rejects.toBe(broken)
+    await expect(write(untrash(["a"]))).rejects.toBe(broken)
   })
 })
