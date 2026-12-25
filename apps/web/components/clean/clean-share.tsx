@@ -11,6 +11,7 @@ import {
 import { Textarea } from "@eido/ui/components/textarea"
 import { CleanDial } from "@/components/clean/clean-dial"
 import { CleanText } from "@/components/clean/clean-text"
+import { NOTHING, ToldLine, type Told } from "@/components/clean/clean-told"
 import { InfoTip } from "@/components/info-tip"
 import type { Cleaner, KeepDays } from "@/hooks/use-cleaner"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
@@ -76,7 +77,7 @@ export function CleanShare({
 }) {
   const { text, hides } = cleaner
   const [days, setDays] = React.useState<KeepDays>(7)
-  const [said, setSaid] = React.useState("")
+  const [told, setTold] = React.useState<Told>(NOTHING)
   const [word, setWord] = React.useState("")
   const root = React.useRef<HTMLDivElement>(null)
   const before = React.useRef<Places | undefined>(undefined)
@@ -97,7 +98,7 @@ export function CleanShare({
   /** Notes where everything stands just before it changes. */
   const moving = (change: () => void) => {
     if (root.current !== null && !still) before.current = placesIn(root.current)
-    setSaid("")
+    setTold(NOTHING)
     change()
   }
   React.useLayoutEffect(() => {
@@ -115,32 +116,37 @@ export function CleanShare({
     if (values.size > 0) playFrom(root.current, from, values)
   }, [items, text])
 
+  const error =
+    cleaner.error === undefined
+      ? undefined
+      : { text: cleaner.error, failed: true }
   if (text === undefined)
     return (
       <>
         <Paste cleaner={cleaner} />
-        <p role="status" className="text-sm text-destructive empty:hidden">
-          {cleaner.error}
-        </p>
+        <ToldLine told={error ?? NOTHING} />
       </>
     )
 
   const hide = async (wanted: string) => {
     if (!(await cleaner.addWord(wanted)))
-      setSaid(`“${wanted}” isn’t in your text, or is hidden already.`)
+      setTold({
+        text: `“${wanted}” isn’t in your text, or is hidden already.`,
+      })
   }
   const copy = async () => {
     const result = await cleaner.copy(days)
     if (result.status === "failed") {
-      setSaid(result.message)
+      setTold({ text: result.message, failed: true })
       return
     }
     if (result.shares !== undefined) onShares(result.shares)
-    setSaid(
-      result.keptUntil === undefined
-        ? "Copied."
-        : `Copied. The way back stays on your Mac until ${dayOf(result.keptUntil, new Date())}.`
-    )
+    setTold({
+      text:
+        result.keptUntil === undefined
+          ? "Copied."
+          : `Copied. The way back stays on your Mac until ${dayOf(result.keptUntil, new Date())}.`,
+    })
   }
 
   return (
@@ -255,9 +261,7 @@ export function CleanShare({
           New text
         </Button>
       </div>
-      <p role="status" className="text-sm empty:hidden">
-        {cleaner.error ?? said}
-      </p>
+      <ToldLine told={error ?? told} />
       <p className="text-xs text-muted-foreground">
         {text.look === "missed"
           ? "Names may be missed. Read it before you share it."
