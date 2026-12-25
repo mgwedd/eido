@@ -252,6 +252,7 @@ export function stackEffects(): Deps {
         return undefined
       }
     },
+    totalMemory: totalmem(),
     greeting: readGreetingOverTcp,
     update: async () =>
       (await (await updater())?.routes.view()) ?? {

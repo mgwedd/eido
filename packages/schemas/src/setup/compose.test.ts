@@ -85,6 +85,7 @@ describe("composeSetup", () => {
     fact("alerts.devices", "none"),
     fact("backup.setup", "no-password"),
     fact("model.file", "ready"),
+    fact("model.choice", "before"),
     fact("model.server", "answering"),
     fact("profile.person", "set"),
     fact("claude.relay", "answering"),
@@ -95,7 +96,7 @@ describe("composeSetup", () => {
   test("an owner of long standing is asked only what the update brought", () => {
     const setup = composeSetup(features, mac(), LONG_AGO)
     expect(setup.settled).toBe(true)
-    expect(setup.forYou).toEqual(["access/defaults"])
+    expect(setup.forYou).toEqual(["access/defaults", "model/smaller"])
     // Shown once, long ago, and nothing can prove that it was kept.
     expect(stepOf(setup, "passkeys/recovery-key")).toBeUndefined()
     expect(setup.features.find(({ id }) => id === "passkeys")?.state).toBe("on")
@@ -128,7 +129,10 @@ describe("composeSetup", () => {
         fact("access.defaults", "nobody"),
         ...more,
       ])
-    const first = at(fact("model.file", "missing"))
+    const first = at(
+      fact("model.file", "missing"),
+      fact("model.choice", "suggested")
+    )
     expect(first.settled).toBe(false)
     expect(first.forYou).toEqual([
       "passkeys/recovery-key",

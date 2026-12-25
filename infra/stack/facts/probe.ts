@@ -40,6 +40,8 @@ export type HostProbe = {
   readerDoctor: (socketPath: string) => Promise<ReaderReply>
   /** The bytes this user can still write on the volume holding `path`; undefined when it cannot be read. */
   freeBytes: (path: string) => number | undefined
+  /** This machine's memory in bytes. */
+  totalMemory: number
   /** The first line a local mail server sends. */
   greeting: ReadGreeting
   /** How updates stand, as the updater answers it (infra/update). */

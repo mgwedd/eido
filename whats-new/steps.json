@@ -100,6 +100,11 @@
     }
   },
   {
+    "step": "model/smaller",
+    "version": 1,
+    "title": "Choose the smaller model or keep yours"
+  },
+  {
     "step": "profile/who",
     "version": 1,
     "title": "Tell eido who you are"

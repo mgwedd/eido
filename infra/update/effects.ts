@@ -10,7 +10,11 @@ import { validateGateControlStatus } from "@eido/schemas"
 
 import { LABEL as BACKUP_LABEL } from "../backup/plist.ts"
 import { dataRoot } from "../llama/config.ts"
-import { LABEL as LLAMA_LABEL, parsePrint } from "../llama/launchd.ts"
+import {
+  LABEL as LLAMA_LABEL,
+  parsePrint,
+  SMALL_LABEL as SMALL_LLAMA_LABEL,
+} from "../llama/launchd.ts"
 import { agentBootstrapArgs, agentLayout } from "../stack/agent.ts"
 import {
   configFor,
@@ -657,15 +661,16 @@ export function realMac(options: MacOptions): Mac {
       const pinned = pinnedBuild(
         await source.file(commit, LOCK_FILE, 1024 * 1024)
       )
-      await moveAgent(
-        LLAMA_LABEL,
-        "infra/llama/bin.ts",
-        (plist) =>
-          old === undefined || pinned === undefined || old === pinned
-            ? plist
-            : withBuild(plist, old, pinned),
-        () => changed
-      )
+      for (const label of [LLAMA_LABEL, SMALL_LLAMA_LABEL])
+        await moveAgent(
+          label,
+          "infra/llama/bin.ts",
+          (plist) =>
+            old === undefined || pinned === undefined || old === pinned
+              ? plist
+              : withBuild(plist, old, pinned),
+          () => changed
+        )
     },
     clean: async (history) => {
       await cleanVersions(layout, uid, history, stack.clock.now(), () =>

@@ -1,4 +1,4 @@
-// The other LaunchAgents that run this repo's code: the model's server and the nightly backup.
+// The other LaunchAgents that run this repo's code: the model's servers and the nightly backup.
 // After an update their plists name `current` instead of a checkout, so later updates reach them
 // too. Pure text: the plist keeps everything else the owner's install wrote into it.
 import { escapeXml } from "../llama/launchd.ts"

@@ -348,6 +348,7 @@ export function world(
     replacing: () => false,
     bootedAt: () => 0,
     freeBytes: () => 100 * 1024 ** 3,
+    totalMemory: 36 * 1024 ** 3,
     cleanVersions: () => Promise.resolve(options.oldVersions === true),
     update: () =>
       Promise.resolve({ daily: false, looking: false, ...options.update }),

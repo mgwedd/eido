@@ -584,11 +584,13 @@ if [ "$1" = install ]; then mkdir -p node_modules apps/web/node_modules/next; el
   const agent = (label: string, entry: string, root: string) =>
     `<string>${label}</string><string>${root}/${entry}</string><string>${root}/infra/model.lock</string><string>/h/llama.cpp/b1/llama-server</string>`
   const LLAMA = "/home/u/Library/LaunchAgents/com.eido.llama-server.plist"
+  const SMALL = "/home/u/Library/LaunchAgents/com.eido.llama-server-small.plist"
   const BACKUP = "/home/u/Library/LaunchAgents/com.eido.backup.plist"
 
   it("moves the other agents to current, and restarts the model only when it changed", async () => {
     const running = new Map([
       ["com.eido.llama-server", "running"],
+      ["com.eido.llama-server-small", "running"],
       ["com.eido.backup", "not running"],
     ])
     const launchctl: string[] = []
@@ -617,11 +619,15 @@ if [ "$1" = install ]; then mkdir -p node_modules apps/web/node_modules/next; el
     const { mac: m, w } = set()
     await m.fetch(journal())
     w.files.set(LLAMA, agent("llama", "infra/llama/bin.ts", checkout))
+    w.files.set(SMALL, agent("small", "infra/llama/bin.ts", checkout))
     w.files.set(BACKUP, agent("backup", "infra/backup/bin.ts", checkout))
     refusals = 1
     await m.repointAgents(journal())
     expect(w.files.get(LLAMA)).toBe(
       agent("llama", "infra/llama/bin.ts", layout.current).replace("b1", "b2")
+    )
+    expect(w.files.get(SMALL)).toBe(
+      agent("small", "infra/llama/bin.ts", layout.current).replace("b1", "b2")
     )
     expect(w.files.get(BACKUP)).toBe(
       agent("backup", "infra/backup/bin.ts", layout.current)
@@ -632,6 +638,8 @@ if [ "$1" = install ]; then mkdir -p node_modules apps/web/node_modules/next; el
       `bootstrap gui/501 ${BACKUP}`,
       "bootout gui/501/com.eido.llama-server",
       `bootstrap gui/501 ${LLAMA}`,
+      "bootout gui/501/com.eido.llama-server-small",
+      `bootstrap gui/501 ${SMALL}`,
     ])
 
     // Nothing of the model's changed and all is in place: nothing restarts.

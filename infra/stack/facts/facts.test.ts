@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest"
 import {
   CHECK_SOURCE,
   FEATURES,
+  featureViews,
+  forYou,
   newlyProved,
   type StackUpdate,
 } from "@eido/schemas"
@@ -121,6 +123,23 @@ type Row = [
 ]
 const env = (mac: FakeMac, change: Record<string, string>) =>
   (mac.probe.env = { ...mac.probe.env, ...change })
+const E4B = `${STACK}/models/gemma-4-E4B_q4_0-it.gguf`
+const SMALL_HEALTH = "http://127.0.0.1:8082/health"
+/** The smaller model's file, whole. */
+const haveE4b = (mac: FakeMac) => {
+  mac.stats.set(E4B, { isFile: true, mode: 0o100644, size: 5154941280 })
+  mac.hashes.set(
+    E4B,
+    "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"
+  )
+}
+/** The smaller model runs beside the main one. */
+const withSmall = (mac: FakeMac) => {
+  haveE4b(mac)
+  env(mac, { EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" })
+  mac.files.set(`${AGENTS}/com.eido.llama-server-small.plist`, "")
+  mac.web.set(SMALL_HEALTH, 200)
+}
 const without = (mac: FakeMac, ...keys: string[]) =>
   (mac.probe.env = Object.fromEntries(
     Object.entries(mac.probe.env).filter(([key]) => !keys.includes(key))
@@ -583,6 +602,16 @@ const BROKEN: Row[] = [
     "there is no model",
     (mac) => mac.stats.delete(MODEL),
     ["model.file missing"],
+    /gemma-4-E4B/,
+  ],
+  [
+    "there is no model, and no room for the one eido suggests",
+    (mac) => {
+      mac.stats.delete(MODEL)
+      mac.free = 5.5 * 1024 ** 3
+    },
+    ["model.file no-room"],
+    /bytes free for 5154941280/,
   ],
   [
     "the model's file is cut short",
@@ -621,6 +650,72 @@ const BROKEN: Row[] = [
       mac.files.delete(`${AGENTS}/com.eido.llama-server.plist`)
     },
     ["model.server not-set-up"],
+  ],
+  // The second, smaller model
+  ["both models answer", (mac) => withSmall(mac), []],
+  [
+    "the smaller model is loading",
+    (mac) => {
+      withSmall(mac)
+      mac.web.set(SMALL_HEALTH, 503)
+    },
+    ["model.small loading"],
+  ],
+  [
+    "the smaller model stopped",
+    (mac) => {
+      withSmall(mac)
+      mac.web.delete(SMALL_HEALTH)
+    },
+    ["model.small stopped"],
+    /8082\/health does not answer/,
+  ],
+  [
+    "the smaller model's agent is gone",
+    (mac) => {
+      withSmall(mac)
+      mac.web.delete(SMALL_HEALTH)
+      mac.files.delete(`${AGENTS}/com.eido.llama-server-small.plist`)
+    },
+    ["model.small not-set-up"],
+  ],
+  [
+    "the smaller model's file is gone",
+    (mac) => {
+      withSmall(mac)
+      mac.stats.delete(E4B)
+    },
+    ["model.small not-usable"],
+  ],
+  [
+    "the smaller model's file is not the pinned one",
+    (mac) => {
+      withSmall(mac)
+      mac.hashes.delete(E4B)
+    },
+    ["model.small not-usable"],
+  ],
+  [
+    "the smaller model is one eido does not know",
+    (mac) => env(mac, { EIDO_LLAMA_SMALL_MODEL: "nothing" }),
+    ["model.small not-usable"],
+  ],
+  [
+    "the two models do not fit in memory",
+    (mac) => {
+      withSmall(mac)
+      mac.probe.totalMemory = 24 * 1024 ** 3
+    },
+    ["model.small no-memory"],
+  ],
+  [
+    "both models are the same one",
+    (mac) =>
+      env(mac, {
+        EIDO_LLAMA_MODEL: "gemma-4-26b-a4b",
+        EIDO_LLAMA_SMALL_MODEL: "gemma-4-26b-a4b",
+      }),
+    ["model.small same"],
   ],
   // The backup
   [
@@ -1070,6 +1165,100 @@ it("says what core says is wrong while it runs, and nothing for a core that is w
   expect(await processes(() => new Response("busy", { status: 503 }))).toEqual(
     well
   )
+})
+
+describe("which model runs", () => {
+  const choice = async (change: (mac: FakeMac) => unknown) => {
+    const mac = installed()
+    change(mac)
+    const { found, codes } = await look(mac)
+    const known = found.find(({ fact }) => fact.check === "model.choice")
+    return { known, codes, facts: found.map(({ fact }) => fact) }
+  }
+  const forModel = (facts: Awaited<ReturnType<typeof choice>>["facts"]) => {
+    // Everything else about the model was set up long ago.
+    const records = ["download", "keep-running"].map((step) => ({
+      step: `model/${step}`,
+      version: 1,
+      state: "done" as const,
+      at: "2026-01-01T00:00:00Z",
+    }))
+    return forYou(featureViews(FEATURES, facts, records, DARWIN), records)
+      .filter(({ feature }) => feature.id === "model")
+      .map(({ step }) => step.id)
+  }
+
+  it("an update keeps the model an install had, says nothing is wrong and offers the smaller one once", async () => {
+    const { known, codes, facts } = await choice(() => undefined)
+    expect(known).toMatchObject({
+      fact: { code: "before" },
+      technical: "the profile is gemma-4-26b-a4b, the default gemma-4-e4b",
+    })
+    expect(codes).toEqual([])
+    expect(forModel(facts)).toEqual(["smaller"])
+    // The smaller one's file alone switches nothing, nor does it as the second model.
+    expect((await choice(haveE4b)).known?.fact.code).toBe("before")
+    const second = await choice((mac) => {
+      mac.stats.delete(MODEL)
+      haveE4b(mac)
+      env(mac, { EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" })
+    })
+    expect(second.known?.fact.code).toBe("before")
+    // The launcher writes down what it runs, which is nobody's choice.
+    const written = await choice((mac) =>
+      env(mac, { EIDO_LLAMA_MODEL: "gemma-4-26b-a4b" })
+    )
+    expect(written.known?.fact.code).toBe("before")
+    expect(forModel(written.facts)).toEqual(["smaller"])
+  })
+
+  it("nobody who runs another model, or starts with the smaller one, is asked", async () => {
+    for (const [change, code] of [
+      [
+        (mac: FakeMac) => {
+          const path = MODEL.replace(/[^/]+$/, "gpt-oss-20b-MXFP4.gguf")
+          mac.stats.set(path, {
+            isFile: true,
+            mode: 0o100644,
+            size: 12109566624,
+          })
+          mac.hashes.set(
+            path,
+            "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
+          )
+          env(mac, { EIDO_LLAMA_MODEL: "gpt-oss-20b" })
+        },
+        "yours",
+      ],
+      [
+        (mac: FakeMac) => {
+          mac.stats.delete(MODEL)
+          haveE4b(mac)
+        },
+        "suggested",
+      ],
+    ] as const) {
+      const { known, codes, facts } = await choice(change)
+      expect(known?.fact.code).toBe(code)
+      expect(codes).toEqual([])
+      expect(forModel(facts)).toEqual([])
+    }
+  })
+
+  it("a download that is under way needs no room twice", async () => {
+    const { codes } = await choice((mac) => {
+      mac.stats.delete(MODEL)
+      const come = 5_000_000_000
+      mac.free = 6 * 1024 ** 3 - come
+      mac.stats.set(`${E4B}.partial`, {
+        isFile: true,
+        mode: 0o100644,
+        size: come,
+      })
+    })
+    // The disk is nearly full, and says so itself.
+    expect(codes).toEqual(["mac.disk low", "model.file missing"])
+  })
 })
 
 it("says whether invitations have an address to go to, by either setting", async () => {

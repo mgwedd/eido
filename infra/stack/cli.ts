@@ -227,6 +227,8 @@ export type Deps = {
   /** Asks the Messages reader's socket for its `doctor` answer (#1147). */
   readerDoctor: HostProbe["readerDoctor"]
   freeBytes: HostProbe["freeBytes"]
+  /** This machine's memory in bytes. */
+  totalMemory: number
   update: HostProbe["update"]
   /** Removes versions of eido that nothing needs any more; whether there were any (infra/update). */
   cleanVersions: () => Promise<boolean>

@@ -149,9 +149,19 @@ describe("repairsByItself", () => {
 
 describe("startModel", () => {
   const PLIST = "/home/u/Library/LaunchAgents/com.eido.llama-server.plist"
+  const SMALL = "gui/501/com.eido.llama-server-small"
+  const SMALL_PLIST =
+    "/home/u/Library/LaunchAgents/com.eido.llama-server-small.plist"
+  const absent = { code: 113, stdout: "", stderr: "Could not find service" }
   const model = (
     print: RunResult,
-    options: { plist?: boolean; uid?: undefined; then?: RunResult } = {}
+    options: {
+      plist?: boolean
+      uid?: undefined
+      then?: RunResult
+      /** What launchd says of the second, smaller model's agent, when it is installed. */
+      small?: RunResult
+    } = {}
   ) => {
     const calls: string[] = []
     return {
@@ -163,24 +173,48 @@ describe("startModel", () => {
           exec: (command, args) => {
             calls.push([command, ...args].join(" "))
             return Promise.resolve(
-              args[0] === "print" ? print : (options.then ?? ok())
+              args[0] !== "print"
+                ? (options.then ?? ok())
+                : args[1] === SMALL
+                  ? (options.small ?? absent)
+                  : print
             )
           },
-          files: { exists: (path) => options.plist === true && path === PLIST },
+          files: {
+            exists: (path) =>
+              path === PLIST
+                ? options.plist === true
+                : path === SMALL_PLIST && options.small !== undefined,
+          },
         }),
     }
   }
-  const absent = { code: 113, stdout: "", stderr: "Could not find service" }
 
   it("leaves a running server alone, starts a waiting one and loads one that is not loaded", async () => {
     const running = model(ok("\tstate = running\n"))
     expect(await running.run()).toBe(false)
     const waiting = model(ok("\tstate = waiting\n"))
     expect(await waiting.run()).toBe(true)
-    expect(waiting.calls.at(-1)).toMatch(/launchctl kickstart/)
+    expect(waiting.calls).toContain(
+      "launchctl kickstart -k gui/501/com.eido.llama-server"
+    )
     const unloaded = model(absent, { plist: true })
     expect(await unloaded.run()).toBe(true)
-    expect(unloaded.calls.at(-1)).toBe(`launchctl bootstrap gui/501 ${PLIST}`)
+    expect(unloaded.calls).toContain(`launchctl bootstrap gui/501 ${PLIST}`)
+  })
+
+  it("starts the smaller model too, where there is one", async () => {
+    const running = ok("\tstate = running\n")
+    const both = model(running, { small: running })
+    expect(await both.run()).toBe(false)
+    const stopped = model(running, { small: ok("\tstate = waiting\n") })
+    expect(await stopped.run()).toBe(true)
+    expect(stopped.calls.at(-1)).toBe(`launchctl kickstart -k ${SMALL}`)
+    const unloaded = model(running, { small: absent })
+    expect(await unloaded.run()).toBe(true)
+    expect(unloaded.calls.at(-1)).toBe(
+      `launchctl bootstrap gui/501 ${SMALL_PLIST}`
+    )
   })
 
   it("says what is missing instead of trying, and passes on launchd's own reason", async () => {

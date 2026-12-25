@@ -161,6 +161,7 @@ export function fresh() {
     now: () => NOW,
     readerDoctor: () => Promise.resolve(mac.reader),
     freeBytes: () => mac.free,
+    totalMemory: 36 * 1024 ** 3,
     greeting: () =>
       mac.imap === undefined
         ? Promise.reject(new Error("ECONNREFUSED"))

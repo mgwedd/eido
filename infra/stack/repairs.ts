@@ -13,9 +13,12 @@ import type { Repair } from "@eido/schemas"
 import {
   bootstrapArgs,
   kickstartArgs,
+  LABEL,
   layout,
   parsePrint,
   printArgs,
+  SMALL_LABEL,
+  type Label,
 } from "../llama/launchd.ts"
 import type { Exec } from "./ports.ts"
 import { addRepaired, type SetupFileDeps } from "./setup-file.ts"
@@ -136,19 +139,30 @@ export const MODEL_NOT_INSTALLED =
 export const MODEL_OFF_MAC =
   "llama-server runs under launchd, on macOS only so far (#629)"
 
-/** Loads llama-server's LaunchAgent, or starts it when launchd has it but does not run it. */
+/** Loads the agent, or starts it when launchd has it but does not run it; undefined without one. */
+async function startAgent(
+  deps: ModelAgentDeps,
+  uid: number,
+  label: Label
+): Promise<boolean | undefined> {
+  const printed = await deps.exec("launchctl", printArgs(uid, label))
+  if (printed.code === 0) {
+    if (parsePrint(printed.stdout).state === "running") return false
+    await launchctl(deps, kickstartArgs(uid, label))
+    return true
+  }
+  const { plistPath } = layout(deps.home, label)
+  if (!deps.files.exists(plistPath)) return undefined
+  await launchctl(deps, bootstrapArgs(uid, plistPath))
+  return true
+}
+
+/** Starts llama-server, and the second, smaller one where it is installed. */
 export async function startModel(deps: ModelAgentDeps): Promise<boolean> {
   const { uid } = deps
   if (uid === undefined) throw new RepairRefused("unavailable", MODEL_OFF_MAC)
-  const printed = await deps.exec("launchctl", printArgs(uid))
-  if (printed.code === 0) {
-    if (parsePrint(printed.stdout).state === "running") return false
-    await launchctl(deps, kickstartArgs(uid))
-    return true
-  }
-  const { plistPath } = layout(deps.home)
-  if (!deps.files.exists(plistPath))
+  const main = await startAgent(deps, uid, LABEL)
+  if (main === undefined)
     throw new RepairRefused("unavailable", MODEL_NOT_INSTALLED)
-  await launchctl(deps, bootstrapArgs(uid, plistPath))
-  return true
+  return (await startAgent(deps, uid, SMALL_LABEL)) === true || main
 }
