@@ -3,10 +3,11 @@
 import * as React from "react"
 
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Dot } from "@/components/things/marks"
 import { ProblemLine } from "@/components/trace-lines"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
-import { repinConnector } from "@/lib/connector-repin"
+import { repinConnector, type ListedUpdate } from "@/lib/connector-repin"
 import {
   displayName,
   type DriftedConnector,
@@ -20,14 +21,12 @@ type RepinState =
 
 function RepinAction({
   connector,
-  drift,
-  shown,
+  update,
   onRepinned,
 }: {
   connector: string
-  /** The hash of the manifest that `drift` lists line by line (manifestFacts); only it is signed. */
-  shown?: string
-  drift: { added: readonly string[]; removed: readonly string[] }
+  /** Everything listed above the button, and the manifest it is true of: only that one is signed. */
+  update: ListedUpdate
   onRepinned: () => void
 }) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
@@ -36,9 +35,7 @@ function RepinAction({
 
   async function start() {
     setState({ status: "signing" })
-    const outcome = await (shown === undefined
-      ? repinConnector(connector, drift)
-      : repinConnector(connector, drift, { shown }))
+    const outcome = await repinConnector(connector, update)
     if (outcome.ok) {
       onRepinned()
       return
@@ -49,6 +46,7 @@ function RepinAction({
       )
       return
     }
+    if (outcome.stale) onRepinned()
     setState({ status: "failed", message: outcome.message })
   }
 
@@ -74,37 +72,65 @@ function RepinAction({
   )
 }
 
-/** The tools that come and go, and the one approval of exactly those. */
-function ToolChanges({
+function Lines({
+  label,
+  sign,
+  lines,
+  opens = false,
+}: {
+  label: string
+  sign: "+" | "-"
+  lines: readonly string[]
+  /** What the signature opens: it waits for the owner, so it has that mark. */
+  opens?: boolean
+}) {
+  const id = React.useId()
+  if (lines.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1">
+      <p id={id} className="flex items-center gap-2 text-sm font-medium">
+        {opens ? <Dot mark="waits" /> : null}
+        {label}
+      </p>
+      <ul
+        aria-labelledby={id}
+        className="flex flex-col gap-0.5 font-mono text-xs [overflow-wrap:anywhere]"
+      >
+        {lines.map((line) => (
+          <li key={line}>
+            <span aria-hidden>{sign}</span> {line}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Everything that comes and goes, and the one approval of exactly that. */
+function Changes({
   title,
   label,
-  drift,
   ...action
 }: {
   title: string
   label: string
 } & React.ComponentProps<typeof RepinAction>) {
+  const { added, removed } = action.update
   return (
-    <section aria-label={label} className="flex flex-col gap-1">
+    <section aria-label={label} className="flex flex-col gap-2">
       <span className="text-xs text-muted-foreground">{title}</span>
-      <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
-        {drift.added.map((tool) => (
-          <li key={`added-${tool}`}>
-            <span aria-label="Added">+</span> {tool}
-          </li>
-        ))}
-        {drift.removed.map((tool) => (
-          <li key={`removed-${tool}`}>
-            <span aria-label="Removed">-</span> {tool}
-          </li>
-        ))}
-      </ul>
-      <RepinAction drift={drift} {...action} />
+      {/* A changed limit is a new line here and an old one below: whether it is wider is not told. */}
+      <Lines label="Opens" sign="+" lines={added} opens />
+      <Lines label="Takes away" sign="-" lines={removed} />
+      {added.length + removed.length === 0 ? (
+        <p className="text-sm">Nothing it may do changes, only its version.</p>
+      ) : null}
+      <RepinAction {...action} />
     </section>
   )
 }
 
-/** The tools that changed on a connector the gate turned off for drift, and the signed re-pin. */
+/** What changed on a connector the gate turned off for it, and the signed re-pin. */
 export function DriftReview({
   connector,
   onRepinned,
@@ -112,14 +138,27 @@ export function DriftReview({
   connector: DriftedConnector
   onRepinned: () => void
 }) {
+  const { name, drift, update } = connector
+  const label = `What changed, ${displayName(name)}`
+  if (update !== undefined)
+    return (
+      <Changes
+        title="What changed"
+        label={label}
+        connector={name}
+        update={update}
+        onRepinned={onRepinned}
+      />
+    )
+  // Only the tools' names are known, so there is nothing whole to show and nothing to sign.
   return (
-    <ToolChanges
-      title="What changed"
-      label={`What changed, ${displayName(connector.name)}`}
-      connector={connector.name}
-      drift={connector.drift}
-      onRepinned={onRepinned}
-    />
+    <section aria-label={label} className="flex flex-col gap-2">
+      <Lines label="New tools" sign="+" lines={drift.added} />
+      <Lines label="Tools that are gone" sign="-" lines={drift.removed} />
+      <p className="text-sm">
+        eido has no setup that fits this yet, so there is nothing to approve.
+      </p>
+    </section>
   )
 }
 
@@ -135,12 +174,11 @@ export function UpdateReview({
   onRepinned: () => void
 }) {
   return (
-    <ToolChanges
+    <Changes
       title="What would change"
       label={`New setup, ${displayName(connector.name)}`}
       connector={connector.name}
-      drift={connector.update}
-      shown={connector.update.manifestHash}
+      update={connector.update}
       onRepinned={onRepinned}
     />
   )

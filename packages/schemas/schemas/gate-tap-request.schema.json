@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateTapRequest",
+  "description": "Body of POST /intents/:id/tap on the phone listener (ADR 0023): one waiting intent the owner approves with a tap and no passkey. payloadHash is the hash of the payload the owner was shown. When the stored one differs nothing is approved, and the answer is GateApiError batch_refused with the reason changed, as for several (GateTapDecisionRequest).",
+  "type": "object",
+  "properties": {
+    "payloadHash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": ["payloadHash"],
+  "additionalProperties": false
+}

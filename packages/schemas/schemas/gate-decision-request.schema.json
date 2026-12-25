@@ -52,7 +52,7 @@
     },
     {
       "title": "GateConfirmRequest",
-      "description": "Confirm an internal intent (such as confirm.field) without a WebAuthn assertion.",
+      "description": "Confirm an internal intent (such as confirm.field) without a WebAuthn assertion: a tap by another name, held to the same rules as POST /intents/:id/tap (GateTapRequest). payloadHash is the hash of the payload the owner was shown.",
       "type": "object",
       "properties": {
         "intentId": {
@@ -62,9 +62,15 @@
         },
         "decision": {
           "const": "approved"
+        },
+        "payloadHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
-      "required": ["intentId", "decision"],
+      "required": ["intentId", "decision", "payloadHash"],
       "additionalProperties": false
     }
   ]

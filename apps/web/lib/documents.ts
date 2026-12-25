@@ -40,6 +40,7 @@ const TYPE_LABELS: Readonly<Record<string, string>> = {
   "application/x-eido-calendar-event": "Event",
   "application/x-eido-message": "Text message",
   "application/x-eido-proton-skipped": "Email, not read",
+  "application/x-eido-mail-not-read": "Email, not read",
   "message/rfc822": "Email",
   "application/pdf": "PDF",
 }
@@ -68,9 +69,16 @@ export function formatDocumentDate(isoString: string): string {
   }
 }
 
+/** The types a mail itself is stored under; any other came with one. */
+const MAIL_TYPES: ReadonlySet<string> = new Set([
+  "message/rfc822",
+  "application/x-eido-mail-not-read",
+  "application/x-eido-proton-skipped",
+])
+
 /** The source a document came from; a file that came with an email says so. */
 export function formatDocumentSource(source: string, mime: string): string {
-  if (mime !== "message/rfc822") {
+  if (!MAIL_TYPES.has(mime)) {
     if (source === "gmail") return "Gmail attachment"
     if (source === "proton") return "Proton attachment"
   }

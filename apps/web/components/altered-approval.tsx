@@ -211,9 +211,14 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
     setAction({ status: "busy", doing: "send" })
     const prepared = await prepareResend(altered)
     if (!prepared.ok) return failed(prepared.error)
-    if (altered.approved?.cut || prepared.value.injection !== undefined) {
-      // Too long to show whole here, or it carries a warning that is not on screen (ADR 0024):
-      // nothing is signed unseen.
+    const { injection, rationale } = prepared.value
+    if (
+      altered.approved?.cut ||
+      injection !== undefined ||
+      rationale !== undefined
+    ) {
+      // Too long to show whole here, or the gate warns of something that is not on screen (ADR
+      // 0024): nothing is signed unseen.
       setAction({ status: "idle" })
       return open("waiting", { intent: prepared.value.intentId })
     }

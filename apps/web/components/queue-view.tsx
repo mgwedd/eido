@@ -32,6 +32,7 @@ import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useStillFirst } from "@/hooks/use-second-press"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { loadAudit } from "@/lib/activity"
@@ -185,6 +186,7 @@ function UndoDone({ intentId, name }: { intentId: string; name: string }) {
       executionId={intentId}
       name={name}
       projection={projection}
+      cameUp
       onSettled={settled}
       onSignedOut={goToUnlock}
     />
@@ -365,8 +367,8 @@ export function QueueView({
   const [selectedId, setSelectedId] = React.useState<string | null | undefined>(
     initialId
   )
-  /** What is open now took the place of another by itself. */
-  const [cameUp, setCameUp] = React.useState(false)
+  /** The one the owner went to; what is open else came up by itself. */
+  const [picked, setPicked] = React.useState<string | null>(initialId ?? null)
   const [decided, setDecided] = React.useState<readonly Decided[]>([])
   /** What an edit whose signature did not complete says; the proposal still waits. */
   const [notice, setNotice] = React.useState<string | null>(null)
@@ -409,6 +411,13 @@ export function QueueView({
     selectedId === null
       ? undefined
       : (intents.find((intent) => intent.id === selectedId) ?? intents[0])
+  const stillFirst = useStillFirst(
+    state.status !== "ready"
+      ? undefined
+      : batching
+        ? null
+        : (selected?.id ?? null)
+  )
   const readAgain = () => {
     if (selected !== undefined) setSelectedId(selected.id)
     refresh()
@@ -442,7 +451,7 @@ export function QueueView({
         root.current
           ?.querySelector("article")
           ?.contains(document.activeElement) === true
-      setCameUp(false)
+      setPicked(intents[next]?.id ?? null)
       setSelectedId(intents[next]?.id)
     } else if (
       event.key === "Escape" &&
@@ -498,14 +507,14 @@ export function QueueView({
     ])
     remove(intent.id)
     changed()
-    setCameUp(true)
+    setPicked(null)
     setSelectedId(nextAfter(intent.id))
   }
 
   const replaced = (id: string, text: string) => {
     pendingRefocusId.current = id
     setNotice(text)
-    setCameUp(true)
+    setPicked(null)
     setSelectedId(id)
     reload()
     changed()
@@ -513,7 +522,7 @@ export function QueueView({
 
   const skip = (id: string) => {
     refocus.current = true
-    setCameUp(true)
+    setPicked(null)
     setSelectedId(nextAfter(id))
   }
 
@@ -644,7 +653,7 @@ export function QueueView({
                     open={open}
                     staysOpen={full}
                     onToggle={() => {
-                      setCameUp(false)
+                      setPicked(intent.id)
                       if (!open) setSelectedId(intent.id)
                       else if (!full) setSelectedId(null)
                     }}
@@ -658,7 +667,7 @@ export function QueueView({
                       asked={words.asked}
                       todos={todos}
                       size={size}
-                      cameUp={cameUp || gone}
+                      cameUp={gone || (!stillFirst && intent.id !== picked)}
                       passkeyEnrolled={passkeyEnrolled !== false}
                       isKey={isKey}
                       onTitle={(title) =>

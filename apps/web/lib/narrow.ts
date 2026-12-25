@@ -7,7 +7,7 @@ import type {
   GateProtonDriveSettings,
   GateSettingsTools,
 } from "@eido/schemas"
-import { canonicalize } from "@/lib/approval/canonical"
+import { canonicalize, sha256 } from "@/lib/approval/canonical"
 import { anyJson, callGate, type GateOutcome } from "@/lib/admin/gate"
 import { managerOf } from "@/lib/password-manager"
 
@@ -103,17 +103,37 @@ export function changeStrength<T extends NarrowTarget>(
     : "passkey"
 }
 
-/** Stores a value that only takes something away. */
+/**
+ * What a change names as the value it replaces: the hash of the one in force that its screen was
+ * drawn from. The gate refuses the change as stale once another one is in force.
+ */
+export const settingHash = (inForce: unknown): Promise<string> =>
+  sha256(canonicalize(inForce))
+
+/**
+ * Stores a value that only takes something away. `replaces` is the `settingHash` of the value in
+ * force it was made from. Allowed folders and conversations go without it: their review shows the
+ * whole list that is left, not only what changes.
+ */
 export function narrow<T extends NarrowTarget>(
   target: T,
-  value: NarrowValues[T]
+  value: NarrowValues[T],
+  replaces?: string
 ): Promise<GateOutcome<unknown>> {
   return callGate("/control/narrow", anyJson, {
     method: "POST",
-    body: { target, value },
+    body: {
+      target,
+      value,
+      ...(replaces === undefined ? {} : { replaces }),
+    },
   })
 }
 
 /** Whether the gate refused because the change opens something, so it needs the passkey. */
 export const opensAfterAll = (outcome: GateOutcome<unknown>): boolean =>
-  outcome.kind === "refused" && outcome.status === 409
+  outcome.kind === "refused" && outcome.code === "opens_access"
+
+/** Whether the gate refused because what is in force is no longer what the change was made from. */
+export const isStale = (outcome: GateOutcome<unknown>): boolean =>
+  outcome.kind === "refused" && outcome.code === "stale"

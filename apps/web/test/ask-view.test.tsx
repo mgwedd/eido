@@ -15,14 +15,18 @@ import {
   movedRoutes,
   proposedFolders,
   routesAnswered,
+  routesInForce,
   settingsAnswered,
-  toolLimitsPrepared,
+  turnedOff,
+  turnedOn,
+  turnOnAnswered,
 } from "./fixtures/ask"
 import { routesPrepared } from "./fixtures/inference"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { readDraft } from "../lib/file-roots-draft"
 import { readTextDraft } from "../lib/text-draft"
 import { askedWith, withAskThreads } from "./ask-threads-stub"
+import { preparedSettings } from "./owner-gate"
 
 vi.mock("../components/things", () => import("./fake-things"))
 
@@ -616,30 +620,44 @@ test(
   "a tool-limit card signs the proposed table with the passkey, and a re-pin card links to Connections",
   async () => {
     const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+    const { settings: table, ...prepared } = preparedSettings(
+      "settings-tools",
+      turnedOn
+    )
+    const twoCards = [
+      ...(turnOnAnswered.proposals ?? []),
+      ...(settingsAnswered.proposals ?? []).slice(1),
+    ]
+    let inForce = turnedOff
     const fetcher = vi.fn<typeof fetch>((url) =>
       Promise.resolve(
         Response.json(
           url === "/api/core/ask"
-            ? settingsAnswered
+            ? { ...settingsAnswered, proposals: twoCards }
             : url === "/api/gate/permissions/tools/prepare"
-              ? toolLimitsPrepared
-              : // The limits in force cannot be read, so the change stays on the passkey.
-                { saved: true }
+              ? { ...prepared, table }
+              : url === "/api/gate/permissions/tools"
+                ? inForce
+                : { saved: true }
         )
       )
     )
     stubFetch(fetcher)
     await render()
-    await fill("Turn off the settings_read tool")
+    await fill("Turn on the settings_read tool")
     await send()
     const cards = () =>
       container.querySelector('[aria-label="Settings proposals"]')
+    await waitUntil(
+      () => cards()?.querySelector("button") !== null,
+      "the card never offered the passkey"
+    )
     expect(cards()?.querySelector("a")?.getAttribute("href")).toMatch(
       /^\/\?open=connections&connector=.+/
     )
-    // What is signed is told as what changes, from what and to what.
+    // Read off the list to sign and the one in force, not off what core says of them.
     expect(cards()?.textContent).toContain(
-      "tool settings_readFromenabled, approval noneTodisabled, approval none"
+      "settings_read: off to on, no approval"
     )
     await click("Sign with passkey")
     await waitUntil(
@@ -653,15 +671,21 @@ test(
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       "/api/core/ask",
       "/api/gate/permissions/tools",
+      "/api/gate/permissions/tools",
       "/api/gate/permissions/tools/prepare",
       "/api/gate/permissions/tools/complete",
     ])
-    await fill("Turn off the settings_read tool")
+    // Asked again, the same proposal is over a list that is no longer in force.
+    inForce = turnedOn
+    await fill("Turn on the settings_read tool")
     await send()
-    expect(cards()?.querySelector('[role="status"]')).toBeNull()
-    expect(
-      [...(cards()?.querySelectorAll("button") ?? [])].map((b) => b.textContent)
-    ).toEqual(["Sign with passkey"])
+    await waitUntil(
+      () =>
+        cards()?.querySelector('[role="alert"]')?.textContent ===
+        "This setting changed since. Ask again.",
+      "the card never said that it is out of date"
+    )
+    expect(cards()?.querySelectorAll("button")).toHaveLength(0)
   },
   WAITING_TEST_TIMEOUT_MS
 )
@@ -700,6 +724,7 @@ test(
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       "/api/core/ask",
       "/api/gate/permissions/tools",
+      "/api/gate/permissions/tools",
       "/api/gate/control/narrow",
     ])
     expect(cards()?.querySelectorAll("button")).toHaveLength(0)
@@ -719,7 +744,7 @@ test(
             : url === "/api/gate/inference/routes/prepare"
               ? routesPrepared(movedRoutes)
               : url === "/api/gate/inference/routes"
-                ? { buckets: [] }
+                ? routesInForce
                 : { saved: true }
         )
       )
@@ -743,6 +768,13 @@ test(
       await Promise.resolve()
     })
     expect(readDraft()).toEqual(proposedFolders)
+    await waitUntil(
+      () => cards()?.querySelector("button") !== null,
+      "the route card never offered the passkey"
+    )
+    expect(cards()?.textContent).toContain(
+      "Summaries: Local model to Anthropic test-model, leaves your Mac"
+    )
     await click("Sign with passkey")
     await waitUntil(
       () =>
@@ -753,6 +785,7 @@ test(
     expect(get).toHaveBeenCalledTimes(1)
     expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
       "/api/core/ask",
+      "/api/gate/inference/routes",
       "/api/gate/inference/routes",
       "/api/gate/inference/routes/prepare",
       "/api/gate/inference/routes/complete",

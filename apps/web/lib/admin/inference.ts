@@ -22,7 +22,13 @@ import {
   type SubmitOutcome,
 } from "@/lib/admin/control"
 import type { Signer, Tapper } from "@/lib/admin/connectors"
-import { changeStrength, narrow, opensAfterAll } from "@/lib/narrow"
+import {
+  changeStrength,
+  isStale,
+  narrow,
+  opensAfterAll,
+  settingHash,
+} from "@/lib/narrow"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 
 const ROUTES_PATH = "/inference/routes"
@@ -114,6 +120,19 @@ export function providerLabel(provider: DraftProvider): string {
     : `${VENDOR_LABELS[provider.vendor]} ${provider.model}`
 }
 
+/** The provider and how it is reached: "Anthropic example-1 through Headroom". */
+export function providerWay(provider: DraftProvider | InferenceProvider) {
+  const way = typeof provider === "string" ? provider : draftProvider(provider)
+  return typeof way !== "string" && way.headroomProxy
+    ? `${providerLabel(way)} through Headroom`
+    : providerLabel(way)
+}
+
+/** Everyone a route's work may go to, in the order they are tried. */
+export const routeProviders = (
+  bucket: Pick<InferenceBucket, "provider" | "escalateTo">
+): InferenceProvider[] => [bucket.provider, ...(bucket.escalateTo ?? [])]
+
 function sameProvider(a: DraftProvider, b: DraftProvider): boolean {
   if (typeof a === "string" || typeof b === "string") return a === b
   return (
@@ -123,7 +142,9 @@ function sameProvider(a: DraftProvider, b: DraftProvider): boolean {
   )
 }
 
-function draftProvider(provider: InferenceProvider): DraftProvider {
+function draftProvider(
+  provider: DraftProvider | InferenceProvider
+): DraftProvider {
   if (typeof provider === "string") return provider
   return {
     vendor: provider.vendor,
@@ -480,11 +501,11 @@ function stepChanges(
     const now = after[index]
     const step = `step ${index + 1}`
     if (was === undefined && now !== undefined)
-      out.push(`${step} ${providerLabel(now)} added`)
+      out.push(`${step} ${providerWay(now)} added`)
     else if (was !== undefined && now === undefined)
-      out.push(`${step} ${providerLabel(was)} removed`)
+      out.push(`${step} ${providerWay(was)} removed`)
     else if (was !== undefined && now !== undefined && !sameProvider(was, now))
-      out.push(`${step} ${providerLabel(was)} → ${providerLabel(now)}`)
+      out.push(`${step} ${providerWay(was)} → ${providerWay(now)}`)
   }
   return out
 }
@@ -503,7 +524,7 @@ function describeChange(before: DraftBucket, after: DraftBucket): string[] {
     )
   if (!sameProvider(before.provider, after.provider))
     out.push(
-      `Provider ${providerLabel(before.provider)} → ${providerLabel(after.provider)}`
+      `Provider ${providerWay(before.provider)} → ${providerWay(after.provider)}`
     )
   return [...out, ...stepChanges(before.steps, after.steps)]
 }
@@ -529,7 +550,7 @@ export function summarize(
         key: bucket.key,
         name: bucket.name,
         status: "added",
-        detail: `${providerLabel(bucket.provider)} · ${kindNames(bucket.kinds)}`,
+        detail: `${providerWay(bucket.provider)} · ${kindNames(bucket.kinds)}`,
       }
     const parts = describeChange(before, bucket)
     const from = savedRank.indexOf(bucket.key)
@@ -599,6 +620,9 @@ export type SaveResult =
   | { kind: "expired" }
   | { kind: "refused"; reason: string }
 
+/** `stale`: another list is in force than the one the change was made from. Nothing was saved. */
+export type RoutesSaveResult = SaveResult | { kind: "stale" }
+
 /** The gate's own words, with each kind of work under the name the owner knows. */
 const inPlainKinds = (message: string): string =>
   TASK_KINDS.reduce(
@@ -657,32 +681,38 @@ export async function checkedRoutes(
 }
 
 /**
- * Replaces the whole list. A list that only takes routes away is stored on a tap. Any other is
+ * Replaces `inForce`, the list the draft was made from. A list that only takes routes away is stored on a tap. Any other is
  * prepared, checked on this device to be exactly this list, shown for signing, and on Sign sent as
  * the gate prepared it with the assertion.
  */
 export async function saveRoutes(
   { signed, tapped }: { signed: Signer; tapped: Tapper },
-  saved: readonly DraftBucket[],
+  inForce: GateInferenceRoutes,
   draft: readonly DraftBucket[],
   fields: readonly (readonly [string, string])[]
-): Promise<SaveResult> {
+): Promise<RoutesSaveResult> {
   const routes = toRoutes(draft)
-  if (changeStrength("inference-routes", toRoutes(saved), routes) === "tap") {
+  const replaces = await settingHash(inForce)
+  if (changeStrength("inference-routes", inForce, routes) === "tap") {
     const closed = await tapped({ action: "Remove these routes", fields }, () =>
-      narrow("inference-routes", routes)
+      narrow("inference-routes", routes, replaces)
     )
     if (closed.kind === "ok") return { kind: "saved" }
     if (closed.kind === "cancelled") return { kind: "cancelled" }
+    if (isStale(closed)) return { kind: "stale" }
     if (!opensAfterAll(closed))
       return { kind: "refused", reason: reasonOf(closed, "list") }
   }
   const prepared = await callGate(
     "/inference/routes/prepare",
     validateGateInferenceRoutesPrepared,
-    { method: "POST", body: routes }
+    {
+      method: "POST",
+      body: { routes, replaces },
+    }
   )
   if (prepared.kind === "expired") return { kind: "expired" }
+  if (isStale(prepared)) return { kind: "stale" }
   if (prepared.kind !== "ok")
     return { kind: "refused", reason: reasonOf(prepared, "list") }
   if (!(await checkedRoutes(routes, prepared.value)))
