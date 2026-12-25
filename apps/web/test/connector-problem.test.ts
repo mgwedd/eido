@@ -90,7 +90,7 @@ describe("connectorProblem", () => {
   test("drift leads to the review, and wins over an old refusal", () => {
     const drifted = { ...driveDrifted, lastError: "auth_failed" }
     expect(connectorProblem(drifted, NOW)).toEqual({
-      why: "What Drive can do changed since you approved it.",
+      why: "What Google Drive can do changed since you approved it.",
       step: "Review the change to turn it back on.",
       href: "/?open=connections&connector=drive",
       linkLabel: "Review",
@@ -112,7 +112,7 @@ describe("connectorProblem", () => {
 
   test("a connector turned off for no reason the gate gives offers no step it cannot take", () => {
     expect(connectorProblem(driveDisabled, NOW)).toEqual({
-      why: "eido turned Drive off.",
+      why: "eido turned Google Drive off.",
       step: "It stays off until its access is approved again.",
       needsOwner: false,
     })

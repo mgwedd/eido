@@ -72,7 +72,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
           rationale: card.rationale,
           // The gate writes the note for everything another party asks for.
           ...(card.party === EIDO ? {} : { rationaleFrom: "gate" as const }),
-          ...(card.warning === null ? {} : { warning: card.warning }),
+          ...(card.warnings.length === 0 ? {} : { warnings: card.warnings }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
     confirm: card.confirm,

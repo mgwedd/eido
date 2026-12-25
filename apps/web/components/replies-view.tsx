@@ -96,6 +96,7 @@ interface Line {
   item: Item
   title: string
   detail: string
+  unread?: boolean
   aside: string | null
   channel?: Channel
   /** What Done closes, for what is the owner's to close. */
@@ -106,11 +107,12 @@ const ofWaiter = (waiter: Waiter, now: Date): Line => ({
   key: `reply ${waiter.id}`,
   item: { group: "waiter", waiter },
   title: waiter.who,
+  // The row is one line, so what comes last is what is cut.
   detail: [
-    waiter.about,
     ...(waiter.deadline === null ? [] : [answerBy(waiter.deadline, now)]),
-    ...(waiter.unread === true ? ["unread"] : []),
+    waiter.about,
   ].join(", "),
+  unread: waiter.unread === true,
   aside: waitedText(waiter.since, now),
   channel: waiter.channel,
   closable: {
@@ -133,10 +135,8 @@ const ofPerson = (row: CoreApiMailRow, now: Date): Line => ({
   key: `mail ${row.documentId}`,
   item: { group: "person", row },
   title: partyName(row.sender),
-  detail: [
-    oneLine(row.subject, "No subject"),
-    ...(row.unread === true ? ["unread"] : []),
-  ].join(", "),
+  detail: oneLine(row.subject, "No subject"),
+  unread: row.unread === true,
   aside: waitedText(row.date, now),
   channel: row.kind,
 })
@@ -463,6 +463,7 @@ export function RepliesView({
         itemKey={line.key}
         title={line.title}
         detail={line.detail}
+        unread={line.unread === true}
         aside={(phase && phaseWord(phase)) ?? line.aside}
         {...(line.channel === undefined ? {} : { channel: line.channel })}
         {...(phase === undefined ? {} : { mark: markOf(phase) })}

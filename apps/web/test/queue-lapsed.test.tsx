@@ -6,6 +6,7 @@ import { QueueCountProvider, useQueueCount } from "../components/queue-count"
 import WaitingCard from "../components/things/waiting"
 import type { ThingProps } from "../components/things/context"
 import type { ApprovalFailure } from "../lib/approval/sign"
+import { forgetQueue } from "../lib/queue/api"
 import {
   againFailureText,
   lapsesText,
@@ -315,6 +316,7 @@ describe("what lapsed, below what waits", () => {
     await show()
     expect(page.title()).toBe("Nothing is waiting")
     expect(fold()?.textContent).toBe("1 lapsed")
+    forgetQueue()
     serve({})
     await show({ params: { intent: "x" } })
     expect(fold()).toBeUndefined()

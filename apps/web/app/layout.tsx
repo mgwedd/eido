@@ -4,6 +4,7 @@ import { Geist, Geist_Mono } from "next/font/google"
 import "@eido/ui/globals.css"
 import { CoreRoleRefresh } from "@/components/core-role-refresh"
 import { ServiceWorkerRegister } from "@/components/service-worker-register"
+import { SignOutFollower } from "@/components/sign-out-follower"
 import { ReachabilityProvider } from "@/components/reachability"
 import { ThemeProvider } from "@/components/theme-provider"
 
@@ -48,6 +49,7 @@ export default function RootLayout({
           <ReachabilityProvider>{children}</ReachabilityProvider>
         </ThemeProvider>
         <ServiceWorkerRegister />
+        <SignOutFollower />
       </body>
     </html>
   )

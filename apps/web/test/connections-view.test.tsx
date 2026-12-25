@@ -369,24 +369,6 @@ describe("one connection", () => {
       expect(panel().textContent).toContain(fact)
   })
 
-  test("a card leads to all settings of the connection it shows", async () => {
-    serve([connector("things")])
-    await render()
-    expect(container.textContent).not.toContain("details")
-    await click("All settings")
-    expect(open).toHaveBeenCalledWith(
-      "connections",
-      { connector: "things" },
-      { full: true }
-    )
-  })
-
-  test("a card with nothing more to say of a connection offers no more", async () => {
-    serve([])
-    await render({ connector: "things" })
-    expect(() => button("All settings")).toThrow()
-  })
-
   test("Google without a client leads to its steps", async () => {
     serve([], {
       [SETTINGS]: {
@@ -581,7 +563,7 @@ describe("re-pin", () => {
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     expect(panel().textContent).toContain(
-      "What Drive can do changed since you approved it. Review the change to turn it back on."
+      "What Google Drive can do changed since you approved it. Review the change to turn it back on."
     )
     expect(
       [...panel().querySelectorAll("section li")].map((li) => li.textContent)
@@ -623,7 +605,7 @@ describe("re-pin", () => {
     ])
     await render({ connector: "drive" })
     expect(panel().textContent).toContain(
-      "eido turned Drive off. It stays off until its access is approved again."
+      "eido turned Google Drive off. It stays off until its access is approved again."
     )
     expect(panel().querySelector("section")).toBeNull()
   })

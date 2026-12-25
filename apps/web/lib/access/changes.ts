@@ -105,7 +105,7 @@ const withAllGroups = (
   ],
 })
 
-/** "Email", or "Email for Eido" when it is not about the one party outside the Mac. */
+/** "Email", or "Email for eido" when it is not about the one party outside the Mac. */
 const forWhom = (
   rules: GateAccessRules,
   party: string,
@@ -223,12 +223,17 @@ export const dialWords = (
 /** The most the bar lists. More go in the one list, which then holds the button. */
 export const BAR_ROWS = 3
 
-/** One offer of the newest defaults, as short as the difference from today. */
+/**
+ * One offer of the newest defaults, as short as the difference from today. A `closed` one gets
+ * nothing today, which the head of its list says.
+ */
 export function offerRow({ party, area, before, after }: AccessOffer): {
   name: string
   text: string
+  closed: boolean
 } {
   const reads = party !== "eido"
+  const closed = reads && before.see <= 0
   const words = differenceWords(
     { party, area, named: false },
     before,
@@ -247,8 +252,9 @@ export function offerRow({ party, area, before, after }: AccessOffer): {
           .join(" and ")
   return {
     name:
-      party === "claude" ? AREA_WORDS[area] : `${AREA_WORDS[area]} for Eido`,
-    text: `${words.join("; ")}${more === "" ? "" : `. eido also ${more}`}`,
+      party === "claude" ? AREA_WORDS[area] : `${AREA_WORDS[area]} for eido`,
+    text: `${closed ? words.join("; ").replace(fromTo("nothing", ""), "") : words.join("; ")}${more === "" ? "" : `. eido also ${more}`}`,
+    closed,
   }
 }
 

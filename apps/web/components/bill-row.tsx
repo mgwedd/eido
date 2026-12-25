@@ -53,10 +53,13 @@ export function BillStatus({
   row,
   actions,
   now,
+  form = "long",
 }: {
   row: ObligationItem
   actions: LooksPaidActions
   now: Date
+  /** Short in a card: the day alone, without how far off it is. */
+  form?: "long" | "short"
 }) {
   const { status, changed } = actions.stateOf(row)
   const chip = obligationStatusChip({
@@ -73,7 +76,7 @@ export function BillStatus({
   const due =
     row.dueAt === null
       ? { text: "No due date", isOverdue: false }
-      : formatDueText(row.dueAt, now, "long")
+      : formatDueText(row.dueAt, now, form)
   return (
     <span role={changed ? "status" : undefined}>
       <span

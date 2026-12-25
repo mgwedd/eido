@@ -134,8 +134,6 @@ export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   error: "eido could not try again. Open it again to see where it stands.",
 }
 
-export const SENT_TEXT = "It went through."
-
 export type RetryOutcome =
   | { status: "answered"; execution: ExecutionOutcome }
   | { status: "unauthenticated" }

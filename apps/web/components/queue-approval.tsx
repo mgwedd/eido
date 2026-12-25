@@ -23,7 +23,7 @@ import {
   Folds,
   goToUnlock,
   NotShown,
-  RoomProvider,
+  WholeProvider,
   useAnyFolded,
   WhyItWaits,
 } from "@/components/approval-parts"
@@ -41,7 +41,7 @@ import {
 } from "@/components/queue-bodies"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { useReachability } from "@/components/reachability"
-import { useOpenThing, type ThingSize } from "@/components/things/context"
+import type { ThingSize } from "@/components/things/context"
 import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
@@ -287,7 +287,7 @@ function usePrepared(
         })
       setCard({ status: "ready", prepared: result.value })
       const view = buildCard(result.value.kind, result.value.payload)
-      if (view !== undefined) ready(view.title)
+      if (view !== undefined) ready(view.short ?? view.title)
     })()
     return () => controller.abort()
   }, [intentId, reads])
@@ -351,7 +351,6 @@ function OpenApproval({
   onHeld,
 }: ApprovalCardProps) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
-  const openThing = useOpenThing()
   const { card, mismatch, reload } = usePrepared(intent.id, onTitle, (why) =>
     onDecided({
       kind: "lapsed",
@@ -380,17 +379,6 @@ function OpenApproval({
     [prepared, now]
   )
   const facts = React.useMemo(() => ({ now, todos }), [now, todos])
-  const room = React.useMemo(
-    () =>
-      size === "full"
-        ? { whole: true }
-        : {
-            whole: false,
-            openFull: () =>
-              openThing("waiting", { intent: intent.id }, { full: true }),
-          },
-    [size, openThing, intent.id]
-  )
   const act = actOf(intent.kind, prepared?.payload ?? "")
   const title = view?.title ?? describeKind(intent.kind)
   const todo = view?.todoId === undefined ? undefined : todos.get(view.todoId)
@@ -507,8 +495,8 @@ function OpenApproval({
       }
       return setEditError(editRefusal(result.error))
     }
-    const { warning } = result.value
-    if (warning !== undefined && warning !== prepared.warning) {
+    const shown = prepared.warnings ?? []
+    if (result.value.warnings?.some((warning) => !shown.includes(warning))) {
       // The edit gave the gate something to warn of, and nothing is signed unseen.
       setEditOpen(false)
       return onReplaced(
@@ -669,7 +657,7 @@ function OpenApproval({
         id={`title-${intent.id}`}
         className="sr-only text-lg font-semibold break-words @3xl:not-sr-only"
       >
-        <Exact>{title}</Exact>
+        <Exact>{view?.short ?? title}</Exact>
       </h3>
       {swipeLabel ? (
         <p aria-hidden className="text-sm font-semibold">
@@ -714,17 +702,12 @@ function OpenApproval({
               {settled}
             </OutcomeLine>
           ) : null}
-          <FlowLine
-            from={
-              isConfirm ? (confirmData?.documentTitle ?? "A document") : "You"
-            }
-            to={act.to}
-            mark="waits"
-          />
+          {/* A confirm card goes nowhere: it only asks whether eido read this right. */}
+          {isConfirm ? null : <FlowLine from="You" to={act.to} mark="waits" />}
           <QueueFactsProvider value={facts}>
-            <RoomProvider value={room}>
+            <WholeProvider value={size === "full"}>
               <ApprovalBody intent={prepared} said={act.to} />
-            </RoomProvider>
+            </WholeProvider>
           </QueueFactsProvider>
           <WhyItWaits of={prepared} />
         </>
@@ -835,7 +818,7 @@ function OpenApproval({
           </Button>
         ) : null}
         {turnDownFirst || isConfirm ? null : turnDownButton}
-        {onSkip ? (
+        {isConfirm && onSkip ? (
           <Button
             variant="ghost"
             className={`${ACTION} text-muted-foreground`}

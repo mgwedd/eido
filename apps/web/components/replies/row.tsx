@@ -58,6 +58,7 @@ export function ReplyRow({
   itemKey,
   title,
   detail,
+  unread,
   aside,
   channel,
   mark,
@@ -73,6 +74,7 @@ export function ReplyRow({
   itemKey: string
   title: string
   detail: string
+  unread: boolean
   /** How long, by when or how many, on the right. */
   aside: string | null
   channel?: Channel
@@ -116,13 +118,20 @@ export function ReplyRow({
               </span>
             )}
             <span className="flex min-w-0 flex-1 flex-col">
-              <bdi
-                data-row-title
-                className="font-medium [overflow-wrap:anywhere]"
-              >
-                {title}
-              </bdi>
-              <bdi className="line-clamp-2 text-sm [overflow-wrap:anywhere] text-muted-foreground">
+              <span className="font-medium [overflow-wrap:anywhere]">
+                <bdi data-row-title>{title}</bdi>
+                {unread ? (
+                  <>
+                    <span
+                      aria-hidden
+                      data-unread
+                      className="ml-2 inline-block size-2 rounded-full bg-foreground align-middle"
+                    />
+                    <span className="sr-only">, unread</span>
+                  </>
+                ) : null}
+              </span>
+              <bdi className="line-clamp-1 text-sm [overflow-wrap:anywhere] text-muted-foreground">
                 {detail}
               </bdi>
             </span>

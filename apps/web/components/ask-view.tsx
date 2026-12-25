@@ -88,6 +88,7 @@ import {
   type Thread,
   type TranscriptLoad,
 } from "@/lib/ask-threads"
+import { performSignOut } from "@/lib/auth/sign-out"
 import { goToUnlock } from "@/lib/auth/unlock"
 import {
   activeCard,
@@ -120,6 +121,10 @@ import {
   type ThingKind,
   type ThingParams,
 } from "@/lib/things"
+import { holdUnsaved, unsavedTitles } from "@/lib/unsaved-work"
+
+/** Where the owner goes once they let go of what is not saved in the cards named. */
+type Leaving = { to: { thread: string } | "signed-out"; names: string[] }
 
 /** How long the answer to a stopped question is still heard, for a change that got through. */
 const STOPPED_ANSWER_MS = 60_000
@@ -152,20 +157,7 @@ const CHIPS = [
   "done",
 ] as const satisfies readonly ThingKind[]
 
-function waitingCount(queue: QueueCount): string | null {
-  return queue.status === "ready" ? badgeText(queue.count) : null
-}
-
-function ChatHeader({
-  queue,
-  onOpen,
-  onEverything,
-}: {
-  queue: QueueCount
-  onOpen: (kind: ThingKind) => void
-  onEverything: () => void
-}) {
-  const waiting = waitingCount(queue)
+function ChatHeader({ onEverything }: { onEverything: () => void }) {
   return (
     <header className="flex shrink-0 items-center gap-2 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:px-5">
       <h1 className="mr-auto flex items-center gap-2 text-lg font-semibold tracking-tight">
@@ -175,17 +167,6 @@ function ChatHeader({
         />
         eido
       </h1>
-      {waiting !== null && (
-        <Button
-          variant="ghost"
-          className="min-h-11 tabular-nums"
-          aria-label={`${waiting} waiting for you`}
-          onClick={() => onOpen("waiting")}
-        >
-          <Dot mark="waits" />
-          {waiting}
-        </Button>
-      )}
       <Button variant="outline" className="min-h-11" onClick={onEverything}>
         <LayoutGrid aria-hidden />
         Everything
@@ -204,7 +185,8 @@ function Chips({
   queue: QueueCount
   onOpen: (kind: ThingKind) => void
 }) {
-  const waiting = waitingCount(queue)
+  // The one count that stays on screen whatever the conversation shows.
+  const waiting = queue.status === "ready" ? badgeText(queue.count) : null
   return (
     <div
       role="group"
@@ -213,18 +195,20 @@ function Chips({
     >
       {CHIPS.map((kind) => {
         const { title, icon: Icon } = thingOf(kind)
+        const count = kind === "waiting" ? waiting : null
         return (
           <Button
             key={kind}
+            aria-label={count === null ? undefined : `${title}, ${count}`}
             variant="outline"
             className="min-h-11 shrink-0 rounded-full md:min-h-10"
             onClick={() => onOpen(kind)}
           >
             <Icon aria-hidden className="text-muted-foreground" />
             {title}
-            {kind === "waiting" && waiting !== null && (
+            {count !== null && (
               <span className="font-semibold text-wait tabular-nums">
-                {waiting}
+                {count}
               </span>
             )}
           </Button>
@@ -534,6 +518,8 @@ export function AskScreen({
                     if (event.nativeEvent.isComposing) return
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault()
+                      // Held since before the box had the keyboard, as on Stop.
+                      if (event.repeat) return
                       event.currentTarget.form?.requestSubmit()
                     } else if (event.key === "Escape")
                       event.currentTarget.blur()
@@ -672,8 +658,7 @@ export function AskView() {
   )
   /** What the owner touched or went to last is in a card, and not the box or an answer. */
   const inCard = React.useRef(false)
-  /** The conversation to go to once the owner lets go of what is not saved in this one. */
-  const [leavingFor, setLeavingFor] = React.useState<string | null>(null)
+  const [leaving, setLeaving] = React.useState<Leaving | null>(null)
   // What core stored for the open thread, with the thread and attempt it answers. Any other
   // attempt reads as loading, so a switch or a retry shows the skeleton without a state reset.
   const [stored, setStored] = React.useState<{
@@ -780,17 +765,19 @@ export function AskView() {
     setChatPlace(placeHref(log, MAIN_THREAD_ID))
   }, [log])
 
-  const unsaved = log.entries.filter(
-    (entry): entry is CardEntry =>
-      entry.type === "card" && entry.unsaved === true
-  )
-  const anyUnsaved = unsaved.length > 0
+  const unsaved = [
+    ...new Set(
+      log.entries.flatMap((entry) =>
+        entry.type === "card" && entry.unsaved === true
+          ? [thingOf(entry.kind).title]
+          : []
+      )
+    ),
+  ]
+  const unsavedNames = unsaved.join("\n")
   React.useEffect(() => {
-    if (!anyUnsaved) return
-    const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener("beforeunload", beforeUnload)
-    return () => window.removeEventListener("beforeunload", beforeUnload)
-  }, [anyUnsaved])
+    if (unsavedNames !== "") return holdUnsaved(unsavedNames.split("\n"))
+  }, [unsavedNames])
 
   const openAlert = React.useEffectEvent(({ kind, params }: OpenThing) => {
     leaveFull()
@@ -1097,17 +1084,19 @@ export function AskView() {
             turn: { status: "stopped", question, text, found },
           }
     )
+    // Stop goes away with the keyboard on it, and its question is in the box again.
+    inputRef.current?.focus()
   }
   /** Opens another thread, once the owner lets go of what is not saved in this one. */
   function selectThread(id: string) {
     leaveFull()
     if (id === threadId) return
-    if (anyUnsaved) setLeavingFor(id)
+    if (unsaved.length > 0) setLeaving({ to: { thread: id }, names: unsaved })
     else goToThread(id)
   }
   /** The turn in flight stops, and the session starts over on that thread. */
   function goToThread(id: string) {
-    setLeavingFor(null)
+    setLeaving(null)
     for (const controller of controllers.current) controller.abort()
     controllers.current.clear()
     running.current = undefined
@@ -1115,6 +1104,12 @@ export function AskView() {
     setProposals({})
     setSettings({})
     dispatch({ type: "thread", id })
+  }
+  /** Asks before the session ends: once it has, nothing can be saved any more. */
+  function signOut() {
+    const names = unsavedTitles()
+    if (names.length > 0) setLeaving({ to: "signed-out", names })
+    else void performSignOut()
   }
   /** Opens a thread by id, asking core for the list again when it is not known yet. */
   function openThread(id: string, thing: OpenThing | null = null) {
@@ -1178,6 +1173,7 @@ export function AskView() {
     selectThread,
     reloadThreads,
     focusBox,
+    signOut,
   }
   return (
     <ShortcutsProvider
@@ -1200,11 +1196,7 @@ export function AskView() {
               inert={full !== null}
               className="flex h-dvh flex-col overflow-hidden"
             >
-              <ChatHeader
-                queue={queue}
-                onOpen={open}
-                onEverything={() => setEverything(true)}
-              />
+              <ChatHeader onEverything={() => setEverything(true)} />
               <ConnectionBanner />
               <RecoveryBanner open={activeCard(log)?.kind === "recovery"} />
               <AskScreen
@@ -1255,10 +1247,15 @@ export function AskView() {
             </div>
           </div>
           <LeaveUnsaved
-            cards={leavingFor === null ? [] : unsaved}
-            onStay={() => setLeavingFor(null)}
+            names={leaving?.names ?? []}
+            leave={leaving?.to === "signed-out" ? "Sign out" : "Leave"}
+            onStay={() => setLeaving(null)}
             onLeave={() => {
-              if (leavingFor !== null) goToThread(leavingFor)
+              if (leaving === null) return
+              if (leaving.to !== "signed-out")
+                return goToThread(leaving.to.thread)
+              setLeaving(null)
+              void performSignOut()
             }}
           />
           <Everything

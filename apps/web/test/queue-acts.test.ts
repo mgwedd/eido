@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest"
-import { actOf, askedText, waitsBecause, whoAsked } from "../lib/queue/acts"
+import {
+  actOf,
+  askedBriefly,
+  askedText,
+  waitsBecause,
+  whoAsked,
+} from "../lib/queue/acts"
 import { FULL_INTENTS } from "./fixtures/approvals"
 
 const act = (kind: string, rest: object) => {
@@ -15,11 +21,12 @@ describe("actOf", () => {
     Object.entries({
       "email.send": [
         "Send",
-        "dana@yard.example.invalid and 1 more",
+        // To, Cc and Bcc.
+        "4 people",
         "Sent",
         true,
       ],
-      "email.reply": ["Send", "office@yard.example.invalid", "Sent", true],
+      "email.reply": ["Send", "2 people", "Sent", true],
       "email.forward": ["Forward", "books@example.invalid", "Forwarded", true],
       "email.draft": ["Save draft", "Drafts", "Saved in Drafts", false],
       "email.label": ["Label", "Gmail", "Labelled", false],
@@ -90,6 +97,18 @@ describe("actOf", () => {
     expect(act("file.delete", { args: {} })[1]).toBe("Your folder")
   })
 
+  test("the line counts each person once, and names one who is alone", () => {
+    const to = (args: object, kind = "email.send") => act(kind, { args })[1]
+    expect(to({ to: ["a@x.invalid"], cc: ["a@x.invalid"] })).toBe("a@x.invalid")
+    expect(to({ to: ["a@x.invalid"], bcc: ["b@x.invalid"] })).toBe("2 people")
+    expect(to({ to: "a@x.invalid" }, "messages.send")).toBe("a@x.invalid")
+    const guests = ["a@x.invalid", "b@x.invalid", "c@x.invalid"]
+    expect(act("calendar.create", { args: { guests } }).slice(1, 3)).toEqual([
+      "3 people",
+      "Invited a@x.invalid and 2 more",
+    ])
+  })
+
   test("a kind this version does not know is approved by its own name", () => {
     expect(act("lights.dim", { args: { level: 40 } })).toEqual([
       "Approve",
@@ -109,6 +128,14 @@ test("who asked comes from what the gate says about the proposal", () => {
   expect(whoAsked({ origin: "reactive" })).toBe("You asked")
   expect(whoAsked({ origin: "proactive" })).toBe("eido suggests it")
   expect(whoAsked({ origin: "task" })).toBe("eido suggests it")
+})
+
+test("a row says when only for what was asked before today", () => {
+  const now = new Date("2026-10-18T12:00:00")
+  const at = (createdAt: string) =>
+    askedBriefly({ origin: "reactive", createdAt }, now)
+  expect(at("2026-10-18T09:04:00")).toBe("You asked")
+  expect(at("2026-10-17T09:04:00")).toMatch(/^You asked, yesterday, 9:04\sAM$/)
 })
 
 test("each kind says why it waits, and one without a reason of its own that the owner approves it", () => {

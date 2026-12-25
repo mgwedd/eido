@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from "react"
-import { createRoot } from "react-dom/client"
+import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest"
 import { confirmValueText } from "../components/queue-bodies"
 import { QueueView } from "../components/queue-view"
@@ -66,6 +66,8 @@ const INTENT_CONFIRM = {
   state: "pending",
   origin: "proactive",
   createdAt: "2026-10-18T08:00:00.000Z",
+  title: "Confirm Invoice #1042 amount: CHF 1200.-",
+  subtitle: "Read from a scan · 71% sure",
   rationale: "Extracted from a scan · confidence 0.71",
 } as const
 
@@ -98,7 +100,11 @@ async function settle() {
   throw new Error("fetches did not settle")
 }
 
+let root: Root | undefined
+
 afterEach(() => {
+  act(() => root?.unmount())
+  root = undefined
   vi.unstubAllGlobals()
   document.body.innerHTML = ""
 })
@@ -331,9 +337,9 @@ describe("ConfirmField Card in Queue", () => {
   async function renderQueue(): Promise<HTMLElement> {
     const container = document.createElement("div")
     document.body.appendChild(container)
-    act(() => {
-      createRoot(container).render(<QueueView initialId="intent-c1" />)
-    })
+    const page = createRoot(container)
+    root = page
+    act(() => page.render(<QueueView initialId="intent-c1" />))
     await settle()
     return container
   }
@@ -342,9 +348,14 @@ describe("ConfirmField Card in Queue", () => {
     setupMocks()
     const view = await renderQueue()
 
-    // Title
-    expect(view.textContent).toContain("Confirm Invoice #1042 amount")
-    expect(view.textContent).toContain("Confirm")
+    // The document, the source and how sure eido is are each said once, and nothing goes anywhere.
+    const once = (text: string) => view.textContent?.split(text).length === 2
+    expect(once("Invoice #1042")).toBe(true)
+    expect(once("71%")).toBe(true)
+    expect(view.querySelector("[data-queue-row]")?.textContent).toBe(
+      "Confirm amount"
+    )
+    expect(view.querySelector("article [data-mark]")).toBeNull()
 
     // Large typed value
     expect(view.textContent).toContain("CHF 1,200.00")

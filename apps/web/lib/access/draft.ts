@@ -14,6 +14,7 @@ import {
   itemThing,
   joinReading,
   levelWords,
+  shortLevelWords,
   mostAct,
   noWider,
   parseThing,
@@ -608,6 +609,15 @@ export const levelText = (
     : level.act === 0
       ? "Changes nothing"
       : actWords(party.id, area, level.act)
+
+/** The same where a node is small. What it leaves out, its line draws and its label says. */
+export const shortLevelText = (
+  party: AccessParty,
+  level: AccessDecision
+): string =>
+  party.reads || level.act > 0
+    ? shortLevelWords({ ...level, see: party.reads ? level.see : 0 })
+    : "Changes nothing"
 
 /** Whether two results look and work the same. */
 export const sameLevel = (a: AccessDecision, b: AccessDecision): boolean =>

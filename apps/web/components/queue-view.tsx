@@ -36,7 +36,7 @@ import { useWorkChanged } from "@/hooks/use-work-changed"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { loadAudit } from "@/lib/activity"
 import { queueBanner } from "@/lib/exec-outcome"
-import { askedText } from "@/lib/queue/acts"
+import { askedBriefly, askedText } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
 import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import type { Waiting } from "@/lib/queue/batch-stop"
@@ -261,7 +261,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
   )
 }
 
-/** One line for a waiting proposal: what it is, who asked and when. It opens in place. */
+/** One line for a waiting proposal: what it is and who asked. It opens in place. */
 function WaitingRow({
   intent,
   title,
@@ -327,8 +327,8 @@ const CARD_ROWS = 5
 const DECIDED_ROWS = 3
 
 /**
- * Its title, and under it the rest with who asked and when. Once it is open, the approval under it
- * says who asked and shows the address whole.
+ * Its title, and under it the rest with who asked, and when if not today. Once it is open, the approval under it
+ * says who asked and shows the address whole, or for a reading the document and how sure eido is.
  */
 function rowWords(
   intent: PendingIntent,
@@ -340,12 +340,19 @@ function rowWords(
   const { title, address, about } = pendingWords(
     intent,
     todos,
-    read.get(intent.id)
+    read.get(intent.id),
+    kindAction
   )
   const asked = askedText(intent, now)
+  if (open && intent.kind === "confirm.field")
+    return { title: read.get(intent.id) ?? title, asked, detail: "" }
   const detail = open
     ? about
-    : [...(address === undefined ? [] : [address]), ...about, asked]
+    : [
+        ...(address === undefined ? [] : [address]),
+        ...about,
+        askedBriefly(intent, now),
+      ]
   return { title, asked, detail: detail.join(" · ") }
 }
 
@@ -547,6 +554,7 @@ export function QueueView({
       refocus.current = true
       setNotice(why)
       refresh()
+      changed()
     },
   })
 
