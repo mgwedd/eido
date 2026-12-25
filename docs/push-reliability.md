@@ -6,7 +6,7 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 
 ## What the gate records
 
-- Every push send is audited with the push service's HTTP status in the action, which the row hash covers: `push.sent.201`, `push.failed.503`, `push.failed.error` (no answer), `push.gone.410` (the subscription is removed), and the same tails under `push.probe_`, `push.recovery_`, `push.execution_` and `push.connector_`. `refused_egress` and `unavailable` carry no status because nothing was sent.
+- Every push send is audited with the push service's HTTP status in the action, which the row hash covers: `push.sent.201`, `push.failed.503`, `push.failed.error` (no answer), `push.gone.410` (the subscription is removed), and the same tails under `push.probe_`, `push.recovery_`, `push.execution_`, `push.connector_`, `push.routine_result_` and `push.routine_not_run_`. `refused_egress` and `unavailable` carry no status because nothing was sent.
 - A probe is a push whose payload is `{v:1, probe:<id>, sentAt}` and nothing else. The gate stores one `push_probes` row per send (id, subscription, send time, outcome, status).
 - The service worker logs the device time it received each probe in IndexedDB and uploads the log, with the device clock at upload, to the gate. It uploads on push, on activate and on navigation. The gate moves each receipt to its own clock by `gateNow - deviceNow` at upload, so a phone clock that is off does not change the result.
 
@@ -17,12 +17,15 @@ Thresholds (decision of 2026-11-25 on #40): at least 20 sends, 95% or more deliv
 | Approvals wait                           | `{v:1, pending:<n>}`                            | `/?open=waiting`     |
 | A write did not run                      | `{v:1, execution:<refused, failed or unknown>}` | `/?open=done`        |
 | A connector stopped until the owner acts | `{v:1, connector:"stopped"}`                    | `/?open=connections` |
+| A routine has something to show          | `{v:1, routine:"result"}`                       | `/?open=routines`    |
+| A step of a routine did not run          | `{v:1, routine:"not_run"}`                      | `/?open=routines`    |
 | A passkey recovery started               | `{v:1, recovery:"started"}`                     | `/unlock`            |
 | Probe                                    | `{v:1, probe:<id>, sentAt}`                     | `/?open=waiting`     |
 
 - Waiting approvals are pushed at most once a minute, however many arrive.
 - A write that did not run is pushed at once for a decision or a retry, and once for a whole batch. For writes that run without asking it is pushed at once, then at most once a minute, unless a later one ended worse.
 - A connector is pushed when a refused credential or permission turns it off, at most once a minute (one refused Google grant stops several). A failure that heals by itself (a breaker opening, a rate limit, a signed-out Mac session) is never pushed. Neither is the refusal of a credential the owner is entering at that moment: its page says so.
+- A routine's alert says no more than that, and neither kind is pushed more than once a minute.
 - An alert may wait 12 hours at the push service (`ttl: 43200`) for a phone with no signal. A probe waits 60 seconds, because that is what it measures.
 - An alert carries a `Topic`, so while the phone is away a newer alert replaces an undelivered one of its type. The push service reads that header: it is an HMAC of the type under the subscription's own secret, so it names nothing. A probe has none.
 - On the phone each type has one notification tag, so a new alert takes the place of the last. The pending count also goes on the app's icon. When the app next counts the queue it corrects the icon, and once nothing waits it clears it and closes the queue's old alerts.
