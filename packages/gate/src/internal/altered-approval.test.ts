@@ -1031,7 +1031,7 @@ describe("never a second send", () => {
       state: "failed",
       reason: "hash_mismatch",
     })
-    const { intentId } = await resent(id)
+    await resent(id)
     expect(remoteIntentStatus(s.db, id, "claude")).toMatchObject({
       state: "pending",
     })
@@ -1041,7 +1041,7 @@ describe("never a second send", () => {
         origin: "reactive",
         party: "claude",
       })
-    ).toMatchObject({ duplicate: true, intentId })
+    ).toMatchObject({ duplicate: true, intentId: id })
   })
 
   it("invariant: warns of the approved email again when it is put up again, and not in the altered row's words", async () => {

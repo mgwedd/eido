@@ -8,14 +8,14 @@ import type { GateLapseReason, Intent } from "./generated/types"
 export type Lifetime = {
   /** Days it may wait. For a change to an event, only while eido cannot say when the event begins. */
   days: number
-  /** It lapses when the event it is about begins. */
-  event?: true
+  /** It lapses when the event it is about begins, and after so many days however far off that is. */
+  event?: { most: number }
   /** It lapses when anyone has written in the conversation since it was proposed. */
   conversation?: true
 }
 
 const conversation: Lifetime = { days: 2, conversation: true }
-const event: Lifetime = { days: 14, event: true }
+const event: Lifetime = { days: 14, event: { most: 28 } }
 const mail: Lifetime = { days: 7 }
 const todo: Lifetime = { days: 14 }
 const file: Lifetime = { days: 14 }
@@ -91,13 +91,16 @@ export function lapseOf(
 ): { at: number; reason: GateLapseReason } {
   const lifetime = KIND_LIFETIME[intent.kind]
   const starts =
-    lifetime.event === true
+    lifetime.event !== undefined
       ? [startOf(intent), eventStart].flatMap((text) => {
           const at = text === undefined ? NaN : Date.parse(text)
           return at > createdAt ? [at] : []
         })
       : []
-  return starts.length > 0
-    ? { at: Math.min(...starts), reason: "lapsed_event_began" }
-    : { at: createdAt + lifetime.days * DAY_MS, reason: "lapsed_waited" }
+  const most = createdAt + (lifetime.event?.most ?? 0) * DAY_MS
+  return starts.length === 0
+    ? { at: createdAt + lifetime.days * DAY_MS, reason: "lapsed_waited" }
+    : Math.min(...starts) <= most
+      ? { at: Math.min(...starts), reason: "lapsed_event_began" }
+      : { at: most, reason: "lapsed_waited" }
 }

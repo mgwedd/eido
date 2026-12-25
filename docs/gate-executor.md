@@ -91,14 +91,14 @@ Keys belong to the party that made them up. A key is stored in the transaction t
 
 A proposal answers a moment, so it waits only so long. `KIND_LIFETIME` in `packages/schemas/src/lifetimes.ts` is the one table:
 
-| What                                        | Lapses                                                                   |
-| ------------------------------------------- | ------------------------------------------------------------------------ |
-| A reply or a text                           | after 2 days, or once someone writes in the conversation                 |
-| Other mail                                  | after 7 days                                                             |
-| A calendar event                            | when it begins; after 14 days where the gate cannot tell or it had begun |
-| A to-do, a reminder or a file               | after 14 days                                                            |
-| A detail to confirm                         | after 30 days                                                            |
-| Anything approved that has not begun to run | a day after the approval, or at its own time if that is sooner           |
+| What                                        | Lapses                                                                                         |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| A reply or a text                           | after 2 days, or once someone writes in the conversation                                       |
+| Other mail                                  | after 7 days                                                                                   |
+| A calendar event                            | when it begins, and after 28 days at most; after 14 where the gate cannot tell or it had begun |
+| A to-do, a reminder or a file               | after 14 days                                                                                  |
+| A detail to confirm                         | after 30 days                                                                                  |
+| Anything approved that has not begun to run | a day after the approval, or at its own time if that is sooner                                 |
 
 The time is worked out from the stored proposal each time and never stored, so proposals from before lifetimes follow it too. For a change to an event, the start as it was when the change was proposed counts as well (`intents.event_start`).
 

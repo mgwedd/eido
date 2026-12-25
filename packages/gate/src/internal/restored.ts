@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { COPY_MARK, RESTORED_ACTION, RESTORED_REASON } from "./control-db"
-import { letGo, unfinished } from "./intents"
+import { endUntold, letGo, unfinished } from "./intents"
 import { atomically } from "./transaction"
 
 // After a restore from a backup the database stands where it stood when the backup was made. What
@@ -18,6 +18,7 @@ export function settleRestored(db: DatabaseSync): number | undefined {
   )
     return undefined
   const count = atomically(db, () => {
+    endUntold(db, Date.now(), () => RESTORED_REASON)
     const gone = unfinished(db).filter((id) => letGo(db, id, RESTORED_REASON))
     db.prepare("DELETE FROM sessions").run()
     append(db, {
