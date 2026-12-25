@@ -271,7 +271,7 @@ final class PocketMac: HTTPTransport, @unchecked Sendable {
             return say(200, ["devices": [String]()])
         case "/api/core/pocket/drafts": return try takeDraft(body)
         case "/api/gate/executions/not-run":
-            let stopped = _executed.map { ["id": $0, "kind": "email.send", "outcome": "failed", "code": "x", "at": "2026-12-24T14:00:00.000Z"] }
+            let stopped = _executed.map { ["id": $0, "kind": "email.send", "party": "eido", "outcome": "failed", "code": "x", "at": "2026-12-24T14:00:00.000Z"] }
             return say(200, ["items": stopped])
         default:
             let parts = path.split(separator: "/").map(String.init)
