@@ -1818,11 +1818,15 @@ describe("while an update is on its way (ADR 0025)", () => {
     expect(w.procs).toEqual([])
   })
 
-  it("stop does not take away what the update is trying, but works again after a cut", async () => {
+  it("stop does not take away what the update is trying, and works after a cut before that", async () => {
     const waiting = world({ updateTurn: "wait" })
     expect(await main(["stop"], waiting.deps)).toBe(1)
     const cut = world({ updateTurn: "recover" })
     expect(await main(["stop"], cut.deps)).toBe(0)
+    // From here on whoever finishes the update starts eido, so no stop is said to have been made.
+    cut.deps.replacing = () => true
+    expect(await main(["stop"], cut.deps)).toBe(1)
+    expect(cut.err.join("\n")).toContain("pnpm stack:update to finish it")
   })
 
   it("stop is taken while the new version is only made ready, and not once it is started", async () => {

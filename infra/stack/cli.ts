@@ -2032,14 +2032,13 @@ function updateRefusal(
 ): string | undefined {
   if (!STARTS.has(command) && command !== "stop") return undefined
   const turn = deps.updateTurn()
-  if (
-    turn === "wait" ||
-    // It would take the stop for a version that does not work, and start the one before.
-    (turn === "go" && command === "stop" && deps.replacing())
-  )
+  // Once eido is being replaced, the end of the update starts it whatever a stop said, and a stop of
+  // what is tried would be taken for a version that does not work.
+  const heldBack = command !== "stop" || deps.replacing()
+  if (turn === "wait" || (turn === "go" && command === "stop" && heldBack))
     return "eido is being updated and starts by itself when that is done. pnpm stack:status shows when it runs."
-  return turn === "recover" && command !== "stop"
-    ? "an update was cut off. Run pnpm stack:update to finish it."
+  return turn === "recover" && heldBack
+    ? `an update was cut off. Run pnpm stack:update to finish it${command === "stop" ? ", which starts eido; then stop it" : ""}.`
     : undefined
 }
 
