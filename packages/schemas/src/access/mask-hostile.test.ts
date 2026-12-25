@@ -65,6 +65,7 @@ describe("two hundred thousand characters of near-matches", () => {
     "x is my new wifi ",
     "code ",
     "code $1 ",
+    "sign in for 2024 ",
     "https://a",
     "https://abcdefgh-",
     "://a:b",
