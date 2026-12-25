@@ -44,22 +44,13 @@ export type ParsedMessage = {
   attachments: ParsedAttachment[]
 }
 
-// Every word of a name is stored to find it by, with the whole name, and an address without a name is
-// its own. No address that mail can be sent to is as long.
-const MAX_NAME_CHARS = 200
-const MAX_ADDRESS_CHARS = 320
-const MAX_MAILBOXES = 1000
-
 function mailboxes(addresses: Address[] | Address | undefined): Mailbox[] {
   const list = addresses === undefined ? [] : [addresses].flat()
-  return list
-    .flatMap((a): Mailbox[] => {
-      if (a.group !== undefined) return mailboxes(a.group)
-      const name = a.name.slice(0, MAX_NAME_CHARS)
-      const address = a.address.length > MAX_ADDRESS_CHARS ? "" : a.address
-      return [{ ...(name === "" ? {} : { name }), address }]
-    })
-    .slice(0, MAX_MAILBOXES)
+  return list.flatMap((a) =>
+    a.group !== undefined
+      ? mailboxes(a.group)
+      : [{ ...(a.name === "" ? {} : { name: a.name }), address: a.address }]
+  )
 }
 
 /**

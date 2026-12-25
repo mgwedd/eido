@@ -67,6 +67,10 @@ export interface DocumentHeadChange {
   sha256: string | null
 }
 
+// A name is stored once for each of its words, and anyone can write one without end in a mail.
+const MAX_NAMES = 1000
+const MAX_NAME_CHARS = 200
+
 function storeMailMetadata(db: DatabaseSync, doc: IndexedDocument): void {
   if (doc.mailboxId !== undefined) {
     db.prepare(
@@ -275,13 +279,16 @@ function insertDocument(
   const insertName = db.prepare(
     "INSERT INTO name_keys (sha256, role, name, phonetic_key) VALUES (?, ?, ?, ?)"
   )
-  for (const { role, name } of doc.names ?? []) {
+  for (const { role, name: whole } of (doc.names ?? []).slice(0, MAX_NAMES)) {
+    const name = whole.slice(0, MAX_NAME_CHARS)
     for (const token of tokenize(name)) {
       const key = soundex(token)
       if (key !== null) insertName.run(doc.sha256, role, name, key)
     }
   }
-  if (doc.mime === "message/rfc822") storeMailMetadata(db, doc)
+  // Mail that is known only by its headers has another type, and people on it all the same.
+  if (doc.mime === "message/rfc822" || doc.addresses !== undefined)
+    storeMailMetadata(db, doc)
   return {
     inserted: true,
     pagesStored: doc.pages?.length ?? 0,

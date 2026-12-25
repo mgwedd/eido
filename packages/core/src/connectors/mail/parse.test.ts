@@ -497,21 +497,6 @@ describe("readMessage", () => {
     )
     expect(parsed).toMatchObject(known)
   })
-
-  test("names and lists of people are kept to a length", async () => {
-    const people = Array.from(
-      { length: 1200 },
-      (_, i) => `u${String(i)}@example.com`
-    )
-    const { parsed } = await readMessage(
-      bytes(
-        `From: "${"n ".repeat(5000)}" <ada@example.com>\r\nTo: ${people.join(",\r\n ")}\r\nCc: ${"a.".repeat(200)}a@example.com, bo@example.com\r\n\r\nhi`
-      )
-    )
-    expect(parsed.from[0]?.name).toHaveLength(200)
-    expect(parsed.to).toHaveLength(1000)
-    expect(parsed.cc).toEqual([{ address: "" }, { address: "bo@example.com" }])
-  })
 })
 
 describe("stripInvisible", () => {

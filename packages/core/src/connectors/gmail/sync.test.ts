@@ -255,6 +255,16 @@ describe("initial sync", () => {
     expect(
       db.prepare("SELECT mime FROM documents WHERE source_ref = 'gm-bad'").get()
     ).toEqual({ mime: "application/x-eido-mail-not-read" })
+    // Who it is from still decides who may see it.
+    expect(
+      db
+        .prepare(
+          `SELECT a.role, a.address, c.vouched FROM documents d
+           JOIN mail_addresses a ON a.sha256 = d.sha256 JOIN mail_checks c ON c.sha256 = d.sha256
+           WHERE d.source_ref = 'gm-bad'`
+        )
+        .all()
+    ).toEqual([{ role: "from", address: "ada@example.com", vouched: 0 }])
   })
 
   test("stops at a message the gate could not fetch, without moving the cursor", async () => {

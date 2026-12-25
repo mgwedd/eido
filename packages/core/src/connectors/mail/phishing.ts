@@ -35,10 +35,13 @@ const domainOf = (address: string): string =>
 const sameSite = (a: string, b: string): boolean =>
   a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
 
+/** Longer than anything a reader takes in; what follows is not looked at. */
+const MAX_SHOWN = 2000
+
 const ADDRESS_IN_TEXT = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi
 
 function displayNameSignals(from: Mailbox): MailSignal[] {
-  const shown = from.name?.match(ADDRESS_IN_TEXT) ?? []
+  const shown = from.name?.slice(0, MAX_SHOWN).match(ADDRESS_IN_TEXT) ?? []
   const actual = from.address.toLowerCase()
   const other = shown.find((a) => a.toLowerCase() !== actual)
   return other === undefined
@@ -233,9 +236,6 @@ function anchors(nodes: ChildNode[]): Anchor[] {
   }
   return found
 }
-
-/** Longer than any address a reader takes in; what follows is not looked at. */
-const MAX_SHOWN = 2000
 
 function linkSignals(html: string): MailSignal[] {
   const { doc, cut } = parseHtml(html)
