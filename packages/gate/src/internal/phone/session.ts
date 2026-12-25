@@ -21,6 +21,7 @@ import {
   passkeyCredentialIds,
   sessionCookie,
   sessionExpiry,
+  sessionKeyStands,
   sessionToken,
   stepUp,
   webSessionCookie,
@@ -34,11 +35,8 @@ export function credentialStatus(
   request: GateRequest,
   now: Clock
 ): Reply {
-  const expiry = sessionExpiry(
-    state.db,
-    sessionToken(request.headers.cookie),
-    now
-  )
+  const token = sessionToken(request.headers.cookie)
+  const expiry = sessionExpiry(state.db, token, now)
   const recovery: GateRecoveryWindow | undefined = pendingRecoveryWindow(
     state.db,
     now
@@ -48,6 +46,7 @@ export function credentialStatus(
     enrolled: hasCredential(state.db),
     revoked: onlyRevokedCredentials(state.db),
     sessionExpiresAt: expiry === undefined ? null : expiry.toISOString(),
+    cookieKeyStands: sessionKeyStands(state.db, token),
     ...(recovery === undefined ? {} : { recovery }),
     ...(allowCredentials.length === 0 ? {} : { allowCredentials }),
   }
