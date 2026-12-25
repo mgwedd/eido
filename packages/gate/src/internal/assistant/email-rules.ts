@@ -327,11 +327,10 @@ export function decidedBefore(
        FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id
        WHERE i.kind = 'email.send' AND i.id NOT IN (SELECT id FROM own)
          AND (i.state IN ('approved', 'executed', 'rejected')
-         OR (i.state = 'failed' AND (${said(ALTERED_DISCARDED)}
+         OR (i.state = 'failed' AND (${said(ALTERED_DISCARDED)} OR ${said(RESTORED_REASON)}
            OR (NOT ${said(RESOLVED_NOT_HAPPENED)}
-             AND (${said(RESTORED_REASON)}
-               OR EXISTS (SELECT 1 FROM execution_attempts x
-                          WHERE x.intent_id = i.id AND x.direction = 'execute'))))))`
+             AND EXISTS (SELECT 1 FROM execution_attempts x
+                         WHERE x.intent_id = i.id AND x.direction = 'execute')))))`
     )
     .all(edited)
   let sent = false

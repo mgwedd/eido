@@ -600,6 +600,29 @@ test("one change lists its steps in order, with when, who and why", async () => 
   expect(localStorage.length).toBe(0)
 })
 
+test("a change that lapsed says so and why, not that it was turned down", async () => {
+  serveSteps(() =>
+    Response.json({
+      ...history,
+      entries: [
+        { ...history.entries[0], reason: "renewed" },
+        {
+          ...history.entries[1],
+          to: "rejected",
+          actor: "system",
+          reason: "lapsed_waited",
+        },
+      ],
+    })
+  )
+  await render(INTENT_ID)
+  const items = [...container.querySelectorAll("ol > li")].map(
+    (li) => li.textContent
+  )
+  expect(items[0]).toMatch(/You asked for it again$/)
+  expect(items[1]).toMatch(/^LapsedBy eido, .*\. It waited too long$/)
+})
+
 test("an undone change ends as undone, not as done a second time", async () => {
   serveSteps(() =>
     Response.json({

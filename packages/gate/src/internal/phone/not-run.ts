@@ -100,10 +100,10 @@ function namedBy(db: DatabaseSync, row: Record<string, unknown>): string {
  * "it did not happen" for (#981) is `failed` with that answer on its history, so it is left out
  * too: the question is settled and nothing is waiting to run. So is an altered intent the owner
  * discarded, or whose approved version they put up again and that was decided: until then both
- * stay, so a cancelled passkey prompt loses nothing. One whose time was up before it ran
- * is left out once it was put up again. Each is named as the pending list names it:
- * a to-do, reminder or event by its title, a message by who it goes to and a file change by its
- * file, since the owner has to know which one to look for.
+ * stay, so a cancelled passkey prompt loses nothing. One whose time was up before it ran is left
+ * out once it was put up again. Each is named as the pending list names it: a to-do, reminder or
+ * event by its title, a message by who it goes to and a file change by its file, since the owner
+ * has to know which one to look for.
  */
 export function notRunList(state: PhoneState, now: Clock): Reply {
   const unaskedSince = new Date(now().getTime() - UNASKED_DAYS_MS)

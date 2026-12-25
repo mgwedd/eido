@@ -45,7 +45,23 @@ describe("stepOf", () => {
     )
   })
 
+  test("one whose time was up lapsed, and nobody turned it down", () => {
+    expect(
+      stepOf(
+        step({ to: "rejected", actor: "system", reason: "lapsed_moved_on" }),
+        true
+      )
+    ).toEqual({
+      text: "Lapsed",
+      mark: "past",
+      by: "eido",
+      why: "The conversation moved on",
+    })
+  })
+
   test.each([
+    ["renewed", "You asked for it again"],
+    ["restored", "eido was put back from a backup"],
     ["wrong_tone", "Wrong tone"],
     ["other", "Other"],
     ["closed", "You closed this while it waited"],

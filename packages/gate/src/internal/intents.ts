@@ -1253,16 +1253,16 @@ export function lapseFor(
 ): { at: number; reason: GateLapseReason } | undefined {
   const row = db
     .prepare(
-      `SELECT i.created_at, i.event_start,
+      `SELECT i.created_at, i.event_start, i.payload_json,
          (SELECT MAX(a.ts) FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
           WHERE e.intent_id = i.id AND i.state = 'approved' AND i.tier = 'approval'
             AND e.to_state = 'approved') AS approved_at
        FROM intents i WHERE i.id = ?`
     )
     .get(intentId)
-  if (row === undefined) return undefined
-  const intent = storedPayload(db, intentId)
-  if (intent === undefined) return undefined
+  // One that was altered lapses as well, or it would stand there for good.
+  const intent = intentIn(row?.["payload_json"])
+  if (row === undefined || intent === undefined) return undefined
   const lapse = lapseOf(
     intent,
     Date.parse(String(row["created_at"])),
@@ -1484,7 +1484,7 @@ export function rejectWithoutWriter(db: DatabaseSync, policy: Policy): void {
 }
 
 /**
- * The note on a card the owner edited. What the gate said of a remote assistant's email is said
+ * The note on a card the owner edited or put up again. What the gate said of a remote assistant's email is said
  * again of the new words, so a warning goes only once it no longer holds.
  */
 function editedNote(

@@ -2,6 +2,7 @@ import { LAPSE_REASONS, isLapseReason } from "@eido/schemas"
 import type { Mark } from "@/components/things/marks"
 import type { HistoryEntry } from "@/lib/activity"
 import { REJECT_REASONS } from "@/lib/queue/card"
+import { lapseStepText } from "@/lib/queue/lapsed"
 
 // One change's steps in words, for its approval and for what eido did.
 
@@ -53,6 +54,7 @@ const REASONS: Readonly<Record<string, string>> = {
   asks_now: "Your rule now asks you first",
   needs_passkey: "It needs your passkey",
   already_again: "It was asked for again meanwhile",
+  restored: "eido was put back from a backup",
   todo_completed: "Already done in Things",
   todo_canceled: "Already cancelled in Things",
   reminder_completed: "Already done in Apple Reminders",
@@ -107,6 +109,7 @@ const REASONS: Readonly<Record<string, string>> = {
 
 /** Any other code is read out as words; what is words already stays as it is. */
 const reasonText = (reason: string): string =>
+  lapseStepText(reason) ??
   (Object.hasOwn(REASONS, reason) ? REASONS[reason] : undefined) ??
   `Reason: ${/^[a-z]+(?:_[a-z]+)+$/.test(reason) ? reason.replaceAll("_", " ") : reason}`
 
