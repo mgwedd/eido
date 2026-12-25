@@ -23,6 +23,8 @@ type Init = {
   method?: "GET" | "POST"
   body?: unknown
   signal?: AbortSignal
+  /** How long to wait for the answer: for a POST that only reads. */
+  limitMs?: number
 }
 
 /**
@@ -37,17 +39,21 @@ export async function callGate<T>(
   const method = init.method ?? (init.body === undefined ? "GET" : "POST")
   let response: Response
   try {
-    response = await tracedFetch(`${GATE_URL}${path}`, {
-      method,
-      cache: "no-store",
-      ...(method === "POST"
-        ? {
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(init.body ?? {}),
-          }
-        : {}),
-      signal: init.signal,
-    })
+    response = await tracedFetch(
+      `${GATE_URL}${path}`,
+      {
+        method,
+        cache: "no-store",
+        ...(method === "POST"
+          ? {
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(init.body ?? {}),
+            }
+          : {}),
+        signal: init.signal,
+      },
+      init.limitMs
+    )
   } catch (error) {
     if (init.signal?.aborted) throw error
     return { kind: "unreachable" }

@@ -146,6 +146,13 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import {
+  cleanDeleteRoute,
+  cleanFindRoute,
+  cleanRestoreRoute,
+  cleanSaveRoute,
+  cleanSavedRoute,
+} from "./clean/routes"
 import type { PhoneState } from "./phone/types"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
@@ -281,6 +288,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/proton-drive/prepare", tier: "session" },
   { method: "POST", path: "/proton-drive/complete", tier: "signed" },
   { method: "POST", path: "/proton-drive/look", tier: "elevated" },
+  { method: "POST", path: "/clean/find", tier: "session" },
+  { method: "GET", path: "/clean/saved", tier: "session" },
+  { method: "POST", path: "/clean/save", tier: "session" },
+  { method: "POST", path: "/clean/delete", tier: "session" },
+  { method: "POST", path: "/clean/restore", tier: "session" },
   { method: "GET", path: "/admin/stack", tier: "session" },
   { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
@@ -606,6 +618,17 @@ function route(
       return prepareMessagesConversationsRoute(request, state)
     case "/messages/conversations/complete":
       return completeMessagesConversationsRoute(request, state)
+    // The text cleaner: finds a text's private details, and keeps the way back on this Mac.
+    case "/clean/find":
+      return cleanFindRoute(request, state)
+    case "/clean/saved":
+      return cleanSavedRoute(state)
+    case "/clean/save":
+      return cleanSaveRoute(request, state)
+    case "/clean/delete":
+      return cleanDeleteRoute(request, state)
+    case "/clean/restore":
+      return cleanRestoreRoute(request, state)
     case "/admin/stack":
     case "/admin/doctor":
     case "/admin/stack/start":

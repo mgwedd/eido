@@ -189,6 +189,7 @@ describe("inferenceRoutes.checked", () => {
     "propose.sensitivity",
     "reply.prepare",
     "voice.turn",
+    "clean.names",
   ] as const)("refuses a vendor for %s and names the kind", (kind) => {
     const value = {
       buckets: [
