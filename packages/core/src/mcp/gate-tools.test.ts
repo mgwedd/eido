@@ -163,6 +163,7 @@ function fakeGate(
         })
       },
       webSessionKey: () => Promise.reject(new Error("not read")),
+      webSessionLive: () => Promise.reject(new Error("not read")),
       recordToolCall: (entry) => {
         calls.push("recordToolCall")
         if (options.auditFails === true)

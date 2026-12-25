@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateWebSessionLive",
+  "description": "Response of POST /web-session/live on the data-plane socket and GET /auth/web-session on the phone listener: whether the gate session behind an eido_web_session cookie still runs. It does not once the owner signed out, the session reached its end, or the key that opened it was removed. A forged or malformed cookie is not live either.",
+  "type": "object",
+  "properties": {
+    "live": {
+      "type": "boolean"
+    }
+  },
+  "required": ["live"],
+  "additionalProperties": false
+}

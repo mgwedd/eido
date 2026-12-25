@@ -446,6 +446,54 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/things/things-undo.test.ts",
     "invariant: a change that would replace the owner's words is not made while they cannot be kept",
   ],
+  [
+    "packages/gate/src/internal/control-approvals.test.ts",
+    "invariant: a signed change is taken for five minutes after it was prepared ($name)",
+  ],
+  [
+    "packages/gate/src/internal/control-approvals.test.ts",
+    "invariant: closing a setting ends a change prepared before it ($name)",
+  ],
+  [
+    "packages/gate/src/internal/connector-secrets.test.ts",
+    "invariant: every way to connect %s has to be asked for again",
+  ],
+  [
+    "packages/gate/src/internal/inference/vendor-key.test.ts",
+    "invariant: removing a key ends a set that was signed before it",
+  ],
+  [
+    "packages/gate/src/internal/sessions.test.ts",
+    "invariant: a web session runs as long as the key that opened it is enrolled",
+  ],
+  [
+    "packages/core/src/api/caller-role.test.ts",
+    "invariant: refuses every request of a session that has ended, reads included",
+  ],
+  [
+    "packages/core/src/api/caller-role.test.ts",
+    "invariant: lets nobody in on a session while the gate cannot be asked about %s",
+  ],
+  [
+    "packages/core/src/api/caller-role.test.ts",
+    "invariant: without a role key the gate's session is the only way in",
+  ],
+  [
+    "packages/core/src/api/caller-role.test.ts",
+    "invariant: asks the gate again within seconds, so a removed device is noticed",
+  ],
+  [
+    "packages/core/src/planes/planes.test.ts",
+    "invariant: a device the owner removes loses core within seconds, and the others keep it",
+  ],
+  [
+    "packages/core/src/api/ask-route.test.ts",
+    "invariant: nothing more of an answer is sent once the session has ended",
+  ],
+  [
+    "apps/web/test/proxy.test.ts",
+    "invariant: sends a device whose session has ended to /unlock",
+  ],
 ]
 
 // The portable Wave 1 isolation tests (#56): the data plane's environment and config, the

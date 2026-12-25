@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateWebSessionCheck",
+  "description": "Body of POST /web-session/live on the gate's data-plane socket: the value of an eido_web_session cookie whose signature core has already checked. The gate never logs or stores it.",
+  "type": "object",
+  "properties": {
+    "token": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^[A-Za-z0-9_.-]+$"
+    }
+  },
+  "required": ["token"],
+  "additionalProperties": false
+}

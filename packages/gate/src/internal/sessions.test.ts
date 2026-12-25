@@ -6,6 +6,7 @@ import { openControlDb } from "./control-db"
 import {
   beginLogin,
   elevatedUntil,
+  generateWebSessionKeyPair,
   getWebSessionPublicKey,
   hasCredential,
   login,
@@ -14,9 +15,11 @@ import {
   sessionCredential,
   sessionExpiry,
   sessionToken,
+  signWebSession,
   startSession,
   stepUp,
   verifyWebSession,
+  webSessionLive,
 } from "./sessions"
 import type { Elevations } from "./sessions"
 import {
@@ -259,6 +262,62 @@ describe("sessionExpiry", () => {
   it("knows no session for an unknown or missing token", () => {
     expect(sessionExpiry(db, "A".repeat(43), now)).toBeUndefined()
     expect(sessionExpiry(db, undefined, now)).toBeUndefined()
+  })
+})
+
+describe("webSessionLive", () => {
+  function signIn(auth: TestAuthenticator) {
+    const { challenge } = beginLogin(db, now)
+    const result = login(db, WEBAUTHN, assertion(auth, challenge), now)
+    if (!result.ok) throw new Error(`login refused: ${result.reason}`)
+    return result
+  }
+
+  it("invariant: a web session runs as long as the key that opened it is enrolled", () => {
+    const phone = testAuthenticator()
+    const laptop = testAuthenticator()
+    enrol(phone)
+    enrol(laptop)
+    at = new Date(START.getTime() + 123)
+    const removed = signIn(phone).webSessionToken
+    const kept = signIn(laptop).webSessionToken
+    expect(webSessionLive(db, removed, now)).toBe(true)
+    revoke(phone)
+    expect(webSessionLive(db, removed, now)).toBe(false)
+    expect(webSessionLive(db, kept, now)).toBe(true)
+  })
+
+  it("ends at sign-out, for that session alone", () => {
+    const auth = testAuthenticator()
+    enrol(auth)
+    const first = signIn(auth)
+    at = new Date(START.getTime() + 1000)
+    const second = signIn(auth)
+    logoutSession(db, new Map(), first.token)
+    expect(webSessionLive(db, first.webSessionToken, now)).toBe(false)
+    expect(webSessionLive(db, second.webSessionToken, now)).toBe(true)
+  })
+
+  it("ends at 12 hours", () => {
+    const auth = testAuthenticator()
+    enrol(auth)
+    const { webSessionToken } = signIn(auth)
+    at = new Date(START.getTime() + 12 * HOUR - 1000)
+    expect(webSessionLive(db, webSessionToken, now)).toBe(true)
+    at = new Date(START.getTime() + 12 * HOUR)
+    expect(webSessionLive(db, webSessionToken, now)).toBe(false)
+  })
+
+  it("knows no session for a token another key signed", () => {
+    const auth = testAuthenticator()
+    enrol(auth)
+    signIn(auth)
+    const iat = START.getTime() / 1000
+    const forged = signWebSession(
+      { sub: auth.credentialId, role: "owner", iat, exp: iat + 60 },
+      generateWebSessionKeyPair().privateKey
+    )
+    expect(webSessionLive(db, forged, now)).toBe(false)
   })
 })
 

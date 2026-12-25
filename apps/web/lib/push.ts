@@ -113,6 +113,7 @@ const MESSAGES = {
   refused: "eido did not turn alerts on.",
   hostRefused:
     "This browser cannot get alerts. Use Safari or the Home Screen app.",
+  late: "That waited too long to be signed. Turn alerts on again.",
   unreadable: "eido's answer could not be read.",
   notAllowed: "This browser was not allowed to show alerts.",
   browser: "This browser could not turn alerts on.",
@@ -181,6 +182,8 @@ async function call(
   switch (error.value.code) {
     case "unavailable":
       return fail(MESSAGES.unavailable)
+    case "stale":
+      return fail(MESSAGES.late)
     case "push_host_refused":
       return fail(MESSAGES.hostRefused)
     default:

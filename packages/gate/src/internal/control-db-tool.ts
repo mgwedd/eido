@@ -1,7 +1,15 @@
 import { DatabaseSync } from "node:sqlite"
 import { reject } from "./approvals"
 import { openControlDb } from "./control-db"
-import { MAIL_OPS, auditRows, manifest, signedPin } from "./test-fixtures"
+import { revokeCredential } from "./credentials"
+import { startSession } from "./sessions"
+import {
+  MAIL_OPS,
+  auditRows,
+  manifest,
+  signedPin,
+  testAuthenticator,
+} from "./test-fixtures"
 import type { AuditRow } from "./test-fixtures"
 
 // Test support for the two-process tests (packages/core/src/planes): the harness runs this file
@@ -46,15 +54,51 @@ export function rejectIntent(path: string, intentId: string): string {
   }
 }
 
-/** `seed <path>`, `inspect <path>` or `reject <path> <id>`; returns the JSON line to print. */
+/** A new device signed in as the owner: its credential id and the web session it carries. */
+export function signInDevice(path: string): {
+  device: string
+  webSession: string
+} {
+  const db = openControlDb(path)
+  try {
+    const at = new Date()
+    const { credentialId, publicKey } = testAuthenticator()
+    db.prepare(
+      "INSERT INTO credentials (credential_id, public_key, sign_count, created_at) VALUES (?, ?, 0, ?)"
+    ).run(credentialId, publicKey, at.toISOString())
+    const { webSessionToken } = startSession(db, credentialId, at)
+    return { device: credentialId, webSession: webSessionToken }
+  } finally {
+    db.close()
+  }
+}
+
+/** The owner's removal of a device, as Settings records it. */
+export function removeDevice(path: string, device: string): string {
+  const db = openControlDb(path)
+  try {
+    return JSON.stringify(revokeCredential(db, "admin", device))
+  } finally {
+    db.close()
+  }
+}
+
+const USAGE =
+  "usage: seed|inspect|reject|sign-in|remove-device <control db path> [intent or device id]"
+
+/** Runs one command, named in `USAGE`; returns the JSON line to print. */
 export function runTool(args: readonly string[]): string {
   const [command, path, id] = args
   if (path === undefined) {
-    throw new Error("usage: seed|inspect|reject <control db path> [intent id]")
+    throw new Error(USAGE)
   }
   switch (command) {
     case "reject":
       return rejectIntent(path, id ?? "")
+    case "sign-in":
+      return JSON.stringify(signInDevice(path))
+    case "remove-device":
+      return removeDevice(path, id ?? "")
     case "seed":
       seedControlDb(path)
       return JSON.stringify({ seeded: path })

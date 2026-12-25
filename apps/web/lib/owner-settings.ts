@@ -7,7 +7,11 @@ import { canonicalize, sha256 } from "@/lib/approval/canonical"
 import { controlChallenge, submitControl } from "@/lib/admin/control"
 import { stepUp } from "@/lib/admin/elevation"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
-import { failedOutcome, type ToolLimitOutcome } from "@/lib/ask-settings"
+import {
+  failedOutcome,
+  unsavedOutcome,
+  type ToolLimitOutcome,
+} from "@/lib/ask-settings"
 
 // One settings value the owner signs whole (`ownerTable` in the gate): prepared there, checked on
 // this device, signed with the passkey, stored. And the reads that need a fresh passkey first.
@@ -78,7 +82,7 @@ export async function signSettings<T>(options: {
   )
   if (saved.kind === "ok") return { status: "saved" }
   if (saved.kind === "cancelled") return { status: "cancelled" }
-  return failedOutcome(saved)
+  return unsavedOutcome(saved)
 }
 
 /** What a read behind a step-up came to, with the line to show when it did not work. */

@@ -4,6 +4,7 @@ import type {
   GateRecoveryWindow,
   GateLoginOptions,
   GateSession,
+  GateWebSessionLive,
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
@@ -25,6 +26,8 @@ import {
   sessionToken,
   stepUp,
   webSessionCookie,
+  webSessionLive,
+  webSessionToken,
 } from "../sessions"
 import type { Clock, Elevations } from "../sessions"
 import { jsonBody, invalid } from "./shared"
@@ -51,6 +54,24 @@ export function credentialStatus(
     ...(allowCredentials.length === 0 ? {} : { allowCredentials }),
   }
   return { status: 200, body: status }
+}
+
+/**
+ * `GET /auth/web-session`: whether the session behind the caller's web session cookie still runs.
+ * The web server asks before it serves a page, since the gate's own cookie never reaches it.
+ */
+export function webSessionStatus(
+  state: PhoneState,
+  request: GateRequest,
+  now: Clock
+): Reply {
+  const token = webSessionToken(request.headers.cookie)
+  const body: GateWebSessionLive = {
+    live:
+      token !== undefined &&
+      webSessionLive(state.db, token, now, state.webSessionKeyPair),
+  }
+  return { status: 200, body }
 }
 
 export function loginOptions(state: PhoneState, now: Clock): Reply {

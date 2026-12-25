@@ -250,6 +250,20 @@ describe("repinConnector", () => {
     })
   })
 
+  it("says that a signature came too late, and lists the setup again", async () => {
+    stubWebAuthn(async () => new FakeCredential())
+    stubFetch(
+      json(200, prepared),
+      json(409, { code: "stale", message: "ask for it again" })
+    )
+    expect(await repinConnector("drive", LISTED)).toEqual({
+      ok: false,
+      stale: true,
+      message:
+        "That waited too long to be signed, or it changed since. This is how it is now. Nothing was changed.",
+    })
+  })
+
   it("says nothing changed when the gate refuses the signature", async () => {
     stubWebAuthn(async () => new FakeCredential())
     stubFetch(

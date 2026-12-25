@@ -359,6 +359,8 @@ describe("Google sign-in", () => {
     expect(field.value).toBe("")
     expect(document.body.innerHTML).not.toContain(SECRET)
     expect(navigate).toHaveBeenCalledWith(GOOGLE_URL)
+    // The sign-in is prepared again once the secret is there, so that finding it can take a while.
+    expect(countOf(gate, "/admin/connectors/google/prepare")).toBe(2)
   })
 
   it("Cancel drops the secret prompt without signing", async () => {
