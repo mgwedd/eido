@@ -34,6 +34,7 @@ import { loadQueue } from "@/lib/queue/api"
 import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import type { Waiting } from "@/lib/queue/batch-stop"
 import { isKeyForCard, mayTakeFocus } from "@/lib/card-keys"
+import { fromRoutine } from "@/lib/queue/routine"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import {
   describeKind,
@@ -317,7 +318,8 @@ function rowWords(
   const action = describeKind(intent.kind)
   const listed = pendingLabel(intent, now, todos).title
   const title = listed === action ? (read.get(intent.id) ?? listed) : listed
-  const asked = `${whoAsked(intent)}, ${askedAt(intent.createdAt, now)}`
+  const at = askedAt(intent.createdAt, now)
+  const asked = `${whoAsked(intent)}, ${at}`
   const todo =
     intent.thingsTodoId === undefined
       ? undefined
@@ -331,7 +333,11 @@ function rowWords(
           ? undefined
           : action),
       settledNote(todo),
-      open ? undefined : asked,
+      open
+        ? undefined
+        : intent.routine === undefined
+          ? asked
+          : `${fromRoutine(intent.routine)}, ${at}`,
     ]
       .filter((part) => part !== undefined)
       .join(" · "),

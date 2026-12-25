@@ -86,6 +86,20 @@ describe("pendingLabel", () => {
     )
   })
 
+  test("names the routine it is from, also where the gate wrote the second line", () => {
+    const routine = { id: "plants", name: "Water the plants" }
+    expect(pendingLabel({ ...complete, routine }, now, new Map()).detail).toBe(
+      "From your routine Water the plants · Waiting 2 h"
+    )
+    expect(
+      pendingLabel(
+        { ...complete, routine, title: "Ferns", subtitle: "71% sure" },
+        now,
+        new Map()
+      ).detail
+    ).toBe("71% sure · From your routine Water the plants")
+  })
+
   test("the action alone when nothing names it", () => {
     expect(pendingLabel(complete, now, new Map())).toEqual({
       title: "Things · Complete a to-do",

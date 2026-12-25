@@ -1,5 +1,5 @@
 // What approving does, in the words on the button, the line and the row it leaves behind.
-import type { Intent } from "@eido/schemas"
+import type { GateIntentRoutine, Intent } from "@eido/schemas"
 import { displayName, mailAccountLabel } from "@/lib/connectors"
 import { firstOf, parsePayload } from "@/lib/queue/card"
 
@@ -151,14 +151,20 @@ const REASONS: ReadonlyMap<string, string> = new Map<Intent["kind"], string>([
 export const waitsBecause = (kind: string): string =>
   REASONS.get(kind) ?? "You approve this kind of change yourself."
 
-/** "Claude asked", "You asked" or "eido suggests it", from what the gate says about the proposal. */
+/**
+ * "Claude asked", "Your routine asked", "You asked" or "eido suggests it", from what the gate says
+ * about the proposal.
+ */
 export function whoAsked({
   origin,
   rationaleFrom,
+  routine,
 }: {
   origin: "reactive" | "proactive" | "task"
   rationaleFrom?: "gate"
+  routine?: GateIntentRoutine
 }): string {
+  if (routine !== undefined) return "Your routine asked"
   if (rationaleFrom === "gate") return "Claude asked"
   return origin === "reactive" ? "You asked" : "eido suggests it"
 }

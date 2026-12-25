@@ -26,6 +26,7 @@ import {
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { Exact, UnseenNote } from "@/components/exact"
+import { FromRoutine } from "@/components/from-routine"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import {
@@ -329,6 +330,7 @@ export function ApprovalCard({
     (intent.kind !== "things.update_todo" || todo?.status === "gone")
   const messageSha256 =
     prepared && mailMessageSha256(prepared.kind, prepared.payload)
+  const routine = prepared?.routine ?? intent.routine
 
   const busy = action.status === "signing"
   const held = busy || editOpen || turnDownOpen || correction !== null
@@ -573,6 +575,9 @@ export function ApprovalCard({
           {swipeLabel}
         </p>
       ) : null}
+      {routine === undefined ? null : (
+        <FromRoutine routine={routine} now={now} />
+      )}
       <InjectionFlag injection={prepared?.injection ?? intent.injection} />
       {messageSha256 ? (
         <MailSignals
