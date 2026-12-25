@@ -28,6 +28,9 @@ What App Store Connect asks for, ready to paste. Character limits are Apple's. A
 > CLEAN BEFORE YOU SHARE
 > Paste a text and slide the dial. Names, numbers and addresses turn into stand-ins, so you can ask another service about it. Paste the answer back and the real details return.
 >
+> WHEN YOUR MAC IS AWAY
+> Ask for a copy on your iPhone, allow it on your Mac, and read and search it on a plane. Only your face or fingerprint opens it. What you write or approve there waits, and your Mac does it when it is back.
+>
 > ASK OUT LOUD
 > Tap Talk and speak. Your speech is turned into text on the iPhone. Nothing you say ever approves anything.
 >

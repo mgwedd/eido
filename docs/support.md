@@ -32,6 +32,10 @@ A code works once, for 10 minutes. Make a new one on the Mac.
 
 When you set up a new face or fingerprint, iOS deletes the app's key. That is on purpose. Set the iPhone up again with a new code from the Mac.
 
+## Can I use eido when my Mac is off or out of reach?
+
+Yes, with a copy on the iPhone. Open Everything, then Copy on this iPhone, and ask for one. Then allow it on your Mac with your passkey, and take it into use on the iPhone. When your Mac does not answer, the app offers the copy: you can read and search it, answer what waited, and write emails, to-dos and events. Nothing is sent or changed until your Mac is back.
+
 ## I lost my iPhone
 
 On another device with eido, or on the Mac, open Passkeys and devices and remove the lost iPhone. If it was your only device, make a code on the Mac, or use the recovery key you stored: "Recover" is on the app's first screen.

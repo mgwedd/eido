@@ -55,7 +55,7 @@ xcodebuild test -project Eido.xcodeproj -scheme Eido -only-testing:EidoTests \
   -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=-
 ```
 
-`CODE_SIGN_IDENTITY=-` signs ad hoc, which the simulator needs for the Keychain. Without `-only-testing` it also runs `EidoUITests`, which walks through the demo and takes much longer: `PictureTests` keeps a picture of each main screen in light, dark and large text, `StorePictureTests` makes the App Store pictures, and `AccessibilityTests` runs Apple's accessibility audit.
+`CODE_SIGN_IDENTITY=-` signs ad hoc, which the simulator needs for the Keychain. Without `-only-testing` it also runs `EidoUITests`, which walks through the demo and takes much longer: `PictureTests` keeps a picture of each main screen in light, dark and large text, `CopyPictureTests` does the same for the copy, `StorePictureTests` makes the App Store pictures, and `AccessibilityTests` runs Apple's accessibility audit.
 
 `.github/workflows/ios.yml` does all of it for every change here and keeps the pictures with the run, except the App Store pictures. The newest round is also on the branch `ios-pictures`, which holds pictures of the demo and nothing else, and is never merged. Those it makes on `main`, and for a pull request with the label `store pictures`. The build is not part of `pnpm verify`.
 
@@ -74,6 +74,8 @@ The simulator has no Secure Enclave and no Face ID. The tests use a software key
 - **Everything else is a card too:** your day, bills and dates, replies you owe, documents, transactions, past chats, what eido did (with undo for one change or a whole run, stop, try again and settle), the text cleaner, connections, your profile, devices, look and alerts, recovery, setup, updates and health.
 - **The demo.** "Try the demo" on the first screen opens the whole app on made-up data, answered inside the app by `Demo/DemoServer.swift`. It connects to nothing, says that it is a demo in the chat and at the top of everything opened over it at full size, every approval among them, and drops its data when you leave.
 - **"Ask Eido" in Siri and Shortcuts** speaks eido's answer to one question. It sends `readOnly: true` to `POST /api/core/voice/turn`, so a request to change something is answered in words only. The iPhone itself has to be unlocked, whatever an Apple Watch says, and the device key has to be there. Core is asked only after the gate's status (`GET /api/gate/passkey/status`) says that this iPhone's session is running. Otherwise, also when the gate can't be reached, the answer is "Open Eido to sign in, then ask again." It asks for no Face ID of its own.
+
+- **When the Mac is out of reach** the copy on this iPhone stands in for it, where the owner turned it on (see The copy on this iPhone). "Search my eido copy" in Siri and Shortcuts opens the app at a search through it. The app asks for Face ID first, and the shortcut gets nothing back.
 
 A card whose routes an older eido does not have says that it could not be loaded, and the rest works.
 
@@ -103,6 +105,7 @@ Enrolment and recovery both end with one POST that hands the gate the new key. F
 ## Session
 
 - A session lasts as long as the gate says, 12 hours at most. The app locks itself when that time comes, with a timer while it is in front and before any request when it comes back, so an expired session is not readable off the network either.
+- When the Mac can't be reached, the lock screen and the cover offer the copy on this iPhone. It opens with a Face ID of its own and opens no session.
 - When the Mac has not answered 3 seconds after the app was opened, the lock screen comes and says that it waits. The answer still counts when it is there: a session that runs opens, unless you unlocked, locked or left the app meanwhile.
 - When the app comes back from the background, the cover stays up until the gate says that the session still runs. Until then no card reads again and a tapped alert waits. If the gate gives no answer the app asks again every 2 seconds, and after 3 seconds the cover says that it waits for your Mac. What you were typing is still there afterwards. If the session ended, or this iPhone was removed, the app locks instead.
 - "Lock eido" deletes the session's cookies before anything else, then asks the gate to end the session (`POST /api/gate/auth/logout`, which carries those cookies itself and stores none). `UserDefaults` remembers that you locked it, so a relaunch, a session the gate still has, or an answer that was on its way opens nothing: only a new signed login does. Siri gets no answer until then.
@@ -178,7 +181,7 @@ The backup and the record of every step come from `GET /api/gate/backup/status` 
 
 ## The copy on this iPhone
 
-`Pocket/` keeps an encrypted copy of what eido has indexed, so it can be read and searched while the Mac is out of reach, and takes drafts and decisions for when it is back. It is off until the owner turns it on: the iPhone asks with its own signature, and a passkey on the Mac allows it. The app talks only to the Mac, as ever. `Pocket` is what the screens use.
+`Pocket/` keeps an encrypted copy of what eido has indexed, so it can be read and searched while the Mac is out of reach, and takes drafts and decisions for when it is back. It is off until the owner turns it on: the iPhone asks with its own signature, and a passkey on the Mac allows it. The app talks only to the Mac, as ever. `Pocket` is what the screens in `Away/` use.
 
 - **Three keys, each with a Face ID of its own.** The device key signs. The copy key opens the copy, and the draft key opens the outbox. The last two are P-256 key agreement keys in the Secure Enclave with `.biometryCurrentSet`, and no match is ever used for two of them. A key made for a Face ID that is no longer set up counts as gone.
 - **At rest there are only sealed bytes,** in Application Support/Pocket, readable after the first unlock and in no backup. A ticket fetches them and opens none, so iOS can bring the copy up to date while the iPhone is locked (`PocketVisits`). It has no push for this.
@@ -187,7 +190,7 @@ The backup and the record of every step come from `GET /api/gate/backup/status` 
 - **A newer copy replaces the open one at once.** Parts that are no longer in it are deleted before anything new arrives.
 - **Only the Mac ends a copy, or the owner here.** That is the end of its own ticket (`pocket_off`), or the gate saying that it is off or that another one is on. A session that is over, a refusal, a Mac that is busy or away, and a new Face ID erase nothing.
 - **The outbox** (`PocketOutbox`) seals each draft and decision on its own. Writing asks for no Face ID, reading does. Turning the copy off leaves it alone. A new Face ID ends its key, and the app then says that what was in it is lost.
-- **A yes given away from the Mac** is the same signature over the same checked payload as any other (see Approving), over a nonce that came with the copy. The gate checks it when it arrives, by its own clock. It runs once, or the entry says why it did not. Before anything is sent, the app shows the gate the newest row of its log that it has seen (`POST /api/gate/pocket/meet`). A gate that no longer has that row runs from an older copy of its database, and gets no yes from before.
+- **A yes given away from the Mac** is the same signature over the same checked payload as any other (see Approving), over a nonce that came with the copy. The gate checks it when it arrives, by its own clock. It runs once, or the entry says why it did not. Before anything is sent, the app shows the gate the newest row of its log that it has seen (`POST /api/gate/pocket/meet`). With it go the nonces of the approvals that were sent and got no answer. When the gate has started again since, it asks for that anew before it takes the next yes. A gate that no longer has that row runs from an older copy of its database, and gets no yes from before.
 - **From the moment an entry leaves it can't be changed or taken back.** When its answer is lost the app asks by sending it again, which the Mac answers without doing it twice. With no Mac to ask, the entry says that it may have run.
 
 ## Wire format
@@ -195,6 +198,14 @@ The backup and the record of every step come from `GET /api/gate/backup/status` 
 The app builds the envelope a platform authenticator would, as ADR 0016 describes it: `authenticatorData` is `SHA-256(host) || 0x05 || 00 00 00 00`, and the key signs `authenticatorData || SHA-256(clientDataJSON)` with ECDSA P-256 SHA-256, in DER. Binary fields are unpadded base64url, and the public key is sent as SPKI DER. The type in `clientDataJSON` is `eido.device.create` at enrolment and recovery, `eido.device.login` to sign in and step up, and `eido.device.get` to approve something or change a setting. The gate refuses each type anywhere else: it picks a login's challenge, so a login signature must never pass for an approval.
 
 The routes are in `GateClient`, `CoreClient` and the extensions beside each card.
+
+What the owner sees of it:
+
+- **It stands in for the Mac.** When the Mac does not answer, the lock screen, the cover and the chat offer the copy. It opens in a window of its own over the app, which stays under it as it was. Every page says how old it is. The app looks for the Mac every 5 seconds, and once it is there the window goes by itself, unless something in it is being read or written. Then it says that the Mac is back, with the way there.
+- **Reading.** The first page has what waited, what is on today and each part of the owner's life, over a box that searches all of it. Results show month by month as they are found. What has not arrived yet, and what the rules leave on the Mac, is said where it is missing.
+- **Writing and deciding.** A reply, an email, a to-do or an event goes to the outbox. What waited opens in the app's own approval screen: Approve signs on the iPhone and Turn down needs no Face ID. Until the Mac has said so, nothing in the outbox reads as done or as not done (`PocketStateWords`).
+- **Copy on this iPhone,** in Settings, asks for a copy, takes it into use, says how it stands and turns it off. It also opens the outbox.
+- **In the demo** the copy is a real one, sealed with keys in memory (`DemoPocket`). "See it with your Mac away" makes the demo's Mac stop answering, and "Bring your Mac back" ends that.
 
 ## Push
 
