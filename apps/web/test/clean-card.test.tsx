@@ -496,6 +496,26 @@ describe("bringing an answer back", () => {
   )
 
   test(
+    "says when the saved texts could not be loaded, and tries again",
+    async () => {
+      stub.saved.set("KBN", { ...DANA, items: [...DANA.items] })
+      stub.instead.set("/clean/saved", "unreachable")
+      await act(async () => {
+        root.render(<CleanCard key="opened again" />)
+        await Promise.resolve()
+      })
+      await press("Bring back")
+      await until("Couldn't load your saved texts.")
+      expect(alerts()).toEqual(["Couldn't load your saved texts."])
+      stub.instead.delete("/clean/saved")
+      await press("Retry")
+      await until("Dana Whitlock")
+      expect(alerts()).toEqual([])
+    },
+    WAITING_TEST_TIMEOUT_MS
+  )
+
+  test(
     "uses the text on the screen before it is saved, and points out a new figure",
     async () => {
       await start()

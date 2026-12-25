@@ -203,6 +203,20 @@ describe("cleaning a text and bringing the answer back", () => {
     ])
   })
 
+  it("hides what one of the owner's own patterns finds", async () => {
+    const text = "We met at noon. Project heron slipped again."
+    expect((await found({ text })).details).toEqual([])
+    const { sensitivity } = state.policy
+    const patterns = { ...sensitivity.patterns, heron: "project heron" }
+    state = {
+      ...state,
+      policy: { ...state.policy, sensitivity: { ...sensitivity, patterns } },
+    }
+    expect((await found({ text })).details).toMatchObject([
+      { kind: "sensitive", value: "Project heron slipped again" },
+    ])
+  })
+
   it("keeps the letters and numbers a text already has, with new names and words", async () => {
     const { details } = await found({
       text: "Pay northwind $20",

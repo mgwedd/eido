@@ -4,7 +4,7 @@ import {
   randomBytes,
   randomInt,
 } from "node:crypto"
-import { chmodSync, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { lettersApart, newLetters, validateGateCleanItem } from "@eido/schemas"
 import type {
@@ -13,6 +13,7 @@ import type {
   GateCleanSaveRequest,
   GateCleanShare,
 } from "@eido/schemas"
+import { secureDatabase } from "../data-perms"
 import { atomically } from "../transaction"
 import type { Vault, VaultKey } from "../vault/vault"
 
@@ -124,6 +125,7 @@ const BROKEN = new Set([11, 26])
 class BrokenFile extends Error {}
 
 function openFile(path: string): DatabaseSync {
+  secureDatabase(path)
   const db = new DatabaseSync(path)
   try {
     prepareFile(db)
@@ -131,7 +133,6 @@ function openFile(path: string): DatabaseSync {
     db.close()
     throw error
   }
-  chmodSync(path, 0o600)
   return db
 }
 
