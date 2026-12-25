@@ -41,8 +41,13 @@ export const meaningfulWords = (text: string): Set<string> =>
 const ENDING =
   /(?<=\p{L}{3})(?:istic|ism)$|(?<=\p{L}{4})(?:e|ed|er|ing|ly|ness|y|ie|ied|iage)$|(?<=\p{L}{5})(?:e?ment|ion|(?<=a)tic|ic|i|ist|cy|(?<=n)(?:t|ce))$/u
 
+/** Families whose forms change more than their ending: "disabled" and "disability". */
+const FAMILY =
+  /^(?:addict|anxi|bankrup|depress|disab|divorc|epilep|infertil|jew|obes|pregnan|psych|sobe?r|surg|therap)/u
+
 /** What a word shares with its other forms. */
 export const stemOf = (word: string): string =>
+  FAMILY.exec(word)?.[0].replace("sober", "sobr") ??
   singular(word).replace(ENDING, "")
 
 /**
@@ -73,10 +78,16 @@ const EVERYDAY = new Set(
 )
 const EVERYDAY_STEMS = new Set([...EVERYDAY].map(stemOf))
 
+/** Cut to an everyday word, and about something else. */
+const NOT_EVERYDAY = new Set(["fasting", "hearing"])
+
 /** "Shorter" goes with "short". "Quit" is a word of its own, though "quite" is cut to the same. */
 const isEveryday = (word: string): boolean => {
   const stem = stemOf(word)
-  return EVERYDAY.has(word) || (stem !== word && EVERYDAY_STEMS.has(stem))
+  return (
+    EVERYDAY.has(word) ||
+    (stem !== word && !NOT_EVERYDAY.has(word) && EVERYDAY_STEMS.has(stem))
+  )
 }
 
 const NUMBER = /\d+(?:[.,:/-]\d+)*/gu
@@ -257,6 +268,22 @@ const addressesIn = (value: string): string[] =>
     .map((word) => word.replace(/^\/+|(?<![./!?])[./!?]+$/gu, ""))
     .filter((word) => word.includes("@") || HOST.test(word))
 
+/** A text without the words that are one of `addresses`, or any address at all. */
+const withoutAddresses = (
+  text: string,
+  addresses?: ReadonlySet<string>
+): string =>
+  text
+    .split(/(?<=\s)/u)
+    .filter((word) => {
+      const found = addressesIn(word)
+      return (
+        found.length === 0 ||
+        !found.every((address) => addresses?.has(address) ?? true)
+      )
+    })
+    .join("")
+
 /** The words an address is told by when it is written out: "bram at example". */
 function addressWords(address: string): string[] {
   const end = address.includes("@") ? address.lastIndexOf(".") : -1
@@ -383,7 +410,7 @@ export const saysAlone = (word: string): boolean =>
 
 /** The words of a memory that say something alone. Its numbers and days are looked for by value. */
 const tellingWords = (facts: string): string[] =>
-  [...meaningfulWords(facts)].filter(saysAlone)
+  [...meaningfulWords(withoutAddresses(facts))].filter(saysAlone)
 
 /** Every four words in a row. */
 function phrasesIn(words: readonly string[]): string[] {
@@ -396,11 +423,18 @@ function phrasesIn(words: readonly string[]): string[] {
   })
 }
 
+/** "Hello Dana Varn": a greeting, and the words after it. */
+const GREETING =
+  /(?<=^[ \t]{0,8}(?:hello|hi|hey|dear|good (?:morning|afternoon|evening)|thanks|thank you|hallo|beste|liebe[rs]?|bonjour|cher|chère|ciao|hola|olá)[ \t]{1,3})\p{Lu}[\p{L}\p{M}'’.-]*(?:[ \t]{1,3}\p{Lu}[\p{L}\p{M}'’.-]*){0,3}/gimu
+
 /** What a text may repeat. */
 export interface Shown {
   /** The owner's own words. */
   owner: string
-  /** The names and addresses of the people on the thread. */
+  /**
+   * The names and addresses of the people on the thread, who may be greeted by name and written
+   * to. Nothing else is given by them: whoever writes picks whom they copy in.
+   */
   people: string
   /**
    * What else the model saw, which others may have written. "Is your budget 1000, 1250 or 1500?"
@@ -408,6 +442,15 @@ export interface Shown {
    * words, and nothing else.
    */
   material: string
+}
+
+/** A text without the addresses of `people`, and without their names where it greets them. */
+function withoutPeople(text: string, people: string): string {
+  const names = wordsSaid(people)
+  const rest = withoutAddresses(text, new Set(addressesIn(people)))
+  return rest.replace(GREETING, (greeted) =>
+    tokenize(greeted).every((word) => names.has(singular(word))) ? " " : greeted
+  )
 }
 
 /**
@@ -421,9 +464,10 @@ export function tellsMemory(
   shown: Shown
 ): boolean {
   if (memories.length === 0) return false
-  const read = readable(text)
   const owner = readable(shown.owner)
-  const given = `${owner}\n${readable(shown.people)}`
+  const people = readable(shown.people)
+  const given = `${owner}\n${people}`
+  const read = withoutPeople(readable(text), people)
   const everything = `${given}\n${readable(shown.material)}`
 
   const tokens = tokenize(read)
@@ -440,16 +484,17 @@ export function tellsMemory(
   const seenWords = wordsSaid(everything)
   /** Whether every word of a phrase that says something was given. */
   const isGiven = (phrase: string): boolean =>
-    phrase.split(" ").every((word) => FILLER.has(word) || givenWords.has(word))
+    phrase.split(" ").every((word) => FILLER.has(word) || ownWords.has(word))
   const givenAddresses = new Set(addressesIn(given))
   const givenNumbers = new Set([
     ...numbersSaid(owner),
     ...shownNumbers(inDigits(owner)),
   ])
   const shownPhrases = new Set(phrasesIn(tokenize(everything)))
-  const shownDays = daysSaid(everything)
+  const ownDays = daysSaid(owner)
+  const materialDays = daysSaid(shown.material)
   const stems = stemsOf(words)
-  const givenStems = stemsOf(givenWords)
+  const ownStems = stemsOf(ownWords)
   // Words run together: letters with nothing but space between them, and addresses made for this.
   const together = [
     ...lettersIn(tokens),
@@ -467,11 +512,11 @@ export function tellsMemory(
     return addresses.has(address) || (parts.length > 0 && parts.every(says))
   }
   const isNew = (word: string): boolean =>
-    says(word) && !givenWords.has(singular(word))
+    says(word) && !ownWords.has(singular(word))
   /** A word of a memory, in any of its forms. "Are you divorced?" asks for one, and gives none. */
   const isTelling = (word: string): boolean => {
     const stem = stemOf(word)
-    return (stems.has(stem) || says(word)) && !givenStems.has(stem)
+    return (stems.has(stem) || says(word)) && !ownStems.has(stem)
   }
   const saysNumber = (number: string): boolean =>
     numbers.has(number) ||
@@ -479,7 +524,10 @@ export function tellsMemory(
       [...numbers].some((longer) => longer.includes(number)))
 
   /** All the words of a short memory, of which the owner's own request may give a part. */
-  const saysAll = (facts: string): boolean => {
+  const saysAll = (
+    facts: string,
+    isShownDay: (day: string) => boolean
+  ): boolean => {
     const all = meaningfulWords(facts)
     if (all.size > SHORT_WORDS) return false
     // Whom it is about says nothing to that person.
@@ -492,7 +540,7 @@ export function tellsMemory(
       short.every(says) &&
       (added.length === short.length ||
         added.some((word) => !seenWords.has(word))) &&
-      !added.some((word) => DAYS.has(word) && shownDays.has(word))
+      !added.some((word) => DAYS.has(word) && isShownDay(word))
     )
   }
 
@@ -500,13 +548,20 @@ export function tellsMemory(
     const secret = secretPart(readable(memory.text))
     const all = tokenize(secret.text)
     const names = namesIn(secret.text)
+    const telling = tellingWords(secret.facts)
+    // "No meetings on Fridays" is there to be told whoever proposes a day. "Which day is therapy,
+    // Monday or Tuesday?" is a question for a memory that says more than a day.
+    const isShownDay = (day: string): boolean =>
+      ownDays.has(day) ||
+      (materialDays.has(day) &&
+        (telling.length === 0 || materialDays.size === 1))
     return (
       phrasesIn(all).some(
         (phrase) =>
           phrases.has(phrase) && !shownPhrases.has(phrase) && !isGiven(phrase)
       ) ||
-      saysAll(secret.facts) ||
-      tellingWords(secret.facts).some(isTelling) ||
+      saysAll(secret.facts, isShownDay) ||
+      telling.some(isTelling) ||
       numbersIn(inDigits(secret.text))
         .map(valueOf)
         .some((number) => saysNumber(number) && !givenNumbers.has(number)) ||
@@ -514,7 +569,7 @@ export function tellsMemory(
         (address) => !givenAddresses.has(address) && saysAddress(address)
       ) ||
       [...daysSaid(secret.text)].some(
-        (day) => days.has(day) && !shownDays.has(day)
+        (day) => days.has(day) && !isShownDay(day)
       ) ||
       names.inside.some(isNew) ||
       names.opening.some((word) => capitals.has(singular(word)) && isNew(word))

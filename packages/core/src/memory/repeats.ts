@@ -68,6 +68,23 @@ interface Read {
 
 const spaced = (words: readonly string[]): string => ` ${words.join(" ")} `
 
+/** "10am" and "10 am" are 10, "2 pm" is 14:00, and "80kg" is "80 kg". */
+const withPlainUnits = (text: string): string =>
+  text
+    .replace(
+      /(?<![\d.,:])(\d{1,2})([:.]\d\d)? ?(?:([ap])\.?m\b\.?|o['’]?clock\b)/giu,
+      (
+        _,
+        hour: string,
+        minutes: string | undefined,
+        half: string | undefined
+      ) => {
+        const later = half?.toLowerCase() === "p" && Number(hour) < 12
+        return `${String(Number(hour) + (later ? 12 : 0))}${minutes?.replace(".", ":") ?? ""}`
+      }
+    )
+    .replace(/(?<=\d)(?!(?:k|m|st|nd|rd|th)\b)(?=\p{L})/giu, " ")
+
 /** Reads texts into words. One reader looks each word up once. */
 function createReader(): (text: string) => Read {
   const forms = new Map<string, Form>()
@@ -88,7 +105,7 @@ function createReader(): (text: string) => Read {
       .normalize("NFKC")
       .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
     for (const [short, long] of CONTRACTIONS) plain = plain.replace(short, long)
-    const read = tokenize(withPlainNumbers(plain)).map(formOf)
+    const read = tokenize(withPlainNumbers(withPlainUnits(plain))).map(formOf)
     const words = read.map(({ word }) => word)
     return {
       words,

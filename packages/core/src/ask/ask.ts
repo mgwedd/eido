@@ -754,7 +754,7 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   if (captured === "forget") return codeAnswer(FORGET_ANSWER)
   if (captured === undefined) {
     const answered = await answerTurn(question, deps)
-    return memory === undefined ? answered : withoutClaims(answered)
+    return memory === undefined ? answered : withoutClaims(answered, false)
   }
   if (captured.only) return captureAnswer(captured)
   try {
@@ -766,7 +766,7 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
         ? {}
         : { memory: { ...memory, kept: true } }),
     })
-    return withCapture(answered, captured)
+    return withCapture(withoutClaims(answered, remembersIt(captured)), captured)
   } catch (error) {
     // Failing the whole turn would leave a saved memory unsaid.
     if (captured.remembered.length === 0) throw error

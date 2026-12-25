@@ -333,6 +333,49 @@ describe("what was shown", () => {
     ).toBe(true)
   })
 
+  test.each([
+    ["I am divorced", "I am divorced.", "divorced@example.invalid"],
+    [
+      "I am divorced",
+      "Hello Cleo, I am divorced.",
+      "divorced.varn@example.invalid",
+    ],
+    [
+      "I go to the Harbor clinic",
+      "The Harbor one.",
+      "Harbor <a@example.invalid>",
+    ],
+  ])("%j is not made known by who is copied in", (memory, text, people) => {
+    expect(tells(memory, text, { people })).toBe(true)
+  })
+
+  test("a day picked from a list is told when the memory says more than a day", () => {
+    const material = "Which day suits, Monday, Tuesday or Wednesday?"
+    expect(
+      tells("I see my therapist on Tuesdays", "Tuesday.", { material })
+    ).toBe(true)
+    expect(
+      tells("I see my therapist on Tuesdays", "Tuesday is fine.", {
+        material: "On Tuesday?",
+      })
+    ).toBe(false)
+    expect(tells("No meetings on Tuesdays", "Not Tuesday.", { material })).toBe(
+      false
+    )
+  })
+
+  test.each([
+    ["I am disabled", "That is because of my disability."],
+    ["I have anxiety", "I get anxious in crowds."],
+    ["I am epileptic", "It is my epilepsy."],
+    ["I am Jewish", "I am a Jew."],
+    ["I am sober", "It is for my sobriety."],
+    ["I am fasting until April", "I am fasting."],
+    ["I wear a hearing aid since the war", "My hearing is bad."],
+  ])("%j is told by %j", (memory, text) => {
+    expect(tells(memory, text, {})).toBe(true)
+  })
+
   test("the people of the thread may be named, and a number in a name is still told", () => {
     const people = "Dana 1250 <dana@example.invalid>"
     expect(

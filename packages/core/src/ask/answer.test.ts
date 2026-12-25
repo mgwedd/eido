@@ -175,6 +175,7 @@ const KEPT = [
   "I won't forget it.",
   "Let me save that for you.",
   "Saving that now.",
+  "Okay, done!",
   "I've added tea to your memories.",
   "Your preference has been saved.",
   "Memory saved. That is now stored in my memory.",
@@ -193,6 +194,8 @@ const FORGOTTEN = [
   "That memory has been deleted.",
   "I've cleared all my memories.",
   "Forgotten.",
+  "It's gone.",
+  "Sure, that's gone now.",
   "I no longer remember that.",
   "Deleting it now.",
 ]

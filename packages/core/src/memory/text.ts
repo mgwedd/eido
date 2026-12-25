@@ -98,16 +98,18 @@ const MORE_SECRETS: readonly RegExp[] = [
     `\\b${LOCK}(?:['\u2019]s)?(?: \\p{L}{1,20}){0,2} ?(?:\\b(?:is|are)|[:=])(?: (?:still|now))? ?\\d(?:[ .:-]{0,3}\\d){2}`,
     "iu"
   ),
-  // "I use swordfish as my password" and "… for the bank login".
+  // "I use swordfish as my password".
   new RegExp(
-    `\\b(?:use|have|enter|type|set|put|chose|picked)\\b${within(40)}\\b(?:as|for) (?:a|my|our|the|every|all) (?:[\\p{L}\\d-]{1,20} ){0,3}(?:pass(?:word|code|phrase)|pin|log-?in)\\b(?! (?:app|form|manager|page|reset|safe|screen|vault)\\b)`,
+    `\\b(?:use|have|enter|type|set|put|chose|picked)\\b${within(40)}\\b(?:as|for) (?:a|my|our|the|every|all) (?:[\\p{L}\\d-]{1,20} ){0,3}(?:pass(?:word|code|phrase)|pin)\\b(?! (?:app|form|manager|page|reset|safe|screen|vault)\\b)`,
     "iu"
   ),
-  // "I log in with swordfish", but not "… with Google" or "… with my phone".
+  // "I use swordfish for the bank login" and "I log in with swordfish", but not "… with Google", a
+  // name, or "… with my phone".
   new RegExp(
-    `\\b(?:log|sign)(?:ging|ing)? (?:in|on)\\b${within(30)}\\b(?:with|using) (?!(?:a|an|any|apple|email|e-mail|face|facebook|fingerprint|github|google|it|mail|microsoft|my|one|our|passkeys?|single|slack|sso|that|the|this|touch|two)\\b)\\S{3}`,
-    "iu"
+    `\\buse (?!\\p{Lu})${within(40)}\\bfor (?:my|our|the|every|all) (?:[\\p{L}\\d-]{1,20} ){0,3}log-?in\\b`,
+    "u"
   ),
+  /\b(?:[Ll]og|[Ss]ign)(?:ging|ing)? (?:in|on)(?:to)?(?: to)?(?: (?:my|the|our)(?: [\p{L}\d-]{1,20}){1,3})? (?:with|using) (?!\p{Lu}\p{Ll}+\b)(?!(?:a|an|any|email|e-mail|face|fingerprint|it|mail|my|one|our|passkeys?|single|sso|that|the|this|touch|two)\b)\S{3}/u,
   /\bis (?:what|how) (?:i|we) (?:log|sign|get) (?:in|on)\b/iu,
   // "My wifi is swordfish99" and "my key phrase is blue horse".
   /\bwi-?fi\b[^.;!?\n]{0,20}(?:\b(?:is|are)|[:=]) ?(?=\S{0,30}\p{L})(?=\S{0,30}\d)\S{6}/iu,

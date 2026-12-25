@@ -193,24 +193,29 @@ export function withCapture(result: AskResult, captured: Captured): AskResult {
     result.status === "refused"
       ? { reason: `${result.reason ?? "no answer"}. ${note}` }
       : { answer: `${result.answer}\n\n${note}` }
-  return { ...result, ...said, memoryNote: note, ...saved(captured) }
+  const memoryNote = [result.memoryNote, note].filter(Boolean).join("\n\n")
+  return { ...result, ...said, memoryNote, ...saved(captured) }
 }
+
+/** What somebody else said: "Kai wrote: I'll remember the keys". */
+const QUOTED =
+  /["“«][^"”»\n]*["”»]|\b(?:wrote|writes|said|says|asked)[ \t]*[:,][^\n]*/giu
 
 /**
  * `result`, and when it says it kept or deleted something, that it did not: what an answer was
- * found in may tell the model to say so. A chat reply is replaced instead (`runChat`).
+ * found in may tell the model to say so. `kept`: this turn did keep something. A chat reply is
+ * replaced instead (`runChat`).
  */
-export function withoutClaims(result: AskResult): AskResult {
+export function withoutClaims(result: AskResult, kept: boolean): AskResult {
   const { answer, route, status } = result
-  if (
-    status !== "answered" ||
-    route === "chat" ||
-    !(claimsKept(answer, false) || claimsForgotten(answer, false))
-  )
-    return result
-  return {
-    ...result,
-    answer: `${answer}\n\n${CHAT_MEMORY_UNCHANGED}`,
-    memoryNote: CHAT_MEMORY_UNCHANGED,
-  }
+  if (status !== "answered" || route === "chat") return result
+  const own = answer.replace(QUOTED, " ")
+  const note = claimsForgotten(own, false)
+    ? FORGET_ANSWER
+    : !kept && claimsKept(own, false)
+      ? CHAT_MEMORY_UNCHANGED
+      : undefined
+  return note === undefined
+    ? result
+    : { ...result, answer: `${answer}\n\n${note}`, memoryNote: note }
 }

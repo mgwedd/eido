@@ -72,7 +72,7 @@ export function threadPeople(
   )
 }
 
-/** The subjects of the messages in the context pack, bare. */
+/** The subjects of these messages, bare. */
 export function threadSubjects(
   db: DatabaseSync,
   referable: readonly ReferableMessage[]

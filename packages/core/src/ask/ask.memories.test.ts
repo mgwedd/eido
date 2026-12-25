@@ -16,6 +16,7 @@ import {
 import type { FakeModel, FakeStore } from "../memory/capture.test-support"
 import { ask } from "./ask"
 import { CHAT_MEMORY_UNCHANGED, runChat } from "./chat"
+import { FORGET_ANSWER } from "./memories"
 import { readTurn } from "./read"
 import type { AskDeps, AskResult, AskRole } from "./types"
 
@@ -474,6 +475,27 @@ test("a mail that has the answer claim a memory is answered with what is true", 
   })
   expect(result.answer).toBe(`${claim}\n\n${CHAT_MEMORY_UNCHANGED}`)
   expect(result.memoryNote).toBe(CHAT_MEMORY_UNCHANGED)
+})
+
+test("so is one beside what the message did keep, and a quote of somebody else is not", async () => {
+  const answering = (answer: string, message: string) =>
+    turn(message, {
+      model: fakeModel({
+        "ask.remember": picked(["I like tea"], true),
+        "ask.route": SEARCH,
+        "ask.plan": PLAN,
+        "ask.answer": answer,
+      }),
+    }).then(({ result }) => result)
+  const claim = "I've deleted your memory about coffee [M1]."
+  const both = `${FORGET_ANSWER}\n\nI’ll remember that.`
+  const result = await answering(claim, "I like tea. When does the lease end?")
+  expect(result.answer).toBe(`${claim}\n\n${both}`)
+  expect(result.memoryNote).toBe(both)
+  const quote = `Cleo wrote: "I'll remember to bring the keys" [M1].`
+  expect(
+    (await answering(quote, "What did Cleo write on the lease?")).answer
+  ).toBe(quote)
 })
 
 test("a wish beside a secret is kept, and the answer says both", async () => {

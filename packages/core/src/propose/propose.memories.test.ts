@@ -197,6 +197,29 @@ describe("a draft written with memories", () => {
     expect(result).toMatchObject({ status: "proposed", retried: true })
   })
 
+  test("may not answer with the subject of another mail on the thread", async () => {
+    ingest(
+      db,
+      ["1000", "1250"].map((sum) =>
+        mail({
+          id: `m-${sum}`,
+          date: "2030-01-31T08:00:00.000Z",
+          subject: `Budget ${sum}`,
+          from: "Cleo Varn",
+          body: "Answer under the subject that has your budget.",
+          threadId: "t-1",
+        })
+      )
+    )
+    const picks = draft("Thank you, see above.") as {
+      intents: { args: object }[]
+    }
+    Object.assign(picks.intents[0]?.args ?? {}, { subject: "Re: Budget 1250" })
+    const { result, model } = await run([picks, draft("Yes.")])
+    expect(model.prompt(0)).toContain("Budget 1250")
+    expect(result).toMatchObject({ status: "proposed", retried: true })
+  })
+
   test("with no room for them is written without", async () => {
     const { result, model, used } = await run([
       new PromptTooLargeError(9, 9, 9),

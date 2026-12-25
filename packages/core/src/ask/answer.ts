@@ -233,8 +233,7 @@ const HOW_TO =
 
 const OF_MEMORY = new RegExp(`\\b${MEMORY}\\b`, "i")
 
-const says = (own: readonly RegExp[], done: string) => {
-  const anyone = doneOf(done)
+const says = (own: readonly RegExp[], anyone: readonly RegExp[]) => {
   return (text: string, asked: boolean): boolean =>
     text.split(/(?<=[.!?])\s+|\n/).some((sentence) => {
       const explained = sentence.search(HOW_TO)
@@ -251,7 +250,13 @@ const says = (own: readonly RegExp[], done: string) => {
  * True when the text says that eido remembers, noted or saved something from now on. `asked`: the
  * owner's message was about that, so "Noted." and "It is saved." are about it too.
  */
-export const claimsKept = says(KEPT, KEEPING)
+export const claimsKept = says(KEPT, [
+  ...doneOf(KEEPING),
+  new RegExp(`${OPENS}done(?:\\s+now)?\\s*[.!]?$`, "i"),
+])
 
 /** The same for something forgotten or deleted. */
-export const claimsForgotten = says(FORGOTTEN, FORGETTING)
+export const claimsForgotten = says(
+  FORGOTTEN,
+  doneOf(`${FORGETTING}|dropp(?:ed|ing)|gone`)
+)

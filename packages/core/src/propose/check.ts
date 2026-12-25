@@ -52,7 +52,10 @@ export interface CheckContext {
   memories?: {
     used: KnownMemories["memories"]
     shown: Shown
-    /** The subjects of the mails in the prompt, bare. A reply that keeps one says nothing with it. */
+    /**
+     * The subject of the mail that is answered, bare. A reply that keeps it says nothing with it,
+     * and one that picks the subject of another mail may.
+     */
     subjects: ReadonlySet<string>
   }
 }

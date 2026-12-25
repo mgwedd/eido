@@ -630,7 +630,10 @@ export async function proposeIntents(
     people: people.join("\n"),
     material: plainContent([...packParts(pack), ...blocks], ESTIMATE_BOUNDARY),
   }
-  const subjects = threadSubjects(deps.db, referable)
+  const subjects = threadSubjects(
+    deps.db,
+    referable.filter(({ messageSha256 }) => messageSha256 === request.seed)
+  )
   const sources = {
     contextPackId: pack.id,
     documentIds: pack.members.map((m) => m.sha256),
