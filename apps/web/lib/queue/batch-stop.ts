@@ -10,7 +10,7 @@ import {
   type BatchReason,
 } from "@/lib/approval/batch"
 import { signApproval } from "@/lib/approval/sign"
-import { loadQueue } from "@/lib/queue/api"
+import { forgetQueue, loadQueue } from "@/lib/queue/api"
 import { canJoin } from "@/lib/queue/batch"
 import type { PendingIntent } from "@/lib/today"
 
@@ -61,6 +61,8 @@ export async function findStop(
   named: string | undefined,
   why: StopReason
 ): Promise<{ stop?: Stop; waiting?: Waiting }> {
+  // The gate just said that the list is not what it was.
+  forgetQueue()
   const load = await loadQueue()
   if (!load.ok) {
     if (named === undefined) return {}
