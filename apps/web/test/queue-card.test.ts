@@ -415,6 +415,13 @@ describe("card titles", () => {
       { to: ["a@x.invalid", "b@x.invalid", "c@x.invalid"] },
       "Email to a@x.invalid and 2 more",
     ],
+    // Copies counted, as in the row over the card.
+    [
+      "email.reply",
+      { to: ["a@x.invalid"], cc: ["b@x.invalid"], bcc: ["c@x.invalid"] },
+      "Reply to a@x.invalid and 2 more",
+    ],
+    ["email.draft", { cc: ["b@x.invalid"] }, "Draft to b@x.invalid"],
     ["email.label", { messageIds: ["1"] }, "Label 1 message"],
     ["email.archive", { messageIds: ["1", "2"] }, "Archive 2 messages"],
     [

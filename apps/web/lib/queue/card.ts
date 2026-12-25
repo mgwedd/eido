@@ -387,7 +387,12 @@ const fieldName = (args: Args): string =>
 function titleFor(kind: string, args: Args): string {
   const subject = typeof args["subject"] === "string" ? args["subject"] : ""
   const title = typeof args["title"] === "string" ? args["title"] : ""
-  const to = firstOf(args["to"])
+  // Copies counted, as the gate counts them for the row.
+  const to = firstOf(
+    [args["to"], args["cc"], args["bcc"]]
+      .flat()
+      .filter((one) => one !== undefined)
+  )
   switch (kind) {
     case "email.send":
       return to ? `Email to ${to}` : "Email"
