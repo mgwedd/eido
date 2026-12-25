@@ -281,7 +281,7 @@ describe("limits", () => {
 
   it.each([
     ["", [], "lapsed"],
-    [" but not where dates are hidden", ["when" as const], "rejected"],
+    [" but not where dates are hidden", ["when" as const], "pending"],
   ])(
     "invariant: say that a change lapsed as its event began,%s",
     async (_, hide, state) => {

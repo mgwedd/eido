@@ -1858,7 +1858,12 @@ const toldBy = (context: AssistantContext) => {
 /** What waits for the owner, as far as the party may know of it. */
 function waitingFor(context: AssistantContext) {
   expireAllLapsed(context.db, context.now())
-  return pendingByKind(context.db, toldBy(context))
+  return pendingByKind(
+    context.db,
+    context.now(),
+    context.party,
+    toldBy(context)
+  )
 }
 
 const countOf = (waiting: ReturnType<typeof waitingFor>): number =>
