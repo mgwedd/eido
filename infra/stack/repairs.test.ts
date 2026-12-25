@@ -110,17 +110,25 @@ describe("repairsByItself", () => {
     expect(tries()).toBe(3)
   })
 
-  it.each([{ updating: true }, { stopped: true }])(
-    "does nothing at all with %j",
-    async (state) => {
-      const t = setup({}, state)
-      await repairsByItself(
-        () => t.repairs,
-        () => undefined
-      )()
-      expect(t.ran).toEqual([])
-    }
-  )
+  it("does nothing at all while an update runs", async () => {
+    const t = setup({}, { updating: true })
+    await repairsByItself(
+      () => t.repairs,
+      () => undefined
+    )()
+    expect(t.ran).toEqual([])
+  })
+
+  it("removes what an update left also while eido is stopped", async () => {
+    const t = setup({ "clean-old-versions": () => true }, { stopped: true })
+    const log: string[] = []
+    await repairsByItself(
+      () => t.repairs,
+      (line) => log.push(line)
+    )()
+    expect(t.ran).toEqual(["clean-old-versions"])
+    expect(log).toEqual(["repaired: clean-old-versions"])
+  })
 })
 
 describe("startModel", () => {

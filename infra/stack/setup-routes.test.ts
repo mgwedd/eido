@@ -491,14 +491,15 @@ describe("the minute's round", () => {
     expect(t.log.join("\n")).toMatch(/apply-routes failed: .*\/other/)
   })
 
-  it("does nothing for an eido that was stopped", async () => {
-    const t = setup()
+  it("starts nothing for an eido that was stopped, and still removes its old versions", async () => {
+    const t = setup({ oldVersions: true })
     await t.start()
     await main(["stop"], t.w.deps)
     delete t.w.serve.Web
     await t.supervisor.tend()
     expect(t.w.serve.Web).toBeUndefined()
     expect(t.pids()).toEqual({})
+    expect(t.log).toContain("supervisor | repaired: clean-old-versions")
   })
 
   it("starts what crashed, and a press waits for the round to end", async () => {
