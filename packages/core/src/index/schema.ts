@@ -604,7 +604,7 @@ const BUSY_MS = 5_000
  * How long a migration waits for one. A backup reads the whole file and lets nothing be written for
  * as long as that takes, and an update has stopped everything else by then (ADR 0025).
  */
-export const MIGRATION_BUSY_MS = 5 * 60_000
+const MIGRATION_BUSY_MS = 5 * 60_000
 
 /** Runs migrations on an open database with the patience they need, and puts the usual limit back. */
 export function migrating(db: DatabaseSync, work: () => void): void {

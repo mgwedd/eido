@@ -62,11 +62,6 @@ export { payloadHash } from "./internal/canonical"
 export { ASK_TIMEOUT_MS } from "./internal/assistant/answers"
 // The stack supervisor checks an update's signature itself, with the gate's own check (ADR 0025).
 export { verifyControlAssertion } from "./internal/control-assertion"
-export type {
-  ControlAssertionFailure,
-  ControlAssertionResult,
-  ControlCredential,
-} from "./internal/control-assertion"
 // Lists what has no date the party may see last and in no order; core orders what it leaves out by it.
 export { datedFirst } from "./internal/assistant/shown"
 // The trace id the data plane carries per request; the clients above send it as `x-eido-trace`.

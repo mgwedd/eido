@@ -413,9 +413,7 @@ export type {
   RecordOptions,
 } from "./log/record"
 export {
-  RUNNING_COMMIT_ENV,
   TRIAL_ENV,
-  TRIAL_PATH,
   trialCommit,
   trialReply,
   trialRequested,

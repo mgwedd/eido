@@ -18,7 +18,7 @@ import { stopRecord, type StopDeps } from "../stack/supervise.ts"
 const STARTER = "infra/stack/log-pipe.ts"
 
 /** The processes that have one of the files at `paths` open. */
-export async function openedBy(
+async function openedBy(
   exec: Exec,
   paths: readonly string[]
 ): Promise<Listener[]> {

@@ -378,9 +378,10 @@ const isBusy = (error: unknown): boolean =>
 
 /**
  * The runner's lock; undefined while another runner has it. Any other failure, such as a full disk,
- * throws: taken for a runner that is at work, it would leave the update to nobody. A transaction that is never ended holds a lock of the operating system on the
- * file, so it is gone the moment the process is, however it ends: no lock of a dead runner is ever
- * left, and no process number has to be guessed about.
+ * throws: taken for a runner that is at work, it would leave the update to nobody. A transaction
+ * that is never ended holds a lock of the operating system on the file, so it is gone the moment
+ * the process is, however it ends: no lock of a dead runner is ever left, and no process number has
+ * to be guessed about.
  */
 export function takeLock(
   path: string,

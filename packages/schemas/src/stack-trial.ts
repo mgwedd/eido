@@ -7,8 +7,8 @@ import type { StackTrial } from "./generated/types"
 /** `1` makes a start a trial. Only the updater sets it: `stack.env` cannot hold it. */
 export const TRIAL_ENV = "EIDO_TRIAL"
 /** The commit a process was started from; the stack and the updater set it. */
-export const RUNNING_COMMIT_ENV = "EIDO_RUNNING_COMMIT"
-export const TRIAL_PATH = "/trial"
+const RUNNING_COMMIT_ENV = "EIDO_RUNNING_COMMIT"
+const TRIAL_PATH = "/trial"
 
 type Env = Readonly<Record<string, string | undefined>>
 
