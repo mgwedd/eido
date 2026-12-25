@@ -196,8 +196,8 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a name that a mail gave itself says nothing",
   ],
   [
-    "packages/core/src/connectors/mail/auth-results.test.ts",
-    "invariant: a host vouches for an author only with a check that passed for their domain",
+    "packages/core/src/connectors/mail/sender-vouched.test.ts",
+    "invariant: nobody is vouched for",
   ],
   [
     "packages/core/src/routines/crash.test.ts",

@@ -123,6 +123,8 @@ async function withModel(
 interface Material {
   access: AskAccess
   passwords: () => readonly string[]
+  /** Whether the document the step is about was gone, or a newer one was in its place. */
+  gone: () => boolean
 }
 
 /**
@@ -139,6 +141,7 @@ function withoutPasswords(
   )
   const passwords = new Set<string>()
   let given: readonly string[] = []
+  let gone = false
   /** One document with nothing in it that it, or any other that was found, gives away. */
   function viewOf(sha256: string): SourceView {
     const row = stored.get(sha256)
@@ -165,10 +168,9 @@ function withoutPasswords(
         ...(after === undefined ? {} : { after }),
         ...(before === undefined ? {} : { before }),
       })
+      gone = about !== undefined && stored.get(about) === undefined
       const first =
-        about === undefined || stored.get(about) === undefined
-          ? []
-          : [{ sha256: about, score: 0 }]
+        about === undefined || gone ? [] : [{ sha256: about, score: 0 }]
       const hits = [
         ...first,
         ...found.ranked(enough).filter(({ sha256 }) => sha256 !== about),
@@ -186,7 +188,7 @@ function withoutPasswords(
       return { hits, views, spelled: found.terms }
     },
   }
-  return { access, passwords: () => given }
+  return { access, passwords: () => given, gone: () => gone }
 }
 
 /** The answer with its citations numbered in the order of the documents it names. */
@@ -205,7 +207,7 @@ export function runAsk(
   signal: AbortSignal
 ): Promise<StepResult> {
   return withModel(deps, signal, async ({ queue, budgetTokens }) => {
-    const { access, passwords } = withoutPasswords(deps, document)
+    const { access, passwords, gone } = withoutPasswords(deps, document)
     const result = await ask(fillBlanks(step.question, facts), {
       db: deps.db,
       queue,
@@ -216,7 +218,8 @@ export function runAsk(
       access,
       store: deps.store,
     })
-    if (result.status === "refused") return notRun("failed")
+    // An answer about another document would read as one about this.
+    if (result.status === "refused" || gone()) return notRun("failed")
     const answer = withoutSecrets(
       numbered(
         result.answer,

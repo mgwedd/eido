@@ -134,10 +134,17 @@ function opening(
   budgetTokens: number,
   charsPerToken: number
 ): Passage | undefined {
-  const cap = Math.floor((budgetTokens * charsPerToken) / 2)
-  if (body.length <= cap) return undefined
-  const space = body.lastIndexOf(" ", cap)
-  return { start: 0, end: space > 0 ? space : cap }
+  const half = Math.floor(budgetTokens / 2)
+  let end = Math.min(body.length, Math.floor(half * charsPerToken))
+  // A letter of some scripts is a token by itself.
+  for (;;) {
+    const tokens = estimateTokens(body.slice(0, end), charsPerToken)
+    if (tokens <= half) break
+    end = Math.floor((end * half) / tokens)
+  }
+  if (end === body.length) return undefined
+  const space = body.lastIndexOf(" ", end)
+  return { start: 0, end: space > end / 2 ? space : end }
 }
 
 interface Chosen {
