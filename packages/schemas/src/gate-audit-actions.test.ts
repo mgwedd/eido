@@ -15,6 +15,7 @@ describe("gateAuditActionLabel", () => {
     ["mail.read.flags", "Read the unread marks in Proton Mail"],
     ["egress_allowed", "Fetched data from a connected service"],
     ["audit.access.document_open", "Viewed document"],
+    ["outage.mac_asleep", "eido was away while the Mac was asleep"],
   ])("says what %s means", (action, label) => {
     expect(gateAuditActionLabel(action)).toBe(label)
   })
@@ -44,6 +45,9 @@ describe("gateAuditActionLabel", () => {
   test("takes the closest family, not the shorter one it also starts with", () => {
     expect(gateAuditActionLabel("assistant.tool_call.withheld.sensitive")).toBe(
       "Kept something private from Claude"
+    )
+    expect(gateAuditActionLabel("assistant.looked.changes")).toBe(
+      "Claude asked what changed since it last looked"
     )
     expect(gateAuditActionLabel("assistant.tool_call.something_new")).toBe(
       "Claude asked for something"

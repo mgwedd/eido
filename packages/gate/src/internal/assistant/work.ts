@@ -27,12 +27,15 @@ export class WorkUnavailable extends Error {
   }
 }
 
+type AskOptions = { timeoutMs?: number; unlessAway?: true }
+
 export type AssistantWork = {
   /**
    * Queues a job for core and resolves with core's answer body, unchecked. `timeoutMs` replaces
    * the channel's answer timeout for this job (a local-model answer takes longer than a count).
+   * `unlessAway` fails the job at once when core has not asked for work lately.
    */
-  ask: (job: WorkJob, options?: { timeoutMs?: number }) => Promise<unknown>
+  ask: (job: WorkJob, options?: AskOptions) => Promise<unknown>
   /** The data-plane routes; `undefined` for any other path. */
   route: (request: GateRequest) => Promise<Reply> | Reply | undefined
   /** Fails every pending job and answers every waiting poll; later jobs fail at once. */
@@ -51,22 +54,44 @@ export type WorkOptions = {
   answerTimeoutMs?: number
 }
 
-/** Jobs waiting at once; a remote client cannot queue more than this. */
-export const MAX_PENDING = 8
+/**
+ * Core asks for work again as soon as a poll is answered, and within five seconds when one failed.
+ * One that has not for this long is not running.
+ */
+export const AWAY_AFTER_MS = 10_000
+
+/**
+ * Jobs waiting at once; a remote client cannot queue more than this. It leaves room for what the
+ * tools may ask together: two questions, two looks, the three texts jobs of a catch-up call, and
+ * the short jobs beside them.
+ */
+export const MAX_PENDING = 12
 /**
  * Ask jobs waiting at once. Each holds the local model for up to a minute, so a remote client's
  * questions cannot fill MAX_PENDING and starve the quicker jobs.
  */
 export const MAX_PENDING_ASKS = 2
+/**
+ * Changes jobs waiting at once. Each can have the local model judge many items, so they cannot
+ * hold it from everything else either.
+ */
+export const MAX_PENDING_CHANGES = 2
+/** The most of one kind that may wait, and what one more is told. */
+const MOST_WAITING: Partial<Record<WorkJob["kind"], [number, string]>> = {
+  ask: [MAX_PENDING_ASKS, "too many questions wait"],
+  changes: [MAX_PENDING_CHANGES, "too many catch-up requests wait"],
+}
 /** Jobs handed to core in one poll answer (the poll schema's maxItems). */
 export const MAX_PER_POLL = 4
 /** Core's answer body is aggregates and short subjects; anything larger is refused unread. */
 export const MAX_ANSWER_BYTES = 64 * 1024
 /**
- * The answer that holds the text of up to 20 items, which only the gate reads. It fits the longest
- * answer the schema allows: about 57,000 characters an item, each at most six bytes as JSON.
+ * The answers that hold many items, which only the gate reads: the text of up to 20, or what
+ * changed, where a to-do comes whole. It fits the longest texts answer the schema allows: about
+ * 57,000 characters an item, each at most six bytes as JSON.
  */
 export const MAX_TEXTS_BYTES = 8 * 1024 * 1024
+const LONG_ANSWERS: readonly WorkJob["kind"][] = ["look_texts", "changes"]
 
 export type WorkAccess = NonNullable<GateAssistantWorkPoll["access"]>
 
@@ -136,6 +161,8 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
   /** The rules each poller last heard, as text. */
   const heard = new Map<string, string>()
   let stopped = false
+  /** When core last asked for work, or this channel opened. */
+  let heardAt = Date.now()
 
   function wake(): void {
     for (const waiter of [...waiters]) waiter()
@@ -178,20 +205,22 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     return entry
   }
 
-  function ask(
-    job: WorkJob,
-    jobOptions: { timeoutMs?: number } = {}
-  ): Promise<unknown> {
+  const away = (): boolean =>
+    waiters.size === 0 && Date.now() - heardAt > AWAY_AFTER_MS
+
+  function ask(job: WorkJob, jobOptions: AskOptions = {}): Promise<unknown> {
     if (stopped)
       return Promise.reject(new WorkUnavailable("the gate is stopping"))
+    if (jobOptions.unlessAway === true && away())
+      return Promise.reject(new WorkUnavailable("core is away"))
     if (pending.size >= MAX_PENDING)
       return Promise.reject(new WorkUnavailable("too many requests wait"))
+    const [most, tooMany] = MOST_WAITING[job.kind] ?? [MAX_PENDING, ""]
     if (
-      job.kind === "ask" &&
-      [...pending.values()].filter((entry) => entry.job.kind === "ask")
-        .length >= MAX_PENDING_ASKS
+      [...pending.values()].filter((entry) => entry.job.kind === job.kind)
+        .length >= most
     )
-      return Promise.reject(new WorkUnavailable("too many questions wait"))
+      return Promise.reject(new WorkUnavailable(tooMany))
     return new Promise((resolve, reject) => {
       const id = randomUUID()
       const timer = setTimeout(() => {
@@ -206,6 +235,7 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     // A function, so the check after the wait reads the state then, not the narrowed one.
     const over = (): boolean => stopped || closed?.aborted === true
     if (over()) return NO_JOBS
+    heardAt = Date.now()
     const access = accessNow()
     const ready = take(poller)
     // A core that just started, or that rules changed for, hears them now and not after the wait.
@@ -215,6 +245,7 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
       const done = (): void => {
         clearTimeout(timer)
         waiters.delete(done)
+        heardAt = Date.now()
         closed?.removeEventListener("abort", done)
         resolve()
       }
@@ -229,8 +260,9 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
   async function answer(request: GateRequest, id: string): Promise<Reply> {
     const entry = pending.get(id)
     if (entry === undefined || entry.handedTo === null) return NOT_FOUND
-    const most =
-      entry.job.kind === "look_texts" ? MAX_TEXTS_BYTES : MAX_ANSWER_BYTES
+    const most = LONG_ANSWERS.includes(entry.job.kind)
+      ? MAX_TEXTS_BYTES
+      : MAX_ANSWER_BYTES
     const body = await request.body(most)
     if (!body.ok || Buffer.byteLength(body.text) > most)
       return apiError(413, "invalid_request", "answer too large")
