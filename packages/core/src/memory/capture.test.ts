@@ -335,6 +335,9 @@ test("the longest message that counts as typed is read quickly for cues", async 
     "my a ",
     "please ",
     "no, ",
+    "remember that I am a twin and ",
+    "remember my code is 4821. ",
+    "a, ",
     "it. ",
     "keep ",
     "put a first ",
@@ -346,53 +349,80 @@ test("the longest message that counts as typed is read quickly for cues", async 
 
 describe("what is left of a message for a text to somebody else", () => {
   const DRAFT = "Draft a reply to Cleo about the lease"
+  const TWIN = "Remember that I am a twin."
+  const real = (message: string, kept: string[] = []) =>
+    createRemember({ store: fakeStore(), memoryText: realMemoryText })(
+      message,
+      fakeModel({ "ask.remember": picked(kept) }).queue
+    )
+
+  // Whatever the model picks: what is taken out is for code to say.
   test.each([
+    [`${TWIN} ${DRAFT}`, DRAFT],
+    [`Remember that I am a twin and ${DRAFT}`, DRAFT],
+    [`Remember  that I am\ta twin. ${DRAFT}`, DRAFT],
+    [`${TWIN}\u0085${DRAFT}`, DRAFT],
+    [`${TWIN} ${DRAFT}. ${TWIN}`, `${DRAFT}.`],
+    [`${DRAFT}. Also, remember that I am a twin.`, `${DRAFT}.`],
     [
-      `Remember that I am getting divorced. ${DRAFT}`,
-      ["I am getting divorced"],
+      `Please remember that my sister is\nDana, and that I have two kids.\n${DRAFT}`,
+      DRAFT,
+    ],
+    [`Remember that my sister is Dana and I have two kids. ${DRAFT}`, DRAFT],
+    [`I am getting divorced. Remember that. ${DRAFT}`, DRAFT],
+    [`${TWIN} Text my mom happy birthday`, "Text my mom happy birthday"],
+    [`Remember I am a twin, and email Cleo hello`, "email Cleo hello"],
+    [`${TWIN} I need a reply to Cleo`, "I need a reply to Cleo"],
+    [`${TWIN} ${DRAFT}:\n> When?`, `${DRAFT}:\n> When?`],
+    // Who is meant stays known.
+    [
+      "Remember that my landlord is Cleo. Draft a reply to her",
+      "Draft a reply to her (Cleo)",
     ],
     [
-      `Remember that I am getting divorced and ${DRAFT}`,
-      ["I am getting divorced"],
+      "Remember that Dana is my sister and write her a birthday card",
+      "write her (Dana) a birthday card",
     ],
     [
-      `Please remember that my sister is\n Dana, and that I have two kids.\n${DRAFT}`,
-      ["my sister is Dana"],
+      "Remember that my sister is pregnant. Write her a card for Friday",
+      "Write her (my sister) a card for Friday",
     ],
-    [
-      `Remember that my sister is Dana and that I have two kids and that I ski, and ${DRAFT}`,
-      ["my sister is Dana"],
-    ],
-    [`Remember my alarm code is 4821. ${DRAFT}`, []],
-    [`Remember my alarm code is 4821 and ${DRAFT}`, []],
-    [`Remember  that I am\ta twin. ${DRAFT}`, ["I am a twin"]],
-  ])("%j", async (message, kept) => {
-    const { captured } = await say(message, picked(kept))
-    expect(captured?.rest).toBe(DRAFT)
+  ])("%j", async (message, rest) => {
+    expect((await real(message, ["I am a twin"]))?.rest).toBe(rest)
+    const bare = await real(message)
+    expect(bare?.rest).toBe(rest)
+    expect(bare?.only).toBe(false)
+    expect(askedUntyped(message, realMemoryText)?.rest).toBe(rest)
   })
 
-  test("a request that comes first loses what follows it", async () => {
-    const { captured } = await say(
-      `${DRAFT}. Also, remember that I hate lawyers.`,
-      picked(["I hate lawyers"])
-    )
-    expect(captured?.rest?.startsWith(DRAFT)).toBe(true)
-    expect(captured?.rest).not.toMatch(/lawyers|remember/u)
+  test.each([
+    [`Remember my alarm code is 4821. ${DRAFT}`, DRAFT],
+    [`My alarm code is 4821. ${DRAFT}`, DRAFT],
+    [`Remember my alarm code is 4821 and ${DRAFT}`, DRAFT],
+    [`${DRAFT} and remember my alarm code is 4821`, DRAFT],
+    [
+      `Remember that my password is hunter2. Actually it is hunter3. ${DRAFT}`,
+      DRAFT,
+    ],
+    [`Remember my password. It is hunter2. ${DRAFT}`, DRAFT],
+  ])("and no secret that is not kept: %j", async (message, rest) => {
+    const captured = await real(message)
+    expect(captured).toMatchObject({ refused: "secret", only: false, rest })
   })
 
   test.each([
     // Said for the request itself.
-    [`I am vegan. ${DRAFT}`, "I am vegan"],
-    // Nothing else is asked, so all of it goes on.
-    ["Remember I have guests on Fridays, find me a restaurant", undefined],
-    ["Remember that I am a twin.", "I am a twin"],
-  ])("%j stays whole", async (message, kept) => {
-    const { captured } = await say(
-      message,
-      picked([kept ?? message.replace("Remember ", "")])
-    )
-    expect(captured).toBeDefined()
-    expect(captured).not.toHaveProperty("rest")
+    `I am vegan. ${DRAFT}`,
+    "Remember that I am vegan so draft a mail to the hotel about it",
+    "I like Bo so write him a card, and note that I hate rhymes",
+    // Nothing else is asked.
+    "Remember that I am a twin.",
+    "Remember that I like tea, coffee and long walks. It is great!",
+    // Something to do, and not to keep.
+    `Remember I have to call Cleo. ${DRAFT}`,
+  ])("%j stays whole", async (message) => {
+    const captured = await real(message, ["I am vegan"])
+    expect(captured ?? {}).not.toHaveProperty("rest")
   })
 })
 
@@ -986,16 +1016,30 @@ test("only an outright request counts as one", () => {
   expect(asksToRemember(`Read this: ${TRAP}`)).toBe(false)
 })
 
-test.each([
+test.each<[string, boolean, string?]>([
   ["Remember that I like tea", true],
-  ["Remember that I like tea. When does the lease end?", false],
+  [
+    "Remember that I like tea. When does the lease end?",
+    false,
+    "When does the lease end?",
+  ],
   ["Remember that I have to call Cleo", false],
   ["Remember that I like tea\n\nHello Bo", false],
-])("an outright request nobody saw typed: %j", (message, only) => {
-  expect(askedUntyped(message)).toEqual({
-    remembered: [],
-    refused: "untyped",
-    only,
-  })
-  expect(askedUntyped("I like tea")).toBeUndefined()
+])(
+  "an outright request nobody saw typed: %j",
+  (message, only, rest?: string) => {
+    expect(askedUntyped(message, memoryText)).toEqual({
+      remembered: [],
+      refused: "untyped",
+      only,
+      ...(rest === undefined ? {} : { rest }),
+    })
+    expect(askedUntyped("I like tea", memoryText)).toBeUndefined()
+  }
+)
+
+test("a line that begins with a long run of spaces is read at once", async () => {
+  const started = performance.now()
+  await say(`When does the lease end?\n${" ".repeat(1_900)}x`, picked([]))
+  expect(performance.now() - started).toBeLessThan(1_000)
 })

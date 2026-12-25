@@ -584,6 +584,22 @@ test.each([
   }
 )
 
+test("a text that only the rest of a message asks for is written without the other memories", async () => {
+  const model = fakeModel({
+    "ask.remember": picked(["I am getting divorced"]),
+    "ask.route": { topic: "general", route: "chat" },
+    "ask.chat": "Happy birthday!",
+  })
+  await turn(
+    "Remember that I am getting divorced. Text my mom happy birthday",
+    { model, store: fakeStore(["I take the train", "Keep my mails short"]) }
+  )
+  const written = model.requests.filter(({ kind }) => kind === "ask.chat")
+  const prompt = written.map(promptOf).join()
+  expect(prompt).toContain("Keep my mails short")
+  expect(prompt).not.toMatch(/divorced|the train/u)
+})
+
 test("a list of what is remembered stands, also when it says that it was noted", async () => {
   const list = "Here is what I've noted:\n- You like tea"
   const { result } = await turn("What do you remember about me?", {

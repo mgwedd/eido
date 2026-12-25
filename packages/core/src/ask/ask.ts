@@ -27,6 +27,7 @@ import {
 import type { MemoryBlock, PromptMemories } from "../memory/prompt"
 import { askedUntyped, asksToRemember } from "../memory/capture"
 import { stillKnown } from "../memory/known"
+import { memoryText } from "../memory/text"
 import { wantsText, wishesOf } from "../memory/wishes"
 import type { Captured } from "../memory/types"
 import type { Turn } from "../conversation/types"
@@ -737,7 +738,7 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   try {
     const { rest } = captured
     // A text for somebody else is written without what the owner only told eido beside it.
-    const asked = rest !== undefined && wantsText(question) ? rest : question
+    const asked = rest !== undefined && wantsText(rest) ? rest : question
     const answered = await answerTurn(asked, {
       ...deps,
       // The question says a memory, new or known, or what is not kept: no step goes to a vendor.
@@ -779,7 +780,7 @@ async function capture(
 ): Promise<Captured | "forget" | undefined> {
   if (memory.spoken === true) return undefined
   if (asksToForget(question, memory.known())) return "forget"
-  if (memory.remember === undefined) return askedUntyped(question)
+  if (memory.remember === undefined) return askedUntyped(question, memoryText)
   // A request to set a password or a key is answered by code and never reaches the model.
   if (
     deps.settings !== undefined &&

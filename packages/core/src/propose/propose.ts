@@ -764,7 +764,12 @@ export async function proposeIntents(
           return {
             intents: [...stored.values()],
             retried,
-            limited: limited + kept.length - index,
+            limited:
+              limited +
+              failures.length +
+              kept
+                .slice(index)
+                .filter((left) => !stored.has(JSON.stringify(left))).length,
             status: "proposed",
           }
         }

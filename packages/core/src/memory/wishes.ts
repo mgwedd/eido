@@ -225,20 +225,42 @@ const isShort = (text: string): boolean => text.length <= MOST_CHARS
 const TELLS_SOMEBODY =
   /^(?:(?:please|can you|could you|eido|now|and|then)[\s,]+)*(?:(?:e-?mail|mail|text|message|tell|ask|send|answer|invite|notify|inform|remind|congratulate|wish|forward|introduce|decline|say)\b(?! me\b)|let (?!me\b|us\b)(?:\S+ ){1,3}know\b|(?:make|fix|shorten|improve|polish)\b)|\b(?:should|do|can|could) i (?:tell|text|answer|word|say)\b/iu
 
-/** "A nice line to Bo", "something short for Bo", "how do I answer Bo": somebody by name. */
-const TO_A_NAME =
-  /\b(?:(?:[Ll]ines?|[Ww]ords?|[Ss]entences?|[Ss]omething|[Aa]nswers?|[Ww]ishes)\b[^.!?\n]{0,30}\b(?:to|for)|(?:do|can|should|could|would) (?:I|i|we) (?:answer|tell|ask|thank|invite|congratulate|refuse)) (?:my|our|\p{Lu}\p{Ll})/u
+/** Somebody by name, and not a day or a month. */
+const A_NAME =
+  "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|(?:Janu|Febru)ary|March|April|May|June|July|August|(?:Septem|Octo|Novem|Decem)ber|Christmas|Easter|New Year)\\p{Lu}\\p{Ll}"
+/** "A nice line to Bo", "something short for Bo", "how do I answer Bo". */
+const TO_A_NAME = new RegExp(
+  [
+    `\\b(?:[Ll]ines?|[Ww]ords?|[Ss]entences?|[Aa]nswers?|[Ww]ishes)\\b[^.!?\\n]{0,30}\\b(?:to|for) (?:my|our|${A_NAME})`,
+    `\\b[Ss]omething\\b[^.!?\\n]{0,30}\\b(?:to|for) ${A_NAME}`,
+    `\\b(?:do|can|should|could|would) (?:I|i|we) (?:answer|tell|ask|thank|invite|congratulate|refuse|send) (?:my|our|${A_NAME})`,
+    `\\bto send (?:to )?${A_NAME}`,
+  ].join("|"),
+  "u"
+)
+
+const TEXT_WORDS = new RegExp(
+  `\\b(?:${[
+    "writ(?:e|ing)|draft|compos(?:e|ing)|repl(?:y|ies|ying)|respon(?:d|se|ding)|rewrit\\w*|(?:re)?phrase|translate|proofread",
+    "toast|speech|poem|story|caption|apology|apologi[sz]e|letter|(?:e?-?mail|message|text|note) (?:to|for)",
+    "(?:anniversary|birthday|christmas|condolence|farewell|get[- ]well|greetings?|holiday|sympathy|thank[- ]you|wedding|welcome) cards?|cards? (?:to|for)",
+    "say to|tell \\w+ that|thank(?! you)|help me (?:answer|tell|say|ask|explain|decline|turn down)",
+    "(?:i|we) (?:can|could|should) send|give (?!me\\b|us\\b)\\S+ (?:an?|the|my) (?:answer|word|excuse|update|heads[- ]up)",
+    "(?:put|word|break) (?:it|this|that) (?:to|in words|into words|better|differently|kindly|nicely|politely)|break the news",
+  ].join("|")})\\b`,
+  "iu"
+)
 
 /**
  * Whether the owner asks for a text that somebody else is to read. It is broad: a question about
  * such a text is then answered without the other memories, which it hardly ever needs.
  */
 export const wantsText = (question: string): boolean =>
-  TELLS_SOMEBODY.test(question) ||
-  /\b(?:writ(?:e|ing)|draft|compos(?:e|ing)|repl(?:y|ies|ying)|respon(?:d|se|ding)|rewrit\w*|(?:re)?phrase|translate|proofread|toast|speech|poem|story|caption|apology|apologi[sz]e|say to|tell \w+ that|thank(?! you)|card|letter|(?:e?-?mail|message|text|note) (?:to|for)|help me (?:answer|tell|say|ask|explain|decline|turn down)|(?:can|could|should|to) (?:i |we )?send|(?:put|word|break) (?:it|this|that)|give \S+ (?:an?|the|my) (?:answer|word|excuse|update|heads[- ]up))\b/iu.test(
-    question
-  ) ||
-  TO_A_NAME.test(question)
+  TEXT_WORDS.test(question) ||
+  TO_A_NAME.test(question) ||
+  question
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .some((sentence) => TELLS_SOMEBODY.test(sentence.trimStart()))
 
 /** The memories that a text for somebody else may be written with. */
 export const wishesOf = ({ memories }: KnownMemories): KnownMemories => ({

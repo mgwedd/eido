@@ -488,8 +488,11 @@ export function MemoriesView({ size = "full" }: { size?: ThingSize }) {
     return null
   }
 
-  /** Draws a memory that got other words as it is now, and resolves to those, if it is there. */
-  async function redraw(id: string): Promise<string | undefined> {
+  /**
+   * Draws a memory that got other words as it is now, and resolves to those, to null when it is
+   * gone by now, or to nothing when the list could not be read.
+   */
+  async function redraw(id: string): Promise<string | null | undefined> {
     const next = await loadMemories()
     if (next.status !== "ready") return undefined
     const now = next.list.memories.find((memory) => memory.id === id)
@@ -497,21 +500,19 @@ export function MemoriesView({ size = "full" }: { size?: ThingSize }) {
       change((current) =>
         current.map((memory) => (memory.id === id ? now : memory))
       )
-    return now?.text
+    return now?.text ?? null
   }
 
   async function save(old: Memory, text: string): Promise<string | null> {
     const { id } = old
     setSaid("Saving…")
     const result = await changeMemory(old, text)
-    if (result.status === "changed") {
+    const now = result.status === "changed" ? await redraw(id) : undefined
+    if (typeof now === "string") {
       setSaid("")
-      const now = await redraw(id)
-      return now === undefined
-        ? problemOf(result, most)
-        : `It changed since, to “${now}”. Save again to replace that.`
+      return `It changed since, to “${now}”. Save again to replace that.`
     }
-    if (result.status === "gone") {
+    if (result.status === "gone" || now === null) {
       leaveHole(id, text.trim(), true)
       setEditor(id, false)
       return null
@@ -531,11 +532,11 @@ export function MemoriesView({ size = "full" }: { size?: ThingSize }) {
 
   async function remove(memory: Memory): Promise<string | null> {
     const result = await deleteMemory(memory)
-    if (result === "changed" && (await redraw(memory.id)) !== undefined)
-      return OTHER_WORDS
-    if (result === "failed" || result === "changed")
+    const now = result === "changed" ? await redraw(memory.id) : undefined
+    if (typeof now === "string") return OTHER_WORDS
+    if (result === "failed" || (result === "changed" && now === undefined))
       return "Not deleted. Try again."
-    leaveHole(memory.id, memory.text, result === "gone")
+    leaveHole(memory.id, memory.text, result !== "deleted")
     return null
   }
 

@@ -1,6 +1,7 @@
 import type { AskRemembered } from "@eido/schemas"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import type { InferenceRequest } from "../inference/types"
+import { wantsText } from "./wishes"
 import { meaningfulWords } from "./words"
 import type { MemoryText } from "./text"
 import type {
@@ -248,6 +249,8 @@ interface Typed {
   own: string
   /** Whether the message says anything after them. */
   more: boolean
+  /** What comes after them: somebody else's text, or the owner's own. */
+  tail: string
   /** The message ends like a mail, so none of it may be the owner's. */
   signed: boolean
 }
@@ -273,8 +276,8 @@ function typedPart(message: string): Typed {
     quotationsOf(head).other?.end ?? head.length,
     colonEnd(head)
   )
-  const signed = endsLikeMail(whole)
-  if (end > MAX_OWN_WORDS) return { own: "", more: true, signed }
+  const signed = endsLikeMail(withoutRuns(whole))
+  if (end > MAX_OWN_WORDS) return { own: "", more: true, tail: whole, signed }
   return {
     own: head
       .slice(0, end)
@@ -282,6 +285,7 @@ function typedPart(message: string): Typed {
       .replace(/ ?\n ?/gu, "\n")
       .trim(),
     more: /[\p{L}\p{N}]/u.test(whole.slice(end)),
+    tail: whole.slice(end),
     signed,
   }
 }
@@ -306,7 +310,7 @@ function sentencesOf(text: string): Span[] {
     if (lead !== -1) spans.push({ start: start + lead, end })
     start = end
   }
-  for (const stop of text.matchAll(/[.!?]+(?=\s|$)|\n/gu)) {
+  for (const stop of text.matchAll(/(?<![.!?])[.!?]+(?=\s|$)|\n/gu)) {
     if (stop[0] === "." && ABBREVIATION.test(text.slice(0, stop.index)))
       continue
     close(stop.index + stop[0].length)
@@ -697,11 +701,11 @@ const GOES_ON =
 function withoutSecrets(
   own: string,
   memoryText: RememberDeps["memoryText"]
-): { own: string; refused: boolean; more: boolean; told: string[] } {
-  const sentences = sentencesOf(own).map(({ start, end }) => {
-    const text = own.slice(start, end).trim()
+): { own: string; refused: boolean; more: boolean; told: Span[] } {
+  const sentences = sentencesOf(own).map((span) => {
+    const text = own.slice(span.start, span.end).trim()
     const secret = isSecret(text, memoryText)
-    return { text, secret, names: secret || NAMES_SECRET.test(text) }
+    return { span, text, secret, names: secret || NAMES_SECRET.test(text) }
   })
   const first = sentences.findIndex(({ secret }) => secret)
   const named = sentences.findIndex(({ names }) => names)
@@ -722,9 +726,11 @@ function withoutSecrets(
     return { own, refused: false, more: false, told: [] }
   return {
     own: clean,
-    told: sentences
-      .filter(({ text, secret }) => secret && isKeepRequest(text))
-      .map(({ text }) => upToSecret(text, memoryText)),
+    // All of them when what is left makes a secret together.
+    told: (clean === ""
+      ? sentences
+      : sentences.filter((s) => !open.includes(s))
+    ).map(({ span }) => span),
     refused: sentences.some(
       ({ text, secret }) =>
         (secret && isCue(text)) || (clean === "" && isKeepRequest(text))
@@ -737,76 +743,141 @@ function withoutSecrets(
   }
 }
 
-/** "Remember my code is 4821" of "Remember my code is 4821 and draft a reply to Cleo". */
-function upToSecret(
-  sentence: string,
-  memoryText: RememberDeps["memoryText"]
-): string {
-  for (const { index } of sentence.matchAll(
-    /[,;–—]\s|\s(?:and|so|then|but)\s/giu
-  )) {
-    const [before, after] = [sentence.slice(0, index), sentence.slice(index)]
-    if (isSecret(before, memoryText))
-      return isSecret(after, memoryText) || GOES_ON.test(after)
-        ? sentence
-        : before
-  }
-  return sentence
-}
-
-/** "Please remember that" right before what is to be kept, also further on in its sentence. */
-const KEEP_BEFORE = new RegExp(
-  `(?:^|[,;–—]\\s*|\\b(?:and|also|but)\\s+)${LEAD}${KEEP_VERB}(?:\\s+(?:that|this|the following))?[\\s:,–—-]*$`,
+/** Where a sentence may go on with something else. */
+const CLAUSE_END = /[,;–—]\s|\s(?:and|so|then|but)\s/giu
+const JOINS =
+  /^[\s,;–—]*(?:(?:and|so|then|but|also)(?![\p{L}\p{N}\p{M}'’-])[\s,]*)*/iu
+/** What is said of somebody, and not asked for. */
+const SAYS =
+  /^(?:i|i['’]\p{L}+|my|we|we['’]\p{L}+|our|he|she|they|it|his|her|their|its|that|this|those|these|not|never|always|no)(?![\p{L}\p{N}\p{M}-])/iu
+const NEEDS = /^(?:i|we)(?:['’]d| would)? (?:need|want|like)\b/iu
+const DOES = new RegExp(
+  `^${LEAD}(?:add|archive|book|call|cancel|change|check|compare|create|delete|explain|file|find|get|give|help|list|look|make|mark|move|open|order|plan|pull|put|read|remind|reschedule|schedule|search|set|show|start|suggest|summari[sz]e|tell|turn|update)\\b`,
   "iu"
 )
+/** Whether a clause asks eido for something besides remembering. */
+const isRequest = (clause: string): boolean =>
+  !isKeepRequest(clause) &&
+  (SAYS.test(clause)
+    ? NEEDS.test(clause) && wantsText(clause)
+    : wantsText(clause) || isQuestion(clause) || DOES.test(clause))
 
-/** ", and that I have two kids", which goes on with "remember that my sister is Dana". */
-const AND_THAT =
-  /^[\s,;]*(?:and|also|but)\s+that\s.*?(?=[,;–—]|\s(?:and|so|then|but)\s|$)/isu
+/** "…, and remember my code is 4821", after a request. */
+const KEEP_AFTER = new RegExp(
+  `(?:[,;–—]\\s*|\\s)(?:(?:and|also|but)\\s+)*(?:please\\s+)?${KEEP_VERB}\\b`,
+  "iu"
+)
+/** "Remember that", about what was said just before. */
+const KEEP_BARE = new RegExp(
+  `^${LEAD}${KEEP_VERB}(?:\\s+(?:that|this|it))?(?:,?\\s+please)?[\\s.!]*$`,
+  "iu"
+)
+/** "So draft a mail about it": the request needs what comes before it. */
+const ABOUT_IT =
+  /\b(?:about|because of|for|with) (?:it|that|this)(?=[\s.,!?]*$)/iu
 
-/** The words of `own` that only ask for these spans to be kept: "Remember that I am a twin". */
-const keepRequests = (own: string, spans: readonly Span[]): string[] =>
-  spans.flatMap((span) => {
-    const at = (place: number) =>
-      sentencesOf(own).find(({ start, end }) => start <= place && place < end)
-    const sentence = at(span.start)
-    if (sentence === undefined) return []
-    const last = at(span.end - 1)?.end ?? span.end
-    const asked = isKeepRequest(own.slice(sentence.start, sentence.end))
-      ? 0
-      : own.slice(sentence.start, span.start).search(KEEP_BEFORE)
-    if (asked === -1) return []
-    let end = span.end
-    for (;;) {
-      const more = AND_THAT.exec(own.slice(end, last))?.[0].length ?? 0
-      if (more === 0) break
-      end += more
-    }
-    return [own.slice(sentence.start + asked, end)]
-  })
-
-/** `message` without these words of it, or nothing when no request is left. */
-function restOf(message: string, told: readonly string[]): { rest?: string } {
-  let rest = message.normalize("NFC")
-  // The longest first: a shorter one may stand in it.
-  for (const words of [...told].sort((a, b) => b.length - a.length)) {
-    const found = new RegExp(
-      words
-        .trim()
-        .split(/\s+/u)
-        .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&"))
-        .join("\\s+"),
-      "u"
-    ).exec(rest)
-    if (found === null) continue
-    const after = rest
-      .slice(found.index + found[0].length)
-      .replace(/^[ \t.,;:!–—-]*(?:(?:and|then|also|so|but)\b[ \t,]*)*/iu, "")
-    rest = rest.slice(0, found.index) + after
+/**
+ * The part of a sentence that is only told to eido, when it was asked to remember it or when it
+ * holds a secret. A request in the same sentence is no part of it.
+ */
+function toldPart(
+  text: string,
+  secret: boolean,
+  hasSecret: (text: string) => boolean
+): Span | undefined {
+  const all = { start: 0, end: text.length }
+  if (secret && !isKeepRequest(text)) {
+    const at = text.search(KEEP_AFTER)
+    if (at > 0 && isRequest(text.slice(0, at)) && !hasSecret(text.slice(0, at)))
+      return { start: at, end: text.length }
+    // The secret is what the owner wants written.
+    if (isRequest(text)) return undefined
   }
-  return told.length === 0 || isDone(besides(rest, []))
-    ? {}
-    : { rest: rest.trim() }
+  for (const { index } of text.matchAll(CLAUSE_END)) {
+    const after = text.slice(index).replace(JOINS, "")
+    if (index === 0 || !isRequest(after)) continue
+    if (hasSecret(after)) return all
+    return !secret && ABOUT_IT.test(after)
+      ? undefined
+      : { start: 0, end: text.length - after.length }
+  }
+  return all
+}
+
+/** Who "her" or "him" is, by the words that were taken out before it. */
+const NAMED =
+  /(?<=\S\s|^)(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Remember|Please|Note)\p{Lu}[\p{Ll}\p{M}]+/u
+const RELATED =
+  /\bmy [\p{L}-]+(?: [\p{L}-]+)?(?= (?:is|was|has|had|likes?|loves?|hates?|lives?|works?|needs?|wants?)\b)/iu
+function withWho(rest: string, told: string): string {
+  const at = rest.search(/\b(?:her|him)\b/iu)
+  if (at === -1 || /(?<=\s)\p{Lu}[\p{Ll}\p{M}]/u.test(rest.slice(0, at)))
+    return rest
+  const who = NAMED.exec(told)?.[0] ?? RELATED.exec(told)?.[0]
+  return who === undefined
+    ? rest
+    : `${rest.slice(0, at + 3)} (${who})${rest.slice(at + 3)}`
+}
+
+/**
+ * What a text for somebody else is written from: the message without what the owner only asks to
+ * be remembered, and without a secret that is not kept. Nothing when no request, or all of it, is left.
+ */
+function restOf(
+  { own, tail }: Pick<Typed, "own" | "tail">,
+  secrets: readonly Span[],
+  memoryText: RememberDeps["memoryText"],
+  keeps = true
+): { rest?: string } {
+  const hasSecret = (text: string) => isSecret(text, memoryText)
+  const sentences = sentencesOf(own)
+  const told: Span[] = []
+  /** Whether the next line may go on with what was told: nothing ended the one before. */
+  let goesOn = false
+  for (const [index, { start, end }] of sentences.entries()) {
+    const text = own.slice(start, end)
+    const secret = secrets.some((span) => span.start === start)
+    const before = sentences[index - 1]
+    if (keeps && KEEP_BARE.test(text)) {
+      told.push({ start, end })
+      if (
+        before !== undefined &&
+        !isRequest(own.slice(before.start, before.end))
+      )
+        told.push(before)
+      goesOn = false
+    } else if (
+      secret ||
+      (keeps && isKeepRequest(text)) ||
+      (goesOn && !isRequest(text))
+    ) {
+      const part = toldPart(text, secret, hasSecret)
+      if (part !== undefined)
+        told.push({ start: start + part.start, end: start + part.end })
+      goesOn = part?.end === text.length && !/[.!?]\s*$/u.test(text)
+    } else goesOn = false
+  }
+  if (told.length === 0) return {}
+  let left = ""
+  let at = 0
+  for (const { start, end } of told.sort((a, b) => a.start - b.start)) {
+    left += own.slice(at, Math.max(at, start))
+    at = Math.max(at, end)
+  }
+  left += own.slice(at)
+  const rest = `${left.trim()}${/^\s/u.test(tail) ? "" : " "}${tail}`.trim()
+  if (
+    !sentencesOf(rest).some(({ start, end }) =>
+      isRequest(rest.slice(start, end))
+    )
+  )
+    return {}
+  return {
+    rest: withWho(
+      rest,
+      told.map(({ start, end }) => own.slice(start, end)).join(" ")
+    ),
+  }
 }
 
 /** What the owner's words hold besides `spans`, without filler such as "please" or "also". */
@@ -847,16 +918,29 @@ const TO_DO = /\b(?:have to|has to|need to|needs to|got to|must|should)\b/iu
  * What an outright request comes to in a message that nobody saw being typed: nothing is saved,
  * and the owner hears why.
  */
-export function askedUntyped(message: string): Captured | undefined {
-  const { own, more } = typedPart(withoutRuns(message))
+export function askedUntyped(
+  message: string,
+  memoryText: RememberDeps["memoryText"]
+): Captured | undefined {
+  const typed = typedPart(withoutRuns(message))
+  const { own, more } = typed
   const asked = sentencesOf(own).filter(({ start, end }) =>
     isKeepRequest(own.slice(start, end))
   )
   if (asked.length === 0) return undefined
+  const toDo = TO_DO.test(own)
+  const rest = restOf(
+    typed,
+    withoutSecrets(own, memoryText).told,
+    memoryText,
+    !toDo
+  )
   return {
     remembered: [],
     refused: "untyped",
-    only: !more && isDone(besides(own, asked)) && !TO_DO.test(own),
+    only:
+      !more && isDone(besides(own, asked)) && !toDo && rest.rest === undefined,
+    ...rest,
   }
 }
 
@@ -868,8 +952,9 @@ export function askedUntyped(message: string): Captured | undefined {
 export function createRemember(deps: RememberDeps): Remember {
   const { store, memoryText, signal } = deps
   return async (message, queue) => {
-    const { own: typed, more: untyped, signed } = typedPart(message)
-    if (signed) return askedUntyped(message)
+    const part = typedPart(message)
+    const { own: typed, more: untyped, signed } = part
+    if (signed) return askedUntyped(message, memoryText)
     if (!sentencesOf(typed).some((s) => isCue(typed.slice(s.start, s.end))))
       return undefined
     const {
@@ -883,15 +968,16 @@ export function createRemember(deps: RememberDeps): Remember {
     const asked = sentences.filter((s) =>
       isKeepRequest(own.slice(s.start, s.end))
     )
-    if (!sentences.some((s) => isCue(own.slice(s.start, s.end))))
-      return secret
-        ? {
-            remembered: [],
-            refused: "secret",
-            only: !more && isDone(besides(own, [])),
-            ...restOf(message, toldSecrets),
-          }
-        : undefined
+    if (!sentences.some((s) => isCue(own.slice(s.start, s.end)))) {
+      if (!secret) return undefined
+      const rest = restOf(part, toldSecrets, memoryText)
+      return {
+        remembered: [],
+        refused: "secret",
+        only: !more && isDone(besides(own, [])) && rest.rest === undefined,
+        ...rest,
+      }
+    }
 
     let memories: Memory[] = []
     let picked: Picked | undefined
@@ -990,6 +1076,7 @@ export function createRemember(deps: RememberDeps): Remember {
       missed.length > 0 &&
       (picked.asks ||
         missed.some(({ start, end }) => TO_DO.test(own.slice(start, end))))
+    const rest = restOf(part, toldSecrets, memoryText, !toDo)
     return {
       remembered,
       ...(refused === undefined ? {} : { refused }),
@@ -1002,11 +1089,9 @@ export function createRemember(deps: RememberDeps): Remember {
           picked?.asks === true &&
           kept.some(({ start, end }) => HAS_CLAUSES.test(own.slice(start, end)))
         ) &&
+        rest.rest === undefined &&
         isDone(besides(own, [...kept, ...turnedDown, ...missed])),
-      ...restOf(message, [
-        ...toldSecrets,
-        ...keepRequests(own, [...kept, ...turnedDown]),
-      ]),
+      ...rest,
     }
   }
 }

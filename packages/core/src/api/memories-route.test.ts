@@ -211,7 +211,7 @@ describe("/memories", () => {
     const tea = await memories.save("I like tea", { origin: "chat" })
     if (!tea.ok) throw new Error("not saved")
     const path = `/memories/${tea.memory.id}`
-    const change = { text: "I like green tea", was: "I like tea" }
+    const change = { text: "I like  green tea", was: "I like tea" }
     const undo = { text: "I like green tea", before: "I like tea" }
     for (let time = 0; time < 2; time++)
       expect((await call("PATCH", path, change)).status).toBe(200)

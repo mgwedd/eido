@@ -7,7 +7,7 @@ import type {
   CoreApiMemoryRequest,
   CoreApiMemoryUndo,
 } from "@eido/schemas"
-import { MEMORY_LIMIT, MEMORY_MAX_CHARS } from "../memory/text"
+import { MEMORY_LIMIT, MEMORY_MAX_CHARS, memoryText } from "../memory/text"
 import type { MemoryRefusal, MemoryStore } from "../memory/types"
 
 /** `GET`/`POST /memories` (ADR 0026): the owner's memories, or a new one typed in the list. */
@@ -93,8 +93,11 @@ export async function memoryChangeRoute(
   if (saved === undefined) {
     const now = memoryNow(memories, id)
     if (now === undefined) return NOT_FOUND
+    const asked = memoryText(text)
     // Asked again after an answer that got lost: it says so already.
-    return now.text === text ? { ok: true, status: 200, body: now } : SAYS_ELSE
+    return asked.ok && now.text === asked.text
+      ? { ok: true, status: 200, body: now }
+      : SAYS_ELSE
   }
   if (!saved.ok) return REFUSED[saved.reason]
   return { ok: true, status: 200, body: saved.memory }

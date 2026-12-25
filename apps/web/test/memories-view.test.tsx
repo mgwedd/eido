@@ -358,6 +358,15 @@ describe("deleting", () => {
     expect(rows()[0]).toBe("Deleted.Undo")
   })
 
+  test("one that changed, and then went before it was read again, is gone", async () => {
+    const core = memoriesCore()
+    await page.show(inFull)
+    core.next = refusal("invalid_transition", 409)
+    core.memories = core.memories.slice(1)
+    await page.press(`Delete: ${shortEmails.text}`)
+    expect(rows()[0]).toBe("Already deleted.Add it back")
+  })
+
   test("a failure leaves the row", async () => {
     const core = memoriesCore()
     core.next = NETWORK_DOWN

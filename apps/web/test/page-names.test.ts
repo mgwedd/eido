@@ -66,7 +66,7 @@ test("no text names a page that is gone", () => {
       .filter(({ text }) => namesOldPage(text))
       .map(({ path, text }) => `${relative(repo, path)}: ${text}`)
   ).toEqual([])
-  // It reads every source file of the app.
+  // It reads every file of the app, which takes a busy machine a while.
 }, 30_000)
 
 test.each([
