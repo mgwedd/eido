@@ -151,6 +151,17 @@ struct OutboxSummary: View {
     }
 }
 
+/// What of today the first page shows.
+enum AwayToday {
+    /// So many events and so many to-dos. The rest is a tap away.
+    static let most = 4
+
+    /// Without what is over.
+    static func ahead(_ events: [PocketRow], at now: Date) -> [PocketRow] {
+        events.filter { row in row.isAllDay || (row.ends ?? row.date).map { $0 >= now } ?? true }
+    }
+}
+
 /// What is on today and what is due, from the copy.
 private struct AwayTodayCard: View {
     let away: AwayModel
@@ -186,13 +197,22 @@ private struct AwayTodayCard: View {
 
     @ViewBuilder
     private func content(_ day: Day) -> some View {
-        if day.events.rows.isEmpty, day.todos.rows.isEmpty {
-            EmptyNote(text: "Nothing in the copy is for today.", isDone: true)
+        // What is over by now is in the calendar.
+        let ahead = AwayToday.ahead(day.events.rows, at: Date())
+        let events = ahead.prefix(AwayToday.most), todos = day.todos.rows.prefix(AwayToday.most)
+        if events.isEmpty, todos.isEmpty {
+            EmptyNote(text: "Nothing more in the copy is for today.", isDone: true)
         } else {
             ThingRows {
-                ForEach(day.events.rows) { AwayRow(row: $0, showsDay: false, open: open) }
-                ForEach(day.todos.rows) { AwayRow(row: $0, showsDay: false, open: open) }
+                ForEach(events) { AwayRow(row: $0, showsDay: false, open: open) }
+                ForEach(todos) { AwayRow(row: $0, showsDay: false, open: open) }
             }
+        }
+        if ahead.count > events.count {
+            Button("Show all \(ahead.count) events") { away.path.append(.area(.calendar)) }.buttonStyle(.outline)
+        }
+        if day.todos.rows.count > todos.count {
+            Button("Show all \(day.todos.rows.count) to-dos") { away.path.append(.area(.todos)) }.buttonStyle(.outline)
         }
         if day.events.missing + day.todos.missing > 0 { Text(verbatim: PocketWords.missing).modifier(Aside()) }
     }

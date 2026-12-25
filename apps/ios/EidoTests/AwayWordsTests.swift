@@ -183,6 +183,18 @@ struct AwayWordsTests {
         #expect(days.map { $0.title(now: now, calendar: Self.honolulu, locale: Self.english) } == ["Today", "Tomorrow"])
     }
 
+    @Test("the first page leaves out the events that are over")
+    func ahead() throws {
+        let now = try Self.at("2026-12-26T08:00:00Z")
+        let rows = [
+            try row(.calendar, title: "Open day", date: "2026-12-26T00:00:00Z", facts: ["allDay": true]),
+            try row(.calendar, title: "Swim", date: "2026-12-26T06:00:00Z", ends: "2026-12-26T07:00:00Z"),
+            try row(.calendar, title: "Call", date: "2026-12-26T07:30:00Z", ends: "2026-12-26T08:30:00Z"),
+            try row(.calendar, title: "Dinner", date: "2026-12-26T10:00:00Z"),
+        ]
+        #expect(AwayToday.ahead(rows, at: now).map(\.title) == ["Open day", "Call", "Dinner"])
+    }
+
     @Test("a list starts with as many months as fill a screen")
     func months() {
         #expect(AwayMonths.opening([40, 30]) == 1)
