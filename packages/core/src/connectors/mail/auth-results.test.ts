@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest"
 import { raw } from "../proton/memory-source.test-support"
 import {
   GMAIL_AUTHSERV_IDS,
+  asciiDomain,
   failedChecks,
   parseAuthenticationResults,
   trustedAuthResults,
@@ -334,11 +335,159 @@ describe("invariant: a host vouches for an author only with a check that passed 
   })
 
   test("a domain in another script is told by the name it is registered under", () => {
-    const author = "rowan@hügel.example"
-    expect(vouched("dkim=pass header.d=xn--hgel-0ra.example", author)).toBe(
-      author
-    )
+    for (const checked of ["xn--hgel-0ra.example", "Hügel.example"])
+      expect(
+        vouched(`dkim=pass header.d=${checked}`, "rowan@hügel.example")
+      ).toBe("rowan@xn--hgel-0ra.example")
   })
+})
+
+describe("invariant: a domain is only what is written as one", () => {
+  const NOT_READ = [
+    "hill.example/x",
+    "hill.example?x",
+    "hill.example#x",
+    "hill.example\\x",
+    "hill%2eexample",
+    "hill.example:80",
+    "hill.example,x",
+    "hill_.example",
+    "hill\u200b.example",
+    "hill。example",
+    ".hill.example",
+    "hill..example",
+    "hill.example..",
+    "-hill.example",
+    "example",
+    "127.1",
+    "0x7f.1",
+    "",
+  ]
+
+  test.each(NOT_READ)("“%s” is none", (text) => {
+    expect(asciiDomain(text)).toBeUndefined()
+  })
+
+  test.each([
+    ["hill.example", "hill.example"],
+    ["Mail-2.Hill.example", "mail-2.hill.example"],
+    ["hügel.example", "xn--hgel-0ra.example"],
+    ["3com.example", "3com.example"],
+  ])("%s is %s", (text, domain) => {
+    expect(asciiDomain(text)).toBe(domain)
+  })
+
+  const by: Record<MailHost, (checks: string) => string[]> = {
+    gmail: (checks) => [
+      "Received: by 2002:a05:6602:1:b0:1a2:3b4c with SMTP id c3; Sun, 10 Jan 2027 09:00:01 -0800",
+      `Authentication-Results: mx.google.com; ${checks}`,
+    ],
+    proton: (checks) => [
+      `Authentication-Results: mail.protonmail.ch; ${checks}`,
+      "Received: from mx.lake.example by mail.protonmail.ch with ESMTPS id a1",
+    ],
+  }
+  const mail = async (host: MailHost, checks: string, from: string) =>
+    parseMessage(
+      new TextEncoder().encode(
+        [
+          ...by[host](checks),
+          `From: ${from}`,
+          "Subject: Rent",
+          "",
+          "Hello",
+        ].join("\r\n")
+      )
+    )
+  const readBy = async (host: MailHost, checks: string, from: string) =>
+    vouchedAuthor(await mail(host, checks, from), host)
+
+  describe.each<MailHost>(["gmail", "proton"])(
+    "in a whole mail that %s took",
+    (host) => {
+      test("each check vouches for the author by a domain that can be read", async () => {
+        for (const check of [
+          "dmarc=pass header.from=hill.example",
+          "dkim=pass header.d=hill.example",
+          "dkim=pass header.i=@hill.example",
+          "spf=pass smtp.mailfrom=rowan@hill.example",
+        ])
+          expect(await readBy(host, check, AUTHOR)).toBe(AUTHOR)
+      })
+
+      test("a check that names none vouches for nobody", async () => {
+        for (const text of NOT_READ)
+          for (const property of [
+            "dmarc=pass header.from=",
+            "dkim=pass header.d=",
+            "dkim=pass header.i=@",
+            "spf=pass smtp.mailfrom=x@",
+          ])
+            expect(
+              await readBy(host, `${property}${text}`, AUTHOR),
+              `${property}${text}`
+            ).toBeUndefined()
+      })
+
+      test("an author at none has nobody to vouch for them", async () => {
+        for (const text of NOT_READ)
+          expect(
+            await readBy(
+              host,
+              "dmarc=pass header.from=hill.example",
+              `Rowan <rowan@${text}>`
+            ),
+            text
+          ).toBeUndefined()
+      })
+
+      test("DMARC that passed for no domain leaves nothing to the other checks", async () => {
+        expect(
+          await readBy(
+            host,
+            "dmarc=pass header.from=hill.example/x; dkim=pass header.d=hill.example",
+            AUTHOR
+          )
+        ).toBeUndefined()
+      })
+
+      test("a check that failed for no domain has failed", async () => {
+        const { authenticationResults } = await mail(
+          host,
+          "dmarc=fail header.from=hill.example/x",
+          AUTHOR
+        )
+        expect(
+          failedChecks(
+            authenticationResults,
+            host === "gmail" ? GMAIL_AUTHSERV_IDS : undefined
+          )
+        ).toEqual(["dmarc"])
+      })
+
+      test("the author is given with the domain in ASCII form", async () => {
+        expect(
+          await readBy(
+            host,
+            "dkim=pass header.d=xn--hgel-0ra.example",
+            "Rowan Hill <Rowan@Hügel.example>"
+          )
+        ).toBe("rowan@xn--hgel-0ra.example")
+      })
+
+      test.each([
+        "rоwan@hill.example",
+        "Kai@hill.example".replace("K", "\u212a"),
+      ])(
+        "%s has a name with another letter in it, and nobody vouches for it",
+        async (from) => {
+          expect(
+            await readBy(host, "dmarc=pass header.from=hill.example", from)
+          ).toBeUndefined()
+        }
+      )
+    }
+  )
 })
 
 describe("invariant: only what the receiving host itself wrote vouches for an author", () => {

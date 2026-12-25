@@ -240,9 +240,33 @@ export const domainOf = (address: string): string =>
     .toLowerCase()
     .replace(/\.$/, "")
 
+/** What a domain is written with: letters of any script, digits, hyphens and dots. */
+const DOMAIN_TEXT = /^[\p{L}\p{M}0-9.-]+$/u
+/** A host name with a dot in it. A last part that begins with a digit is a network address. */
+const HOST_NAME =
+  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?$/
+
+/** A domain in the ASCII form it is registered in, or undefined for text that names none. */
+export function asciiDomain(text: string): string | undefined {
+  const ascii = DOMAIN_TEXT.test(text) ? domainToASCII(text) : ""
+  return HOST_NAME.test(ascii) ? ascii : undefined
+}
+
+/**
+ * An address with its domain in ASCII form, or undefined when its domain is none or its local part
+ * is not in plain ASCII: letters of another script can look like those of someone else.
+ */
+export function asciiAddress(address: string): string | undefined {
+  const domain = asciiDomain(domainOf(address))
+  const local = address.slice(0, address.lastIndexOf("@"))
+  return domain === undefined || !/^[!-~]+$/.test(local)
+    ? undefined
+    : `${local}@${domain}`
+}
+
 const TOKENS = /(?:"(?:\\[\s\S]|[^"\\])*"|[^\s"])+/g
 
-/** The one domain that a property of a statement names, or undefined when it is not named once. */
+/** The one domain that a property of a statement names, or undefined when it names none or several. */
 function propertyDomain(
   { properties }: Statement,
   name: string
@@ -255,22 +279,20 @@ function propertyDomain(
   if (value === undefined || more.length > 0) return undefined
   // Gmail quotes an address with special characters in it as a whole.
   const quoted = /^"((?:\\[\s\S]|[^"\\])*)"$/.exec(value)?.[1]
-  return domainToASCII(domainOf(quoted?.replace(/\\([\s\S])/g, "$1") ?? value))
+  return asciiDomain(domainOf(quoted?.replace(/\\([\s\S])/g, "$1") ?? value))
 }
 
 /**
  * Whether a check of `checked` speaks for mail from `domain`: the same domain, or one it is in. The
  * other way round says nothing. `shop.host.example` may belong to a customer of `host.example`, and
- * telling the two apart takes the public suffix list, which eido does not have. A top level domain
- * has no mail of its own and speaks for nobody.
+ * telling the two apart takes the public suffix list, which eido does not have.
  */
 const speaksFor = (checked: string | undefined, domain: string): boolean =>
   checked !== undefined &&
-  checked.includes(".") &&
   (domain === checked || domain.endsWith(`.${checked}`))
 
 /**
- * The author of a mail, when the host that received it says that their domain is behind it: DMARC
+ * The author of a mail, with their domain in ASCII form, when the host that received it says that their domain is behind it: DMARC
  * passed for it, or, where the domain has no DMARC policy, a DKIM signature or the SPF check of the
  * envelope sender passed for it. Undefined for anything else, a header that is not well formed
  * among it.
@@ -280,15 +302,16 @@ export function vouchedAuthor(
   host: MailHost
 ): string | undefined {
   const trusted = host === "gmail" ? GMAIL_AUTHSERV_IDS : TRUSTED_AUTHSERV_IDS
+  const address = author === undefined ? undefined : asciiAddress(author)
   const readings = verdictsOf(headers, host).map((value) => readHeader(value))
   if (
-    author === undefined ||
+    address === undefined ||
     readings.some(
       ({ sound, authservId }) => !sound || !trusts(authservId, trusted)
     )
   )
     return undefined
-  const domain = domainToASCII(domainOf(author))
+  const domain = domainOf(address)
   const of = (method: AuthMethod): Statement[] =>
     readings
       .flatMap(({ statements }) => statements)
@@ -312,5 +335,5 @@ export function vouchedAuthor(
         of("spf").some((one) =>
           passed(one, propertyDomain(one, "smtp.mailfrom"))
         )
-  return vouched ? author : undefined
+  return vouched ? address : undefined
 }

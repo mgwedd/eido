@@ -61,12 +61,14 @@ function bytes(content: ArrayBuffer | Uint8Array | string): Uint8Array {
 /**
  * Who a mail says it is from, or null when it does not name one address. Both readers have to
  * agree: one takes the first address of several without a comma, the other the last one with a name.
+ * The Kelvin sign is a plain k in lower case, and no k before.
  */
 function authorOf(headers: readonly Header[]): string | null {
   const [from, ...more] = headers.filter(({ key }) => key === "from")
   return from === undefined ||
     more.length > 0 ||
-    addressParser(from.value).length !== 1
+    addressParser(from.value).length !== 1 ||
+    from.value.includes("\u212a")
     ? null
     : parseAddress(from.value)
 }
