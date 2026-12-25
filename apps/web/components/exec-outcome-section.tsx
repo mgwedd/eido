@@ -429,6 +429,8 @@ function useNotRun(onSettled: () => void) {
     notice,
     retry,
     settle,
+    /** Reads the list again, behind the rows shown. */
+    refresh: reload,
     checkAgain: () => {
       setLoaded((current) => (current === "error" ? "checking" : current))
       reload()

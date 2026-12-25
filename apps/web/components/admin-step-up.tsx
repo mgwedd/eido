@@ -155,11 +155,17 @@ export function StepUpPromptBody({
         {message}
       </div>
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11"
+          onClick={onCancel}
+        >
           Cancel
         </Button>
         <ConfirmButton
           type="submit"
+          className="min-h-11"
           strength={state.kind === "tap" ? "tap" : "passkey"}
           busy={waiting}
           action={
@@ -277,14 +283,7 @@ export function useAdmin(): AdminContextValue {
 }
 
 /** Holds the step-up for every card and renders the one prompt they share. */
-function StepUpScope({
-  children,
-  onElevated,
-}: {
-  children: React.ReactNode
-  /** Called after a step-up succeeds, for the header's "Elevated for 5 minutes" line. */
-  onElevated?: () => void
-}) {
+function StepUpScope({ children }: { children: React.ReactNode }) {
   const router = useRouter()
   const pathname = usePathname()
   const [until, setUntil] = React.useState<string | null>(null)
@@ -338,7 +337,6 @@ function StepUpScope({
           void stepUp().then((outcome) => {
             if (outcome.kind === "ok") {
               setUntil(outcome.value.expiresAt)
-              onElevated?.()
               close(true)
             } else if (outcome.kind === "expired") {
               close(false)
@@ -349,7 +347,7 @@ function StepUpScope({
           })
         }
       }),
-    [close, onElevated, sessionEnded]
+    [close, sessionEnded]
   )
 
   const elevated = React.useCallback(

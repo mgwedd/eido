@@ -19,13 +19,13 @@ import {
   GoogleButton,
   GoogleChecklist,
   GoogleSteps,
-  NoticeLine,
   scopeName,
   useConnect,
   useGoogleSignIn,
   type ConnectorActions,
 } from "@/components/connector-sign-in"
 import { ActionButton } from "@/components/setup/action-button"
+import { NoticeLine } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import {
@@ -395,8 +395,8 @@ function ProtonPanel(props: PanelProps) {
         <CredentialField
           setUp={setUp}
           label="Bridge password"
-          submitLabel="Seal and connect"
-          busyLabel="Sealing…"
+          submitLabel="Save and connect"
+          busyLabel="Saving…"
           onSeal={(read) => actions.sealBridge(pin, read)}
           onClose={credential.close}
           secondary={{
@@ -460,8 +460,8 @@ function BankPanel(props: PanelProps) {
         <CredentialField
           setUp={setUp}
           label="Setup token"
-          submitLabel="Seal and connect"
-          busyLabel="Sealing…"
+          submitLabel="Save and connect"
+          busyLabel="Saving…"
           onSeal={actions.sealSimpleFin}
           onClose={credential.close}
         />
@@ -532,7 +532,7 @@ function FoldersPanel(props: PanelProps) {
       <Review {...props} />
       {data.roots === null ? (
         <p role="alert" className="text-sm">
-          Could not read the allowed folders from the gate.
+          The allowed folders could not be read.
         </p>
       ) : null}
       <Options

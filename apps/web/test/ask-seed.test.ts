@@ -31,7 +31,7 @@ describe("rejectionSeed", () => {
       rejectionSeed("Email Sam the notes from Tuesday", ambiguousReply)
     ).toEqual({
       question:
-        'Eido couldn\'t make this request: "Email Sam the notes from Tuesday". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?',
+        'eido couldn\'t make this request: "Email Sam the notes from Tuesday". The gate refused email.send (ambiguous_operation). Which connector or setting is behind that, and how do I change it?',
       request: "Email Sam the notes from Tuesday",
     })
   })

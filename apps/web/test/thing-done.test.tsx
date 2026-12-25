@@ -70,7 +70,7 @@ const list = (label: string) =>
     li.textContent?.replace(li.querySelector("time")?.textContent ?? "", "")
   )
 
-test("first what stopped or waits, then what the owner did, then what eido did on its own", async () => {
+test("first what stopped or waits, then what the owner did, then what went without asking", async () => {
   serveAnswers({
     ...calm(
       did(9, "you", "Moved the dentist"),
@@ -86,9 +86,9 @@ test("first what stopped or waits, then what the owner did, then what eido did o
   const order = [
     "Did not go through",
     "Your Mac is signed out.",
-    "2 wait for you",
+    "2 waiting for you",
     "Moved the dentist",
-    "eido did 2 on its own",
+    "2 done without asking",
   ].map((text) => words.indexOf(text))
   expect(order).not.toContain(-1)
   expect(order).toEqual([...order].sort((a, b) => a - b))
@@ -97,20 +97,20 @@ test("first what stopped or waits, then what the owner did, then what eido did o
       "ThingsYour Mac is signed out. Sign in there, and eido goes on.",
       "/?open=connections&connector=things",
     ],
-    ["2 wait for you", "/?open=waiting"],
+    ["2 waiting for you", "/?open=waiting"],
   ])
   expect(words).not.toContain("Archived 12 messages")
-  await settled(() => buttonOf(container, "eido did 2 on its own")?.click())
-  expect(list("What eido did on its own")).toEqual([
+  await settled(() => buttonOf(container, "2 done without asking")?.click())
+  expect(list("Done without asking")).toEqual([
     "Marked 3 messages readUndo",
     "Archived 12 messagesUndo",
   ])
 })
 
-test("one that waits says so in the singular", async () => {
+test("what waits is counted though nothing is done yet", async () => {
   serveAnswers({ ...calm(), [APPROVALS]: { intents: [pendingIntents[0]] } })
   await show()
-  expect(linksOf(container)).toEqual([["1 waits for you", "/?open=waiting"]])
+  expect(linksOf(container)).toEqual([["1 waiting for you", "/?open=waiting"]])
   expect(container.textContent).toContain("Nothing done yet.")
 })
 
@@ -143,7 +143,7 @@ test("the card keeps to three, and the rest is at full size", async () => {
   })
   await show()
   expect(list("What you did")).toHaveLength(3)
-  expect(linksOf(container)).toEqual([["Every step", "/?open=done&full=1"]])
+  expect(linksOf(container)).toEqual([["Full record", "/?open=done&full=1"]])
 })
 
 test("how far back the count goes is said while the record goes on", async () => {
@@ -151,7 +151,7 @@ test("how far back the count goes is said while the record goes on", async () =>
   serveAnswers({ ...calm(), [AUDIT]: { entries, nextBefore: 8 } })
   await show()
   expect(container.querySelector("button[aria-expanded]")?.textContent).toMatch(
-    /^eido did 1 on its ownSince /
+    /^1 done without askingSince /
   )
 })
 
@@ -195,7 +195,7 @@ test.each(["card", "full"] as const)(
     await settled(() => retry?.click())
     expect(alerts()).toEqual([])
     expect(container.textContent).toContain("Moved the dentist")
-    expect(container.textContent).toContain("2 wait for you")
+    expect(container.textContent).toContain("2 waiting for you")
   }
 )
 

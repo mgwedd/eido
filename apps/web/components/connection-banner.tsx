@@ -12,7 +12,7 @@ import { updateRuns } from "@/lib/update/watch"
 const DOWN_TEXT: Readonly<Record<Exclude<BackendsDown, "none">, string>> = {
   core: "Mail, calendar and files are not answering on the Mac. Still trying.",
   gate: "Approvals are not answering on the Mac. Still trying.",
-  both: "Eido is not answering on the Mac. Still trying.",
+  both: "eido is not answering on the Mac. Still trying.",
 }
 
 const subscribeNever = () => () => undefined
@@ -41,7 +41,7 @@ function ConnectionBanner() {
         <Alert role={undefined} className="rounded-none border-x-0 border-t-0">
           <WifiOff aria-hidden />
           <AlertDescription>
-            Can&apos;t reach Eido. Check that Tailscale is connected.
+            Can&apos;t reach eido. Check that Tailscale is connected.
           </AlertDescription>
         </Alert>
       ) : down === "none" ? null : (

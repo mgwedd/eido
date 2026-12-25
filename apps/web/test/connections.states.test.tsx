@@ -70,13 +70,13 @@ describeStates("Connections", [
     state: "gate unreachable",
     render: body({ status: "unreachable" }),
     role: "alert",
-    message: "The Mac did not answer, so the connections cannot be shown.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error",
     render: body({ status: "error" }),
     role: "alert",
-    message: "Could not read the connections from the gate.",
+    message: "The connections could not be read.",
   },
   {
     state: "nothing connected yet",
@@ -162,7 +162,7 @@ describeStates("Connections", [
     state: "the allowed folders cannot be read",
     render: ready(data({ connectors: [connector("files")], roots: null })),
     role: "alert",
-    message: "Could not read the allowed folders from the gate.",
+    message: "The allowed folders could not be read.",
   },
   {
     state: "no conversations allowed yet",

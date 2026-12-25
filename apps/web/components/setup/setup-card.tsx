@@ -17,7 +17,7 @@ import { Fold } from "@/components/setup/fold"
 import { Bullet, Headline, StepLine } from "@/components/setup/marks"
 import type { ThingProps } from "@/components/things/context"
 import type { Mark } from "@/components/things/marks"
-import { useKeptFocus } from "@/hooks/use-kept-focus"
+import { useHeadingFocus } from "@/hooks/use-heading-focus"
 import { gentle, useLive } from "@/hooks/use-live"
 import {
   broken,
@@ -409,7 +409,7 @@ export default function SetupCard({ params, size }: ThingProps) {
       )
   )
 
-  const { box, heading, tell } = useKeptFocus(position?.key ?? "")
+  const { box, heading, tell } = useHeadingFocus(position?.key ?? "")
 
   if (live.status === "failed")
     return <CardFailed why={live.why} onRetry={refresh} />

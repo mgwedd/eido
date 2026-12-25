@@ -85,7 +85,7 @@ function BucketCard({
         <CardHeader className="flex flex-row items-start gap-3">
           <button
             type="button"
-            aria-label={`Bucket ${index + 1}, ${bucket.name}`}
+            aria-label={`Route ${index + 1}, ${bucket.name}`}
             aria-current={selected || undefined}
             onClick={onSelect}
             onKeyDown={(event) => {
@@ -118,7 +118,7 @@ function BucketCard({
             </span>
             {fallThrough.length === 0 ? null : (
               <span className="text-xs text-muted-foreground">
-                An earlier bucket also takes {kindNames(fallThrough)}
+                An earlier route also takes {kindNames(fallThrough)}
               </span>
             )}
             <Chain bucket={bucket} />
@@ -180,11 +180,11 @@ function BucketList({
   onAdd: () => void
 }) {
   return (
-    <section aria-label="Buckets" className="flex flex-col gap-3">
+    <section aria-label="Routes" className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-1">
-          <h3 className="text-sm font-medium text-muted-foreground">Buckets</h3>
-          <InfoTip label="Which bucket takes a request">
+          <h3 className="text-sm font-medium text-muted-foreground">Routes</h3>
+          <InfoTip label="Which route takes a request">
             The first one that has the kind of work and room for its length.
           </InfoTip>
         </span>
@@ -197,7 +197,7 @@ function BucketList({
           onClick={onAdd}
         >
           <Plus aria-hidden />
-          Add bucket
+          Add route
         </Button>
       </div>
       <ol className="flex flex-col gap-3">
@@ -220,7 +220,7 @@ function BucketList({
       <Card size="sm" className="border-dashed">
         <CardContent className="flex items-center gap-2 text-sm text-muted-foreground">
           <span aria-hidden>∅</span>
-          No bucket matches → Local model
+          Anything else → Local model
         </CardContent>
       </Card>
     </section>

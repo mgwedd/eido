@@ -30,7 +30,7 @@ import {
 } from "@/components/things/context"
 import type { Mark } from "@/components/things/marks"
 import { gentle, useLive } from "@/hooks/use-live"
-import { useKeptFocus } from "@/hooks/use-kept-focus"
+import { useHeadingFocus } from "@/hooks/use-heading-focus"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { healthTitle, loadParts, moving } from "@/lib/admin/status"
 import { formatDateTime } from "@/lib/connectors"
@@ -175,7 +175,7 @@ function Health({ size }: { size: ThingSize }) {
   )
 
   // What was put right leaves the list, and takes the button that was pressed with it.
-  const { box, heading } = useKeptFocus(
+  const { box, heading } = useHeadingFocus(
     setup.live.status === "ready"
       ? sortProblems(setup.live.value).wrong.map(keyOf).join(" ")
       : ""

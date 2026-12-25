@@ -414,7 +414,7 @@ describe("Google sign-in", () => {
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Could not connect Drive: the passkey signature was refused."
+      "Could not connect Drive: your passkey was not accepted."
     )
     expect(navigate).not.toHaveBeenCalled()
   })
@@ -524,7 +524,7 @@ describe("Gmail read-only client", () => {
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Could not connect Gmail (read only): the passkey signature was refused."
+      "Could not connect Gmail (read only): your passkey was not accepted."
     )
     expect(navigate).not.toHaveBeenCalled()
   })
@@ -672,7 +672,7 @@ describe("re-pin", () => {
     await render("simplefin")
     expect(panel().textContent).toContain("Bank stopped")
     expect(panel().textContent).toContain("simplefin.listAccounts")
-    expect(button(panel(), "Re-pin with passkey")).toBeTruthy()
+    expect(button(panel(), "Approve with passkey")).toBeTruthy()
     expect(passwords()).toBe(0)
   })
 
@@ -687,11 +687,11 @@ describe("re-pin", () => {
       },
     })
     await render("simplefin")
-    await click(panel(), "Re-pin with passkey")
+    await click(panel(), "Approve with passkey")
     await settle()
     expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.drift)
     expect(panel().textContent).toContain("Bank is working")
-    expect(() => button(panel(), "Re-pin with passkey")).toThrow()
+    expect(() => button(panel(), "Approve with passkey")).toThrow()
   })
 
   it("offers Proton Calendar's re-pin with Proton Mail", async () => {
@@ -712,7 +712,7 @@ describe("re-pin", () => {
       { ...things, enabled: false, drift: { added: ["x.y"], removed: [] } },
     ])
     await render("things")
-    expect(button(panel(), "Re-pin with passkey")).toBeTruthy()
+    expect(button(panel(), "Approve with passkey")).toBeTruthy()
     for (const name of ["Connect", "Reconnect", "Try again"])
       expect(() => button(panel(), name)).toThrow()
   })
@@ -742,7 +742,7 @@ describe("Proton Bridge", () => {
     const password = input(panel(), "Bridge password")
     typeInto(input(panel(), "Certificate pin (SHA-256)"), PIN)
     password.value = SECRET
-    await click(panel(), "Seal and connect")
+    await click(panel(), "Save and connect")
     await waitFor(() => prompting() === true)
     expect(document.body.textContent).toContain("ab12 ab12")
     expect(document.body.textContent).not.toContain(SECRET)
@@ -756,7 +756,7 @@ describe("Proton Bridge", () => {
     expect(document.body.innerHTML).not.toContain(SECRET)
     expect(panel().querySelectorAll("input")).toHaveLength(0)
     expect(panel().querySelector('[role="status"]')?.textContent).toBe(
-      "Sealed in the gate's vault. The field is cleared."
+      "Saved on your Mac."
     )
     expect(countOf(gate, "/connector-settings")).toBe(2)
     expect(panel().textContent).toContain("Proton Mail is working")
@@ -789,7 +789,7 @@ describe("Proton Bridge", () => {
     await click(panel(), "Change pin")
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Not saved: the gate prepared a different change than asked, so nothing was signed. The field is cleared; type it again."
+      "Not saved: eido prepared another change, so nothing was signed. The field is cleared; type it again."
     )
     expect(gate.calls.some((c) => c.path === "/admin/secrets/bridge-pin")).toBe(
       false

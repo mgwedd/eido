@@ -227,6 +227,21 @@ describe("The queue on return", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
     expect(rows()).toEqual(["reminder-2"])
   })
 
+  test("a read that a cancelled passkey cut short is made again after it", async () => {
+    holds(todo, reminder)
+    signApproval.mockResolvedValue({
+      ok: false,
+      error: { code: "cancelled", message: "" },
+    })
+    await open()
+    list = () => new Promise(() => undefined)
+    await comeBack()
+    holds(todo, reminder, mail)
+    await pressApprove()
+    await waitUntil(() => rows().length === 3, "the list was never read again")
+    expect(openCard()).toBe("card-todo-1")
+  })
+
   test.each([
     ["choosing why to turn it down", "Turn down"],
     ["editing", "Edit"],

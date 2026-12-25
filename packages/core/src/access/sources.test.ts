@@ -356,6 +356,31 @@ describe("a remote question", () => {
       ).toMatchObject({ status: "no_match" })
   })
 
+  it("invariant: finds a name by its sound whether or not a closed mail holds the word itself", async () => {
+    addDocs(db, [
+      {
+        ...mail({ id: "a", date: "2030-01-05T08:00:00.000Z", body: "Hello." }),
+        names: [{ role: "from", name: "Bram Oster" }],
+        entityId,
+      },
+    ])
+    const rules = rulesOf(
+      layer(
+        [every(), line("group:cleo", 0)],
+        [personGroup("cleo", ["cleo.varn@example.invalid"])]
+      )
+    )
+    const asked = () =>
+      ask(
+        modelFor(["ostir"], {}, () => "{matches}"),
+        rules
+      )
+    const before = await asked()
+    expect(before).toMatchObject({ status: "answered", answer: "1" })
+    letters({ id: "b", from: "Cleo Varn", body: "The ostir is late." })
+    expect(await asked()).toEqual(before)
+  })
+
   it("goes past closed mails to find open ones further down", async () => {
     letters(
       ...Array.from({ length: 25 }, (_, i) => ({

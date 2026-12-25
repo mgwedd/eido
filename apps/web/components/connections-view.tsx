@@ -1,6 +1,6 @@
 "use client"
 
-import { ServerOff, WifiOff } from "lucide-react"
+import { WifiOff } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
@@ -8,12 +8,14 @@ import { Skeleton } from "@eido/ui/components/skeleton"
 import { useAdmin } from "@/components/admin-step-up"
 import { ConnectionGraph } from "@/components/connection-graph"
 import { ConnectionPanel } from "@/components/connection-panel"
+import type { ConnectorActions } from "@/components/connector-sign-in"
+import { ReadProblem } from "@/components/day-section"
 import {
   NoticeLine,
-  type ConnectorActions,
+  UNREACHABLE,
+  UnlockedFor,
   type Notice,
-} from "@/components/connector-sign-in"
-import { UnlockedFor } from "@/components/settings-parts"
+} from "@/components/settings-parts"
 import { useOpenThing, type ThingSize } from "@/components/things/context"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
@@ -232,23 +234,14 @@ export function ConnectionsBody({
     )
   if (state.status !== "ready")
     return (
-      <div className="flex flex-col gap-3">
-        <p role="alert" className="flex items-center gap-2 text-sm">
-          {state.status === "unreachable" ? (
-            <ServerOff aria-hidden className="size-4 shrink-0" />
-          ) : null}
-          {state.status === "unreachable"
-            ? "The Mac did not answer, so the connections cannot be shown."
-            : "Could not read the connections from the gate."}
-        </p>
-        <Button
-          variant="outline"
-          className="min-h-11 self-start"
-          onClick={onRetry}
-        >
-          Try again
-        </Button>
-      </div>
+      <ReadProblem
+        text={
+          state.status === "unreachable"
+            ? UNREACHABLE
+            : "The connections could not be read."
+        }
+        onRetry={onRetry}
+      />
     )
 
   const { data } = state

@@ -378,10 +378,10 @@ describe("what is said of a reply", () => {
       "Cancelled. Nothing was sent."
     )
     expect(approvalText("payload_changed", nothing)).toBe(
-      "The gate holds something else than this. Nothing was sent."
+      "This does not match what eido stored. Nothing was sent."
     )
     expect(approvalText("not_found", nothing)).toBe(
-      "The gate did not accept this. Nothing was sent."
+      "eido did not accept this. Nothing was sent."
     )
     // The signature may have arrived: nothing is claimed.
     expect(approvalText("network", nothing)).not.toContain(nothing)
@@ -392,9 +392,9 @@ describe("what is said of a reply", () => {
     [
       "gate_unavailable",
       "sent",
-      "The gate does not answer. Nothing was sent. Try again.",
+      "eido does not answer. Nothing was sent. Try again.",
     ],
-    ["no_draft", "sent", "The gate did not take this. Nothing was sent."],
+    ["no_draft", "sent", "eido did not accept this. Nothing was sent."],
     ["connector_paused", "saved", "This account is paused. Nothing was saved."],
     ["busy", "sent", "Too many at once. Nothing was sent. Try again later."],
     ["not_found", "archived", "This is no longer open. Nothing was archived."],

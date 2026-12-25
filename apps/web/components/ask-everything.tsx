@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import {
+  FileText,
   Keyboard,
   LogOut,
   MessageSquare,
@@ -110,6 +111,12 @@ function useRows(
           icon: MessageSquare,
           title: `Ask eido: ${words}`,
           run: then(() => onAsk(words)),
+        },
+        {
+          id: "documents",
+          icon: FileText,
+          title: `Search documents: ${words}`,
+          run: then(() => onOpen("documents", { q: words })),
         },
         {
           id: "past",

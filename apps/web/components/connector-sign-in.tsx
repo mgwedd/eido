@@ -5,6 +5,7 @@ import { Copy, ExternalLink } from "lucide-react"
 
 import { Button } from "@eido/ui/components/button"
 import { AdminSecretField } from "@/components/admin-secret-field"
+import { NoticeLine, type Notice } from "@/components/settings-parts"
 import {
   googleName,
   resultReason,
@@ -16,9 +17,6 @@ import {
 } from "@/lib/admin/connectors"
 import { whyNow } from "@/lib/connector-trouble"
 import { displayName } from "@/lib/connectors"
-
-/** A line announced after an action or a return from Google. */
-export type Notice = { role: "status" | "alert"; text: string }
 
 /** What Connections can do; the view wires each to the gate through the passkey prompts. */
 export type ConnectorActions = {
@@ -40,23 +38,6 @@ export type ConnectorActions = {
 /** "gmail.modify" for a scope address, the part after its last slash. */
 export function scopeName(scope: string): string {
   return scope.slice(scope.lastIndexOf("/") + 1)
-}
-
-/** The line an action came to: nothing while there is none. */
-export function NoticeLine({ notice }: { notice: Notice | null }) {
-  if (notice === null) return null
-  return (
-    <p
-      role={notice.role}
-      className={
-        notice.role === "alert"
-          ? "text-sm text-destructive"
-          : "text-sm text-muted-foreground"
-      }
-    >
-      {notice.text}
-    </p>
-  )
 }
 
 /**
@@ -177,8 +158,8 @@ export function GoogleSteps({ signIn }: { signIn: GoogleSignIn }) {
         <div className="flex flex-col gap-3">
           <AdminSecretField
             label="Google client secret"
-            submitLabel="Seal and connect"
-            busyLabel="Sealing…"
+            submitLabel="Save and connect"
+            busyLabel="Saving…"
             onSeal={(read) =>
               actions.startGoogle(target, secretFor.prepared, read)
             }

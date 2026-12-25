@@ -265,7 +265,7 @@ const SHOWS: Readonly<
   document: { shows: "Slip 22 lease.pdf", params: { id: SHA } },
   collections: { shows: "Set 0" },
   money: { shows: "Corner Market" },
-  done: { shows: "wait for you", full: "The record is complete" },
+  done: { shows: "waiting for you", full: "The record is complete" },
   chats: { shows: "Main chat" },
   access: { shows: "Main dial" },
   connections: { shows: "of 10 connected" },
@@ -283,7 +283,7 @@ const SHOWS: Readonly<
   update: { shows: "A newer eido is ready" },
   health: { shows: "Everything works", full: "Start at login" },
   dev: { shows: "Web, gate and core are answering." },
-  recovery: { shows: "No one is trying to recover this eido" },
+  recovery: { shows: "No recovery is under way" },
 }
 /** Nothing on it failed to read or to draw, and every link on it leads to a thing. */
 function healthy(kind: ThingKind) {
@@ -340,7 +340,7 @@ const MORE: readonly [ThingKind, string][] = [
   ["documents", "3 more"],
   ["collections", "3 more"],
   ["money", "3 more"],
-  ["done", "Every step"],
+  ["done", "Full record"],
   ["connections", "2 more"],
   ["you", "Addresses and businesses"],
   ["model", "All models, routes and keys"],

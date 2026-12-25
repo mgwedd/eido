@@ -22,7 +22,7 @@ import {
   type ThingSize,
 } from "@/components/things/context"
 import type { Mark } from "@/components/things/marks"
-import { useKeptFocus } from "@/hooks/use-kept-focus"
+import { useHeadingFocus } from "@/hooks/use-heading-focus"
 import { useLate } from "@/hooks/use-live"
 import { useUpdate } from "@/hooks/use-update"
 import type { GateOutcome } from "@/lib/admin/gate"
@@ -600,7 +600,7 @@ export default function UpdateCard({ size }: ThingProps) {
   const known = live.status === "ready" ? live.value : undefined
   const ending = known === undefined ? undefined : endingOf(watch, known)
   const offered = known?.offer !== undefined
-  const { box, heading, tell } = useKeptFocus(
+  const { box, heading, tell } = useHeadingFocus(
     runs ? "runs" : offered ? "offer" : ending === undefined ? "" : "ending"
   )
   if (live.status === "loading") return <CardLoading label="Loading updates…" />

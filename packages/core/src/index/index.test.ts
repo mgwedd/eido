@@ -1024,6 +1024,19 @@ describe("sound-alike names", () => {
     expect(found([])).toEqual([])
   })
 
+  test("invariant: with sources, a document that holds a word leaves what it finds by sound as it was", () => {
+    const found = () => {
+      const query = { text: "smithe friday", sources: ["gmail"] }
+      const hits = search(db, query).map((hit) => hit.sourceRef)
+      expect(countMatches(db, query)).toBe(hits.length)
+      return hits
+    }
+    expect(found()).toEqual(["ref-smith"])
+    ingest([doc("kept", { body: "smithe is off on Friday" })])
+    // Whoever it is kept from still finds the other by its sound. The one with both words is first.
+    expect(found()).toEqual(["ref-kept", "ref-smith"])
+  })
+
   test("accented names are keyed", () => {
     expect(search(db, { text: "Diaz" })).toHaveLength(1)
   })

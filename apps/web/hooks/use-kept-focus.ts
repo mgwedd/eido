@@ -2,51 +2,125 @@
 
 import * as React from "react"
 
-/** What the person last did here: nothing, only being in it, asking the Mac, or moving on. */
-type Presence = "away" | "here" | "asked" | "moved"
+/** Marks what takes the keyboard next in a card where the nearest control would be the wrong one. */
+export const NEXT_FOCUS = "data-next-focus"
+
+const isOff = (element: Element) => element.matches(":disabled")
+
+/** What Tab stops at inside an element, in order. */
+const stopsIn = (root: HTMLElement): HTMLElement[] =>
+  [
+    ...root.querySelectorAll<HTMLElement>(
+      "a[href], button, input, select, textarea, [tabindex]"
+    ),
+  ].filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !isOff(element) &&
+      element.closest('[hidden], [inert], [aria-hidden="true"]') === null &&
+      element.checkVisibility()
+  )
 
 /**
- * Keeps the keyboard, and a screen reader, in a card whose content makes way for other content:
- * the button that was pressed is gone then, and the browser would start again at the top of the
- * page. `shown` names what is on screen. When it changes, the heading gets the focus, unless the
- * person was never in the card or has gone on elsewhere. The page scrolls for it only when the
- * person moved on themselves, never for something that came by itself.
+ * Keeps the keyboard in a card when the control that has it goes away, as Undo and Remove do once
+ * pressed: it moves to what stands there now, else to the control before, else to the card. A
+ * control that was only off for a moment gets it back. Where a part of the card moves the focus
+ * itself, that stands.
  */
-export function useKeptFocus(shown: string): {
-  box: {
-    ref: React.RefObject<HTMLDivElement | null>
-    onFocus: React.FocusEventHandler
-    onBlur: React.FocusEventHandler
-  }
-  heading: React.RefObject<HTMLHeadingElement | null>
-  /** Before what is on screen changes: the person moved on, or asked for what will change it. */
-  tell: (did: "asked" | "moved") => void
-} {
-  const ref = React.useRef<HTMLDivElement>(null)
-  const heading = React.useRef<HTMLHeadingElement>(null)
-  const presence = React.useRef<Presence>("away")
-  const before = React.useRef(shown)
+export function useKeptFocus(
+  content: React.RefObject<HTMLElement | null>,
+  card: React.RefObject<HTMLElement | null>
+): void {
   React.useEffect(() => {
-    if (before.current === shown) return
-    before.current = shown
-    const did = presence.current
-    if (did === "away") return
-    presence.current = "here"
-    const now = document.activeElement
-    const lost = now === null || now === document.body
-    if (lost || (did !== "here" && ref.current?.contains(now) === true))
-      heading.current?.focus({ preventScroll: did !== "moved" })
-  }, [shown])
+    const root = content.current
+    if (root === null) return
+    let held: HTMLElement | null = null
+    let wasOff = false
+    /** What has the keyboard for a control that is off. */
+    let holder: HTMLElement | null = null
+    /** The stops before it, the nearest first. */
+    let before: HTMLElement[] = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const nowhere = () =>
+      document.activeElement === null ||
+      document.activeElement === document.body
 
-  const tell = React.useCallback((did: "asked" | "moved") => {
-    presence.current = did
-  }, [])
-  const onFocus = React.useCallback(() => {
-    if (presence.current === "away") presence.current = "here"
-  }, [])
-  const onBlur = React.useCallback((event: React.FocusEvent) => {
-    // Another window took the focus, such as Terminal: the browser gives it back here.
-    if (document.activeElement !== event.target) presence.current = "away"
-  }, [])
-  return { box: { ref, onFocus, onBlur }, heading, tell }
+    const onFocus = ({ target }: FocusEvent) => {
+      if (!(target instanceof HTMLElement) || target === holder) return
+      held = target
+      wasOff = false
+      holder = null
+      const stops = stopsIn(root)
+      before = stops.slice(0, Math.max(0, stops.indexOf(target))).reverse()
+    }
+    const onBlur = ({ relatedTarget }: FocusEvent) => {
+      if (relatedTarget instanceof Element) {
+        // A question asked over the card gives the focus back to it.
+        if (relatedTarget.closest('[role="dialog"], [role="alertdialog"]'))
+          return
+        if (!root.contains(relatedTarget)) held = null
+        return
+      }
+      // The owner pressed beside it. The browser says the same of a control that went away.
+      setTimeout(() => {
+        if (held?.isConnected === true && !isOff(held) && nowhere()) held = null
+      })
+    }
+    const look = () => {
+      if (held === null) return
+      const marked = root.querySelector<HTMLElement>(`[${NEXT_FOCUS}]`)
+      if (held.isConnected) {
+        if (isOff(held)) {
+          wasOff = true
+          // It may stay off, and a browser leaves nothing focused then.
+          if (
+            marked !== null &&
+            (nowhere() || document.activeElement === held)
+          ) {
+            holder = marked
+            marked.focus({ preventScroll: true })
+          }
+        } else if (wasOff) {
+          wasOff = false
+          if (nowhere() || document.activeElement === holder) held.focus()
+          holder = null
+        }
+        return
+      }
+      if (!nowhere() && document.activeElement !== holder) return
+      if (marked !== null) {
+        held = null
+        holder = null
+        marked.focus()
+        return
+      }
+      const stops = stopsIn(root)
+      const last = before.find((element) => stops.includes(element))
+      held = null
+      const next =
+        stops[last === undefined ? 0 : stops.indexOf(last) + 1] ?? last
+      ;(next ?? card.current)?.focus()
+    }
+
+    const observer = new MutationObserver(() => {
+      clearTimeout(timer)
+      timer = setTimeout(look)
+    })
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["disabled"],
+    })
+    // A dialog that closes leaves the end of the page.
+    observer.observe(document.body, { childList: true })
+    root.addEventListener("focusin", onFocus)
+    root.addEventListener("focusout", onBlur)
+    return () => {
+      clearTimeout(timer)
+      observer.disconnect()
+      root.removeEventListener("focusin", onFocus)
+      root.removeEventListener("focusout", onBlur)
+    }
+  }, [content, card])
 }

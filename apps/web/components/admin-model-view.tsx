@@ -16,10 +16,10 @@ import {
   NativeSelectOption,
 } from "@eido/ui/components/native-select"
 import { Progress } from "@eido/ui/components/progress"
+import { ReadProblem } from "@/components/day-section"
 import {
   Group,
   LoadingRows,
-  LoadProblem,
   SupervisorDown,
   UNREACHABLE,
 } from "@/components/settings-parts"
@@ -250,13 +250,10 @@ function ModelsBody({
       <LoadingRows label="Loading models…" count={size === "card" ? 1 : 3} />
     )
   if (state.status === "unreachable")
-    return <LoadProblem message={UNREACHABLE} onRetry={onRetry} />
+    return <ReadProblem text={UNREACHABLE} onRetry={onRetry} />
   if (state.status === "error")
     return (
-      <LoadProblem
-        message="Could not read the models from the gate."
-        onRetry={onRetry}
-      />
+      <ReadProblem text="The models could not be read." onRetry={onRetry} />
     )
   if (state.status === "supervisor-down") return <SupervisorDown />
   const { list, tasks, switching, notice } = state

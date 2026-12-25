@@ -262,10 +262,10 @@ describe("connectionsFrom", () => {
     expect(one(away, "password-manager")).toMatchObject({
       mark: "stopped",
       needsYou: false,
-      why: "The password manager could not be read from the gate.",
+      why: "The password manager could not be read.",
     })
     expect(one(away, "proton-drive").why).toBe(
-      "Proton Drive could not be read from the gate."
+      "Proton Drive could not be read."
     )
   })
 })

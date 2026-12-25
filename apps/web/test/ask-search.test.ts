@@ -71,9 +71,9 @@ test("match counts are singular for one", () => {
   expect(matchCountLabel(3)).toBe("3 matches")
 })
 
-test("turn counts are singular for one", () => {
-  expect(turnCountLabel(1)).toBe("1 turn · read only")
-  expect(turnCountLabel(6)).toBe("6 turns · read only")
+test("message counts are singular for one", () => {
+  expect(turnCountLabel(1)).toBe("1 message")
+  expect(turnCountLabel(6)).toBe("6 messages")
 })
 
 describe("loadSearch", () => {
