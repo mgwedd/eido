@@ -46,7 +46,10 @@ struct ActivityWordsTests {
         ("a_new_outcome", "x", .sayWhether),
     ])
     func remedies(outcome: String, code: String, remedy: ActivityIssue.Remedy) {
-        #expect(ActivityIssue(item(outcome, code)).remedy == remedy)
+        let issue = ActivityIssue(item(outcome, code))
+        #expect(issue.remedy == remedy)
+        // Orange is for what waits for the owner, red for what has stopped.
+        #expect(issue.state == (remedy == .sayWhether ? .waiting : .stopped))
     }
 
     @Test("a change that may have been sent never says that nothing was sent")

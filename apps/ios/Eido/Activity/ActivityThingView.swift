@@ -108,7 +108,7 @@ private struct ActivityNotRunView: View {
     private var issue: ActivityIssue { ActivityIssue(item) }
 
     var body: some View {
-        ActivityLine(text: issue.label, detail: what, state: .stopped)
+        ActivityLine(text: issue.label, detail: what, state: issue.state)
         Text(issue.text).foregroundStyle(Palette.ink)
         if let settled { Text(settled).foregroundStyle(Palette.ink) }
         if let page = ActivityIssue.rulePage(item) { ActivityRuleLink(session: session, page: page) }

@@ -158,13 +158,13 @@ private struct ActivityListView: View {
     private func issue(_ item: ActivityNotRun) -> some View {
         let name = log.name(item)
         let kind = ActivityWords.kind(item.kind)
-        let label = ActivityIssue(item).label
+        let issue = ActivityIssue(item)
         return ThingRow(
-            title: name ?? kind, detail: name == nil || item.isAltered ? label : "\(label): \(kind)",
-            detailColor: Palette.stopped, opens: true, spokenState: FlowState.stopped.spoken,
+            title: name ?? kind, detail: name == nil || item.isAltered ? issue.label : "\(issue.label): \(kind)",
+            detailColor: issue.state.color, opens: true, spokenState: issue.state.spoken,
             action: { open(item.id, seq: nil) }
         ) {
-            StateDot(state: .stopped)
+            StateDot(state: issue.state)
         }
     }
 

@@ -22,6 +22,9 @@ struct ActivityIssue: Equatable, Sendable {
     /// The connector whose connection has to be put right first.
     let connection: String?
 
+    /// One that only the owner can answer waits for them. Any other has stopped.
+    var state: FlowState { remedy == .sayWhether ? .waiting : .stopped }
+
     init(_ item: ActivityNotRun) {
         remedy = Self.remedy(item)
         guard !item.isAltered else {
