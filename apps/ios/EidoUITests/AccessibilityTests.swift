@@ -69,7 +69,7 @@ final class AccessibilityTests: XCTestCase {
         try demo.goBackInCopy()
         try demo.openInCopy("Email, ", title: "Email")
         try audit("the emails of the copy", demo)
-        try demo.tapCopy("Thursday workshop", to: "a conversation")
+        try demo.tapCopy("Thursday workshop", isOnPage: true, to: "a conversation")
         try audit("a conversation in the copy", demo)
         try demo.tapCopy("Reply", to: "an answer")
         try audit("an answer in the copy", demo)

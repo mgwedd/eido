@@ -228,13 +228,17 @@ struct DemoApp {
         app.scrollViews.allElementsBoundByIndex.first(where: \.isHittable) ?? app.scrollViews.firstMatch
     }
 
-    /// Taps the button on top whose label starts like this, wherever on the page it is.
-    func tapCopy(_ label: String, to step: String) throws {
+    /// Taps the button on top whose label starts like this. One on the page is first scrolled to where
+    /// nothing covers it: a row under a bar counts as one that can be tapped, and the bar gets the tap.
+    func tapCopy(_ label: String, isOnPage: Bool = false, to step: String) throws {
         let named = NSPredicate(format: "label BEGINSWITH %@", label)
         let found = app.buttons.matching(named)
         for isBack in [false, true] {
-            for _ in 0..<8 {
-                if let button = found.allElementsBoundByIndex.last(where: \.isHittable) {
+            for _ in 0..<14 {
+                let page = visiblePage
+                if let button = found.allElementsBoundByIndex.last(where: { button in
+                    button.isHittable && (!isOnPage || (page.minY..<page.maxY).contains(button.frame.midY))
+                }) {
                     button.tap()
                     try settle(step)
                     return
@@ -262,8 +266,8 @@ struct DemoApp {
     }
 
     /// Opens a page of the copy, which has this title.
-    func openInCopy(_ label: String, title: String) throws {
-        try tapCopy(label, to: title)
+    func openInCopy(_ label: String, isOnPage: Bool = true, title: String) throws {
+        try tapCopy(label, isOnPage: isOnPage, to: title)
         try expect(app.navigationBars[title], "the page \(title)")
         try settle(title)
     }
@@ -293,7 +297,7 @@ struct DemoApp {
 
     /// The Mac is there again, and the chat comes back by itself.
     func bringMacBack() throws {
-        try tapCopy("Bring your Mac back", to: "the chat, with the Mac there")
+        try tapCopy("Bring your Mac back", isOnPage: true, to: "the chat, with the Mac there")
         let end = Date().addingTimeInterval(Self.patience)
         while age.exists, age.isHittable {
             guard Date() < end else { throw Stuck("the copy stayed though the Mac is back") }
@@ -381,7 +385,8 @@ struct DemoApp {
         if age.exists {
             // The copy has its age over the page, and a box or a button under it.
             let page = copyPage.frame, low = page.maxY
-            let foot = [app.scrollViews["Write something"], app.buttons["Reply"], app.buttons["Turn down"].firstMatch]
+            let search = app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH 'Search '")).firstMatch
+            let foot = [app.scrollViews["Write something"], search, app.buttons["Reply"].firstMatch, app.buttons["Turn down"].firstMatch]
                 .filter { $0.exists && $0.isHittable }.map(\.frame.minY).min() ?? low
             return CGRect(x: page.minX, y: age.frame.maxY, width: page.width, height: min(foot, low) - age.frame.maxY)
         }

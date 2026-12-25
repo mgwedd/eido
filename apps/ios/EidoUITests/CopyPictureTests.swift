@@ -19,7 +19,7 @@ final class CopyPictureTests: PictureWalk {
         try demo.tapCopy("Approve", to: "the end of a decision in the copy")
         try demo.expectWords("Approved on this iPhone")
         try keep("copy-approved", demo)
-        try demo.openInCopy("See what you wrote here", title: "What you wrote here")
+        try demo.openInCopy("See what you wrote here", isOnPage: false, title: "What you wrote here")
         try demo.expectWords("nothing has happened yet")
         try keep("copy-outbox", demo)
         try demo.goBackInCopy(to: "Waiting when you left")
@@ -27,7 +27,7 @@ final class CopyPictureTests: PictureWalk {
 
         try demo.openInCopy("Email, ", title: "Email")
         try keepAll("copy-email", demo)
-        try demo.tapCopy("Thursday workshop", to: "a conversation")
+        try demo.tapCopy("Thursday workshop", isOnPage: true, to: "a conversation")
         try keepAll("copy-conversation", demo)
         try demo.tapCopy("Reply", to: "an answer")
         try keep("copy-reply", demo)
@@ -36,7 +36,7 @@ final class CopyPictureTests: PictureWalk {
         try demo.goBackInCopy()
 
         try demo.openInCopy("Texts, ", title: "Texts")
-        try demo.tapCopy("Kai Mercer", to: "a day of texts")
+        try demo.tapCopy("Kai Mercer", isOnPage: true, to: "a day of texts")
         try keepAll("copy-texts", demo)
         try demo.goBackInCopy(to: "Texts")
         try demo.goBackInCopy()
