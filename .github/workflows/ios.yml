@@ -47,14 +47,6 @@ jobs:
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen"
-      - name: Wait for the simulators
-        # A Mac that has just started can answer before it knows its simulated iPhones.
-        run: |
-          for _ in {1..30}; do
-            xcrun simctl list devices available | grep -q 'iPhone 17 (' && exit 0
-            sleep 10
-          done
-          exit 1
       - name: Build
         id: build
         # The simulator starts after this: a first start next to the build made the build take four times as long.
@@ -70,9 +62,24 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
         run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
-      - name: Name the suites of the copy that ran
+      - name: Audit for VoiceOver, contrast and large text
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: grep -E "Suite Pocket|Test \"the system's SQLite|Test run" build/unit.log
+        timeout-minutes: 50
+        run: ./scripts/ci-test.sh audit 'iPhone 17' 45 EidoUITests/AccessibilityTests
+      - name: Walk through the demo, light, dark and with large text
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 60
+        run: ./scripts/ci-test.sh walks 'iPhone 17' 55 EidoUITests/PictureTests
+      # These need a second simulator, so a pull request makes them only when it has the label.
+      - name: Take the App Store pictures
+        if: >-
+          ${{ !cancelled() && steps.build.outcome == 'success' &&
+          (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'store pictures')) }}
+        timeout-minutes: 30
+        run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' 25 EidoUITests/StorePictureTests
+      - name: Gather the pictures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ./scripts/ci-pictures.sh
       - name: Keep the pictures and the logs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
