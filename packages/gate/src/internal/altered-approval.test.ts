@@ -50,6 +50,7 @@ import {
   loggedText,
   manifest,
   setup,
+  shownNow,
   signedFileRoots,
   signedPin,
   testAuthenticator,
@@ -1067,13 +1068,16 @@ describe("a change approved with a tap", () => {
     kind: "file.rename",
     args: { root: "notes", path: "slip.pdf", newName },
   })
-  const tap = (id: string) => call("POST", `/intents/${id}/tap`)
+  const tap = (id: string) =>
+    call("POST", `/intents/${id}/tap`, shownNow(s.db, id))
 
   /** Tapped, altered before it ran, and stopped by the gate. */
   async function tappedThenAltered(): Promise<string> {
     await files()
     const id = proposed(rename("lease.pdf"), { origin: "proactive" })
-    expect(tapApproval(s.db, id, at)).toMatchObject({ ok: true })
+    expect(tapApproval(s.db, id, shownNow(s.db, id), at)).toMatchObject({
+      ok: true,
+    })
     setPayload(id, canonicalize(rename("other.pdf")))
     await call("POST", `/executions/${id}/retry`)
     expect(stateOf(id)).toBe("failed")

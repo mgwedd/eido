@@ -260,6 +260,7 @@ export function approvalText(code: ApprovalCode, nothing: string): string {
     case "cancelled":
       return `Cancelled. ${nothing}`
     case "payload_changed":
+    case "changed":
     case "unreadable":
       return `This does not match what eido stored. ${nothing}`
     case "network":

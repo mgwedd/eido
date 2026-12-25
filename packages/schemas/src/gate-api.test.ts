@@ -36,6 +36,7 @@ import {
   validateGateProposeResult,
   validateGateRejectReason,
   validateGateResolveRequest,
+  validateGateTapRequest,
   validateGateResolveResult,
   validateGateRetryResult,
   validateGateAlteredApproval,
@@ -408,6 +409,24 @@ describe("decision request", () => {
         reasonCode: "wrong_recipient",
       }).ok
     ).toBe(true)
+  })
+
+  test("an approval with no signature names the payload that was shown", () => {
+    const shown = { payloadHash: "a".repeat(64) }
+    const tap = { intentId: "i-1", decision: "approved", ...shown }
+    expect(validateGateDecisionRequest(tap).ok).toBe(true)
+    expect(validateGateDecisionRequest(without(tap, "payloadHash")).ok).toBe(
+      false
+    )
+    expect(validateGateDecisionRequest({ ...approve, ...shown }).ok).toBe(false)
+
+    expect(validateGateTapRequest(shown).ok).toBe(true)
+    expect(errorsOf(validateGateTapRequest({}))).toEqual([
+      "$.payloadHash: required",
+    ])
+    expect(errorsOf(validateGateTapRequest({ ...shown, all: true }))).toEqual([
+      "$.all: unknown key",
+    ])
   })
 
   test("rejects an approval without an assertion", () => {

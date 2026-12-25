@@ -48,6 +48,7 @@ export {
   validateGateUndoRunRequest,
   validateGateUndoRunResult,
   validateGateTapDecisionRequest,
+  validateGateTapRequest,
   validateGateRetryResult,
   validateGateResolveRequest,
   validateGateResolveResult,

@@ -113,6 +113,7 @@ import {
   deviceChallenge,
   sample,
   setup,
+  shownNow,
   signedPin,
   signedAccess,
   testAuthenticator,
@@ -2525,6 +2526,7 @@ describe("phoneHandler: approvals", () => {
       body: {
         intentId: id,
         decision: "approved",
+        ...shownNow(s.db, id),
       },
     })
     expect(reply.status).toBe(200)
@@ -2536,11 +2538,21 @@ describe("phoneHandler: approvals", () => {
     expect(intentState(id)).toBe("approved")
   })
 
+  it("does not take an answer that names no payload", async () => {
+    const id = pendingConfirmField()
+    const reply = await call("POST", `/approvals/${id}/decision`, {
+      cookie,
+      body: { intentId: id, decision: "approved" },
+    })
+    expect(reply.status).toBe(400)
+    expect(intentState(id)).toBe("pending")
+  })
+
   it("never lets a session-only confirm.field approval reach the executor's egress", async () => {
     const id = pendingConfirmField()
     await call("POST", `/approvals/${id}/decision`, {
       cookie,
-      body: { intentId: id, decision: "approved" },
+      body: { intentId: id, decision: "approved", ...shownNow(s.db, id) },
     })
     expect(intentState(id)).toBe("approved")
     const transport = vi.fn(() =>
@@ -2579,18 +2591,15 @@ describe("phoneHandler: approvals", () => {
       return stored.intentId
     }
     const tap = (id: string, options: Options = {}) =>
-      call("POST", `/intents/${id}/tap`, { cookie, body: {}, ...options })
+      call("POST", `/intents/${id}/tap`, {
+        cookie,
+        body: shownNow(s.db, id),
+        ...options,
+      })
 
     /** The items of a tap on several, each with the hash the list gives for it. */
     const items = (ids: string[]) =>
-      ids.map((intentId) => ({
-        intentId,
-        payloadHash: String(
-          s.db
-            .prepare("SELECT payload_hash FROM intents WHERE id = ?")
-            .get(intentId)?.["payload_hash"] ?? "0".repeat(64)
-        ),
-      }))
+      ids.map((intentId) => ({ intentId, ...shownNow(s.db, intentId) }))
     const tapAll = (ids: string[], options: Options = {}) =>
       call("POST", "/intents/tap", {
         cookie,
@@ -2891,10 +2900,17 @@ describe("phoneHandler: approvals", () => {
       expect(execute).toHaveBeenCalledTimes(1)
     })
 
-    it("needs a session, a JSON body with nothing in it, and a step that is there", async () => {
+    it("needs a session, the payload that was shown and nothing else, and a step that is there", async () => {
       const id = waiting("things.add_todo")
       expect((await tap(id, { cookie: undefined })).status).toBe(401)
-      for (const body of [[], { confirm: "tap" }, { kind: "email.send" }, null])
+      const shown = shownNow(s.db, id)
+      for (const body of [
+        [],
+        {},
+        { payloadHash: "A".repeat(64) },
+        { ...shown, confirm: "tap" },
+        null,
+      ])
         expect((await tap(id, { body })).status).toBe(400)
       expect((await tap("nothing")).status).toBe(404)
       expect((await tap("x".repeat(65))).status).toBe(400)
@@ -2907,7 +2923,7 @@ describe("phoneHandler: approvals", () => {
         (id: string) =>
           call("POST", `/approvals/${id}/decision`, {
             cookie,
-            body: { intentId: id, decision: "approved" },
+            body: { intentId: id, decision: "approved", ...shownNow(s.db, id) },
           }),
         (id: string) => tapAll([id]),
       ]
@@ -2996,6 +3012,77 @@ describe("phoneHandler: approvals", () => {
       }
     })
 
+    /** Other words under the same id, and the hash to match, after `id` was shown. */
+    const alter = (id: string, other: Intent) =>
+      s.db
+        .prepare(
+          "UPDATE intents SET payload_json = ?, payload_hash = ? WHERE id = ?"
+        )
+        .run(canonicalize(other), payloadHash(other), id)
+
+    it.each<
+      [string, Intent["kind"], (id: string, hash: string) => Promise<Reply>]
+    >([
+      [
+        "a tap on one",
+        "things.add_todo",
+        (id, hash) => tap(id, { body: { payloadHash: hash } }),
+      ],
+      [
+        "a tap on several",
+        "things.add_todo",
+        (id, hash) =>
+          tapAll([], {
+            body: { items: [{ intentId: id, payloadHash: hash }] },
+          }),
+      ],
+      [
+        "an answer about a field",
+        "confirm.field",
+        (id, hash) =>
+          call("POST", `/approvals/${id}/decision`, {
+            cookie,
+            body: { intentId: id, decision: "approved", payloadHash: hash },
+          }),
+      ],
+    ])(
+      "invariant: %s says yes only to what was on screen",
+      async (_, kind, send) => {
+        const id = waiting(kind)
+        const shown = shownNow(s.db, id).payloadHash
+        const was = String(
+          s.db
+            .prepare("SELECT payload_json AS p FROM intents WHERE id = ?")
+            .get(id)?.["p"]
+        )
+        const other = sample(
+          kind,
+          kind === "confirm.field" ? { confidence: 0.1 } : { title: "Other" }
+        )
+        expect(canonicalize(other)).not.toBe(was)
+        alter(id, other)
+        const reply = await send(id, shown)
+        expect(reply.status).toBe(409)
+        expect(refusedFor(reply)).toMatchObject({
+          code: "batch_refused",
+          reason: "changed",
+          intentId: id,
+        })
+        expect(intentState(id)).toBe("pending")
+        expect(auditRows(s.db).at(-1)).toMatchObject({
+          action: "approval.refused.changed",
+          target: id,
+        })
+        expect(
+          s.db.prepare("SELECT 1 FROM approved_payloads").get()
+        ).toBeUndefined()
+        // Shown as it is now, it can be answered.
+        expect((await send(id, shownNow(s.db, id).payloadHash)).status).toBe(
+          200
+        )
+      }
+    )
+
     it("refuses a step whose stored words are not the ones that were proposed", async () => {
       const id = waiting("things.add_todo")
       s.db
@@ -3017,6 +3104,7 @@ describe("phoneHandler: approvals", () => {
       body: {
         intentId: id,
         decision: "approved",
+        ...shownNow(s.db, id),
       },
     })
     expect([reply.status, code(reply)]).toEqual([403, "verification_failed"])
@@ -5199,7 +5287,7 @@ describe("tierRefusal", () => {
     const id = pendingSend()
     const reply = await call("POST", `/approvals/${id}/decision`, {
       cookie,
-      body: { intentId: id, decision: "approved" },
+      body: { intentId: id, decision: "approved", ...shownNow(s.db, id) },
     })
     expect([reply.status, code(reply)]).toEqual([403, "verification_failed"])
     expect(intentState(id)).toBe("pending")

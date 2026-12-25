@@ -23,9 +23,11 @@ A proposal that waits and that the rules no longer allow leaves the queue as `re
 
 ## A tap
 
-`POST /api/gate/intents/:id/tap` with `{}` (session tier) approves one waiting intent of a kind a tap is enough for, and runs it. The reply is the same `GateDecisionResult` as for a signed decision. A kind that needs the passkey, flagged material outside to-dos, or a change that was altered and put up again (ADR 0024) answers 403, and the caller cannot say which it is: the gate looks at the stored row.
+`POST /api/gate/intents/:id/tap` (session tier) approves one waiting intent of a kind a tap is enough for, and runs it. Its body is `{"payloadHash": "…"}` (`GateTapRequest`), the hash of the payload the owner was shown. When the gate holds another payload by now, nothing is approved, the intent still waits, and the answer is 409 `batch_refused` with the reason `changed` and the intent's id; the app then shows it as it is now. The reply is the same `GateDecisionResult` as for a signed decision. A kind that needs the passkey, flagged material outside to-dos, or a change that was altered and put up again (ADR 0024) answers 403, and the caller cannot say which it is: the gate looks at the stored row.
 
-`POST /api/gate/intents/tap` (session tier) takes 1 to 50 items, each an intent id and the hash of the payload the owner was shown, and approves them together, for steps a tap is enough for. It is all or nothing, as the signed batch below: one that is not pending, was changed, is closed by the rules or needs the passkey is named in the reply, and nothing is approved. Then they run in order, and the reply is the batch's `GateBatchDecisionResult`.
+`POST /api/gate/intents/tap` (session tier) takes 1 to 50 items, each an intent id and the hash of the payload the owner was shown, and approves them together, for steps a tap is enough for. It is all or nothing, as the signed batch below: one that is not pending, is not the payload that was shown, is closed by the rules or needs the passkey is named in the reply, and nothing is approved. Then they run in order, and the reply is the batch's `GateBatchDecisionResult`.
+
+`POST /api/gate/approvals/:id/decision` with `approved` and no signature is a tap too, for the owner's answer about a field. It carries the same `payloadHash` and is refused the same way. A reject carries none: it only closes. An edit names the whole new payload itself, and is approved as a new intent.
 
 A tap writes a `tap_approvals` row with the payload hash and never an `approvals` row, so nothing can read it as a signature. Like a signature it keeps a copy of what was approved, in `approved_payloads` (ADR 0024).
 
