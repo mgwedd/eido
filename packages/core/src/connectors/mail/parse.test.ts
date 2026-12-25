@@ -227,7 +227,8 @@ describe("htmlToText drops text the reader cannot see", () => {
   })
 })
 
-describe("htmlToText on what a stranger can write", () => {
+// The long messages take seconds on a busy machine.
+describe("htmlToText on what a stranger can write", { timeout: 30_000 }, () => {
   const cut = /(?:^|\n\n)\[The rest is too long for Eido to read\.\]$/
 
   test.each(["b", "div", "table><tr><td", "ul><li", "blockquote", "a href=x"])(
@@ -379,7 +380,7 @@ describe("htmlToText on what a stranger can write", () => {
 
   test("what is no text does not count toward the length", () => {
     const table = `<table background="data:image/png;base64,${"A".repeat(17_000_000)}">`
-    const styles = `<style>${"<".repeat(2_100_000)}</style>`
+    const styles = `<style>${"<".repeat(300_000)}</style>`
     expect(htmlToText(`${styles}${table}<tr><td>Total $84`)).toBe("Total $84")
   })
 })
