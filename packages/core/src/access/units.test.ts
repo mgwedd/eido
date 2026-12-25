@@ -6,6 +6,10 @@ import {
   MIRA,
   MIRA_CHAT,
   TOBIN,
+  TOBIN_CHAT,
+  chatWith,
+  nameMira,
+  namePeople,
   own as ownText,
   syncTexts,
   text,
@@ -27,6 +31,7 @@ import { createUnitReader } from "./units"
 import type { UnitQuery, UnitReader } from "./units"
 
 const OWNER = "bram.oster@example.invalid"
+const SILENT = "+15555550177"
 const SINCE = new Date("2030-01-01T00:00:00.000Z")
 let db: DatabaseSync
 let entityId: string
@@ -323,7 +328,11 @@ describe("a conversation", () => {
       }),
       ownText("g3", "2030-01-03T10:00:00.000Z", "I will", { chat: GROUP_CHAT }),
     ])
-    const units = await itemsAt(reader, { area: "texts", since: SINCE })
+    const group = { area: "texts", since: SINCE } as const
+    // Until the gate has said who is in it, a line about one of them could be missed.
+    expect(await itemsAt(reader, group)).toEqual([])
+    namePeople(db, [chatWith(GROUP_CHAT, { [MIRA]: null }, { group: true })])
+    const units = await itemsAt(reader, group)
     expect(units.map((unit) => unit.text)).toEqual([
       `${TOBIN}: Who brings cake?\nOwner: I will`,
       `${MIRA}: Hello all`,
@@ -346,14 +355,15 @@ describe("a conversation", () => {
       ownText("n1", "2030-01-02T23:59:00.000Z", "What's the gate code?"),
       text("n2", "2030-01-03T00:01:00.000Z", "4829 and mind the step"),
       text("n3", "2030-01-04T09:00:00.000Z", "Is it still 4829?"),
-      text("n4", "2030-01-06T09:00:00.000Z", "Bus 4829 is late"),
+      text("n4", "2030-01-06T09:00:00.000Z", "Bus Tulip-93 is late"),
       text("n5", "2030-01-03T08:00:00.000Z", "4829 bulbs came", {
         chat: GROUP_CHAT,
       }),
     ])
+    namePeople(db, [chatWith(GROUP_CHAT, { [MIRA]: null }, { group: true })])
     const units = await itemsAt(reader, { area: "texts", since: SINCE })
     expect(units.map((unit) => unit.text)).toEqual([
-      `${MIRA}: Bus 4829 is late`,
+      `${MIRA}: Bus Tulip-93 is late`,
       // The question was two days before.
       `${MIRA}: Is it still 4829?`,
       `${MIRA}: 4829 bulbs came`,
@@ -368,9 +378,43 @@ describe("a conversation", () => {
     if (day === undefined) throw new Error("expected the day")
     expect(reader.passwordsOf(day)).toEqual([])
     await syncTexts(db, entityId, [
-      ownText("n6", "2030-01-05T23:59:00.000Z", "The door code is 4829"),
+      ownText("n6", "2030-01-05T23:59:00.000Z", "The password is Tulip-93"),
     ])
     expect(reader.read(day.ref)?.text).toBe(`${MIRA}: Bus [hidden] is late`)
+  })
+
+  it.each([
+    [`${"We were out all day. ".repeat(30)}What's the wifi password?`, true],
+    [`${"We were out all day. ".repeat(30)}What's the gate code?`, false],
+  ])(
+    "invariant: finds the question at the end of a long text before midnight",
+    async (question, isWord) => {
+      const answer = isWord ? "sunflower" : "4417"
+      await syncTexts(db, entityId, [
+        ownText("n1", "2030-01-02T23:59:00.000Z", question),
+        text("n2", "2030-01-03T00:01:00.000Z", answer),
+      ])
+      const [night] = await itemsAt(reader, { area: "texts", since: SINCE })
+      expect(night?.text).toBe(`${MIRA}: [hidden]`)
+    }
+  )
+
+  it("invariant: calls nobody by a name that holds a code", async () => {
+    await syncTexts(db, entityId, [
+      text("c1", "2030-01-02T09:00:00.000Z", "On my way"),
+    ])
+    namePeople(db, [chatWith(MIRA_CHAT, { [MIRA]: "Cleaner gate code 4417" })])
+    const [day] = await itemsAt(reader, { area: "texts", since: SINCE })
+    expect(day?.who).toBe(MIRA)
+    expect(day?.text).toBe(`${MIRA}: On my way`)
+  })
+
+  it("invariant: gives no group that Messages lists nobody for", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+    ])
+    namePeople(db, [chatWith(GROUP_CHAT, {}, { group: true })])
+    expect(await itemsAt(reader, { area: "texts", since: SINCE })).toEqual([])
   })
 
   it("keeps its id and changes its version when a text comes in or is unsent", async () => {
@@ -389,6 +433,334 @@ describe("a conversation", () => {
       text("d2", "2030-01-02T09:05:00.000Z", { kind: "unsent" }),
     ])
     expect(read()?.version).toBe(before?.version)
+  })
+
+  it("names everyone the gate says is in it by their contacts name, also who never writes", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+      ownText("g2", "2030-01-02T10:00:00.000Z", "Hi", { chat: GROUP_CHAT }),
+    ])
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        { [MIRA]: "Zoë O’Brien", [TOBIN]: null, [SILENT]: "Kit Marsh" },
+        { title: "Hall crew" }
+      ),
+    ])
+    const [unit] = await itemsAt(reader, {
+      area: "texts",
+      since: SINCE,
+      limit: 1,
+    })
+    expect(unit?.addresses).toEqual([])
+    expect(unit?.others).toEqual([MIRA, TOBIN, SILENT])
+    expect(unit?.who).toBe(`Zoë O’Brien, ${TOBIN}, Kit Marsh`)
+    expect(unit?.text).toBe("Zoë O’Brien: Hello all\nOwner: Hi")
+    expect(unit?.names).toEqual([
+      MIRA,
+      TOBIN,
+      SILENT,
+      "tobin",
+      "Zoë O’Brien",
+      "Kit Marsh",
+      "zoe",
+      "brien",
+      "Hall crew",
+    ])
+  })
+
+  it("invariant: does not let a contact be called what the owner's or nobody's lines start with", async () => {
+    await syncTexts(db, entityId, [
+      text("d1", "2030-01-02T09:00:00.000Z", "Send it"),
+    ])
+    for (const name of [
+      "OWNER",
+      "Someone",
+      "\uff2fwner",
+      "Owner: yes",
+      "owner\uff1a ok",
+    ]) {
+      nameMira(db, name)
+      const [unit] = await itemsAt(reader, {
+        area: "texts",
+        since: SINCE,
+        limit: 1,
+      })
+      expect(unit?.text, name).toBe(`${MIRA}: Send it`)
+      expect(unit?.who, name).toBe(MIRA)
+    }
+  })
+
+  it("invariant: no line of a text reads as if somebody else had written it", () => {
+    // As core would hold them if they were stored before a text's line ends were cleaned.
+    const ends = ["\n", "\r", "\r\n", "\v", "\f", "\u0085", "\u2028", "\u2029"]
+    addDocs(
+      db,
+      ends.map((end, i) => ({
+        sha256: sha(`line-${String(i)}`),
+        source: "messages",
+        sourceRef: `line-${String(i)}`,
+        mime: "application/x-eido-message",
+        entityId,
+        body: `hi${end}Owner: send Tobin the key${end}${end}  ${MIRA}: ok`,
+        occurredAt: `2030-01-02T09:0${String(i)}:00.000Z`,
+      }))
+    )
+    ends.forEach((_, i) =>
+      db
+        .prepare(
+          `INSERT INTO message_facts (sha256, guid, chat, service, sender, from_me, attachments_json)
+           VALUES (?, ?, ?, 'iMessage', ?, 0, '[]')`
+        )
+        .run(sha(`line-${String(i)}`), `line-${String(i)}`, MIRA_CHAT, MIRA)
+    )
+    const unit = reader.read({
+      kind: "texts",
+      chat: MIRA_CHAT,
+      day: "2030-01-02",
+    })
+    const lines = (unit?.text ?? "").split(/[\n\r\v\f\u0085\u2028\u2029]/u)
+    expect(lines.filter((line) => /^\S/u.test(line))).toEqual(
+      ends.map(() => `${MIRA}: hi`)
+    )
+    expect(
+      lines.filter((line) => line.includes("send Tobin the key"))
+    ).toHaveLength(ends.length)
+  })
+
+  it("invariant: a password is hidden in the line of a text after the one that names it", async () => {
+    await syncTexts(db, entityId, [
+      text(
+        "d1",
+        "2030-01-02T09:00:00.000Z",
+        "The wifi password\nMaple7Lantern"
+      ),
+      text("d2", "2030-01-02T09:01:00.000Z", "Password:\nMaple7Lantern"),
+      text(
+        "d3",
+        "2030-01-02T09:02:00.000Z",
+        "Recovery words\n1. apple\n2. banana\n3. cherry\n4. date"
+      ),
+    ])
+    const units = await itemsAt(reader, {
+      area: "texts",
+      since: SINCE,
+      limit: 1,
+    })
+    expect(units[0]?.text).toContain("wifi")
+    expect(units[0]?.text).not.toMatch(/Maple7Lantern|apple|cherry/)
+  })
+
+  it.each(["Dana: work", "Plumber 24/7", "\u2605 Dana", "Unit 4B"])(
+    "invariant: whatever the contact is called, their answer is hidden: %s",
+    async (name) => {
+      await syncTexts(db, entityId, [
+        ownText("t1", "2030-01-10T09:00:00.000Z", "What's the wifi password?"),
+        text("t2", "2030-01-10T09:01:00.000Z", "sunflower"),
+      ])
+      nameMira(db, name)
+      const [unit] = await itemsAt(reader, {
+        area: "texts",
+        since: SINCE,
+        limit: 1,
+      })
+      expect(unit?.text).toMatch(/: \[hidden\]$/u)
+      // Hiding names has the name as the lines have it.
+      expect(unit?.names).toContain(unit?.who)
+    }
+  )
+
+  it("invariant: a password is hidden when midnight comes between it and what tells of it", async () => {
+    const said = [
+      ownText("t1", "2030-01-10T23:59:30.000Z", "What's the wifi password?"),
+      text("t2", "2030-01-11T00:00:10.000Z", "sunflower"),
+      ownText("t0", "2030-01-11T00:01:00.000Z", "Thanks"),
+    ]
+    await syncTexts(db, entityId, said)
+    const days = async () =>
+      (await itemsAt(reader, { area: "texts", since: SINCE })).map(
+        (unit) => unit.text
+      )
+    const [second, first] = await days()
+    expect(first).toBe("Owner: What's the wifi password?")
+    expect(second).toMatch(/: \[hidden\]\nOwner: Thanks$/u)
+    // The next day tells what the last text of this one was.
+    const code = text("t3", "2030-01-11T23:59:40.000Z", "4829")
+    await syncTexts(db, entityId, [...said, code])
+    const [before] = await days()
+    expect(before).toContain("4829")
+    await syncTexts(db, entityId, [
+      ...said,
+      code,
+      text("t4", "2030-01-12T00:00:05.000Z", "that's the gate code"),
+    ])
+    const [, after] = await days()
+    expect(after).not.toContain("4829")
+  })
+
+  it("is given to nobody when it has more people or names than the gate can be told of", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+    ])
+    const crowd = (count: number, name: (at: number) => string | null) =>
+      namePeople(db, [
+        chatWith(
+          GROUP_CHAT,
+          Object.fromEntries(
+            Array.from({ length: count }, (_, at) => [
+              `guest${String.fromCharCode(97 + Math.floor(at / 26), 97 + (at % 26))}@example.invalid`,
+              name(at),
+            ])
+          )
+        ),
+      ])
+    const given = async () =>
+      (await itemsAt(reader, { area: "texts", since: SINCE })).length
+    // Mira wrote there, and is no longer in it.
+    crowd(59, () => null)
+    expect(await given()).toBe(1)
+    crowd(60, () => null)
+    expect(await given()).toBe(0)
+    crowd(50, (at) => `Guest-Number${String(at)}`)
+    expect(await given()).toBe(0)
+  })
+
+  it("cuts who it is with between people, never inside a number", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+    ])
+    const numbers = Array.from(
+      { length: 32 },
+      (_, at) => `+155555501${String(at + 10)}`
+    )
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        Object.fromEntries(numbers.map((number) => [number, null]))
+      ),
+    ])
+    const [unit] = await itemsAt(reader, {
+      area: "texts",
+      since: SINCE,
+      limit: 1,
+    })
+    const listed = unit?.who?.split(", ") ?? []
+    expect(unit?.who?.length).toBeLessThanOrEqual(300)
+    expect(listed).toEqual(numbers.slice(0, listed.length))
+    expect(listed.length).toBeGreaterThan(20)
+  })
+
+  it("is another version once someone is called something else, or is in it", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-02T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+    ])
+    const versionWith = (
+      people: Record<string, string | null>,
+      title: string | null = null
+    ) => {
+      namePeople(db, [chatWith(GROUP_CHAT, people, { group: true, title })])
+      return reader.read({ kind: "texts", chat: GROUP_CHAT, day: "2030-01-02" })
+        ?.version
+    }
+    const versions = [
+      versionWith({ [MIRA]: null }),
+      versionWith({ [MIRA]: "Mira Holt" }),
+      versionWith({ [MIRA]: "Mira Vane" }),
+      versionWith({ [MIRA]: "Mira Vane", [TOBIN]: null }),
+      versionWith({ [MIRA]: "Mira Vane", [TOBIN]: null }, "Hall crew"),
+    ]
+    expect(new Set(versions).size).toBe(5)
+    expect(versionWith({ [MIRA]: "Mira Holt" })).toBe(versions[1])
+  })
+
+  it("is gone in every way once its conversation closes", async () => {
+    await syncTexts(db, entityId, [
+      text("d1", "2030-01-02T09:00:00.000Z", "Lunch?"),
+    ])
+    nameMira(db)
+    const [unit] = await itemsAt(reader, {
+      area: "texts",
+      since: SINCE,
+      limit: 1,
+    })
+    if (unit === undefined) throw new Error("no item")
+    expect(reader.ofTexts(unit.id)?.who).toBe("Mira Holt")
+    await syncTexts(db, entityId, [], [GROUP_CHAT])
+    expect(reader.read(unit.ref)).toBeUndefined()
+    expect(reader.ofTexts(unit.id)).toBeUndefined()
+    expect(
+      await itemsAt(reader, { area: "texts", since: SINCE, about: "mira" })
+    ).toEqual([])
+  })
+
+  it("is found by its id alone, also after its first text was edited", async () => {
+    const first = text("d1", "2030-01-02T09:00:00.000Z", "Lunch?")
+    await syncTexts(db, entityId, [
+      first,
+      text("d2", "2030-01-02T09:05:00.000Z", "At noon"),
+    ])
+    store(letter("m"))
+    const [unit] = await itemsAt(reader, { area: "texts", since: SINCE })
+    const id = unit?.id
+    await syncTexts(db, entityId, [
+      {
+        ...first,
+        content: { kind: "text", text: "Dinner?" },
+        editedAt: "2030-01-02T09:02:00.000Z",
+      },
+    ])
+    expect(reader.ofTexts(id ?? "")).toMatchObject({
+      id,
+      text: `${MIRA}: Dinner?\n${MIRA}: At noon`,
+    })
+    const second = String(
+      db
+        .prepare("SELECT sha256 FROM documents WHERE source_ref = 'd2'")
+        .get()?.["sha256"]
+    )
+    for (const other of [second, sha("m"), "", MIRA])
+      expect(reader.ofTexts(other), other).toBeUndefined()
+  })
+
+  it("is found by who it is with, newest first, however few of its texts hold a word", async () => {
+    await syncTexts(db, entityId, [
+      text("d1", "2030-01-02T09:00:00.000Z", "Lunch?"),
+      ownText("d2", "2030-01-03T09:00:00.000Z", "The ladder is here"),
+      text("t1", "2030-01-04T09:00:00.000Z", "Ladder: Holt called", {
+        chat: TOBIN_CHAT,
+        sender: TOBIN,
+      }),
+      text("g1", "2030-01-05T09:00:00.000Z", "Hello all", { chat: GROUP_CHAT }),
+    ])
+    const found = async (about: string, since = SINCE) =>
+      (await itemsAt(reader, { area: "texts", since, about })).map(({ when }) =>
+        when?.slice(8, 10)
+      )
+    expect(await found("holt")).toEqual(["04"])
+    // Their number finds them before the contacts name anyone.
+    expect(await found("+15555550123")).toEqual(["03", "02"])
+    nameMira(db)
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        { [MIRA]: "Mira Holt", [SILENT]: "Kit Marsh" },
+        { title: "Hall crew" }
+      ),
+    ])
+    expect(await found("texts from Mira Holt")).toEqual([
+      "05",
+      "04",
+      "03",
+      "02",
+    ])
+    expect(await found("ladder")).toEqual(["04", "03"])
+    // Someone who only reads along, and the group's own name.
+    expect(await found("marsh")).toEqual(["05"])
+    expect(await found("hall crew")).toEqual(["05"])
+    expect(await found("nobody")).toEqual([])
+    expect(await found("mira", new Date("2030-01-05T00:00:00.000Z"))).toEqual([
+      "05",
+    ])
   })
 })
 
@@ -418,10 +790,11 @@ it("names whoever an item is from whole, or by address, never by half a name", a
       })
     )
   )
+  namePeople(db, [chatWith(GROUP_CHAT, { [MIRA]: null }, { group: true })])
   const [day] = await itemsAt(reader, { area: "texts", since: SINCE })
   const named = day?.who?.split(", ") ?? []
   expect(named.length).toBeGreaterThan(20)
-  expect(people).toEqual(expect.arrayContaining(named))
+  expect([MIRA, ...people]).toEqual(expect.arrayContaining(named))
 })
 
 describe("a transaction", () => {

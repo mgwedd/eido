@@ -14,6 +14,7 @@ import { containsAddress, normalizeText } from "../address"
 import { isDeterministicSensitive, sensitiveWords } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 import { decideItem } from "../decisions/places"
+import { choiceInForce } from "../messages/scope"
 import { onlyKeys, requiredText } from "./args"
 import type { Args } from "./args"
 import { factsOf, HIDDEN } from "./shown"
@@ -153,6 +154,7 @@ export async function askLocal(
   const layers = [...context.access().layers]
   if (work === undefined || layers.length === 0)
     return { outcome: "failed", message: UNAVAILABLE }
+  const chosen = choiceInForce(context.db)
   let body: unknown
   try {
     body = await work.ask(
@@ -177,7 +179,10 @@ export async function askLocal(
   if (status === "refused") return { outcome: "withheld", reason: "declined" }
   if (status === "withheld") return { outcome: "withheld", reason: "verbatim" }
   // Read again: the owner may have closed something while core was answering.
-  const sources = sourcesProblem(context, used)
+  const closed =
+    used.some(({ area }) => area === "texts") &&
+    (chosen === undefined || choiceInForce(context.db) !== chosen)
+  const sources = closed ? "not_open" : sourcesProblem(context, used)
   if (typeof sources === "string")
     return { outcome: "withheld", reason: sources }
   const { cap, ...hidden } = sources

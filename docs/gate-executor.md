@@ -112,7 +112,7 @@ A proposed reply (`email.reply`, `messages.send`) answers the conversation as it
 
 - **Gmail:** the message's thread, in the `minimal` format, which holds no body.
 - **Proton Bridge:** the References and In-Reply-To headers of newer messages in the search folders (`EIDO_BRIDGE_SEARCH_FOLDERS`) and Sent.
-- **Messages:** the newest 50 messages of that conversation, while it is on the signed allowlist.
+- **Messages:** the newest 50 messages of that conversation, while your signed choice opens it.
 
 A waiting reply is withdrawn, `pending` to `rejected` by `system`. `lapse-sweep.ts` looks when the gate starts and every hour, since each look is a request that a mail service may count, and opening the card looks too. An edit does not move the time it looks from. An approved reply is looked at once more right before its write is claimed, and fails if the conversation moved on. A conversation that cannot be read settles nothing: what waits stays, and an approved reply is refused as `connector_unavailable` with its approval kept.
 

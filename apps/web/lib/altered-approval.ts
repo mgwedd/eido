@@ -16,7 +16,7 @@ import {
 } from "@/lib/approval/sign"
 import { queueBanner, sendsEmail } from "@/lib/exec-outcome"
 import { actOf } from "@/lib/queue/acts"
-import { buildCard, type CardField } from "@/lib/queue/card"
+import { buildCard, textRecipient, type CardField } from "@/lib/queue/card"
 import { describeKind } from "@/lib/today"
 import { tracedFetch } from "@/lib/traced-fetch"
 import { shorten, wordDiff, type Piece } from "@/lib/word-diff"
@@ -182,13 +182,22 @@ const kindOf = (payload: string): string | undefined => {
   }
 }
 
-/** The fields of a payload under the kind it names itself; undefined when it cannot be read. */
+/**
+ * The fields of a payload under the kind it names itself; undefined when it cannot be read. Versions
+ * are compared by their values, so a text's recipient has the signed name in its value too.
+ */
 function fieldsOf(payload: string): CardField[] | undefined {
   const kind = kindOf(payload)
   const card = kind === undefined ? undefined : buildCard(kind, payload)
   return card === undefined
     ? undefined
-    : [{ label: "Action", value: describeKind(kind ?? "") }, ...card.fields]
+    : [
+        { label: "Action", value: describeKind(kind ?? "") },
+        ...card.fields.map(({ name, ...field }) => ({
+          ...field,
+          value: textRecipient(name, field.value),
+        })),
+      ]
 }
 
 const plain = (fields: readonly CardField[]): AlteredField[] =>

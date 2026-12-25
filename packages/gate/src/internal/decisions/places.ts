@@ -1,10 +1,12 @@
 import {
   areaThing,
   confirmFor,
+  datesShown,
   decide,
   groupsOf,
   joinReading,
   KIND_ACCESS,
+  KIND_LIFETIME,
 } from "@eido/schemas"
 import type {
   AccessAct,
@@ -12,6 +14,7 @@ import type {
   AccessConfirm,
   AccessDecision,
   AccessFacts,
+  AccessHide,
   AccessTopicMatches,
   GateAccessLine,
   GateAccessRules,
@@ -225,6 +228,20 @@ export function decideStep(
   }
   return least ?? { act: 0, actFrom: "dial" }
 }
+
+/**
+ * Whether a party reads when what a step is about happens. The next text of a conversation can be a
+ * sensitive one, so of a step that ends with it nobody is told who does not get those.
+ */
+export const stepDated = (
+  reading: { see: number; hide: readonly AccessHide[] },
+  kind: Intent["kind"]
+): boolean =>
+  datesShown(reading) &&
+  !(
+    KIND_LIFETIME[kind].conversation === true &&
+    reading.hide.includes("sensitive")
+  )
 
 /**
  * How much a party gets of everything a step names: the least of any part. What the step is about

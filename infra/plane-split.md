@@ -307,7 +307,7 @@ The plan stops when the path is relative or not a file, the file is writable by 
 
 1. Copies the binary to `<Eido dir>/messages-reader/eido-messages-reader` as `root:wheel` 0755, replacing anything there, so neither your account nor the gate's can swap the binary that holds Full Disk Access.
 2. Makes `run/messages-reader/` in your stack dir (you, 0700) with the gate's ACL entries, the same shape as the bridge's: `_eidogate allow search` on each directory down to it and `_eidogate allow read,write,file_inherit,only_inherit` on it. `_eidodata`, `_eidoparse` and `_eidoipc` get none.
-3. Installs `~/Library/LaunchAgents/com.eido.messages.reader.plist` as you (Aqua only, `PATH` as the only environment, logs in `~/Library/Logs/eido-dev/messages-reader.{out,err}.log`) and loads it with `launchctl bootout` then `bootstrap gui/<your uid>`. The reader admits `_eidogate`'s uid for every operation, and your uid for `status` and `doctor` only.
+3. Installs `~/Library/LaunchAgents/com.eido.messages.reader.plist` as you (Aqua only, `PATH` as the only environment, logs in `~/Library/Logs/eido-dev/messages-reader.{out,err}.log`) and loads it with `launchctl bootout` then `bootstrap gui/<your uid>`. The reader admits `_eidogate`'s uid for every operation, and your uid for `status`, `doctor` and `ask_contacts` only.
 
 Then grant Full Disk Access to the installed copy, which is the path macOS ties the grant to: System Settings > Privacy & Security > Full Disk Access, add `<Eido dir>/messages-reader/eido-messages-reader` and enable it, then `launchctl kickstart -k gui/$(id -u)/com.eido.messages.reader`. Repeat it when the plan installs a changed binary.
 

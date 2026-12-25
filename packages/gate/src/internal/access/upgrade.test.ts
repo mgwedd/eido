@@ -118,7 +118,7 @@ function beforeTheUpdate(): void {
     DROP TABLE approved_access_rules; DROP TABLE tap_approvals;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
     DROP TRIGGER altered_resends_decided;
-    DROP INDEX audit_log_target; DROP INDEX audit_log_control;
+    DROP INDEX audit_log_sending_check; DROP INDEX audit_log_target; DROP INDEX audit_log_control;
     DROP TABLE request_keys; DROP INDEX intents_edited_from; DROP TABLE assistant_bookmarks; DROP TABLE assistant_shown;
     DROP TABLE assistant_change_key; DROP TABLE outages; DROP TABLE gate_awake; ALTER TABLE intents DROP COLUMN event_start;
     ALTER TABLE intents DROP COLUMN party; PRAGMA user_version = 32;`)
@@ -184,7 +184,7 @@ describe("a database from a newer eido", () => {
     expect(after.prepare("PRAGMA user_version").get()).toEqual({
       user_version: 99,
     })
-    after.exec("PRAGMA user_version = 39")
+    after.exec("PRAGMA user_version = 40")
     after.close()
     gate.start()
   })

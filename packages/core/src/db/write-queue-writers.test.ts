@@ -268,10 +268,13 @@ describe("writers on the connection write queue", () => {
       docId,
       property.id,
       () =>
-        store.putDigest("c1", "digest", "parent", "2030-01-01T00:00:00.000Z", {
-          summary: "s",
-          coveredTurns: 1,
-        }),
+        store.putDigest(
+          "c1",
+          "digest",
+          store.fingerprint("c1") ?? "",
+          "2030-01-01T00:00:00.000Z",
+          { summary: "s", coveredTurns: 1 }
+        ),
       () => store.getConversationDigest("c1") !== undefined
     )
   })

@@ -126,6 +126,21 @@ describe("pendingLabel", () => {
     )
   })
 
+  test("a text says who it goes to, as the gate wrote it", () => {
+    const subtitle = "\u2068דנה\u2069 (+15555550101)"
+    expect(
+      pendingLabel(
+        {
+          ...intent("i2", complete.createdAt),
+          kind: "messages.send",
+          subtitle,
+        },
+        now,
+        new Map()
+      )
+    ).toEqual({ title: "Messages · Send message", detail: subtitle })
+  })
+
   test("the action alone when nothing names it", () => {
     expect(pendingLabel(complete, now, new Map())).toEqual({
       title: "Things · Complete a to-do",

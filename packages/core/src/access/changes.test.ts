@@ -5,7 +5,15 @@ import {
 } from "@eido/schemas"
 import type { GateAssistantChanges, GateThingsTodoItem } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { syncTexts, text } from "../connectors/messages/messages.test-support"
+import {
+  chatWith,
+  MIRA_CHAT,
+  namePeople,
+  syncTexts,
+  text,
+  TOBIN,
+  TOBIN_CHAT,
+} from "../connectors/messages/messages.test-support"
 import {
   syncBegan,
   syncBehind,
@@ -167,6 +175,7 @@ function setUp(
         ? Promise.reject(new Error("local model is not configured"))
         : Promise.resolve(model),
     opensArea: () => true,
+    textsCurrent: () => true,
     wanted: () => undefined,
     words: () => ({ terms: SENSITIVE_TERMS, flags: [] }),
     now: () => clock.now,
@@ -290,10 +299,8 @@ describe("changes", () => {
     const third = await run({ areas: next(second) })
     expect(ids(third, 0)).toEqual([])
     expect(page(third, 1).items).toMatchObject([{ id: sha("v1") }])
-    // The same id as when it was there.
-    expect(page(third, 2).items).toEqual([
-      { seq: lastChange(db), id: ids(first, 2)[0], gone: true },
-    ])
+    // Nobody is told that the owner closed it, or that anything was there.
+    expect(page(third, 2).items).toEqual([])
   })
 
   it("gives the items at the places it is asked for, in that order, and none that moved on", async () => {
@@ -649,6 +656,23 @@ describe("changes", () => {
     expect(answer.areas.every(({ more }) => !more)).toBe(true)
   })
 
+  it("invariant: leaves texts out while they may be of a conversation the owner closed", async () => {
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-09T09:00:00Z", "Are you there?"),
+    ])
+    let current = false
+    const { run } = setUp(fakeModel(), { textsCurrent: () => current })
+    const asked = { areas: [{ area: "texts" as const }] }
+    expect((await run(asked)).areas).toEqual([])
+    current = true
+    expect(ids(await run(asked))).toHaveLength(1)
+    // Also when the owner chose others while it was read.
+    const { run: during } = setUp(fakeModel(), {
+      textsCurrent: () => !(current = !current),
+    })
+    expect((await during(asked)).areas).toEqual([])
+  })
+
   it("gives nothing of an area the rules close, and keeps its place", async () => {
     letters({ id: "a" })
     const model = fakeModel()
@@ -973,6 +997,34 @@ describe("a source that is read for the first time", () => {
     await syncBehind(db, "gmail")
     letters({ id: "missed", date: "2029-11-21T08:00:00.000Z" })
     expect(ids(await run({ areas: next(after) }))).toEqual([sha("missed")])
+  })
+
+  it("brings only the last days of a conversation the owner opened later, and every text after that", async () => {
+    const { run } = setUp(undefined, { sources: every })
+    const asked = async (from?: GateAssistantChanges) =>
+      run({ areas: from === undefined ? [{ area: "texts" }] : next(from) })
+    const tobins = (guid: string, day: string) =>
+      text(guid, `${day}T09:00:00Z`, "Hello", {
+        chat: TOBIN_CHAT,
+        sender: TOBIN,
+      })
+    await syncTexts(db, entityId, [], [MIRA_CHAT])
+    await syncEnded(db, "messages")
+    const start = await asked()
+    await syncTexts(db, entityId, [
+      tobins("g1", "2029-10-01"),
+      tobins("g2", "2030-01-05"),
+    ])
+    const opened = await asked(start)
+    expect(page(opened).items.map(({ backlog }) => backlog)).toEqual([true])
+    namePeople(db, [chatWith(TOBIN_CHAT, { [TOBIN]: null })])
+    const named = await asked(opened)
+    expect(ids(named)).toEqual(ids(opened))
+    // What comes once it was read from its start is news, whatever its date.
+    db.exec("UPDATE message_chats SET history = 'done'")
+    await syncTexts(db, entityId, [tobins("g3", "2029-10-01")])
+    const later = await asked(named)
+    expect(page(later).items.map(({ backlog }) => backlog)).toEqual([undefined])
   })
 
   it("holds back nothing of a mailbox while another one is read for the first time", async () => {

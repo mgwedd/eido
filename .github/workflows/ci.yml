@@ -178,7 +178,9 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: EventKit Helper tests (macOS, fake store only)
+      # Both test targets: EidoHelperKitTests and EidoMessagesReaderKitTests. The second also reads
+      # fixtures/messages, so a change there must not be on the `skip` list above.
+      - name: EventKit Helper and Messages reader tests (macOS, fakes only)
         if: matrix.os == 'macos-latest'
         run: swift test --package-path apps/helper
       - name: Build EventKit Helper (macOS)

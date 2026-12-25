@@ -70,7 +70,11 @@ const ACTS = {
       : mailbox("Mark read", "Marked read")(args, account),
   "email.trash": mailbox("Move to trash", "Moved to trash"),
   "email.untrash": mailbox("Restore", "Restored"),
-  "messages.send": people("Send", "Sent"),
+  "messages.send": (args) => {
+    // The number stands in the title, which this never replaces.
+    const to = text(args["name"]) || firstOf(args["to"])
+    return { verb: "Send", to, done: "Sent" }
+  },
   "calendar.create": (args) =>
     invites(args) === ""
       ? { verb: "Add", to: CALENDAR, done: "Added" }

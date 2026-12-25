@@ -243,6 +243,8 @@ export function createReplies(deps: RepliesDeps): Replies {
     model: theModel,
     // The gate asks only about replies the owner's approval opens.
     opensArea: () => true,
+    // It is asked for email alone.
+    textsCurrent: () => false,
     wanted: later,
     words: deps.words,
     ...(deps.now === undefined ? {} : { now: deps.now }),

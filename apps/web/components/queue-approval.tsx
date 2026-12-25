@@ -33,7 +33,7 @@ import {
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { ReadProblem } from "@/components/day-section"
-import { Exact, UnseenNote } from "@/components/exact"
+import { ExactTitle, UnseenNote } from "@/components/exact"
 import { InfoTip } from "@/components/info-tip"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
@@ -722,7 +722,7 @@ function OpenApproval({
         id={`title-${intent.id}`}
         className="sr-only text-lg font-semibold break-words @3xl:not-sr-only"
       >
-        <Exact>{view?.short ?? title}</Exact>
+        <ExactTitle>{view?.short ?? title}</ExactTitle>
       </h3>
       {swipeLabel ? (
         <p aria-hidden className="text-sm font-semibold">

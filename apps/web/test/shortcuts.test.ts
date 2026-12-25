@@ -169,6 +169,6 @@ test("the legend lists the Replies you owe keys", () => {
     "k: Previous",
     "Enter: Open it",
     "Esc: Close it",
-    "m: Done",
+    "m: Done, or Clear a text",
   ])
 })

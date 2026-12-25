@@ -6,7 +6,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 30
+export const SCHEMA_VERSION = 33
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -769,6 +769,110 @@ FROM cursors WHERE connector = 'simplefin' AND stream = 'transactions';
   `
 ALTER TABLE mail_message_facts ADD COLUMN hidden_text INTEGER CHECK (hidden_text IN (0, 1));
 `,
+  // v31: what core knows of each open conversation. A row, with the names and the mark under it, is
+  // there only while the owner's signed choice opens the conversation. `history` says whether it was
+  // read from its start: conversations indexed before this version are read once more, which stores
+  // nothing twice. `message_people.name` is a label from the owner's contacts and decides nothing.
+  // `message_removed` lists the messages the owner deleted or unsent, so that a conversation that is
+  // closed and opened again gets every other text back. `message_facts.mac_rowid` is the message's row
+  // in chat.db, which says in which order the messages reached the Mac; it is null for what was
+  // stored before. `message_clears` holds what the owner sorted in eido, how far they had seen the
+  // conversation then (its newest text, and the last row read from the Mac), and the owed replies
+  // that closed with it.
+  // `item_changes` names a day of texts by its chat, whose id holds a phone number, so a conversation
+  // that closes leaves the list, and nobody is told that its days are gone. Its days are listed again
+  // once the gate says who is in it: until then nobody is given them. A new name in the owner's
+  // contacts is a label, and no change of a text. A day listed then, or by a text that came before the
+  // conversation was read from its start, has a `changed_at` of 0: it was there before, so no
+  // caller is given an old one as news.
+  `
+ALTER TABLE message_facts ADD COLUMN mac_rowid INTEGER;
+CREATE TABLE message_chats (
+  chat TEXT PRIMARY KEY CHECK (length(chat) > 0),
+  history TEXT NOT NULL CHECK (history IN ('waiting', 'reading', 'done')),
+  is_group INTEGER CHECK (is_group IN (0, 1)),   -- NULL until the gate has said who is in it
+  title TEXT,
+  service TEXT
+);
+INSERT INTO message_chats (chat, history)
+  SELECT chat, 'waiting' FROM message_facts UNION SELECT chat, 'waiting' FROM message_answers;
+CREATE TABLE message_people (
+  chat TEXT NOT NULL REFERENCES message_chats(chat) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  handle TEXT NOT NULL,
+  name TEXT,
+  PRIMARY KEY (chat, position)
+);
+CREATE TABLE message_removed (guid TEXT PRIMARY KEY);
+CREATE TABLE message_clears (
+  chat TEXT PRIMARY KEY REFERENCES message_chats(chat) ON DELETE CASCADE,
+  through_at TEXT NOT NULL,
+  through_rowid INTEGER NOT NULL,
+  dismissed_json TEXT NOT NULL CHECK (json_valid(dismissed_json))
+);
+DELETE FROM item_changes
+  WHERE area = 'texts' AND substr(key, 12) NOT IN (SELECT chat FROM message_chats);
+DROP TRIGGER text_added;
+CREATE TRIGGER text_added AFTER INSERT ON message_facts
+BEGIN
+  INSERT INTO item_changes (area, key, changed_at)
+  SELECT 'texts', substr(occurred_at, 1, 10) || ' ' || NEW.chat,
+    CASE WHEN EXISTS (
+      SELECT 1 FROM message_chats WHERE chat = NEW.chat AND history = 'done'
+    ) THEN NULL ELSE 0 END
+  FROM document_text WHERE sha256 = NEW.sha256 AND occurred_at IS NOT NULL;
+END;
+CREATE TRIGGER chat_named AFTER UPDATE ON message_chats
+WHEN OLD.is_group IS NULL AND NEW.is_group IS NOT NULL
+BEGIN
+  INSERT INTO item_changes (area, key, changed_at)
+  SELECT DISTINCT 'texts', substr(t.occurred_at, 1, 10) || ' ' || f.chat, 0
+  FROM message_facts f JOIN document_text t ON t.sha256 = f.sha256
+  WHERE f.chat = NEW.chat AND t.occurred_at IS NOT NULL ORDER BY 2;
+END;
+CREATE TRIGGER chat_closed AFTER DELETE ON message_chats
+BEGIN
+  DELETE FROM item_changes WHERE area = 'texts' AND substr(key, 12) = OLD.chat;
+  DELETE FROM changes_awaited WHERE area = 'texts' AND substr(key, 12) = OLD.chat;
+END;
+`,
+  // v32: a removed text leaves the search index at once, where it otherwise stays readable in the
+  // file until its segment is merged. The option is stored in the index. The rebuild drops what was
+  // removed before it, and matches the index to the rows after the VACUUM in `openIndex`.
+  `
+INSERT INTO document_fts(document_fts, rank) VALUES ('secure-delete', 1);
+INSERT INTO document_fts(document_fts) VALUES ('rebuild');
+`,
+  // v33: the reply that each thread has in the gate. `obligation_id` is null for a text that answers
+  // a conversation without an owed reply. `chat` is set for a text conversation, whose row goes when
+  // it closes, for its thread key holds the other person's number. The table was made by the first
+  // draft before, so an older file may have none.
+  `
+CREATE TABLE IF NOT EXISTS reply_drafts (
+  thread_key TEXT PRIMARY KEY,
+  obligation_id INTEGER NOT NULL,
+  intent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+ALTER TABLE reply_drafts RENAME TO reply_drafts_v32;
+CREATE TABLE reply_drafts (
+  thread_key TEXT PRIMARY KEY,
+  chat TEXT REFERENCES message_chats(chat) ON DELETE CASCADE,
+  obligation_id INTEGER,
+  intent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX reply_drafts_chat ON reply_drafts(chat) WHERE chat IS NOT NULL;
+WITH drafts AS (
+  SELECT *, CASE WHEN json_valid(thread_key) AND json_extract(thread_key, '$[0]') = 'messages'
+    THEN substr(json_extract(thread_key, '$[2]'), length('messages:') + 1) END AS chat
+  FROM reply_drafts_v32
+)
+INSERT INTO reply_drafts (thread_key, chat, obligation_id, intent_id, created_at)
+  SELECT thread_key, chat, obligation_id, intent_id, created_at FROM drafts
+  WHERE chat IS NULL OR chat IN (SELECT chat FROM message_chats);
+DROP TABLE reply_drafts_v32;
+`,
 ]
 
 /**
@@ -792,6 +896,8 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
   const db = new DatabaseSync(path)
   db.exec("PRAGMA foreign_keys = ON")
   db.exec("PRAGMA busy_timeout = 5000")
+  // What is deleted is overwritten with zeros, so a removed text cannot be read from the file.
+  db.exec("PRAGMA secure_delete = ON")
   const row = db.prepare("PRAGMA user_version").get()
   const version = Number(row?.["user_version"] ?? 0)
   if (version > SCHEMA_VERSION) {
@@ -800,6 +906,9 @@ export function openIndex(path: string = DEFAULT_DB_PATH): DatabaseSync {
       `index schema version ${version} is newer than supported ${SCHEMA_VERSION}`
     )
   }
+  // Up to v31 it was not, and only a file written anew holds no trace of it. Outside a transaction,
+  // as VACUUM has to be; v32 follows, so a start that is stopped in between does it again.
+  if (version > 0 && version < 32) db.exec("VACUUM")
   // Each migration and its version bump commit together, so a failure leaves the previous version.
   for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
     db.exec("BEGIN")

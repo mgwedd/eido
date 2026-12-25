@@ -21,6 +21,7 @@ import { containsAddress } from "../address"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
+import { choiceInForce } from "../messages/scope"
 import { sensitiveWords } from "../sensitivity"
 import { cutToWords } from "./answers"
 import {
@@ -160,6 +161,38 @@ export function decideFact(
     matches: fact.matches,
   })
 }
+
+/**
+ * Whether the party may act on whoever the item is with. A step goes to a person, so a line has to
+ * name them, or everyone. One for this item alone, or for a kind of sender, which only core can
+ * tell here, holds a step back and never lets it go.
+ */
+export const mayAct = (
+  context: AssistantContext,
+  area: LookArea,
+  fact: Fact
+): boolean =>
+  decideFact(context, area, fact).act > 0 &&
+  decideItem(context.access().layers, context.party, {
+    area,
+    facts: { ...factsOf(fact), senderKinds: [] },
+    matches: fact.matches,
+  }).act > 0
+
+/** An id core made from the text itself, and never one that names anybody. */
+const PLAIN_ID = /^[0-9a-f]{64}$/
+
+/** Whether the item is a text to one person that the rules let the party propose an answer to. */
+const answerable = (
+  context: AssistantContext,
+  area: LookArea,
+  fact: Fact
+): boolean =>
+  area === "texts" &&
+  fact.addresses.length === 1 &&
+  (fact.others ?? []).length === 0 &&
+  PLAIN_ID.test(fact.id) &&
+  mayAct(context, area, fact)
 
 type Search = {
   area: LookArea
@@ -309,8 +342,10 @@ export function itemView(
   })
   if (view === undefined || view === "count") return undefined
   const plain = plainView(view)
-  // An id can be a phone number or an address, and no tool takes one from here.
-  delete plain["id"]
+  // An id can be a phone number or an address, and no tool takes one, but for a text the party may
+  // answer: `propose_text` names who it goes to by the item, which says nothing of them.
+  if (view.withheld === true || !answerable(context, area, fact))
+    delete plain["id"]
   // Core shortens the longest texts to fit its answer, after it found the words in the whole.
   const short = text.text !== undefined && text.text.length < fact.length
   if (level.hide.includes("contact"))
@@ -430,6 +465,12 @@ export async function look(
     throw new ArgumentError(`owed is only for ${OWED_AREAS.join(" and ")}`)
   if (widest(context.access().layers, area, context.party).see === 0)
     return NOT_FOR_YOU
+  const away: ToolResult = { outcome: "failed", message: UNAVAILABLE }
+  // Which conversations are open, for texts.
+  const choice = (): string | undefined =>
+    area === "texts" ? choiceInForce(context.db) : ""
+  const chosen = choice()
+  if (chosen === undefined) return away
   const dates = datesIn(context, area)
   const words = searchWords(about)
   const core = askCore(context)
@@ -443,7 +484,7 @@ export async function look(
     enough: search !== undefined || dates === "some" ? undefined : limit + 1,
     page: search !== undefined || limit > DEFAULT_LIMIT ? LARGE_PAGE : PAGE,
   })
-  if (matched === undefined) return { outcome: "failed", message: UNAVAILABLE }
+  if (matched === undefined) return away
   const waiting =
     dates === "some"
       ? datedFirst(
@@ -469,7 +510,7 @@ export async function look(
     // gives away is hidden in all of them, and only core has seen it.
     const answer = [...kept.map(({ item }) => item), ...readable]
     const texts = await textsOf(core, answer)
-    if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
+    if (texts === undefined) return away
     const given = passwordsIn(texts.values())
     kept = []
     let length = 0
@@ -485,6 +526,8 @@ export async function look(
       kept.push({ item, view })
     }
   }
+  // What core read may be of a conversation the owner closed meanwhile.
+  if (choice() !== chosen) return away
   const items = kept.map(({ view }) => view)
   append(context.db, {
     actor: "gate",

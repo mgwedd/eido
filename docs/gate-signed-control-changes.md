@@ -31,7 +31,7 @@ A signed setting is one row in a table of its own, with its canonical value, its
 
 ## Closing without a signature
 
-What the owner closed since they last signed is one row per target in `control_narrowed` (`packages/gate/src/internal/narrowing.ts`). It holds the whole value that is left, the id of the signature under it, and its own `access.narrowed` audit row. The signed row stays as it was.
+What the owner closed since they last signed is one row per target in `control_narrowed` (`packages/gate/src/internal/narrowing.ts`). It holds the whole value that is left, the id of the signature under it, and its own `access.narrowed` audit row. The signed row stays as it was. Closing also ends every approval that was prepared for the target and not used yet, so nothing signed over the earlier state can undo it. For the access rules the hash of the rules a signature replaces does that.
 
 - A read checks again that the closed value lets through no more than the signed one. For the access rules both are applied, and both have to allow a thing.
 - The control checkpoint covers the rows (ADR 0005, amendment). A row the gate did not write, or one that went missing, does not verify, and the setting is then treated as one whose signature does not verify.

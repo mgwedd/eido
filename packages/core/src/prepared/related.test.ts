@@ -42,7 +42,7 @@ const store = (
   ])
 }
 
-function related(): Omit<RelatedItem, "excerpt">[] {
+function related(): Omit<RelatedItem, "excerpt" | "from">[] {
   const key = threadKeyOf(db, sha("own"))
   if (key === undefined) throw new Error("no thread")
   return findRelated(

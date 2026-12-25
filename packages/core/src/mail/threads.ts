@@ -47,6 +47,8 @@ export interface ThreadMessage {
 
 export interface MailThread {
   kind: "mail" | "text"
+  /** The id of a text conversation. */
+  chat?: string
   messages: number
   newest: ThreadMessage
   /** The newest message the owner did not write. */
@@ -137,7 +139,8 @@ export function readThreads(
   })
   for (const { ref, key } of places) {
     if (key?.source !== MESSAGES_CONNECTOR || threads.has(ref)) continue
-    const rows = conversation.all(chatOf(key), key.entityId)
+    const chat = chatOf(key)
+    const rows = conversation.all(chat, key.entityId)
     const [newest] = rows
     if (newest === undefined) continue
     const received = rows.find((row) => row["from_me"] === 0)
@@ -145,6 +148,7 @@ export function readThreads(
       rows.reduce((sum, row) => sum + Number(row[column]), 0)
     threads.set(ref, {
       kind: "text",
+      chat,
       messages: total("messages"),
       newest: toText(newest),
       received: received === undefined ? null : toText(received),
@@ -201,6 +205,7 @@ export function messageReader(
     }),
     row: (thread) => ({
       kind: thread.kind,
+      ...(thread.chat === undefined ? {} : { chat: thread.chat }),
       documentId: thread.newest.sha256,
       sender: reader.party(thread.received ?? thread.newest),
       subject: reader.headline(thread.newest.sha256, thread.kind),

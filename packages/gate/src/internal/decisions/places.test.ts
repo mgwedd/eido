@@ -66,6 +66,33 @@ describe("decideItem", () => {
     expect(see("ada@example.com")).toBe(0)
   })
 
+  it("invariant: opens a conversation for the one person it is with, and never a group with them", () => {
+    const at = (
+      facts: { with?: string; others?: string[] },
+      ada: Parameters<typeof rules>[0],
+      all: Parameters<typeof rules>[0]
+    ) => {
+      const handles = facts.with === undefined ? [] : [facts.with]
+      return decideItem(rules(all, ada), REMOTE_ASSISTANT, {
+        area: "texts",
+        facts: { addresses: handles, handles, others: facts.others ?? [] },
+      })
+    }
+    const nothing = { thing: "area:texts", see: 0, hide: [] }
+    const every = { thing: "area:texts", see: 100, hide: [], act: 1 as const }
+    const opened = { ...every, thing: "group:ada" }
+    const closed = { thing: "group:ada", see: 0, hide: [], act: 0 as const }
+    const ADA = "+15550101234"
+    const group = { others: [ADA, "+15550109999"] }
+    expect(at({ with: ADA }, opened, nothing)).toMatchObject({
+      see: 100,
+      act: 1,
+    })
+    expect(at(group, opened, nothing)).toMatchObject({ see: 0, act: 0 })
+    // Whether they ever write there or not, a line that closes them closes the group.
+    expect(at(group, closed, every)).toMatchObject({ see: 0, act: 0 })
+  })
+
   it("holds name+tag@ to what closes name@, and lets it have nothing that only name@ was given", () => {
     const at = (address: string, near: number, wide: number) =>
       decideItem(

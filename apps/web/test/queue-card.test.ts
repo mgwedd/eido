@@ -110,8 +110,71 @@ describe("buildCard", () => {
       { label: "To", value: "+15550100" },
       { label: "Message", value: text, block: true },
       { label: "Service", value: "iMessage" },
-      { label: "Conversation", value: "iMessage;-;+15550100" },
     ])
+  })
+
+  test.each([
+    ["SMS;-;+15550100", "another service"],
+    ["iMessage;-;+15550199", "another number"],
+    ["iMessage;+;chat7", "a group"],
+  ])(
+    "a text's conversation id is shown when it says more: %s",
+    (conversation) => {
+      expect(
+        text({ to: "+15550100", service: "iMessage", text: "Hi", conversation })
+          ?.fields
+      ).toContainEqual({ label: "Conversation", value: conversation })
+    }
+  )
+
+  const text = (args: Record<string, unknown>) =>
+    buildCard("messages.send", JSON.stringify({ kind: "messages.send", args }))
+
+  test("a text names its recipient with the handle beside the name, never the name alone", () => {
+    const card = text({
+      conversation: "any;-;+15555550101",
+      to: "+15555550101",
+      service: "iMessage",
+      text: "On my way.",
+      name: "Sam Rivera",
+    })
+    expect(card?.title).toBe("Text to \u2068Sam Rivera\u2069 (+15555550101)")
+    expect(card?.fields[0]).toEqual({
+      label: "To",
+      value: "+15555550101",
+      name: "Sam Rivera",
+    })
+    expect(card?.fields.map((f) => f.label)).toEqual([
+      "To",
+      "Service",
+      "Message",
+    ])
+  })
+
+  // Adlam is written right to left as well, and stands outside the ranges of Hebrew and Arabic.
+  test.each(["דנה", "\u{1e900}\u{1e901}"])(
+    "a right-to-left name cannot move the number after it: %s",
+    (name) => {
+      expect(text({ to: "+15555550101", name })?.title).toBe(
+        `Text to \u2068${name}\u2069 (+15555550101)`
+      )
+    }
+  )
+
+  test("a name without a handle, or on another kind, stays an argument of its own", () => {
+    expect(text({ name: "Sam Rivera" })?.title).toBe("Text")
+    expect(text({ name: "Sam Rivera" })?.fields).toEqual([
+      { label: "name", value: "Sam Rivera" },
+    ])
+    expect(
+      buildCard(
+        "email.send",
+        JSON.stringify({
+          kind: "email.send",
+          args: { to: ["a@example.invalid"], name: "Sam Rivera" },
+        })
+      )?.title
+    ).toBe("Email to a@example.invalid")
   })
 
   test("markup, injection phrases and bidi controls stay literal text", () => {

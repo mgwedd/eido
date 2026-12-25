@@ -283,10 +283,11 @@ export const FULL_INTENTS = {
     kind: "messages.send",
     sensitivity: "sensitive",
     args: {
-      conversation: "iMessage;-;+15550100",
+      conversation: "SMS;-;+15550100",
       to: "+15550100",
       service: "SMS",
       text: "Running ten minutes late.",
+      name: "Sam Rivera",
     },
   },
   "confirm.field": {

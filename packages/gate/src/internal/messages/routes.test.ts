@@ -5,6 +5,7 @@ import {
   validateGateApiError,
   validateGateMessagesAllowlistPrepared,
   validateGateMessagesConversations,
+  validateGateMessagesPeople,
   validateGateMessagesPresent,
   validateGateMessagesSyncPage,
 } from "@eido/schemas"
@@ -14,7 +15,7 @@ import type {
   GateMessagesAllowlistPrepared,
   MessagesMessage,
 } from "@eido/schemas"
-import { afterEach, describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import { verifyChain } from "../audit"
 import { canonicalize, payloadHash } from "../canonical"
 import { getConnectorHealth } from "../connector-health"
@@ -33,12 +34,13 @@ import {
   CONVERSATIONS,
   fakeMessagesReader,
   textMessage,
+  writtenTo,
 } from "./fake-messages-reader.test-support"
 import type { FakeReaderAnswers } from "./fake-messages-reader.test-support"
+import { MESSAGES_CONNECTOR } from "./destinations"
 import { MessagesReaderError } from "./reader-client"
 import type { MessagesReaderFailure } from "./reader-client"
 import {
-  MESSAGES_CONNECTOR,
   completeMessagesConversationsRoute,
   getMessagesConversations,
   messagesProbe,
@@ -46,6 +48,7 @@ import {
   prepareMessagesConversationsRoute,
 } from "./routes"
 import type { MessagesRouteState } from "./routes"
+import { SCOPE_CACHE_MS, choiceInForce } from "./scope"
 
 // The committed manifest, so the breaker under test has the thresholds the owner pins.
 const MANIFEST: ConnectorManifest = (() => {
@@ -66,6 +69,7 @@ const KNOWN = new Set(CONVERSATIONS.map((c) => c.guid))
 const dbs: DatabaseSync[] = []
 afterEach(() => {
   for (const db of dbs.splice(0)) if (db.isOpen) db.close()
+  vi.useRealTimers()
 })
 
 /** A control DB with the Messages connector pinned and, when given, a signed allowlist. */
@@ -73,11 +77,18 @@ function controlDb(list?: GateMessagesAllowlist): DatabaseSync {
   const db = openControlDb(":memory:")
   dbs.push(db)
   signedPin(db, MANIFEST)
-  if (list !== undefined) {
-    const prepared = prepareMessagesAllowlist(db, list, KNOWN)
-    setMessagesAllowlist(db, list, controlAuthorization(db, prepared))
-  }
+  if (list !== undefined) sign(db, list)
   return db
+}
+
+function sign(db: DatabaseSync, list: GateMessagesAllowlist): void {
+  const prepared = prepareMessagesAllowlist(db, list, KNOWN)
+  setMessagesAllowlist(db, list, controlAuthorization(db, prepared))
+}
+
+const RULE: GateMessagesAllowlist = {
+  conversations: [],
+  everyoneWrittenTo: true,
 }
 
 function world(answers: FakeReaderAnswers = {}, list = APPROVED) {
@@ -173,6 +184,7 @@ describe("POST /messages/sync", () => {
       },
     ])
     expect(body).toEqual({
+      choice: payloadHash(APPROVED),
       conversations: [CHAT_A, CHAT_B],
       messages: [page.messages[0], page.messages[2]],
       nextCursor: { rowid: 3, changedAt: "40" },
@@ -233,6 +245,8 @@ describe("POST /messages/sync", () => {
   test("an empty allowlist answers without asking the reader", async () => {
     const { db, reader, state } = world({}, { conversations: [] })
     expect(syncPage(await sync(state))).toEqual({
+      // As the assistant's work channel names it, so that core can tell the two are one.
+      choice: choiceInForce(db),
       conversations: [],
       messages: [],
       nextCursor: { rowid: 0, changedAt: "0" },
@@ -399,6 +413,246 @@ describe("POST /messages/sync", () => {
   })
 })
 
+describe("POST /messages/sync of some conversations", () => {
+  const page = {
+    messages: [
+      textMessage(1, CHAT_A, "invented hello"),
+      textMessage(3, CHAT_B, "invented reply"),
+    ],
+    nextCursor: { rowid: 3, changedAt: "40" },
+    more: true,
+  }
+  const cursor = { rowid: 9, changedAt: "7" }
+
+  test("reads only the named ones that are open, and still names the whole scope", async () => {
+    const { reader, state } = world({ sync: () => page })
+    const body = syncPage(
+      await sync(state, { cursor: null, limit: 9, only: [CHAT_C, CHAT_B] })
+    )
+    expect(reader.calls).toEqual([
+      { op: "sync", chats: [CHAT_B], cursor: null, limit: 9 },
+    ])
+    expect(body.conversations).toEqual([CHAT_A, CHAT_B])
+    // A message of an open conversation that was not asked for now is not part of this page.
+    expect(body.messages).toEqual([page.messages[1]])
+  })
+
+  test("naming none that is open answers an empty page and asks the reader for no message", async () => {
+    const { reader, state } = world({ sync: () => page })
+    expect(
+      syncPage(await sync(state, { cursor, limit: 9, only: [CHAT_C] }))
+    ).toEqual({
+      choice: payloadHash(APPROVED),
+      conversations: [CHAT_A, CHAT_B],
+      messages: [],
+      nextCursor: cursor,
+      more: false,
+    })
+    expect(reader.calls).toEqual([])
+  })
+
+  test("an empty list of conversations is 400, never everything", async () => {
+    const { reader, state } = world()
+    expect(
+      errorOf(await sync(state, { cursor, limit: 9, only: [] })).status
+    ).toBe(400)
+    expect(reader.calls).toEqual([])
+  })
+})
+
+describe("the written-to rule on the data plane", () => {
+  test("opens who the owner wrote to, never a group, and reads by it", async () => {
+    const { reader, state } = world(
+      { conversations: () => writtenTo(CHAT_A, CHAT_C) },
+      RULE
+    )
+    expect(syncPage(await sync(state)).conversations).toEqual([CHAT_A])
+    await present(state, ["msg-1"])
+    expect(reader.calls).toEqual([
+      { op: "conversations" },
+      { op: "sync", chats: [CHAT_A], cursor: null, limit: 100 },
+      { op: "present", chats: [CHAT_A], guids: ["msg-1"] },
+    ])
+  })
+
+  test("with a reader that does not know writtenTo it opens the picked ones only", async () => {
+    const { state } = world({}, { ...RULE, conversations: [CHAT_B] })
+    expect(syncPage(await sync(state)).conversations).toEqual([CHAT_B])
+  })
+
+  test("that opens nobody reads nothing", async () => {
+    const { reader, state } = world({ conversations: () => writtenTo() }, RULE)
+    expect(syncPage(await sync(state))).toMatchObject({
+      conversations: [],
+      messages: [],
+      more: false,
+    })
+    expect(presentOf(await present(state, ["msg-1"]))).toEqual([])
+    expect(reader.calls).toEqual([{ op: "conversations" }])
+  })
+
+  test("a list of conversations is used for a minute, and dropped when the choice changes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    let listed = writtenTo(CHAT_A)
+    const { db, reader, state } = world({ conversations: () => listed }, RULE)
+    const lists = () =>
+      reader.calls.filter((call) => call.op === "conversations").length
+    const scope = async () => syncPage(await sync(state)).conversations
+
+    expect(await scope()).toEqual([CHAT_A])
+    listed = writtenTo(CHAT_A, CHAT_B)
+    vi.setSystemTime(Date.now() + SCOPE_CACHE_MS - 1)
+    expect(await scope()).toEqual([CHAT_A])
+    expect(lists()).toBe(1)
+    vi.setSystemTime(Date.now() + 1)
+    expect(await scope()).toEqual([CHAT_A, CHAT_B])
+    expect(lists()).toBe(2)
+
+    listed = writtenTo(CHAT_B)
+    sign(db, { ...RULE, except: [CHAT_C] })
+    expect(await scope()).toEqual([CHAT_B])
+    expect(lists()).toBe(3)
+  })
+
+  test("a reader that cannot list conversations fails the read: it never opens fewer or more", async () => {
+    const { db, reader, state } = world(
+      { conversations: readerFails("schema_mismatch") },
+      RULE
+    )
+    expect(errorOf(await sync(state)).status).toBe(502)
+    expect(reader.calls).toEqual([{ op: "conversations" }])
+    expect(actions(db)).toEqual(["messages.read.sync.failed.schema_mismatch"])
+    expect(health(db)?.consecutiveFailures).toBe(1)
+  })
+})
+
+describe("POST /messages/people", () => {
+  const people = (state: MessagesRouteState, body: unknown = {}) =>
+    messagesRoute(post("/messages/people", body), state)
+  function bodyOf(reply: Reply | undefined) {
+    expect(reply?.status).toBe(200)
+    const checked = validateGateMessagesPeople(reply?.body)
+    if (!checked.ok) throw new Error(checked.errors.join("; "))
+    return checked.value
+  }
+  const peopleOf = (reply: Reply | undefined) => bodyOf(reply).people
+
+  test("says who is in each open conversation, and asks for no other handle", async () => {
+    const { db, reader, state } = world(
+      {
+        names: () => ({
+          contacts: "granted",
+          names: new Map([["ada@example.invalid", "Ada Example"]]),
+        }),
+      },
+      { conversations: [CHAT_A, CHAT_C] }
+    )
+    const body = bodyOf(await people(state))
+    expect(body.names).toBe("known")
+    expect(body.people).toEqual([
+      {
+        conversation: CHAT_A,
+        group: false,
+        title: null,
+        service: "iMessage",
+        participants: [{ handle: "ada@example.invalid", name: "Ada Example" }],
+      },
+      {
+        conversation: CHAT_C,
+        group: true,
+        title: "Invented book club",
+        service: "iMessage",
+        participants: [
+          { handle: "ada@example.invalid", name: "Ada Example" },
+          { handle: "+15555550142", name: null },
+        ],
+      },
+    ])
+    expect(reader.calls.at(-1)).toEqual({
+      op: "names",
+      handles: ["ada@example.invalid", "ada@example.invalid", "+15555550142"],
+    })
+    expect(auditRows(db).at(-1)).toMatchObject({
+      actor: "data-plane",
+      action: "messages.read.people",
+      detail_hash: payloadHash({ conversations: 2, named: 1 }),
+    })
+    const log = JSON.stringify(db.prepare("SELECT * FROM audit_log").all())
+    expect(log).not.toContain("Ada")
+    expect(log).not.toContain("+15555550142")
+  })
+
+  test.each<[string, FakeReaderAnswers["names"]]>([
+    ["an outdated reader", () => "outdated"],
+    [
+      "a Contacts request nobody answered",
+      () => ({ contacts: "not_asked", names: new Map() }),
+    ],
+    ["a names request that fails", readerFails("unavailable")],
+  ])(
+    "%s leaves the names out, says so and is no connector failure",
+    async (_n, names) => {
+      const { db, state } = world(names === undefined ? {} : { names })
+      const body = bodyOf(await people(state))
+      expect(body.names).toBe("unknown")
+      expect(body.people.flatMap((entry) => entry.participants)).toEqual([
+        { handle: "ada@example.invalid", name: null },
+        { handle: "+15555550123", name: null },
+      ])
+      expect(health(db)).toMatchObject({
+        health: "healthy",
+        consecutiveFailures: 0,
+      })
+    }
+  )
+
+  test("Contacts turned off is an answer: nobody has a name", async () => {
+    const { state } = world({
+      names: () => ({ contacts: "denied", names: new Map() }),
+    })
+    const body = bodyOf(await people(state))
+    expect(body.names).toBe("known")
+    expect(
+      body.people.flatMap(({ participants }) => participants.map((p) => p.name))
+    ).toEqual([null, null])
+  })
+
+  test("leaves out a picked conversation that Messages no longer lists", async () => {
+    const { state } = world({ conversations: () => writtenTo().slice(0, 1) })
+    expect(
+      peopleOf(await people(state)).map((entry) => entry.conversation)
+    ).toEqual([CHAT_A])
+  })
+
+  test("with nothing open answers nobody without asking the reader", async () => {
+    const { reader, state } = world({}, { conversations: [] })
+    expect(bodyOf(await people(state))).toEqual({ people: [], names: "known" })
+    expect(reader.calls).toEqual([])
+  })
+
+  test("refuses a body that names anything, a list that does not verify and no reader", async () => {
+    const { db, reader, state } = world()
+    expect(
+      errorOf(await people(state, { conversations: [CHAT_C] })).status
+    ).toBe(400)
+    expect(errorOf(await people({ db })).status).toBe(503)
+    db.prepare(
+      "UPDATE approved_messages_conversations SET payload_json = '{}'"
+    ).run()
+    expect(errorOf(await people(state)).status).toBe(503)
+    expect(actions(db)).toEqual(["messages.read.people.refused.unverified"])
+    expect(reader.calls).toEqual([])
+  })
+
+  test("a reader that fails is a failed read under the breaker", async () => {
+    const { db, state } = world({
+      conversations: readerFails("no_full_disk_access"),
+    })
+    expect(errorOf(await people(state)).code).toBe("auth_failed")
+    expect(health(db)).toMatchObject({ health: "open" })
+  })
+})
+
 describe("POST /messages/present", () => {
   test("asks in chunks of 2000 guids and answers only guids core asked about", async () => {
     const guids = Array.from({ length: 4500 }, (_, i) => `msg-${String(i)}`)
@@ -444,6 +698,120 @@ describe("POST /messages/present", () => {
   })
 })
 
+describe("a choice that changes while the reader answers", () => {
+  const all = {
+    sync: (state: MessagesRouteState) => sync(state),
+    present: (state: MessagesRouteState) => present(state, ["msg-1"]),
+    people: (state: MessagesRouteState) =>
+      messagesRoute(post("/messages/people", {}), state),
+  }
+  type Op = keyof typeof all
+
+  /** A world in which the owner signs `next` while the reader answers `during`. */
+  function changing(
+    during: "conversations" | "sync" | "present" | "names",
+    list: GateMessagesAllowlist,
+    next: (db: DatabaseSync) => void
+  ) {
+    let changed = false
+    const answering = (op: typeof during) => {
+      if (op !== during || changed) return
+      changed = true
+      next(db)
+    }
+    const { db, state } = world(
+      {
+        conversations: () => {
+          answering("conversations")
+          return writtenTo(CHAT_A)
+        },
+        sync: () => {
+          answering("sync")
+          return {
+            messages: [textMessage(1, CHAT_A, "invented closed text")],
+            nextCursor: { rowid: 1, changedAt: "1" },
+            more: false,
+          }
+        },
+        present: (_chats, guids) => {
+          answering("present")
+          return [...guids]
+        },
+        names: () => {
+          answering("names")
+          return {
+            contacts: "granted",
+            names: new Map([["ada@example.invalid", "Ada Example"]]),
+          }
+        },
+      },
+      list
+    )
+    return { db, state }
+  }
+
+  test.each<[Op, Parameters<typeof changing>[0], GateMessagesAllowlist]>([
+    ["sync", "sync", APPROVED],
+    ["sync", "sync", RULE],
+    ["present", "present", APPROVED],
+    ["people", "names", APPROVED],
+    ["people", "conversations", RULE],
+  ])(
+    "%s answers nothing the old choice opened (%s), and the next one goes by the new choice",
+    async (op, during, list) => {
+      const { db, state } = changing(during, list, (db) =>
+        sign(db, { conversations: [] })
+      )
+      const reply = await all[op](state)
+      expect(errorOf(reply)).toEqual({
+        status: 503,
+        code: "unavailable",
+        message:
+          "the choice of conversations changed during the read; try again",
+      })
+      expect(actions(db)).toEqual([
+        `messages.read.${op}.refused.choice_changed`,
+      ])
+      // The reader did answer, so its connector is as healthy as before.
+      expect(health(db)).toMatchObject({
+        health: "healthy",
+        consecutiveFailures: 0,
+      })
+      expect(JSON.stringify((await all[op](state))?.body)).not.toContain(
+        "ada@example.invalid"
+      )
+    }
+  )
+
+  test("a sync that found nothing open does not name the old scope either", async () => {
+    const { state } = changing(
+      "conversations",
+      { ...RULE, conversations: [CHAT_B] },
+      (db) => sign(db, { conversations: [] })
+    )
+    const reply = await sync(state, { cursor: null, limit: 9, only: [CHAT_C] })
+    expect(errorOf(reply).status).toBe(503)
+  })
+
+  test("a choice that no longer verifies answers nothing", async () => {
+    const { db, state } = changing("sync", APPROVED, (db) => {
+      db.prepare(
+        "UPDATE approved_messages_conversations SET payload_json = '{}'"
+      ).run()
+    })
+    expect(errorOf(await sync(state))).toMatchObject({
+      status: 503,
+      message: "the Messages allowlist cannot be verified",
+    })
+    expect(actions(db)).toEqual(["messages.read.sync.refused.unverified"])
+  })
+
+  test("the same choice signed again changes nothing", async () => {
+    const { state } = changing("sync", APPROVED, (db) => sign(db, APPROVED))
+    expect(syncPage(await sync(state)).messages).toHaveLength(1)
+  })
+})
+
 describe("messagesRoute", () => {
   test.each([
     ["GET", "/messages/sync"],
@@ -458,22 +826,61 @@ describe("messagesRoute", () => {
 })
 
 describe("GET /messages/conversations", () => {
-  test("lists every conversation, marking the approved ones", async () => {
-    const { db, state } = world()
-    const reply = await getMessagesConversations(state)
+  function listOf(reply: Reply) {
     expect(reply.status).toBe(200)
     const checked = validateGateMessagesConversations(reply.body)
     if (!checked.ok) throw new Error(checked.errors.join("; "))
-    expect(
-      checked.value.conversations.map((c) => [c.conversation.guid, c.approved])
-    ).toEqual([
-      [CHAT_A, true],
-      [CHAT_B, true],
-      [CHAT_C, false],
-    ])
-    expect(auditRows(db).at(-1)?.detail_hash).toBe(
-      payloadHash({ conversations: 3, approved: 2 })
+    return checked.value
+  }
+
+  test("lists every conversation with its names, why it is open, and the signed choice", async () => {
+    const list = { ...RULE, conversations: [CHAT_B] }
+    const { db, state } = world(
+      {
+        conversations: () => writtenTo(CHAT_A, CHAT_B, CHAT_C),
+        names: () => ({
+          contacts: "granted",
+          names: new Map([["ada@example.invalid", "Ada Example"]]),
+        }),
+      },
+      list
     )
+    const body = listOf(await getMessagesConversations(state))
+    expect(
+      body.conversations.map((c) => [c.conversation.guid, c.open, c.names])
+    ).toEqual([
+      [
+        CHAT_A,
+        "written_to",
+        [{ handle: "ada@example.invalid", name: "Ada Example" }],
+      ],
+      [CHAT_B, "picked", []],
+      [CHAT_C, null, [{ handle: "ada@example.invalid", name: "Ada Example" }]],
+    ])
+    expect(body.allowlist).toEqual(list)
+    expect(body.contacts).toBe("granted")
+    expect(auditRows(db).at(-1)?.detail_hash).toBe(
+      payloadHash({ conversations: 3, open: 2 })
+    )
+  })
+
+  test.each<[string, FakeReaderAnswers["names"], string]>([
+    [
+      "Contacts was never asked for",
+      () => ({ contacts: "not_asked", names: new Map() }),
+      "not_asked",
+    ],
+    ["the reader is outdated", () => "outdated", "unknown"],
+    ["the names cannot be read", readerFails("unavailable"), "unknown"],
+  ])("still lists when %s", async (_name, names, contacts) => {
+    const { state } = world(names === undefined ? {} : { names })
+    const body = listOf(await getMessagesConversations(state))
+    expect(body.contacts).toBe(contacts)
+    expect(body.conversations.map((c) => c.open)).toEqual([
+      "picked",
+      "picked",
+      null,
+    ])
   })
 
   test("is 503 without a reader and with a list that does not verify", async () => {

@@ -34,7 +34,7 @@ describe("actOf", () => {
       "email.markRead": ["Mark unread", "Gmail", "Marked unread", false],
       "email.trash": ["Move to trash", "Gmail", "Moved to trash", false],
       "email.untrash": ["Restore", "Gmail", "Restored", false],
-      "messages.send": ["Send", "+15550100", "Sent", true],
+      "messages.send": ["Send", "Sam Rivera", "Sent", true],
       "calendar.create": [
         "Add and invite",
         "guest@yard.example.invalid",

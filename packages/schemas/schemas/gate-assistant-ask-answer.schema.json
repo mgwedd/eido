@@ -81,13 +81,13 @@
           },
           "names": {
             "type": "array",
-            "maxItems": 60,
+            "maxItems": 120,
             "items": {
               "type": "string",
               "minLength": 1,
               "maxLength": 200
             },
-            "description": "Every name eido knows on it, so the gate can hide them in the answer. Never sent on."
+            "description": "Every name eido knows on it, each under the first item that has it, so the gate can hide them in the answer. Never sent on."
           },
           "length": {
             "type": "integer",

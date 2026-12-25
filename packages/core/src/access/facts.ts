@@ -36,6 +36,8 @@ export interface FactsDeps {
   model: () => Promise<AccessModel>
   /** Whether the owner's rules, as last heard, give anyone anything in an area. */
   opensArea: (area: AccessArea) => boolean
+  /** Whether the texts that are stored are those of the conversations the owner has open now. */
+  textsCurrent: () => boolean
   /** Items somebody just asked for whose judgement or summary was not ready. */
   wanted: (
     unit: WantedUnit,
@@ -47,6 +49,12 @@ export interface FactsDeps {
   now?: () => number
   deadlineMs?: number
 }
+
+/** Whether anything of an area may be told now. */
+export const isOpen = (
+  { opensArea, textsCurrent }: Pick<FactsDeps, "opensArea" | "textsCurrent">,
+  area: AccessArea
+): boolean => (area !== "texts" || textsCurrent()) && opensArea(area)
 
 /** Who asks, by which rules. */
 export interface Asker {

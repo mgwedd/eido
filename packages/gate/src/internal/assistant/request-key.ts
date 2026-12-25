@@ -1,7 +1,6 @@
-import { datesShown } from "@eido/schemas"
 import { remoteIntentStatus } from "../intents"
 import type { RemoteStatus } from "../intents"
-import { readStep } from "../decisions/places"
+import { readStep, stepDated } from "../decisions/places"
 import { stepRules } from "../decisions/step-rules"
 import { callHash, findRequestKey } from "../request-keys"
 import type { RequestKey } from "../request-keys"
@@ -85,7 +84,10 @@ export function proposalStatus(
 ): RemoteStatus | undefined {
   const { db, party, now } = context
   return remoteIntentStatus(db, proposalId, party, now(), (intent) =>
-    datesShown(readStep(stepRules(db, context.access()), party, intent))
+    stepDated(
+      readStep(stepRules(db, context.access()), party, intent),
+      intent.kind
+    )
   )
 }
 

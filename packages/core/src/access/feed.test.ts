@@ -9,6 +9,7 @@ import type { GateThingsTodoItem } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import {
   MIRA_CHAT,
+  nameMira,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
@@ -224,7 +225,14 @@ describe("what counts as changed", () => {
     )
     // The owner deleted what is left, and then nothing of the day is.
     const client = {
-      sync: () => Promise.reject(new Error("not asked")),
+      sync: () =>
+        Promise.resolve({
+          conversations: [MIRA_CHAT],
+          choice: "a".repeat(64),
+          messages: [],
+          nextCursor: { rowid: 9, changedAt: "0" },
+          more: false,
+        }),
       present: () => Promise.resolve({ present: [] }),
     }
     expect(placeOf(db, "texts", `2030-01-04 ${MIRA_CHAT}`)).toBeDefined()
@@ -238,16 +246,27 @@ describe("what counts as changed", () => {
     expect(rows()).toHaveLength(1)
   })
 
-  it("is every day of a conversation that leaves the owner's list", async () => {
-    await syncTexts(db, entityId, [
+  it("invariant: says nothing of a conversation that leaves the owner's list, and lists it again when it is back", async () => {
+    const texts = [
       text("g1", "2030-01-04T09:00:00Z", "One"),
       text("g2", "2030-01-05T09:00:00Z", "Two"),
-    ])
-    const changes = await recorded(() => syncTexts(db, entityId, [], []))
-    expect(changes.sort()).toEqual([
+    ]
+    await syncTexts(db, entityId, texts)
+    expect(await recorded(() => syncTexts(db, entityId, [], []))).toEqual([])
+    expect(rows()).toEqual([])
+    const back = await recorded(() => syncTexts(db, entityId, texts))
+    expect(back.sort()).toEqual([
       `texts 2030-01-04 ${MIRA_CHAT}`,
       `texts 2030-01-05 ${MIRA_CHAT}`,
     ])
+  })
+
+  it("is every day of a conversation once the gate says who is in it, and not another name for them", async () => {
+    await syncTexts(db, entityId, [text("g1", "2030-01-04T09:00:00Z", "One")])
+    expect(await recorded(() => nameMira(db))).toEqual([
+      `texts 2030-01-04 ${MIRA_CHAT}`,
+    ])
+    expect(await recorded(() => nameMira(db, "Mira Vale"))).toEqual([])
   })
 
   it("is a day whose facts went before its text", async () => {

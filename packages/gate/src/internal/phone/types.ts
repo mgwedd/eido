@@ -10,6 +10,7 @@ import type { WebAuthnConfig } from "../webauthn"
 import type { ProbeSend } from "../push-notify"
 import type { NotRunOutcome } from "./execution-outcome"
 import type { MessagesReader } from "../messages/reader-client"
+import type { SendingCheck } from "../messages/sending-check"
 import type { AssistantSurface } from "@eido/schemas"
 import type { CleanStore } from "../clean/store"
 import type { PassReaders } from "../pass/reader"
@@ -59,6 +60,8 @@ export type PhoneState = {
   google?: GoogleConnect
   /** The Messages reader client (#1147); undefined off macOS or without the reader's env. */
   messages?: MessagesReader
+  /** Checks that the gate may control Messages; undefined where it does not run the scripts. */
+  messagesSendingCheck?: SendingCheck
   /** Whether the conversation a waiting reply answers moved on since it was proposed (#1476). */
   conversation?: ConversationCheck
   /** The assistant connector's Mac-local ceiling (ADR 0019); empty when the link is not set up. */

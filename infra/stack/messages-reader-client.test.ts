@@ -5,7 +5,11 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { encodeFrame, queryReaderDoctor } from "./messages-reader-client.ts"
+import {
+  askReaderContacts,
+  encodeFrame,
+  queryReaderDoctor,
+} from "./messages-reader-client.ts"
 
 // A Unix socket path must stay under 104 bytes, so the directory is short, not in the worktree.
 let dir: string
@@ -74,6 +78,17 @@ describe.skipIf(process.platform === "win32")(
         body: reply,
       })
       expect(seen?.equals(encodeFrame({ op: "doctor" }))).toBe(true)
+    })
+
+    it("asks for Contacts over the same framing", async () => {
+      const body = { ok: true, result: { contacts: "granted" } }
+      let seen: Buffer | undefined
+      const path = await listen((request, socket) => {
+        seen = request
+        socket.end(encodeFrame(body))
+      })
+      expect(await askReaderContacts(path)).toEqual({ kind: "reply", body })
+      expect(seen?.equals(encodeFrame({ op: "ask_contacts" }))).toBe(true)
     })
 
     it("assembles a reply that arrives in pieces", async () => {

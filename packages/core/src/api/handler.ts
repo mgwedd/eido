@@ -30,6 +30,7 @@ import {
   validateCoreApiDefaultEntityRequest,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
+  validateCoreApiTextsClearRequest,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
@@ -99,6 +100,13 @@ import {
   mailThreadRoute,
 } from "./mail-route"
 import type { MailDeps } from "./mail-route"
+import {
+  TEXTS_CLEAR_PATH,
+  TEXTS_WAITING_PATH,
+  textsClearRoute,
+  textsWaitingRoute,
+} from "./texts-route"
+import type { TextsDeps } from "./texts-route"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
 import { passwordTidyRoute } from "./password-tidy-route"
 import { THINGS_TODOS_PATH, thingsTodosRoute } from "./things-todos-route"
@@ -223,8 +231,9 @@ export interface ApiDeps {
     }
   ) => Promise<AskResult>
   /**
-   * Drafts one reply for an owed-reply obligation (`createReplyDrafter`). When absent (no model
-   * configured), `/replies/draft` and `/replies/prepared` are not served.
+   * Drafts one reply for an owed-reply obligation or an open text conversation
+   * (`createReplyDrafter`). When absent (no model configured), `/replies/draft` and
+   * `/replies/prepared` are not served.
    */
   draftReply?: ReplyDrafter
   /**
@@ -257,6 +266,8 @@ export interface ApiDeps {
   ) => Promise<AccessTryAnswer>
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
+  /** The text conversations that wait for the owner. When absent, `/texts/waiting` and `/texts/clear` are not served. */
+  texts?: TextsDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
   /** Told that the app reads its conversations, which it does when it opens. */
@@ -939,11 +950,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let result: ReplyDraftResult
       try {
-        result = await deps.draftReply(
-          validation.value.obligationId,
-          validation.value.body,
-          validation.value.send
-        )
+        result = await deps.draftReply(validation.value)
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "drafting is temporarily unavailable")
@@ -1381,6 +1388,32 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await mailArchiveRoute(deps.mail, validation.value.address)
       if (result.ok) return json(result.body, 201)
       return failure(result.code, result.message)
+    }
+
+    if (path === TEXTS_WAITING_PATH && deps.texts !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(
+        await textsWaitingRoute(deps.texts, deps.now?.() ?? new Date())
+      )
+    }
+
+    if (path === TEXTS_CLEAR_PATH && deps.texts !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiTextsClearRequest(
+        await readJson(request)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      return json(
+        await textsClearRoute(
+          deps.texts,
+          validation.value,
+          deps.now?.() ?? new Date()
+        )
+      )
     }
 
     const mailSignalsMatch = MAIL_SIGNALS_PATH.exec(path)

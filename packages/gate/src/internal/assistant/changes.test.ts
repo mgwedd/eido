@@ -37,7 +37,8 @@ import {
   LIVE_TIMEOUT_MS,
 } from "./changes"
 import { ANSWER_MOST } from "./look"
-import { contextOf, workOf } from "./rules.test-support"
+import { CHAT_A } from "../messages/fake-messages-reader.test-support"
+import { contextOf, openConversations, workOf } from "./rules.test-support"
 import { offeredTools } from "./tools"
 import type { AssistantContext, ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
@@ -877,6 +878,33 @@ describe("what the owner closed", () => {
     expect(said(value(await run(undefined, {}, ["look", "calendar"])))).toEqual(
       ["Event e1", "About m1"]
     )
+  })
+
+  it("invariant: gives no text when the owner chose other conversations meanwhile, and keeps their place", async () => {
+    const { m, run } = mac(EVERY)
+    const start = value(await run()).bookmark
+    m.change("texts", "day1")
+    m.change("docs", "d1")
+    m.between = () => openConversations(m.s.db, { conversations: [CHAT_A] })
+    const during = value(await run(start))
+    expect(said(during)).toEqual(["About d1"])
+    m.between = () => undefined
+    expect(said(value(await run(during.bookmark)))).toEqual(["About day1"])
+  })
+
+  it("invariant: asks core for no text while the owner's choice does not verify", async () => {
+    const { m, run, jobs } = mac(EVERY)
+    openConversations(m.s.db, { conversations: [CHAT_A] })
+    m.change("texts", "day1")
+    m.s.db.exec(
+      "UPDATE approved_messages_conversations SET payload_json = '{}'"
+    )
+    expect(said(value(await run()))).toEqual([])
+    expect(
+      jobs.flatMap((job) =>
+        job.kind === "changes" ? job.areas.map(({ area }) => area) : []
+      )
+    ).not.toContain("texts")
   })
 
   it("invariant: decides again after the texts, and keeps the place of an area closed meanwhile", async () => {
