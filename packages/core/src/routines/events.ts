@@ -27,7 +27,6 @@ import type { Watch } from "./store"
 // to the same sender.
 
 type Row = Record<string, unknown>
-type BillWhen = Extract<GateRoutine["when"], { type: "bill" }>
 
 /**
  * How long a mail is looked at again. The mail it answers may be read from the sent folder only
@@ -35,7 +34,10 @@ type BillWhen = Extract<GateRoutine["when"], { type: "bill" }>
  */
 const LOOK_AGAIN_MS = 86_400_000
 
-/** How often a day the mail of one company, or of one person at a mail provider, may start one routine. */
+/**
+ * How often a day the mail of one company, or of one person at a mail provider, may start one
+ * routine. All strangers together have as much.
+ */
 const COMPANY_RUNS_A_DAY = 5
 
 /** A mail or a bill that starts a routine and has no run yet. */
@@ -65,6 +67,9 @@ function companyOf(address: string): string {
   return own.at(-1) ?? address.replace(/\+.*@/, "@")
 }
 
+/** Who brought a mail or a bill. */
+type Bringer = Pick<RoutineEvent, "sender" | "stranger">
+
 /** Counts how often each name came up, and answers with how often it had before. */
 function counter(): (name: string) => number {
   const had = new Map<string, number>()
@@ -79,16 +84,18 @@ function counter(): (name: string) => number {
  * Which of the events that wait, in the order they came, get their run now, at most `room` of them.
  * `today` is who brought those that ran in the last day. The owner's own files go first, and
  * strangers last. Companies take turns, whoever had the fewest runs first, and so do the senders of
- * one company, so one who writes a lot holds no other up, from however many addresses.
+ * one company, so one who writes a lot holds no other up, from however many addresses. Strangers
+ * share what one company has, since anyone can be any number of them.
  */
 export function takeTurns(
   waiting: readonly RoutineEvent[],
-  today: readonly (string | undefined)[],
+  today: readonly Bringer[],
   room = Infinity
 ): RoutineEvent[] {
   const ofSender = counter()
   const ofCompany = counter()
-  for (const sender of today)
+  let strangers = today.filter(({ stranger }) => stranger).length
+  for (const { sender } of today)
     if (sender !== undefined) {
       ofSender(sender)
       ofCompany(companyOf(sender))
@@ -108,6 +115,10 @@ export function takeTurns(
           : []
       })
       .sort((a, b) => a.last - b.last || a.turn - b.turn)
+      .filter(
+        ({ event }) =>
+          event.stranger !== true || strangers++ < COMPANY_RUNS_A_DAY
+      )
       .slice(0, Math.max(0, Math.min(room, EVENT_RUNS_A_DAY - today.length)))
       .map(({ event }) => event)
   )
@@ -363,24 +374,33 @@ function billSource(
   }
 }
 
-/** Every open bill that is not overdue, earliest due first, with when a routine runs for it. */
+/**
+ * Every open bill that can start a routine and is not overdue, earliest due first, with when the
+ * routine runs for it. One from a stranger uses up none of a number of runs.
+ */
 function openBills(
   db: DatabaseSync,
-  when: BillWhen,
+  { when, ends }: Pick<GateRoutine, "when" | "ends">,
   timezone: string,
   now: Date
 ): (RoutineEvent & { learnt: Date })[] {
+  if (when.type !== "bill") return []
   const dated = db.prepare(OPEN_BILLS).all(localParts(now, timezone).date)
   const amounts = billAmounts(
     db,
     dated.map((row) => Number(row["id"]))
   )
   const sourceOf = billSource(db)
+  const isStranger = strangerReader(db)
   return dated
     .filter((row) => amounts.has(Number(row["id"])))
     .flatMap((row) => {
       const source = sourceOf(row)
-      if (source === undefined) return []
+      if (
+        source === undefined ||
+        (ends?.type === "runs" && isStranger(source.sender))
+      )
+        return []
       const due = String(row["due_at"])
       return {
         ...source,
@@ -392,21 +412,26 @@ function openBills(
 }
 
 /** Reads whether a sender is of a company, or is a person, that the owner never wrote to. */
-function strangerReader(db: DatabaseSync): (sender: string) => boolean {
-  const known = new Set(
-    db
-      .prepare(
-        `SELECT DISTINCT a.address FROM mail_addresses a JOIN mail_sent s ON s.sha256 = a.sha256
-         WHERE a.role IN ('to', 'cc', 'bcc')`
-      )
-      .all()
-      .flatMap((row) => {
-        const written = parseAddress(String(row["address"]))
-        const address = written === null ? undefined : asciiAddress(written)
-        return address === undefined ? [] : companyOf(address)
-      })
-  )
-  return (sender) => !known.has(companyOf(sender))
+function strangerReader(
+  db: DatabaseSync
+): (sender: string | undefined) => boolean {
+  const readKnown = (): Set<string> =>
+    new Set(
+      db
+        .prepare(
+          `SELECT DISTINCT a.address FROM mail_addresses a JOIN mail_sent s ON s.sha256 = a.sha256
+           WHERE a.role IN ('to', 'cc', 'bcc')`
+        )
+        .all()
+        .flatMap((row) => {
+          const written = parseAddress(String(row["address"]))
+          const address = written === null ? undefined : asciiAddress(written)
+          return address === undefined ? [] : companyOf(address)
+        })
+    )
+  let known: Set<string> | undefined
+  return (sender) =>
+    sender !== undefined && !(known ??= readKnown()).has(companyOf(sender))
 }
 
 /**
@@ -420,10 +445,10 @@ export function billEvents(
   timezone: string,
   now: Date
 ): RoutineEvent[] {
-  const { id, when } = routine
-  if (when.type !== "bill") return []
+  const { id } = routine
   const watch = readWatch(db, id, since.toISOString())
-  const due = openBills(db, when, timezone, now)
+  const isStranger = strangerReader(db)
+  return openBills(db, routine, timezone, now)
     .filter(({ slot, at }) => at <= now && !hasRun(db, id, slot))
     .map(({ learnt, at, ...bill }) => ({
       ...bill,
@@ -431,20 +456,16 @@ export function billEvents(
     }))
     .filter(({ at }) => at >= since && !inGap(watch, at))
     .sort((a, b) => a.at.getTime() - b.at.getTime())
-  if (due.length === 0) return []
-  const isStranger = strangerReader(db)
-  return due.map((bill) =>
-    bill.sender !== undefined && isStranger(bill.sender)
-      ? { ...bill, stranger: true }
-      : bill
-  )
+    .map((bill) =>
+      isStranger(bill.sender) ? { ...bill, stranger: true } : bill
+    )
 }
 
-/** Reads whose mail brought the mail or the bill of a run, as `RoutineEvent` has it. */
-export function senderReader(
+/** Reads who brought the mails and the bills of runs. */
+export function bringerReader(
   db: DatabaseSync,
   own: () => ReadonlySet<string>
-): (slot: string) => string | undefined {
+): (slots: readonly string[]) => Bringer[] {
   const authorOf = authorReader(db, own)
   const sourceOf = billSource(db)
   const bills = db.prepare(
@@ -452,22 +473,29 @@ export function senderReader(
      JOIN documents d ON d.sha256 = o.doc_id
      LEFT JOIN document_text t ON t.sha256 = o.doc_id WHERE o.id = ?`
   )
-  return (slot) => {
-    const parsed = parseSlot(slot)
-    if (parsed.type === "mail") return authorOf(parsed.sha256)
-    if (parsed.type === "time") return undefined
-    const document = bills.get(Number(parsed.obligation))
-    return document === undefined ? undefined : sourceOf(document)?.sender
+  return (slots) => {
+    const isStranger = strangerReader(db)
+    return slots.map((slot) => {
+      const parsed = parseSlot(slot)
+      if (parsed.type === "time") return {}
+      if (parsed.type === "mail") {
+        const sender = authorOf(parsed.sha256)
+        return sender === undefined ? {} : { sender }
+      }
+      const document = bills.get(Number(parsed.obligation))
+      const source = (document && sourceOf(document)) ?? {}
+      return isStranger(source.sender) ? { ...source, stranger: true } : source
+    })
   }
 }
 
-/** The slot of the open bill that is due first. */
+/** The slot of the open bill that is due first of those that can start a routine. */
 export const soonestBill = (
   db: DatabaseSync,
-  when: BillWhen,
+  routine: GateRoutine,
   timezone: string,
   now: Date
-): string | undefined => openBills(db, when, timezone, now)[0]?.slot
+): string | undefined => openBills(db, routine, timezone, now)[0]?.slot
 
 /** When the next bill that eido knows of starts a routine: none that had its run, or after its last date. */
 export function nextBill(
@@ -476,9 +504,8 @@ export function nextBill(
   timezone: string,
   now: Date
 ): Date | undefined {
-  const { id, when } = routine
-  if (when.type !== "bill") return undefined
-  const [first] = openBills(db, when, timezone, now)
+  const { id } = routine
+  const [first] = openBills(db, routine, timezone, now)
     .filter(({ slot, at }) => {
       const { date } = localParts(at, timezone)
       return (
@@ -497,6 +524,10 @@ export interface RunSubject {
   subject: string
 }
 
+/**
+ * A mail is about its thread and whoever wrote it, together: anyone can name a thread, so what waits
+ * about one of them makes no way for another.
+ */
 export function subjectOfMail(db: DatabaseSync, sha256: string): RunSubject {
   const row = db
     .prepare(
@@ -505,10 +536,11 @@ export function subjectOfMail(db: DatabaseSync, sha256: string): RunSubject {
     )
     .get(sha256)
   const thread = row === undefined ? undefined : string(row, "thread_id")
+  const about = [row?.["source"], thread ?? sha256, vouchedReader(db)(sha256)]
   // Hashed: a thread is named by an id its sender may have made up, of any length.
   return {
     document: sha256,
-    subject: `thread:${sha256Hex(JSON.stringify([row?.["source"], thread ?? sha256]))}`,
+    subject: `thread:${sha256Hex(JSON.stringify(about))}`,
   }
 }
 

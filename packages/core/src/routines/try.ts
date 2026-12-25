@@ -43,9 +43,10 @@ const NO_BILL = Number.MAX_SAFE_INTEGER
 /** A run to try: the next time, the last mail that would have started it, or the next bill. */
 function sampleSlot(
   db: DatabaseSync,
-  { when }: GateRoutine,
+  routine: GateRoutine,
   { own, timezone, now }: TryDeps
 ): string {
+  const { when } = routine
   const at = now()
   const { date } = localParts(at, timezone)
   switch (when.type) {
@@ -53,7 +54,8 @@ function sampleSlot(
       return nextRun(when, timezone, at)?.date ?? date
     case "bill":
       return (
-        soonestBill(db, when, timezone, at) ?? routineSlot.bill(NO_BILL, date)
+        soonestBill(db, routine, timezone, at) ??
+        routineSlot.bill(NO_BILL, date)
       )
     case "mail": {
       const reader = createMailReader(db, own)
