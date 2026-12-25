@@ -555,12 +555,14 @@ export {
 } from "./routines/schedule"
 export type { RoutineRun } from "./routines/schedule"
 export {
+  ROUTINE_REASONS,
   ROUTINE_WHY_WORDS,
   endsInWords,
+  isRoutineReason,
   ordinal,
   routineSentence,
   stepInWords,
   timeInWords,
   whenInWords,
 } from "./routines/words"
-export type { RoutineBlank, RoutinePart } from "./routines/words"
+export type { RoutineBlank, RoutinePart, RoutineReason } from "./routines/words"

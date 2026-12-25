@@ -67,6 +67,25 @@ describe("row view-model", () => {
     expect(formatAction("some_new.thing_done")).toBe("Some new thing done")
   })
 
+  test.each([
+    ["routines.changed", "You changed your routines", "normal"],
+    ["routine.proposed", "A routine suggested a change", "normal"],
+    [
+      "routine.refused.rules",
+      "A step of a routine did not run: your rules do not let it be done",
+      "refused",
+    ],
+    ["routine.suggested", "Claude suggested a routine", "normal"],
+    [
+      "routine.suggestion_declined",
+      "You turned down a routine Claude suggested",
+      "normal",
+    ],
+  ])("%s reads in plain words", (action, words, kind) => {
+    expect(formatAction(action)).toBe(words)
+    expect(rowKind(action)).toBe(kind)
+  })
+
   test("entryTitle prefers the gate's sentence to the action's label", () => {
     const row = entry(5, { action: "execute" })
     expect(entryTitle(row)).toBe("Did what was approved or allowed")

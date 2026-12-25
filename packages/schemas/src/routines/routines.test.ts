@@ -19,6 +19,7 @@ import {
 } from "./schedule"
 import {
   endsInWords,
+  isRoutineReason,
   ordinal,
   routineSentence,
   stepInWords,
@@ -455,6 +456,16 @@ describe("the words", () => {
         body: "b",
       })
     ).toBe("prepare an email to a@b.example and 2 more")
+  })
+
+  test("only the two reasons of a routine are told as such", () => {
+    expect(["lapsed", "routine_changed"].map(isRoutineReason)).toEqual([
+      true,
+      true,
+    ])
+    expect(
+      ["closed", "edited", "toString", null, undefined].filter(isRoutineReason)
+    ).toEqual([])
   })
 
   test("how it ends", () => {

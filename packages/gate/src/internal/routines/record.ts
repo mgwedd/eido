@@ -3,11 +3,11 @@ import type {
   GateIntentRoutine,
   GateRoutine,
   GateRoutineProposal,
+  RoutineReason,
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { decidePending, intentSummary, lastReason, newestOf } from "../intents"
-import type { RoutineReason } from "./reasons"
 
 // What routines proposed (ADR 0026): one row for each step of a run that became an intent. It is
 // what makes a step propose once, what an approval's card is told about the routine behind it, and

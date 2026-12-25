@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { ROUTINE_REASONS } from "@eido/schemas"
 
 import { ReadProblem } from "@/components/day-section"
 import { DeedRow } from "@/components/deed-row"
@@ -57,6 +58,7 @@ const REASONS: Readonly<Record<string, string>> = {
   closed: "You closed this while it waited",
   asks_now: "Your rule now asks you first",
   needs_passkey: "It needs your passkey",
+  ...ROUTINE_REASONS,
 }
 
 function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {

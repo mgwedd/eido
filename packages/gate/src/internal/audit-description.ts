@@ -1,4 +1,4 @@
-import { validateIntent } from "@eido/schemas"
+import { ROUTINE_REASONS, isRoutineReason, validateIntent } from "@eido/schemas"
 import type { GateAuditActor } from "@eido/schemas"
 import {
   AGAIN_REASON,
@@ -6,7 +6,6 @@ import {
   RESOLVED_HAPPENED,
   RESOLVED_NOT_HAPPENED,
 } from "./intents"
-import { ROUTINE_REASONS, isRoutineReason } from "./routines/reasons"
 import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {

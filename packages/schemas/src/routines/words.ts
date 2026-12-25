@@ -157,3 +157,19 @@ export const ROUTINE_WHY_WORDS: Readonly<Record<RoutineWhy, string>> = {
   limit: "It had run too often that day",
   failed: "Something went wrong",
 }
+
+/**
+ * Why the gate let go of a change that a routine had waiting, by the reason on its history row: a
+ * new run made a newer one, or the routine was changed or deleted.
+ */
+export const ROUTINE_REASONS = {
+  lapsed:
+    "Nobody answered before its routine asked again, so eido let this one go",
+  routine_changed: "You changed or deleted its routine, so eido let it go",
+} as const
+
+export type RoutineReason = keyof typeof ROUTINE_REASONS
+
+export function isRoutineReason(reason: unknown): reason is RoutineReason {
+  return typeof reason === "string" && Object.hasOwn(ROUTINE_REASONS, reason)
+}
