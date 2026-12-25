@@ -226,6 +226,15 @@ export function latestDeeds(
   return [...deeds.values()].filter((entry) => entry.displayActor === actor)
 }
 
+/** Who asked for a change, from its own rows; undefined when they start after it was asked for. */
+export function proposedBy(
+  own: readonly AuditEntry[]
+): "Claude" | "eido" | undefined {
+  const did = (action: string) => own.some((entry) => entry.action === action)
+  if (did("intent.remote_proposed")) return "Claude"
+  return did("intent.proposed") ? "eido" : undefined
+}
+
 /** The cursor for the next page: the lowest seq loaded, or null when the gate said there is no more. */
 export function nextCursor(
   loaded: readonly AuditEntry[],

@@ -13,6 +13,7 @@ import {
   executedRow,
   history,
   intentRow,
+  run,
 } from "./fixtures/activity"
 import { gmail, thingsUnavailable } from "./fixtures/connectors"
 import { FAILED_ID, failedRow, refusedRow } from "./fixtures/exec-outcome"
@@ -101,6 +102,59 @@ test("first what stopped or waits, then what the owner did, then what went witho
   expect(list("Done without asking")).toEqual([
     "Marked 3 messages readUndo",
     "Archived 12 messagesUndo",
+  ])
+})
+
+test("what only waits, was let go or was read is not done, and leaves a run its Undo", async () => {
+  const of = run({ id: uuid(1), changes: 2, undoIds: [uuid(2), uuid(1)] })
+  const step = (seq: number, action: string, description: string) =>
+    entry(seq, {
+      actor: "policy",
+      displayActor: "auto",
+      action,
+      target: uuid(seq),
+      description,
+    })
+  serveAnswers({
+    ...calm(),
+    [AUDIT]: {
+      entries: [
+        ...[20, 19, 18, 17, 16, 15].map((seq) =>
+          step(seq, "intent.transition", "Asked for your approval")
+        ),
+        step(14, "intent.transition", "Not allowed by your rules"),
+        entry(13, {
+          displayActor: "auto",
+          action: "audit.access.inference_use",
+        }),
+        // Sent without asking, and nothing can take it back.
+        { ...did(12, "auto", "Sent an email from Gmail"), undo: "none" },
+        { ...did(2, "auto", "Added a to-do in Things"), run: of.id },
+        { ...did(1, "auto", "Added a to-do in Things"), run: of.id },
+      ],
+      runs: [of],
+    },
+  })
+  await show()
+  await settled(() => buttonOf(container, "3 done without asking")?.click())
+  const done = list("Done without asking")
+  expect(done).toHaveLength(2)
+  expect(done[0]).toBe("Sent an email from Gmail")
+  expect(done[1]).toContain("Undo")
+  expect(container.textContent).not.toContain("Asked for your approval")
+})
+
+test("a sent email names who it went to, when the gate says", async () => {
+  serveAnswers(
+    calm({
+      ...did(9, "you", "Sent an email from Gmail"),
+      title: "Email to dana@example.invalid and 2 more",
+      undo: "none",
+    })
+  )
+  await show()
+  expect(list("What you did")).toEqual([
+    "Email to dana@example.invalid and 2 moreSent an email from Gmail, ",
   ])
 })
 

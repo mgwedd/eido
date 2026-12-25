@@ -70,6 +70,7 @@ import {
   kindsText,
   mergeRuns,
   partyName,
+  wasMade,
   type ActivityLine,
 } from "@/lib/activity-runs"
 import { loadConnectors } from "@/lib/connectors"
@@ -610,7 +611,10 @@ function LatestDeeds({
 }) {
   const [open, setOpen] = React.useState(false)
   const yours = latestDeeds(entries, "you", notRun)
-  const own = activityLines(latestDeeds(entries, "auto", notRun), runs)
+  const own = activityLines(
+    latestDeeds(entries.filter(wasMade), "auto", notRun),
+    runs
+  )
   const count = own.reduce((sum, { run }) => sum + (run?.of.changes ?? 1), 0)
   const shown = [
     ...yours.slice(0, CARD_DEEDS),

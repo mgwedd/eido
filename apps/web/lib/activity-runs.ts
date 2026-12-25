@@ -79,6 +79,10 @@ const TODO_KINDS: ReadonlySet<string> = new Set(
   )
 )
 
+/** Whether a row is a change that was made, and not one that was asked for, waits or was let go. */
+export const wasMade = ({ undo, action }: AuditEntry): boolean =>
+  undo !== "none" || action === "execute"
+
 /**
  * Whether a run changed the owner's to-dos without asking, so that Stop has something to stop. A
  * change that was made and that nobody approved says so in its row.
@@ -88,11 +92,7 @@ export const changedTodosUnasked = (
   entries: readonly AuditEntry[]
 ): boolean =>
   run.kinds.some(({ kind }) => TODO_KINDS.has(kind)) &&
-  entries.some(
-    (entry) =>
-      entry.displayActor === "auto" &&
-      (entry.undo !== "none" || entry.action === "execute")
-  )
+  entries.some((entry) => entry.displayActor === "auto" && wasMade(entry))
 
 /**
  * What of a run can't be undone, by name: "Buy soil, Water the plot and 4 more". The gate names the
