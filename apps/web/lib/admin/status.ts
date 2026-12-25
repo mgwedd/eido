@@ -185,7 +185,6 @@ export function healthTitle(
     return "Part of eido is off"
   // The doctor knows whether a backup is asked for at all, so only a stale one counts here.
   if (
-    processes?.some(({ state }) => state === "unavailable") ||
     setup.problems.some(({ level }) => level === "stop") ||
     record.backup?.status === "stale" ||
     record.chain?.ok === false
@@ -194,6 +193,8 @@ export function healthTitle(
   const waiting = setup.problems.filter(({ level }) => level === "warn").length
   if (waiting > 0)
     return `eido works, with ${count(waiting, "thing").toLowerCase()} to look at`
+  if (processes?.some(({ state }) => state === "unavailable"))
+    return "eido needs a look"
   return processes === undefined ||
     record.backup === undefined ||
     record.chain === undefined
