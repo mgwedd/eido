@@ -101,7 +101,6 @@ import { ASK_INPUT_ID, isDialogOpen } from "@/lib/shortcuts"
 import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
 import {
   canOpen,
-  isThingKind,
   openedThing,
   thingAskedFor,
   thingOf,
@@ -111,7 +110,7 @@ import {
 } from "@/lib/things"
 
 /** How long the answer to a stopped question is still heard, for a change that got through. */
-const STOPPED_ANSWER_MS = 3000
+const STOPPED_ANSWER_MS = 60_000
 
 /** The shortcuts above the question box, in order. */
 const CHIPS = [
@@ -522,15 +521,14 @@ function cleanAddress() {
 }
 
 /** What the service worker posts when a tapped alert finds the chat already open (public/sw.js). */
-function alertKind(data: unknown): ThingKind | null {
+function alertThing(data: unknown): OpenThing | null {
   return typeof data === "object" &&
     data !== null &&
     "type" in data &&
     data.type === "eido:open" &&
-    "kind" in data &&
-    typeof data.kind === "string" &&
-    isThingKind(data.kind)
-    ? data.kind
+    "search" in data &&
+    typeof data.search === "string"
+    ? openedThing(data.search)
     : null
 }
 
@@ -698,16 +696,16 @@ export function AskView() {
     if (started.current) saveOpenCards(keptCards(log, MAIN_THREAD_ID))
   }, [log])
 
-  const openAlert = React.useEffectEvent((kind: ThingKind) => {
+  const openAlert = React.useEffectEvent(({ kind, params }: OpenThing) => {
     leaveFull()
-    open(kind)
+    open(kind, params)
   })
   React.useEffect(() => {
     const worker = serviceWorkers()
     if (worker === null) return
     const onMessage = (event: MessageEvent<unknown>) => {
-      const kind = alertKind(event.data)
-      if (kind !== null) openAlert(kind)
+      const thing = alertThing(event.data)
+      if (thing !== null) openAlert(thing)
     }
     worker.addEventListener("message", onMessage)
     return () => worker.removeEventListener("message", onMessage)
@@ -935,6 +933,8 @@ export function AskView() {
     const seed = rejectionSeed(request, response)
     if (
       seed === undefined ||
+      // Another question has the floor: this was a stopped one, whose words are in the box again.
+      lock.current ||
       log.entries.some(
         (entry) => entry.type === "retry" && entry.request === seed.request
       )

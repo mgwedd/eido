@@ -39,12 +39,20 @@ describe("queue api", () => {
       })
     )
     const result = await loadQueue()
-    expect(result.ok && result.value.intents.map((i) => i.id)).toEqual([
+    expect(result.ok && result.value.map(({ id }) => id)).toEqual([
       "old",
       "new",
     ])
     // A gate from before lapses sends no list of them.
-    expect(result.ok && result.value.lapsed).toEqual([])
+    expect(result.ok && result.lapsed).toBeUndefined()
+  })
+
+  test("says how many wait in all only when that is more than are listed", async () => {
+    const intents = [intent("a", "2026-10-18T00:00:00.000Z")]
+    stub(Response.json({ intents, total: 640 }))
+    expect(await loadQueue()).toMatchObject({ ok: true, total: 640 })
+    stub(Response.json({ intents, total: 1 }))
+    expect(await loadQueue()).not.toHaveProperty("total")
   })
 
   test("an unreadable list is a failure, not an empty queue", async () => {

@@ -14,6 +14,7 @@ import {
 } from "./args"
 import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
+import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
 import { holdsUnseen, withoutEmoji } from "../unseen"
 
@@ -246,10 +247,12 @@ export async function proposeEmail(
     ...(requestKey === undefined ? {} : { requestKey }),
   })
   if (!result.ok)
-    return {
-      outcome: "refused",
-      message: `eido refused this email: ${result.errors[0] ?? result.code}`,
-    }
+    return result.code === "invalid_payload"
+      ? {
+          outcome: "refused",
+          message: `eido refused this email: ${result.errors[0] ?? result.code}`,
+        }
+      : NOT_FOR_YOU
   const value = {
     proposalId: result.intentId,
     state: result.state,

@@ -17,8 +17,10 @@ import type {
 // The remote assistant connector's MCP server (#1186, ADR 0018): the JSON-RPC 2.0 subset a
 // remote client needs (initialize, ping, tools/list, tools/call), hand-rolled as core's settings
 // toolkit is (ADR 0015), so the gate takes no MCP dependency. It answers one message at a time,
-// in the gate process, for messages the relay forwards. Every tools/call writes one hash-only
-// audit row before it answers; if that row cannot be written, the call fails closed.
+// in the gate process, for messages the relay forwards. Every tools/call that ran writes one
+// hash-only audit row before it answers; if that row cannot be written, the call fails closed. Calls
+// refused by a limit write one too, up to a number a minute, so a client that does not stop cannot
+// fill the log.
 
 /** Newest first. A client asking for a version not listed gets the newest, as MCP allows. */
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"] as const
@@ -41,6 +43,8 @@ export const INTERNAL_ERROR = -32603
 export const CALL_LIMIT = 60
 export const CALL_WINDOW_MS = 60_000
 const HOUR_MS = 3_600_000
+/** Refusals written to the log per window. Any more in it are answered and leave no row. */
+export const REFUSED_ROWS = 60
 
 type JsonRpcId = string | number
 
@@ -152,6 +156,7 @@ export function createAssistantServer(
   const rate: RateState = new Map()
   // Kept apart from `rate`: the limiter drops windows older than the window it is asked about.
   const hourly: RateState = new Map()
+  const refusals: RateState = new Map()
   // Calls now running, for the tools that cap them.
   const running = new Map<string, number>()
 
@@ -219,8 +224,7 @@ export function createAssistantServer(
       }
     } catch (error) {
       const answered = invalid(error)
-      // Only a call with valid arguments counts against the limits.
-      refundAttempt(rate, "calls")
+      // It ran nothing, so it costs none of the tool's hour. It wrote a row, so it is still a call.
       if (tool.perHour !== undefined) refundAttempt(hourly, tool.name)
       return answered
     } finally {
@@ -244,6 +248,11 @@ export function createAssistantServer(
     const context = options.context()
     const { result, outcome } = await answer(tool, rawArgs, context)
     const reply = callResult(result)
+    if (
+      (outcome === "busy" || outcome === "rate_limited") &&
+      !allowAttempt(refusals, "calls", now(), REFUSED_ROWS, CALL_WINDOW_MS)
+    )
+      return success(id, reply)
     // Hashes only: the arguments and the reply may carry the owner's content.
     append(context.db, {
       actor: "gate",

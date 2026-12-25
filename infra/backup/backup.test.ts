@@ -15,7 +15,8 @@ import {
   runCheck,
   type Deps,
 } from "./backup.ts"
-import type { BackupConfig } from "./config.ts"
+import { CONTROL_DB_FILE, type BackupConfig } from "./config.ts"
+import { COPY_MARK } from "./copy-database.ts"
 import type { ResticRun } from "./restic.ts"
 import { openWal, tempDir, testConfig, writeBlob } from "./test-support.ts"
 
@@ -75,10 +76,15 @@ describe.skipIf(process.platform === "win32")("backup", () => {
     const live = liveData(config)
     writeBlob(config.blobDir, "synthetic original")
     const seen: string[] = []
+    const marks: boolean[] = []
     const { calls, deps } = harness((call) => {
       if (call.args[0] === "backup")
         for (const db of config.databases) {
           const copy = new DatabaseSync(db.staged, { readOnly: true })
+          marks.push(
+            copy.prepare("PRAGMA application_id").get()?.["application_id"] ===
+              COPY_MARK
+          )
           seen.push(String(copy.prepare("SELECT x FROM t").get()?.["x"]))
           copy.close()
         }
@@ -88,6 +94,10 @@ describe.skipIf(process.platform === "win32")("backup", () => {
     await runBackup(config, deps)
 
     expect(seen).toEqual(["in-wal-only", "in-wal-only"])
+    // Only the gate's: a proposal that waited in it may have run since.
+    expect(marks).toEqual(
+      config.databases.map(({ name }) => name === CONTROL_DB_FILE)
+    )
     expect(calls.map((c) => c.args[0])).toEqual(["backup", "forget"])
     expect(calls[0]?.args).toContain(config.stagingDir)
     expect(calls[0]?.args).toContain(config.blobDir)

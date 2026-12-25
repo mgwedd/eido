@@ -3,7 +3,7 @@ import { KIND_LIFETIME, validateIntent } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import type { ProtonBridge } from "./bridge/bridge"
 import { intentBindings } from "./connectors"
-import { decidePending } from "./intents"
+import { answersSince, decidePending } from "./intents"
 import type { MessagesReader } from "./messages/reader-client"
 
 // A reply answers the conversation as it stood when it was proposed. Once anyone has written there
@@ -94,14 +94,13 @@ export async function letGoMoved(
   try {
     const row = db
       .prepare(
-        "SELECT payload_json, created_at FROM intents WHERE id = ? AND state = 'pending'"
+        "SELECT payload_json FROM intents WHERE id = ? AND state = 'pending'"
       )
       .get(intentId)
     if (row === undefined) return false
     const stored = validateIntent(JSON.parse(String(row["payload_json"])))
     if (!stored.ok || !answersConversation(stored.value.kind)) return false
-    const since = Date.parse(String(row["created_at"]))
-    if (!(await check(stored.value, since))) return false
+    if (!(await check(stored.value, answersSince(db, intentId)))) return false
     return (
       decidePending(db, intentId, "rejected", "system", {
         reason: "lapsed_moved_on",

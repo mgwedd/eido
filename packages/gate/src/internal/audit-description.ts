@@ -7,6 +7,7 @@ import {
   RESOLVED_HAPPENED,
   RESOLVED_NOT_HAPPENED,
 } from "./intents"
+import { RESTORED_REASON } from "./restored"
 import { SETTLED_REASONS, isSettledReason } from "./settled-reasons"
 
 const CONNECTOR_NAMES: Readonly<Record<string, string>> = {
@@ -122,6 +123,8 @@ export function describeTransition(
   // Its time was up while it waited, or after it was approved and before it could run.
   if (isLapseReason(reason))
     return `${LAPSE_REASONS[reason]}, so eido let it go`
+  if (reason === RESTORED_REASON)
+    return "eido was restored from a backup and cannot tell whether this was done, so it let it go"
   switch (to) {
     case "proposed":
       return reason === RENEWED ? "You asked for it again" : undefined

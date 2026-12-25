@@ -4,7 +4,7 @@ import * as React from "react"
 
 import {
   ACCESS_HIDES,
-  ACT_WORDS,
+  actWords,
   hideWords,
   HIDE_WORDS,
   seeWords,
@@ -17,10 +17,12 @@ import { Slider } from "@eido/ui/components/slider"
 import { Toggle } from "@eido/ui/components/toggle"
 import { cn } from "@eido/ui/lib/utils"
 import type { AccessSelection } from "@/components/access/access-graph"
+import { InfoTip } from "@/components/info-tip"
 import {
   actLimit,
   levelAt,
   lineOf,
+  partsOf,
   placeOf,
   readLimit,
   resetPart,
@@ -28,10 +30,19 @@ import {
   setAct,
   setReading,
   sourceWords,
+  type AccessPair,
 } from "@/lib/access/draft"
+import { isNamed } from "@/lib/access/sentence"
 
-/** Puts edited rules in the draft. Edits with the same `hold` are one step to undo. */
-export type EditRules = (rules: GateAccessRules, hold?: string) => void
+/**
+ * Puts edited rules in the draft. Edits with the same `hold` are one step to undo. `pair` is the
+ * rule it is about, when that is not the one on screen.
+ */
+export type EditRules = (
+  rules: GateAccessRules,
+  hold?: string,
+  pair?: AccessPair
+) => void
 
 /** A choice as a chip, solid when it is on. */
 export const CHIP =
@@ -98,6 +109,12 @@ export function AccessControls({
   const most = actLimit(draft, selection, selection.area)
   // A kind of sender anyone can be only takes away, so its scale ends at what there is without it.
   const limit = readLimit(draft, selection, selection.area)
+  const act = actWords(
+    party.id,
+    place.area,
+    level.act,
+    isNamed(partsOf(draft, selection.thing) ?? {})
+  )
   const value = cn(
     "text-right font-medium",
     changed && "text-confirm-foreground"
@@ -109,11 +126,11 @@ export function AccessControls({
           <div role="group" aria-labelledby={`${id}-gets`}>
             <div className="flex items-baseline justify-between gap-3 text-sm">
               <span id={`${id}-gets`}>Gets</span>
-              <span className={value}>{seeWords(level.see)}</span>
+              <span className={value}>{seeWords(level.see, place.area)}</span>
             </div>
             <Slider
               aria-labelledby={`${id}-gets`}
-              valueText={seeWords(level.see)}
+              valueText={seeWords(level.see, place.area)}
               max={Math.max(limit?.see ?? 100, 1)}
               disabled={limit?.see === 0}
               value={level.see}
@@ -143,7 +160,15 @@ export function AccessControls({
             className="flex flex-col gap-2 pb-3"
           >
             <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span id={`${id}-hides`}>Hides</span>
+              <span className="flex items-center gap-1">
+                <span id={`${id}-hides`}>Hides</span>
+                {place.area === "calendar" || place.area === "todos" ? (
+                  <InfoTip label="About sensitive subjects here">
+                    In the calendar and to-dos, sensitive subjects go by your
+                    word list.
+                  </InfoTip>
+                ) : null}
+              </span>
               <span className={value}>{hideWords(level.hide)}</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -189,20 +214,22 @@ export function AccessControls({
       ) : (
         <div role="group" aria-labelledby={`${id}-act`}>
           <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span id={`${id}-act`}>May act</span>
-            <span className={value}>{ACT_WORDS[level.act]}</span>
+            <span id={`${id}-act`} className="shrink-0">
+              May act
+            </span>
+            <span className={value}>{act}</span>
           </div>
           <Slider
             aria-labelledby={`${id}-act`}
-            valueText={ACT_WORDS[level.act]}
+            valueText={act}
             min={0}
             max={Math.max(most, 1)}
             value={level.act}
             disabled={most === 0}
-            onValueChange={(act) => {
-              if (isAct(act))
+            onValueChange={(to) => {
+              if (isAct(to))
                 onEdit(
-                  setAct(draft, selection, act, selection.area),
+                  setAct(draft, selection, to, selection.area),
                   `act ${selection.thing} ${selection.party}`
                 )
             }}

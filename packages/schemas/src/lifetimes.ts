@@ -59,6 +59,7 @@ export const LAPSE_REASONS = {
   lapsed_waited: "It waited too long",
   lapsed_event_began: "The event has begun",
   lapsed_moved_on: "The conversation moved on",
+  lapsed_approval_old: "It could not run within a day of your approval",
 } as const satisfies Record<GateLapseReason, string>
 
 export function isLapseReason(reason: unknown): reason is GateLapseReason {
@@ -66,6 +67,12 @@ export function isLapseReason(reason: unknown): reason is GateLapseReason {
 }
 
 const DAY_MS = 86_400_000
+
+/**
+ * How long an approval counts for a change that could not run. A yes from last week is not a yes to
+ * sending it now, so after this it takes a new one.
+ */
+export const APPROVAL_LASTS_MS = DAY_MS
 
 /** When the event of a change begins, as the change itself says it. */
 function startOf(intent: Intent): string | undefined {

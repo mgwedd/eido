@@ -1,5 +1,4 @@
 import { maskText, maskedText } from "@eido/schemas"
-import { soundex, tokenize, withinOneEdit } from "../index/text"
 
 // How a text is made safe and short before anything outside this folder sees it.
 
@@ -28,21 +27,8 @@ export function cutToWords(text: string, cap: number): string {
 }
 
 /**
- * Whether what a reader may see of a text still holds one of the words it was found by, as the
- * search matches them. An item found only by a word that is hidden from the reader would confirm a
- * guess at it, so it is not reported at all.
+ * Lets whatever else waits run first. Reading and hiding an item are synchronous, and anyone can
+ * send one that takes long, so this stands before each item and each step of one.
  */
-export function stillFound(text: string, words: readonly string[]): boolean {
-  const wanted = words.flatMap(tokenize).map((word) => ({
-    word,
-    sound: /\d/u.test(word) ? null : soundex(word),
-  }))
-  return tokenize(text).some((token) =>
-    wanted.some(
-      ({ word, sound }) =>
-        token === word ||
-        (word.length >= 4 && withinOneEdit(word, token)) ||
-        (sound !== null && soundex(token) === sound)
-    )
-  )
-}
+export const breathe = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve))

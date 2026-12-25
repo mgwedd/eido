@@ -509,26 +509,26 @@ export function editRefusal(failure: {
     case "tier_changed":
       return {
         message:
-          "This change moves the request to a different approval tier, so it was not saved. Turn it down and ask again instead.",
+          "This edit needs another kind of approval, so it was not saved. Turn it down and ask again.",
         locked: false,
         retry: false,
       }
     case "invalid_request":
       return {
-        message: "The gate could not accept these changes.",
+        message: "Eido could not accept this edit.",
         detail: failure.message,
         locked: false,
         retry: false,
       }
     case "forbidden":
       return {
-        message: "You cannot edit this request.",
+        message: "You can’t edit this one.",
         locked: true,
         retry: false,
       }
     case "network":
       return {
-        message: "The gate is not reachable. Your changes are kept.",
+        message: "No connection to your Mac. Your edit is kept.",
         locked: false,
         retry: true,
       }

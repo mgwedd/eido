@@ -10,8 +10,10 @@ import {
   decidePending,
   editIntent,
   failUnstartedEmails,
+  letGo,
   pendingIntents,
   propose,
+  renewIntent,
   transition,
 } from "../intents"
 import type { ProposeInput } from "../intents"
@@ -31,6 +33,7 @@ import { InMemoryVault } from "../vault/vault"
 import { confirmedDomains, EMAILS_UNASKED_PER_DAY } from "./email-rules"
 import { createAssistantServer } from "./mcp"
 import { offeredTools } from "./tools"
+import { NOT_FOR_YOU } from "./types"
 
 // `propose_email` from the remote client's call to Gmail's door, with a fake Gmail behind fetch:
 // nothing here reaches a network, and every address is synthetic.
@@ -350,22 +353,10 @@ describe("propose_email", () => {
     }
   )
 
-  it.each([
-    ["Gmail refused it", () => new Response("", { status: 400 })],
-    [
-      "the connection never opened",
-      () =>
-        new TypeError("fetch failed", {
-          cause: Object.assign(new Error("no"), {
-            code: "ECONNREFUSED",
-            syscall: "connect",
-          }),
-        }),
-    ],
-  ])("says that it was not sent when %s", async (_, answer) => {
+  it("says that it was not sent when Gmail refused it", async () => {
     const m = await made()
     const { id } = await m.email()
-    m.gmail.answer = answer
+    m.gmail.answer = () => new Response("", { status: 400 })
     m.approve(id)
     expect((await m.execute(id)).ok).toBe(false)
     expect(await m.status(id)).toEqual({
@@ -373,6 +364,31 @@ describe("propose_email", () => {
         { proposalId: id, state: "failed", reason: "upstream_error" },
       ],
     })
+  })
+
+  it("keeps the approval when the connection never opened, and sends it once on the retry", async () => {
+    const m = await made()
+    const { id } = await m.email()
+    m.gmail.answer = () =>
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("no"), {
+          code: "ECONNREFUSED",
+          syscall: "connect",
+        }),
+      })
+    m.approve(id)
+    expect(await m.execute(id)).toEqual({
+      ok: false,
+      code: "connector_unavailable",
+    })
+    expect(await m.status(id)).toEqual({
+      proposals: [{ proposalId: id, state: "approved" }],
+    })
+    m.gmail.answer = () => Response.json({ id: "sent-1" })
+    expect((await m.execute(id)).ok).toBe(true)
+    expect((await m.execute(id)).ok).toBe(true)
+    // The try that never left the Mac, and the one that went.
+    expect(m.gmail.sent).toHaveLength(2)
   })
 
   it("answers a repeated proposal with the one that waits", async () => {
@@ -483,6 +499,21 @@ describe("the email rules", () => {
     expect((await m.email({ to: ["new@example.com"] })).state).toBe("pending")
   })
 
+  it("name an email that went already by the new key too, so the key makes no second one later", async () => {
+    const m = await made(2)
+    const first = await m.email()
+    m.approve(first.id)
+    await m.execute(first.id)
+    const key = { request_key: "a-new-key-0001" }
+    expect(await m.email(key)).toMatchObject({ id: first.id, duplicate: true })
+    vi.setSystemTime(START + 90 * HOUR)
+    expect(await m.email(key)).toMatchObject({
+      id: first.id,
+      state: "executed",
+    })
+    expect(m.gmail.sent).toHaveLength(1)
+  })
+
   it("never send the same email twice without the owner, however long ago it went", async () => {
     const m = await made(2)
     const first = await m.email()
@@ -584,7 +615,7 @@ describe("the email rules", () => {
       const m = await made(1, { allow: ["example.com"] })
       m.beforeSenders = () => m.sign(act)
       if (act === 0) {
-        await expect(m.email()).rejects.toThrow("eido refused this email")
+        await expect(m.email()).rejects.toThrow(NOT_FOR_YOU.message)
         expect(m.s.db.prepare("SELECT 1 FROM intents").get()).toBeUndefined()
       } else expect((await m.email()).state).toBe("pending")
       expect(m.gmail.sent).toEqual([])
@@ -602,7 +633,7 @@ describe("the email rules", () => {
       ],
     })
     await expect(m.email({ bcc: ["Bea+x@example.com"] })).rejects.toThrow(
-      "eido refused this email"
+      NOT_FOR_YOU.message
     )
     expect(m.s.db.prepare("SELECT 1 FROM intents").get()).toBeUndefined()
   })
@@ -790,6 +821,28 @@ describe("how eido counts a domain", () => {
     )
     m.approve(again)
     expect((await m.email({ subject: "Last" })).state).toBe("executed")
+  })
+
+  it("counts a domain as it does now when a lapsed card is put up again", async () => {
+    const m = await made(2)
+    const old = await m.email({ subject: "Older" })
+    // The owner changed one card each way. Only the second was signed.
+    const personal = editedId(correct(m, old.id, { "example.com": "personal" }))
+    const business = editedId(
+      correct(m, personal, { "example.com": "business" })
+    )
+    const first = await m.email()
+    m.approve(editedId(correct(m, first.id, { "example.com": "personal" })))
+    expect(letGo(m.s.db, business, "lapsed_waited")).toBe(true)
+    const again = renewIntent(m.s.db, m.s.policy, business, Date.now())
+    if (!again.ok) throw new Error(again.code)
+    expect(domains(m, again.intentId)).toEqual([
+      { domain: "example.com", kind: "personal" },
+    ])
+    m.approve(again.intentId)
+    expect(domains(m, (await m.email({ subject: "Later" })).id)).toEqual([
+      { domain: "example.com", kind: "personal" },
+    ])
   })
 
   it("never counts a mail provider as a business, or a domain the card did not show", async () => {

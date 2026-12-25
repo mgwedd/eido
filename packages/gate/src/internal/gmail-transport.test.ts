@@ -6,6 +6,7 @@ import type { AddressObject } from "mailparser"
 import type { ConnectorManifest, Intent } from "@eido/schemas"
 import { PROTON_CONNECTOR } from "./bridge/config"
 import { createExecutor } from "./executor"
+import type { WriteRequest } from "./executor"
 import type { WriteTransport } from "./executor"
 import {
   gmailConversation,
@@ -18,6 +19,7 @@ import {
   GMAIL_HOST,
   GMAIL_WRITERS,
   gmailMarkReadWriter,
+  gmailUntrashWriter,
 } from "./gmail-writers"
 import { propose } from "./intents"
 import { dataPlaneHandler } from "./routes"
@@ -43,7 +45,7 @@ import {
   validateGatePrepareApproval,
   validateGateProposeResult,
 } from "@eido/schemas"
-import { payloadHash } from "./canonical"
+import { canonicalize, payloadHash } from "./canonical"
 import type { Setup } from "./test-fixtures"
 import { InMemoryVault } from "./vault/vault"
 
@@ -2165,5 +2167,85 @@ describe("Gmail conversation check", () => {
     expect(
       await moved(sample("email.reply", { messageId: "gone" }), SINCE)
     ).toBe(false)
+  })
+})
+
+describe("a Gmail write while the Mac is offline", () => {
+  const failure = (code: string, syscall: string) =>
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error(code), { code, syscall }),
+    })
+  const OFFLINE = failure("ENOTFOUND", "getaddrinfo")
+
+  /** A transport whose calls fail with `error` from the `from`th on. */
+  async function transport(from: number, error: Error) {
+    const setUp = pinnedGmail(true)
+    const gmail = fakeGmailApi({ a: ["INBOX"], b: ["INBOX"] })
+    let calls = 0
+    return {
+      setUp,
+      gmail,
+      write: gmailWriteTransport({
+        db: setUp.db,
+        vault: await vaultWithToken(),
+        fetch: (input, init) => {
+          calls += 1
+          return calls >= from ? Promise.reject(error) : gmail.send(input, init)
+        },
+      }),
+    }
+  }
+  const untrash = (ids: string[]): WriteRequest => {
+    const intent = sample("email.untrash", {
+      messageIds: ids,
+      priorLabels: ids.map((messageId) => ({ messageId, labels: ["INBOX"] })),
+    })
+    const { method, url, body } = gmailUntrashWriter.buildRequest({
+      ...intent,
+      connector: "gmail",
+    } as Intent)
+    return {
+      method,
+      url,
+      body: canonicalize(body),
+      connector: "gmail",
+      operation: "restore_trash",
+      intentKind: "email.untrash",
+      idempotencyKey: "id",
+    }
+  }
+
+  it("keeps the approval, and runs on the retry", async () => {
+    const offline = await transport(1, OFFLINE)
+    const id = proposeMarkRead(offline.setUp, ["a"])
+    expect(
+      await createExecutor(
+        offline.setUp.db,
+        [gmailMarkReadWriter],
+        offline.write
+      ).execute(id)
+    ).toEqual({ ok: false, code: "connector_unavailable" })
+    expect(
+      await createExecutor(
+        offline.setUp.db,
+        [gmailMarkReadWriter],
+        gmailWriteTransport({
+          db: offline.setUp.db,
+          vault: await vaultWithToken(),
+          fetch: offline.gmail.send,
+        })
+      ).execute(id)
+    ).toMatchObject({ ok: true })
+  })
+
+  it("is a plain failure once Gmail took one change of several", async () => {
+    const { write } = await transport(2, OFFLINE)
+    await expect(write(untrash(["a", "b"]))).rejects.toBe(OFFLINE)
+  })
+
+  it("is a plain failure when a connection that was open broke", async () => {
+    const broken = failure("ECONNRESET", "read")
+    const { write } = await transport(1, broken)
+    await expect(write(untrash(["a"]))).rejects.toBe(broken)
   })
 })

@@ -1,12 +1,18 @@
 import { describe, expect, test } from "vitest"
-import { decide, type GateAccessRules } from "@eido/schemas"
+import {
+  ACCESS_AREAS,
+  decide,
+  groupAreas,
+  opensAccess,
+  validateGateAccessRules,
+  type AccessArea,
+  type GateAccessRules,
+} from "@eido/schemas"
 import { adviceFor } from "../lib/access/advice"
 import {
   actLimit,
-  areasOf,
-  beyondDial,
+  besideDial,
   changesOf,
-  changeWords,
   closePair,
   decidedBy,
   drawLine,
@@ -24,6 +30,8 @@ import {
   setReading,
   shownExtras,
   sourceWords,
+  stillGives,
+  stopArea,
   toggleArea,
   withSuggestion,
 } from "../lib/access/draft"
@@ -31,16 +39,16 @@ import { nextDraft, startDraft } from "../lib/access/state"
 import {
   accessRules,
   accessView,
-  BOATS,
+  GARDEN,
   NEW,
   ROWAN,
   suggestion,
   WRITTEN,
-  YARD,
+  NURSERY,
 } from "./fixtures/access"
 
 const EMAIL = { thing: "area:email", party: "claude" }
-const ON_BOATS = { thing: "group:boats", party: "claude" }
+const ON_GARDEN = { thing: "group:garden", party: "claude" }
 const bare = (dial = 3): GateAccessRules => accessRules({ dial, lines: [] })
 
 describe("lines", () => {
@@ -97,7 +105,7 @@ describe("lines", () => {
       )?.lines
     ).toEqual([{ ...EMAIL, see: 45, hide: ["numbers"], act: 2 }])
     expect(
-      withSuggestion(bare(), { ...ON_BOATS, thing: "group:gone", act: 0 })
+      withSuggestion(bare(), { ...ON_GARDEN, thing: "group:gone", act: 0 })
     ).toBeUndefined()
   })
 })
@@ -105,13 +113,13 @@ describe("lines", () => {
 describe("what a party may do", () => {
   test("invariant: a topic can hold steps back and never lets one go", () => {
     // Balanced lets Claude ask in email; the topic's most is that, whatever is set on it.
-    expect(actLimit(accessRules(), ON_BOATS, "email")).toBe(1)
-    const raised = setAct(accessRules(), ON_BOATS, 2, "email")
+    expect(actLimit(accessRules(), ON_GARDEN, "email")).toBe(1)
+    const raised = setAct(accessRules(), ON_GARDEN, 2, "email")
     expect(raised).toEqual(accessRules())
     expect(
       decide(
-        [setAct(accessRules(), ON_BOATS, 0, "email")],
-        { area: "email", groups: [{ id: "boats", sure: 100 }] },
+        [setAct(accessRules(), ON_GARDEN, 0, "email")],
+        { area: "email", groups: [{ id: "garden", sure: 100 }] },
         "claude"
       ).act
     ).toBe(0)
@@ -137,26 +145,14 @@ describe("what a party may do", () => {
 })
 
 describe("groups", () => {
-  test("a topic counts where it says, a person everywhere until narrowed", () => {
-    expect(areasOf(BOATS)).toEqual(["email", "docs"])
-    expect(areasOf(ROWAN)).toHaveLength(6)
-    expect(areasOf({ ...ROWAN, areas: ["texts"] })).toEqual(["texts"])
-  })
-
-  test("switching areas: a person in all of them names none, and the last one stays", () => {
-    const five = toggleArea(bare(), ROWAN, "money")
-    const [narrowed] = five.groups
-    expect(narrowed?.areas).toEqual([
-      "email",
-      "texts",
-      "docs",
-      "calendar",
-      "todos",
-    ])
+  test("switching areas: a person in all they can be in names none, and the last one stays", () => {
+    const texts = toggleArea(bare(), ROWAN, "email")
+    const [narrowed] = texts.groups
+    expect(narrowed?.areas).toEqual(["texts"])
     expect(
-      narrowed && toggleArea(five, narrowed, "money").groups[0]?.areas
+      narrowed && toggleArea(texts, narrowed, "email").groups[0]?.areas
     ).toEqual([])
-    const one = { ...BOATS, areas: ["email" as const] }
+    const one = { ...GARDEN, areas: ["email" as const] }
     const only = saveGroup(bare(), one)
     expect(toggleArea(only, one, "email")).toBe(only)
   })
@@ -164,10 +160,10 @@ describe("groups", () => {
   test("removing a group takes its lines with it, also those it shares", () => {
     const lines = [
       ...accessRules().lines,
-      { ...EMAIL, thing: "group:email/boats+rowan-hale", act: 0 as const },
+      { ...EMAIL, thing: "group:email/garden+rowan-hale", act: 0 as const },
     ]
-    const left = removeGroup(accessRules({ lines }), "boats")
-    expect(left.groups).toEqual([ROWAN, YARD])
+    const left = removeGroup(accessRules({ lines }), "garden")
+    expect(left.groups).toEqual([ROWAN, NURSERY])
     expect(left.lines).toEqual([])
   })
 
@@ -211,20 +207,25 @@ describe("places and names", () => {
   })
 
   test("a topic is looked at in an area it counts in", () => {
-    expect(placeOf(bare(), "group:boats", "docs").area).toBe("docs")
-    expect(placeOf(bare(), "group:boats", "money").area).toBe("email")
+    expect(placeOf(bare(), "group:garden", "docs").area).toBe("docs")
+    expect(placeOf(bare(), "group:garden", "money").area).toBe("email")
   })
 
   test("what decided it is said by name", () => {
     expect(sourceWords(bare(), "dial", "area:email")).toBeNull()
-    expect(sourceWords(bare(), "area:email", "group:boats")).toBe("From Email")
-    expect(sourceWords(bare(), "group:boats", "group:boats")).toBe("Set here")
-    expect(
-      decidedBy(bare(), { readFrom: "group:boats", actFrom: "dial" }, true)
-    ).toBe("Boats sets reading, the main dial sets acting.")
-    expect(decidedBy(bare(), { readFrom: "dial", actFrom: "dial" }, true)).toBe(
-      "The main dial decides this."
+    expect(sourceWords(bare(), "area:email", "group:garden")).toBe(
+      "From your Email rule"
     )
+    expect(sourceWords(bare(), "group:garden", "group:garden")).toBe("Set here")
+    expect(
+      decidedBy(bare(), { readFrom: "group:garden", actFrom: "dial" }, true)
+    ).toBe("Reading: your Garden rule. Changes: main dial.")
+    expect(decidedBy(bare(), { readFrom: "dial", actFrom: "dial" }, true)).toBe(
+      "Reading: main dial. Changes: main dial."
+    )
+    expect(
+      decidedBy(bare(), { readFrom: "dial", actFrom: "dial" }, false)
+    ).toBe("Reading: main dial.")
   })
 
   test("eido shows only what it may do, and a party nobody listed is one outside", () => {
@@ -237,45 +238,23 @@ describe("places and names", () => {
       reads: true,
     })
     const place = { area: "todos", groups: [] } as const
-    expect(eido && levelText(eido, levelAt(rules, place, "eido"))).toBe(
-      "Asks when it matters"
-    )
-    expect(claude && levelText(claude, levelAt(rules, place, "claude"))).toBe(
-      "Every word · asks if it matters"
-    )
+    expect(
+      eido && levelText(eido, levelAt(rules, place, "eido"), "todos")
+    ).toBe("Adds to-dos without asking, and asks for the rest")
+    expect(
+      claude && levelText(claude, levelAt(rules, place, "claude"), "todos")
+    ).toBe("Every word · some unasked")
   })
 })
 
 describe("what a change comes to", () => {
-  test("it names the dial, who gets more and who gets less", () => {
-    const next = closePair({ ...bare(4) }, { ...EMAIL }, true)
-    const changes = changesOf(bare(3), next)
-    expect(changeWords(bare(3), next, changes)).toEqual([
-      "Balanced → Open.",
-      "More for Claude in 4 places.",
-      "Less for Claude in Email.",
-    ])
-  })
-
-  test("a removed group is still named, and a change nobody feels says so", () => {
-    const saved = accessRules()
-    const without = removeGroup(saved, "boats")
-    expect(changeWords(saved, without, changesOf(saved, without))).toEqual([
-      "Less for Claude in Boats.",
-    ])
-    const added = saveGroup(saved, { ...ROWAN, id: "new", name: "New" })
-    expect(changeWords(saved, added, changesOf(saved, added))).toEqual([
-      "Nothing changes for anyone.",
-    ])
-  })
-
   test("invariant: opening takes the passkey, closing never does", () => {
     const view = accessView()
     const strength = (next: GateAccessRules) =>
       saveStrength(view, changesOf(view.rules, next))
     expect(strength(accessRules({ dial: 4 }))).toBe("passkey")
     expect(strength(accessRules({ dial: 2 }))).toBe("tap")
-    expect(strength(closePair(accessRules(), ON_BOATS, true))).toBe("tap")
+    expect(strength(closePair(accessRules(), ON_GARDEN, true))).toBe("tap")
     // One thing opened among many closed is still an opening.
     expect(
       strength(setAct(accessRules({ dial: 0, lines: [] }), EMAIL, 2, "email"))
@@ -286,19 +265,211 @@ describe("what a change comes to", () => {
     expect(saveStrength({ verified: false }, [])).toBe("passkey")
   })
 
-  test("only lines that go further than the dial are listed beside it", () => {
+  test("the rules beside the dial are told apart: held back, and going further", () => {
     const rules = accessRules({
       lines: [
-        { party: "claude", thing: "group:boats", see: 100, hide: ["numbers"] },
+        { party: "claude", thing: "group:garden", see: 100, hide: ["numbers"] },
         { party: "claude", thing: "area:texts", see: 0, hide: [] },
         { party: "claude", thing: "group:rowan-hale", act: 2 },
+        // Says nothing of its own: in Texts it only follows the area.
+        { party: "claude", thing: "group:example-nursery", act: 1 },
       ],
     })
-    expect(beyondDial(rules).map((pair) => pair.thing)).toEqual([
-      "group:boats",
+    const things = (pairs: readonly { thing: string }[]) =>
+      pairs.map(({ thing }) => thing)
+    expect(things(besideDial(rules).further)).toEqual([
+      "group:garden",
       "group:rowan-hale",
     ])
+    expect(things(besideDial(rules).held)).toEqual(["area:texts"])
   })
+})
+
+describe("stopping an area", () => {
+  const gets = (
+    rules: GateAccessRules,
+    area: AccessArea,
+    ids: readonly string[],
+    party = "claude"
+  ) =>
+    decide(
+      [rules],
+      { area, groups: ids.map((id) => ({ id, sure: 100 })) },
+      party
+    )
+
+  test("closes every rule that counts there, and none elsewhere", () => {
+    const rules = accessRules({
+      dial: 5,
+      groups: [...accessRules().groups, WRITTEN],
+      lines: [
+        { ...ON_GARDEN, see: 100, hide: ["numbers"] },
+        { ...EMAIL, thing: "group:email/written", see: 100, hide: [], act: 2 },
+        { ...EMAIL, thing: "item:email:m-1", see: 100, hide: [] },
+      ],
+    })
+    const stopped = stopArea(rules, { party: "claude", area: "email" })
+    expect(gets(stopped, "email", [])).toMatchObject({ see: 0, act: 0 })
+    for (const ids of [["garden"], ["written"], ["garden", "written"]])
+      expect(gets(stopped, "email", ids)).toMatchObject({ see: 0, act: 0 })
+    expect(
+      decide([stopped], { area: "email", groups: [], item: "m-1" }, "claude")
+    ).toMatchObject({ see: 0, act: 0 })
+    // Garden goes on in Documents, by its own rule.
+    expect(gets(stopped, "docs", ["garden"])).toMatchObject({ see: 100 })
+    expect(stopped.linesOnly).toBeUndefined()
+  })
+
+  test("to-do changes from an earlier setting end with it", () => {
+    const todos = { party: "claude", area: "todos" } as const
+    expect(stopArea(bare(), todos, { carried: true }).linesOnly).toBe(true)
+    expect(
+      stopArea(bare(), { ...todos, area: "email" }, { carried: true }).linesOnly
+    ).toBeUndefined()
+  })
+
+  test("only its changes can be stopped, and what it reads stays", () => {
+    const rules = accessRules({
+      lines: [
+        { ...EMAIL, see: 60, hide: ["numbers"], act: 2 },
+        { ...EMAIL, thing: "group:rowan-hale", act: 2 },
+      ],
+    })
+    const stopped = stopArea(
+      rules,
+      { party: "claude", area: "email" },
+      { what: "changes" }
+    )
+    expect(gets(stopped, "email", ["rowan-hale"])).toMatchObject({
+      see: 60,
+      act: 0,
+    })
+    expect(gets(stopped, "email", [])).toMatchObject({ see: 60, act: 0 })
+    // Eido reads what the owner connected, so there is nothing else to stop.
+    expect(
+      lineOf(stopArea(bare(), { party: "eido", area: "email" }), {
+        ...EMAIL,
+        party: "eido",
+      })
+    ).toEqual({ ...EMAIL, party: "eido", act: 0 })
+  })
+
+  test("invariant: it opens nothing, whatever the rules are, and leaves nothing", () => {
+    let seed = 7
+    const next = (most: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+      return seed % most
+    }
+    const things = [
+      ...ACCESS_AREAS.map((area) => `area:${area}`),
+      "group:garden",
+      "group:email/garden",
+      "group:docs/garden",
+      "group:rowan-hale",
+      "group:texts/rowan-hale",
+      "group:written",
+      "group:new",
+      "group:garden+written",
+      "group:email/garden+rowan-hale",
+      "item:email:m-1",
+    ]
+    const groups = [ROWAN, GARDEN, WRITTEN, NEW]
+    for (let run = 0; run < 300; run += 1) {
+      const lines = things
+        .filter(() => next(2) === 0)
+        .map((thing) => ({
+          party: "claude",
+          thing,
+          see: next(101),
+          hide: next(2) === 0 ? (["numbers"] as const).slice() : [],
+          act: next(3) as 0 | 1 | 2,
+        }))
+      const rules = accessRules({ dial: next(6), groups, lines })
+      for (const area of ACCESS_AREAS) {
+        const stopped = stopArea(rules, { party: "claude", area })
+        expect(validateGateAccessRules(stopped).ok).toBe(true)
+        expect(
+          opensAccess([rules], [stopped], ["eido", "claude"]),
+          `${area} ${JSON.stringify(rules)}`
+        ).toBe(false)
+        const mixes = groups
+          .filter((group) => groupAreas(group).includes(area))
+          .flatMap(({ id }) => [[id], [id, "garden"]])
+        for (const ids of [[], ...mixes])
+          expect(gets(stopped, area, ids)).toMatchObject({ see: 0, act: 0 })
+      }
+    }
+  })
+})
+
+describe("what a party still gets when a rule is closed", () => {
+  const line = (thing: string, over: Record<string, unknown> = {}) => ({
+    party: "claude",
+    thing,
+    see: 100,
+    hide: [],
+    ...over,
+  })
+  const rules = accessRules({
+    groups: [...accessRules().groups, WRITTEN, NEW],
+    lines: [
+      line("group:garden"),
+      line("group:docs/garden"),
+      line("group:garden+written"),
+      line("group:rowan-hale"),
+      line("group:new"),
+      line("group:example-nursery", { see: 0 }),
+      { ...line("group:email/written"), party: "eido" },
+    ],
+  })
+  const still = (thing: string) =>
+    stillGives(rules, { thing, party: "claude" }).map(
+      ({ pair, areas }) => `${pair.thing} ${areas.join("+")}`
+    )
+
+  test.each([
+    // A kind anybody can be never gives, and a rule at nothing gives nothing.
+    [
+      "area:email",
+      [
+        "group:garden email",
+        "group:garden+written email",
+        "group:rowan-hale email",
+      ],
+    ],
+    // The one that names Documents speaks for it there, and says the same.
+    ["area:docs", ["group:garden docs", "group:docs/garden docs"]],
+    [
+      "group:email/garden",
+      [
+        "group:garden email+docs",
+        "group:docs/garden docs",
+        "group:garden+written email",
+      ],
+    ],
+    ["group:rowan-hale", []],
+    ["item:email:m-1", []],
+    ["group:gone", []],
+  ])("%s", (thing, left) => {
+    expect(still(thing)).toEqual(left)
+  })
+})
+
+test("a rule closed in one area still gives only where it is not", () => {
+  const line = { party: "claude", see: 100, hide: [] }
+  const rules = accessRules({
+    lines: [
+      { ...line, thing: "group:garden" },
+      { ...line, thing: "group:email/garden", see: 0, act: 0 },
+      { ...line, thing: "area:email", see: 0, act: 0 },
+    ],
+  })
+  const still = (thing: string) => stillGives(rules, { thing, party: "claude" })
+  expect(still("group:email/garden")).toEqual([
+    { pair: ON_GARDEN, areas: ["docs"] },
+  ])
+  // And an area that is stopped as a whole has nothing left.
+  expect(still("area:email")).toEqual([])
 })
 
 describe("advice", () => {
@@ -313,13 +484,8 @@ describe("advice", () => {
       45,
       "These are other people’s words too. It’s your choice.",
     ],
-    [
-      "text that cannot be taken back",
-      "area:email",
-      "claude",
-      45,
-      "Hiding works well, not perfectly. What it has read can’t be taken back.",
-    ],
+    // That it leaves the Mac is said beside the passkey.
+    ["a summary of mail", "area:email", "claude", 45, undefined],
     ["a sender that only takes away", "group:new", "claude", 45, undefined],
   ])("%s", (_, thing, party, see, text) => {
     const rules = saveGroup(bare(), NEW)
@@ -328,10 +494,10 @@ describe("advice", () => {
 
   test("a guess that opens Money is not recommended, at any depth or from anyone", () => {
     const rules = saveGroup(saveGroup(bare(), WRITTEN), {
-      ...BOATS,
-      areas: ["money"],
+      ...GARDEN,
+      areas: ["money", "texts"],
     })
-    for (const thing of ["group:boats", "group:money/boats+written"])
+    for (const thing of ["group:garden", "group:texts/garden+written"])
       expect(adviceFor(rules, { thing, party: "claude" }, { see: 15 })).toMatch(
         /^Not recommended/
       )

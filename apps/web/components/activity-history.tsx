@@ -52,16 +52,16 @@ const BY: Readonly<Record<HistoryEntry["actor"], string>> = {
   policy: "your rules",
   approver: "you",
   owner: "you",
-  executor: "eido's gate",
-  system: "eido's gate",
-  gate: "eido's gate",
+  executor: "eido",
+  system: "eido",
+  gate: "eido",
 }
 
 /** What a code in a change's history means; any other reason is already words. */
 const REASONS: Readonly<Record<string, string>> = {
-  closed: "Your access rules no longer let this be done",
-  asks_now: "Your access rules now ask you first",
-  needs_passkey: "It takes your passkey",
+  closed: "You closed this while it waited",
+  asks_now: "Your rule now asks you first",
+  needs_passkey: "It needs your passkey",
 }
 
 function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {

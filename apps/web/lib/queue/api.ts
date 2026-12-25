@@ -42,14 +42,15 @@ async function getJson<T>(
   }
 }
 
-export type Queue = {
-  /** What waits, oldest first. */
-  intents: PendingIntent[]
-  /** What lapsed in the last few days, newest first. It does not wait and never counts. */
-  lapsed: LapsedIntent[]
-}
-
-export async function loadQueue(signal?: AbortSignal): Promise<Loaded<Queue>> {
+/** The pending intents, oldest first. */
+export async function loadQueue(signal?: AbortSignal): Promise<
+  Loaded<PendingIntent[]> & {
+    /** How many wait in all, when that is more than the gate lists. */
+    total?: number
+    /** What lapsed in the last few days, newest first. It does not wait and never counts. */
+    lapsed?: LapsedIntent[]
+  }
+> {
   const result = await getJson(
     APPROVALS_URL,
     validateGatePendingIntentList,
@@ -59,9 +60,12 @@ export async function loadQueue(signal?: AbortSignal): Promise<Loaded<Queue>> {
   const sorted = [...result.value.intents].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
   )
+  const { total = 0, lapsed = [] } = result.value
   return {
     ok: true,
-    value: { intents: sorted, lapsed: result.value.lapsed ?? [] },
+    value: sorted,
+    ...(total > sorted.length ? { total } : {}),
+    ...(lapsed.length > 0 ? { lapsed } : {}),
   }
 }
 
@@ -146,7 +150,7 @@ export async function rejectIntent(
         ok: false,
         error: {
           code: "invalid_response",
-          message: `The gate answered ${response.status}.`,
+          message: `Eido could not do this (${String(response.status)}).`,
         },
       }
     const parsed = validateGateDecisionResult(await response.json())
@@ -156,13 +160,13 @@ export async function rejectIntent(
           ok: false,
           error: {
             code: "invalid_response",
-            message: "The gate sent an unreadable result.",
+            message: "Eido’s answer could not be read.",
           },
         }
   } catch {
     return {
       ok: false,
-      error: { code: "network", message: "The gate could not be reached." },
+      error: { code: "network", message: "No connection to your Mac." },
     }
   }
 }
@@ -208,7 +212,7 @@ export async function editIntent(
   } catch {
     return {
       ok: false,
-      error: { code: "network", message: "The gate could not be reached." },
+      error: { code: "network", message: "No connection to your Mac." },
     }
   }
   const other = (message: string) => ({
@@ -233,14 +237,14 @@ export async function editIntent(
           ok: false,
           error: { code: refusal.value.code, message: refusal.value.message },
         }
-      return other(`The gate answered ${response.status}.`)
+      return other(`Eido could not do this (${String(response.status)}).`)
     }
     const parsed = validateGatePrepareApproval(json)
     return parsed.ok
       ? { ok: true, value: parsed.value }
-      : other("The gate sent an unreadable result.")
+      : other("Eido’s answer could not be read.")
   } catch {
-    return other(`The gate answered ${response.status}.`)
+    return other(`Eido could not do this (${String(response.status)}).`)
   }
 }
 
@@ -264,7 +268,7 @@ export async function confirmFieldIntent(
       }
     )
     if (!coreRes.ok) {
-      let msg = `Extraction confirmation failed (${coreRes.status})`
+      let msg = `Eido could not save this (${String(coreRes.status)}).`
       try {
         const errJson = (await coreRes.json()) as {
           error?: { message?: string }
@@ -274,7 +278,7 @@ export async function confirmFieldIntent(
       return { ok: false, message: msg }
     }
   } catch {
-    return { ok: false, message: "Could not reach Core API" }
+    return { ok: false, message: "No connection to your Mac." }
   }
 
   const body: GateDecisionRequest = {
@@ -293,10 +297,13 @@ export async function confirmFieldIntent(
     )
     // Core has the value already, so a question that lapsed meanwhile is answered all the same.
     if (!gateRes.ok && (await lapseIn(gateRes)) === undefined) {
-      return { ok: false, message: `Gate decision failed (${gateRes.status})` }
+      return {
+        ok: false,
+        message: `Eido could not do this (${String(gateRes.status)}).`,
+      }
     }
     return { ok: true, state: "approved" }
   } catch {
-    return { ok: false, message: "Could not reach Gate API" }
+    return { ok: false, message: "No connection to your Mac." }
   }
 }

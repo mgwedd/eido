@@ -10,6 +10,9 @@ import {
   expireAllClosed,
   expireClosed,
   intentHistory,
+  PENDING_LISTED,
+  pendingByKind,
+  pendingCount,
   intentStatus,
   partyOf,
   pendingIntents,
@@ -607,9 +610,10 @@ describe("closing a line", () => {
     signedAccess(s.db, line(0))
     expect(expireAllClosed(s.db)).toBe(1)
     expect(intentStatus(s.db, id)?.state).toBe("rejected")
+    // The owner reads why, and the assistant only that it was turned down.
+    expect(intentHistory(s.db, id).at(-1)?.reason).toBe("closed")
     expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
       state: "rejected",
-      reason: "closed",
     })
     expect(intentStatus(s.db, own)?.state).toBe("pending")
   })
@@ -1274,6 +1278,7 @@ describe("the pending list", () => {
         id: first,
         kind: "email.send",
         tier: "approval",
+        confirm: "passkey",
         state: "pending",
         origin: "reactive",
         createdAt: anyString,
@@ -1282,6 +1287,7 @@ describe("the pending list", () => {
         id: second,
         kind: "file.delete",
         tier: "approval",
+        confirm: "passkey",
         state: "pending",
         origin: "proactive",
         createdAt: anyString,
@@ -1291,6 +1297,28 @@ describe("the pending list", () => {
     ])
     expect(JSON.stringify(list)).not.toContain(BODY_MARKER)
   })
+})
+
+describe("more waiting than a list holds", () => {
+  it("lists the newest 500, oldest first, and counts them all", () => {
+    const s = fresh([manifest("things", THINGS_OPS)])
+    s.db.exec("BEGIN")
+    const ids = Array.from({ length: PENDING_LISTED + 7 }, (_, index) => {
+      const intent = sample("things.add_todo", { title: `To-do ${index}` })
+      const stored = propose(s.db, s.policy, {
+        intent,
+        origin: "reactive",
+        waits: true,
+      })
+      return ok(stored).intentId
+    })
+    s.db.exec("COMMIT")
+    expect(pendingIntents(s.db).map(({ id }) => id)).toEqual(ids.slice(7))
+    expect(pendingCount(s.db)).toBe(507)
+    expect(pendingByKind(s.db)).toMatchObject([
+      { kind: "things.add_todo", count: 507 },
+    ])
+  }, 30_000)
 })
 
 describe("the audit trail", () => {

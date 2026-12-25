@@ -21,6 +21,20 @@ export function hasFocus(root: Element): boolean {
 }
 
 /**
+ * Whether the card at `root` may move the focus after an answer came: the owner may have gone on
+ * to something else meanwhile. The part that had the focus is often gone by then, which leaves
+ * nothing focused.
+ */
+export function mayTakeFocus(root: Element | null): boolean {
+  const { activeElement } = document
+  return (
+    activeElement === null ||
+    activeElement === document.body ||
+    (root !== null && hasFocus(root))
+  )
+}
+
+/**
  * True when a bare key is for the card at `root`: focus is in it. A card can open by itself while
  * the owner types ahead, so without focus only `MOVES` count, and only for the last such card on
  * the page. Not while the owner types, nor while a layer the card is not in stands over it. A layer

@@ -2,10 +2,10 @@ import { createHash } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
-import { afterEach, describe, expect, it } from "vitest"
+import { DatabaseSync, StatementSync } from "node:sqlite"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { gateAuditActionLabel } from "@eido/schemas"
-import { append, verifyChain } from "./audit"
+import { append, chainHolds, verifyChain } from "./audit"
 import { openControlDb } from "./control-db"
 
 const EMPTY = createHash("sha256").update("").digest("hex")
@@ -227,5 +227,69 @@ describe("audit chain", () => {
       ).toThrow(/detailHash/)
     }
     expect(verifyChain(db)).toEqual({ ok: true, rows: 0 })
+  })
+})
+
+describe("chainHolds", () => {
+  /** Where each walk of the log started: 0 is all of it. */
+  const walksFrom = () => {
+    const iterate = vi.spyOn(StatementSync.prototype, "iterate")
+    return () => iterate.mock.calls.splice(0).map(([seq]) => seq)
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  it("walks the whole log once, then only what this process added", () => {
+    const { db } = fileDb()
+    add(db, 50)
+    const walks = walksFrom()
+    expect(chainHolds(db)).toBe(true)
+    expect(chainHolds(db)).toBe(true)
+    expect(walks()).toEqual([0])
+    add(db, 3)
+    expect(chainHolds(db)).toBe(true)
+    expect(walks()).toEqual([50])
+  })
+
+  it("invariant: walks it all again once another process wrote, and finds what it changed", () => {
+    const { db, path } = fileDb()
+    add(db, 5)
+    expect(chainHolds(db)).toBe(true)
+    const walks = walksFrom()
+    const other = openControlDb(path)
+    add(other, 1)
+    other.close()
+    expect(chainHolds(db)).toBe(true)
+    expect(walks()).toEqual([0])
+    tamper(path, "UPDATE audit_log SET target = 'evil' WHERE seq = 2")
+    expect(chainHolds(db)).toBe(false)
+    expect(chainHolds(db)).toBe(false)
+    expect(walks()).toEqual([0, 0])
+  })
+
+  it("does not build on a row that was rolled back", () => {
+    const { db } = fileDb()
+    add(db, 5)
+    db.exec("BEGIN")
+    add(db, 1)
+    expect(chainHolds(db)).toBe(true)
+    db.exec("ROLLBACK")
+    append(db, {
+      actor: "owner",
+      action: "access.narrowed",
+      target: "other",
+      detailHash: EMPTY,
+    })
+    const walks = walksFrom()
+    expect(chainHolds(db)).toBe(true)
+    expect(walks()).toEqual([0])
+  })
+
+  it("never builds on rows this process could rewrite", () => {
+    const { db } = fileDb()
+    add(db, 5)
+    db.exec("DROP TRIGGER audit_log_no_update")
+    expect(chainHolds(db)).toBe(true)
+    db.exec("UPDATE audit_log SET target = 'evil' WHERE seq = 2")
+    expect(chainHolds(db)).toBe(false)
   })
 })

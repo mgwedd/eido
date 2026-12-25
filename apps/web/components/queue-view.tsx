@@ -1,9 +1,10 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { ChevronDown, ChevronRight, CircleAlert } from "lucide-react"
 
-import { Button } from "@eido/ui/components/button"
+import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { goToUnlock } from "@/components/approval-parts"
 import { Exact } from "@/components/exact"
@@ -31,12 +32,14 @@ import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { formatDayTime, loadAudit } from "@/lib/activity"
 import { queueBanner } from "@/lib/exec-outcome"
 import { whoAsked } from "@/lib/queue/acts"
-import { loadQueue, type Queue } from "@/lib/queue/api"
+import { loadQueue } from "@/lib/queue/api"
 import { canBatch as enoughToBatch } from "@/lib/queue/batch"
-import { hasFocus, isKeyForCard } from "@/lib/card-keys"
+import type { Waiting } from "@/lib/queue/batch-stop"
+import { hasFocus, isKeyForCard, mayTakeFocus } from "@/lib/card-keys"
 import {
   canProposeAgain,
   lapsedText,
@@ -53,7 +56,7 @@ import {
 type ListState =
   | { status: "loading" }
   | { status: "unreachable" }
-  | ({ status: "ready" } & Queue)
+  | ({ status: "ready" } & Waiting)
 
 /** The waiting list. A decision that starts (`held`) drops a read on its way, which predates it. */
 function useQueue(held: boolean) {
@@ -72,7 +75,14 @@ function useQueue(held: boolean) {
       setState(
         keepShown<ListState>(
           result.ok
-            ? { status: "ready", ...result.value }
+            ? {
+                status: "ready",
+                intents: result.value,
+                ...(result.total === undefined ? {} : { total: result.total }),
+                ...(result.lapsed === undefined
+                  ? {}
+                  : { lapsed: result.lapsed }),
+              }
             : { status: "unreachable" }
         )
       )
@@ -92,12 +102,17 @@ function useQueue(held: boolean) {
     reload,
     /** Reads again behind the rows on screen, which stay if the read fails. */
     refresh: () => setAttempt((n) => n + 1),
+    /** What was just read somewhere else, in place of the rows on screen. */
+    show: (waiting: Waiting) => setState({ status: "ready", ...waiting }),
     remove: (id: string) =>
       setState((current) =>
         current.status === "ready"
           ? {
               ...current,
               intents: current.intents.filter((intent) => intent.id !== id),
+              ...(current.total === undefined
+                ? {}
+                : { total: current.total - 1 }),
             }
           : current
       ),
@@ -123,7 +138,7 @@ function outcomeOf({ intent, decision, at }: Decided): {
   if (decision.kind === "let-go")
     return {
       mark: "stopped",
-      text: "Let go. Your access rules no longer let this be done.",
+      text: CLOSED_TEXT,
       alert: false,
     }
   if (decision.kind === "turned-down")
@@ -179,6 +194,14 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
   const openThing = useOpenThing()
   const { mark, text, alert } = outcomeOf(item)
   const { intent, decision } = item
+  const rule =
+    decision.kind === "let-go"
+      ? ruleOf({
+          kind: intent.kind,
+          // The gate writes the note only on what another party asked for.
+          ...(intent.rationaleFrom === "gate" ? { party: "claude" } : {}),
+        })
+      : undefined
   return (
     <div data-decided={intent.id} className="flex flex-col gap-2 py-1.5">
       <ThingRow
@@ -193,7 +216,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
         {alert ? (
           <Button
             variant="outline"
-            className="min-h-11 @md:min-h-9"
+            className="min-h-11 @md:pointer-fine:min-h-9"
             onClick={() =>
               openThing("done", {
                 intent:
@@ -204,6 +227,17 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
             See why
           </Button>
         ) : null}
+        {rule === undefined ? null : (
+          <Link
+            href={rule.href}
+            className={buttonVariants({
+              variant: "outline",
+              className: "min-h-11 @md:pointer-fine:min-h-9",
+            })}
+          >
+            {rule.label}
+          </Link>
+        )}
         {decision.kind === "approved" && decision.execution === "executed" ? (
           <UndoDone intentId={decision.intentId} name={decision.title} />
         ) : null}
@@ -337,7 +371,7 @@ export function QueueView({
   const [deciding, setDeciding] = React.useState(false)
   const [batching, setBatching] = React.useState(false)
   const held = deciding || batching
-  const { state, loadedAt: now, reload, refresh, remove } = useQueue(held)
+  const { state, loadedAt: now, reload, refresh, show, remove } = useQueue(held)
   const refreshCount = useRefreshQueueCount()
   const openThing = useOpenThing()
   const passkeyEnrolled = usePasskeyEnrolled()
@@ -359,15 +393,21 @@ export function QueueView({
   const refocus = React.useRef(false)
 
   const intents = state.status === "ready" ? state.intents : NONE
-  const allLapsed = state.status === "ready" ? state.lapsed : NONE_LAPSED
+  const allLapsed =
+    (state.status === "ready" ? state.lapsed : undefined) ?? NONE_LAPSED
   const todos = useThingsTodos(intents, held)
   const count = intents.length
+  /** The gate lists the newest; the rest come up as these are decided. */
+  const total = Math.max(
+    state.status === "ready" ? (state.total ?? 0) : 0,
+    count
+  )
   useThingTitle(
     state.status !== "ready"
       ? null
       : count === 0
         ? "Nothing is waiting"
-        : `${String(count)} waiting for you`
+        : `${String(total)} waiting for you`
   )
 
   const full = size === "full"
@@ -446,14 +486,7 @@ export function QueueView({
       : clearMessage.current
     if (!target) return
     refocus.current = false
-    // The owner may have gone on to something else while the gate answered.
-    const { activeElement } = document
-    if (
-      activeElement === null ||
-      activeElement === document.body ||
-      (root.current !== null && hasFocus(root.current))
-    )
-      target.focus()
+    if (mayTakeFocus(root.current)) target.focus()
   }, [state, selected])
 
   /** The one after `id` in the list, then round to the first. Undefined when nothing else waits. */
@@ -518,7 +551,7 @@ export function QueueView({
     setSelectedId(nextAfter(id))
   }
 
-  const canBatch = passkeyEnrolled !== false && enoughToBatch(intents)
+  const canBatch = enoughToBatch(intents, passkeyEnrolled !== false)
 
   const closeBatch = () => {
     setBatching(false)
@@ -548,7 +581,8 @@ export function QueueView({
       item,
     })),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
-  const hidden = count - rows.filter(({ item }) => item === undefined).length
+  const listed = rows.filter(({ item }) => item === undefined).length
+  const hidden = full ? 0 : total - listed
   const latest = decided.at(-1)
   const lapsedAgain = (decision: Decision) =>
     decision.kind === "lapsed" && canProposeAgain(decision.why) ? (
@@ -596,7 +630,7 @@ export function QueueView({
           </OutcomeLine>
           <Button
             variant="ghost"
-            className="min-h-11 @md:min-h-8"
+            className="min-h-11 @md:pointer-fine:min-h-8"
             onClick={() => openThing("done", { intent: selectedId })}
           >
             What happened
@@ -615,9 +649,14 @@ export function QueueView({
           now={now}
           todos={todos}
           offline={offline}
+          passkey={passkeyEnrolled !== false}
           onSettled={(approved) => {
             for (const id of approved) remove(id)
             if (approved.length === 0) refresh()
+            refreshCount()
+          }}
+          onWaiting={(waiting) => {
+            show(waiting)
             refreshCount()
           }}
           onClose={closeBatch}
@@ -692,6 +731,11 @@ export function QueueView({
             )
           })}
         </ul>
+      ) : null}
+      {full && !batching && total > count ? (
+        <p className="text-sm text-muted-foreground">
+          These are the newest {count} of {total}.
+        </p>
       ) : null}
       {state.status === "ready" && count === 0 && !batching ? (
         <div ref={clearMessage} tabIndex={-1} className="outline-none">

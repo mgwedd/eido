@@ -208,6 +208,8 @@ function addresses(db: DatabaseSync, sha256: string, role: string): string[] {
 export interface EntryView {
   /** The text or title without what is hidden from this reader. */
   text: (text: string) => string
+  /** The body as this reader may have it, where that is less than `text` of it. */
+  body?: string
   /** Whether the reader may know who it is from, and when. */
   people: boolean
   when: boolean
@@ -324,7 +326,7 @@ export function packEntry(
       : {
           ...doc,
           title: view.text(doc.title),
-          body: view.text(doc.body),
+          body: view.body ?? view.text(doc.body),
           occurredAt: view.when ? doc.occurredAt : "",
         },
     tag,

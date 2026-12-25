@@ -19,6 +19,16 @@ const REFUSALS = {
     "already_decided",
     "it was put up again and decided"
   ),
+  already_again: apiError(
+    409,
+    "already_decided",
+    "the same change was asked for again"
+  ),
+  restored: apiError(
+    409,
+    "already_decided",
+    "eido was restored from a backup since, so this may have been done already"
+  ),
   began: lapsedReply("lapsed_event_began"),
   invalid_payload: apiError(
     422,
@@ -41,7 +51,8 @@ export async function again(
 ): Promise<Reply> {
   const bad = await notEmptyRequest(request, id)
   if (bad !== undefined) return bad
-  const found = renewable(state.db, id)
+  const at = now().getTime()
+  const found = renewable(state.db, id, at)
   let messagesRefusal: MessagesSendRefusalCode | undefined
   if (found.ok && found.intent.kind === "messages.send") {
     // The conversation may have changed since it was proposed, as for a new proposal.
@@ -59,7 +70,7 @@ export async function again(
       )
     }
   }
-  const result = renewIntent(state.db, state.policy, id, messagesRefusal)
+  const result = renewIntent(state.db, state.policy, id, at, messagesRefusal)
   if (!result.ok) return REFUSALS[result.code]
   if (result.created) state.push?.notifyPending()
   return prepared(state, issueNonce(state.db, result.intentId, now()))

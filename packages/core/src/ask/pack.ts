@@ -75,7 +75,7 @@ export function focusDoc(
     sha256,
     label: String(row["source"]),
     title: shown(text(row["title"])),
-    body: shown(String(row["body"])),
+    body: view?.body ?? shown(String(row["body"])),
     occurredAt: view?.when === false ? "" : text(row["occurred_at"]),
     from: sender === "" ? undefined : sender,
     attachment: text(row["attachment_of"]) !== "",

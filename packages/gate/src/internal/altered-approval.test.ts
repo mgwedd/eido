@@ -25,6 +25,8 @@ import { openRules } from "./assistant/rules.test-support"
 import { append, verifyChain } from "./audit"
 import { verifyBatchApproval } from "./batch-approval"
 import { canonicalize, payloadHash } from "./canonical"
+import { COPY_MARK } from "./control-db"
+import { settleRestored } from "./restored"
 import { createExecutor } from "./executor"
 import type { UpstreamWriter, WriteRequest } from "./executor"
 import type { FileHelper } from "./files/file-helper"
@@ -809,6 +811,16 @@ describe("never a second send", () => {
     expect((await view(id)).resend).toBe("available")
   })
 
+  it("offers nothing that was stopped before the database was put back from a backup", async () => {
+    const id = await altered()
+    expect((await view(id)).resend).toBe("available")
+    s.db.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
+    expect(settleRestored(s.db)).toBe(0)
+    cookie = await signIn(s, handler)
+    expect((await view(id)).resend).toBe("may_have_run")
+    expect((await resend(id)).status).toBe(409)
+  })
+
   it("offers nothing when the same email was asked for again since", async () => {
     const id = await altered()
     proposed()
@@ -817,8 +829,22 @@ describe("never a second send", () => {
     expect([reply.status, code(reply)]).toEqual([409, "already_decided"])
   })
 
-  it("is not held back by another email, or by the same one from before", async () => {
-    proposed()
+  it("offers nothing while the same email from before waits, or once that one went out since", async () => {
+    const before = proposed()
+    const id = await altered()
+    expect((await view(id)).resend).toBe("already_again")
+    approveOnly(before)
+    await call("POST", `/executions/${before}/retry`)
+    expect(stateOf(before)).toBe("executed")
+    expect((await view(id)).resend).toBe("already_again")
+    expect((await resend(id)).status).toBe(409)
+  })
+
+  it("is not held back by another email, or by the same one sent before", async () => {
+    const before = proposed()
+    approveOnly(before)
+    await call("POST", `/executions/${before}/retry`)
+    expect(stateOf(before)).toBe("executed")
     const id = await altered()
     proposed(email("Another text"))
     expect((await view(id)).resend).toBe("available")

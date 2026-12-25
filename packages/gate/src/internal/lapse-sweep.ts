@@ -6,10 +6,11 @@ import { expireAllLapsed } from "./intents"
 
 // Lets go of proposals nobody looks at: opening a card or the list checks them too. Time costs
 // nothing to check, so it is checked every minute. A conversation is a read of the mailbox or
-// Messages, so each is read at the start and every fifth run.
+// Messages, which a mail service may count, so each is read at the start and once an hour; opening
+// its card and sending it read it too.
 
 const EVERY_MS = 60_000
-const CONVERSATIONS_EVERY = 5
+const CONVERSATIONS_EVERY = 60
 
 export type LapseSweep = {
   /** One run, or the one in flight: two never overlap. */

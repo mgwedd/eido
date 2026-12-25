@@ -7,11 +7,13 @@ enum PushCategory: String, Equatable, Sendable {
     case recoveryStarted = "recovery_started"
     case executionNotRun = "execution_not_run"
     case connectorStopped = "connector_stopped"
+    case manyChanges = "many_changes"
 }
 
 /// A push the gate sent: a category and an opaque id, and nothing else. For a waiting approval the
-/// id is that approval's id; for the other categories it is a fresh event id. The app learns what
-/// is waiting by asking the gate with its session; the payload carries no content.
+/// id is that approval's id, for many changes the id of the run in Activity; for the other
+/// categories it is a fresh event id. The app learns what is waiting by asking the gate with its
+/// session; the payload carries no content.
 struct PushEvent: Equatable, Sendable {
     let category: PushCategory
     let id: String

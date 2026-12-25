@@ -60,6 +60,7 @@ const TAP_REASONS = {
   closed: "not_pending",
   lapsed: "not_pending",
   needs_passkey: "ineligible",
+  alone: "ineligible",
   mismatch: "changed",
   changed: "changed",
 } as const satisfies Record<

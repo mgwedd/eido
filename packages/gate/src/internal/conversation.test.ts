@@ -10,7 +10,14 @@ import {
 import type { ConversationCheck } from "./conversation"
 import { createExecutor } from "./executor"
 import type { WriteTransport } from "./executor"
-import { intentHistory, intentStatus, lapsedIntent, propose } from "./intents"
+import {
+  editIntent,
+  intentHistory,
+  intentStatus,
+  lapsedIntent,
+  propose,
+  renewIntent,
+} from "./intents"
 import {
   CHAT_A,
   CHAT_B,
@@ -74,6 +81,33 @@ describe("letGoMoved", () => {
       reason: "lapsed_moved_on",
     })
     expect(lapsedIntent(s.db, id)?.reason).toBe("lapsed_moved_on")
+  })
+
+  it("looks from when it was proposed after an edit too, and from now when it is put up again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const id = waiting()
+      const proposedAt = createdAt(id)
+      vi.setSystemTime(Date.now() + 60_000)
+      const edited = editIntent(
+        s.db,
+        s.policy,
+        id,
+        { ...reply, args: { ...reply.args, body: "Changed" } },
+        "approver"
+      )
+      if (!edited.ok) throw new Error(edited.code)
+      const check = vi.fn<ConversationCheck>(() => Promise.resolve(true))
+      expect(await letGoMoved(s.db, edited.intentId, check)).toBe(true)
+      expect(check.mock.calls[0]?.[1]).toBe(proposedAt)
+      vi.setSystemTime(Date.now() + 60_000)
+      const again = renewIntent(s.db, s.policy, edited.intentId, Date.now())
+      if (!again.ok) throw new Error(again.code)
+      await letGoMoved(s.db, again.intentId, check)
+      expect(check.mock.calls[1]?.[1]).toBe(Date.now())
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it.each<[string, ConversationCheck]>([

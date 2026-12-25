@@ -48,7 +48,7 @@ describe("startLapseSweep", () => {
     expect(lapsedIntent(s.db, id)?.reason).toBe("lapsed_waited")
   })
 
-  it("reads conversations at the start and every fifth run, for replies only", async () => {
+  it("reads conversations at the start and once an hour, for replies only", async () => {
     const moved = waiting("email.reply")
     const still = waiting("email.reply")
     const forward = waiting("email.forward")
@@ -60,7 +60,7 @@ describe("startLapseSweep", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(check).toHaveBeenCalledTimes(2)
     answers = [true, false]
-    await vi.advanceTimersByTimeAsync(4 * MINUTE)
+    await vi.advanceTimersByTimeAsync(59 * MINUTE)
     expect(check).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(MINUTE)
     expect(check).toHaveBeenCalledTimes(4)

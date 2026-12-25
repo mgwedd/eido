@@ -9,6 +9,7 @@ import {
   bridgeConfig,
 } from "./internal/bridge/config"
 import type { BridgeConfig } from "./internal/bridge/config"
+import { settleRestored } from "./internal/restored"
 import { bridgeTransport, bridgeWriters } from "./internal/bridge/writers"
 import { mailSenders } from "./internal/mail-senders"
 import {
@@ -88,6 +89,7 @@ import { createRemoteInference } from "./internal/inference/proxy"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
 import { executeUnasked } from "./internal/phone/approvals"
+import { manyChanges } from "./internal/phone/many-changes"
 import { phoneHandler } from "./internal/phone-routes"
 import {
   reconcileBridgePin,
@@ -836,6 +838,9 @@ export async function runGate(
     log("keychain_unlocked")
   }
   const db: DatabaseSync = openControlDb(join(config.dataDir, CONTROL_DB_FILE))
+  // Before anything can be approved or run: what waited in a backup may have run since.
+  const restored = settleRestored(db)
+  if (restored !== undefined) log("database_restored", { letGo: restored })
   if (config.googleDailyRequests !== undefined)
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
@@ -1319,8 +1324,15 @@ export async function runGate(
       return execute(id)
     }
     // The data plane and the assistant run only what needs no approval, and drop its result.
-    const executeAlone = executeUnasked(db, execute, (outcome) =>
-      notifier?.notifyUnaskedExecution(outcome)
+    const many = manyChanges(db)
+    const executeAlone = executeUnasked(
+      db,
+      execute,
+      (outcome) => notifier?.notifyUnaskedExecution(outcome),
+      (id) => {
+        const changes = many(id)
+        return changes && notifier?.notifyManyChanges(changes)
+      }
     )
     onConnectorStopped(db, () => {
       void notifier?.notifyConnectorStopped().catch(() => undefined)
@@ -1335,7 +1347,8 @@ export async function runGate(
           return workAccess(
             accessState(current).layers,
             policy.sensitivity.terms,
-            mails === undefined ? undefined : { asOf, mails }
+            mails === undefined ? undefined : { asOf, mails },
+            policy.sensitivity.patterns
           )
         },
       })

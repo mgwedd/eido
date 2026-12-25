@@ -35,6 +35,7 @@ const LABELS = {
   // Changes eido makes, and the way they are decided.
   execute: "Did what was approved or allowed",
   "execute.started": "Started a change",
+  "execute.released": "Nothing was sent: the service was not reached",
   "execute.replayed": "Already done, so not done again",
   "execute.outcome_unknown": "Can't tell whether a change went through",
   undo: "Undid a change",
@@ -115,6 +116,8 @@ const LABELS = {
   "drive.folders.changed": "You changed the Proton Drive folders",
   "access.rules.changed": "You changed who gets what",
   "access.narrowed": "You took some access away",
+  "access.open_refused": "Refused to open access without your passkey",
+  "changes.many": "Many changes in a few minutes, so you were alerted",
   "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "inference.routes.changed": "You changed which AI models are used",
@@ -154,6 +157,8 @@ const LABELS = {
   "recovery.completed": "Account recovery finished",
   "recovery.complete_refused": "Refused to finish account recovery",
   "recovery.cancelled": "You cancelled an account recovery",
+  "control.restored":
+    "eido was restored from a backup, and what waited was let go",
   "control.epoch_established": "Signed settings were started afresh",
   "control.keychain_locked": "The Mac's keychain was locked",
   "control.keychain_lock_cleared": "The Mac's keychain was unlocked",
@@ -204,11 +209,13 @@ const PUSH_SUBJECTS = {
   "": "approvals waiting",
   execution_: "a change that did not run",
   connector_: "a connector that stopped",
+  changes_: "many changes in a few minutes",
   recovery_: "account recovery",
   probe_: "a delivery test",
   apns_pending_: "approvals waiting",
   apns_execution_: "a change that did not run",
   apns_connector_: "a connector that stopped",
+  apns_changes_: "many changes in a few minutes",
   apns_recovery_: "account recovery",
 } as const
 

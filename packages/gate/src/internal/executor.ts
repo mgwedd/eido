@@ -11,6 +11,7 @@ import type {
   GateFileHelperRequest,
   GateFileHelperResponse,
   GateFileRoot,
+  GateNotPutBack,
   Intent,
   ThingsRestore,
 } from "@eido/schemas"
@@ -18,6 +19,7 @@ import { createHash, randomUUID } from "node:crypto"
 import type { FileHelper } from "./files/file-helper"
 import { approvedFileRoot } from "./files/file-roots"
 import { createFile, moveFile, trashFile } from "./files/file-ops"
+import { NothingSentError } from "./mail-send"
 import { outcomeUnknown, sentNothing } from "./session-bridge/client"
 import { append } from "./audit"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./bridge/config"
@@ -31,7 +33,12 @@ import { UNDOABLE_KINDS } from "./decisions/places"
 import { ownerApproved, runProblem } from "./decisions/run"
 import { answersConversation } from "./conversation"
 import type { ConversationCheck } from "./conversation"
-import { AGAIN_REASON, CLOSED_REASON } from "./intents"
+import {
+  AGAIN_REASON,
+  CLAIM_RELEASED,
+  CLOSED_REASON,
+  answersSince,
+} from "./intents"
 import { atomically } from "./transaction"
 import {
   clearConnectorSessionUnavailable,
@@ -98,10 +105,13 @@ export interface UpstreamWriter {
  */
 export class WriteRefusedError extends Error {
   readonly code: string
-  constructor(code: string) {
+  /** For an Undo that found the item changed: the parts it left, none of them put back. */
+  readonly notPutBack: readonly NotPutBack[] | undefined
+  constructor(code: string, notPutBack?: readonly NotPutBack[]) {
     super(`write refused: ${code}`)
     this.name = "WriteRefusedError"
     this.code = code
+    this.notPutBack = notPutBack
   }
 }
 
@@ -147,7 +157,9 @@ export function bridgeDestinationFor(kind: string): string | undefined {
 export type WriteTransport = (request: WriteRequest) => Promise<UpstreamResult>
 export type ExecutionResult =
   | { ok: true; upstreamRef: string | null; result: unknown }
-  | { ok: false; code: string }
+  | { ok: false; code: string; notPutBack?: readonly NotPutBack[] }
+
+type NotPutBack = GateNotPutBack["field"]
 
 type Direction = "execute" | "undo"
 type Stored = {
@@ -157,7 +169,6 @@ type Stored = {
   tier: string
   state: string
   injectionJson: string | null
-  createdAt: number
 }
 type Ready = {
   connector: string
@@ -190,7 +201,6 @@ function readIntent(db: DatabaseSync, id: string): Stored | undefined {
       row["injection_reasons_json"] === null
         ? null
         : String(row["injection_reasons_json"]),
-    createdAt: Date.parse(String(row["created_at"])),
   }
 }
 
@@ -658,6 +668,16 @@ export function createExecutor(
       return refuse(id, direction, "session_unavailable")
     })
 
+  /** As `unsent`, for a write whose service was never reached: the owner can retry it. */
+  const unreached = (id: string, direction: Direction): ExecutionResult =>
+    atomically(db, () => {
+      db.prepare(
+        "DELETE FROM execution_attempts WHERE intent_id=? AND direction=?"
+      ).run(id, direction)
+      if (direction === "execute") auditEvent(db, id, CLAIM_RELEASED, {})
+      return refuse(id, direction, "connector_unavailable")
+    })
+
   /**
    * The request was sent and the gate gave up waiting for the answer (#893): the write may have
    * happened. It is recorded as outcome unknown, not as failed; the claim stays, so it is never
@@ -679,16 +699,21 @@ export function createExecutor(
     })
 
   /**
-   * The restore script found the item changed since eido's write and wrote nothing. As for a file
-   * create's `content_changed`, the claim is released, so a repeated Undo answers the same way and
-   * not as a write that may have run.
+   * An Undo of a change to Things that wrote nothing: nothing of the item reads as eido left it any
+   * more, or it could not be read. As for a file create's `content_changed`, the claim is released,
+   * so a repeated Undo looks again and does not answer as a write that may have run.
    */
-  const changedSince = (id: string): ExecutionResult =>
-    atomically(db, () => {
+  const nothingUndone = (id: string, error: WriteRefusedError) =>
+    atomically(db, (): ExecutionResult => {
       db.prepare(
         "DELETE FROM execution_attempts WHERE intent_id=? AND direction='undo'"
       ).run(id)
-      return refuse(id, "undo", "item_changed")
+      return {
+        ...refuse(id, "undo", error.code),
+        ...(error.notPutBack === undefined
+          ? {}
+          : { notPutBack: error.notPutBack }),
+      }
     })
 
   /** Where a write that threw goes: released, unknown, or failed with `code`. */
@@ -701,17 +726,19 @@ export function createExecutor(
   ): ExecutionResult =>
     sentNothing(error)
       ? unsent(id, direction, connector)
-      : outcomeUnknown(error)
-        ? unknown(id, direction)
-        : direction === "undo" &&
-            error instanceof WriteRefusedError &&
-            error.code === "item_changed"
-          ? changedSince(id)
-          : fail(
-              id,
-              direction,
-              error instanceof WriteRefusedError ? error.code : code
-            )
+      : error instanceof NothingSentError
+        ? unreached(id, direction)
+        : outcomeUnknown(error)
+          ? unknown(id, direction)
+          : direction === "undo" &&
+              error instanceof WriteRefusedError &&
+              ["item_changed", "item_unreadable"].includes(error.code)
+            ? nothingUndone(id, error)
+            : fail(
+                id,
+                direction,
+                error instanceof WriteRefusedError ? error.code : code
+              )
 
   /**
    * The answer for a step that may not run now. One whose proposer the owner has since closed ends
@@ -1343,12 +1370,12 @@ export function createExecutor(
    */
   async function movedOn(
     id: string,
-    { intent, stored }: Ready,
+    { intent }: Ready,
     check: ConversationCheck
   ): Promise<ExecutionResult | undefined> {
     let on: boolean | undefined
     try {
-      on = await check(intent, stored.createdAt)
+      on = await check(intent, answersSince(db, id))
     } catch {
       on = undefined
     }
