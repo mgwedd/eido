@@ -211,7 +211,9 @@ function UnlockView({
         router.replace(next)
       } else {
         // No live session (locked, expired or revoked): drop the cached user data.
-        clearUserCaches()
+        clearUserCaches({
+          keepWork: expired && result.status.enrolled && !result.status.revoked,
+        })
         setState({
           status: result.status.revoked
             ? "revoked"

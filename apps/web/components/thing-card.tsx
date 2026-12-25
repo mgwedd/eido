@@ -11,7 +11,10 @@ import { ReadProblem } from "@/components/day-section"
 import { THING_COMPONENTS } from "@/components/things"
 import {
   ThingActiveProvider,
+  ThingContentProvider,
   ThingTitleProvider,
+  UnsavedWorkProvider,
+  type TellUnsaved,
 } from "@/components/things/context"
 import { useKeptFocus } from "@/hooks/use-kept-focus"
 import type { CardEntry } from "@/lib/chat-log"
@@ -96,20 +99,26 @@ export function ThingCard({
   card,
   full,
   active,
-  autoFocus,
+  asked,
+  mayFocus,
   onFull,
   onClose,
   onTouch,
+  onUnsaved,
 }: {
   card: CardEntry
   full: boolean
   active: boolean
-  /** Takes the keyboard once it is there; off while the owner is typing. */
-  autoFocus: () => boolean
+  /** Set when the owner opened it, a new object each time: it takes the keyboard. */
+  asked: object | null
+  /** Off while the owner is typing. */
+  mayFocus: () => boolean
   onFull: () => void
   onClose: () => void
   /** The owner clicked or focused something in it. */
   onTouch: () => void
+  /** Something in it is not saved, or all of it is again. */
+  onUnsaved: (unsaved: boolean) => void
 }) {
   const thing = thingOf(card.kind)
   const Thing = THING_COMPONENTS[card.kind]
@@ -122,13 +131,21 @@ export function ThingCard({
   const content = React.useRef<HTMLDivElement>(null)
   useKeptFocus(content, section)
   const sizeButton = React.useRef<HTMLButtonElement>(null)
-  const wasFull = React.useRef<boolean>(undefined)
+  const wasFull = React.useRef(false)
+  const unsaved = React.useRef(new Set<object>())
+  const report = React.useRef(onUnsaved)
+  React.useEffect(() => {
+    report.current = onUnsaved
+  })
+  const tellUnsaved = React.useCallback<TellUnsaved>((work, on) => {
+    if (on) unsaved.current.add(work)
+    else unsaved.current.delete(work)
+    report.current(unsaved.current.size > 0)
+  }, [])
 
   const placed = React.useEffectEvent(() => {
     if (full) layer.current?.focus()
-    else if (wasFull.current === true) sizeButton.current?.focus()
-    else if (wasFull.current === undefined && autoFocus())
-      section.current?.focus({ preventScroll: true })
+    else if (wasFull.current) sizeButton.current?.focus()
     wasFull.current = full
   })
   React.useLayoutEffect(() => {
@@ -139,6 +156,12 @@ export function ThingCard({
     ;(full ? layer.current : place)?.append(node)
     placed()
   }, [full, node])
+  const takeFocus = React.useEffectEvent(() => {
+    if (!full && mayFocus()) section.current?.focus({ preventScroll: true })
+  })
+  React.useLayoutEffect(() => {
+    if (asked !== null) takeFocus()
+  }, [asked])
 
   return (
     <>
@@ -204,11 +227,18 @@ export function ThingCard({
           <div ref={content} className="flex min-w-0 flex-col gap-4">
             <ThingTitleProvider value={setTitle}>
               <ThingActiveProvider value={active}>
-                <CardBoundary>
-                  <React.Suspense fallback={<CardSkeleton />}>
-                    <Thing params={card.params} size={full ? "full" : "card"} />
-                  </React.Suspense>
-                </CardBoundary>
+                <ThingContentProvider value={content}>
+                  <UnsavedWorkProvider value={tellUnsaved}>
+                    <CardBoundary>
+                      <React.Suspense fallback={<CardSkeleton />}>
+                        <Thing
+                          params={card.params}
+                          size={full ? "full" : "card"}
+                        />
+                      </React.Suspense>
+                    </CardBoundary>
+                  </UnsavedWorkProvider>
+                </ThingContentProvider>
               </ThingActiveProvider>
             </ThingTitleProvider>
           </div>

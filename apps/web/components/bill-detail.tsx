@@ -13,6 +13,7 @@ import { LooksPaid } from "@/components/looks-paid"
 import { useThingTitle } from "@/components/things/context"
 import { useLooksPaid } from "@/hooks/use-looks-paid"
 import { usePages } from "@/hooks/use-pages"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadLedgerObligations, type ObligationItem } from "@/lib/ledger"
 import { thingHref } from "@/lib/things"
 import { documentParams } from "@/lib/viewer-url"
@@ -28,7 +29,7 @@ export function BillDetail({
   asTitle: boolean
   now: Date
 }) {
-  const { state, retry } = usePages<ObligationItem, undefined>(
+  const { state, retry, reload } = usePages<ObligationItem, undefined>(
     String(id),
     async (_offset, signal) => {
       if (id === null)
@@ -49,7 +50,7 @@ export function BillDetail({
         : result
     }
   )
-  const actions = useLooksPaid()
+  const actions = useLooksPaid(useWorkChanged(reload))
   const row = state.status === "ready" ? state.page.rows[0] : undefined
   useThingTitle(asTitle ? (row?.action ?? null) : null)
 

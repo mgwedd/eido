@@ -13,7 +13,6 @@ import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import { ApprovalCard, type Decision } from "@/components/queue-approval"
 import { QueueBatch } from "@/components/queue-batch"
-import { useRefreshQueueCount } from "@/components/queue-count"
 import { useReachability } from "@/components/reachability"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import {
@@ -25,9 +24,9 @@ import { Dot, FlowLine, ThingRow, type Mark } from "@/components/things/marks"
 import { OutcomeLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
-import { useKeepFocus } from "@/hooks/use-keep-focus"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { loadAudit } from "@/lib/activity"
 import { queueBanner } from "@/lib/exec-outcome"
@@ -44,18 +43,23 @@ type ListState =
   | { status: "unreachable" }
   | ({ status: "ready" } & Waiting)
 
-/** The waiting list. A decision that starts (`held`) drops a read on its way, which predates it. */
+/**
+ * The waiting list. A decision that starts (`held`) drops a read on its way, which predates it; it
+ * is made again once that is over.
+ */
 function useQueue(held: boolean) {
   const [state, setState] = React.useState<ListState>({ status: "loading" })
   const [attempt, setAttempt] = React.useState(0)
   /** When the list on screen was read: "Today" is counted from it, and the offline notice names it. */
   const [loadedAt, setLoadedAt] = React.useState(() => new Date())
   const reading = React.useRef<AbortController>(null)
+  const dropped = React.useRef(false)
   React.useEffect(() => {
     const controller = new AbortController()
     reading.current = controller
     void loadQueue(controller.signal).then((result) => {
       if (controller.signal.aborted) return
+      reading.current = null
       if (!result.ok && result.status === 401) return goToUnlock()
       if (result.ok) setLoadedAt(new Date())
       setState(
@@ -77,7 +81,13 @@ function useQueue(held: boolean) {
     setAttempt((n) => n + 1)
   }, [])
   React.useEffect(() => {
-    if (held) reading.current?.abort()
+    if (held) {
+      dropped.current = reading.current !== null
+      reading.current?.abort()
+    } else if (dropped.current) {
+      dropped.current = false
+      setAttempt((n) => n + 1)
+    }
   }, [held])
   return {
     state,
@@ -143,6 +153,7 @@ function outcomeOf({ intent, decision, at }: Decided): {
 
 /** Undo for a write that just ran, when the gate says there is one. */
 function UndoDone({ intentId, name }: { intentId: string; name: string }) {
+  const changed = useWorkChanged()
   const [projection, setProjection] = React.useState<
     "available" | "done" | "none"
   >("none")
@@ -159,7 +170,10 @@ function UndoDone({ intentId, name }: { intentId: string; name: string }) {
     })
     return () => controller.abort()
   }, [intentId, reads])
-  const settled = React.useCallback(() => setReads((n) => n + 1), [])
+  const settled = React.useCallback(() => {
+    setReads((n) => n + 1)
+    changed()
+  }, [changed])
   return (
     <UndoControl
       executionId={intentId}
@@ -331,7 +345,6 @@ export function QueueView({
   const [batching, setBatching] = React.useState(false)
   const held = deciding || batching
   const { state, loadedAt: now, reload, refresh, show, remove } = useQueue(held)
-  const refreshCount = useRefreshQueueCount()
   const openThing = useOpenThing()
   const passkeyEnrolled = usePasskeyEnrolled()
   const offline = useReachability() === "unreachable"
@@ -346,16 +359,16 @@ export function QueueView({
     () => new Map()
   )
   const root = React.useRef<HTMLDivElement>(null)
-  useKeepFocus(
-    root,
-    (card) =>
-      card.querySelector<HTMLElement>("[data-batch-focus]") ??
-      card.querySelector<HTMLElement>("article")
-  )
   /** The one shown next takes the focus, because the open one goes away with it. */
   const refocus = React.useRef(false)
 
-  const intents = state.status === "ready" ? state.intents : NONE
+  // A list the gate made before it took a decision still has that one.
+  const intents =
+    state.status === "ready"
+      ? state.intents.filter(
+          ({ id }) => !decided.some(({ intent }) => intent.id === id)
+        )
+      : NONE
   const todos = useThingsTodos(intents, held)
   const count = intents.length
   /** The gate lists the newest; the rest come up as these are decided. */
@@ -381,14 +394,18 @@ export function QueueView({
     selectedId === null
       ? undefined
       : (intents.find((intent) => intent.id === selectedId) ?? intents[0])
+  const readAgain = () => {
+    if (selected !== undefined) setSelectedId(selected.id)
+    refresh()
+  }
   useRefreshOnReturn(
     () => {
-      if (selected !== undefined) setSelectedId(selected.id)
       setDecided([])
-      refresh()
+      readAgain()
     },
     { paused: held }
   )
+  const changed = useWorkChanged(readAgain, { paused: held })
 
   const isKey = (event: KeyboardEvent) =>
     !batching && isKeyForCard(event, root.current)
@@ -464,7 +481,7 @@ export function QueueView({
       { intent, decision: { ...decision, title }, at: new Date() },
     ])
     remove(intent.id)
-    refreshCount()
+    changed()
     setSelectedId(nextAfter(intent.id))
   }
 
@@ -473,6 +490,7 @@ export function QueueView({
     setNotice(text)
     setSelectedId(id)
     reload()
+    changed()
   }
 
   const skip = (id: string) => {
@@ -489,7 +507,7 @@ export function QueueView({
     setDecided([])
     refocus.current = true
     reload()
-    refreshCount()
+    changed()
   }
 
   const full = size === "full"
@@ -566,11 +584,11 @@ export function QueueView({
           onSettled={(approved) => {
             for (const id of approved) remove(id)
             if (approved.length === 0) refresh()
-            refreshCount()
+            changed()
           }}
           onWaiting={(waiting) => {
             show(waiting)
-            refreshCount()
+            changed()
           }}
           onClose={closeBatch}
           onUnauthenticated={goToUnlock}

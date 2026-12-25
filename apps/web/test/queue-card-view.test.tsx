@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
+import { InCard } from "./in-card"
 import { QueueView } from "../components/queue-view"
 import { OpenThingProvider, type Open } from "../components/things/context"
 import { queued } from "./fixtures/queue"
@@ -199,7 +200,9 @@ async function render(open: Open = () => undefined): Promise<HTMLElement> {
   act(() => {
     createRoot(container).render(
       <OpenThingProvider value={open}>
-        <QueueView />
+        <InCard>
+          <QueueView />
+        </InCard>
       </OpenThingProvider>
     )
   })

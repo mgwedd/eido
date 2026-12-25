@@ -13,6 +13,7 @@ import { AccessEditorSkeleton } from "@/components/skeletons"
 import { useOpenThing } from "@/components/things/context"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   countDrops,
   declineSuggestion,
@@ -77,12 +78,17 @@ export default function AccessCard({
   const readAgain = () => setAttempt((n) => n + 1)
   useRefreshOnReturn(readAgain)
   const changed = useSettingsChanged(readAgain)
+  // Closing access lets go of what waited under it.
+  const workChanged = useWorkChanged()
 
   const save: typeof saveAccess = async (value, strength) => {
     sent.current += 1
     const outcome = await saveAccess(value, strength)
     sent.current += 1
-    if (outcome.status === "saved") changed()
+    if (outcome.status === "saved") {
+      changed()
+      workChanged()
+    }
     return outcome
   }
 

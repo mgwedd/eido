@@ -26,6 +26,7 @@ import { MailSignals } from "@/components/mail-signals"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { askAboutDocument } from "@/lib/ask-about"
 import { goToUnlock } from "@/lib/auth/unlock"
 import {
@@ -332,6 +333,7 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
     return () => controller.abort()
   }, [doc, attempt])
   useRefreshOnReturn(() => setAttempt((n) => n + 1))
+  const changed = useWorkChanged()
 
   if (place === null) return null
   const move = async () => {
@@ -339,8 +341,9 @@ function TrashButton({ doc }: { doc: CoreApiDocumentView["document"] }) {
     setFailed(false)
     const result = await proposeMoveToTrash(place.root, place.path)
     setBusy(false)
-    if (result.ok) setWaits({ intent: result.intentId })
-    else setFailed(true)
+    if (!result.ok) return setFailed(true)
+    setWaits({ intent: result.intentId })
+    changed()
   }
   if (waits !== null)
     return (

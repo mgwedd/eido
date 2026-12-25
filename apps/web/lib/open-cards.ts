@@ -1,7 +1,6 @@
 import {
   isThingKind,
   paramsOf,
-  thingHref,
   type ThingKind,
   type ThingParams,
 } from "@/lib/things"
@@ -56,12 +55,18 @@ export function saveOpenCards(cards: readonly KeptCard[]): void {
 
 export function clearOpenCards(): void {
   saveOpenCards([])
+  setChatPlace("/")
 }
 
-/** The address of the newest open card, for the way back after signing in again. */
-export function openCardHref(): string {
-  const card = readOpenCards()
-    .filter(({ folded }) => !folded)
-    .at(-1)
-  return card === undefined ? "/" : thingHref(card.kind, card.params)
+// Only for this load of the page: whoever asks is on it.
+let place = "/"
+
+/** Where the owner is in the chat, as an address: its own stays clean. */
+export function setChatPlace(href: string): void {
+  place = href
+}
+
+/** The way back to that place after signing in again. */
+export function chatPlace(): string {
+  return place
 }

@@ -15,7 +15,7 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { useIsMobile } from "@eido/ui/hooks/use-mobile"
-import { useKeepFocus } from "@/hooks/use-keep-focus"
+import { useKeptFocus } from "@/hooks/use-kept-focus"
 import {
   type EditField,
   type EditRefusal,
@@ -27,6 +27,7 @@ import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { TAP_EFFECT } from "@/lib/approval/sign"
 import { actOf } from "@/lib/queue/acts"
 import { QueueEditField } from "@/components/queue-edit-fields"
+import { useUnsavedWork } from "@/components/things/context"
 import { type ChoiceLoad, loadChoices } from "@/lib/queue/edit-choices"
 import { describeKind } from "@/lib/today"
 
@@ -93,7 +94,8 @@ export function QueueEditForm({
     JSON.stringify(edited) ?? payload
   )
   const form = React.useRef<HTMLFormElement>(null)
-  useKeepFocus(form)
+  useKeptFocus(form, form)
+  useUnsavedWork(changed)
   const locked = refusal?.locked === true
   const renderField = (field: EditField) => (
     <QueueEditField

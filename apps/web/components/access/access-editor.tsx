@@ -55,6 +55,7 @@ import { AccessPromises } from "@/components/access/access-promises"
 import { AccessSuggestions } from "@/components/access/access-suggestions"
 import { InfoTip } from "@/components/info-tip"
 import { Dot } from "@/components/things/marks"
+import { useUnsavedWork } from "@/components/things/context"
 import { useDrops, type CountDrops } from "@/hooks/use-drops"
 import { useSettled } from "@/hooks/use-settled"
 import { adviceFor } from "@/lib/access/advice"
@@ -261,6 +262,7 @@ export function AccessEditor({
     [saved, settled, thing, room]
   )
   const edited = !sameRules(saved, draft)
+  useUnsavedWork(edited)
   const pending = edited || !view.verified
   const strengthOf = (found: typeof changes): AccessConfirm =>
     refused === draft ? "passkey" : saveStrength(view, found)

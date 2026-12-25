@@ -2,6 +2,9 @@
 
 import * as React from "react"
 
+/** Marks what takes the keyboard next in a card where the nearest control would be the wrong one. */
+export const NEXT_FOCUS = "data-next-focus"
+
 const isOff = (element: Element) => element.matches(":disabled")
 
 /** What Tab stops at inside an element, in order. */
@@ -33,6 +36,8 @@ export function useKeptFocus(
     if (root === null) return
     let held: HTMLElement | null = null
     let wasOff = false
+    /** What has the keyboard for a control that is off. */
+    let holder: HTMLElement | null = null
     /** The stops before it, the nearest first. */
     let before: HTMLElement[] = []
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -41,9 +46,10 @@ export function useKeptFocus(
       document.activeElement === document.body
 
     const onFocus = ({ target }: FocusEvent) => {
-      if (!(target instanceof HTMLElement)) return
+      if (!(target instanceof HTMLElement) || target === holder) return
       held = target
       wasOff = false
+      holder = null
       const stops = stopsIn(root)
       before = stops.slice(0, Math.max(0, stops.indexOf(target))).reverse()
     }
@@ -62,15 +68,32 @@ export function useKeptFocus(
     }
     const look = () => {
       if (held === null) return
+      const marked = root.querySelector<HTMLElement>(`[${NEXT_FOCUS}]`)
       if (held.isConnected) {
-        if (isOff(held)) wasOff = true
-        else if (wasOff) {
+        if (isOff(held)) {
+          wasOff = true
+          // It may stay off, and a browser leaves nothing focused then.
+          if (
+            marked !== null &&
+            (nowhere() || document.activeElement === held)
+          ) {
+            holder = marked
+            marked.focus({ preventScroll: true })
+          }
+        } else if (wasOff) {
           wasOff = false
-          if (nowhere()) held.focus()
+          if (nowhere() || document.activeElement === holder) held.focus()
+          holder = null
         }
         return
       }
-      if (!nowhere()) return
+      if (!nowhere() && document.activeElement !== holder) return
+      if (marked !== null) {
+        held = null
+        holder = null
+        marked.focus()
+        return
+      }
       const stops = stopsIn(root)
       const last = before.find((element) => stops.includes(element))
       held = null

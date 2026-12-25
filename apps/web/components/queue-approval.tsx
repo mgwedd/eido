@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { Check, CircleCheck, CircleSlash } from "lucide-react"
 
 import type { GateDecisionResult, GatePrepareApproval } from "@eido/schemas"
@@ -627,6 +628,7 @@ function OpenApproval({
   return (
     <article
       ref={article}
+      {...{ [NEXT_FOCUS]: "" }}
       id={`card-${intent.id}`}
       tabIndex={-1}
       aria-labelledby={`title-${intent.id}`}

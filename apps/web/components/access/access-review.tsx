@@ -20,6 +20,7 @@ import {
   type BarNotice,
 } from "@/components/access/access-bar"
 import { AccessCarried } from "@/components/access/access-carried"
+import { useUnsavedWork } from "@/components/things/context"
 import type { AccessSave } from "@/lib/access/api"
 import { changesOf, partiesOf, saveStrength } from "@/lib/access/draft"
 import { hiddenInAll, leavesMac, offerRow } from "@/lib/access/changes"
@@ -60,6 +61,7 @@ export function AccessReview({
     [rules, chosen, parties]
   )
   const [left, setLeft] = React.useState<ReadonlySet<string>>(new Set())
+  useUnsavedWork(left.size > 0)
   const [busy, setBusy] = React.useState<"open" | "keep" | null>(null)
   const [notice, setNotice] = React.useState<BarNotice | null>(null)
   /** The gate wants the passkey even for keeping everything as it is. */

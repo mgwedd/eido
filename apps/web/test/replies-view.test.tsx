@@ -5,6 +5,7 @@ import type { CoreApiMailList } from "@eido/schemas"
 import { ReachabilityProvider } from "../components/reachability"
 import { RepliesView } from "../components/replies-view"
 import RepliesThing from "../components/things/replies"
+import { clearTextDrafts, saveTextDraft } from "../lib/text-draft"
 import { gmail } from "./fixtures/connectors"
 import { NOW, PROPERTY } from "./fixtures/ledger"
 import {
@@ -63,7 +64,10 @@ vi.setConfig({ testTimeout: WAITING_TEST_TIMEOUT_MS })
 
 const SEND = "Send with passkey"
 const page = cardPage()
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  clearTextDrafts()
+})
 
 const shows = (said: string) =>
   waitUntil(
@@ -1478,6 +1482,109 @@ describe("away and back", () => {
     await card({ [PREPARED]: new Response(null, { status: 401 }) })
     await openRow("Kai Mercer")
     expect(away).toHaveBeenCalledWith("/unlock?next=%2F&expired=1")
+  })
+})
+
+describe("a reply that is half written", () => {
+  const MINE = "Yes, see you at six"
+  /** The card closes, as it does when another one of its kind opens, and is opened again. */
+  const openAgain = async (routes: Routes = {}) => {
+    await page.show(null)
+    const server = await card(routes)
+    await openRow("Kai Mercer")
+    return server
+  }
+  const sending = (over: Routes = {}): Routes => ({
+    [PROPOSE]: proposed(),
+    [NONCE]: waits(replyIntent(MINE)),
+    [DECIDE]: decided("executed"),
+    ...over,
+  })
+  const kept = () => window.sessionStorage.length > 0
+
+  test("is there when the card is opened again, each in its own conversation", async () => {
+    await card()
+    await openRow("Kai Mercer")
+    await page.press("Another day")
+    await write(MINE)
+    await openAgain()
+    expect(field().value).toBe(MINE)
+    await page.press("Say yes")
+    expect(field().value).toBe(YES)
+    await openRow(names().find((name) => !name.startsWith("Kai")) ?? "")
+    expect(field().value).not.toBe(MINE)
+  })
+
+  test("is there after the session ended on Send", async () => {
+    const away = vi
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => undefined)
+    await card({ [PROPOSE]: new Response(null, { status: 401 }) })
+    await openRow("Kai Mercer")
+    await write(MINE)
+    await page.press(SEND)
+    expect(away).toHaveBeenCalledTimes(1)
+    await openAgain()
+    expect(field().value).toBe(MINE)
+  })
+
+  test("is forgotten once it is sent, also when the card closed meanwhile", async () => {
+    signs()
+    const server = await card(sending())
+    await openRow("Kai Mercer")
+    await write(MINE)
+    expect(kept()).toBe(true)
+    await page.press(SEND)
+    await page.show(null)
+    await waitUntil(() => server.to(DECIDE).length > 0, "it was never signed")
+    await waitUntil(() => !kept(), "the words of a sent reply stayed")
+  })
+
+  test("is forgotten when it was sent somewhere else", async () => {
+    await card()
+    await openRow("Kai Mercer")
+    await write(MINE)
+    await page.show(null)
+    await card({
+      [LIST]: listOf({
+        needsReply: [
+          {
+            ...kai,
+            live: {
+              intentId: "i-9",
+              kind: "email.reply",
+              tier: "approval",
+              state: "executed",
+            },
+          },
+        ],
+      }),
+    })
+    expect(kept()).toBe(false)
+  })
+
+  test("is forgotten when it is turned down, and kept when it did not go out", async () => {
+    cancels()
+    await card(sending())
+    await openRow("Kai Mercer")
+    await write(MINE)
+    await page.press(SEND)
+    await shows("Cancelled. Nothing was sent.")
+    expect(kept()).toBe(true)
+    await page.press("Discard")
+    expect(field().value).toBe(YES)
+    expect(kept()).toBe(false)
+  })
+
+  test("what is stored reads as nothing when it is not a reply", async () => {
+    saveTextDraft("replies", '{"12":{"edits":{"0":7}},"13":4}')
+    await card()
+    await openRow("Kai Mercer")
+    expect(field().value).toBe(YES)
+    await page.show(null)
+    saveTextDraft("replies", "{")
+    await openAgain()
+    expect(field().value).toBe(YES)
   })
 })
 

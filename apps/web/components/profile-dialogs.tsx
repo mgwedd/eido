@@ -22,6 +22,7 @@ import {
 } from "@eido/ui/components/select"
 import { Textarea } from "@eido/ui/components/textarea"
 import { InfoTip } from "@/components/info-tip"
+import { useUnsavedForm } from "@/components/things/context"
 import {
   FIELD_MESSAGES,
   MAX_TAG_LENGTH,
@@ -78,6 +79,7 @@ function FormDialog({
   children: React.ReactNode
   extraActions?: React.ReactNode
 }) {
+  const { onChange } = useUnsavedForm()
   return (
     <Dialog open={open} onOpenChange={(next) => onOpenChange(next)}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
@@ -86,6 +88,7 @@ function FormDialog({
         </DialogHeader>
         <form
           noValidate
+          onChange={onChange}
           onSubmit={(event) => {
             event.preventDefault()
             onSubmit()

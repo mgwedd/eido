@@ -798,6 +798,47 @@ test("each turn joins the transcript, oldest first, and the box clears for the n
   ).toEqual([false, true])
 })
 
+test(
+  "Stop keeps the words already on screen, until the whole answer comes after all",
+  async () => {
+    const core = fakeCoreStream()
+    stubFetch((url) =>
+      Promise.resolve(
+        url === "/api/core/ask"
+          ? core.response
+          : new Response(null, { status: 204 })
+      )
+    )
+    await render()
+    await fill()
+    await send()
+    await flush(() => core.send("delta", { text: "The invoice " }))
+    await waitUntil(
+      () => answerSoFar() === "The invoice ",
+      "the streamed text never appeared"
+    )
+    await click("Stop")
+    expect(answerSoFar()).toBeUndefined()
+    expect(container.textContent).toContain(
+      "The invoice Stopped before it was finished."
+    )
+    expect(container.querySelectorAll("article")).toHaveLength(0)
+    await flush(() => {
+      core.send("final", { ...answered, answer: "It was paid.", citations: [] })
+      core.end()
+    })
+    await waitUntil(
+      () => container.querySelector("article") !== null,
+      "the answer never came"
+    )
+    expect(container.textContent).not.toContain("Stopped before")
+    expect(
+      container.querySelectorAll('[aria-label="Your question"]')
+    ).toHaveLength(1)
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
 test("Stop ends the turn, puts the question back in the box and sends no answer", async () => {
   const sent: { url: unknown; body: unknown }[] = []
   const askedBody = (init?: RequestInit): unknown =>

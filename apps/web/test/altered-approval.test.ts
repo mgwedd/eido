@@ -311,6 +311,7 @@ describe("prepareResend", () => {
   const prepared = (payload: string) => ({
     intentId: NEXT_ID,
     kind: "email.send",
+    party: "claude",
     origin: "reactive",
     state: "pending",
     payload,

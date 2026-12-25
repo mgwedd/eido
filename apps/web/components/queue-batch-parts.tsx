@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { CircleCheck } from "lucide-react"
 
 import type {
@@ -58,7 +59,7 @@ export function readReviewed(
 
 /** On what takes the focus at each step, so that a press is never followed by nothing. */
 export const BATCH_FOCUS = {
-  "data-batch-focus": "",
+  [NEXT_FOCUS]: "",
   tabIndex: -1,
 } as const
 

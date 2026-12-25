@@ -16,7 +16,6 @@ import { ReadProblem } from "@/components/day-section"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, FlowLine } from "@/components/things/marks"
-import { useKeepFocus } from "@/hooks/use-keep-focus"
 import { useRefreshOnReturn, keepShown } from "@/hooks/use-refresh-on-return"
 import { dayTimeWithin, formatDayTime } from "@/lib/activity"
 import {
@@ -135,13 +134,7 @@ function Version({
  * gate, and the choice between sending what they approved, with their passkey, and dropping it.
  */
 export function AlteredApproval(props: AlteredApprovalProps) {
-  const root = React.useRef<HTMLDivElement>(null)
-  useKeepFocus(root)
-  return (
-    <div ref={root} tabIndex={-1} className="min-w-0 outline-none">
-      <Choice key={props.intentId} {...props} />
-    </div>
-  )
+  return <Choice key={props.intentId} {...props} />
 }
 
 function Choice({ intentId, onSettled }: AlteredApprovalProps) {

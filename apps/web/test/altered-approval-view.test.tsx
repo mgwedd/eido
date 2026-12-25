@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest"
+import { InCard } from "./in-card"
 import type { GateAlteredApproval } from "@eido/schemas"
 import { AlteredApproval } from "../components/altered-approval"
 import { OpenThingProvider } from "../components/things/context"
@@ -32,6 +33,7 @@ const DISCARD = `POST /api/gate/executions/${ALTERED_ID}/altered/discard`
 const prepared = (payload = emailPayload("$412.80")) => ({
   intentId: NEXT_ID,
   kind: "email.send",
+  party: "claude",
   origin: "reactive",
   state: "pending",
   payload,
@@ -92,7 +94,9 @@ async function render(until: string): Promise<void> {
   act(() =>
     root?.render(
       <OpenThingProvider value={open}>
-        <AlteredApproval intentId={ALTERED_ID} onSettled={onSettled} />
+        <InCard>
+          <AlteredApproval intentId={ALTERED_ID} onSettled={onSettled} />
+        </InCard>
       </OpenThingProvider>
     )
   )
@@ -381,7 +385,10 @@ describe("a change altered after it was approved", slow, () => {
     act(() => button("Discard").focus())
     press("Discard")
     await shows("Discarded. Nothing was sent.")
-    expect(document.activeElement).toBe(container.firstElementChild)
+    await waitUntil(
+      () => document.activeElement === container.querySelector("[data-card]"),
+      "the focus left the card"
+    )
   })
 
   test("sends one that is too long to show whole to where it can be read whole", async () => {

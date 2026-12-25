@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { CircleSlash } from "lucide-react"
 
 import type { GateBatchDecisionResult } from "@eido/schemas"
@@ -130,7 +131,7 @@ function QueueBatch({
     if (before.current === at) return
     before.current = at
     if (mayTakeFocus(root.current))
-      root.current?.querySelector<HTMLElement>("[data-batch-focus]")?.focus()
+      root.current?.querySelector<HTMLElement>(`[${NEXT_FOCUS}]`)?.focus()
   }, [phase.step, focusOn])
 
   // Queue order, and only changes that are still waiting and may still go with others.
