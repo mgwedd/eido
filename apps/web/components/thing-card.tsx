@@ -4,15 +4,16 @@ import * as React from "react"
 import { createPortal } from "react-dom"
 import { ChevronRight, Maximize2, X } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
+import { ReadProblem } from "@/components/day-section"
 import { THING_COMPONENTS } from "@/components/things"
 import {
   ThingActiveProvider,
   ThingTitleProvider,
 } from "@/components/things/context"
+import { useKeptFocus } from "@/hooks/use-kept-focus"
 import type { CardEntry } from "@/lib/chat-log"
 import { FULL_SIZE_ATTRIBUTE } from "@/lib/shortcuts"
 import { thingOf } from "@/lib/things"
@@ -45,23 +46,15 @@ class CardBoundary extends React.Component<
     const { error } = this.state
     if (error === null) return this.props.children
     return (
-      <Alert role="none" variant="destructive">
-        <AlertDescription role="alert">
-          This card stopped working.
-        </AlertDescription>
-        <Button
-          variant="outline"
-          className="mt-2 min-h-11 justify-self-start"
-          onClick={() => {
-            // Code that never arrived is not asked for again without a reload, which brings the
-            // open cards back.
-            if (error.name === "ChunkLoadError") window.location.reload()
-            else this.setState({ error: null })
-          }}
-        >
-          Try again
-        </Button>
-      </Alert>
+      <ReadProblem
+        text="This card stopped working."
+        onRetry={() => {
+          // Code that never arrived is not asked for again without a reload, which brings the
+          // open cards back.
+          if (error.name === "ChunkLoadError") window.location.reload()
+          else this.setState({ error: null })
+        }}
+      />
     )
   }
 }
@@ -126,6 +119,8 @@ export function ThingCard({
   const inline = React.useRef<HTMLDivElement>(null)
   const layer = React.useRef<HTMLDivElement>(null)
   const section = React.useRef<HTMLElement>(null)
+  const content = React.useRef<HTMLDivElement>(null)
+  useKeptFocus(content, section)
   const sizeButton = React.useRef<HTMLButtonElement>(null)
   const wasFull = React.useRef<boolean>(undefined)
 
@@ -206,7 +201,7 @@ export function ThingCard({
               </Button>
             )}
           </header>
-          <div className="flex min-w-0 flex-col gap-4">
+          <div ref={content} className="flex min-w-0 flex-col gap-4">
             <ThingTitleProvider value={setTitle}>
               <ThingActiveProvider value={active}>
                 <CardBoundary>

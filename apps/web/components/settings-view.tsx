@@ -7,13 +7,9 @@ import { useTheme } from "next-themes"
 import { Button } from "@eido/ui/components/button"
 import { Kbd, KbdGroup } from "@eido/ui/components/kbd"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
-import {
-  Group,
-  LoadProblem,
-  OpenFull,
-  UNREACHABLE,
-} from "@/components/settings-parts"
+import { Group, OpenFull, UNREACHABLE } from "@/components/settings-parts"
 import type { ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
@@ -158,8 +154,8 @@ function NotificationsSection({ device }: { device?: PushDevice }) {
     status?.status === "subscribed" || status?.status === "unsubscribed"
   if (status?.status === "offline" || status?.status === "error")
     return (
-      <LoadProblem
-        message={
+      <ReadProblem
+        text={
           status.status === "offline"
             ? UNREACHABLE
             : "Alerts could not be checked."

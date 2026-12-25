@@ -54,11 +54,13 @@ import {
 import { AccessPromises } from "@/components/access/access-promises"
 import { AccessSuggestions } from "@/components/access/access-suggestions"
 import { InfoTip } from "@/components/info-tip"
+import { Dot } from "@/components/things/marks"
 import { useDrops, type CountDrops } from "@/hooks/use-drops"
 import { useSettled } from "@/hooks/use-settled"
 import { adviceFor } from "@/lib/access/advice"
 import type { AccessSave } from "@/lib/access/api"
 import {
+  aloud,
   changeRows,
   dialWords,
   goneRules,
@@ -80,6 +82,7 @@ import {
   saveGroup,
   saveStrength,
   shownExtras,
+  stillGives,
   stopArea,
   withSuggestion,
   type AccessPair,
@@ -132,7 +135,7 @@ function inWords(
   strength: AccessConfirm
 ): string {
   const rows = opens.length > 0 ? opens : closes
-  return [
+  const said = [
     dial === undefined ? "" : `${dial}.`,
     rows.length === 0
       ? gone.length === 0
@@ -140,9 +143,8 @@ function inWords(
         : `Removes your rule for ${shortList(gone)}.`
       : `${opens.length > 0 ? "Opens" : "Closes"}: ${shortList(rows.map(({ name, text }) => `${name}, ${text}`))}.`,
     strength === "passkey" ? "Needs your passkey." : "",
-  ]
-    .filter((part) => part !== "")
-    .join(" ")
+  ].filter((part) => part !== "")
+  return aloud(said.join(" "))
 }
 
 export type AccessEditorProps = {
@@ -265,15 +267,43 @@ export function AccessEditor({
   const strength = strengthOf(changes)
 
   const carried = (view.carried ?? []).length > 0
-  // What a closing would drop from the Queue. The gate is asked only where something waits.
+  // What a closing would drop of what waits. The gate is asked only where something waits.
   const shownParty = party?.id ?? ""
-  const waits = waitingIn(view, shownParty, shown.area)
   const whole = thing === areaThing(shown.area)
+  const { stops, still } = React.useMemo(() => {
+    const pair = { thing, party: shownParty }
+    const reads = party?.reads === true
+    const { see, act } = levelAt(
+      draft,
+      placeOf(draft, thing, shown.area),
+      shownParty
+    )
+    // Worked out only when it is asked: with hundreds of rules it takes a moment.
+    const still = (reads ? see : act) > 0 ? [] : stillGives(draft, pair)
+    const gets = (reads && see > 0) || act > 0
+    const more = still.length > 0 || (carried && shown.area === "todos")
+    return { still, stops: !compact && (gets || (whole && more)) }
+  }, [draft, thing, shownParty, party, shown.area, whole, carried, compact])
+  /** What the buttons beside the rule close, together. */
+  const shuts = React.useMemo(
+    () => [
+      ...(stops ? [{ thing, party: shownParty }] : []),
+      ...still.map(({ pair }) => pair),
+    ],
+    [stops, still, thing, shownParty]
+  )
+  const waits = sumOf(
+    [
+      ...new Set([
+        ...(stops ? [shown.area] : []),
+        ...still.flatMap(({ areas }) => areas),
+      ]),
+    ].map((area) => waitingIn(view, shownParty, area))
+  )
   const asks = waits !== undefined && waits > 0 && !edited && view.verified
   const closing = React.useMemo(
-    () =>
-      asks ? shut(saved, [{ thing, party: shownParty }], carried) : undefined,
-    [asks, saved, thing, shownParty, carried]
+    () => (asks ? shut(saved, shuts, carried) : undefined),
+    [asks, saved, shuts, carried]
   )
   const dropped = useDrops(closing, view.hash, onDrops)
   // A rule closed since the last signature offers the way back, also after the page was left.
@@ -559,23 +589,12 @@ export function AccessEditor({
       </div>
     )
 
-  const asked = (
-    <>
-      {onReview === undefined ? null : (
-        <Button
-          variant="outline"
-          className="mx-4 mt-3.5 min-h-11 self-start @2xl/access:mx-6"
-          onClick={onReview}
-        >
-          See the new defaults
-        </Button>
-      )}
-      <AccessSuggestions
-        suggestions={compact ? view.suggestions.slice(0, 1) : view.suggestions}
-        onApply={apply}
-        onDecline={decline}
-      />
-    </>
+  const suggested = (
+    <AccessSuggestions
+      suggestions={compact ? view.suggestions.slice(0, 1) : view.suggestions}
+      onApply={apply}
+      onDecline={decline}
+    />
   )
   const rule = (
     <div
@@ -684,9 +703,12 @@ export function AccessEditor({
             advice={tip}
             waiting={
               dropped ??
-              (whole || waits === undefined || waits === 0 ? waits : "some")
+              ((whole && stops) || waits === undefined || waits === 0
+                ? waits
+                : "some")
             }
-            carried={carried}
+            stops={stops}
+            still={still}
             busy={busy}
             onNew={() => setSide({ kind: "guide", from: NEW_RULE })}
             onStop={stop}
@@ -778,7 +800,7 @@ export function AccessEditor({
           </AlertDescription>
         </Alert>
       )}
-      {compact ? null : asked}
+      {compact ? null : suggested}
       {compact ? null : (
         <div className="flex flex-wrap items-center gap-2 px-4 py-3 @2xl/access:px-6">
           <InputGroup className="h-11 max-w-72 flex-[1_1_11rem]">
@@ -901,7 +923,20 @@ export function AccessEditor({
           </div>
         ) : null}
       </div>
-      {compact ? asked : null}
+      {compact ? suggested : null}
+      {onReview === undefined ? null : (
+        <div className="border-t px-4 @2xl/access:px-6">
+          <Button
+            variant="ghost"
+            className="min-h-12 w-full justify-start gap-3 px-0"
+            onClick={onReview}
+          >
+            <Dot mark="waits" />
+            <span className="flex-1 text-left">See the new defaults</span>
+            <ChevronRight aria-hidden className="text-muted-foreground" />
+          </Button>
+        </div>
+      )}
       {compact ? (
         <Button
           variant="ghost"
@@ -954,6 +989,14 @@ export function AccessEditor({
     </div>
   )
 }
+
+/** All of them together, or undefined when one is not known. */
+const sumOf = (counts: readonly (number | undefined)[]): number | undefined =>
+  counts.reduce<number | undefined>(
+    (sum, count) =>
+      sum === undefined || count === undefined ? undefined : sum + count,
+    0
+  )
 
 /** These rules with what these are about closed for their party. */
 const shut = (

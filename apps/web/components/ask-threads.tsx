@@ -1,13 +1,7 @@
 "use client"
 
 import * as React from "react"
-import {
-  Archive,
-  ChevronRight,
-  CircleAlert,
-  Folder,
-  MessageSquare,
-} from "lucide-react"
+import { Archive, ChevronRight, Folder, MessageSquare } from "lucide-react"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Badge } from "@eido/ui/components/badge"
 import { Button } from "@eido/ui/components/button"
@@ -103,20 +97,6 @@ export function TranscriptLoading() {
       <Skeleton className="h-4 w-4/5" />
       <Skeleton className="h-4 w-3/5" />
     </div>
-  )
-}
-
-export function TranscriptError({ onRetry }: { onRetry: () => void }) {
-  return (
-    <Alert variant="destructive">
-      <CircleAlert aria-hidden />
-      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-        <span>Couldn&apos;t load this chat.</span>
-        <Button variant="outline" className="min-h-11" onClick={onRetry}>
-          Retry
-        </Button>
-      </AlertDescription>
-    </Alert>
   )
 }
 

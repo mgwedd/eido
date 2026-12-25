@@ -68,7 +68,7 @@ const newQuestion = vi.fn()
 async function mount(
   opened: Pick<
     ComponentProps<typeof AskSearchView>,
-    "search" | "conversation" | "turn"
+    "search" | "conversation" | "turn" | "onOpenAlone"
   > = {}
 ) {
   await flush(() =>
@@ -197,7 +197,7 @@ test("a failed search shows the error and Retry searches again", async () => {
   await mount()
   await openSearchAndType("roof")
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Search is not answering. Check the Mac.Retry"
+    "Search is not answering. Check the Mac."
   )
   failing = false
   await flush(() => button("Retry").click())
@@ -293,6 +293,32 @@ test("Back from a conversation returns to the results", async () => {
   expect(container.querySelector('[aria-label="Conversation"]')).toBeNull()
   expect(searchInput().value).toBe("roof")
   expect(container.querySelectorAll("ul button")).toHaveLength(3)
+})
+
+test("where the results have no room beside it, a conversation opens by itself", async () => {
+  stubApi()
+  const onOpenAlone = vi.fn()
+  await mount({ onOpenAlone })
+  const width = vi.spyOn(
+    container.firstElementChild as Element,
+    "clientWidth",
+    "get"
+  )
+  width.mockReturnValue(895)
+  await openSearchAndType("roof")
+  const hit = () =>
+    flush(() => container.querySelector<HTMLElement>("li button")?.click())
+  await hit()
+  expect(onOpenAlone).toHaveBeenCalledExactlyOnceWith({
+    search: "roof",
+    conversation: turnHit.conversationId,
+    turn: turnHit.turnId,
+  })
+  expect(container.querySelector('[aria-label="Conversation"]')).toBeNull()
+  width.mockReturnValue(896)
+  await hit()
+  expect(onOpenAlone).toHaveBeenCalledOnce()
+  expect(container.querySelector('[aria-label="Conversation"]')).not.toBeNull()
 })
 
 test("a search it is opened with runs at once", async () => {

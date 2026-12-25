@@ -17,6 +17,7 @@ import { Card, CardContent, CardTitle } from "@eido/ui/components/card"
 import { Input } from "@eido/ui/components/input"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
+import { ReadProblem } from "@/components/day-section"
 import {
   addDocuments,
   createCollection,
@@ -362,7 +363,7 @@ export function DocumentsCollect({
               </div>
             ) : null}
             {picker.kind === "failed" ? (
-              <Failure message={LOAD_FAILED} onRetry={openPicker} />
+              <ReadProblem text={LOAD_FAILED} onRetry={openPicker} />
             ) : null}
             {picker.kind === "ready" && picker.collections.length === 0 ? (
               <p role="status" className="text-sm text-muted-foreground">

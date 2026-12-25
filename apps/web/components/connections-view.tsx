@@ -9,8 +9,8 @@ import { useAdmin } from "@/components/admin-step-up"
 import { ConnectionGraph } from "@/components/connection-graph"
 import { ConnectionPanel } from "@/components/connection-panel"
 import type { ConnectorActions } from "@/components/connector-sign-in"
+import { ReadProblem } from "@/components/day-section"
 import {
-  LoadProblem,
   NoticeLine,
   UNREACHABLE,
   UnlockedFor,
@@ -240,8 +240,8 @@ export function ConnectionsBody({
     )
   if (state.status !== "ready")
     return (
-      <LoadProblem
-        message={
+      <ReadProblem
+        text={
           state.status === "unreachable"
             ? UNREACHABLE
             : "The connections could not be read."

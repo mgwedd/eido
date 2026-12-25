@@ -6,15 +6,12 @@ import type { GateInferenceCapabilities, InferenceVendor } from "@eido/schemas"
 import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
+import { ReadProblem } from "@/components/day-section"
 import { BucketEditor } from "@/components/inference-bucket-editor"
 import { BucketList } from "@/components/inference-bucket-list"
 import { VendorKeys, type KeyNotice } from "@/components/inference-vendor-keys"
 import { InfoTip } from "@/components/info-tip"
-import {
-  LoadingRows,
-  LoadProblem,
-  UNREACHABLE,
-} from "@/components/settings-parts"
+import { LoadingRows, UNREACHABLE } from "@/components/settings-parts"
 import {
   changedRows,
   listProblem,
@@ -246,7 +243,7 @@ function Ready({
               onClick={handlers.onSign}
               disabled={problem !== undefined}
             >
-              Try again
+              Retry
             </Button>
           </AlertAction>
         </Alert>
@@ -314,11 +311,11 @@ export function InferenceBody({
     case "loading":
       return <LoadingRows label="Loading routes…" count={3} />
     case "unreachable":
-      return <LoadProblem message={UNREACHABLE} onRetry={handlers.onRetry} />
+      return <ReadProblem text={UNREACHABLE} onRetry={handlers.onRetry} />
     case "error":
       return (
-        <LoadProblem
-          message="The routes could not be read."
+        <ReadProblem
+          text="The routes could not be read."
           onRetry={handlers.onRetry}
         />
       )

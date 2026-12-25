@@ -9,7 +9,6 @@ import {
   actInWords,
   actTip,
   areasInWords,
-  areaThing,
   AREA_WORDS,
   groupAreas,
   mostAct,
@@ -44,7 +43,6 @@ import {
   partsOf,
   placeOf,
   removeLine,
-  stillGives,
   toggleArea,
   type Still,
   type AccessPair,
@@ -188,7 +186,8 @@ function stillWords(rules: GateAccessRules, { pair, areas }: Still): string {
 export function RuleHead({
   advice,
   waiting,
-  carried,
+  stops,
+  still,
   busy,
   onNew,
   onStop,
@@ -200,12 +199,14 @@ export function RuleHead({
   /** In a card: the rule, what goes on beside it and the way back. The rest is at full size. */
   compact: boolean
   /**
-   * How many waiting changes the button lets go of; "some" when only the gate could tell which of
+   * How many waiting changes the buttons let go of; "some" when only the gate could tell which of
    * those that wait. Undefined when nothing says.
    */
   waiting: number | "some" | undefined
-  /** To-do changes still run from an earlier setting, whatever the rules say. */
-  carried: boolean
+  /** The rule gives something that one press can stop. */
+  stops: boolean
+  /** The rules that go on giving something though this one is closed. */
+  still: readonly Still[]
   busy: boolean
   /** Starts another rule beside this one. */
   onNew: () => void
@@ -216,18 +217,6 @@ export function RuleHead({
 }) {
   const { saved, draft, selection, party, onEdit } = props
   const { thing } = selection
-  const { area } = placeOf(draft, thing, selection.area)
-  const level = levelAt(draft, placeOf(draft, thing, area), party.id)
-  const gets = (party.reads && level.see > 0) || level.act > 0
-  // Worked out only when it is asked: with hundreds of rules it takes a moment.
-  const still =
-    (party.reads ? level.see : level.act) > 0
-      ? []
-      : stillGives(draft, selection)
-  const whole = thing === areaThing(area)
-  const closes =
-    !compact &&
-    (gets || (whole && (still.length > 0 || (carried && area === "todos"))))
   const drawn = lineOf(draft, selection) !== undefined
   return (
     <>
@@ -250,7 +239,7 @@ export function RuleHead({
           </Button>
         </div>
       ) : null}
-      {closes && waiting !== undefined && waiting !== 0 ? (
+      {waiting !== undefined && waiting !== 0 ? (
         <p className="text-sm">
           {waiting === "some"
             ? "Changes it covers that wait for you will be dropped."
@@ -258,7 +247,7 @@ export function RuleHead({
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2 empty:hidden">
-        {closes ? (
+        {stops ? (
           <ConfirmButton
             strength="tap"
             action={stopWords(draft, thing, party)}

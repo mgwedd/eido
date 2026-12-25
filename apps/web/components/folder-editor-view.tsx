@@ -1,12 +1,13 @@
 "use client"
 
-import { CircleAlert, Plus, WifiOff, X } from "lucide-react"
+import { CircleAlert, Plus, X } from "lucide-react"
 import * as React from "react"
 
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import { ReadProblem } from "@/components/day-section"
 import { useOpenThing } from "@/components/things/context"
 import { goToUnlock } from "@/lib/auth/unlock"
 import { FILE_ROOTS_MESSAGES } from "@/lib/file-roots"
@@ -29,7 +30,7 @@ import { loadFileRoots } from "@/lib/settings"
 type FolderEditorState =
   | { status: "loading" }
   | { status: "editing"; folders: readonly DraftFolder[]; checked: boolean }
-  | { status: "failed"; message: string; unreachable: boolean }
+  | { status: "failed"; message: string }
 
 /** Starts from the list kept for review, else the signed list; checks and hands it to review. */
 function useFolderEditor() {
@@ -58,13 +59,11 @@ function useFolderEditor() {
           return {
             status: "failed",
             message: FILE_ROOTS_MESSAGES.unreachable,
-            unreachable: true,
           }
         case "error":
           return {
             status: "failed",
             message: FOLDERS_READ_FAILED,
-            unreachable: false,
           }
         case "ready":
           return {
@@ -192,23 +191,7 @@ function FolderEditorBody({
         </p>
       )
     case "failed":
-      return (
-        <>
-          <p role="alert" className="flex items-center gap-2 text-sm">
-            {state.unreachable ? (
-              <WifiOff aria-hidden className="size-4 shrink-0" />
-            ) : null}
-            {state.message}
-          </p>
-          <Button
-            variant="outline"
-            className="min-h-11 self-start"
-            onClick={onRetry}
-          >
-            Retry
-          </Button>
-        </>
-      )
+      return <ReadProblem text={state.message} onRetry={onRetry} />
     case "editing": {
       const { folders } = state
       const check = state.checked ? checkDraft(folders) : undefined

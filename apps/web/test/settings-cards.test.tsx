@@ -195,7 +195,11 @@ describe("outside providers in the model card", () => {
     await press("Change outside providers")
     expect(open).toHaveBeenLastCalledWith("model", {}, { full: true })
     await press("See what each one gets")
-    expect(open).toHaveBeenLastCalledWith("access")
+    // A rule, so that new defaults waiting for an answer do not come up in its place.
+    expect(open).toHaveBeenLastCalledWith("access", {
+      thing: "area:email",
+      party: "claude",
+    })
   })
 
   test("a failed read says so and Retry reads again", async () => {

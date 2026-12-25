@@ -25,7 +25,7 @@ export const EGRESS_HINTS = {
     "The gate's control checkpoint does not verify, so nothing is routed. See Gate control above.",
   global_host_denied: "The target host is not on the gate's egress allowlist.",
   connector_host_denied:
-    "The target host is not in the connector's pinned manifest. Re-pin after a manifest change.",
+    "The target host is not in the connector's pinned manifest. After a manifest change, approve it in Connections.",
   connector_route_denied:
     "The method or path is outside the hosts the pinned manifest allows.",
   operation_route_denied:

@@ -760,7 +760,7 @@ describe("the list", () => {
 })
 
 describe("signing the list", () => {
-  it("shows the gate's reason on a refusal and signs again on Try again", async () => {
+  it("shows the gate's reason on a refusal and signs again on Retry", async () => {
     let refuse = true
     const gate = stubGate(routes, {
       "POST /inference/routes/complete": () =>
@@ -778,7 +778,7 @@ describe("signing the list", () => {
     )
     expect(bar()?.textContent).toContain("1 route edited")
     refuse = false
-    await click(container, "Try again")
+    await click(container, "Retry")
     await sign()
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(text()).toContain("Routes saved.")

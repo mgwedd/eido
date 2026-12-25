@@ -6,6 +6,7 @@ import type { CoreApiDocumentType, CoreApiDocumentView } from "@eido/schemas"
 import { validateCoreApiDocumentView } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { AskAbout } from "@/components/ask-about"
+import { ReadProblem } from "@/components/day-section"
 import {
   documentName,
   TRASH_WAITS,
@@ -17,7 +18,6 @@ import {
   Facts,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
   RowLink,
@@ -448,8 +448,8 @@ export function DocumentViewer({
     return <ListNote>This document is not here.</ListNote>
   if (state.status === "error")
     return (
-      <LoadFailed
-        message="Couldn't load this document."
+      <ReadProblem
+        text="Couldn't load this document."
         onRetry={() => {
           setState({ status: "loading" })
           setAttempt((n) => n + 1)

@@ -23,6 +23,7 @@ import {
   TraceTitle,
 } from "@eido/ui/components/trace"
 import { PlainReply, QuestionBubble } from "@/components/ask-turn"
+import { ReadProblem } from "@/components/day-section"
 import { ConversationSkeleton } from "@/components/skeletons"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
@@ -297,18 +298,7 @@ function Viewer({
         </Alert>
       )}
       {viewer.status === "error" && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            <p>Couldn&apos;t load this chat.</p>
-            <Button
-              variant="outline"
-              className="min-h-11 self-start"
-              onClick={onRetry}
-            >
-              Retry
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <ReadProblem text="Couldn't load this chat." onRetry={onRetry} />
       )}
       {viewer.status === "ready" && (
         <Card>
@@ -375,7 +365,9 @@ export function AskSearchScreen({
   onBackToResults,
   onNewQuestion,
   onRetryViewer,
+  ref,
 }: {
+  ref?: React.Ref<HTMLDivElement>
   text: string
   kind: KindFilter
   offline: boolean
@@ -403,7 +395,10 @@ export function AskSearchScreen({
         ? list.previous
         : []
   return (
-    <div className="grid min-w-0 items-start gap-4 @4xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+    <div
+      ref={ref}
+      className="grid min-w-0 items-start gap-4 @4xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
+    >
       <section
         aria-label="Search results"
         className={cn(
@@ -478,18 +473,10 @@ export function AskSearchScreen({
           </p>
         </div>
         {!offline && list.status === "error" && (
-          <Alert variant="destructive">
-            <AlertDescription>
-              <p>Search is not answering. Check the Mac.</p>
-              <Button
-                variant="outline"
-                className="min-h-11 self-start"
-                onClick={onRetry}
-              >
-                Retry
-              </Button>
-            </AlertDescription>
-          </Alert>
+          <ReadProblem
+            text="Search is not answering. Check the Mac."
+            onRetry={onRetry}
+          />
         )}
         {!offline && shown.length > 0 && (
           <ResultList
@@ -563,12 +550,16 @@ function viewerState(
     : { status: loaded.result.status }
 }
 
+/** From this width a conversation stands beside the results: `@4xl`, as the classes have it. */
+const BESIDE_PX = 896
+
 export function AskSearchView({
   search = "",
   conversation: openedAt = null,
   turn = null,
   threadNames,
   children,
+  onOpenAlone,
   onNewQuestion,
 }: {
   /** What is searched for, and the conversation and turn that are open, to begin with. */
@@ -577,8 +568,18 @@ export function AskSearchView({
   turn?: string | null
   threadNames?: ReadonlyMap<string, string>
   children?: React.ReactNode
+  /**
+   * Opens a conversation by itself, where there is no room for it beside the results, so that the
+   * browser's Back returns to them. Without it the conversation takes their place here.
+   */
+  onOpenAlone?: (found: {
+    search: string
+    conversation: string
+    turn?: string
+  }) => void
   onNewQuestion: () => void
 }) {
+  const root = React.useRef<HTMLDivElement>(null)
   const offline = useReachability() === "unreachable"
   const [text, setText] = React.useState(search)
   const [query, setQuery] = React.useState(search)
@@ -621,6 +622,7 @@ export function AskSearchView({
 
   return (
     <AskSearchScreen
+      ref={root}
       text={text}
       kind={kind}
       offline={offline}
@@ -632,12 +634,18 @@ export function AskSearchView({
       onKind={setKind}
       onClearText={() => setText("")}
       onRetry={() => setSearchAttempt((n) => n + 1)}
-      onOpen={(hit) =>
-        setSelected({
-          conversation: hit.conversationId,
-          turn: hit.turnId ?? null,
-        })
-      }
+      onOpen={({ conversationId, turnId }) => {
+        if (
+          onOpenAlone !== undefined &&
+          (root.current?.clientWidth ?? 0) < BESIDE_PX
+        )
+          return onOpenAlone({
+            search: query,
+            conversation: conversationId,
+            ...(turnId === undefined ? {} : { turn: turnId }),
+          })
+        setSelected({ conversation: conversationId, turn: turnId ?? null })
+      }}
       onBackToResults={() => setSelected({ conversation: null, turn: null })}
       onNewQuestion={onNewQuestion}
       onRetryViewer={() => setViewerAttempt((n) => n + 1)}

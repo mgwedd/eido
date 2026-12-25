@@ -393,7 +393,7 @@ const REFERENCE_LABELS: Readonly<Record<string, string>> = {
   documents: "documents",
   entity_assignments: "assigned accounts",
   default_entity: "the default business",
-  obligations: "ledger obligations",
+  obligations: "bills",
 }
 
 function referenceLabel(table: string): string {

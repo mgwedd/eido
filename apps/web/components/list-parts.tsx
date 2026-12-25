@@ -6,7 +6,6 @@ import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
-import { ReadProblem } from "@/components/day-section"
 import { useOpenThing } from "@/components/things/context"
 import type { ThingKind, ThingParams } from "@/lib/things"
 import type { FilterEntity } from "@/lib/today-due-soon"
@@ -86,16 +85,6 @@ export function LoadingRows({ label, rows }: { label: string; rows: number }) {
       ))}
     </div>
   )
-}
-
-export function LoadFailed({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return <ReadProblem text={message} onRetry={onRetry} />
 }
 
 /** A list with nothing in it, or a line about what the list leaves out. */

@@ -2,13 +2,20 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { ArrowRight } from "lucide-react"
 
 import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import type { AccessSave } from "@/lib/access/api"
-import { BAR_ROWS, leavesMac, type ChangeRow } from "@/lib/access/changes"
+import {
+  ARROW,
+  ARROW_ALOUD,
+  BAR_ROWS,
+  leavesMac,
+  type ChangeRow,
+} from "@/lib/access/changes"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 
 export type BarNotice = {
@@ -114,13 +121,31 @@ export function SaveNotice({ notice }: { notice: BarNotice | null }) {
   )
 }
 
+/** What a change does: "nothing → a short summary", read aloud as "nothing to a short summary". */
+export function ArrowText({ text }: { text: string }) {
+  return text.split(ARROW).map((part, index) => (
+    <React.Fragment key={index}>
+      {index === 0 ? null : (
+        <>
+          <ArrowRight
+            aria-hidden
+            className="mx-1 inline size-3.5 align-[-0.125em]"
+          />
+          <span className="sr-only">{ARROW_ALOUD}</span>
+        </>
+      )}
+      {part}
+    </React.Fragment>
+  ))
+}
+
 /** The rules a change shows on, each with what it does there. */
 export function ChangeRows({ rows }: { rows: readonly ChangeRow[] }) {
   return (
     <ul className="flex flex-col gap-1">
       {rows.map(({ pair, name, text }, index) => (
         <li key={`${pair.party} ${pair.thing} ${String(index)}`}>
-          <span className="font-medium">{name}:</span> {text}
+          <span className="font-medium">{name}:</span> <ArrowText text={text} />
         </li>
       ))}
     </ul>
@@ -257,7 +282,11 @@ function BarWords({ words, listed }: { words: DraftWords; listed: boolean }) {
   const nothing = rows.length === 0 && gone.length === 0
   return (
     <>
-      {dial === undefined ? null : <p className="font-medium">{dial}</p>}
+      {dial === undefined ? null : (
+        <p className="font-medium">
+          <ArrowText text={dial} />
+        </p>
+      )}
       {listed ? (
         <p>This opens {opens.length} things.</p>
       ) : (

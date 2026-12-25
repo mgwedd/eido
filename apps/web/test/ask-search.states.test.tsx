@@ -66,7 +66,7 @@ describeStates("Ask search designed states", [
     state: "error",
     render: () => render({ status: "error" }),
     role: "alert",
-    message: "Search is not answering. Check the Mac.Retry",
+    message: "Search is not answering. Check the Mac.",
   },
   {
     state: "offline",
@@ -91,6 +91,6 @@ describeStates("Ask search designed states", [
     state: "viewer error",
     render: () => render(results, { status: "error" }),
     role: "alert",
-    message: "Couldn't load this chat.Retry",
+    message: "Couldn't load this chat.",
   },
 ])

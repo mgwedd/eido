@@ -14,6 +14,7 @@ import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import {
+  ArrowText,
   noticeOf,
   SaveNotice,
   type BarNotice,
@@ -118,7 +119,8 @@ export function AccessReview({
                   }}
                 />
                 <span className="min-w-0">
-                  <span className="font-medium">{name}:</span> {text}
+                  <span className="font-medium">{name}:</span>{" "}
+                  <ArrowText text={text} />
                 </span>
               </label>
             </li>
