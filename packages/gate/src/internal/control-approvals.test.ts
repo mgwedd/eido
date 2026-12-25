@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { GateAccessValue } from "@eido/schemas"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { accessHash, accessLayers, accessTable } from "./access/layers"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
@@ -10,7 +10,9 @@ import {
   prepareManifestPin,
 } from "./connectors"
 import { openControlDb } from "./control-db"
+import { fileRoots } from "./files/file-roots"
 import { kindTier } from "./policy"
+import { settingsTools } from "./settings-tools"
 import {
   MAIL_OPS,
   WEBAUTHN,
@@ -142,4 +144,103 @@ describe("signed control changes", () => {
     expect(auditRows(db)).toEqual([])
     db.close()
   })
+})
+
+describe("a prepared change that waits", () => {
+  const ROOTS = {
+    roots: [
+      {
+        id: "garden",
+        root: {
+          path: "/srv/example/garden",
+          dev: "2a",
+          ino: "1001",
+          trashDir: ".eido-trash",
+        },
+      },
+    ],
+  }
+  const TOOLS = {
+    tools: [{ name: "connector_health", enabled: true, approval: "none" }],
+  } as const
+  const cases = [
+    {
+      name: "file roots",
+      table: fileRoots,
+      none: undefined,
+      open: ROOTS,
+      closed: { roots: [] },
+    },
+    {
+      name: "tool limits",
+      table: settingsTools,
+      none: { tools: [] },
+      open: TOOLS,
+      closed: { tools: [{ ...TOOLS.tools[0], enabled: false }] },
+    },
+  ] as const
+
+  /** Prepares and signs a value, and answers what sends it. */
+  const signed = (
+    db: DatabaseSync,
+    { table, open }: (typeof cases)[number]
+  ) => {
+    const authorization = controlAuthorization(db, {
+      ...table.prepare(db, open),
+      purpose: "policy.set",
+    })
+    return () => table.set(db, open, authorization)
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each(cases)(
+    "invariant: a signed change is taken for five minutes after it was prepared ($name)",
+    (change) => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 0, 5, 12) })
+      const db = openControlDb(":memory:")
+      const late = signed(db, change)
+      vi.setSystemTime(Date.UTC(2026, 0, 5, 12, 5, 1))
+      expect(late).toThrow("control approval refused: too old")
+      expect(change.table.approved(db)).toEqual(change.none)
+      expect(auditRows(db)).toEqual([])
+
+      const inTime = signed(db, change)
+      vi.setSystemTime(Date.UTC(2026, 0, 5, 12, 10))
+      inTime()
+      expect(change.table.approved(db)).toEqual(change.open)
+      expect(inTime).toThrow("control approval refused")
+      // What was applied is not a request any more, so it does not age.
+      vi.setSystemTime(Date.UTC(2027, 0, 5))
+      expect(change.table.approved(db)).toEqual(change.open)
+      db.close()
+    }
+  )
+
+  it.each(cases)(
+    "invariant: closing a setting ends a change prepared before it ($name)",
+    (change) => {
+      const db = openControlDb(":memory:")
+      signed(db, change)()
+      const held = signed(db, change)
+      change.table.narrow(db, change.closed)
+      expect(held).toThrow("control approval refused: something changed since")
+      expect(change.table.approved(db)).toEqual(change.closed)
+
+      // A tap on what is closed already says the same.
+      const heldAgain = signed(db, change)
+      change.table.narrow(db, change.closed)
+      expect(heldAgain).toThrow(
+        "control approval refused: something changed since"
+      )
+      expect(change.table.approved(db)).toEqual(change.closed)
+
+      // A change asked for after the tap goes through.
+      signed(db, change)()
+      expect(change.table.approved(db)).toEqual(change.open)
+      db.close()
+    }
+  )
 })

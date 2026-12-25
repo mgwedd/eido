@@ -37,6 +37,7 @@ import {
   signWebSession,
   verifyWebSession,
 } from "./web-sessions"
+import { startSession } from "./sessions"
 import {
   SupervisorRequestError,
   SupervisorUnavailableError,
@@ -342,6 +343,37 @@ describe("GET /web-session/key", () => {
     expect(
       await settingsDataRoute(request("POST", "/web-session/key"), env)
     ).toBeUndefined()
+  })
+})
+
+describe("POST /web-session/live", () => {
+  const live = async (token: unknown) =>
+    settingsDataRoute(request("POST", "/web-session/live", { token }), env)
+
+  it("invariant: says that a session has ended once its device is removed", async () => {
+    env.db
+      .prepare(
+        "INSERT INTO credentials (credential_id, public_key, sign_count, created_at) VALUES ('phone', 'k', 0, '2026-01-01T00:00:00.000Z')"
+      )
+      .run()
+    const { webSessionToken } = startSession(env.db, "phone", new Date())
+    expect(await live(webSessionToken)).toEqual({
+      status: 200,
+      body: { live: true },
+    })
+    env.db
+      .prepare("UPDATE credentials SET revoked_at = '2026-01-02T00:00:00.000Z'")
+      .run()
+    expect(await live(webSessionToken)).toEqual({
+      status: 200,
+      body: { live: false },
+    })
+  })
+
+  it("refuses a body that is not a token without repeating it", async () => {
+    const reply = await live("not a token; at all")
+    expect(reply?.status).toBe(400)
+    expect(JSON.stringify(reply?.body)).not.toContain("not a token")
   })
 })
 
@@ -681,7 +713,7 @@ describe("phone listener tool limit ceremony", () => {
         }),
         { db: env.db, webAuthn: WEBAUTHN }
       )
-    ).toMatchObject({ status: 409, body: { code: "already_decided" } })
+    ).toMatchObject({ status: 409, body: { code: "stale" } })
     expect(approvedSettingsTools(env.db)).toEqual(tighter)
   })
 

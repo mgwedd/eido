@@ -142,6 +142,7 @@ import type { Turn } from "../update/journal.ts"
 import { stableRoot, versionOf } from "../update/layout.ts"
 import {
   answers,
+  healthProblem,
   POLL_MS,
   parsePidRecord,
   recordRuns,
@@ -893,8 +894,12 @@ export async function launchInOrder(
     return { started, failure: undefined, stopped }
   }
   if (failure !== undefined) {
-    const last = started.at(-1)?.spec.name ?? specs[0]?.name ?? "gate"
-    const reason = `${failure}; see ${logFile(config, last)}`
+    const last = started.at(-1)?.spec ?? specs[0]
+    const says =
+      last === undefined
+        ? undefined
+        : await healthProblem(deps.fetch, last.healthUrl)
+    const reason = `${failure}${says === undefined ? "" : ` (${says})`}; see ${logFile(config, last?.name ?? "gate")}`
     deps.err(`FAIL: ${reason}`)
     await stopOwn()
     // For doctor: the pid files are gone now, as they are after a deliberate stop.
@@ -1507,6 +1512,7 @@ async function lookForCrash(
  * Stops the named processes and starts them again on the build they have, with the settings as they
  * are now. Resolves with why they did not come up; undefined when they did, or when `stack:stop` ran
  * meanwhile, after which nothing is started.
+ * A core that was pulled newer than the gate does not come up: its health check says so.
  */
 export async function restartParts(
   deps: Deps,

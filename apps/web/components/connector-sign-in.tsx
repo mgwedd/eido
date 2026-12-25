@@ -74,15 +74,13 @@ export function CredentialField({
   )
 }
 
-type Ready = Extract<GooglePrepare, { kind: "ready" }>
-
 /** One Google sign-in: signed, and asking for the client secret first only when the vault has none. */
 export function useGoogleSignIn(
   target: GoogleTarget,
   actions: ConnectorActions
 ) {
   const [busy, setBusy] = React.useState(false)
-  const [secretFor, setSecretFor] = React.useState<Ready | null>(null)
+  const [needsSecret, setNeedsSecret] = React.useState(false)
   const [notice, setNotice] = React.useState<Notice | null>(null)
 
   async function begin() {
@@ -95,7 +93,7 @@ export function useGoogleSignIn(
         text: `Could not start ${googleName(target)}: ${prepared.reason}.`,
       })
     } else if (!prepared.clientSecretStored) {
-      setSecretFor(prepared)
+      setNeedsSecret(true)
     } else {
       const result = await actions.startGoogle(
         target,
@@ -118,9 +116,9 @@ export function useGoogleSignIn(
     actions,
     busy,
     notice,
-    secretFor,
+    needsSecret,
     begin: () => void begin(),
-    cancel: () => setSecretFor(null),
+    cancel: () => setNeedsSecret(false),
   }
 }
 
@@ -135,7 +133,7 @@ export function GoogleButton({
   label: string
   variant: "default" | "outline"
 }) {
-  if (signIn.secretFor !== null) return null
+  if (signIn.needsSecret) return null
   return (
     <Button
       type="button"
@@ -151,17 +149,24 @@ export function GoogleButton({
 
 /** What a Google sign-in asks for or says, under its button. */
 export function GoogleSteps({ signIn }: { signIn: GoogleSignIn }) {
-  const { actions, target, secretFor } = signIn
+  const { actions, target, needsSecret } = signIn
   return (
     <>
-      {secretFor === null ? null : (
+      {needsSecret ? (
         <div className="flex flex-col gap-3">
           <AdminSecretField
             label="Google client secret"
             submitLabel="Save and connect"
             busyLabel="Saving…"
             onSeal={(read) =>
-              actions.startGoogle(target, secretFor.prepared, read)
+              // Looking the secret up can take longer than what was prepared lasts.
+              actions
+                .prepareGoogle(target)
+                .then((prepared) =>
+                  prepared.kind === "failed"
+                    ? prepared
+                    : actions.startGoogle(target, prepared.prepared, read)
+                )
             }
           />
           <Button
@@ -173,7 +178,7 @@ export function GoogleSteps({ signIn }: { signIn: GoogleSignIn }) {
             Cancel
           </Button>
         </div>
-      )}
+      ) : null}
       <NoticeLine notice={signIn.notice} />
     </>
   )

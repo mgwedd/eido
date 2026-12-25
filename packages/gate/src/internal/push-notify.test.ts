@@ -402,6 +402,27 @@ describe("count-only Web Push", () => {
     }
   })
 
+  it("invariant: removing a subscription ends a registration that was signed before it", () => {
+    const s = setup()
+    try {
+      const subscription = {
+        endpoint: "https://web.push.apple.com/send/auth",
+        ...keys(),
+      }
+      const signed = () =>
+        controlAuthorization(s.db, preparePushRegistration(s.db, subscription))
+      const id = registerPushSubscription(s.db, subscription, signed())
+      const held = signed()
+      removePushSubscription(s.db, id)
+      expect(() => registerPushSubscription(s.db, subscription, held)).toThrow(
+        "control approval refused: something changed since"
+      )
+      expect(pushSubscriptions(s.db)).toEqual([])
+    } finally {
+      s.cleanup()
+    }
+  })
+
   it("does not read the vault or send when nobody is subscribed", async () => {
     const s = setup()
     let time = 1_000

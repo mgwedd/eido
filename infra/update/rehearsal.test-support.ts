@@ -116,7 +116,7 @@ const db = open(join(env["EIDO_DATA_DIR"] ?? "", "eido-data.db"), ${String(schem
    CREATE TABLE ledger_schema (id INTEGER PRIMARY KEY, version INTEGER);
    INSERT INTO ledger_schema VALUES (1, 1);
    INSERT INTO notes (text) VALUES ('mail');\`)
-const known = env["EIDO_TRIAL"] === "1" ? "/trial" : "/connectors/health"
+const known = env["EIDO_TRIAL"] === "1" ? "/trial" : "/healthz"
 createServer((req, res) => {
   res.statusCode = req.url === known ? 200 : 503
   res.end(JSON.stringify({ ok: true, schema: ${String(schema)} }))

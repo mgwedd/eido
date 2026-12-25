@@ -194,7 +194,7 @@ export async function collectDiagnostics(
   const corePort = env["EIDO_CORE_PORT"] || "8789"
   const [gate, core, ...logs] = await Promise.all([
     probe("gate", `http://${gateHost}:${gatePort}/passkey/status`, deps.fetch),
-    probe("core", `http://127.0.0.1:${corePort}/connectors/health`, deps.fetch),
+    probe("core", `http://127.0.0.1:${corePort}/healthz`, deps.fetch),
     source("gate", join(dirs.gateData, "gate.log"), deps.readTail),
     source("core", join(dirs.logs, "core.log"), deps.readTail),
     source("web", join(dirs.logs, "web.log"), deps.readTail),

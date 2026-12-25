@@ -100,9 +100,13 @@ async function refusal(
   if (now.status !== "ready") return failed(NOT_SAVED)
   if (now.view.hash !== replaces) return { status: "stale", view: now.view }
   // The one other thing the gate refuses here is a signature over exactly these rules.
-  return outcome.code === "already_decided"
-    ? { status: "refused" }
-    : failed(NOT_SAVED)
+  if (outcome.code === "already_decided") return { status: "refused" }
+  // The same rules still stand, so what is stale is the request: it says so, and to ask again.
+  return failed(
+    outcome.code === "stale" && outcome.message !== undefined
+      ? `Not saved: ${outcome.message}.`
+      : NOT_SAVED
+  )
 }
 
 /** What a call that did not save comes to. `sent`: it carried the change, so it may have taken. */

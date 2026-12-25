@@ -25,6 +25,7 @@ import { PHONE_ROUTES, phoneHandler } from "../phone-routes"
 import type { PhoneState } from "../phone-routes"
 import type { Body, GateRequest, Handler, Reply } from "../http"
 import { openControlDb } from "../control-db"
+import { CHALLENGE_TTL_MS } from "../nonces"
 import { recordUpdateEnd, watchUpdateEnd } from "../stack-update"
 import {
   SupervisorRequestError,
@@ -404,6 +405,23 @@ describe("refusing an update", () => {
       body: { commit: COMMIT },
     })
     expect([reply.status, code(reply)]).toEqual([404, "not_found"])
+  })
+
+  it("refuses an approval that waited too long, and says to ask again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: START })
+    try {
+      enrolIn(s.db, owner)
+      const cookie = await signIn()
+      const body = completion(await prepare(cookie))
+      vi.setSystemTime(START.getTime() + CHALLENGE_TTL_MS + 1)
+      const reply = await call("POST", "/update/complete", { cookie, body })
+      expect([reply.status, code(reply)]).toEqual([409, "stale"])
+      expect(JSON.stringify(reply.body)).toContain("ask for it again")
+      expect(started).toEqual([])
+      expect(updateRows()).toEqual([`update.refused ${COMMIT}`])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("refuses an edited payload, even one the supervisor offers by now", async () => {

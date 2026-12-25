@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { openControlDb } from "./control-db"
 import { propose } from "./intents"
 import { loadPolicy } from "./policy"
+import { webSessionLive } from "./sessions"
 import { runTool } from "./control-db-tool"
 import { sample } from "./test-fixtures"
 
@@ -73,6 +74,38 @@ describe("the control DB test tool", () => {
         ok: false,
         code: "not_pending",
       })
+    }
+  )
+
+  it(
+    "signs a device in, and removes it as the owner",
+    { timeout: DISK_TIMEOUT_MS },
+    () => {
+      const signedIn: unknown = JSON.parse(runTool(["sign-in", path]))
+      if (
+        typeof signedIn !== "object" ||
+        signedIn === null ||
+        !("device" in signedIn) ||
+        !("webSession" in signedIn)
+      )
+        throw new Error("no session")
+      const live = () => {
+        const db = openControlDb(path)
+        try {
+          return webSessionLive(
+            db,
+            String(signedIn.webSession),
+            () => new Date()
+          )
+        } finally {
+          db.close()
+        }
+      }
+      expect(live()).toBe(true)
+      expect(
+        JSON.parse(runTool(["remove-device", path, String(signedIn.device)]))
+      ).toEqual({ ok: true })
+      expect(live()).toBe(false)
     }
   )
 

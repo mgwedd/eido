@@ -15,6 +15,7 @@ import type {
 } from "@eido/schemas"
 import { stepRules } from "../decisions/step-rules"
 import { fileRoots } from "../files/file-roots"
+import { controlRefusal } from "../control-approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { inferenceRoutes } from "../inference/assignments"
@@ -220,7 +221,10 @@ export async function completeAccessRoute(
   } catch (error) {
     return error instanceof OwnerTableInvalid || error instanceof SettingStale
       ? refusal(error)
-      : apiError(409, "already_decided", "the access rules were refused")
+      : controlRefusal(
+          error,
+          apiError(409, "already_decided", "the access rules were refused")
+        )
   }
   // What waits and may no longer be done is let go now, not when someone next opens it.
   expireAllClosed(state.db)

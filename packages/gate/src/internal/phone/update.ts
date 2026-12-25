@@ -4,6 +4,7 @@ import {
 } from "@eido/schemas"
 import type { GateControlPrepared } from "@eido/schemas"
 import { SUPERVISOR_UNAVAILABLE, supervisorFailure } from "../admin-routes"
+import { controlRefusal } from "../control-approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import type { Clock } from "../sessions"
@@ -126,8 +127,12 @@ export async function completeUpdateRoute(
     { config: state.webAuthn, request: authorization },
     now
   )
-  if (!approved.ok)
-    return approved.code === "not_offered" ? NOT_OFFERED() : UNVERIFIED()
+  if (!approved.ok) {
+    if (approved.code === "not_offered") return NOT_OFFERED()
+    return approved.code === "stale"
+      ? controlRefusal(approved.error, UNVERIFIED())
+      : UNVERIFIED()
+  }
   try {
     const started = await supervisor.startUpdate({
       payload,

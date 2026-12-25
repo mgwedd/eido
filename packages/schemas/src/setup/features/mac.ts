@@ -223,6 +223,13 @@ export const mac = defineFeature({
             repair: "start-core",
           },
         },
+        "core-refuses": {
+          level: "stop",
+          says: "The part of eido that reads your mail and files cannot work with the part that keeps your keys.",
+          means:
+            "eido cannot check your sign-in, so it shows you nothing. Often one part is older than the other, and the command brings both to the newest version.",
+          fix: reinstall,
+        },
         // A minute or so, but until it is over eido does not work.
         restarting: {
           level: "stop",

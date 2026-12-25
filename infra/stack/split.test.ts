@@ -194,7 +194,7 @@ describe("planeHealth", () => {
       asked.push(url)
       return Promise.resolve({ status: 503, text: () => Promise.resolve("") })
     })
-    expect(asked).toEqual(["http://127.0.0.1:8789/connectors/health"])
+    expect(asked).toEqual(["http://127.0.0.1:8789/healthz"])
     expect(status).toBe(503)
   })
 

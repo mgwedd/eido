@@ -1,6 +1,7 @@
 // Starting the processes in order, waiting for each to answer, and stopping them again. Effects
 // (spawning, signals, HTTP, the clock) are passed in, so the order and the stop rules are tested
 // without a real process.
+import type { Fetch } from "../tailscale/measure.ts"
 import type { Mode, ProcessName, ProcessSpec } from "./config.ts"
 import type { ProcessControl } from "./process-control.ts"
 
@@ -19,6 +20,27 @@ export const POLL_MS = 250
 
 export const answers = (status: number | undefined): boolean =>
   status !== undefined && status < 500
+
+/**
+ * What a process that runs but fails its health check says is wrong, in its own words (core's
+ * `{ error: { message } }`). Undefined when it is well, or says nothing.
+ */
+export async function healthProblem(
+  fetch: Fetch,
+  url: string
+): Promise<string | undefined> {
+  try {
+    const response = await fetch(url)
+    if (answers(response.status)) return undefined
+    const body = JSON.parse(await response.text()) as {
+      error?: { message?: unknown }
+    }
+    const message = body.error?.message
+    return typeof message === "string" ? message : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Waits until `spec` answers its health check (and `alsoReady`, when given, holds). Fails when

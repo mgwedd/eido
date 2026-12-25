@@ -16,6 +16,7 @@ import type {
 } from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
+import { controlRefusal } from "../control-approvals"
 import type { Seen } from "../health/seen"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
@@ -230,7 +231,10 @@ export async function completeDriveRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
-    return apiError(409, "already_decided", "the change was refused")
+    return controlRefusal(
+      error,
+      apiError(409, "already_decided", "the change was refused")
+    )
   }
   // A folder that is no longer signed is not left open in the reader.
   state.drive?.close()

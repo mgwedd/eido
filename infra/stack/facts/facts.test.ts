@@ -1016,6 +1016,34 @@ it("names what is damaged in the settings, and looks for no update meanwhile", a
   expect(facts.filter(({ check }) => check.startsWith("updates."))).toEqual([])
 })
 
+it("says what core says is wrong while it runs, and nothing for a core that is well", async () => {
+  const processes = async (answer: () => Response) => {
+    const mac = installed()
+    const { fetch } = mac.probe
+    mac.probe.fetch = (url) =>
+      url === "http://127.0.0.1:8789/healthz"
+        ? Promise.resolve(answer())
+        : fetch(url)
+    const { found } = await look(mac)
+    const { fact, technical } =
+      found.find(({ fact: { check } }) => check === "mac.processes") ?? {}
+    return [fact?.code, technical]
+  }
+  expect(
+    await processes(() =>
+      Response.json(
+        { error: { code: "gate_unavailable", message: "half updated" } },
+        { status: 503 }
+      )
+    )
+  ).toEqual(["core-refuses", "half updated"])
+  const well = ["running", "gate, core, web running"]
+  expect(await processes(() => Response.json({ ok: true }))).toEqual(well)
+  expect(await processes(() => new Response("busy", { status: 503 }))).toEqual(
+    well
+  )
+})
+
 it("says whether invitations have an address to go to, by either setting", async () => {
   const address = async (env: Record<string, string>) => {
     const mac = installed()

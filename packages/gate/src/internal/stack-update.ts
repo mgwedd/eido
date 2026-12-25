@@ -3,6 +3,7 @@ import type { StackUpdate } from "@eido/schemas"
 import { append } from "./audit"
 import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import {
+  ControlApprovalStale,
   controlApprovalChallenge,
   prepareControlApproval,
   withControlApproval,
@@ -62,7 +63,10 @@ export function prepareUpdate(
   return { ...prepared, challenge: controlApprovalChallenge(prepared) }
 }
 
-export type UpdateRefusal = "not_offered" | "verification_failed"
+/** `stale`: the approval waited too long, or another one was asked for since (`error` says which). */
+export type UpdateRefusal =
+  | { ok: false; code: "not_offered" | "verification_failed" }
+  | { ok: false; code: "stale"; error: ControlApprovalStale }
 
 /** Records that an update did not start, with the reason's code and a hash of what was signed. */
 export function auditUpdateRefused(
@@ -83,9 +87,9 @@ export function auditUpdateRefused(
 }
 
 /**
- * Accepts the owner's signature for exactly the offer that stands now. A control approval has no
- * expiry of its own, so the offer's is checked here: a signature kept past it is refused. Nothing
- * is installed by this; the supervisor checks the same signature again itself.
+ * Accepts the owner's signature for exactly the offer that stands now. An approval lasts five
+ * minutes, but its offer can run out before that, so the offer's end is checked here too. Nothing is
+ * installed by this; the supervisor checks the same signature again itself.
  */
 export function approveUpdate(
   db: DatabaseSync,
@@ -93,17 +97,17 @@ export function approveUpdate(
   payload: string,
   authorization: ControlAuthorization,
   now: Clock
-): { ok: true } | { ok: false; code: UpdateRefusal } {
-  const refuse = (code: UpdateRefusal) => {
-    auditUpdateRefused(db, offer?.commit, payload, code)
-    return { ok: false as const, code }
+): { ok: true } | UpdateRefusal {
+  const refuse = (refusal: UpdateRefusal): UpdateRefusal => {
+    auditUpdateRefused(db, offer?.commit, payload, refusal.code)
+    return refusal
   }
   if (
     offer === undefined ||
     canonicalize(updatePayload(offer)) !== payload ||
     !live(offer, now)
   )
-    return refuse("not_offered")
+    return refuse({ ok: false, code: "not_offered" })
   const updateHash = hashCanonicalString(payload)
   try {
     withControlApproval(
@@ -123,8 +127,12 @@ export function approveUpdate(
       })
     )
     return { ok: true }
-  } catch {
-    return refuse("verification_failed")
+  } catch (error) {
+    return refuse(
+      error instanceof ControlApprovalStale
+        ? { ok: false, code: "stale", error }
+        : { ok: false, code: "verification_failed" }
+    )
   }
 }
 

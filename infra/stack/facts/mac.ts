@@ -24,7 +24,7 @@ import { describeListeners, listenersOn, type Exec } from "../ports.ts"
 import { canMend, SettingsError, stackSettingsPath } from "../settings.ts"
 import { mountOptions, parseDf, volumeProblem } from "../volume.ts"
 import { processControl } from "../process-control.ts"
-import { parsePidRecord, recordRuns } from "../supervise.ts"
+import { healthProblem, parsePidRecord, recordRuns } from "../supervise.ts"
 import {
   isRecord,
   list,
@@ -258,7 +258,8 @@ const MANY_TRIES = 3
 
 /**
  * Whether what the stack started still runs. `watched` says that the login agent runs, so a crash
- * is started again within a minute (`heal`, cli.ts).
+ * is started again within a minute (`heal`, cli.ts). Core can run and still say that it cannot work,
+ * beside a gate that is older than it for example.
  */
 export async function processesFact(
   probe: HostProbe,
@@ -272,11 +273,19 @@ export async function processesFact(
   const down = config.processes
     .map(({ name }) => name)
     .filter((name) => !running.includes(name))
-  if (down.length === 0)
-    return {
-      fact: fact("mac.processes", "running"),
-      technical: `${running.join(", ")} running`,
-    }
+  if (down.length === 0) {
+    const core = config.processes.find(({ name }) => name === "core")
+    const problem =
+      core === undefined
+        ? undefined
+        : await healthProblem(probe.fetch, core.healthUrl)
+    return problem === undefined
+      ? {
+          fact: fact("mac.processes", "running"),
+          technical: `${running.join(", ")} running`,
+        }
+      : { fact: fact("mac.processes", "core-refuses"), technical: problem }
+  }
   const failed =
     failure === undefined || failure === ""
       ? []

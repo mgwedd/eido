@@ -14,6 +14,8 @@ import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import {
   controlApprovalChallenge,
+  controlRefusal,
+  endPreparedChanges,
   prepareControlApproval,
   withControlApproval,
 } from "../control-approvals"
@@ -167,8 +169,8 @@ export async function setVendorKey(
       config: state.webAuthn,
       request: authorization,
     })
-  } catch {
-    return REFUSED()
+  } catch (error) {
+    return controlRefusal(error, REFUSED())
   }
   await state.vault.set(vendorKeyEntry(vendor), key)
   state.seen?.vendors.delete(vendor)
@@ -176,7 +178,7 @@ export async function setVendorKey(
   return { status: 200, body }
 }
 
-/** Deletes the key from the vault. */
+/** Deletes the key from the vault, and ends a prepared change that would set it again. */
 export async function removeVendorKey(
   request: GateRequest,
   state: InferenceKeyState
@@ -187,6 +189,7 @@ export async function removeVendorKey(
   if (!checked.ok) return BAD_BODY("a vendor")
   if (state.vault === undefined) return NO_VAULT()
   const { vendor } = checked.value
+  endPreparedChanges(state.db, "policy.set", target(vendor))
   await state.vault.delete(vendorKeyEntry(vendor))
   state.seen?.vendors.delete(vendor)
   audit(state.db, "inference.key.remove", vendor, "removed")

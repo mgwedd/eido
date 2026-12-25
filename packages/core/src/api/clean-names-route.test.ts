@@ -2,7 +2,7 @@ import { generateKeyPairSync, sign } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { openIndex } from "../index/schema"
 import { createProfileStore } from "../profile/index"
-import { ROLE_COOKIE, createRoleGuard } from "./caller-role"
+import { ROLE_COOKIE, createAdmission } from "./caller-role"
 import { createApiHandler } from "./handler"
 import type { ApiDeps } from "./handler"
 
@@ -81,7 +81,7 @@ describe("POST /clean/names", () => {
       return `${ROLE_COOKIE}=${payload}.${signature.toString("base64url")}`
     }
     const { send, asked } = harness({
-      roleGuard: createRoleGuard(publicKey),
+      admit: createAdmission({ rolePublicKey: publicKey }),
     })
     const as = (permissions: string[]) =>
       send({ text: "Ask Dana" }, { headers: { cookie: cookie(permissions) } })

@@ -328,6 +328,11 @@ describe("signFileRoots", () => {
       "eido did not take the signature. Nothing changed.",
     ],
     [
+      "a list that waited too long",
+      { [COMPLETE]: apiError(409, "stale") },
+      "This list waited too long, or the setting changed since. Nothing changed. Review it again.",
+    ],
+    [
       "no WebAuthn or file helper on the gate",
       { [COMPLETE]: apiError(503, "unavailable") },
       "eido can't check the signature or the folders right now. Nothing changed.",

@@ -774,6 +774,23 @@ describe("heal", () => {
     expect(names(w)).toEqual(["gate", "core", "web"])
   })
 
+  it("takes the whole stack when the new core says that the gate is older, and says why meanwhile", async () => {
+    const options: Parameters<typeof world>[0] = {}
+    const w = await started(options)
+    running(w, "core")?.exit(1)
+    options.coreSays = "eido is half updated; run pnpm stack:update"
+    expect(await main(["heal"], w.deps)).toBe(1)
+    expect(w.files.get(`${RUN}/start-failed`)).toContain(
+      `(${options.coreSays})`
+    )
+    expect(names(w)).toEqual(["gate", "web"])
+    delete options.coreSays
+    await w.deps.clock.sleep(MINUTE)
+    expect(await main(["heal"], w.deps)).toBe(0)
+    expect(w.builds()).toBe(2)
+    expect(names(w)).toEqual(["gate", "core", "web"])
+  })
+
   it("waits longer each time for a process that keeps crashing after it starts, until it stays up", async () => {
     const w = await started()
     const crashAndHeal = async () => {
