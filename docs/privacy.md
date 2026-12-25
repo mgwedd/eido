@@ -12,17 +12,19 @@ Eido for iPhone is the phone side of eido, an assistant that runs on your own Ma
 
 - **Settings:** your Mac's address, whether the app is set up (and, if not, why), whether you locked it, and whether you chose the light or dark look.
 - **A key**, made in the Secure Enclave. It never leaves the iPhone, and each use needs Face ID.
-- **Session cookies** from your Mac, which last up to 12 hours. Locking eido deletes them.
+- **Session cookies** from your Mac, which last up to 12 hours. Locking eido deletes them. A backup of your iPhone may hold a copy of them and of the settings. The copy ends with the session, and works only for a device that can reach your Mac.
 
-Everything else, such as your messages to eido, its answers, your calendar and your approvals, is held in memory only. It is gone when you lock eido, when the app closes, or when your session ends, even without a network. If the app is asleep at that moment, it goes as soon as the app wakes. The app writes no logs, and it covers its screen in the app switcher. What you ask in the chat, and the answers, are kept on your Mac.
+Everything else, such as your messages to eido, its answers, your calendar and your approvals, is held in memory only. It is gone when you lock eido, when the app closes, or when your session ends, even without a network. If the app is asleep at that moment, it goes as soon as the app wakes. The app writes no logs, and it covers its screen in the app switcher. When you come back to the app, the cover stays until your Mac says that your session still runs, so an iPhone you removed from eido shows nothing again, even without a network. What you ask in the chat, and the answers, are kept on your Mac.
 
 A recovery key is shown once, held in memory until you say you stored it, and never written to the iPhone's storage.
+
+Keyboards from other developers don't work in the app, so what you type goes only through the iPhone's own keyboard.
 
 ## Voice
 
 When you tap Talk, your speech is turned into text on the iPhone. The audio is not sent anywhere, and the app does not store it. The text goes to your Mac, like a question you type.
 
-If you ask through Siri or Shortcuts instead, Apple handles what you say under its own terms. Eido sends the question to your Mac and hands the answer back to Siri or your shortcut, so that it can be spoken. An answer can quote your mail, so the iPhone must be unlocked.
+If you ask through Siri or Shortcuts instead, Apple handles what you say under its own terms. Eido sends the question to your Mac and hands the answer back to Siri or your shortcut, so that it can be spoken. An answer can quote your mail, so the iPhone itself must be unlocked, also when you ask from an Apple Watch. Your Mac must also say that this iPhone's session still runs. If not, Siri tells you to open eido and sign in, and your question goes no further.
 
 ## Copying
 
@@ -53,8 +55,8 @@ Apple may share crash reports with the developer if you turned on sharing with a
 
 ## Removing the app
 
-1. In the app, tap Everything, then Passkeys and devices, then Remove this iPhone. The app deletes its key and forgets your Mac, and your Mac stops accepting the key and sending alerts. If this iPhone is the only device, or you no longer have it, revoke it on the Mac instead.
-2. Delete the app from the iPhone.
+1. In the app, tap Everything, then Passkeys and devices, then Remove this iPhone. Your Mac stops accepting the key and sending alerts, and the app at once deletes its key and forgets your Mac. If this iPhone is the only device, or you no longer have it, revoke it on the Mac instead.
+2. Delete the app from the iPhone. If you skip the first step, iOS usually keeps the key on the iPhone, where only this app can use it, with Face ID, and your Mac goes on accepting it until you revoke it there.
 
 What eido keeps on your Mac stays there until you remove it from the Mac.
 

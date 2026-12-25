@@ -20,7 +20,7 @@ protocol DeviceSigner: Sendable {
 enum DeviceKeyError: Error, Equatable {
     /// This device has no Secure Enclave (the simulator) or no passcode set.
     case secureEnclaveUnavailable
-    /// The key is gone: Face ID was re-enrolled, or the app was reinstalled.
+    /// The key is gone, for one of the reasons `EnrolmentLoss.keyLost` gives.
     case keyMissing
     case cancelled
     /// Face ID did not match, or is locked out.

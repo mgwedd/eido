@@ -143,14 +143,19 @@ final class AppModel {
         didSet { dependencies.store.appearance = appearance }
     }
 
-    /// Runs as the device signs out, before its session cookies are dropped: push removes this
-    /// device's token from the gate with it.
-    var signingOut: (() async -> Void)?
+    /// Runs once the key, the session and its cookies are gone from this iPhone: push has the gate
+    /// remove this device's token, with the cookies as they were.
+    var signedOut: ((GateClient, [String: String]) async -> Void)?
+    /// Runs when the app came back and the gate said that the session still runs.
+    var sessionConfirmed: (() async -> Void)?
 
     private let dependencies: AppDependencies
     /// Goes up when the owner locks the app, signs in, sets it up again or takes this iPhone off, so an answer the gate
     /// gave before that opens and closes nothing.
     private var turn = 0
+    /// Goes up when the app leaves the screen or comes back, so an answer from before that says nothing
+    /// about the session now.
+    private var visit = 0
     /// How many logins in a row the gate refused.
     private var refusals = 0
     /// The gate refused this iPhone more than once in a row. That is no proof that the key is unknown:
@@ -194,27 +199,31 @@ final class AppModel {
     }
 
     /// Asks the gate whether the session cookie is still valid. Called on launch, when the app
-    /// returns to the foreground, and when core turns a request away.
-    func refreshSession(whenUnreachable notice: LockNotice? = nil) async {
+    /// returns to the foreground, and when core turns a request away. True when the gate said that the
+    /// session runs.
+    @discardableResult
+    func refreshSession(whenUnreachable notice: LockNotice? = nil) async -> Bool {
         // The demo has no session on a gate.
-        guard !isDemo else { return }
+        guard !isDemo else { return false }
         lockIfEnded()
         switch phase {
         case .launching, .locked, .ready: break
-        case .enrolment, .recoveryKey: return
+        case .enrolment, .recoveryKey: return false
         }
-        guard let gate = gateClient() else { return }
+        guard let gate = gateClient() else { return false }
         let launching = phase == .launching
         let asked = turn
+        let askedOn = visit
         do {
             let status = try await gate.status()
-            guard asked == turn else { return }
+            guard asked == turn, askedOn == visit else { return false }
             let isHeld = dependencies.store.isLockedByOwner
             if status.revoked && !status.enrolled {
                 await lose(.revoked)
-            } else if !isHeld, let ends = status.sessionExpiresAt.flatMap(ISODate.parse),
-                      ends > dependencies.now() {
+            } else if !isHeld, let ends = status.sessionEnds(after: dependencies.now()) {
                 open(until: ends)
+                session?.confirmed()
+                return true
             } else if isHeld {
                 lock(lockNotice)
             } else {
@@ -224,6 +233,35 @@ final class AppModel {
         } catch {
             // Offline on launch: nothing is known, so ask for the unlock. Later, keep the screen.
             if launching, phase == .launching { lock(notice ?? .offline) }
+        }
+        return false
+    }
+
+    /// The app left the screen: the microphone closes and the loop ends, and an open session waits for
+    /// the gate's word before it shows again.
+    func leftScreen() {
+        visit += 1
+        voice?.stop()
+        session?.hold()
+    }
+
+    /// The app is in front again. Its cards read again only after the gate said that the session still
+    /// runs. A session that was held stays covered until then, so the gate is asked until it answers.
+    func returned(askingEvery pause: Duration = .seconds(2)) async {
+        guard !isDemo else {
+            session?.changed()
+            return
+        }
+        visit += 1
+        let current = visit
+        while current == visit {
+            if await refreshSession() {
+                session?.changed()
+                await sessionConfirmed?()
+                return
+            }
+            guard session?.awaitsGate == true else { return }
+            try? await Task.sleep(for: pause)
         }
     }
 
@@ -258,11 +296,12 @@ final class AppModel {
         isBusy = true
         defer { isBusy = false }
         let asked = turn
+        let askedOn = visit
         do {
             let status = try await gate.status()
             guard asked == turn else { return }
-            if !dependencies.store.isLockedByOwner, let ends = status.sessionExpiresAt.flatMap(ISODate.parse),
-               ends > dependencies.now() {
+            if !dependencies.store.isLockedByOwner, askedOn == visit,
+               let ends = status.sessionEnds(after: dependencies.now()) {
                 open(until: ends)
                 return
             }
@@ -536,16 +575,24 @@ final class AppModel {
     }
 
     private func showRecoveryKey(_ key: String?, until ends: Date) {
-        pendingSession = ends
+        pendingSession = (ends, visit)
         show(.recoveryKey(key))
     }
 
-    private var pendingSession: Date?
+    /// The session that opens after the recovery key, and the visit in which the gate gave it.
+    @ObservationIgnored private var pendingSession: (ends: Date, visit: Int)?
 
-    /// The owner has saved the recovery key, or read that it was lost; it is dropped from memory.
+    /// The owner has saved the recovery key, or read that it was lost; it is dropped from memory. When
+    /// the app was away meanwhile, the gate first says whether the session still runs.
     func recoveryKeySaved() {
-        open(until: pendingSession ?? dependencies.now().addingTimeInterval(12 * 3600))
+        guard let pending = pendingSession else { return }
         pendingSession = nil
+        guard pending.visit != visit else {
+            open(until: pending.ends)
+            return
+        }
+        show(.launching)
+        Task { await refreshSession(whenUnreachable: .offline) }
     }
 
     // MARK: Recovery
@@ -710,9 +757,7 @@ final class AppModel {
     /// The owner took this iPhone off eido: forget the key, the session and the address.
     func forgetDevice() async {
         guard !isDemo else { return }
-        await forget(because: nil)
-        dependencies.store.origin = nil
-        origin = nil
+        await forget(because: nil, andAddress: true)
     }
 
     private func open(until ends: Date) {
@@ -742,11 +787,6 @@ final class AppModel {
         session = nil
     }
 
-    /// The app left the screen: the microphone closes and the loop ends.
-    func pauseVoice() {
-        voice?.stop()
-    }
-
     private func lock(_ notice: LockNotice?) {
         dropSession()
         lockNotice = notice
@@ -759,10 +799,13 @@ final class AppModel {
         await forget(because: reason)
     }
 
-    private func forget(because reason: EnrolmentLoss?) async {
-        await signingOut?()
+    /// This iPhone forgets first, whether or not the Mac can be reached. Only then does the gate hear
+    /// of it.
+    private func forget(because reason: EnrolmentLoss?, andAddress: Bool = false) async {
+        let gate = gateClient()
         dependencies.signer.deleteKey()
-        if let origin { _ = dependencies.forgetSession(origin) }
+        var cookies: [String: String] = [:]
+        if let origin { cookies = dependencies.forgetSession(origin) }
         turn += 1
         refusals = 0
         isReplacingKey = false
@@ -772,8 +815,13 @@ final class AppModel {
         dependencies.store.loss = reason
         loss = reason
         enrolmentFailure = nil
+        if andAddress {
+            dependencies.store.origin = nil
+            origin = nil
+        }
         dropSession()
         phase = .enrolment
+        if let gate { await signedOut?(gate, cookies) }
     }
 
     private func show(_ next: Phase) {

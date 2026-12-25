@@ -109,7 +109,13 @@ struct PushCoordinatorTests {
     private let system = FakePushSystem()
     private let refused = Counter()
     private let opened = Opened()
+    private let held = Held()
+    private let client: GateClient
     private let coordinator: PushCoordinator
+
+    /// Whether the session waits for the gate's word.
+    @MainActor
+    private final class Held { var isHeld = false }
 
     private init() throws {
         let origin = try #require(ServerOrigin(parsing: "https://eido.example.invalid:8443"))
@@ -117,8 +123,11 @@ struct PushCoordinatorTests {
         let system = system
         let refused = refused
         let opened = opened
+        let held = held
+        self.client = client
         coordinator = PushCoordinator(
-            gate: { client }, open: { opened.things.append($0) }, system: system, sessionRefused: { refused.increment() })
+            gate: { client }, open: { opened.things.append($0) }, system: system, sessionRefused: { refused.increment() },
+            isHeld: { held.isHeld })
     }
 
     private static let ready = Phase.ready(until: Date(timeIntervalSince1970: 4_000_000_000))
@@ -242,17 +251,18 @@ struct PushCoordinatorTests {
         #expect(t.system.registrations == 2)
     }
 
-    @Test("signing out asks the gate to drop this device's token, then stops push here")
+    @Test("signing out stops push here and asks the gate to drop this device's token with the old session's cookies")
     func signOut() async throws {
         let t = try Self()
         await t.coordinator.phaseChanged(Self.ready)
         await t.coordinator.tokenReceived(token(0x09))
-        await t.coordinator.signOut()
+        await t.coordinator.signOut(from: t.client, carrying: ["Cookie": "eido_gate_session=1"])
         #expect(t.gate.removals == 1)
         #expect(t.gate.tokens.isEmpty)
         let removal = try #require(t.gate.transport.requests.last)
         #expect(removal.url?.path == "/api/gate/push/apns/remove")
         #expect(removal.httpBody.map { String(decoding: $0, as: UTF8.self) } == "{}")
+        #expect(removal.value(forHTTPHeaderField: "Cookie") == "eido_gate_session=1")
         #expect(t.system.unregistrations == 1)
         #expect(t.system.clears == 1)
         await t.coordinator.tokenReceived(token(0x0A))
@@ -267,7 +277,7 @@ struct PushCoordinatorTests {
             await t.coordinator.phaseChanged(Self.ready)
             await t.coordinator.tokenReceived(token(0x0B))
             configure(t.gate)
-            await t.coordinator.signOut()
+            await t.coordinator.signOut(from: t.client, carrying: ["Cookie": "eido_gate_session=1"])
             #expect(t.gate.removals == 0)
             #expect(t.system.unregistrations == 1)
             #expect(t.system.clears == 1)
@@ -351,6 +361,22 @@ struct PushCoordinatorTests {
         #expect(t.gate.approvalReads == 0)
         await t.coordinator.phaseChanged(Self.ready)
         #expect(t.opened.things == [ThingRef(.waiting, ["intent": "intent-a"])])
+    }
+
+    @Test("a tap that brings the app back opens its card only after the gate said that the session runs")
+    func tapWhileHeld() async throws {
+        let t = try Self()
+        await t.coordinator.phaseChanged(Self.ready)
+        t.held.isHeld = true
+        await t.coordinator.tapped(try t.event(.connectorStopped))
+        await t.coordinator.sessionConfirmed()
+        #expect(t.opened.things.isEmpty)
+        t.held.isHeld = false
+        await t.coordinator.sessionConfirmed()
+        #expect(t.opened.things == [ThingRef(.connections)])
+        // Once.
+        await t.coordinator.sessionConfirmed()
+        #expect(t.opened.things.count == 1)
     }
 
     @Test("each other notification opens its own card: recovery, what eido did, and connections")

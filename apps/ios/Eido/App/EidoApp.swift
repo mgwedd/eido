@@ -11,10 +11,12 @@ struct EidoApp: App {
         let model = AppModel(dependencies: .live())
         let push = PushCoordinator(
             gate: { [weak model] in model?.gateClient() }, open: { [weak model] in model?.session?.chat.show($0) },
-            system: LivePushSystem(), sessionRefused: { [weak model] in await model?.refreshSession() })
+            system: LivePushSystem(), sessionRefused: { [weak model] in _ = await model?.refreshSession() },
+            isHeld: { [weak model] in model?.session?.awaitsGate == true })
         PushBridge.shared.coordinator = push
         PushBridge.shared.refreshWaiting = { [weak model] in await model?.session?.waiting.refresh() }
-        model.signingOut = { [weak push] in await push?.signOut() }
+        model.signedOut = { [weak push] gate, cookies in await push?.signOut(from: gate, carrying: cookies) }
+        model.sessionConfirmed = { [weak push] in await push?.sessionConfirmed() }
         _model = State(initialValue: model)
         _push = State(initialValue: push)
     }
@@ -34,12 +36,9 @@ struct EidoApp: App {
                     if phase == .active {
                         // Before the cover goes, so a session that ended meanwhile never shows.
                         model.lockIfEnded()
-                        Task {
-                            await model.refreshSession()
-                            model.session?.changed()
-                        }
+                        Task { await model.returned() }
                     }
-                    if phase == .background { model.pauseVoice() }
+                    if phase == .background { model.leftScreen() }
                 }
                 .alert(
                     push.notice?.title ?? "", isPresented: noticeShown, presenting: push.notice

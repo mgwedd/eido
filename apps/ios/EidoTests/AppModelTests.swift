@@ -513,7 +513,7 @@ struct AppModelTests {
         let voice = try #require(model.voice)
         await voice.start()
         #expect(t.recognizer.isRunning)
-        model.pauseVoice()
+        model.leftScreen()
         #expect(voice.state == .idle)
         #expect(!t.recognizer.isRunning)
         await voice.start()
@@ -644,29 +644,112 @@ struct AppModelTests {
         #expect(relaunched.loss == .keyLost)
     }
 
-    @Test("signing out removes this device's push token through the gate before the session cookie is dropped")
-    func signOutRemovesPushTokenFirst() async throws {
-        let t = try Self(enrolled: true, hasKey: false)
-        let transport = t.server.transport
-        let removalPath = "/api/gate/push/apns/remove"
-        let forgotAfterRemoval = Counter()
-        let model = AppModel(dependencies: AppDependencies(
-            transport: transport, signer: t.signer, store: t.store, now: { Date() },
-            forgetSession: { _ in
-                if transport.requests.contains(where: { $0.url?.path == removalPath }) { forgotAfterRemoval.increment() }
-                return [:]
-            },
-            makeRecognizer: { [recognizer = t.recognizer] in recognizer },
-            makeSynthesizer: { [synthesizer = t.synthesizer] in synthesizer }))
+    @Test("a removed iPhone forgets everything before the gate answers, and its push token goes with the old cookies")
+    func forgetsBeforeTheGateAnswers() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let system = FakePushSystem()
         let push = PushCoordinator(
-            gate: { [weak model] in model?.gateClient() }, open: { _ in },
-            system: FakePushSystem(), sessionRefused: {})
-        model.signingOut = { await push.signOut() }
+            gate: { [weak model] in model?.gateClient() }, open: { _ in }, system: system, sessionRefused: {},
+            isHeld: { false })
+        model.signedOut = { gate, cookies in await push.signOut(from: gate, carrying: cookies) }
         await model.start()
-        #expect(model.loss == .keyLost)
-        let removals = transport.requests.filter { $0.url?.path == removalPath }
-        #expect(removals.map { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } } == ["{}"])
-        #expect(forgotAfterRemoval.value == 1)
+        let removal = "/api/gate/push/apns/remove"
+        let gate = AsyncGate()
+        t.server.hold(removal, until: gate)
+        let forgetting = Task { await model.forgetDevice() }
+        #expect(await waitUntil { t.server.isHolding(removal) })
+        #expect(model.phase == .enrolment)
+        #expect(model.session == nil)
+        #expect(!t.signer.hasKey())
+        #expect(!t.store.isEnrolled)
+        #expect(t.store.origin == nil)
+        #expect(t.forgotten.value == 1)
+        #expect(system.unregistrations == 1)
+        gate.open()
+        await forgetting.value
+        let request = try #require(t.server.transport.requests.last)
+        #expect(request.url?.path == removal)
+        #expect(request.httpBody.map { String(decoding: $0, as: UTF8.self) } == "{}")
+        #expect(request.value(forHTTPHeaderField: "Cookie") == "eido_gate_session=1")
+        #expect(!request.httpShouldHandleCookies)
+    }
+
+    // MARK: Coming back
+
+    @Test("back from the background, a session is held and reads nothing until the gate says that it runs")
+    func heldUntilConfirmed() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let confirmed = Counter()
+        model.sessionConfirmed = { confirmed.increment() }
+        await model.start()
+        let session = try #require(model.session)
+        model.leftScreen()
+        #expect(session.awaitsGate)
+        t.server.configure(reachable: false)
+        let returning = Task { await model.returned(askingEvery: .milliseconds(5)) }
+        // It asks again by itself.
+        #expect(await waitUntil { t.server.count("/api/gate/passkey/status") >= 3 })
+        session.changed()
+        #expect(session.awaitsGate)
+        #expect(session.revision == 0)
+        #expect(confirmed.value == 0)
+        t.server.configure(reachable: true)
+        await returning.value
+        #expect(model.session === session)
+        #expect(!session.awaitsGate)
+        #expect(session.revision == 1)
+        #expect(confirmed.value == 1)
+    }
+
+    @Test("back from the background after the session ended or this iPhone was removed, nothing shows again")
+    func heldSessionEnded() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        let confirmed = Counter()
+        model.sessionConfirmed = { confirmed.increment() }
+        await model.start()
+        let session = try #require(model.session)
+        model.leftScreen()
+        t.server.configure(sessionEndsAt: .some(nil))
+        await model.returned()
+        #expect(model.phase == .locked)
+        #expect(model.lockNotice == .sessionEnded)
+        #expect(model.session == nil)
+        #expect(session.revision == 0)
+        #expect(confirmed.value == 0)
+    }
+
+    @Test("an answer from before the app left the screen does not show a held session")
+    func answerFromBefore() async throws {
+        let t = try Self(enrolled: true, hasKey: true); let model = t.appModel()
+        t.server.configure(sessionEndsAt: .some(Date().addingTimeInterval(3600)))
+        await model.start()
+        let gate = AsyncGate()
+        t.server.hold("/api/gate/passkey/status", until: gate)
+        let asking = Task { await model.refreshSession() }
+        #expect(await waitUntil { t.server.isHolding("/api/gate/passkey/status") })
+        model.leftScreen()
+        gate.open()
+        #expect(await asking.value == false)
+        #expect(model.session?.awaitsGate == true)
+    }
+
+    @Test("a recovery key that is put away after the app was in the background opens no session that ended meanwhile")
+    func savedAfterReturn() async throws {
+        let t = try Self(); let model = t.appModel()
+        await model.start()
+        await model.enrol(server: Self.address, code: Self.code)
+        #expect(model.phase == .recoveryKey("RK-TEST-0001"))
+        model.leftScreen()
+        await model.returned()
+        #expect(model.phase == .recoveryKey("RK-TEST-0001"))
+        t.server.configure(sessionEndsAt: .some(nil))
+        model.recoveryKeySaved()
+        #expect(model.session == nil)
+        #expect(await waitUntil { model.phase == .locked })
+        #expect(model.session == nil)
     }
 
     @Test("locking ends the gate's session, drops everything read, and forgets the cookies")
@@ -727,7 +810,7 @@ struct AppModelTests {
         #expect(await waitUntil { t.server.isHolding("/api/gate/passkey/status") })
         await model.lockNow()
         gate.open()
-        await asking.value
+        _ = await asking.value
         #expect(model.phase == .locked)
         #expect(model.session == nil)
     }
@@ -742,7 +825,7 @@ struct AppModelTests {
         #expect(await waitUntil { t.server.isHolding("/api/gate/passkey/status") })
         await model.unlock()
         gate.open()
-        await asking.value
+        _ = await asking.value
         #expect(model.session != nil)
     }
 

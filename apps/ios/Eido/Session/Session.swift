@@ -29,6 +29,9 @@ final class Session {
     let isDemo: Bool
     /// Bumped when something changed, so every card on screen reads again.
     private(set) var revision = 0
+    /// The app was in the background, and the gate has not said yet that the session still runs. Until
+    /// it does the session stays covered and its cards read nothing.
+    private(set) var awaitsGate = false
 
     /// Asks the gate whether the session still holds, after a request was turned away. True when it
     /// has ended and the app is back at the unlock screen.
@@ -71,8 +74,18 @@ final class Session {
         UpdateModel(api: gate.api, signer: signer, refused: refused, changed: { [weak self] in self?.changed() })
     }
 
-    /// Something was decided, undone or changed: what waits and every card on screen read again.
+    /// The app left the screen.
+    func hold() {
+        if !isDemo { awaitsGate = true }
+    }
+
+    /// The gate said that the session still runs.
+    func confirmed() { awaitsGate = false }
+
+    /// Something was decided, undone or changed: what waits and every card on screen read again. While
+    /// the gate's word is awaited they don't: they all read once it is there.
     func changed() {
+        guard !awaitsGate else { return }
         revision += 1
         Task { await waiting.refresh() }
     }
