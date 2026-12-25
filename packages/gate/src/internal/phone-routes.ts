@@ -669,6 +669,15 @@ export type PhoneOptions = {
   batchReplyMs?: number
 }
 
+const SIGN_IN_AGAIN = apiError(
+  401,
+  "unauthenticated",
+  "sign in with your passkey"
+)
+
+/** Thrown by a body whose sender's session ended before the last of it came. */
+class SessionEnded extends Error {}
+
 /**
  * The reply that refuses a request for want of its route's tier, or undefined when the request
  * may go on. `signed` routes need the session here and verify their own assertion.
@@ -682,9 +691,7 @@ export function tierRefusal(
   now: Clock
 ): Reply | undefined {
   if (tier === "public") return undefined
-  if (sessionExpiry(db, token, now) === undefined) {
-    return apiError(401, "unauthenticated", "sign in with your passkey")
-  }
+  if (sessionExpiry(db, token, now) === undefined) return SIGN_IN_AGAIN
   if (tier === "elevated" && !useElevation(db, elevations, token, path, now)) {
     return apiError(403, "step_up_required", "confirm with your passkey")
   }
@@ -744,25 +751,43 @@ export function phoneHandler(options: PhoneOptions): Handler {
       return apiError(429, "busy", "too many attempts; try again shortly")
     }
     const state = options.gate()
+    const { tier } = matched.route
+    const token = sessionToken(request.headers.cookie)
     const refusal = tierRefusal(
-      matched.route.tier,
+      tier,
       matched.route.path,
       state.db,
       elevations,
-      sessionToken(request.headers.cookie),
+      token,
       options.now
     )
     if (refusal !== undefined) return refusal
-    return route(
-      state,
-      request,
-      matched,
-      options.now,
-      elevations,
-      options.execute,
-      options.undo,
-      options.batchReplyMs
-    )
+    // A body can take its time to arrive, so the session is looked at again once it is here.
+    const body: GateRequest["body"] = async (limit) => {
+      const read = await request.body(limit)
+      if (
+        tier !== "public" &&
+        sessionExpiry(state.db, token, options.now) === undefined
+      ) {
+        throw new SessionEnded()
+      }
+      return read
+    }
+    try {
+      return await route(
+        state,
+        { ...request, body },
+        matched,
+        options.now,
+        elevations,
+        options.execute,
+        options.undo,
+        options.batchReplyMs
+      )
+    } catch (error) {
+      if (error instanceof SessionEnded) return SIGN_IN_AGAIN
+      throw error
+    }
   }
   return async (request) => {
     const reply = await answer(request)

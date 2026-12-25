@@ -147,6 +147,8 @@ type Options = {
   query?: URLSearchParams
   undo?: (id: string) => Promise<ExecutionResult>
   execute?: (id: string) => Promise<ExecutionResult>
+  /** Runs after the request is let in and before its body is here. */
+  whileSending?: () => void
 }
 
 async function call(
@@ -190,7 +192,10 @@ async function call(
       ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
       ...(method === "POST" && contentType !== null ? { contentType } : {}),
     },
-    body: () => Promise.resolve(body),
+    body: () => {
+      options.whileSending?.()
+      return Promise.resolve(body)
+    },
   }
   return handler(request)
 }
@@ -1714,6 +1719,18 @@ describe("phoneHandler: session", () => {
     expect((await call("GET", "/approvals", { cookie })).status).toBe(200)
     at = new Date(START.getTime() + 12 * HOUR)
     expect((await call("GET", "/approvals", { cookie })).status).toBe(401)
+  })
+
+  it("answers 401 when the passkey is revoked while the body is on its way", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    const narrow = (whileSending?: () => void) =>
+      call("POST", "/control/narrow", { cookie, body: {}, whileSending })
+    expect((await narrow()).status).toBe(400)
+    const late = await narrow(() => {
+      revokeCredential(s.db, "admin", auth.credentialId)
+    })
+    expect(late.status).toBe(401)
   })
 
   it("refuses a login signed over a challenge it did not issue", async () => {
