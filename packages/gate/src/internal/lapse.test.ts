@@ -27,6 +27,7 @@ import {
   intentHistory,
   intentStatus,
   lapsedIntent,
+  pendingByKind,
   pendingIntents,
   propose,
   remoteIntentStatus,
@@ -318,9 +319,77 @@ describe("invariant: a status never says when an event begins that the owner may
     expect(
       remoteIntentStatus(s.db, id, "claude", undefined, () => true)
     ).toEqual({ state: "lapsed" })
-    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
-      state: "rejected",
+    // As if it still waited, until the days of one whose event had begun before are over.
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
+    wait(14 * DAY - 5 * HOUR - 1)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "pending" })
+    wait(1)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
+  })
+
+  it("says the same of a change to an event that is further off than its days last", () => {
+    openRules(s.db, 1)
+    const id = waiting(sample("calendar.delete"), {
+      party: "claude",
+      eventStart: from(20 * DAY),
     })
+    for (const [days, state] of [
+      [19, "pending"],
+      [1, "pending"],
+      [7, "pending"],
+      [1, "lapsed"],
+    ] as const) {
+      wait(days * DAY)
+      expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state })
+    }
+  })
+
+  it("says that one the owner approved goes on, for as long as their yes would have counted", () => {
+    openRules(s.db, 1)
+    const id = waiting(sample("calendar.delete"), {
+      party: "claude",
+      eventStart: from(5 * HOUR),
+    })
+    wait(HOUR)
+    decidePending(s.db, id, "approved", "approver")
+    wait(4 * HOUR)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({
+      state: "approved",
+    })
+    expect(stateOf(id)).toBe("failed")
+    wait(20 * HOUR)
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "lapsed" })
+  })
+
+  it("counts it as waiting, and finds it when the same is asked for again, all that time", () => {
+    openRules(s.db, 1, { hide: ["when"] })
+    const intent = sample("calendar.delete")
+    const ask = () =>
+      propose(s.db, s.policy, {
+        intent: { kind: intent.kind, args: intent.args },
+        origin: "reactive",
+        party: "claude",
+        rationale: "",
+        eventStart: new Date(Date.now() + 5 * HOUR).toISOString(),
+      })
+    const count = (when: boolean) =>
+      pendingByKind(s.db, Date.now(), "claude", () => ({ count: true, when }))
+    const first = ask()
+    if (!first.ok) throw new Error(first.code)
+    wait(5 * HOUR)
+    expireAllLapsed(s.db, Date.now())
+    expect(count(true)).toEqual([])
+    expect(count(false)).toEqual([
+      { kind: "calendar.delete", count: 1, oldestAt: null },
+    ])
+    expect(ask()).toMatchObject({
+      intentId: first.intentId,
+      duplicate: true,
+      state: "pending",
+    })
+    wait(14 * DAY - 5 * HOUR)
+    expect(count(false)).toEqual([])
+    expect(ask()).not.toHaveProperty("duplicate")
   })
 
   it("tells the time of an event it proposed itself, until the owner changed it", () => {

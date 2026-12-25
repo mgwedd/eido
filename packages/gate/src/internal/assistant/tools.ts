@@ -1740,7 +1740,12 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     run: (args, context) => {
       onlyKeys(args, [])
       expireAllLapsed(context.db, context.now())
-      const pending = pendingByKind(context.db, toldBy(context))
+      const pending = pendingByKind(
+        context.db,
+        context.now(),
+        context.party,
+        toldBy(context)
+      )
       return Promise.resolve({
         outcome: "ok",
         value: {
