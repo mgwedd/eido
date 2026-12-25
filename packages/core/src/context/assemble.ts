@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import type { TitledText } from "../access/text"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
 import { fence, plainContent, toMaterial } from "../inference/fence"
@@ -206,23 +207,30 @@ function addresses(db: DatabaseSync, sha256: string, role: string): string[] {
 
 /** What a reader outside the Mac may have of a document (ADR 0023). */
 export interface EntryView {
-  /** The text or title without what is hidden from this reader. */
-  text: (text: string) => string
-  /** The body as this reader may have it, where that is less than `text` of it. */
-  body?: string
-  /** Whether the reader may know who it is from, and when. */
-  people: boolean
+  /** The title and the text as this reader may have them. */
+  item: (item: TitledText) => TitledText
+  /** Who it is from or to, as this reader may have it: nothing where people are hidden. */
+  person: (who: string) => string
+  /** Whether the reader may know when it was. */
   when: boolean
 }
+
+/** These people as a reader may have them, without those it gets nothing of. */
+export const peopleFor = (
+  view: EntryView | undefined,
+  people: readonly string[]
+): string[] =>
+  view === undefined
+    ? [...people]
+    : people.map(view.person).filter((who) => who !== "")
 
 /** The member's text as the model and the owner read it: compacted, then normalized. */
 function memberBody(db: DatabaseSync, doc: Doc, view?: EntryView): string {
   if (doc.attachmentOf !== undefined)
     return `${doc.title} | ${doc.occurredAt}\n${doc.body}`
-  const people = view?.people !== false
   return compactMessage({
-    from: people ? addresses(db, doc.sha256, "from").join(", ") : "",
-    to: people ? addresses(db, doc.sha256, "to") : [],
+    from: peopleFor(view, addresses(db, doc.sha256, "from")).join(", "),
+    to: peopleFor(view, addresses(db, doc.sha256, "to")),
     date: doc.occurredAt,
     subject: doc.title,
     body: doc.body,
@@ -247,8 +255,8 @@ function messageEntry(
   tag: string,
   view?: EntryView
 ): PackBlock {
-  const from =
-    view?.people === false ? undefined : messageSender(db, doc.sha256)
+  const sender = messageSender(db, doc.sha256)
+  const [from] = peopleFor(view, sender === undefined ? [] : [sender])
   return {
     tag,
     label: doc.source,
@@ -319,14 +327,15 @@ export function packEntry(
     .get(sha256)
   if (row === undefined) throw new Error("a pack entry is not in the index")
   const doc = toDoc(row)
+  const shown = view?.item({ title: doc.title, text: doc.body })
   const entry = entryFor(
     db,
-    view === undefined
+    view === undefined || shown === undefined
       ? doc
       : {
           ...doc,
-          title: view.text(doc.title),
-          body: view.body ?? view.text(doc.body),
+          title: shown.title,
+          body: shown.text,
           occurredAt: view.when ? doc.occurredAt : "",
         },
     tag,

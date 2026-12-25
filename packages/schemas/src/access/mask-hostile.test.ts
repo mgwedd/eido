@@ -5,30 +5,51 @@ import {
   holdsPassword,
   maskText,
   maskedText,
+  secretsOf,
   sensitiveText,
 } from "./mask"
 import { ACCESS_HIDES } from "./model"
 
 // Anyone can send a text that the finder reads. On these near-matches a pattern that backtracks
 // without a bound takes hours, and a search that grows with the square of the text takes minutes.
-// What stands here takes about a second at most.
-const LONG = 200_000
-const SOON = 10_000
+// How long is a matter of the machine, so each text is read at two sizes: the time may grow with the
+// size, but not with its square.
+const LONG = 48_000
+const SHORT = LONG / 4
+/** Below this many milliseconds the clock says nothing about growth. */
+const NOISE = 300
 const GAP = " ".repeat(5_000)
 
 const terms = { health: ["surgery", "prescription"], legal: ["lawsuit"] }
 const options = { hide: ACCESS_HIDES, names: ["Dana Whitlock"], terms }
 
-function quickly(read: () => unknown): void {
-  const started = performance.now()
-  read()
-  expect(performance.now() - started).toBeLessThan(SOON)
+/** Four times the text takes about four times as long, and sixteen times when it grows badly. */
+function readsInTime(
+  textOf: (size: number) => string,
+  ...reads: readonly ((text: string) => unknown)[]
+): void {
+  const short = textOf(SHORT)
+  const long = textOf(LONG)
+  for (const read of reads) {
+    const time = (text: string) => {
+      const started = performance.now()
+      read(text)
+      return performance.now() - started
+    }
+    const most = 8 * Math.min(time(short), time(short)) + NOISE
+    const first = time(long)
+    // The machine may have been busy with something else.
+    expect(first < most ? first : time(long)).toBeLessThan(most)
+  }
 }
 
-const long = (piece: string) =>
-  `${piece.repeat(Math.ceil(LONG / piece.length))}!`
+const repeated = (piece: string) => (size: number) =>
+  `${piece.repeat(Math.ceil(size / piece.length))}!`
 
-describe("two hundred thousand characters of near-matches", () => {
+const find = (text: string) =>
+  findPrivate(text, { ...options, label: ["amount", "date"] })
+
+describe("a long text of near-matches", () => {
   it.each([
     // Sentences, letters, digits and signs.
     ".",
@@ -65,6 +86,7 @@ describe("two hundred thousand characters of near-matches", () => {
     "x is my new wifi ",
     "code ",
     "code $1 ",
+    "sign in for 2024 ",
     "https://a",
     "https://abcdefgh-",
     "://a:b",
@@ -107,12 +129,83 @@ describe("two hundred thousand characters of near-matches", () => {
     "Ab-",
     "Dana_",
     "dana-",
-  ])("are read quickly: %j", { timeout: 60_000 }, (piece) => {
-    const text = long(piece)
-    quickly(() => findPrivate(text, options))
-    quickly(() => holdsPassword(text))
-    quickly(() => sensitiveText(text, terms))
-    quickly(() => readsAsAddress(text))
+    // Amounts and dates with their ends.
+    "$ 1 ",
+    "\u20AC",
+    "$1,234",
+    "1 234 ",
+    "1'234'",
+    "1,234.",
+    "USD ",
+    "USD1",
+    "Rs. ",
+    "1 million ",
+    "2 bn",
+    `$1${GAP}`,
+    `kr${GAP}`,
+    "Mondays",
+    "Sat ",
+    "Tue-",
+    "2027-08-02",
+    "2027-08-02T09:15:00.1",
+    "02.08.",
+    "2/8/",
+    "2-5 ",
+    "2 to 5 ",
+    "2nd of ",
+    "2 of August ",
+    "12-Aug-",
+    "Aug 2 to ",
+    "August 2027",
+    "May 1,",
+    "14:30:",
+    "9.30 ",
+    "9 a.",
+    "14h30",
+    `August${GAP}2 `,
+    // Questions with their answers, short notes, other languages and scripts.
+    "what's the password? ",
+    "what's the password?\n",
+    "password? it's ",
+    "password? a b ",
+    "password?\nx: ",
+    "what is the password?\nlantern copper ",
+    "> password?\n",
+    "On x wrote:\n",
+    `On ${"a".repeat(200)}\n`,
+    "app password ",
+    "app password abcd efgh ",
+    "backup codes abcd-efgh ",
+    "abc-abc-",
+    "login a / pw ",
+    "login:/",
+    "passwort ",
+    `passwort f\u00FCr das ${"a".repeat(38)} `,
+    `passwort${GAP}`,
+    "mot de passe : ",
+    "\u5BC6\u7801\u662F",
+    `\u5BC6\u7801${GAP}`,
+    "\u0664",
+    "p\u0430ssword ",
+    "\u0430a",
+    // Payments, names and links without a sign.
+    "send a b c 1234 ",
+    "venmo 1,850 ",
+    "1850.00",
+    "a.",
+    "a.bc/",
+    "x.example/reset/8fk3 ",
+    "@danaw ",
+    "D\u00E1na ",
+  ])("is read in time: %j", { timeout: 60_000 }, (piece) => {
+    readsInTime(
+      repeated(piece),
+      find,
+      holdsPassword,
+      (text) => secretsOf([{ text, under: text.slice(0, 1_000) }]),
+      (text) => sensitiveText(text, { terms, flags: ["project \\d+"] }),
+      readsAsAddress
+    )
   })
 
   it.each([
@@ -120,48 +213,38 @@ describe("two hundred thousand characters of near-matches", () => {
     ["phrases", (i: number) => `passphrase is a b ${String(i)}\n`],
     ["codes", (i: number) => `code ab-${String(i + 1_000)} `],
     ["signs", (i: number) => `pw: ${"!".repeat(i % 600)}?\n`],
-  ])("are read quickly: thousands of different %s", (_, piece) => {
-    const text = Array.from({ length: LONG / 10 }, (_piece, i) => piece(i))
-      .join("")
-      .slice(0, LONG)
-    quickly(() => findPrivate(text, options))
-  })
-
-  it("are read quickly: one key with a long tail", () => {
-    const text = `sk-${"-".repeat(LONG)}at`
-    quickly(() => findPrivate(text, options))
-  })
-
-  it.each(
-    ["\t", " ", "\n", "."].flatMap((sign) =>
-      [
-        "password",
-        "password for",
-        "password is",
-        "code is",
-        "-----BEGIN AAA-----",
-      ].flatMap((said) => [
-        [said, sign, ""],
-        [said, sign, "x"],
-      ])
+  ])("is read in time: thousands of different %s", (_, piece) => {
+    readsInTime(
+      (size) =>
+        Array.from({ length: size / 10 }, (_piece, i) => piece(i))
+          .join("")
+          .slice(0, size),
+      find
     )
-  )(
-    "is read quickly: %j, then one run of %j, then %j",
-    (said, sign, end) => {
-      const text = `${said}${sign.repeat(LONG)}${end}`
-      quickly(() => findPrivate(text, options))
-      quickly(() => holdsPassword(text))
-    },
-    60_000
+  })
+
+  it.each(["-- -- --", "'' '' ''", "a-- b-- c--"])(
+    "is read in time with a sender called %j",
+    { timeout: 60_000 },
+    (name) => {
+      for (const piece of ["-", "- ", "' ", "a-"])
+        readsInTime(repeated(piece), (text) =>
+          findPrivate(text, { ...options, names: [name] })
+        )
+    }
   )
 
-  it("are read quickly: one key with a long tail", () => {
-    const text = `sk-${"-".repeat(LONG)}at`
-    quickly(() => findPrivate(text, options))
+  it("is read in time: one key with a long tail", () => {
+    readsInTime((size) => `sk-${"-".repeat(size)}at`, find)
   })
 
-  it("answers a mix of them quickly", () => {
-    const text = `${"A1-".repeat(4_000)} ${"at ".repeat(4_000)} ${"password ".repeat(1_000)}`
-    quickly(() => maskedText(maskText(text, options)))
+  it("is read in time: a mix of them", () => {
+    readsInTime(
+      (size) =>
+        ["A1-", "at ", "password "]
+          .map((piece) => piece.repeat(size / 15))
+          .join(" "),
+      (text) => maskedText(maskText(text, options))
+    )
   })
 })

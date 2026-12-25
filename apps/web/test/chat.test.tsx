@@ -9,6 +9,7 @@ import { clearUserCaches } from "../lib/clear-user-caches"
 import { readOpenCards } from "../lib/open-cards"
 import { withAskThreads } from "./ask-threads-stub"
 import { answered, chatReply } from "./fixtures/ask"
+import { listOf, rentalListed } from "./fixtures/ask-threads"
 import { needsCalendarReply, proposedOne } from "./fixtures/proposals"
 import { queued } from "./fixtures/queue"
 import { heard } from "./fake-things"
@@ -29,14 +30,16 @@ beforeEach(() => {
   asks = vi.fn<typeof fetch>(() => Promise.resolve(Response.json(answered)))
   vi.stubGlobal(
     "fetch",
-    withAskThreads((input, init) =>
-      input === "/api/gate/approvals"
-        ? Promise.resolve(Response.json({ intents: queued }))
-        : input === "/api/gate/access"
-          ? Promise.resolve(new Response(null, { status: 503 }))
-          : typeof input === "string" && input.startsWith("/api/core/mail/")
-            ? Promise.resolve(Response.json({ signals: [] }))
-            : asks(input, init)
+    withAskThreads(
+      (input, init) =>
+        input === "/api/gate/approvals"
+          ? Promise.resolve(Response.json({ intents: queued }))
+          : input === "/api/gate/access"
+            ? Promise.resolve(new Response(null, { status: 503 }))
+            : typeof input === "string" && input.startsWith("/api/core/mail/")
+              ? Promise.resolve(Response.json({ signals: [] }))
+              : asks(input, init),
+      { list: listOf(rentalListed) }
     )
   )
   container = document.createElement("div")
@@ -160,14 +163,18 @@ describe("opening things", () => {
     expect(document.activeElement).toBe(card("waiting"))
   })
 
-  test("the count of what waits is in the header and on its chip", async () => {
-    await mount()
-    expect(button("1 waiting for you").textContent).toBe("1")
-    expect(
-      document.querySelector('[aria-label="Shortcuts"]')?.textContent
-    ).toContain("Waiting for you1")
-    await press("1 waiting for you")
-    expect(cards()).toEqual(["day", "waiting"])
+  test("the count of what waits stands on its shortcut, also when no card says it", async () => {
+    await mount("/?open=bills")
+    expect(cards()).toEqual(["bills"])
+    expect(document.querySelector("header")?.textContent).not.toMatch(/\d/)
+    const shortcut = document.querySelector(
+      '[aria-label="Shortcuts"] [aria-label="Waiting for you, 1"]'
+    )
+    expect(shortcut?.textContent).toBe("Waiting for you1")
+    await settle(() =>
+      shortcut?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    )
+    expect(cards()).toEqual(["bills", "waiting"])
   })
 
   test("the same thing again folds the older card into one line that opens it", async () => {
@@ -207,13 +214,17 @@ describe("opening things", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     await mount()
     await chip("Bills and dates")
+    button("day break").focus()
     await press("day break")
+    await settle(() => {})
+    // The pressed button went with the card, so what stands there now has the keyboard.
+    expect(document.activeElement).toBe(button("Retry"))
     expect(card("day").querySelector('[role="alert"]')?.textContent).toBe(
       "This card stopped working."
     )
     expect(card("bills").textContent).toContain("bills {}")
     expect(box().disabled).toBe(false)
-    await press("Try again")
+    await press("Retry")
     expect(card("day").textContent).toContain("day {}")
   })
 })
@@ -267,9 +278,7 @@ describe("a request that core needs a choice for", () => {
       .mockResolvedValueOnce(Response.json(proposedOne))
     await mount()
     await send("Lunch with Cleo on Friday")
-    expect(container.textContent).toContain(
-      "Which calendar should this event go on?"
-    )
+    expect(container.textContent).toContain("Which calendar?")
     expect(container.textContent).not.toContain("Nothing was proposed")
     act(() => box().focus())
     await press("Work")
@@ -300,7 +309,7 @@ describe("a request that core needs a choice for", () => {
     expect(document.activeElement).toBe(box())
   })
 
-  test("a change that reached the gate before Cancel is shown, and its words leave the box", async () => {
+  test("a change that reached the gate before Stop is shown, and its words leave the box", async () => {
     let answer: (response: Response) => void = () => undefined
     asks.mockReturnValueOnce(
       new Promise<Response>((resolve) => {
@@ -309,7 +318,7 @@ describe("a request that core needs a choice for", () => {
     )
     await mount()
     await send("Remind me to buy paper")
-    await press("Cancel")
+    await press("Stop")
     expect(box().value).toBe("Remind me to buy paper")
     expect(cards()).toEqual(["day"])
     await act(async () => {
@@ -357,6 +366,131 @@ describe("a request that core needs a choice for", () => {
   })
 })
 
+const proposing = {
+  ...answered,
+  route: "propose",
+  followUps: [],
+  citations: [],
+  proposalResult: proposedOne,
+}
+const field = (kind: string) => {
+  const found = card(kind).querySelector("input")
+  if (!found) throw new Error(`No field in ${kind}`)
+  return found
+}
+
+describe("a card that comes while the owner is in another", () => {
+  const FURTHER = "Waiting for you, further down"
+  const further = () =>
+    [...document.querySelectorAll("button")].filter(
+      ({ textContent }) => textContent === FURTHER
+    )
+
+  test("is announced near the box, and the way to it is one press", async () => {
+    let answer: (response: Response) => void = () => undefined
+    asks.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    await mount("/?open=bills")
+    await send("Remind me to buy paper")
+    act(() => field("bills").focus())
+    const scrolled = vi.spyOn(Element.prototype, "scrollTo")
+    await settle(() => answer(Response.json(proposing)))
+    await settle(() => undefined)
+    expect(cards()).toEqual(["bills", "waiting"])
+    expect(document.activeElement).toBe(field("bills"))
+    expect(scrolled).not.toHaveBeenCalled()
+    expect(further()[0]?.closest('[role="status"]')).not.toBeNull()
+
+    await press(FURTHER)
+    expect(document.activeElement).toBe(card("waiting"))
+    expect(further()).toEqual([])
+  })
+
+  test("is simply shown when the owner was in the box", async () => {
+    asks.mockResolvedValueOnce(Response.json(proposing))
+    await mount("/?open=bills")
+    act(() => field("bills").focus())
+    act(() => box().focus())
+    await send("Remind me to buy paper")
+    expect(cards()).toEqual(["bills", "waiting"])
+    expect(further()).toEqual([])
+  })
+})
+
+describe("something not saved in a card", () => {
+  const edit = async () => {
+    await mount("/?open=bills&status=open")
+    await press("bills edit")
+    await write(field("bills"), "half a change")
+  }
+
+  test("outlives other cards of its kind, and asking for it brings it back", async () => {
+    await edit()
+    await chip("My day")
+    await press("bills all")
+    await settle(() => button("Close full size").click())
+    await chip("Bills and dates")
+    expect(cards()).toEqual(["day", "bills"])
+    expect(field("bills").value).toBe("half a change")
+    expect(document.activeElement).toBe(card("bills"))
+    // Saved, it folds like any other.
+    await press("bills save")
+    await chip("My day")
+    await chip("Bills and dates")
+    expect(field("bills").value).toBe("")
+  })
+
+  test("is asked about before another conversation opens, and before the page goes", async () => {
+    const leaves = () => {
+      const event = new Event("beforeunload", { cancelable: true })
+      window.dispatchEvent(event)
+      return !event.defaultPrevented
+    }
+    await edit()
+    expect(leaves()).toBe(false)
+    const link = document.createElement("a")
+    link.href = "/?thread=conv-rental"
+    const go = async () => {
+      card("bills").append(link)
+      await settle(() => link.click())
+    }
+    const asking = () => document.querySelector('[role="alertdialog"]')
+    await go()
+    expect(asking()?.textContent).toContain(
+      "What you changed in Bills and dates is not saved."
+    )
+    await press("Stay")
+    expect(field("bills").value).toBe("half a change")
+    await go()
+    await press("Leave")
+    expect(cards()).toEqual([])
+    expect(container.textContent).toContain("Rental taxes")
+    expect(leaves()).toBe(true)
+  })
+})
+
+describe("a session that ends under a question", () => {
+  test("keeps its words, the conversation and the card for after signing in", async () => {
+    const away = vi
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => undefined)
+    await mount("/?thread=conv-rental&open=bills&status=open")
+    expect(cards()).toEqual(["bills"])
+    expect(container.textContent).toContain("Rental taxes")
+    asks.mockResolvedValueOnce(new Response(null, { status: 401 }))
+    await send("What did the roofer charge?")
+    expect(away).toHaveBeenCalledTimes(1)
+    const unlock = new URL(String(away.mock.calls[0]?.[0]), "http://e.invalid")
+    expect(unlock.pathname).toBe("/unlock")
+
+    // The unlock page, for a session that ran out in this tab.
+    clearUserCaches({ keepWork: true })
+    await reload(unlock.searchParams.get("next") ?? "")
+    expect(box().value).toBe("What did the roofer charge?")
+    expect(container.textContent).toContain("Rental taxes")
+    expect(card("bills").textContent).toContain('bills {"status":"open"}')
+  })
+})
+
 describe("what the search found", () => {
   const LEASE = "a".repeat(64)
   const MAIL = "b".repeat(64)
@@ -400,7 +534,7 @@ describe("what the search found", () => {
     ])
     await event("delta", { text: "In March" })
     expect(
-      container.querySelector('[aria-label="Eido\'s answer so far"]')
+      container.querySelector('[aria-label="eido\'s answer so far"]')
         ?.textContent
     ).toBe("In March")
     await settle(() =>
@@ -540,6 +674,36 @@ describe("full size", () => {
     expect(cards()).toEqual(["bills", "document"])
   })
 
+  test("one of a list opened at full size leads back to the list, with what was typed in it", async () => {
+    await mount("/?open=bills")
+    await press("bills all")
+    await write(
+      card("bills").querySelector("input") as HTMLInputElement,
+      "half typed"
+    )
+    const shown = () => layer()?.querySelector("[data-testid] p")?.textContent
+    await press("bills one", layer() ?? document)
+    expect(shown()).toBe('bills {"entity":"9"}')
+    await back()
+    expect(shown()).toBe("bills {}")
+    expect(layer()?.querySelector("input")?.value).toBe("half typed")
+    await back()
+    expect(layer()).toBeNull()
+    // The chat is as it was: the list, and not the one opened from it.
+    expect(cards()).toEqual(["bills"])
+    expect(card("bills").textContent).toContain("bills {}")
+  })
+
+  test("a reload at full size still leads back to the list", async () => {
+    await mount("/?open=bills&full=1")
+    await press("bills one")
+    act(() => root.unmount())
+    root = createRoot(container)
+    await settle(() => root.render(<AskView />))
+    await back()
+    expect(layer()?.textContent).toContain("bills {}")
+  })
+
   test("Close and Esc close it, but not while a prompt is over it", async () => {
     await mount("/?open=bills&full=1")
     const prompt = document.createElement("div")
@@ -618,7 +782,7 @@ test("where core says a change is made is a link to its card, and no other addre
   )
   await mount()
   await send("Change my recovery code")
-  const reply = container.querySelector('[aria-label="Eido\'s answer"]')
+  const reply = container.querySelector('[aria-label="eido\'s answer"]')
   expect(reply?.textContent).toBe(
     "Do it at Recovery (Open). Not at (/?open=nonsense) or (/?open=waiting&intent=1)."
   )
@@ -736,6 +900,7 @@ describe("Everything", () => {
       "Documents",
       "Collections",
       "Ask eido: documents",
+      "Search documents: documents",
       "Search past chats: documents",
     ])
     expect(selected()).toBe("Documents")
@@ -760,6 +925,21 @@ describe("Everything", () => {
     expect(asks).toHaveBeenCalledOnce()
     expect(asks.mock.calls[0]?.[1]?.body).toContain('"question":"bills"')
     expect(cards()).toEqual(["day"])
+  })
+
+  test("looks for what is typed in the documents", async () => {
+    await mount()
+    await key("k", { ctrlKey: true })
+    await write(field(), "boiler")
+    expect(options()).toEqual([
+      "Ask eido: boiler",
+      "Search documents: boiler",
+      "Search past chats: boiler",
+    ])
+    await settle(() =>
+      document.querySelector<HTMLElement>("#everything-documents")?.click()
+    )
+    expect(card("documents").textContent).toContain('documents {"q":"boiler"}')
   })
 
   test("while a question runs, another waits in the box", async () => {

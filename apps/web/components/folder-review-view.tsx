@@ -1,6 +1,6 @@
 "use client"
 
-import { Link2, TriangleAlert, WifiOff } from "lucide-react"
+import { Link2, TriangleAlert } from "lucide-react"
 import * as React from "react"
 
 import type {
@@ -22,9 +22,10 @@ import {
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { closeSetting, outcomeMessage } from "@/lib/ask-settings"
 import { changeStrength } from "@/lib/narrow"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
   useAuthenticatorLabel,
@@ -32,7 +33,6 @@ import {
 } from "@/lib/authenticator"
 import {
   browserFileRootsDevice,
-  challengeCode,
   FILE_ROOTS_MESSAGES,
   identity,
   onlyThese,
@@ -59,18 +59,10 @@ type FolderReviewState =
   | { status: "review"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "waiting"; folders: PreparedFolders; strength: AccessConfirm }
   | { status: "cancelled" }
-  | { status: "failed"; message: string; unreachable: boolean }
-
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
-
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`
+  | { status: "failed"; message: string }
 
 /**
- * Reads the list the editor kept, or the signed one, asks the host to identify each folder again,
+ * Reads the list the editor kept, or the signed one, asks the Mac to identify each folder again,
  * then signs on request.
  */
 function useFolderReview(
@@ -100,7 +92,7 @@ function useFolderReview(
         return void settle({ status: "empty", edited })
       const signed = await loadFileRoots(controller.signal)
       if (controller.signal.aborted) return undefined
-      if (signed.status === "unauthenticated") return void toUnlock()
+      if (signed.status === "unauthenticated") return void goToUnlock()
       if (draft !== undefined)
         // Without the list in force the change counts as one that opens something.
         return signed.status === "ready"
@@ -110,13 +102,11 @@ function useFolderReview(
         return void settle({
           status: "failed",
           message: FILE_ROOTS_MESSAGES.unreachable,
-          unreachable: true,
         })
       if (signed.status === "error")
         return void settle({
           status: "failed",
           message: FOLDERS_READ_FAILED,
-          unreachable: false,
         })
       if (signed.value.roots.length === 0)
         return void settle({ status: "empty", edited })
@@ -138,12 +128,11 @@ function useFolderReview(
             prepared.value.prepared.roots
           ),
         })
-      else if (prepared.expired) toUnlock()
+      else if (prepared.expired) goToUnlock()
       else
         settle({
           status: "failed",
           message: prepared.message,
-          unreachable: prepared.unreachable,
         })
     })()
     return () => controller.abort()
@@ -169,12 +158,11 @@ function useFolderReview(
             saved()
           } else if (outcome.status === "opens")
             setState({ status: "review", folders, strength: "passkey" })
-          else if (outcome.status === "expired") toUnlock()
+          else if (outcome.status === "expired") goToUnlock()
           else
             setState({
               status: "failed",
               message: outcomeMessage(outcome).text,
-              unreachable: outcome.status === "unreachable",
             })
         }
       )
@@ -187,13 +175,12 @@ function useFolderReview(
     ).then((outcome) => {
       if (outcome.ok) {
         saved()
-      } else if (outcome.expired) toUnlock()
+      } else if (outcome.expired) goToUnlock()
       else if ("cancelled" in outcome) setState({ status: "cancelled" })
       else
         setState({
           status: "failed",
           message: outcome.message,
-          unreachable: outcome.unreachable,
         })
     })
   }, [state, onSaved, device])
@@ -212,7 +199,7 @@ function LinkChip() {
   return (
     <Badge variant="outline" className="gap-1 border-wait text-wait">
       <Link2 aria-hidden className="size-3" />
-      Resolved through a link
+      Through a link
     </Badge>
   )
 }
@@ -224,16 +211,12 @@ function LinkBanner({ folders }: { folders: readonly ReviewFolder[] }) {
     <Alert role="status" className="border-wait text-wait">
       <TriangleAlert aria-hidden />
       <AlertTitle>
-        {plural(linked.length, "folder", "folders")} resolved to a different
-        place.
+        {linked.length === 1
+          ? `${linked[0]?.id ?? ""} is a link to another place.`
+          : `${String(linked.length)} folders are links to other places.`}
       </AlertTitle>
       <AlertDescription className="text-current/90">
-        {linked.map((folder) => (
-          <span key={folder.id} className="block break-all">
-            {folder.id} points through a link to {folder.root.path}.
-          </span>
-        ))}
-        <span className="block">Sign only if that is the folder you mean.</span>
+        Sign only if the place on the Mac is the one you mean.
       </AlertDescription>
     </Alert>
   )
@@ -272,8 +255,8 @@ function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
           <dl className="flex flex-col gap-2">
             {resolvedThroughLink(folder) ? (
               <>
-                <Field term="Requested">{folder.requested}</Field>
-                <Field term="On the host" changed>
+                <Field term="Asked for">{folder.requested}</Field>
+                <Field term="On the Mac" changed>
                   {folder.root.path}
                 </Field>
               </>
@@ -281,7 +264,7 @@ function FolderCards({ folders }: { folders: readonly ReviewFolder[] }) {
               <Field term="Folder">{folder.root.path}</Field>
             )}
             <Field term="Identity">{identity(folder.root)}</Field>
-            <Field term="Trash">{trashPath(folder.root)}</Field>
+            <Field term="eido trash">{trashPath(folder.root)}</Field>
           </dl>
         </li>
       ))}
@@ -296,11 +279,11 @@ function FolderTable({ folders }: { folders: readonly ReviewFolder[] }) {
       <Table className="[&_td]:align-top [&_td]:whitespace-normal">
         <TableHeader>
           <TableRow>
-            <TableHead>Id</TableHead>
-            {linked ? <TableHead>Requested</TableHead> : null}
-            <TableHead>{linked ? "On the host" : "Folder"}</TableHead>
+            <TableHead>Name</TableHead>
+            {linked ? <TableHead>Asked for</TableHead> : null}
+            <TableHead>{linked ? "On the Mac" : "Folder"}</TableHead>
             <TableHead>Identity</TableHead>
-            <TableHead>Eido Trash</TableHead>
+            <TableHead>eido trash</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -353,7 +336,7 @@ function FolderReviewBody({
     case "preparing":
       return (
         <p role="status" className="text-sm text-muted-foreground">
-          Asking the host to identify each folder…
+          Checking the folders on the Mac…
         </p>
       )
     case "empty":
@@ -361,27 +344,20 @@ function FolderReviewBody({
         <p role="status" className="text-sm text-muted-foreground">
           {state.edited
             ? "There is no change to review."
-            : "No allowed folders are signed."}
+            : "No folders are allowed yet."}
         </p>
       )
     case "cancelled":
       return (
         <p role="status" className="text-sm">
-          Not signed. The allowed folders are unchanged.
+          Not signed. Nothing changed.
         </p>
       )
     case "failed":
-      return (
-        <p role="alert" className="flex items-center gap-2 text-sm">
-          {state.unreachable ? (
-            <WifiOff aria-hidden className="size-4 shrink-0" />
-          ) : null}
-          {state.message}
-        </p>
-      )
+      return <ProblemLine>{state.message}</ProblemLine>
     case "review":
     case "waiting": {
-      const { folders, challenge } = state.folders
+      const { folders } = state.folders
       const waiting = state.status === "waiting"
       const tap = state.strength === "tap"
       return (
@@ -397,31 +373,23 @@ function FolderReviewBody({
           <LinkBanner folders={folders} />
           <FolderCards folders={folders} />
           <FolderTable folders={folders} />
-          <div className="flex flex-col gap-3 border-t pt-4">
-            {tap ? null : (
-              <p className="text-sm">
-                <span className="text-muted-foreground">Challenge · </span>
-                <span className="font-mono">{challengeCode(challenge)}</span>
-              </p>
-            )}
-            <div className="flex flex-col-reverse gap-2 @md:flex-row @md:justify-end">
-              <Button
-                variant="ghost"
-                className="min-h-11"
-                disabled={tap && waiting}
-                onClick={onCancel}
-              >
-                Cancel
-              </Button>
-              <ConfirmButton
-                strength={state.strength}
-                action={tap ? "Save" : "Sign"}
-                className="min-h-11"
-                busy={waiting}
-                disabled={!reachable}
-                onConfirm={onSign}
-              />
-            </div>
+          <div className="flex flex-col-reverse gap-2 border-t pt-4 @md:flex-row @md:justify-end">
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              disabled={tap && waiting}
+              onClick={onCancel}
+            >
+              Cancel
+            </Button>
+            <ConfirmButton
+              strength={state.strength}
+              action={tap ? "Save" : "Sign"}
+              className="min-h-11"
+              busy={waiting}
+              disabled={!reachable}
+              onConfirm={onSign}
+            />
           </div>
         </>
       )
@@ -429,7 +397,7 @@ function FolderReviewBody({
   }
 }
 
-/** The folders as the host sees them, and the passkey that signs them. */
+/** The folders as the Mac sees them, and the passkey that signs them. */
 function FolderReviewView({
   edited = false,
   device,

@@ -91,7 +91,7 @@ describeStates("What did not run", [
     role: "status",
     selector: '[data-outcome="refused"] [data-outcome-text]',
     message:
-      "Eido would not run it. Nothing was sent. Retry, or ask for it again.",
+      "eido would not run it. Nothing was sent. Retry, or ask for it again.",
   },
   {
     state: "failed",
@@ -99,7 +99,7 @@ describeStates("What did not run", [
     role: "status",
     selector: '[data-outcome="failed"] [data-outcome-text]',
     message:
-      "It did not go through. Check Apple Calendar & Reminders before you ask again.",
+      "It did not go through. Check Apple Calendar before you ask again.",
   },
   {
     state: "unknown outcome",
@@ -107,7 +107,7 @@ describeStates("What did not run", [
     role: "status",
     selector: '[data-outcome="unknown"] [data-outcome-text]',
     message:
-      "Eido can't tell whether this email was sent. Look in Sent in the app it was for before you try again, then say which. Eido won't send it again.",
+      "eido can't tell whether this email was sent. Look in Sent in the app it was for before you try again, then say which. eido won't send it again.",
   },
   {
     state: "closed, how it ended and when",
@@ -122,7 +122,7 @@ describeStates("What did not run", [
       />
     ),
     role: "status",
-    selector: "[data-outcome] button span.text-destructive",
+    selector: "[data-outcome] button span.text-foreground",
     message: "Did not go through",
   },
   {
@@ -147,7 +147,7 @@ describeStates("What did not run", [
     role: "status",
     selector: '[data-outcome="unknown"] [data-outcome-text]',
     message:
-      "Eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. Eido won't send it again.",
+      "eido can't tell whether this email was sent. Look in Sent in Gmail before you try again, then say which. eido won't send it again.",
   },
   {
     state: "gate unreachable on retry",
@@ -180,7 +180,7 @@ describeStates("What did not run", [
       [refusedRow.id]: { phase: "failed", reason: "error" },
     }),
     role: "alert",
-    message: "Eido could not try again. Reload to see where it stands.",
+    message: "eido could not try again. Open it again to see where it stands.",
   },
   {
     state: "saving the owner's answer",
@@ -211,7 +211,7 @@ describeStates("What did not run", [
     }),
     role: "alert",
     message:
-      "Can't reach Eido, so your answer may not be saved. Try again when you're back online.",
+      "Can't reach eido, so your answer may not be saved. Try again when you're back online.",
   },
   {
     state: "checking",
@@ -240,7 +240,7 @@ describeStates("What did not run", [
       ),
     interact: clickRetry,
     role: "status",
-    message: "It went through.",
+    message: "Email · Send went through.",
   },
   {
     state: "gate unreachable on retry, wired",

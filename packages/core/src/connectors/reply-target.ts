@@ -12,6 +12,7 @@ export type StoredAddress = { role: MailAddressRole; address: string }
 export function extractAddresses(email: ParsedMessage): StoredAddress[] {
   const roles = [
     ["from", email.from],
+    ["sender", email.sender],
     ["reply_to", email.replyTo],
     ["to", email.to],
     ["cc", email.cc],

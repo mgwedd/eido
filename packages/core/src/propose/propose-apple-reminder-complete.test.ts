@@ -223,7 +223,10 @@ describe("proposing an Apple reminder complete", () => {
     })
     const h = await setup([reply([])], { client })
     const result = await run(h, "Mark the passport reminder as done")
-    expect(result.status).toBe("empty")
+    expect(result).toMatchObject({
+      status: "refused",
+      reason: "reminders_unread",
+    })
     expect(appleKinds(h)).toEqual([])
   })
 

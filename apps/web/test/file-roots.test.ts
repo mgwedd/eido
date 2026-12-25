@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { GateFileRootsCompletion } from "@eido/schemas"
 import {
   browserFileRootsDevice,
-  challengeCode,
   checkedFileRoots,
   identity,
   prepareFileRoots,
@@ -100,14 +99,6 @@ describe("display helpers", () => {
     )
     expect(trashPath({ ...root, path: "/" })).toBe("/.eido-trash")
   })
-
-  test("the challenge code is the first eight bytes in hex, grouped by four", () => {
-    expect(
-      challengeCode(
-        new Uint8Array([0xb7, 0xe2, 0x19, 0xc4, 0x55, 0xaf, 0x0d, 0x31, 0xff])
-      )
-    ).toBe("b7e2 19c4 55af 0d31")
-  })
 })
 
 describe("checkedFileRoots", () => {
@@ -169,29 +160,21 @@ describe("prepareFileRoots", () => {
   })
 
   test.each([
-    [
-      "an unreachable gate",
-      {},
-      "Can't reach the gate on the host. Nothing was changed.",
-      true,
-    ],
+    ["an unreachable gate", {}, "No answer from your Mac. Nothing changed."],
     [
       "the proxy reporting the gate down",
       { [PREPARE]: () => new Response("Bad Gateway", { status: 502 }) },
-      "Can't reach the gate on the host. Nothing was changed.",
-      true,
+      "No answer from your Mac. Nothing changed.",
     ],
     [
       "no file helper",
       { [PREPARE]: apiError(503, "unavailable") },
-      "The file helper isn't running on the host. Nothing was changed.",
-      false,
+      "The file helper isn't running on the Mac. Nothing changed.",
     ],
     [
       "a prepare the gate refused without naming a folder",
       { [PREPARE]: apiError(400, "invalid_request") },
-      "The host couldn't identify every folder. Nothing was changed.",
-      false,
+      "The Mac couldn't find every folder. Nothing changed.",
     ],
     [
       "the folder the host cannot identify, by its id",
@@ -201,8 +184,7 @@ describe("prepareFileRoots", () => {
           422
         ),
       },
-      "studio doesn't exist on the host. Remove it or fix the path.",
-      false,
+      "studio isn't on the Mac. Remove it or fix the path.",
     ],
     [
       "the folder missing from the host's approved list, by its id",
@@ -212,39 +194,33 @@ describe("prepareFileRoots", () => {
           422
         ),
       },
-      "studio is not on the host's approved folders list. Add it on the Mac first.",
-      false,
+      "studio is not on the Mac's approved folders list. Add it on the Mac first.",
     ],
     [
       "an error body that is not a gate error",
       { [PREPARE]: () => new Response("<html>", { status: 500 }) },
-      "The gate sent an unreadable answer. Nothing was changed.",
-      false,
+      "eido's answer could not be read. Nothing changed.",
     ],
     [
       "a 200 that is not JSON",
       { [PREPARE]: () => new Response("<html>") },
-      "The gate sent an unreadable answer. Nothing was changed.",
-      false,
+      "eido's answer could not be read. Nothing changed.",
     ],
     [
       "a response outside the schema",
       { [PREPARE]: json({ ...preparedFor(identifiedRoots), purpose: "x" }) },
-      "The gate sent an unreadable answer. Nothing was changed.",
-      false,
+      "eido's answer could not be read. Nothing changed.",
     ],
     [
       "a list that does not match the request",
       { [PREPARE]: json(preparedFor({ roots: [] })) },
-      "The list the gate prepared does not match the folders asked for. Nothing was signed.",
-      false,
+      "eido prepared another list, so nothing was signed.",
     ],
-  ])("reports %s", async (_name, routes, message, unreachable) => {
+  ])("reports %s", async (_name, routes, message) => {
     gate(routes)
     expect(await prepareFileRoots(reviewRequest)).toEqual({
       ok: false,
       message,
-      unreachable,
     })
   })
 
@@ -349,14 +325,12 @@ describe("signFileRoots", () => {
     [
       "a refused signature",
       { [COMPLETE]: apiError(409, "already_decided") },
-      "The gate refused the signature. The allowed folders are unchanged.",
-      false,
+      "eido did not take the signature. Nothing changed.",
     ],
     [
       "no WebAuthn or file helper on the gate",
       { [COMPLETE]: apiError(503, "unavailable") },
-      "The gate can't check the signature or the folders right now. Nothing was changed.",
-      false,
+      "eido can't check the signature or the folders right now. Nothing changed.",
     ],
     [
       "a folder that changed on the host since review",
@@ -366,38 +340,29 @@ describe("signFileRoots", () => {
           409
         ),
       },
-      "A folder changed on the host since you reviewed it. Review again.",
-      false,
+      "A folder changed on the Mac since you reviewed it. Review again.",
     ],
     [
-      "a folder that is not on the host's approved list",
+      "a folder that is not on the Mac's approved list",
       {
         [COMPLETE]: json(
           { code: "root_not_approved", rootId: "scans", message: "refused" },
           422
         ),
       },
-      "scans is not on the host's approved folders list. Add it on the Mac first.",
-      false,
+      "scans is not on the Mac's approved folders list. Add it on the Mac first.",
     ],
-    [
-      "an unreachable gate",
-      {},
-      "Can't reach the gate on the host. Nothing was changed.",
-      true,
-    ],
+    ["an unreachable gate", {}, "No answer from your Mac. Nothing changed."],
     [
       "an answer that is not saved",
       { [COMPLETE]: json({ saved: false }) },
-      "The gate sent an unreadable answer. Nothing was changed.",
-      false,
+      "eido's answer could not be read. Nothing changed.",
     ],
-  ])("reports %s", async (_name, routes, message, unreachable) => {
+  ])("reports %s", async (_name, routes, message) => {
     gate(routes)
     expect(await signFileRoots(folders, device().fake)).toEqual({
       ok: false,
       message,
-      unreachable,
     })
   })
 

@@ -9,6 +9,7 @@ import {
   ThingTitleProvider,
   type ThingProps,
 } from "../components/things/context"
+import { forgetQueue } from "../lib/queue/api"
 import type { PendingIntent } from "../lib/today"
 import { press, ready, stubBatchGate } from "./batch-gate-stub"
 import { batchQueue } from "./fixtures/queue-batch"
@@ -76,6 +77,7 @@ async function show(
   intents: readonly PendingIntent[],
   props: Partial<ThingProps> = {}
 ) {
+  forgetQueue()
   stubBatchGate({ intents })
   await draw(props)
   await waitUntil(
@@ -247,7 +249,10 @@ describe(
       expect(count()).toBe('{"status":"ready","count":3}')
       stubBatchGate({ intents: batchQueue.slice(1) })
       await step(() => press(container, "Add to-do"))
-      expect(count()).toBe('{"status":"ready","count":2}')
+      await waitUntil(
+        () => count() === '{"status":"ready","count":2}',
+        "the count is as before the decision"
+      )
     })
 
     test("turning down a change to the owner's own things says nothing changed", async () => {

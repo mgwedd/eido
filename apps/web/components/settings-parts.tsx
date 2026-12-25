@@ -1,52 +1,41 @@
 "use client"
 
 import * as React from "react"
-import { ChevronRight, RefreshCw, TriangleAlert } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 
-import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { useAdmin } from "@/components/admin-step-up"
-import { InfoTip } from "@/components/info-tip"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { remaining } from "@/lib/admin/elevation"
 import type { ThingKind } from "@/lib/things"
 
 // What the settings cards share: how a part loads, fails, groups its rows and opens full size.
 
-export const UNREACHABLE = "Can't reach the gate on the host."
+export const UNREACHABLE =
+  "No answer from your Mac. Check that Tailscale is connected."
 
-/** A read that failed, with Retry. The alert is the message alone, so Retry is not read as part of it. */
-export function LoadProblem({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
+/** What an action came to, said where it was started. */
+export type Notice = { role: "status" | "alert"; text: string }
+
+export function NoticeLine({ notice }: { notice: Notice | null }) {
+  if (notice === null) return null
+  if (notice.role === "alert") return <ProblemLine>{notice.text}</ProblemLine>
   return (
-    <Alert role="none">
-      <AlertDescription role="alert">{message}</AlertDescription>
-      <AlertAction>
-        <Button variant="outline" onClick={onRetry} className="min-h-11">
-          <RefreshCw aria-hidden />
-          Retry
-        </Button>
-      </AlertAction>
-    </Alert>
+    <p role="status" className="text-sm text-muted-foreground">
+      {notice.text}
+    </p>
   )
 }
 
 /** The gate answers but the part on the Mac that starts and stops the others does not. */
 export function SupervisorDown() {
   return (
-    <Alert role={undefined}>
-      <TriangleAlert aria-hidden />
-      <AlertDescription role="alert">
-        eido cannot start, stop or change its parts right now. On the Mac, run{" "}
-        <code className="font-mono">pnpm stack:status</code>.
-      </AlertDescription>
-    </Alert>
+    <ProblemLine>
+      eido cannot start, stop or change its parts right now. On the Mac, run{" "}
+      <code className="font-mono">pnpm stack:status</code>.
+    </ProblemLine>
   )
 }
 
@@ -75,12 +64,10 @@ export function LoadingRows({
 /** One part of a full-size thing, under its own small heading. */
 export function Group({
   title,
-  tip,
   action,
   children,
 }: {
   title: string
-  tip?: string
   /** What stands on the right of the heading. */
   action?: React.ReactNode
   children: React.ReactNode
@@ -89,14 +76,9 @@ export function Group({
   return (
     <section aria-labelledby={id} className="flex min-w-0 flex-col gap-2">
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3">
-        <span className="flex items-center gap-1">
-          <h3 id={id} className="text-sm font-medium text-muted-foreground">
-            {title}
-          </h3>
-          {tip === undefined ? null : (
-            <InfoTip label={`About ${title}`}>{tip}</InfoTip>
-          )}
-        </span>
+        <h3 id={id} className="text-sm font-medium text-muted-foreground">
+          {title}
+        </h3>
         {action}
       </div>
       {children}

@@ -8,12 +8,12 @@ import {
   BillMark,
   BillStatus,
 } from "@/components/bill-row"
+import { ReadProblem } from "@/components/day-section"
 import {
   BusinessFilter,
   FilterPills,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   LoadMore,
   RowLink,
@@ -23,6 +23,7 @@ import { ThingRow, ThingRows } from "@/components/things/marks"
 import { useBusinesses } from "@/hooks/use-businesses"
 import { useLooksPaid } from "@/hooks/use-looks-paid"
 import { usePages } from "@/hooks/use-pages"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   loadLedgerObligations,
   parseObligationParam,
@@ -52,11 +53,14 @@ const STATUS_LABELS: Readonly<Record<ObligationStatusFilter, string>> = {
 function LedgerRows({
   rows,
   now,
+  onChanged,
 }: {
   rows: readonly ObligationItem[]
   now: Date
+  /** One was closed or opened again here. */
+  onChanged: () => void
 }) {
-  const actions = useLooksPaid()
+  const actions = useLooksPaid(onChanged)
   return (
     <ThingRows aria-label="Bills and dates">
       {rows.map((row) => (
@@ -119,27 +123,28 @@ export function LedgerView({
   const [entity, setEntity] = React.useState(initialEntity)
   const [status, setStatus] = React.useState(parseStatusParam(initialStatus))
   const businesses = useBusinesses()
-  const { state, retry, loadMore } = usePages<ObligationItem, undefined>(
-    `${entity} ${status}`,
-    async (offset, signal) => {
-      const result = await loadLedgerObligations(signal, {
-        entity,
-        status,
-        limit: 50,
-        offset,
-      })
-      return result.status === "ok"
-        ? {
-            status: "ok",
-            page: {
-              rows: result.data.obligations,
-              nextOffset: result.data.nextOffset,
-              extra: undefined,
-            },
-          }
-        : result
-    }
-  )
+  const { state, retry, reload, loadMore } = usePages<
+    ObligationItem,
+    undefined
+  >(`${entity} ${status}`, async (offset, signal) => {
+    const result = await loadLedgerObligations(signal, {
+      entity,
+      status,
+      limit: 50,
+      offset,
+    })
+    return result.status === "ok"
+      ? {
+          status: "ok",
+          page: {
+            rows: result.data.obligations,
+            nextOffset: result.data.nextOffset,
+            extra: undefined,
+          },
+        }
+      : result
+  })
+  const changed = useWorkChanged(reload)
 
   return (
     <div className="@container flex flex-col gap-4">
@@ -170,15 +175,17 @@ export function LedgerView({
       {state.status === "loading" ? (
         <LoadingRows label="Loading bills and dates…" rows={6} />
       ) : state.status !== "ready" ? (
-        <LoadFailed
-          message="Couldn't load your bills and dates."
+        <ReadProblem
+          text="Couldn't load your bills and dates."
           onRetry={retry}
         />
       ) : state.page.rows.length === 0 ? (
         <ListNote>
           {entity === "all" && status === "all"
             ? "No bills or dates yet."
-            : "Nothing here with these filters."}
+            : entity === "all" && status === "open"
+              ? "No open bills or dates."
+              : "Nothing here with these filters."}
         </ListNote>
       ) : (
         <>
@@ -186,6 +193,7 @@ export function LedgerView({
           <LedgerRows
             now={now}
             rows={state.page.rows.filter((row) => row.id !== opened)}
+            onChanged={changed}
           />
           <LoadMore
             more={state.more}

@@ -1,11 +1,9 @@
 "use client"
 
-import { WifiOff } from "lucide-react"
 import * as React from "react"
 
 import type { AccessConfirm } from "@eido/schemas"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import {
@@ -27,14 +25,15 @@ import {
   ServiceChip,
 } from "@/components/messages-parts"
 import { useOpenThing } from "@/components/things/context"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { ProblemLine } from "@/components/trace-lines"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
   useAuthenticatorLabel,
   type AuthenticatorLabel,
 } from "@/lib/authenticator"
 import { connectionsChanged } from "@/lib/connections"
-import { challengeCode, onlyThese } from "@/lib/file-roots"
+import { onlyThese } from "@/lib/file-roots"
 import {
   allowlistFrom,
   browserMessagesDevice,
@@ -63,12 +62,7 @@ type MessagesReviewState =
   | ({ status: "review"; refused: boolean } & ReviewList)
   | ({ status: "waiting" } & ReviewList)
   | ({ status: "signed" } & ReviewList)
-  | { status: "failed"; message: string; unreachable: boolean }
-
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
+  | { status: "failed"; message: string }
 
 /** Reads the conversations, prepares the edited list for signing, then signs on request. */
 function useMessagesReview(device?: MessagesDevice) {
@@ -88,18 +82,16 @@ function useMessagesReview(device?: MessagesDevice) {
       if (draft === undefined) return settle({ status: "empty" })
       const load = await loadConversations(controller.signal)
       if (controller.signal.aborted) return
-      if (load.status === "expired") return toUnlock()
+      if (load.status === "expired") return goToUnlock()
       if (load.status === "no-access")
         return settle({
           status: "failed",
           message: MESSAGES_FAILURES.noAccess,
-          unreachable: false,
         })
       if (load.status === "unreachable")
         return settle({
           status: "failed",
           message: MESSAGES_FAILURES.readerDown,
-          unreachable: true,
         })
       // The list to sign is the edited one as the reader reports its conversations now.
       const request = allowlistFrom(
@@ -120,12 +112,11 @@ function useMessagesReview(device?: MessagesDevice) {
             prepared.value.prepared.allowlist
           ),
         })
-      else if (prepared.expired) toUnlock()
+      else if (prepared.expired) goToUnlock()
       else
         settle({
           status: "failed",
           message: prepared.message,
-          unreachable: prepared.unreachable,
         })
     })()
     return () => controller.abort()
@@ -154,12 +145,11 @@ function useMessagesReview(device?: MessagesDevice) {
               ...review,
               strength: "passkey",
             })
-          else if (outcome.status === "expired") toUnlock()
+          else if (outcome.status === "expired") goToUnlock()
           else
             setState({
               status: "failed",
               message: outcomeMessage(outcome).text,
-              unreachable: outcome.status === "unreachable",
             })
         }
       )
@@ -175,7 +165,7 @@ function useMessagesReview(device?: MessagesDevice) {
         clearMessagesDraft()
         setState({ status: "signed", ...review })
         connectionsChanged()
-      } else if (outcome.expired) toUnlock()
+      } else if (outcome.expired) goToUnlock()
       else if ("cancelled" in outcome)
         setState({ status: "review", refused: false, ...review })
       else if ("refused" in outcome)
@@ -184,7 +174,6 @@ function useMessagesReview(device?: MessagesDevice) {
         setState({
           status: "failed",
           message: outcome.message,
-          unreachable: outcome.unreachable,
         })
     })
   }, [state, device])
@@ -295,17 +284,13 @@ function MessagesReviewBody({
   if (state.status === "empty" || state.status === "failed")
     return (
       <>
-        <p
-          role={state.status === "failed" ? "alert" : "status"}
-          className="flex items-center gap-2 text-sm"
-        >
-          {state.status === "failed" && state.unreachable ? (
-            <WifiOff aria-hidden className="size-4 shrink-0" />
-          ) : null}
-          {state.status === "failed"
-            ? state.message
-            : "There is no change to review."}
-        </p>
+        {state.status === "failed" ? (
+          <ProblemLine>{state.message}</ProblemLine>
+        ) : (
+          <p role="status" className="text-sm">
+            There is no change to review.
+          </p>
+        )}
         <Button
           variant="outline"
           className="min-h-11 self-start"
@@ -316,16 +301,14 @@ function MessagesReviewBody({
       </>
     )
 
-  const { rows, list } = state
+  const { rows } = state
   const waiting = state.status === "waiting"
   const signed = state.status === "signed"
   const tap = state.strength === "tap"
   return (
     <>
       <p role="status" className="text-sm">
-        {signed
-          ? "Allowed conversations updated."
-          : onlyThese(allowedCount(rows), "conversation")}
+        {signed ? "Saved." : onlyThese(allowedCount(rows), "conversation")}
         {waiting && !tap ? (
           <span className="sr-only">
             {` Waiting for ${authenticatorCopy(label).waitingFor}…`}
@@ -333,51 +316,37 @@ function MessagesReviewBody({
         ) : null}
       </p>
       {state.status === "review" && state.refused ? (
-        <Alert role="none" variant="destructive">
-          <AlertDescription role="alert">
-            <strong>The {label} was not accepted</strong> Nothing changed. Sign
-            again to apply the list.
-          </AlertDescription>
-        </Alert>
+        <ProblemLine>
+          <strong>The {label} was not accepted.</strong> Nothing changed. Sign
+          again.
+        </ProblemLine>
       ) : null}
       <ReviewRows rows={rows} compact={compact} />
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        {tap ? (
-          <span />
+      <div className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+        {signed ? (
+          <Button className="min-h-11" onClick={onDone}>
+            Done
+          </Button>
         ) : (
-          <p className="text-sm">
-            <span className="text-muted-foreground">
-              {compact ? "Challenge " : "Challenge · "}
-            </span>
-            <span className="font-mono">{challengeCode(list.challenge)}</span>
-          </p>
-        )}
-        <div className="flex flex-col-reverse gap-2 md:flex-row">
-          {signed ? (
-            <Button className="min-h-11" onClick={onDone}>
-              Done
+          <>
+            <Button
+              variant="ghost"
+              className="min-h-11"
+              disabled={tap && waiting}
+              onClick={onCancel}
+            >
+              Cancel
             </Button>
-          ) : (
-            <>
-              <Button
-                variant="ghost"
-                className="min-h-11"
-                disabled={tap && waiting}
-                onClick={onCancel}
-              >
-                Cancel
-              </Button>
-              <ConfirmButton
-                strength={state.strength}
-                action={tap ? "Save" : "Sign"}
-                className="min-h-11"
-                busy={waiting}
-                disabled={!reachable}
-                onConfirm={onSign}
-              />
-            </>
-          )}
-        </div>
+            <ConfirmButton
+              strength={state.strength}
+              action={tap ? "Save" : "Sign"}
+              className="min-h-11"
+              busy={waiting}
+              disabled={!reachable}
+              onConfirm={onSign}
+            />
+          </>
+        )}
       </div>
     </>
   )

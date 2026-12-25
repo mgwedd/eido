@@ -34,7 +34,7 @@ The app is one page, `/`: a conversation with a question box. Everything else op
 | `dev`           | Developer, only where the panel is turned on                          |
 | `recovery`      | Recovery                                                              |
 
-To add a card, add a row to `THINGS` in `apps/web/lib/things.ts` (its kind, title, icon, group, the phrases that open it and the parameters it takes) and its component to `THING_COMPONENTS` in `apps/web/components/things/index.tsx`. The chat gives the component `params` and `size` (`card` or `full`) and does the rest: the frame, the title, loading its code, full size, folding, the address and the entry in Everything. Lay it out by the width of its container (`@container`), not of the screen, and open other cards with `useOpenThing` or a `thingHref` link.
+To add a card, add a row to `THINGS` in `apps/web/lib/things.ts` (its kind, title, icon, group, the phrases that open it and the parameters it takes) and how to fetch its component to `THING_CODE` in `apps/web/components/things/index.tsx`. The chat gives the component `params` and `size` (`card` or `full`) and does the rest: the frame, the title, loading its code, full size, folding, the address and the entry in Everything. Lay it out by the width of its container (`@container`), not of the screen, and open other cards with `useOpenThing` or a `thingHref` link.
 
 ## How cards behave
 
@@ -48,8 +48,8 @@ To add a card, add a row to `THINGS` in `apps/web/lib/things.ts` (its kind, titl
 ## Approval queue behavior
 
 - One row for each proposal, oldest first: what it is, who asked and when. A row opens in place, one at a time. Full size on a wide screen shows the list beside the open one.
-- The open one shows a dashed line to where it goes, every field of the signed payload, its files and text, then the action named by its verb, Edit, Turn down and Skip. One person it goes to stands whole on the line and is not repeated in a row. Who asked, why it waits, what it is based on, the history and the payload hash are folded under it.
-- A long text shows its first lines and a list of people its first five. What is folded is named again beside the button ("Not shown above: Message, 12 more lines"), and counted only there. A character nobody can see shows as a mark. Full size shows texts whole.
+- The open one shows a dashed line to where it goes, every field of the signed payload, its files and text, then the action named by its verb, Edit, Turn down and Skip. One person it goes to stands whole on the line and is not repeated in a row. Why it waits stands over the action: the gate's own note whole, with the sentence that warns marked, or what is so of every change of its kind. Who asked, a model's note, what it is based on, the history and the payload hash are folded under it.
+- A long text shows its first lines and a list of people its first five. What is folded is named again beside the button ("Not shown above: Message, 12 more lines"), and counted only there. A swipe right approves only once nothing is folded; a touch screen says once what a swipe does. A character nobody can see shows as a mark. Full size shows texts whole.
 - Touch: drag the open one right past 110px to approve, left past 110px to turn down.
 - After a decision its row stays, with a solid or a stopped line and what happened, and Undo when the gate has one. The next one opens.
 - A kind of change gets a body of its own with one line in `BODIES` (`apps/web/components/queue-bodies.tsx`); any other kind shows all of its fields. `apps/web/test/queue-every-field.test.tsx` fails when a payload field does not reach the screen.

@@ -28,7 +28,7 @@ export const ACCESS_HIDES = [
   "when",
 ] as const satisfies readonly AccessHide[]
 
-/** 0 look only, 1 asks every time, 2 asks when it matters. */
+/** 0 look only, 1 asks before every change, 2 makes some changes without asking. */
 export type AccessAct = 0 | 1 | 2
 
 /**
@@ -46,7 +46,7 @@ export type AccessParty = {
 }
 
 export const ACCESS_PARTIES: readonly AccessParty[] = [
-  { id: "eido", name: "Eido", zone: "mac", reads: false },
+  { id: "eido", name: "eido", zone: "mac", reads: false },
   { id: "claude", name: "Claude", zone: "outside", reads: true },
 ]
 
@@ -112,7 +112,7 @@ export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
     },
     {
       name: "Guarded",
-      says: "Who, when and what about. You approve each change.",
+      says: "Who, when and what it’s about. You approve each change.",
       parties: {
         claude: {
           email: level(25, most, 1),
@@ -126,7 +126,7 @@ export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
     },
     {
       name: "Balanced",
-      says: "Short summaries, private details out.",
+      says: "Short summaries, private details hidden. To-dos change without asking.",
       parties: {
         claude: {
           email: level(45, most, 1),
@@ -154,7 +154,7 @@ export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
     },
     {
       name: "Relay",
-      says: "Word for word. Codes stay hidden.",
+      says: "Every word but passwords, codes and account numbers.",
       parties: {
         claude: {
           email: level(100, few, 2),
@@ -229,7 +229,7 @@ export type KindAccess = {
    * taken back.
    */
   confirm: AccessConfirm
-  /** Per party, whether the step runs without asking at "asks when it matters". */
+  /** Per party, whether the step runs without asking where a rule has `act` 2. */
   unasked: Readonly<Partial<Record<string, "runs" | "rules">>>
 }
 
@@ -307,7 +307,7 @@ export function mostAct(party: string, area: AccessArea): AccessAct {
 
 /**
  * Whether a tap is still enough for a step whose words came from the owner's session and not from
- * what was proposed. Only for what nobody but the owner sees and eido can undo: their own to-dos,
+ * what was proposed. Only for what nobody but the owner sees and they can take back: their own to-dos,
  * and a draft in their own mail. Otherwise a stolen session could turn any waiting step into one of
  * its own and approve that.
  */

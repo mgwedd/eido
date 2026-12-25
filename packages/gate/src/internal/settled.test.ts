@@ -166,6 +166,29 @@ describe("a to-do that Things says is settled", () => {
     }
   )
 
+  it("goes too while an altered proposal waits, which itself stays", async () => {
+    const broken = waiting("things.complete_todo", { id: "todo-2" })
+    const pointed = waiting("things.complete_todo", { id: "todo-3" })
+    const id = waiting("things.complete_todo")
+    const alter = (one: string, json: string) =>
+      s.db
+        .prepare("UPDATE intents SET payload_json = ? WHERE id = ?")
+        .run(json, one)
+    alter(broken, "not json")
+    alter(
+      pointed,
+      JSON.stringify(sample("things.complete_todo", { id: "todo-1" }))
+    )
+    todos.set("todo-1", "completed")
+    wait(OPENED_HOLD_MS + MINUTE)
+    await coreReads("/things/items/todo-1")
+    expect([id, broken, pointed].map(stateOf)).toEqual([
+      "rejected",
+      "pending",
+      "pending",
+    ])
+  })
+
   it("leaves proposals about another to-do, or that name none, alone", async () => {
     const other = waiting("things.complete_todo", { id: "todo-2" })
     const project = waiting("things.add_project")
@@ -213,7 +236,8 @@ describe("a to-do that Things says is settled", () => {
     titles.set("todo-1", title)
     wait(OPENED_HOLD_MS + MINUTE)
     const item = await coreReads("/things/items/todo-1")
-    expect(item?.body).toMatchObject({ status: "completed" })
+    // Its row is not whole, so nothing in it is taken for what it stands for.
+    expect(item?.status).toBe(404)
     expect(stateOf(id)).toBe("pending")
   })
 

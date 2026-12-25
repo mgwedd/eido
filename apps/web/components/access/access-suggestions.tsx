@@ -5,14 +5,15 @@ import * as React from "react"
 import { ACCESS_PARTIES, type GateAccessSuggestion } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Item, ItemActions, ItemContent } from "@eido/ui/components/item"
+import { ProblemLine } from "@/components/trace-lines"
 import { describeKind } from "@/lib/today"
 
-/** "You approved the last 9 of these. Let these run without asking?" */
-export function suggestionWords(suggestion: GateAccessSuggestion): string {
+/** "You approved the last 9. Let these run without asking?" */
+function suggestionWords(suggestion: GateAccessSuggestion): string {
   const { suggests, answers, line } = suggestion
   if (suggests === "relax")
-    return `You approved the last ${String(answers)} of these. Let these run without asking?`
-  return `You turned down the last ${String(answers)} of these. ${line.act === 0 ? "Stop them?" : "Ask you every time?"}`
+    return `You approved the last ${String(answers)}. Let these run without asking?`
+  return `You turned down the last ${String(answers)}. ${line.act === 0 ? "Stop them?" : "Ask you every time?"}`
 }
 
 /** What eido suggests from the owner's own answers. Taking one only changes the draft. */
@@ -47,9 +48,7 @@ export function AccessSuggestions({
                 </span>
                 <p className="text-sm">{suggestionWords(suggestion)}</p>
                 {failed === suggestion.id ? (
-                  <p role="alert" className="text-sm text-destructive">
-                    That was not saved. Try again.
-                  </p>
+                  <ProblemLine>That was not saved. Try again.</ProblemLine>
                 ) : null}
               </ItemContent>
               <ItemActions>
@@ -58,7 +57,7 @@ export function AccessSuggestions({
                   className="min-h-11"
                   onClick={() => onApply(suggestion)}
                 >
-                  Change it
+                  Change the rule
                 </Button>
                 <Button
                   variant="ghost"

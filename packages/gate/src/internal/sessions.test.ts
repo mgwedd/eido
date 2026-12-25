@@ -315,9 +315,9 @@ describe("sessionToken", () => {
 })
 
 describe("sessionCookie", () => {
-  it("is HttpOnly, Secure, SameSite=Strict, scoped to /api/gate and lasts 12 hours", () => {
+  it("is HttpOnly, Secure, SameSite=Strict, scoped to /api/gate and outlives the session", () => {
     expect(sessionCookie("tok")).toBe(
-      "eido_gate_session=tok; Max-Age=43200; Path=/api/gate; HttpOnly; Secure; SameSite=Strict"
+      "eido_gate_session=tok; Max-Age=2592000; Path=/api/gate; HttpOnly; Secure; SameSite=Strict"
     )
   })
 })

@@ -1,12 +1,16 @@
 import {
   validateIntent,
   type ConfirmFieldIntent,
-  type GateIntentHistory,
   type GateRejectReason,
 } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
-import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
+import { foldList } from "@/lib/queue/fold"
+import {
+  DOMAIN_LABELS,
+  domainOf,
+  recipientDomains,
+} from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
 
 /** One file a payload carries, as it names it. */
@@ -25,6 +29,8 @@ export type CardField = {
   block?: boolean
   /** The same value as a list, one line each: people, checklist items, messages. */
   items?: readonly string[]
+  /** What stands beside each item, and in `value`: how eido counts an address's domain. */
+  notes?: readonly (string | undefined)[]
   /** The files it carries, one row each. */
   files?: readonly CardFile[]
   /** `value` is an id in this list: the card shows the name core gives it. */
@@ -39,6 +45,8 @@ export type CardView = {
   /** "Email · Send": the connector and the action. */
   heading: string
   title: string
+  /** The title of a card that names the document itself. */
+  short?: string
   fields: CardField[]
   /** The Things to-do the payload names by id. */
   todoId?: string
@@ -373,10 +381,18 @@ function messages(args: Args): string {
   return count === 1 ? "1 message" : `${String(count)} messages`
 }
 
+const fieldName = (args: Args): string =>
+  plain(args["field"] ?? "a value").replace(/_/g, " ")
+
 function titleFor(kind: string, args: Args): string {
   const subject = typeof args["subject"] === "string" ? args["subject"] : ""
   const title = typeof args["title"] === "string" ? args["title"] : ""
-  const to = firstOf(args["to"])
+  // Copies counted, as the gate counts them for the row.
+  const to = firstOf(
+    [args["to"], args["cc"], args["bcc"]]
+      .flat()
+      .filter((one) => one !== undefined)
+  )
   switch (kind) {
     case "email.send":
       return to ? `Email to ${to}` : "Email"
@@ -387,7 +403,7 @@ function titleFor(kind: string, args: Args): string {
     case "email.forward":
       return to ? `Forward to ${to}` : "Forward"
     case "messages.send":
-      return to ? `Message to ${to}` : "Message"
+      return to ? `Text to ${to}` : "Text"
     case "email.label":
       return `Label ${messages(args)}`
     case "email.archive":
@@ -421,11 +437,10 @@ function titleFor(kind: string, args: Args): string {
     case "things.cancel_todo":
     case "things.add_project":
       return title || kindAction(kind)
-    case "confirm.field": {
-      const doc = plain(args["documentTitle"] ?? "")
-      const field = plain(args["field"] ?? "a value").replace(/_/g, " ")
-      return doc === "" ? `Confirm ${field}` : `Confirm ${doc} ${field}`
-    }
+    case "confirm.field":
+      return ["Confirm", plain(args["documentTitle"] ?? ""), fieldName(args)]
+        .filter((part) => part !== "")
+        .join(" ")
     default:
       return subject || describeKind(kind)
   }
@@ -454,15 +469,41 @@ function accountField(kind: string, beside: Args): CardField[] {
   return value === "" ? [] : [{ label, value }]
 }
 
-/** Who an email goes to: how Eido counts their domains is shown right after these. */
+/** Who an email goes to: how eido counts their domains is shown with these. */
 const RECIPIENTS = ["to", "cc", "bcc"]
 
+/** How eido counts the domain of an address, when the payload says. */
+const kindOf = (address: string, beside: Args): string | undefined => {
+  const kind = recipientDomains(beside["recipientDomains"]).find(
+    ({ domain }) => domain === domainOf(address)
+  )?.kind
+  return kind === undefined ? undefined : DOMAIN_LABELS[kind]
+}
+
+const withNote = (item: string, note: string | undefined) =>
+  note === undefined ? item : `${item} · ${note}`
+
 /**
- * One row for the domains an email from Claude goes to, with how Eido counts each. All of it stays
- * in view, since the owner's answer becomes a rule; what makes an email wait comes first.
+ * One row for the domains an email from Claude goes to that stand beside none of the addresses in
+ * view, with how eido counts each. All of it stays in view, since the owner's answer becomes a
+ * rule; what makes an email wait comes first.
  */
-function domainFields(beside: Args): CardField[] {
-  const domains = recipientDomains(beside["recipientDomains"])
+function domainFields(
+  { args, beside }: Payload,
+  shown: readonly string[]
+): CardField[] {
+  const beheld = new Set(
+    shown
+      .flatMap((key) => {
+        const value = args[key]
+        const all = Array.isArray(value) ? value.map(plain) : []
+        return foldList(all)?.head ?? all
+      })
+      .map(domainOf)
+  )
+  const domains = recipientDomains(beside["recipientDomains"]).filter(
+    ({ domain }) => !beheld.has(domain)
+  )
   const said = [
     ...domains.filter(({ kind }) => kind !== "business"),
     ...domains.filter(({ kind }) => kind === "business"),
@@ -539,19 +580,27 @@ function fieldsOf(
       LISTS.has(key) && Array.isArray(value) && value.length > 0
         ? value.map(labelsText)
         : undefined
+    const notes = RECIPIENTS.includes(key)
+      ? items?.map((address) => kindOf(address, beside))
+      : undefined
     return {
       label: labelFor(kind, key),
-      value: items?.join(", ") ?? fieldText(kind, key, args),
+      value:
+        items
+          ?.map((item, index) => withNote(item, notes?.[index]))
+          .join(", ") ?? fieldText(kind, key, args),
       ...(items === undefined ? {} : { items }),
+      ...(notes?.some((note) => note !== undefined) ? { notes } : {}),
       ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
       ...(source ? { source } : {}),
       ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
       ...(remark === undefined ? {} : { remark }),
     }
   }
+  const recipients = keys.filter((key) => RECIPIENTS.includes(key))
   return [
-    ...keys.filter((key) => RECIPIENTS.includes(key)).map(field),
-    ...domainFields(beside),
+    ...recipients.map(field),
+    ...domainFields({ args, beside }, recipients),
     ...accountField(kind, beside),
     ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
     ...otherFields(kind, beside),
@@ -592,56 +641,12 @@ export function buildCard(
   return {
     heading: describeKind(kind),
     title: titleFor(kind, args),
+    ...(kind === "confirm.field"
+      ? { short: `Confirm ${fieldName(args)}` }
+      : {}),
     ...(todoId === undefined ? {} : { todoId }),
     fields: fieldsOf(kind, parsed, now),
   }
-}
-
-export type HistoryRow = {
-  key: string
-  time: string
-  iso: string
-  change: string
-  actor: string
-  reason?: string
-}
-
-const ACTORS: Readonly<Record<string, string>> = {
-  "data-plane": "Agent",
-  policy: "Policy",
-  approver: "You",
-  executor: "Eido",
-  system: "System",
-}
-
-/**
- * Oldest first, as the gate sends it. An undo is an executed to executed entry. The entry that
- * created an edited intent carries the reason `edited`; `editedFrom` (the original's id, from
- * the pending list) names which intent it replaced.
- */
-export function historyRows(
-  history: GateIntentHistory,
-  formatTime: (iso: string) => string,
-  editedFrom?: string
-): HistoryRow[] {
-  return history.entries.map((entry, index) => {
-    const undo = entry.from === "executed" && entry.to === "executed"
-    const creation = entry.from === null && entry.reason === "edited"
-    const reason =
-      creation && editedFrom ? `edited from ${editedFrom}` : entry.reason
-    return {
-      key: `${entry.at}-${index}`,
-      time: formatTime(entry.at),
-      iso: entry.at,
-      change: undo
-        ? "undone"
-        : entry.from === null
-          ? entry.to
-          : `${entry.from} to ${entry.to}`,
-      actor: ACTORS[entry.actor] ?? entry.actor,
-      ...(reason ? { reason } : {}),
-    }
-  })
 }
 
 export const REJECT_REASONS: readonly {

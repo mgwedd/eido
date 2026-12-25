@@ -264,7 +264,7 @@ const SHOWS: Readonly<
   document: { shows: "Slip 22 lease.pdf", params: { id: SHA } },
   collections: { shows: "Set 0" },
   money: { shows: "Corner Market" },
-  done: { shows: "wait for you", full: "The record is complete" },
+  done: { shows: "waiting for you", full: "The record is complete" },
   chats: { shows: "Main chat" },
   access: { shows: "Main dial" },
   clean: { shows: "Find the details" },
@@ -281,7 +281,7 @@ const SHOWS: Readonly<
   look: { shows: "Dark" },
   health: { shows: "Core Running" },
   dev: { shows: "Web, gate and core are answering." },
-  recovery: { shows: "No one is trying to recover this eido" },
+  recovery: { shows: "No recovery is under way" },
 }
 /** Nothing on it failed to read or to draw, and every link on it leads to a thing. */
 function healthy(kind: ThingKind) {
@@ -333,12 +333,11 @@ describe("every thing, in the chat as it ships", slow, () => {
 /** What a card says stands where its rows end, and the thing that holds the rest. */
 const MORE: readonly [ThingKind, string][] = [
   ["waiting", "2 more"],
-  ["bills", "5 more"],
+  ["bills", "6 more"],
   ["replies", "4 more"],
   ["documents", "3 more"],
   ["collections", "3 more"],
   ["money", "3 more"],
-  ["done", "Every step"],
   ["connections", "2 more"],
   ["you", "Addresses and businesses"],
   ["model", "All models, routes and keys"],

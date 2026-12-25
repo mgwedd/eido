@@ -6,10 +6,10 @@ import * as React from "react"
 import { Button } from "@eido/ui/components/button"
 import { Switch } from "@eido/ui/components/switch"
 import { useAdmin } from "@/components/admin-step-up"
+import { ReadProblem } from "@/components/day-section"
 import {
   Group,
   LoadingRows,
-  LoadProblem,
   OpenFull,
   SupervisorDown,
   UnlockedFor,
@@ -22,6 +22,7 @@ import {
 } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import {
@@ -334,7 +335,7 @@ const unread = (load: SectionLoad<unknown> | null): string | null =>
     : load.status === "ready"
       ? null
       : load.status === "offline"
-        ? "Can't reach the gate to check"
+        ? "No answer from your Mac"
         : "Could not be checked"
 
 function backupLine(load: RecordState["backup"]): {
@@ -392,11 +393,7 @@ function RecordRows({
                     ? unread(record.chain)
                     : chainSummary(chain)}
               </span>
-              {why === null ? null : (
-                <span role="alert" className="block text-destructive">
-                  {why}
-                </span>
-              )}
+              {why === null ? null : <ProblemLine>{why}</ProblemLine>}
             </>
           }
         >
@@ -543,13 +540,10 @@ function StatusBody({
   if (state.status === "loading")
     return <LoadingRows label="Checking how eido is…" count={5} />
   if (state.status === "unreachable")
-    return <LoadProblem message={UNREACHABLE} onRetry={onRetry} />
+    return <ReadProblem text={UNREACHABLE} onRetry={onRetry} />
   if (state.status === "error")
     return (
-      <LoadProblem
-        message="Could not read how eido is from the gate."
-        onRetry={onRetry}
-      />
+      <ReadProblem text="eido's state could not be read." onRetry={onRetry} />
     )
   const parts =
     state.status === "ready" ? (
@@ -557,11 +551,7 @@ function StatusBody({
     ) : (
       <SupervisorDown />
     )
-  const problem = notice ? (
-    <p role="alert" className="text-sm text-destructive">
-      {notice}
-    </p>
-  ) : null
+  const problem = notice ? <ProblemLine>{notice}</ProblemLine> : null
   const recordRows = (
     <RecordRows record={record} checking={checking} onCheck={onCheck} />
   )

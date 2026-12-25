@@ -13,9 +13,9 @@ import {
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import { MODEL_DOWN_TEXT } from "@/lib/ask"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   proposalOutcome,
   proposedMessage,
@@ -90,13 +90,22 @@ function IntentList({ intents }: { intents: ProposedIntent[] }) {
 }
 
 /**
- * Core's `refused`: it stopped before the model gave a usable reply, so the gate was never asked.
- * A request carries no seed, so `prompt_too_large` is the reason it can get.
+ * Core's `refused`: it got no usable reply from the model, so the gate was never asked. A request
+ * carries no seed, so it was too long, or an app on the Mac that it needed could not be read.
  */
 export function refusedMessage(reason: string | undefined): string {
-  return reason === "prompt_too_large"
-    ? "That request is too long for Eido to read. Shorten it and try again."
-    : "Eido couldn't work on that request. Try again."
+  switch (reason) {
+    case "prompt_too_large":
+      return "That request is too long to read. Shorten it."
+    case "calendar_unread":
+      return "Can't reach Calendar on your Mac. Nothing was proposed."
+    case "reminders_unread":
+      return "Can't reach Reminders on your Mac. Nothing was proposed."
+    case "calendar_and_reminders_unread":
+      return "Can't reach Calendar and Reminders on your Mac. Nothing was proposed."
+    default:
+      return "eido couldn't work on that. Try again."
+  }
 }
 
 type PickOption = { value: string; label: string }
@@ -115,7 +124,7 @@ function ChoiceSuggestions({
 }) {
   return (
     <section aria-label={name} className="flex flex-col gap-3">
-      <OutcomeLine role="status" icon={<CircleHelp />}>
+      <OutcomeLine icon={<CircleHelp />}>
         <span className="text-foreground">{question}</span>
       </OutcomeLine>
       <div className="flex flex-wrap gap-2">
@@ -138,23 +147,23 @@ function ChoiceSuggestions({
 const LIST_CHOICES = {
   apple_calendar: {
     name: "Choose an Apple calendar",
-    question: "Which calendar should this event go on?",
+    question: "Which calendar?",
     pick: (value: string): ProposalPicks => ({ appleCalendar: value }),
   },
   apple_reminder_list: {
     name: "Choose an Apple reminders list",
-    question: "Which reminders list should this reminder go in?",
+    question: "Which reminders list?",
     pick: (value: string): ProposalPicks => ({ appleReminderList: value }),
   },
   things_list: {
     name: "Choose a Things list",
-    question: "Which Things list should this to-do go in?",
+    question: "Which Things list?",
     pick: (value: string): ProposalPicks => ({ thingsList: value }),
   },
 } as const
 
 /**
- * Whether the request came to nothing though Eido can be reached: the model is down, gave no usable
+ * Whether the request came to nothing though eido can be reached: the model is down, gave no usable
  * reply or found nothing to do. The owner's words can still be kept as a to-do.
  */
 function canKeepAsTodo(outcome: RequestOutcome): boolean {
@@ -205,55 +214,53 @@ function OutcomeBody({
 }) {
   if (outcome.status === "unreachable")
     return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        Can&apos;t reach Eido on the Mac. Nothing was proposed.
-      </OutcomeLine>
+      <ProblemLine>
+        Can&apos;t reach eido on the Mac. Nothing was proposed.
+      </ProblemLine>
     )
   if (outcome.status === "model_down")
-    return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        {MODEL_DOWN_TEXT} Nothing was proposed.
-      </OutcomeLine>
-    )
+    return <ProblemLine>{MODEL_DOWN_TEXT} Nothing was proposed.</ProblemLine>
   if (outcome.status === "limited")
     return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        Eido has taken all the requests it can this hour. Nothing was proposed.
-        Try again later.
-      </OutcomeLine>
+      <ProblemLine>
+        Too many requests this hour. Nothing was proposed. Try again later.
+      </ProblemLine>
     )
   if (outcome.status === "error")
-    return (
-      <OutcomeLine role="alert" icon={<TriangleAlert />}>
-        Couldn&apos;t send the request. Try again.
-      </OutcomeLine>
-    )
+    return <ProblemLine>Couldn&apos;t send the request. Try again.</ProblemLine>
   const { response } = outcome
   switch (response.status) {
     case "proposed":
       return (
         <section aria-label="Proposals">
-          <Trace>
-            <OutcomeLine role="status" icon={<CircleCheck />}>
-              <span className="text-foreground">
-                {proposedMessage(response.intents)}
-              </span>
-            </OutcomeLine>
-            <IntentList intents={response.intents} />
-          </Trace>
+          {/* One action says what became of it itself. */}
+          {response.intents.length === 1 ? (
+            <div role="status">
+              <IntentList intents={response.intents} />
+            </div>
+          ) : (
+            <Trace>
+              <OutcomeLine icon={<CircleCheck />}>
+                <span className="text-foreground">
+                  {proposedMessage(response.intents)}
+                </span>
+              </OutcomeLine>
+              <IntentList intents={response.intents} />
+            </Trace>
+          )}
         </section>
       )
     case "empty":
       return (
-        <OutcomeLine role="status" icon={<Info />}>
-          Nothing to do. Eido found no action in that request.
+        <OutcomeLine icon={<Info />}>
+          eido found nothing to do in that.
         </OutcomeLine>
       )
     case "needs_connector":
       return (
         <ChoiceSuggestions
-          name="Choose a mail connector"
-          question="Which mail account should this email use?"
+          name="Choose a mail account"
+          question="Which mail account?"
           options={(response.connectors ?? []).map((choice) => ({
             value: choice.connector,
             label: choice.label,
@@ -266,9 +273,7 @@ function OutcomeBody({
         ? LIST_CHOICES[response.choice.target]
         : undefined
       return target === undefined || response.choice === undefined ? (
-        <OutcomeLine role="alert" icon={<TriangleAlert />}>
-          Couldn&apos;t send the request. Try again.
-        </OutcomeLine>
+        <ProblemLine>Couldn&apos;t send the request. Try again.</ProblemLine>
       ) : (
         <ChoiceSuggestions
           name={target.name}
@@ -280,16 +285,12 @@ function OutcomeBody({
     }
     case "rejected":
       return (
-        <OutcomeLine role="alert" icon={<TriangleAlert />}>
-          Eido couldn&apos;t turn that into an action. Try rewording it.
-        </OutcomeLine>
+        <ProblemLine>
+          eido couldn&apos;t turn that into an action. Say it another way.
+        </ProblemLine>
       )
     case "refused":
-      return (
-        <OutcomeLine role="alert" icon={<TriangleAlert />}>
-          {refusedMessage(response.reason)}
-        </OutcomeLine>
-      )
+      return <ProblemLine>{refusedMessage(response.reason)}</ProblemLine>
   }
 }
 
@@ -351,9 +352,7 @@ export function useProposalRequest(
     lock.current = false
     if (controller.signal.aborted) return
     if (result.status === "unauthenticated") {
-      window.location.replace(
-        expiredUnlockUrl(window.location.pathname + window.location.search)
-      )
+      goToUnlock()
       return
     }
     setState({ status: "done", outcome: result })

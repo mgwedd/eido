@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { DeedLines } from "../components/deed-row"
 import { ActivityView } from "../components/activity-view"
 import { UndoRun } from "../components/activity-run"
 import { DoneAutomaticallySection } from "../components/done-automatically-card"
@@ -131,9 +132,28 @@ describe("a run in Activity", () => {
     await settle()
     expect(line?.textContent).toContain("Buy stamps")
     expect(line?.textContent).toContain("Water the ferns")
+    // Each row says who made it, as the line over them does.
+    expect(line?.textContent).toContain("Claude on its own, ")
+    expect(line?.textContent).not.toContain("eido on its own")
     expect(
       line?.querySelector('button[aria-label="Undo: Buy stamps"]')
     ).not.toBeNull()
+  })
+
+  test("its name leads to all of it where the list is short", () => {
+    act(() =>
+      root.render(
+        <DeedLines
+          lines={[{ entry: entry(8), run: { of: run(), entries: [] } }]}
+          todos={new Map()}
+          onUndoSettled={() => undefined}
+        />
+      )
+    )
+    const name = [...container.querySelectorAll("a")].find(
+      (link) => link.textContent === "Claude made 3 changes"
+    )
+    expect(name?.getAttribute("href")).toBe("/?open=done&run=c1")
   })
 
   test("opens to every one of its changes, page by page", async () => {
@@ -243,6 +263,7 @@ describe("a run in Activity", () => {
       "Claude made 3 changes"
     )
     expect(text()).toContain("Buy stamps")
+    expect(text()).toContain("Claude on its own, ")
     expect(text()).toContain("Stop")
     act(() => button("Undo 2 changes by Claude").click())
     await settle()
@@ -568,6 +589,8 @@ describe("undoing a run", () => {
     expect(text()).toBe("All undone")
     show(run({ undoIds: ["a", "b", "c"], cannotUndo: [] }))
     expect(text()).toBe("Undo all 3")
+    show(run({ changes: 1, undoIds: ["c1"], cannotUndo: [], undone: 0 }))
+    expect(text()).toBe("Undo")
   })
 })
 

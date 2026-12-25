@@ -37,6 +37,7 @@ export function mailPrepared(payloadHash: string): GatePrepareApproval {
   return {
     intentId: "intent-a",
     kind: "email.reply",
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload: mailPayload,

@@ -1,10 +1,9 @@
 "use client"
 
-import { TriangleAlert } from "lucide-react"
 import * as React from "react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ProblemLine } from "@/components/trace-lines"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { repinConnector } from "@/lib/connector-repin"
@@ -22,12 +21,10 @@ type RepinState =
 function RepinAction({
   connector,
   drift,
-  action = "Re-pin",
   shown,
   onRepinned,
 }: {
   connector: string
-  action?: string
   /** The hash of the manifest that `drift` lists line by line (manifestFacts); only it is signed. */
   shown?: string
   drift: { added: readonly string[]; removed: readonly string[] }
@@ -59,7 +56,7 @@ function RepinAction({
     <div className="flex flex-col gap-2">
       <ConfirmButton
         strength="passkey"
-        action={action}
+        action="Approve"
         variant="outline"
         busy={signing}
         onConfirm={start}
@@ -71,12 +68,39 @@ function RepinAction({
         </p>
       ) : null}
       {state.status === "failed" ? (
-        <Alert variant="destructive">
-          <TriangleAlert aria-hidden />
-          <AlertDescription>{state.message}</AlertDescription>
-        </Alert>
+        <ProblemLine>{state.message}</ProblemLine>
       ) : null}
     </div>
+  )
+}
+
+/** The tools that come and go, and the one approval of exactly those. */
+function ToolChanges({
+  title,
+  label,
+  drift,
+  ...action
+}: {
+  title: string
+  label: string
+} & React.ComponentProps<typeof RepinAction>) {
+  return (
+    <section aria-label={label} className="flex flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{title}</span>
+      <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
+        {drift.added.map((tool) => (
+          <li key={`added-${tool}`}>
+            <span aria-label="Added">+</span> {tool}
+          </li>
+        ))}
+        {drift.removed.map((tool) => (
+          <li key={`removed-${tool}`}>
+            <span aria-label="Removed">-</span> {tool}
+          </li>
+        ))}
+      </ul>
+      <RepinAction drift={drift} {...action} />
+    </section>
   )
 }
 
@@ -89,29 +113,13 @@ export function DriftReview({
   onRepinned: () => void
 }) {
   return (
-    <section
-      aria-label={`What changed, ${displayName(connector.name)}`}
-      className="flex flex-col gap-1"
-    >
-      <span className="text-xs text-muted-foreground">What changed</span>
-      <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
-        {connector.drift.added.map((tool) => (
-          <li key={`added-${tool}`}>
-            <span aria-label="Added">+</span> {tool}
-          </li>
-        ))}
-        {connector.drift.removed.map((tool) => (
-          <li key={`removed-${tool}`}>
-            <span aria-label="Removed">-</span> {tool}
-          </li>
-        ))}
-      </ul>
-      <RepinAction
-        connector={connector.name}
-        drift={connector.drift}
-        onRepinned={onRepinned}
-      />
-    </section>
+    <ToolChanges
+      title="What changed"
+      label={`What changed, ${displayName(connector.name)}`}
+      connector={connector.name}
+      drift={connector.drift}
+      onRepinned={onRepinned}
+    />
   )
 }
 
@@ -126,32 +134,14 @@ export function UpdateReview({
   connector: UpdatableConnector
   onRepinned: () => void
 }) {
-  const { added, removed } = connector.update
   return (
-    <section
-      aria-label={`New setup, ${displayName(connector.name)}`}
-      className="flex flex-col gap-1"
-    >
-      <span className="text-xs text-muted-foreground">What would change</span>
-      <ul className="flex flex-col gap-0.5 font-mono text-xs break-all">
-        {added.map((tool) => (
-          <li key={`added-${tool}`}>
-            <span aria-label="Added">+</span> {tool}
-          </li>
-        ))}
-        {removed.map((tool) => (
-          <li key={`removed-${tool}`}>
-            <span aria-label="Removed">-</span> {tool}
-          </li>
-        ))}
-      </ul>
-      <RepinAction
-        connector={connector.name}
-        drift={connector.update}
-        action="Approve"
-        shown={connector.update.manifestHash}
-        onRepinned={onRepinned}
-      />
-    </section>
+    <ToolChanges
+      title="What would change"
+      label={`New setup, ${displayName(connector.name)}`}
+      connector={connector.name}
+      drift={connector.update}
+      shown={connector.update.manifestHash}
+      onRepinned={onRepinned}
+    />
   )
 }

@@ -369,9 +369,7 @@ describe("what the page shows", () => {
     )
     expect(
       inUseMessage(["documents", "entity_assignments", "obligations"])
-    ).toBe(
-      "Not removed. Still used by documents, assigned accounts and ledger obligations."
-    )
+    ).toBe("Not removed. Still used by documents, assigned accounts and bills.")
     expect(inUseMessage(["mystery_table"])).toBe(
       "Not removed. Still used by mystery_table."
     )

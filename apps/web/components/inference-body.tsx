@@ -3,18 +3,15 @@
 import { ChevronLeft, Plus } from "lucide-react"
 
 import type { GateInferenceCapabilities, InferenceVendor } from "@eido/schemas"
-import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Card, CardContent } from "@eido/ui/components/card"
+import { ReadProblem } from "@/components/day-section"
 import { BucketEditor } from "@/components/inference-bucket-editor"
 import { BucketList } from "@/components/inference-bucket-list"
 import { VendorKeys, type KeyNotice } from "@/components/inference-vendor-keys"
 import { InfoTip } from "@/components/info-tip"
-import {
-  LoadingRows,
-  LoadProblem,
-  UNREACHABLE,
-} from "@/components/settings-parts"
+import { LoadingRows, UNREACHABLE } from "@/components/settings-parts"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   changedRows,
   listProblem,
@@ -89,7 +86,7 @@ function Empty({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
           <div role="status">
             <h3 className="font-medium">Everything runs on this Mac</h3>
           </div>
-          <InfoTip label="What a bucket does">
+          <InfoTip label="What a route does">
             It sends one or more kinds of work to Apple on-device or a vendor.
             The rest stays with the local model.
           </InfoTip>
@@ -101,7 +98,7 @@ function Empty({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
           onClick={onAdd}
         >
           <Plus aria-hidden />
-          Add bucket
+          Add route
         </Button>
       </CardContent>
     </Card>
@@ -129,11 +126,11 @@ function SignBar({
     >
       <p className="flex-1 text-sm">
         <strong className="font-semibold">
-          {count} {count === 1 ? "bucket" : "buckets"} edited.
+          {count} {count === 1 ? "route" : "routes"} edited.
         </strong>{" "}
         Not live until saved.
         {problem === undefined ? null : (
-          <span className="block text-destructive">{problem}</span>
+          <ProblemLine role={undefined}>{problem}</ProblemLine>
         )}
       </p>
       <Button
@@ -207,7 +204,7 @@ function Ready({
         addReason={
           canAdd
             ? undefined
-            : `A list holds at most ${capabilities.maxBuckets} buckets.`
+            : `There is room for ${capabilities.maxBuckets} routes.`
         }
         keySet={keySet}
         onSelect={handlers.onSelect}
@@ -237,23 +234,15 @@ function Ready({
   return (
     <div className="@container flex flex-col gap-4">
       {state.sign.phase === "refused" ? (
-        <Alert role="none" variant="destructive">
-          <AlertDescription role="alert">{state.sign.message}</AlertDescription>
-          <AlertAction>
-            <Button
-              variant="outline"
-              className="min-h-11"
-              onClick={handlers.onSign}
-              disabled={problem !== undefined}
-            >
-              Try again
-            </Button>
-          </AlertAction>
-        </Alert>
+        <ReadProblem
+          text={state.sign.message}
+          onRetry={handlers.onSign}
+          disabled={problem !== undefined}
+        />
       ) : null}
       {state.sign.phase === "saved" && !dirty ? (
         <p role="status" className="rounded-xl border px-3 py-2 text-sm">
-          Routing saved. It applies to the next request.
+          Routes saved. They apply to the next request.
         </p>
       ) : null}
       {mobile ? (
@@ -271,7 +260,7 @@ function Ready({
               onClick={handlers.onBack}
             >
               <ChevronLeft aria-hidden />
-              Buckets
+              Routes
             </Button>
             {editorCard}
             {state.keys.vendor !== null || state.keys.notice !== null
@@ -314,11 +303,11 @@ export function InferenceBody({
     case "loading":
       return <LoadingRows label="Loading routes…" count={3} />
     case "unreachable":
-      return <LoadProblem message={UNREACHABLE} onRetry={handlers.onRetry} />
+      return <ReadProblem text={UNREACHABLE} onRetry={handlers.onRetry} />
     case "error":
       return (
-        <LoadProblem
-          message="Could not read the routing list from the gate."
+        <ReadProblem
+          text="The routes could not be read."
           onRetry={handlers.onRetry}
         />
       )

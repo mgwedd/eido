@@ -16,6 +16,7 @@ import { Textarea } from "@eido/ui/components/textarea"
 import { Toggle } from "@eido/ui/components/toggle"
 import { CHIP } from "@/components/access/access-controls"
 import { InfoTip } from "@/components/info-tip"
+import { useUnsavedWork } from "@/components/things/context"
 import {
   draftOf,
   EMPTY_GROUP,
@@ -61,6 +62,8 @@ export function AccessGroupForm({
       return { ...empty, kind: "topic" }
     return fills === "who" ? { ...empty, kind: "company" } : empty
   })
+  const [first] = React.useState(draft)
+  useUnsavedWork(draft !== first)
   const [problem, setProblem] = React.useState<GroupProblem | null>(null)
   React.useEffect(() => heading.current?.focus(), [])
   const topic = draft.kind === "topic"
@@ -108,7 +111,7 @@ export function AccessGroupForm({
             ? "Add a topic"
             : fills === "who"
               ? "Add someone"
-              : "Add to the graph"}
+              : "What do you want to add?"}
       </h2>
       {editing === undefined && kinds.length > 1 ? (
         <div role="group" aria-label="Kind" className="flex flex-wrap gap-1.5">
@@ -194,7 +197,7 @@ export function AccessGroupForm({
           </Field>
           <Field data-invalid={problem?.field === "areas" || undefined}>
             <span id={`${id}-areas`} className="text-sm font-medium">
-              Look in
+              Look for it in
             </span>
             <div
               role="group"

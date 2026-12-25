@@ -75,10 +75,10 @@ async function settle() {
   })
 }
 
-async function mount(onElevated?: () => void) {
+async function mount() {
   await act(async () => {
     root.render(
-      <AdminProvider onElevated={onElevated}>
+      <AdminProvider>
         <Probe />
       </AdminProvider>
     )
@@ -162,8 +162,7 @@ describe("AdminProvider elevated", () => {
   it("asks for a step-up first, then runs and reports it", async () => {
     stubGate(null)
     stubPasskey(async () => new FakeCredential())
-    const onElevated = vi.fn()
-    await mount(onElevated)
+    await mount()
     const run = vi.fn(async (): Promise<GateOutcome<number>> => ({
       kind: "ok",
       status: 200,
@@ -177,7 +176,6 @@ describe("AdminProvider elevated", () => {
     expect(run).not.toHaveBeenCalled()
     await click("Confirm with passkey")
     expect(await pending).toEqual({ kind: "ok", status: 200, value: 2 })
-    expect(onElevated).toHaveBeenCalledTimes(1)
     expect(container.textContent).toBe(FUTURE)
   })
 
@@ -194,7 +192,7 @@ describe("AdminProvider elevated", () => {
     expect(run).not.toHaveBeenCalled()
   })
 
-  it("shows Not confirmed when the gate refuses the passkey, and Try again works", async () => {
+  it("shows Not confirmed when the gate refuses the passkey, and Retry works", async () => {
     stubGate(null, 400)
     stubPasskey(async () => new FakeCredential())
     await mount()
@@ -210,7 +208,7 @@ describe("AdminProvider elevated", () => {
     await click("Confirm with passkey")
     expect(promptText()).toContain("Not confirmed")
     stubGate(null)
-    await click("Try again with passkey")
+    await click("Retry with passkey")
     expect(await pending).toEqual({ kind: "ok", status: 200, value: 3 })
   })
 
@@ -247,7 +245,7 @@ describe("AdminProvider elevated", () => {
 
 describe("AdminProvider signed", () => {
   const change = {
-    action: "Issue enrollment code",
+    action: "Get a code for a new device",
     fields: [["Action", "enrolment_code.issue"]] as const,
     payloadHash: "abcd1234".repeat(8),
   }

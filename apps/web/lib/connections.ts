@@ -11,6 +11,8 @@ import {
 import {
   awaitsUpdate,
   catalogRows,
+  displayName,
+  isBuiltIn,
   isSetUp,
   statusTime,
   syncFailureMessage,
@@ -71,18 +73,6 @@ const SHARED: Readonly<Record<string, string>> = {
   "proton-calendar": "proton-mail",
 }
 
-/** Short names for the graph. A connector that is not here goes by the name the gate gave. */
-const NAMES: Readonly<Record<string, string>> = {
-  gmail: "Gmail",
-  drive: "Google Drive",
-  "proton-mail": "Proton Mail",
-  simplefin: "Bank",
-  files: "Folders",
-  things: "Things",
-  "apple-eventkit": "Calendar",
-  messages: "Messages",
-}
-
 /** The node that stands for a connector or a connection's own id. */
 const connectionId = (name: string): string => SHARED[name] ?? name
 
@@ -130,7 +120,7 @@ const MESSAGES_REASONS: Readonly<
   Record<NonNullable<ConnectionsData["gate"]["messagesReader"]>, string>
 > = {
   not_configured:
-    "The gate has no Messages reader (EIDO_MESSAGES_READER_SOCKET is not set on the Mac).",
+    "Messages is not set up on the Mac. Set EIDO_MESSAGES_READER_SOCKET there.",
   unreachable: "The Messages reader on the Mac is not answering.",
   no_full_disk_access:
     "The Messages reader has no Full Disk Access. Grant it on the Mac in System Settings › Privacy & Security.",
@@ -183,16 +173,10 @@ const count = (n: number, one: string, many: string) =>
 
 function passStanding(load: ConnectionsData["pass"], now: Date): Standing {
   if (load.status !== "ready")
-    return stopped(
-      "The password manager could not be read from the gate.",
-      false
-    )
+    return stopped("The password manager could not be read.", false)
   const { tokenSet, verified, commands, settings } = load.view
   if (!verified)
-    return stopped(
-      "The stored settings could not be verified. Sign them again.",
-      true
-    )
+    return stopped("The settings could not be checked. Save them again.", true)
   if (!tokenSet) return NOT_CONNECTED
   const manager = managerOf(settings)
   const problem = commandProblem(manager, commands[manager])
@@ -214,13 +198,10 @@ const passName = (load: ConnectionsData["pass"]): string =>
 
 function driveStanding(load: ConnectionsData["drive"]): Standing {
   if (load.status !== "ready")
-    return stopped("Proton Drive could not be read from the gate.", false)
+    return stopped("Proton Drive could not be read.", false)
   const { verified, settings, locked } = load.view
   if (!verified)
-    return stopped(
-      "The stored folders could not be verified. Add them again.",
-      true
-    )
+    return stopped("The folders could not be checked. Add them again.", true)
   if (settings.folders.length === 0) return NOT_CONNECTED
   if (locked.length > 0)
     return stopped(
@@ -253,7 +234,7 @@ export function connectionsFrom(
   const unknown = new Map<string, Connector[]>()
   for (const row of catalogRows(data.gate.connectors)) {
     const id = connectionId(row.id)
-    const list = NAMES[id] === undefined ? unknown : nodes
+    const list = isBuiltIn(id) ? nodes : unknown
     const members = list.get(id) ?? []
     if (isSetUp(row.connector)) members.push(row.connector)
     list.set(id, members)
@@ -273,7 +254,7 @@ export function connectionsFrom(
         ? { ...NOT_CONNECTED, status: "No folders" }
         : standing),
       id,
-      name: NAMES[id] ?? id,
+      name: displayName(id),
       connectors,
       ...(lastWorkedAt === undefined ? {} : { lastWorkedAt }),
     }

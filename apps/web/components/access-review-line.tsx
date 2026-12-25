@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { X } from "lucide-react"
 
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Dot, ThingRow } from "@/components/things/marks"
@@ -21,13 +22,8 @@ export function AccessReviewLine() {
     <div className="flex flex-col">
       <ThingRow
         mark={<Dot mark="waits" />}
-        title={
-          <p>
-            {review.stopped ?? "New defaults for Claude wait for your answer."}
-          </p>
-        }
-      />
-      <div className="flex flex-wrap items-center gap-2">
+        title={<p>New defaults for Claude</p>}
+      >
         <Link
           href={REVIEW_HREF}
           className={buttonVariants({
@@ -37,10 +33,20 @@ export function AccessReviewLine() {
         >
           Choose
         </Link>
-        <Button variant="ghost" className="min-h-11" onClick={review.dismiss}>
-          Not now
+        <Button
+          variant="ghost"
+          size="icon"
+          className="-ml-2 size-11 text-muted-foreground"
+          aria-label="Not now"
+          title="Not now"
+          onClick={review.dismiss}
+        >
+          <X aria-hidden />
         </Button>
-      </div>
+      </ThingRow>
+      {review.stopped === undefined ? null : (
+        <p className="pl-6.5 text-sm">{review.stopped}</p>
+      )}
     </div>
   )
 }

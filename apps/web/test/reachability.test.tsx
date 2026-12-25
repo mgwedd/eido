@@ -48,7 +48,7 @@ async function mount() {
 const settle = () => vi.advanceTimersByTimeAsync(0)
 
 const banner = () => container.textContent ?? ""
-const NOTICE = "Can't reach Eido"
+const NOTICE = "Can't reach eido"
 
 test("shows nothing while the probe succeeds", async () => {
   fetchMock.mockResolvedValue(new Response(null, { status: 204 }))

@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs"
 import type { Server } from "node:http"
 import { isAbsolute, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -60,6 +59,7 @@ import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
 import { openControlDb } from "./internal/control-db"
+import { secureDatabase, secureDataDir } from "./internal/data-perms"
 import { createExecutor, writerLookup } from "./internal/executor"
 import {
   basePath,
@@ -116,6 +116,7 @@ import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
 import { createAssistantWork, workAccess } from "./internal/assistant/work"
 import { mailsSentUnasked } from "./internal/mail-unasked"
+import { sensitiveWords } from "./internal/sensitivity"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -813,7 +814,7 @@ export async function runGate(
   retrySchedule?: RetrySchedule
 ): Promise<RunningGate> {
   assertOneKeychain(config)
-  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 })
+  secureDataDir(config.dataDir)
   const log = fileLog(join(config.dataDir, GATE_LOG_FILE))
   // Before anything opens the vault or the control checkpoint. A rejected passphrase stops the
   // start; the error names no secret, and neither does the log line.
@@ -828,7 +829,10 @@ export async function runGate(
     }
     log("keychain_unlocked")
   }
-  const db: DatabaseSync = openControlDb(join(config.dataDir, CONTROL_DB_FILE))
+  const controlDbPath = join(config.dataDir, CONTROL_DB_FILE)
+  secureDatabase(controlDbPath)
+  const db: DatabaseSync = openControlDb(controlDbPath)
+  secureDatabase(controlDbPath)
   if (config.googleDailyRequests !== undefined)
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
@@ -1336,9 +1340,8 @@ export async function runGate(
           const mails = mailsSentUnasked(current)
           return workAccess(
             accessState(current).layers,
-            policy.sensitivity.terms,
-            mails === undefined ? undefined : { asOf, mails },
-            policy.sensitivity.patterns
+            sensitiveWords(policy.sensitivity),
+            mails === undefined ? undefined : { asOf, mails }
           )
         },
       })
