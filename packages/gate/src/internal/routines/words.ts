@@ -133,7 +133,7 @@ export function wordsProblem(routine: GateRoutine): string | undefined {
 
 /**
  * The name of the first routine with an email that Gmail would not send exactly as written, or
- * undefined. No date changes that, so the owner hears it before they sign and not on every run.
+ * undefined. No date changes that, so the owner hears it before they save it and not on every run.
  */
 export async function unsendable(
   routines: readonly GateRoutine[]

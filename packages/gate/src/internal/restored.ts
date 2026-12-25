@@ -11,6 +11,19 @@ import { atomically } from "./transaction"
 // each copy it makes of this file (infra/backup/copy-database.ts), and a marked file is one that
 // was put back. What ended before the backup is not offered again either (`endedBeforeRestore`).
 
+/** How long a run made after the backup may still be asked for again. */
+const UNSURE_MS = 86_400_000
+
+/** Whether the database was put back from a backup in the last day. */
+export const restoredLately = (db: DatabaseSync, now: Date): boolean =>
+  db
+    .prepare(
+      `SELECT 1 FROM audit_log WHERE action = ? AND seq > coalesce(
+         (SELECT seq FROM audit_log WHERE ts <= ? ORDER BY seq DESC LIMIT 1), 0)`
+    )
+    .get(RESTORED_ACTION, new Date(now.getTime() - UNSURE_MS).toISOString()) !==
+  undefined
+
 /** Settles a database that came out of a backup. Answers how many proposals it let go. */
 export function settleRestored(db: DatabaseSync): number | undefined {
   if (

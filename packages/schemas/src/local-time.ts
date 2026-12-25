@@ -78,6 +78,9 @@ export function nextMonthDay(date: string, day: number): string {
 /** Where a day begins last: what has come there has come everywhere. UTC-12, which POSIX writes so. */
 export const LAST_ZONE = "Etc/GMT+12"
 
+/** Where a day begins first: what has not come there has come nowhere. UTC+14. */
+export const FIRST_ZONE = "Etc/GMT-14"
+
 /** `date` moved by `days` calendar days. */
 export function addDays(date: string, days: number): string {
   return new Date((dayNumber(date) + days) * DAY_MS).toISOString().slice(0, 10)
@@ -86,7 +89,7 @@ export function addDays(date: string, days: number): string {
 /** The first and the last date that a clock shows now anywhere on earth. */
 export function datesOnEarth(now: Date): { earliest: string; latest: string } {
   const at = (timezone: string) => localParts(now, timezone).date
-  return { earliest: at(LAST_ZONE), latest: at("Etc/GMT-14") }
+  return { earliest: at(LAST_ZONE), latest: at(FIRST_ZONE) }
 }
 
 /**

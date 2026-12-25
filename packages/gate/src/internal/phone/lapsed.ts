@@ -5,7 +5,14 @@ import { letGoMoved } from "../conversation"
 import { EIDO } from "../decisions/places"
 import { apiError } from "../http"
 import type { Reply } from "../http"
-import { expireLapsed, lapsedIntent, partyOf, renewable } from "../intents"
+import {
+  expireLapsed,
+  lapsedIntent,
+  latestOf,
+  partyOf,
+  renewable,
+} from "../intents"
+import { outdated, proposedBehind } from "../routines/behind"
 import type { Clock } from "../sessions"
 import { namedIn } from "./pending"
 import type { PhoneState } from "./types"
@@ -31,11 +38,24 @@ export async function lapsedNow(
   return lapsed === undefined ? undefined : lapsedReply(lapsed.reason)
 }
 
-/** What is news to nobody: the newer one is there to answer, or the owner changed the routine. */
-const UNLISTED: ReadonlySet<string> = new Set<GateLapseReason>([
-  "lapsed_replaced",
-  "lapsed_routine_changed",
-])
+/** The owner changed or deleted the routine, so this is news to nobody. */
+const UNLISTED: GateLapseReason = "lapsed_routine_changed"
+
+/**
+ * Whether the owner may still want to know of one that lapsed. Of what a routine proposed they do
+ * not once they changed the routine, nor once a newer run of one with a time says the same, unless
+ * they had put work into the old one. What a newer run made of a mail or a bill may say something
+ * else.
+ */
+function isNews(db: DatabaseSync, id: string): boolean {
+  const proposed = proposedBehind(db, id)
+  const why = proposed && outdated(db, proposed)
+  return (
+    why === undefined ||
+    (why === "newer" &&
+      (proposed?.subject !== null || latestOf(db, proposed.intentId).edited))
+  )
+}
 
 /** How long a lapsed proposal stays in the list, and how many of them do. */
 const LISTED_MS = 3 * 86_400_000
@@ -53,13 +73,15 @@ export function lapsedIntents(
        JOIN audit_log a ON a.seq = e.audit_seq
        WHERE i.state IN ('rejected', 'failed') AND a.ts > ?
          AND e.reason IN (${Object.keys(LAPSE_REASONS)
-           .filter((reason) => !UNLISTED.has(reason))
+           .filter((reason) => reason !== UNLISTED)
            .map((reason) => `'${reason}'`)
            .join(", ")})
          AND NOT EXISTS (SELECT 1 FROM intents n WHERE n.edited_from = i.id)
-       ORDER BY e.audit_seq DESC LIMIT ?`
+       ORDER BY e.audit_seq DESC`
     )
-    .all(new Date(now - LISTED_MS).toISOString(), MAX_LISTED)
+    .all(new Date(now - LISTED_MS).toISOString())
+    .filter((row) => isNews(db, String(row["id"])))
+    .slice(0, MAX_LISTED)
     .flatMap((row) => {
       const id = String(row["id"])
       const kind = String(row["kind"])

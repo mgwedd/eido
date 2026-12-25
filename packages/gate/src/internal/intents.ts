@@ -63,6 +63,7 @@ import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
 import { bindRequestKey, findRequestKey } from "./request-keys"
 import type { RequestKey } from "./request-keys"
+import { outdated, proposedBehind } from "./routines/behind"
 import {
   ALTERED_DISCARDED,
   isSettledReason,
@@ -1684,7 +1685,12 @@ export function renewable(
     (lapse?.reason === "lapsed_event_began" && lapse.at <= now)
   )
     return refuse("began")
-  if (isFinalLapse(lapsed.reason)) return refuse("over")
+  const proposed = proposedBehind(db, intentId)
+  if (
+    isFinalLapse(lapsed.reason) ||
+    (proposed !== undefined && outdated(db, proposed) !== undefined)
+  )
+    return refuse("over")
   const intent = storedPayload(db, intentId)
   if (
     intent === undefined ||

@@ -10,9 +10,9 @@ import { isCalendarDate } from "../local-time"
 import { blanksProblem } from "./blanks"
 
 // What a routine is (ADR 0026), and the rules its schema cannot say. The gate checks them before it
-// prepares a signature and again on every read, and the card checks them while the owner writes.
+// stores a list and again on every read, and the card checks them while the owner writes.
 
-/** The routine every eido starts with. It is one like any other once the owner signs a list. */
+/** The routine every eido starts with. It is one like any other once the owner saves a list. */
 export const BRIEF_ROUTINE: GateRoutine = {
   id: "morning-brief",
   name: "Morning brief",
@@ -27,10 +27,10 @@ export const BRIEF_ROUTINE: GateRoutine = {
   alert: false,
 }
 
-/** What is in force until the owner signs routines of their own, and while those cannot be read. */
+/** What is in force until the owner saves routines of their own, and while those cannot be read. */
 export const FIRST_ROUTINES: readonly GateRoutine[] = [BRIEF_ROUTINE]
 
-/** How often a day one routine may start on mail or on bills. */
+/** The most runs of one routine that mail or bills can start in a day, and the most alerts it sends. */
 export const EVENT_RUNS_A_DAY = 20
 
 const makesBrief = (routine: GateRoutine): boolean =>
@@ -156,7 +156,8 @@ export function routinesProblem(
 
 /**
  * Whether a mail is from someone a routine listens for, by the matcher the access rules use. The
- * caller passes only the addresses eido can vouch for, since anyone can write a From line.
+ * caller passes only the addresses eido can vouch for, since anyone can write a From line. Only a
+ * sure match counts: a tagged address is not the plain one.
  */
 export function fromPeople(
   people: GateRoutinePeople,
@@ -170,8 +171,8 @@ export function fromPeople(
     about: "",
     areas: [],
   }
-  return (
-    groupsOf([{ edition: 1, dial: 0, groups: [group], lines: [] }], facts)
-      .length > 0
-  )
+  return groupsOf(
+    [{ edition: 1, dial: 0, groups: [group], lines: [] }],
+    facts
+  ).some(({ sure }) => sure === 100)
 }

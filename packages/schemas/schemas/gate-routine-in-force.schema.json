@@ -18,7 +18,7 @@
       "format": "date-time",
       "minLength": 20,
       "maxLength": 40,
-      "description": "Since when the end it has now counts: mail from before then does not end it."
+      "description": "Since when the end it has now counts: mail and runs from before then do not end it."
     }
   },
   "required": ["routine", "since", "endsSince"],

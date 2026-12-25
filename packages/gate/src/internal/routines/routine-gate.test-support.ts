@@ -17,7 +17,8 @@ import type { Policy } from "../policy"
 import { dataPlaneHandler } from "../routes"
 import type { GateState } from "../routes"
 import { MAIL_OPS, manifest, THINGS_OPS, WEBAUTHN } from "../test-fixtures"
-import { routinesHash, routinesState, saveRoutines } from "./table"
+import { saveRoutines } from "./save"
+import { routinesHash, routinesState } from "./table"
 
 // A gate with a landlord to write to: made-up people, Gmail and Things pinned, one passkey.
 
@@ -33,18 +34,18 @@ export const monthly = (day: number, time = "09:00"): GateRoutineWhen => ({
   missed: "once",
 })
 
-export const daily: GateRoutineWhen = {
+export const daily = {
   type: "time",
   time: "09:00",
   repeat: { every: "week", days: [1, 2, 3, 4, 5, 6, 7], step: 1 },
   missed: "once",
-}
+} satisfies GateRoutineWhen
 
-export const mailFromRowan: GateRoutineWhen = {
+export const mailFromRowan = {
   type: "mail",
   answers: false,
   people: { name: "Rowan Hill", match: ["rowan@hill.example"] },
-}
+} satisfies GateRoutineWhen
 
 export const rentEmail = {
   do: "email",

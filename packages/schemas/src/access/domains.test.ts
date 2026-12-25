@@ -45,6 +45,15 @@ describe("isOpenDomain", () => {
     "github.io",
     "pages.dev",
     "uk.com",
+    "googlegroups.com",
+    "zendesk.com",
+    "amazonses.com",
+    "sendgrid.net",
+    "myshopify.com",
+    "k12.ny.us",
+    "nhs.uk",
+    "nhs.net",
+    "hill.onmicrosoft.com",
   ])("counts %s as one anybody can have an address under", (domain) => {
     expect(isOpenDomain(domain)).toBe(true)
   })
@@ -54,6 +63,9 @@ describe("isOpenDomain", () => {
     "hill.co.uk",
     "co.example",
     "rowan.github.io",
+    "hill.zendesk.com",
+    "hill.k12.ny.us",
+    "hospital.nhs.uk",
     "acme.co",
     "acme.de",
   ])("counts %s as somebody's own", (domain) => {

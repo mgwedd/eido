@@ -8,10 +8,13 @@ import { atomically } from "../transaction"
 import { wordsProblem } from "./words"
 
 // Routines a remote assistant suggested (ADR 0026). A suggestion is only something to show the
-// owner: no run, list or check reads it, and turning it on is the owner's own signature on a list
-// that holds it.
+// owner: no run, list or check reads it, and turning it on is the owner's own tap on a list that
+// holds it.
 
+/** The most suggestions of one party that wait. */
 export const MOST_SUGGESTED = 5
+/** The most the owner is shown at once, the oldest first. */
+const MOST_SHOWN = 20
 /** How long the same suggestion is not taken again after the owner turned it down. */
 const DECLINED_MS = 30 * 86_400_000
 
@@ -52,13 +55,27 @@ const declinedOften = (db: DatabaseSync, party: string, now: number): boolean =>
   Number(
     db
       .prepare(
-        "SELECT COUNT(*) AS n FROM routine_suggestions WHERE party = ? AND answer = 'declined' AND answered_at > ?"
+        "SELECT COUNT(*) AS n FROM routine_suggestions WHERE party = ? AND answer = 'declined' AND answered_at > ? AND answered_at <= ?"
       )
-      .get(party, new Date(now - DAY_MS).toISOString())?.["n"]
+      .get(
+        party,
+        new Date(now - DAY_MS).toISOString(),
+        new Date(now).toISOString()
+      )?.["n"]
   ) >= MOST_DECLINED
 
+/** How many of a party's suggestions the owner has not answered. */
+const waitingOf = (db: DatabaseSync, party: string): number =>
+  Number(
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM routine_suggestions WHERE party = ? AND answer IS NULL"
+      )
+      .get(party)?.["n"]
+  )
+
 /**
- * Checks what an assistant wrote as strictly as what the owner signs, and answers with the content
+ * Checks what an assistant wrote as strictly as what the owner saves, and answers with the content
  * or what is wrong with it.
  */
 export function checkedContent(
@@ -101,7 +118,7 @@ export function suggest(
     )
       return { ok: false, why: "declined" }
     if (declinedOften(db, party, now)) return { ok: false, why: "tired" }
-    if (suggestedRoutines(db).length >= MOST_SUGGESTED)
+    if (waitingOf(db, party) >= MOST_SUGGESTED)
       return { ok: false, why: "full" }
     const id = randomUUID()
     const routine: GateRoutine = { id, on: true, ...content }
@@ -124,7 +141,7 @@ export function suggestedRoutines(db: DatabaseSync): GateRoutineSuggestion[] {
     .prepare(
       "SELECT id, payload_json, at FROM routine_suggestions WHERE answer IS NULL ORDER BY rowid LIMIT ?"
     )
-    .all(MOST_SUGGESTED)
+    .all(MOST_SHOWN)
     .flatMap((row) => {
       const parsed = validateGateRoutine(
         JSON.parse(String(row["payload_json"]))

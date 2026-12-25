@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { pendingIntents } from "../intents"
 import {
   daily,
+  mailFromRowan,
   rentNote,
   routineGate,
 } from "../routines/routine-gate.test-support"
@@ -17,6 +18,7 @@ import type { RoutineGate } from "../routines/routine-gate.test-support"
 import {
   contentOf,
   declineSuggested,
+  suggest,
   suggestedRoutines,
 } from "../routines/suggestions"
 import { routinesState } from "../routines/table"
@@ -221,7 +223,7 @@ describe("propose_routine", () => {
     const full = await call(other("6"))
     expect([full.isError, full.text]).toEqual([
       true,
-      "5 suggested routines already wait for the owner; ask them to look at those in eido first",
+      "5 routines you suggested already wait for the owner; ask them to look at those in eido first",
     ])
     expect(waiting().map(({ name }) => name)).toEqual([
       "Note to the landlord",
@@ -230,6 +232,22 @@ describe("propose_routine", () => {
       "4",
       "5",
     ])
+  })
+
+  it("keeps five of each assistant, and tells none of another's", async () => {
+    for (const name of ["1", "2", "3", "4", "5"])
+      suggest(
+        gate.db,
+        "other",
+        contentOf(rentNote({ steps: [{ do: "todo", title: `Call ${name}` }] })),
+        Date.now(),
+        new Set()
+      )
+    for (const name of ["6", "7", "8", "9", "10"])
+      expect((await call(other(name))).isError).toBe(false)
+    expect((await call(other("11"))).isError).toBe(true)
+    // The owner sees them all.
+    expect(waiting()).toHaveLength(10)
   })
 
   it("does not ask again for a month what the owner turned down", async () => {
@@ -276,6 +294,16 @@ describe("propose_routine", () => {
     at("2027-01-21T14:00:00.000Z")
     expect((await call(other("4"))).isError).toBe(false)
   })
+
+  it("leaves out of that what was turned down while the clock was ahead", async () => {
+    vi.setSystemTime(Date.parse("2027-03-10T14:00:00.000Z"))
+    for (const name of ["1", "2", "3"]) {
+      await call(other(name))
+      decline()
+    }
+    vi.setSystemTime(Date.parse("2027-01-21T14:00:00.000Z"))
+    expect((await call(other("4"))).isError).toBe(false)
+  })
 })
 
 describe("what the owner's rules let an assistant suggest", () => {
@@ -302,7 +330,7 @@ describe("what the owner's rules let an assistant suggest", () => {
     expect(waiting()).toHaveLength(kept ? 1 : 0)
     if (!kept)
       expect(answer.text).toBe(
-        "eido refused this routine: the owner does not let you ask for one of its steps"
+        "eido refused this routine: the owner does not let you ask for all that is in it"
       )
   })
 
@@ -314,6 +342,28 @@ describe("what the owner's rules let an assistant suggest", () => {
     expect((await call(suggestion({ steps: [TODO] }))).isError).toBe(false)
     ceiling = ["proposals", "email"]
     expect((await call(suggestion({ steps: [ASK] }))).isError).toBe(false)
+  })
+
+  it.each<[string, object]>([
+    ["starts on a mail", { when: mailFromRowan }],
+    [
+      "starts on a bill",
+      { when: { type: "bill", daysBefore: 3, time: "09:00" } },
+    ],
+    [
+      "ends on a mail",
+      { ends: { type: "mail", people: mailFromRowan.people } },
+    ],
+  ])("one that %s needs email open too", async (_what, more) => {
+    const own = suggestion({ steps: [TODO], ...more })
+    open({ email: 0, todos: 1 })
+    expect((await call(own)).isError).toBe(true)
+    open({ email: 1, todos: 1 })
+    ceiling = ["proposals"]
+    expect((await call(own)).isError).toBe(true)
+    ceiling = undefined
+    expect((await call(own)).isError).toBe(false)
+    expect(waiting()).toHaveLength(1)
   })
 
   it("needs every step to be allowed", async () => {
@@ -375,7 +425,7 @@ describe("invariant: a remote assistant's suggestion is never in force", () => {
       ],
     })
     expect(gate.ran).toEqual([])
-    // Only the owner's signature does it.
+    // Only the owner's tap does it.
     await gate.save([own])
     expect((await gate.propose(own.id, { slot: TODAY, step: 0 })).status).toBe(
       201
