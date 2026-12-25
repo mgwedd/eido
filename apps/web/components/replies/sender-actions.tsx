@@ -10,6 +10,7 @@ import { Button } from "@eido/ui/components/button"
 import { goToUnlock } from "@/components/approval-parts"
 import { Note } from "@/components/replies/parts"
 import { ApproveButton, type Signing } from "@/components/replies/reply-box"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import {
   approvalText,
   signArchive,
@@ -83,6 +84,11 @@ export function SenderActions({
   >({ step: "idle" })
   const busy = React.useRef(false)
   const takes = sender?.archive ?? null
+  // It comes up where the button that asked for it was.
+  const pressable = useSecondPressOver(
+    archive.step === "held" ? archive : null,
+    true
+  )
 
   const once = (action: () => Promise<void>) => {
     if (busy.current) return
@@ -223,6 +229,7 @@ export function SenderActions({
                 strength={archive.strength}
                 signing={signing}
                 returnTo={returnTo}
+                disabled={!pressable}
                 onConfirm={() =>
                   once(() =>
                     // The list was read again since, and the button says what the gate holds.

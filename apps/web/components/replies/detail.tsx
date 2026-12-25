@@ -184,7 +184,11 @@ export function Detail({
     if (read.status === "ready") tell(read.value)
   }, [read])
 
-  const pressable = useSecondPressOver(cameUp ? "shown" : null)
+  // Nothing about it can be read while it loads. What the owner opened can be done without that.
+  const pressable = useSecondPressOver(
+    cameUp && read.status === "loading" ? null : "shown",
+    cameUp
+  )
   const sender = senderOf(item)
   const conversation = (
     <Conversation read={read} onRetry={retry} now={now} whole={full} />
@@ -216,6 +220,7 @@ export function Detail({
           now={now}
           from={sendsFrom(item.waiter, list.accounts)}
           namesFrom={list.accounts.length > 1}
+          cameUp={cameUp}
           done={done}
         >
           {conversation}
