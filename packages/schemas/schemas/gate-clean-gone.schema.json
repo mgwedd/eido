@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanGone",
+  "description": "A saved text that was deleted or ran out: its letters and two dates are all that is kept.",
+  "type": "object",
+  "properties": {
+    "letters": {
+      "type": "string",
+      "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+    },
+    "savedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "deletedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": ["letters", "savedAt", "deletedAt"],
+  "additionalProperties": false
+}

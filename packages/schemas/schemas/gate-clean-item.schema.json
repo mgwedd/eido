@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanItem",
+  "description": "One pair of the way back: a stand-in's number and kind, and the real value it replaced.",
+  "type": "object",
+  "properties": {
+    "n": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9999
+    },
+    "type": {
+      "$ref": "gate-clean-type.schema.json"
+    },
+    "value": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40100
+    }
+  },
+  "required": ["n", "type", "value"],
+  "additionalProperties": false
+}
