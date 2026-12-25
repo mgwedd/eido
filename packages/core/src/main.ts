@@ -1998,6 +1998,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     simplefin === undefined
       ? gate.getConnectorHealth
       : withSimpleFinStatus(gate.getConnectorHealth, simplefin)
+  // A ledger that waits for a default entity has not been moved on to the routines' tables yet.
   const hasRoutines =
     db
       .prepare(
