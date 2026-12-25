@@ -14,6 +14,7 @@ import {
 import type {
   AccessConfirm,
   AskSettingsProposal,
+  CoreApiRoutineDraft,
   GateFileRootsRequest,
 } from "@eido/schemas"
 import { Alert, AlertDescription } from "@eido/ui/components/alert"
@@ -35,13 +36,14 @@ import {
   TraceLine,
   TraceTitle,
 } from "@eido/ui/components/trace"
-import { AskReply } from "@/components/ask-turn"
+import { AskReply, PlainReply } from "@/components/ask-turn"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import {
   KeepAsTodo,
   ProposalReply,
   type OnProposed,
 } from "@/components/request-box"
+import { CARD_BOX, CardBody } from "@/components/thing-card"
 import { RunningLine } from "@/components/trace-lines"
 import {
   actionableFollowUps,
@@ -386,6 +388,36 @@ function Running({
   )
 }
 
+const RoutineDraft = React.lazy(() =>
+  import("@/components/routines/routine-draft").then((module) => ({
+    default: module.RoutineDraft,
+  }))
+)
+
+/** The routine a sentence comes to. Later answers leave it: what the owner filled in stays. */
+function RoutineReply({
+  answer,
+  draft,
+}: {
+  answer: string
+  draft: CoreApiRoutineDraft
+}) {
+  return (
+    <PlainReply text={answer}>
+      <section
+        aria-label="Routine"
+        // As in any card, what it loads or tries is its own to announce.
+        aria-live="off"
+        className={`@container flex min-w-0 flex-col gap-4 ${CARD_BOX}`}
+      >
+        <CardBody>
+          <RoutineDraft draft={draft} />
+        </CardBody>
+      </section>
+    </PlainReply>
+  )
+}
+
 /** What the newest answer still offers; an earlier one is read only. */
 export type TurnActions = {
   proposals: Readonly<Record<number, ProposalState>>
@@ -509,7 +541,9 @@ export function TurnReply({
         </Message>
       )
     case "ready": {
-      const { proposalResult, route, status } = turn.result
+      const { answer, proposalResult, route, routine, status } = turn.result
+      if (routine !== undefined)
+        return <RoutineReply answer={answer} draft={routine} />
       if (proposalResult !== undefined)
         return (
           <Message>
