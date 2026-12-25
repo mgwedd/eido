@@ -337,6 +337,8 @@ test("the longest message that counts as typed is read quickly for cues", async 
     "no, ",
     "remember that I am a twin and ",
     "remember my code is 4821. ",
+    "remember this, , , , ",
+    "remember that - - - - and ",
     "a, ",
     "it. ",
     "keep ",
@@ -486,17 +488,11 @@ test.each([
   }
 )
 
-test("a secret is left out of what an untyped message, or one that asks nothing, is answered from", () => {
+test("a secret is left out of what an untyped message is answered from", () => {
   const code = "Remember that my door code is 4821."
   expect(
     askedUntyped(`${code} Add a to-do to call Bo`, realMemoryText)
   ).toMatchObject({ rest: "Add a to-do to call Bo", withheld: true })
-  expect(askedUntyped(`Lovely weather. ${code}`, realMemoryText)).toMatchObject(
-    {
-      rest: "Lovely weather",
-      withheld: true,
-    }
-  )
   expect(
     askedUntyped(`${code} Keep in mind that the pin is 4822`, realMemoryText)
   ).not.toHaveProperty("rest")

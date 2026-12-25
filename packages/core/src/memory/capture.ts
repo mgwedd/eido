@@ -744,7 +744,8 @@ function withoutSecrets(
 }
 
 /** What joins a clause to the next one, at its end. */
-const ENDS_JOINED = /(?:[\s,;–—-]+(?:and|so|then|but|also)?)+$/iu
+const ENDS_JOINED =
+  /(?<![\s,;–—-])(?:[\s,;–—-](?:(?:and|so|then|but|also)(?=[\s,;–—-]|$))?)+$/iu
 /** Where a sentence may go on with something else. */
 const CLAUSE_END = /[,;–—]\s|\s-\s|\s(?:and|so|then|but|also)\s/giu
 const JOINS =
