@@ -387,9 +387,13 @@ struct ApprovalTextTests {
         #expect(ApprovalText.line("a" + String(repeating: " ", count: 30) + "b") == "a[30 spaces]b")
     }
 
-    @Test("two hundred thousand characters take a moment, whatever they are", arguments: [
-        "\u{200C}", " \n", "\u{0301}", "\u{1F469}\u{200D}", "x", "x ",
-    ])
+    /// Each makes one character of any length to Swift, or a run that has to be written out.
+    static let slowUnits = [
+        "\u{200C}", " \n", "\r\n\u{0301}", "\u{0301}", "\u{0301}\u{0323}", "\u{1F469}\u{200D}", "\u{1F3FB}", "\u{1100}",
+        "\u{0915}\u{094D}", "\u{FF9E}", "\u{1F1EB}", "x", "x ",
+    ]
+
+    @Test("two hundred thousand characters take a moment, whatever they are", arguments: ApprovalTextTests.slowUnits)
     func long(unit: String) {
         let text = String(repeating: unit, count: 200_000 / unit.unicodeScalars.count)
         var pieces: [String] = []
@@ -400,14 +404,63 @@ struct ApprovalTextTests {
         }
         #expect(!pieces.isEmpty)
         #expect(took < .seconds(20))
+        // Small enough to draw, and each with places to break a line.
+        #expect(pieces.allSatisfy { $0.unicodeScalars.count <= 1500 })
+        #expect(pieces.allSatisfy { piece in piece.allSatisfy { character in character.unicodeScalars.count <= 12 } })
     }
 
-    @Test("two hundred thousand characters are cleared for a box in a moment too", arguments: ["\u{200C}", "x", "x "])
+    @Test("a character of too many parts shows the first ones and names the rest")
+    func longCharacter() {
+        let jamo = String(repeating: "\u{1100}", count: 15)
+        #expect(ApprovalText.visible(jamo) == String(repeating: "\u{1100}", count: 12) + "[U+1100][U+1100][U+1100]")
+        let four = Array(repeating: "\u{1F469}", count: 4).joined(separator: "\u{200D}")
+        let shown = ApprovalText.visible(four + "\u{200D}\u{1F469}")
+        #expect(Array(shown.unicodeScalars) == Array((four + "[U+200D]\u{1F469}").unicodeScalars))
+    }
+
+    @Test("a box gets no more marks on one character than can be told apart, and says which it left out")
+    func marksInABox() {
+        let hostile = "e" + String(repeating: "\u{0301}", count: 5) + "f"
+        #expect(Array(ApprovalText.withoutUnseen(hostile).unicodeScalars) == Array("e\u{0301}\u{0301}\u{0301}f".unicodeScalars))
+        let shown = ApprovalText.unseenLines("fine\n" + hostile)
+        #expect(shown.map { Array($0.unicodeScalars) } == Array("e\u{0301}\u{0301}\u{0301}[U+0301][U+0301]f".unicodeScalars))
+        // A joiner between the marks does not start the count again.
+        let joined = "\u{628}" + String(repeating: "\u{64B}\u{200D}", count: 1000)
+        #expect(ApprovalText.withoutUnseen(joined).unicodeScalars.count <= 8)
+    }
+
+    @Test("a proposal whose text would hold up the form can't be edited here, and any other can", arguments: [
+        ("Hello \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}", true),
+        ("e" + String(repeating: "\u{0301}", count: 5000), false),
+    ])
+    func editable(text: String, canEdit: Bool) throws {
+        let approval = try ApprovalFixture.checked(
+            "things.add_todo", #"{"args":{"notes":"\#(text)","title":"Order rope"},"kind":"things.add_todo"}"#)
+        #expect(EditForm.canEdit(approval) == canEdit)
+        #expect(ApprovalContent(approval, clock: ApprovalFixture.clock) != nil)
+    }
+
+    @Test("a text cut in pieces parts a character only when it is longer than a piece")
+    func piecesOfOneCharacter() {
+        let whole = "a" + String(repeating: "\u{0301}", count: 4000)
+        let pieces = ApprovalText.pieces("bb\n" + whole)
+        #expect(pieces.map { $0.unicodeScalars.count } == [2, 1500, 1500, 1001])
+        #expect(pieces.dropFirst().flatMap { Array($0.unicodeScalars) } == Array(whole.unicodeScalars))
+    }
+
+    @Test("two hundred thousand characters are cleared for a box in a moment too", arguments: ApprovalTextTests.slowUnits)
     func longInABox(unit: String) {
         let text = String(repeating: unit, count: 200_000 / unit.unicodeScalars.count)
         var kept = ""
-        let took = ContinuousClock().measure { kept = ApprovalText.withoutUnseen(text) }
-        #expect(kept.unicodeScalars.count == (unit == "\u{200C}" ? 0 : 200_000))
+        let took = ContinuousClock().measure {
+            kept = ApprovalText.withoutUnseen(text)
+            _ = ApprovalText.unseenLines(text)
+        }
+        switch unit {
+        case "\u{200C}": #expect(kept.isEmpty)
+        case "x", "x ": #expect(kept.unicodeScalars.count == 200_000)
+        default: #expect(!kept.isEmpty)
+        }
         #expect(took < .seconds(20))
     }
 

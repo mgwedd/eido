@@ -119,7 +119,9 @@ private struct SettingForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(asked) { field in input(field) }
-            WorkButton(title: label, isWorking: isSaving, style: style, symbol: "faceid") { Task { await save() } }
+            WorkButton(title: label, isWorking: isSaving, style: style, symbol: Biometry.here.symbol) {
+                Task { await save() }
+            }
                 .disabled(isSaving)
             if answer == .taken { Text("Saved on your Mac. What reads it starts again by itself.").modifier(Aside()) }
             if problems.isEmpty, let problem = answer?.problem { ProblemNote(text: problem) }

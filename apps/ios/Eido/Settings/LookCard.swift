@@ -5,9 +5,9 @@ import UIKit
 struct LookCard: View {
     let session: Session
     @Environment(AppModel.self) private var app
+    @Environment(PushCoordinator.self) private var push: PushCoordinator?
     @Environment(\.openURL) private var openURL
-    @State private var permission: AlertPermission?
-    @State private var sender: AlertSender?
+    @State private var standing: AlertStanding?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -16,8 +16,7 @@ struct LookCard: View {
             about
         }
         .task(id: session.revision) {
-            permission = await AlertPermission.read()
-            sender = await AlertSender.read(session.gate.api)
+            await read()
         }
     }
 
@@ -41,21 +40,42 @@ struct LookCard: View {
             SettingHeader(
                 title: "Alerts",
                 tip: "An alert says that something waits, did not run or stopped, and nothing about what it is. You read that in the app.")
-            if let permission, let sender {
-                ThingRows {
-                    ThingRow(title: permission.title) { StateDot(state: permission.state) }
-                    ThingRow(title: sender.title, detail: sender.detail) {
-                        StateDot(state: sender == .ready ? .done : .stopped)
+            if let standing {
+                if standing.canArrive { rows(standing) } else {
+                    Text("This Mac can't send alerts. What waits shows when you open eido.")
+                        .foregroundStyle(Palette.secondary)
+                }
+                if standing.canAsk, !session.isDemo, let push {
+                    Button("Turn on alerts") {
+                        Task {
+                            await push.offerAlerts()
+                            await read()
+                        }
                     }
+                    .buttonStyle(.outline)
+                }
+                if standing.opensSettings {
+                    Button("Open iPhone settings") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    }
+                    .buttonStyle(.outline)
                 }
             } else {
                 LoadingNote(isSlow: false)
             }
-            Button("Open iPhone settings") {
-                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-            }
-            .buttonStyle(.outline)
         }
+    }
+
+    private func rows(_ standing: AlertStanding) -> some View {
+        ThingRows {
+            ThingRow(title: standing.permission.title) { StateDot(state: standing.permission.state) }
+            ThingRow(title: standing.sender.title) { StateDot(state: standing.sender == .ready ? .done : .stopped) }
+        }
+    }
+
+    private func read() async {
+        let permission = await AlertPermission.read()
+        standing = AlertStanding(permission: permission, sender: await AlertSender.read(session.gate.api))
     }
 
     // MARK: About
@@ -109,12 +129,8 @@ extension AlertSender {
     var title: String {
         switch self {
         case .ready: "Your Mac can send alerts"
-        case .notSetUp: "Your Mac can't send alerts yet"
+        case .notSetUp: "Your Mac can't send alerts"
         case .unknown: "Your Mac did not say if it can send alerts"
         }
-    }
-
-    var detail: String? {
-        self == .notSetUp ? "It has no Apple push key. Add one in eido's settings on your Mac." : nil
     }
 }

@@ -70,6 +70,8 @@ enum RecoveryNotice: Equatable {
 }
 
 enum LockNotice: Equatable {
+    /// The Mac takes its time to say whether the last session still runs.
+    case waiting
     case sessionEnded
     case cancelled
     case biometryFailed
@@ -162,6 +164,8 @@ final class AppModel {
     /// an older eido refuses a newer app's logins in the same words. So the key stays until the owner
     /// replaces it.
     var isKeyRefused: Bool { refusals > 1 }
+    /// How long the start waits for the Mac before the lock screen comes.
+    @ObservationIgnored var patience = Duration.seconds(3)
     /// Waits for the open session to end.
     private var ending: Task<Void, Never>?
 
@@ -195,8 +199,22 @@ final class AppModel {
             lock(nil)
             await endSession(at: origin)
         }
+        await openOrLock()
+    }
+
+    /// Asks the gate whether a session still runs, from the screen that shows nothing yet. When the
+    /// answer takes a while the lock screen comes, and the answer still counts when it is there.
+    private func openOrLock() async {
+        Task { [weak self, patience] in
+            try? await Task.sleep(for: patience)
+            guard let self, self.phase == .launching else { return }
+            self.lock(.waiting)
+        }
         await refreshSession(whenUnreachable: .offline)
     }
+
+    /// On the lock screen only because the Mac has not answered since the start.
+    private var isLateStart: Bool { phase == .locked && lockNotice == .waiting }
 
     /// Asks the gate whether the session cookie is still valid. Called on launch, when the app
     /// returns to the foreground, and when core turns a request away. True when the gate said that the
@@ -228,11 +246,15 @@ final class AppModel {
                 lock(lockNotice)
             } else {
                 // A cold start with no session is the ordinary unlock, not a lost session.
-                lock(launching ? nil : .sessionEnded)
+                lock(launching || isLateStart ? nil : .sessionEnded)
             }
         } catch {
             // Offline on launch: nothing is known, so ask for the unlock. Later, keep the screen.
-            if launching, phase == .launching { lock(notice ?? .offline) }
+            if launching, phase == .launching {
+                lock(notice ?? .offline)
+            } else if isLateStart, asked == turn, askedOn == visit {
+                lock(.offline)
+            }
         }
         return false
     }
@@ -592,7 +614,7 @@ final class AppModel {
             return
         }
         show(.launching)
-        Task { await refreshSession(whenUnreachable: .offline) }
+        Task { await openOrLock() }
     }
 
     // MARK: Recovery

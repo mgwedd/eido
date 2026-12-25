@@ -41,7 +41,7 @@ struct EnrolmentView: View {
         case nil: nil
         case .revoked: "This iPhone was removed from eido. Set it up again with a new code from your Mac."
         case .keyLost:
-            "Face ID changed on this iPhone, so its key for eido no longer works. Set it up again with a new code from your Mac."
+            "\(Biometry.here.name) changed on this iPhone, so its key for eido no longer works. Set it up again with a new code from your Mac."
         }
     }
 
@@ -54,9 +54,9 @@ struct EnrolmentView: View {
             "Code not accepted. It may be mistyped, used already or expired. Check it, or make a new one on your Mac."
         case .offline: "Can't reach eido. Check that Tailscale is connected."
         case .secureEnclaveUnavailable:
-            "This device can't make a Secure Enclave key. eido needs an iPhone with Face ID and a passcode."
-        case .cancelled: "Face ID was cancelled. This iPhone is not set up."
-        case .biometryFailed: "Face ID did not match. This iPhone is not set up."
+            "This device can't make a Secure Enclave key. eido needs an iPhone with \(Biometry.here.name) and a passcode."
+        case .cancelled: "\(Biometry.here.name) was cancelled. This iPhone is not set up."
+        case .biometryFailed: "\(Biometry.here.name) did not match. This iPhone is not set up."
         case .unconfirmed: SetupCheck.unconfirmed
         case .notSetUp: SetupCheck.notSetUp
         case .failed: "Setup failed. Make a new code on your Mac and try again."
@@ -100,7 +100,7 @@ private struct SetupForm: View {
             } foot: {
                 if model.unsettled != nil { SetupCheck(model: model) }
                 SetupButton(
-                    title: "Set up with Face ID", isWorking: isSettingUp, isMain: model.unsettled == nil, model: model,
+                    title: "Set up with \(Biometry.here.name)", isWorking: isSettingUp, isMain: model.unsettled == nil, model: model,
                     action: setUp)
             }
             .onChange(of: model.enrolmentFailure) { _, failure in

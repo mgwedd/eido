@@ -40,6 +40,7 @@ struct BatchScreen: View {
         }
         .sensoryFeedback(trigger: model.phase) { _, phase in phase.feedback }
         .onChange(of: model.phase) { _, phase in announce(phase) }
+        .onDisappear { if case .done = model.phase { session.decided() } }
         .task { names.todos = (try? await ApprovalReads.todos(items.compactMap(\.thingsTodoId), core: session.core)) ?? [:] }
     }
 
@@ -319,14 +320,14 @@ struct BatchScreen: View {
                 if isSigning {
                     ProgressView()
                 } else if model.needsFace {
-                    Image(systemName: "faceid").accessibilityHidden(true)
+                    Image(systemName: Biometry.here.symbol).accessibilityHidden(true)
                 }
                 Text(approveText)
             }
         }
         .buttonStyle(.primaryWide)
         .disabled(!model.canApprove)
-        .accessibilityHint(model.needsFace ? "Asks for Face ID once" : "")
+        .accessibilityHint(model.needsFace ? "Asks for \(Biometry.here.name) once" : "")
     }
 
     private func back(_ weight: EidoButtonStyle.Weight) -> some View {

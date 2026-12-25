@@ -65,7 +65,7 @@ struct RecoveryView: View {
             }
             if stage == .ready {
                 SetupButton(
-                    title: "Finish recovery with Face ID", isWorking: isWorking, isMain: !isUnsettled, model: model,
+                    title: "Finish recovery with \(Biometry.here.name)", isWorking: isWorking, isMain: !isUnsettled, model: model,
                     action: finish)
             }
             if stage != nil, !isUnsettled {
@@ -107,7 +107,7 @@ struct RecoveryView: View {
             moment("Ends", window.expiresAt)
         }
         if stage != .expired {
-            Text("To cancel, use another device that is set up or the web Admin page.").modifier(Aside())
+            Text("To cancel, use another device that is set up.").modifier(Aside())
         }
     }
 
@@ -186,9 +186,9 @@ struct RecoveryView: View {
         case .notReady: "The 24-hour delay has not ended, or this recovery has lapsed."
         case .offline: "Can't reach eido. Check that Tailscale is connected."
         case .secureEnclaveUnavailable:
-            "This device can't make a Secure Enclave key. eido needs an iPhone with Face ID and a passcode."
-        case .cancelled: "Face ID was cancelled. Recovery is still pending."
-        case .biometryFailed: "Face ID did not match. Recovery is still pending."
+            "This device can't make a Secure Enclave key. eido needs an iPhone with \(Biometry.here.name) and a passcode."
+        case .cancelled: "\(Biometry.here.name) was cancelled. Recovery is still pending."
+        case .biometryFailed: "\(Biometry.here.name) did not match. Recovery is still pending."
         case .unconfirmed: SetupCheck.unconfirmed
         case .notSetUp: SetupCheck.notSetUp
         case .failed: "Recovery failed. Check the status and try again."

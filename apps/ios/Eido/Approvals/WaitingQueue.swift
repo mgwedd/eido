@@ -46,7 +46,7 @@ enum WaitingQueue {
     /// How it is approved. None where the gate does not say, or says it in a word this version does not know.
     static func badge(_ item: WaitingItem) -> RowBadge? {
         switch item.confirm {
-        case "passkey": RowBadge(symbol: "faceid", spoken: "Needs Face ID")
+        case "passkey": RowBadge(symbol: Biometry.here.symbol, spoken: "Needs \(Biometry.here.name)")
         case "tap": RowBadge(symbol: "hand.tap", spoken: "A tap approves it")
         default: nil
         }

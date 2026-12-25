@@ -17,7 +17,7 @@ Paste these into Notes for Review.
 > A person enters their Mac's address on their own private network and a one-time code from the Mac. The iPhone makes a key in the Secure Enclave, and Face ID protects each use of it. A video of an iPhone being set up with a Mac is attached.
 >
 > PERMISSIONS
-> Microphone and speech recognition: asked when Talk is tapped; recognition is on the device only. Face ID: asked at setup. Notifications: asked after setup. The app works without the microphone, speech recognition and notifications.
+> Microphone and speech recognition: asked when Talk is tapped; recognition is on the device only. Face ID: asked at setup. Notifications: asked after the first decision, and only when the Mac can send them, so never in the demo. The app works without the microphone, speech recognition and notifications.
 >
 > OUTSIDE SERVICES
 > The app contacts none. The person's own Mac connects to the accounts they add there, and to an outside AI service only if they turn one on there.

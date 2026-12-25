@@ -153,7 +153,7 @@ final class ApprovalModel {
     }
 
     private func show(_ fresh: CheckedApproval, notice: Notice?) {
-        let isAnother = approval.map { $0.prepared.payload != fresh.prepared.payload } ?? false
+        let isAnother = approval.map { $0.payloadHash != fresh.payloadHash } ?? false
         // The same proposal, but the gate says something else of it, such as the event it changes.
         let isToldAnew = approval.map { !isAnother && $0.prepared.about != fresh.prepared.about } ?? false
         let wasHeld = facts?.held != nil

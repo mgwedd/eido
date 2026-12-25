@@ -33,6 +33,11 @@ final class Session {
     /// it does the session stays covered and its cards read nothing.
     private(set) var awaitsGate = false
 
+    /// The owner approved or turned down something in this session.
+    private(set) var hasDecided = false
+    /// Back in the chat after a decision, when it is plain what an alert would have been for.
+    var isBackFromDeciding: Bool { hasDecided && chat.full == nil }
+
     /// Asks the gate whether the session still holds, after a request was turned away. True when it
     /// has ended and the app is back at the unlock screen.
     let refused: @MainActor () async -> Bool
@@ -81,6 +86,9 @@ final class Session {
 
     /// The gate said that the session still runs.
     func confirmed() { awaitsGate = false }
+
+    /// The owner approved or turned down what waited.
+    func decided() { hasDecided = true }
 
     /// Something was decided, undone or changed: what waits and every card on screen read again. While
     /// the gate's word is awaited they don't: they all read once it is there.

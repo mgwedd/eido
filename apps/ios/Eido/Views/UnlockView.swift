@@ -18,7 +18,7 @@ struct UnlockView: View {
             }
             .multilineTextAlignment(.center)
         } foot: {
-            SetupButton(title: "Unlock with Face ID", isWorking: model.isBusy, model: model) {
+            SetupButton(title: "Unlock with \(Biometry.here.name)", isWorking: model.isBusy, model: model) {
                 Task { await model.unlock() }
             }
             if model.isKeyRefused {
@@ -27,7 +27,9 @@ struct UnlockView: View {
                     .disabled(model.isBusy)
             }
         }
-        .padding()
+        .onChange(of: model.lockNotice) { _, notice in
+            if let said = Self.message(notice) { AccessibilityNotification.Announcement(said).post() }
+        }
     }
 
     static let keyRefused =
@@ -36,9 +38,10 @@ struct UnlockView: View {
     static func message(_ notice: LockNotice?) -> String? {
         switch notice {
         case nil: nil
+        case .waiting: "Waiting for your Mac to answer"
         case .sessionEnded: "Your session ended. Unlock to continue."
-        case .cancelled: "Face ID was cancelled. eido is still locked."
-        case .biometryFailed: "Face ID did not match. eido is still locked."
+        case .cancelled: "\(Biometry.here.name) was cancelled. eido is still locked."
+        case .biometryFailed: "\(Biometry.here.name) did not match. eido is still locked."
         case .offline: "Can't reach eido. Check that Tailscale is connected."
         case .failed: "Couldn't unlock. Try again."
         }
@@ -47,7 +50,7 @@ struct UnlockView: View {
     /// A session that ran out and a Face ID the owner turned away are nothing gone wrong.
     static func isProblem(_ notice: LockNotice) -> Bool {
         switch notice {
-        case .sessionEnded, .cancelled: false
+        case .waiting, .sessionEnded, .cancelled: false
         case .biometryFailed, .offline, .failed: true
         }
     }

@@ -10,6 +10,8 @@ enum VoiceNotice: Equatable, Sendable {
     /// to a server, so recognition cannot run without it.
     case onDeviceUnavailable
     case recognitionFailed
+    /// There is no microphone to listen with now, such as during a call.
+    case microphoneUnavailable
     /// A phone call or another app took the microphone.
     case interrupted
     case questionTooLong

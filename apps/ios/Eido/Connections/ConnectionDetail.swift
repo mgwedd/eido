@@ -133,7 +133,7 @@ struct ConnectionStepView: View {
         case .connect(let isAgain):
             WorkButton(
                 title: isAgain ? "Reconnect" : "Connect", isWorking: model.work == .connecting, style: .primary,
-                symbol: "faceid"
+                symbol: Biometry.here.symbol
             ) {
                 Task { await model.connect(id) }
             }
@@ -156,7 +156,7 @@ struct ConnectionStepView: View {
                 }
                 .disabled(model.work != nil)
             }
-            Text("Opens Google's page in your browser, after Face ID.").modifier(Aside())
+            Text("Opens Google's page in your browser, after \(Biometry.here.name).").modifier(Aside())
         }
     }
 
