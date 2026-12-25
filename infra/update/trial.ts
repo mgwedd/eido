@@ -84,7 +84,8 @@ async function tryIt(
     withKeychainUnlock(
       {
         ...spec,
-        env: { ...spec.env, EIDO_TRIAL: "1" },
+        // The gate and core name the commit in their answer, so another version's is not taken for it.
+        env: { ...spec.env, EIDO_TRIAL: "1", EIDO_RUNNING_COMMIT: commit },
         healthUrl: trialUrl(spec),
         ...(spec.name === "web" ? {} : { readyTimeoutMs: MIGRATE_MS }),
       },

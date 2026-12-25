@@ -73,7 +73,10 @@ describe("a trial", () => {
       "web",
     ])
     for (const { spec, alive } of w.procs) {
-      expect(spec.env["EIDO_TRIAL"]).toBe("1")
+      expect(spec.env).toMatchObject({
+        EIDO_TRIAL: "1",
+        EIDO_RUNNING_COMMIT: NEW,
+      })
       expect(spec.cwd).toContain(ROOT)
       expect(alive).toBe(false)
     }
