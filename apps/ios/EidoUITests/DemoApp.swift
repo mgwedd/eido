@@ -125,9 +125,11 @@ struct DemoApp {
         try settle("what stopping it does")
     }
 
+    /// Closes what is on top. What lies behind it has a Close of its own.
     func close() throws {
-        let button = app.buttons["Close"].firstMatch
-        try expect(button, "Close")
+        try expect(app.buttons["Close"].firstMatch, "Close")
+        guard let button = app.buttons.matching(identifier: "Close").allElementsBoundByIndex.last(where: \.isHittable)
+        else { throw Stuck("no Close can be tapped") }
         button.tap()
         try settle("the chat, after Close")
     }
@@ -165,9 +167,10 @@ struct DemoApp {
             throw Stuck("no email waits")
         }
         try openRow(index)
-        // The chat behind it has a Send of its own, out of reach.
-        guard let send = app.buttons.matching(identifier: "Send").allElementsBoundByIndex.last(where: \.isHittable)
-        else { throw Stuck("the email can't be approved") }
+        // The foot scrolls by itself in large text. The chat behind it has a Send of its own.
+        let foot = app.scrollViews.containing(.button, identifier: "Turn down").firstMatch
+        let send = foot.buttons["Send"].firstMatch
+        try reach(send, "Send, under the email", in: foot)
         send.tap()
         let next = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Next, '")).firstMatch
         try expect(next, "what is left after a decision")

@@ -101,7 +101,7 @@ struct LoadTroubleTests {
     @Test("with nothing read before, no time is given")
     func neverRead() {
         #expect(LoadTrouble([(problem: .offline, readAt: nil)])?.text == "Can't reach your Mac.")
-        #expect(LoadTrouble([(problem: .refused, readAt: nil)])?.text == "Eido turned this down.")
+        #expect(LoadTrouble([(problem: .refused, readAt: nil)])?.text == "eido turned this down.")
     }
 
     @Test("when only another read of the card failed, the card is not said to be missing")

@@ -104,13 +104,24 @@ final class AccessibilityTests: XCTestCase {
 
     private func audit(_ screen: String, _ demo: DemoApp, for kinds: XCUIAccessibilityAuditType) throws {
         let visible = demo.visiblePage
+        var hasFailed = false
         try demo.app.performAccessibilityAudit(for: kinds) { issue in
             let artefact = Self.artefact(issue, visible: visible)
             // Name the screen and the element, since the log is all there is to go by on CI.
             let verdict = artefact.map { "let by (\($0))" } ?? "failed"
             let element = issue.element.map { "\($0.label) \($0.frame)" } ?? "no element"
             print("AUDIT \(verdict) \(screen): \(issue.compactDescription) [\(element)]")
+            if artefact == nil {
+                hasFailed = true
+                print("AUDIT detail: \(issue.detailedDescription.replacingOccurrences(of: "\n", with: " "))")
+            }
             return artefact != nil
+        }
+        if hasFailed {
+            let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            picture.name = "audit-\(screen.lowercased().split { !$0.isLetter }.joined(separator: "-").prefix(40))"
+            picture.lifetime = .keepAlways
+            add(picture)
         }
     }
 
@@ -123,7 +134,19 @@ final class AccessibilityTests: XCTestCase {
 
         // The system draws a button in the navigation bar and stops its growth at the largest ordinary
         // size. A long press shows it large instead.
-        if issue.auditType == .dynamicType, element.label == "Skip" { return "a button in the navigation bar" }
+        if issue.auditType == .dynamicType, ["Skip", "Cancel"].contains(element.label), element.frame.maxY < visible.minY {
+            return "a button in the navigation bar"
+        }
+
+        // In the largest sizes the chat's own bar has no room for this name, so its symbol stands alone. A
+        // long press shows the name large, as in a navigation bar.
+        if issue.auditType == .dynamicType, element.label == "Everything" { return "a button in the chat's bar" }
+
+        // An amount or a web address by itself. VoiceOver reads both as they are meant.
+        if issue.auditType == .sufficientElementDescription,
+           element.label.wholeMatch(of: /\$[0-9,]+\.[0-9]{2}|[a-z0-9-]+(\.[a-z0-9-]+)+/) != nil {
+            return "an amount or an address"
+        }
 
         // The small grey label over the amount to confirm, in the dark look. It has the colour, size and place
         // of the first line of a to-do's approval, which passes. PaletteTests holds the pair to 4.5 to 1.

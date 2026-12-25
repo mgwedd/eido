@@ -29,6 +29,8 @@ jobs:
     # Apple silicon runners have waited for hours. The app is the same on an Intel simulator.
     runs-on: macos-26-intel
     timeout-minutes: 210
+    outputs:
+      has-pictures: ${{ steps.pictures.outcome == 'success' }}
     defaults:
       run:
         working-directory: apps/ios
@@ -62,14 +64,14 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
         run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
-      - name: Audit for VoiceOver, contrast and large text
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 50
-        run: ./scripts/ci-test.sh audit 'iPhone 17' 45 EidoUITests/AccessibilityTests
       - name: Walk through the demo, light, dark and with large text
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 60
         run: ./scripts/ci-test.sh walks 'iPhone 17' 55 EidoUITests/PictureTests
+      - name: Audit for VoiceOver, contrast and large text
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 50
+        run: ./scripts/ci-test.sh audit 'iPhone 17' 45 EidoUITests/AccessibilityTests
       # These need a second simulator, so a pull request makes them only when it has the label.
       - name: Take the App Store pictures
         if: >-
@@ -81,6 +83,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ./scripts/ci-pictures.sh
       - name: Keep the pictures and the logs
+        id: pictures
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -90,3 +93,43 @@ jobs:
             apps/ios/build/*.log
           if-no-files-found: ignore
           retention-days: 14
+
+  # Puts the newest pictures on a branch of their own, which holds nothing else and is never merged, so
+  # that they can be looked at without downloading the artifact. Only this job may write, it runs nothing
+  # of the change it is for, and it is left out for pull requests from a fork.
+  pictures:
+    needs: test
+    if: >-
+      ${{ !cancelled() && needs.test.outputs.has-pictures == 'true' &&
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OF: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Get the pictures of this run
+        run: gh run download "$GITHUB_RUN_ID" --name iphone-pictures --dir found
+      - name: Put them on their branch
+        run: |
+          mkdir branch
+          # Pictures only, by the plain names the tests gave them.
+          find found -type f -name '*.png' | while IFS= read -r file; do
+            name=$(basename "$file")
+            [[ "$name" =~ ^[A-Za-z0-9-]+\.png$ ]] && [ "$(head -c 8 "$file" | xxd -p)" = 89504e470d0a1a0a ] || continue
+            mv "$file" "branch/$name"
+          done
+          [ -n "$(ls branch)" ] || { echo "No pictures"; exit 0; }
+          cd branch
+          git init --quiet --initial-branch ios-pictures
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit --quiet -m "Pictures of the iPhone app at $OF, on made-up data"
+          # One commit, so only the newest round is kept.
+          gh auth setup-git
+          git push --quiet --force "https://github.com/$GH_REPO.git" ios-pictures
