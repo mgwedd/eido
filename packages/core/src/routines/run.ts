@@ -44,6 +44,8 @@ import type { RoutineGate } from "./types"
  * waited for as long as it takes, since it is also the one that tells the owner.
  */
 const STEP_TRIES = 10
+/** The brief is worth an hour: the owner waits for it, and it needs no model. */
+const BRIEF_TRIES = 60
 
 export interface RunDeps extends Omit<ModelStepDeps, "store"> {
   gate: RoutineGate
@@ -199,9 +201,9 @@ async function attempt(
     const wrong = waits === undefined ? error : waits.cause
     if (wrong !== undefined) onError(wrong)
     const why = waits?.why ?? "failed"
-    // The brief is made as soon as it can be, however late: the owner waits for it.
-    const counts = waits?.gate !== true && step.do !== "brief"
-    if (counts && tries >= STEP_TRIES) return { outcome: "not_run", why }
+    const counts = waits?.gate !== true
+    if (counts && tries >= (step.do === "brief" ? BRIEF_TRIES : STEP_TRIES))
+      return { outcome: "not_run", why }
     await noteWait(db, id, run.slot, place, { why, counts })
     return undefined
   }

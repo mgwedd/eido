@@ -149,6 +149,29 @@ describe("buildAskPack", () => {
     })
   })
 
+  test.each(["roof ", "屋根"])(
+    "the document a question is about is read from its start when it is long: %s",
+    async (word) => {
+      ingest(db, [
+        mail({
+          id: "long",
+          date: "2031-02-01T00:00:00Z",
+          body: word.repeat(10_000),
+        }),
+      ])
+      const pack = expectPack(
+        await buildAskPack(db, {
+          hits: [sha("long"), sha("solo-a")],
+          budgetTokens: 1000,
+          timezone: "Etc/UTC",
+          focus: { ...focusOn("alpha"), about: sha("long") },
+        })
+      )
+      expect(pack.members.map((m) => m.sha256)).toContain(sha("long"))
+      expect(pack.tokenCount).toBeLessThanOrEqual(1000)
+    }
+  )
+
   test("one document that is too long leaves out only itself", async () => {
     ingest(db, [
       mail({

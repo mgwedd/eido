@@ -166,6 +166,43 @@ describe("looking something up", () => {
     ])
   })
 
+  test("does not run when a newer file is in the place of the bill it is about", async () => {
+    const version = (name: string, body: string) =>
+      ingestBatch(db, {
+        connector: "files",
+        stream: "files",
+        documents: [
+          {
+            sha256: sha(name),
+            source: "files",
+            sourceRef: "bill.txt",
+            mime: "text/plain",
+            entityId,
+            title: "The roof bill",
+            body,
+            occurredAt: "2027-01-30T08:00:00.000Z",
+          },
+        ],
+        heads: [{ source: "files", sourceRef: "bill.txt", sha256: sha(name) }],
+        nextCursor: name,
+      })
+    version("bill-1", "The roof bill is $42.")
+    await owe(db, entityId, sha("bill-1"), "2027-02-03")
+    version("bill-2", "The roof is painted.")
+    mail("m1", "The roof bill is $9.", { from: "ada@lake.example" })
+    gate.routines = [
+      inForce(
+        routine({
+          when: { type: "bill", daysBefore: 3, time: "09:00" },
+          steps: [ASK],
+        })
+      ),
+    ]
+    expect(await ran(model("It is $9 [M1]."))).toEqual([
+      { do: "ask", outcome: "not_run", why: "failed" },
+    ])
+  })
+
   test("nor one that the text before it asks for", async () => {
     await syncTexts(db, entityId, [
       text("t1", "2027-01-30T08:00:00.000Z", "What's the roof password?"),
