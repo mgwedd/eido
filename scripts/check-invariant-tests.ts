@@ -148,7 +148,41 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/schemas/src/access/view.test.ts",
     "invariant: the assistant runs nothing unasked but to-dos and emails that pass the checks",
   ],
+  // What core counts as written by the owner, since that can open an agent's reading.
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: never makes its recipient someone the owner wrote to, known by %s",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: leaves unknown who was written to before the gate said which those are",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: leaves unknown who a mail went to that came in after the gate last said",
+  ],
+  [
+    "packages/core/src/access/senders.test.ts",
+    "invariant: could be any mail of that day when %s",
+  ],
+  // What a summary is written from.
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: takes out what is hidden from a reader before the model reads the item",
+  ],
+  [
+    "packages/core/src/access/ahead.test.ts",
+    "invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: drops what the model wrote when the owner hid more while it was writing",
+  ],
   // Then what the gate makes of it.
+  [
+    "packages/gate/src/internal/assistant/email.test.ts",
+    "invariant: names every email that went without the owner's passkey",
+  ],
   [
     "packages/gate/src/internal/access/layers.test.ts",
     "invariant: opening access takes the owner's passkey",
@@ -170,6 +204,14 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: the update never lets anyone do or see what the owner had refused",
   ],
   [
+    "packages/gate/src/internal/access/migration.test.ts",
+    "invariant: the update opens nothing for anyone",
+  ],
+  [
+    "packages/gate/src/internal/access/carried.test.ts",
+    "invariant: %s once the owner says so, without a passkey, and no tap takes it back",
+  ],
+  [
     "packages/gate/src/internal/access/carried.test.ts",
     "invariant: ends without a passkey once the owner closes the to-do line",
   ],
@@ -187,7 +229,7 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   ],
   [
     "packages/gate/src/internal/policy.test.ts",
-    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not",
+    "invariant: no setting lets a kind run unasked that KIND_ACCESS does not, at $name",
   ],
   [
     "packages/gate/src/internal/decisions/places.test.ts",
@@ -218,16 +260,32 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: nothing a topic guess says lets a step run unasked",
   ],
   [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no route of the owner's session is a method or a tool of the remote assistant",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no route that changes something for the owner answers the data plane",
+  ],
+  [
+    "packages/gate/src/internal/assistant/reach.test.ts",
+    "invariant: no settings tool may be named after the rules, a passkey, an approval or the control of eido",
+  ],
+  [
+    "packages/core/src/mcp/registry.test.ts",
+    "invariant: refuses %s, which the owner alone may do",
+  ],
+  [
+    "packages/core/src/mcp/server.test.ts",
+    "invariant: never hands on a proposal to sign at %s, whatever a tool answers",
+  ],
+  [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: closes what core could not tell, and opens nothing for it",
   ],
   [
     "packages/gate/src/internal/assistant/look.test.ts",
     "invariant: a topic the model did not judge can close an item and never open one",
-  ],
-  [
-    "packages/gate/src/internal/assistant/look.test.ts",
-    "invariant: does not say that there are more when that would confirm %s",
   ],
   [
     "packages/gate/src/internal/assistant/text.test.ts",
@@ -247,11 +305,7 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   ],
   [
     "packages/core/src/access/look.test.ts",
-    "invariant: never confirms a word that is hidden from whoever asked",
-  ],
-  [
-    "packages/core/src/access/look.test.ts",
-    "invariant: gives texts by someone's name only to who may see names",
+    "invariant: finds texts by someone's name only for who may see names",
   ],
   [
     "packages/core/src/access/texts.test.ts",
@@ -262,8 +316,24 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "invariant: a password or a code never goes: %s",
   ],
   [
+    "packages/gate/src/internal/inference/proxy.test.ts",
+    "invariant: %s goes to no vendor, whatever the owner signed",
+  ],
+  [
+    "packages/gate/src/internal/inference/proxy.test.ts",
+    "invariant: nor in the system text or the shape asked for",
+  ],
+  [
+    "packages/gate/src/internal/inference/proton-mail.test.ts",
+    "invariant: never reaches Lumo, masked or refused: %s",
+  ],
+  [
     "packages/gate/src/internal/inference/masking-before.test.ts",
     "invariant: masking never leaves readable what it hid before",
+  ],
+  [
+    "packages/gate/src/internal/inference/masking-before.test.ts",
+    "invariant: nor what the masking of #1489 hid, asked to hide %j",
   ],
   [
     "packages/gate/src/internal/phone-routes.test.ts",
@@ -285,6 +355,141 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/altered-approval.test.ts",
     "invariant: a tap never approves what was altered and put up again, nor an edit of it",
+  ],
+  // What a closing ends, and what no search, window or order may tell.
+  [
+    "packages/gate/src/internal/access/carried-every.test.ts",
+    "invariant: ends what they let run once the owner closes anything about to-dos",
+  ],
+  [
+    "packages/gate/src/internal/access/migration.test.ts",
+    "invariant: %s stays off until the owner signs rules, and nothing but that brings it back",
+  ],
+  [
+    "packages/gate/src/internal/access/layers.test.ts",
+    "invariant: reads again what another process wrote, and what this one closed or rolled back",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: a closed newer item changes nothing in the answer, at any limit (%j)",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: checks what core found again, on what goes out",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: a word that is hidden from the reader finds nothing",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: whether an item is found never depends on what another item holds",
+  ],
+  [
+    "packages/core/src/access/look.test.ts",
+    "invariant: cuts nothing hidden in two, in a long text, a title or a payment",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: a guess at what is hidden",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: leaves out by its date only what the party is given the date of",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: hides in one text what another of that day says is a password",
+  ],
+  [
+    "packages/core/src/access/sources.test.ts",
+    "invariant: what an event or a to-do is kept in",
+  ],
+  [
+    "packages/gate/src/internal/assistant/answers.test.ts",
+    "invariant: goes by what an item is kept in: %s",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: gives no password that only a text across midnight says is one",
+  ],
+  [
+    "packages/core/src/assistant/replies.test.ts",
+    "invariant: leaves no half of %s in a subject that is cut",
+  ],
+  [
+    "packages/core/src/access/summary.test.ts",
+    "invariant: keeps no sentence that repeats the item word for word",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: is found or not whatever any other mail holds",
+  ],
+  [
+    "packages/core/src/access/ahead.test.ts",
+    "invariant: a summary of one item that the rules give to nobody any more",
+  ],
+  [
+    "packages/gate/src/internal/assistant/tools.test.ts",
+    "invariant: tells the day of no to-do whose dates are hidden, by a list or a window",
+  ],
+  [
+    "packages/gate/src/internal/assistant/tools.test.ts",
+    "invariant: finds the day of nothing by a shorter window where %s",
+  ],
+  [
+    "packages/gate/src/internal/things/things-undo.test.ts",
+    "invariant: a change that would replace the owner's words is not made while they cannot be kept",
+  ],
+  // What nobody can learn of the texts of a conversation or a person the owner closed.
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: changes nothing in the answer, at any limit and for any words (%s)",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: opens a person's own conversation with their line, and no group they are in",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: closes a group for someone who only reads along",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look-core.test.ts",
+    "invariant: a hidden name or number is confirmed by no search (%i at a time)",
+  ],
+  [
+    "packages/core/src/access/units.test.ts",
+    "invariant: no line of a text reads as if somebody else had written it",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: makes a proposal of its own for each item, so that none tells that two are with one person",
+  ],
+  [
+    "packages/gate/src/internal/assistant/text.test.ts",
+    "invariant: says of a text that did not go only that, and never why",
+  ],
+  // A closed conversation is given to nobody, also before core has removed it.
+  [
+    "packages/core/src/main.access.test.ts",
+    "invariant: gives no text until a sync ran under the choice the gate says is in force",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: are given by no job, from the start or once that changed while core answered",
+  ],
+  [
+    "packages/core/src/access/texts.test.ts",
+    "invariant: are read by no question, and their answer is held back when that changed meanwhile",
+  ],
+  [
+    "packages/core/src/connectors/messages/runtime.test.ts",
+    "invariant: says which choice the texts are of only after a whole sync under it",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: gives no text when the owner changed that while core answered",
   ],
 ]
 
@@ -338,9 +543,6 @@ export function findMissingTests(
 
 const GATE = "packages/gate/src/internal"
 
-/** The signed settings that decided access before the access rules did (ADR 0023). */
-const OLD_TABLES = /\bapproved_(?:policy|assistant_access)\b/
-
 /** What makes the old tables and seals them, and reads nothing from them. */
 const KEEPS_OLD_TABLES: readonly string[] = [
   `${GATE}/control-db.ts`,
@@ -348,8 +550,34 @@ const KEEPS_OLD_TABLES: readonly string[] = [
 ]
 
 /**
- * Whether anything could let a step or an answer go without asking the access rules: gate code
- * outside `access/` that reads the settings from before them. `files` is each source file's path,
+ * The settings that decided access before the access rules did (ADR 0023), by every name code could
+ * reach them under. `first-rules.ts` turns them into rules, and nothing else may go by them.
+ */
+const REPLACED: readonly { what: string; pattern: RegExp; gate?: true }[] = [
+  {
+    what: "a table the access rules replaced",
+    pattern:
+      /\bapproved_(?:policy|assistant_access)\b|["'`]assistant-access["'`]/,
+  },
+  {
+    what: "the assistant's old tool table or email rules",
+    pattern: /\b(?:validate)?GateAssistant(?:Access(?!\w)|EmailRules)/,
+  },
+  {
+    what: "the old settings through the code that derives the first rules",
+    pattern: /\bfrom\s+["'][^"']*\/(?:old-settings|first-rules)["']/,
+  },
+  {
+    // A connector's manifest still says which operations are forbidden. That is no access setting.
+    what: "a tier in place of the access rules",
+    pattern: /\bdefaultTier\b(?!\s*[!=]==\s*"forbidden")/,
+    gate: true,
+  },
+]
+
+/**
+ * Whether anything could let a step or an answer go without asking the access rules: code outside
+ * the gate's `access/` that reads the settings from before them. `files` is each source file's path,
  * with `/`, and its text.
  */
 export function findWaysAround(
@@ -357,11 +585,14 @@ export function findWaysAround(
 ): string[] {
   return files.flatMap(([path, text]) =>
     path.startsWith(`${GATE}/access/`) ||
-    /\.test(?:-support)?\.ts$|\/test-fixtures\.ts$/.test(path) ||
-    KEEPS_OLD_TABLES.includes(path) ||
-    !OLD_TABLES.test(text)
+    /\.test(?:-support)?\.tsx?$|\/test-fixtures\.ts$/.test(path) ||
+    KEEPS_OLD_TABLES.includes(path)
       ? []
-      : [`${path} reads a table the access rules replaced`]
+      : REPLACED.filter(
+          ({ pattern, gate }) =>
+            pattern.test(text) &&
+            (gate !== true || path.startsWith("packages/gate/"))
+        ).map(({ what }) => `${path} reads ${what}`)
   )
 }
 
@@ -381,9 +612,26 @@ export function findToolsWithoutArea(source: string): string[] {
   )
 }
 
+/** Where eido runs. `packages/schemas` only says what the old settings looked like. */
+const CAN_READ_SETTINGS = [
+  "packages/gate/src",
+  "packages/core/src",
+  "packages/ui/src",
+  "apps/web/app",
+  "apps/web/components",
+  "apps/web/lib",
+  "infra",
+]
+
 function sources(dir: string): [string, string][] {
   return readdirSync(dir, { recursive: true, encoding: "utf8" })
-    .filter((name) => name.endsWith(".ts"))
+    .filter(
+      (name) =>
+        /\.tsx?$/.test(name) &&
+        !/(?:^|[\\/])(?:node_modules|\.next[^\\/]*|dist|coverage|test)[\\/]/.test(
+          name
+        )
+    )
     .map((name) => {
       const path = join(dir, name)
       return [
@@ -395,7 +643,7 @@ function sources(dir: string): [string, string][] {
 
 function main(): void {
   const around = [
-    ...findWaysAround(sources("packages/gate/src")),
+    ...CAN_READ_SETTINGS.flatMap((dir) => findWaysAround(sources(dir))),
     ...findToolsWithoutArea(readFileSync(`${GATE}/assistant/tools.ts`, "utf8")),
   ]
   if (around.length > 0) {

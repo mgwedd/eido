@@ -42,6 +42,7 @@ import type { ExecutionResult } from "./executor"
 import {
   intentHistory,
   intentSummary,
+  pendingCount,
   pendingIntents,
   propose,
 } from "./intents"
@@ -219,7 +220,7 @@ async function proposeRoute(
     }
     return { status: 422, body: refusal }
   }
-  if (result.code === "closed")
+  if (!("intentId" in result))
     return apiError(403, "forbidden", result.errors[0] ?? result.code)
   const refused: GateProposeResult = {
     id: result.intentId,
@@ -460,6 +461,7 @@ function readRoute(request: GateRequest, gate: GateState): Reply | undefined {
     }
     const list: GatePendingIntentList = {
       intents: pendingIntents(gate.db),
+      total: pendingCount(gate.db),
     }
     return { status: 200, body: list }
   }

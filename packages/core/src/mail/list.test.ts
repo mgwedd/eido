@@ -250,12 +250,25 @@ describe("the groups", () => {
         row.messages,
         row.unread,
         row.archivable,
+        row.archive,
         row.newest.documentId,
       ])
     ).toEqual([
-      ["News@Shop.example.invalid", 3, 1, 3, sha("n-4")],
+      [
+        "News@Shop.example.invalid",
+        3,
+        1,
+        3,
+        {
+          messages: 3,
+          // SHA-256 of ["n-1","n-2","n-4"].
+          idsHash:
+            "13f68670dbc6622490162d551638826b71c47d11ef64bb8065f75678eba6cf3e",
+        },
+        sha("n-4"),
+      ],
       // Its state was never read, so nothing is said of it.
-      ["sale@example.invalid", 1, null, 0, sha("s-1")],
+      ["sale@example.invalid", 1, null, 0, null, sha("s-1")],
     ])
     expect(totals).toEqual({ messages: 4, senders: 2 })
   })

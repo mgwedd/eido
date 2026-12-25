@@ -99,7 +99,7 @@ export async function textsWaitingRoute(
       )
       const status = live.get(conversation.threadId)
       const { chat, documentId, group, title, people } = conversation
-      const { since, newestAt, unanswered, asks } = conversation
+      const { since, newestAt, seen, unanswered, asks } = conversation
       return {
         chat,
         documentId,
@@ -108,6 +108,7 @@ export async function textsWaitingRoute(
         people,
         since,
         newestAt,
+        seen,
         unanswered,
         asks,
         ...prepared,
@@ -129,19 +130,19 @@ export async function textsWaitingRoute(
 
 export async function textsClearRoute(
   deps: TextsDeps,
-  { chats, cleared }: CoreApiTextsClearRequest,
+  request: CoreApiTextsClearRequest,
   now: Date
 ): Promise<CoreApiTextsClearResponse> {
   const { db } = deps
-  if (cleared) {
-    const changed = await clearConversations(db, chats, now)
+  if (request.cleared) {
+    const changed = await clearConversations(db, request.chats)
     deps.changed()
-    return { chats: changed, cleared }
+    return { chats: changed, cleared: true }
   }
   const rules = await deps.rules()
-  const changed = await restoreConversations(db, chats)
+  const changed = await restoreConversations(db, request.chats)
   // Closes again what was answered meanwhile, so that the answer already tells the truth.
   await writeQueueFor(db).run(() => syncTextObligations(now, { ...rules, db }))
   deps.changed()
-  return { chats: changed, cleared }
+  return { chats: changed, cleared: false }
 }

@@ -252,6 +252,7 @@ describe("buildAskPack", () => {
       client: {
         sync: () =>
           Promise.resolve({
+            choice: "a".repeat(64),
             conversations: [chat],
             messages: [
               {

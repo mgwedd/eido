@@ -8,7 +8,6 @@ import {
   type GateMessagesConversations,
 } from "@eido/schemas"
 
-import { Alert, AlertAction, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import {
   InputGroup,
@@ -18,6 +17,7 @@ import {
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { Toggle } from "@eido/ui/components/toggle"
 import { cn } from "@eido/ui/lib/utils"
+import { ReadProblem } from "@/components/day-section"
 import { InfoTip } from "@/components/info-tip"
 import {
   ChangeBar,
@@ -29,7 +29,8 @@ import {
   type AskState,
 } from "@/components/messages-parts"
 import { useOpenThing, useThingTitle } from "@/components/things/context"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { ProblemLine } from "@/components/trace-lines"
+import { goToUnlock } from "@/lib/auth/unlock"
 import { onConnectionsChanged } from "@/lib/connections"
 import {
   allowlistOf,
@@ -429,11 +430,6 @@ type PickerLoad =
       edit: number
     }
 
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
-
 /** Reads the conversations and keeps the edit in this tab. */
 function useMessagesPicker(savedBefore: boolean) {
   const [state, setState] = React.useState<PickerLoad>({ status: "loading" })
@@ -446,7 +442,7 @@ function useMessagesPicker(savedBefore: boolean) {
     const { edit } = attempt
     void loadConversations(controller.signal).then((load) => {
       if (controller.signal.aborted) return
-      if (load.status === "expired") return toUnlock()
+      if (load.status === "expired") return goToUnlock()
       if (load.status !== "ready")
         // A read behind rows already on screen leaves them there.
         return setState((current) =>
@@ -496,7 +492,7 @@ function useMessagesPicker(savedBefore: boolean) {
   const onNames = React.useCallback(() => {
     setNames("asking")
     void askForNames().then((answer) => {
-      if (answer.status === "expired") return toUnlock()
+      if (answer.status === "expired") return goToUnlock()
       if (answer.status === "failed") return setNames("failed")
       setNames("idle")
       const { contacts } = answer.setup
@@ -528,24 +524,27 @@ function SkeletonRows() {
 }
 
 function ReaderAlert({
+  title,
   actionLabel,
   onAction,
   children,
 }: {
+  title: string
   actionLabel: string
   onAction: () => void
-  children: React.ReactNode
+  children?: React.ReactNode
 }) {
   return (
-    <Alert role="none" variant="destructive">
-      <AlertDescription role="alert">{children}</AlertDescription>
-      <AlertAction>
-        <Button size="sm" variant="outline" onClick={onAction}>
-          <RefreshCw aria-hidden />
-          {actionLabel}
-        </Button>
-      </AlertAction>
-    </Alert>
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <ProblemLine>
+        <strong className="font-medium">{title}</strong>
+        {children === undefined ? null : <> {children}</>}
+      </ProblemLine>
+      <Button variant="outline" className="min-h-11" onClick={onAction}>
+        <RefreshCw aria-hidden />
+        {actionLabel}
+      </Button>
+    </div>
   )
 }
 
@@ -567,22 +566,26 @@ export function MessagesPickerView({
     case "empty":
       return (
         <p role="status" className="text-sm text-muted-foreground">
-          No conversations found on this Mac
+          No conversations on this Mac.
         </p>
       )
     case "no-access":
       return (
-        <ReaderAlert actionLabel="Check again" onAction={retry}>
-          <strong>Full Disk Access is missing</strong> Turn on
-          eido-messages-reader on the Mac, in System Settings › Privacy &amp;
-          Security.
+        <ReaderAlert
+          title="Full Disk Access is missing."
+          actionLabel="Check again"
+          onAction={retry}
+        >
+          Turn on eido-messages-reader on the Mac, in System Settings › Privacy
+          &amp; Security.
         </ReaderAlert>
       )
     case "unreachable":
       return (
-        <ReaderAlert actionLabel="Try again" onAction={retry}>
-          The Messages reader on the Mac is not answering.
-        </ReaderAlert>
+        <ReadProblem
+          text="The Messages reader on the Mac is not answering."
+          onRetry={retry}
+        />
       )
     case "ready":
       return (

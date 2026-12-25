@@ -50,9 +50,9 @@ describe("alteredView", () => {
     expect(view.became?.[0]).toEqual({
       label: "To",
       pieces: [
-        { text: "Sam ", changed: false },
+        { text: "\u2068Sam ", changed: false },
         { text: "Riviera", changed: true },
-        { text: " (+15555550101)", changed: false },
+        { text: "\u2069 (+15555550101)", changed: false },
       ],
     })
   })
@@ -337,6 +337,7 @@ describe("prepareResend", () => {
   const prepared = (payload: string) => ({
     intentId: NEXT_ID,
     kind: "email.send",
+    party: "claude",
     origin: "reactive",
     state: "pending",
     payload,
@@ -445,7 +446,7 @@ describe("the line that is left", () => {
       "refused",
       "email.send",
       false,
-      "Approved, but the gate refused it. Nothing was sent.",
+      "Approved, but eido did not do it. Nothing was sent.",
     ],
   ] as const)("after %s", (execution, kind, ok, line) => {
     expect(resendNotice(execution, kind)).toEqual({ ok, text: line })

@@ -371,6 +371,7 @@ describe("a text that goes away", () => {
       client: {
         sync: () =>
           Promise.resolve({
+            choice: "a".repeat(64),
             conversations: [MIRA_CHAT],
             messages: [],
             nextCursor: { rowid: 1, changedAt: "0" },

@@ -181,6 +181,8 @@ export type FirstRules = {
    * every tool apart, and none of that is lost before they sign rules (`decisions/places.ts`).
    */
   carried: CarriedActs
+  /** The assistant's tools the owner had switched off. An area cannot say that of one tool. */
+  off: ReadonlySet<string>
 }
 
 /** What the owner's earlier settings amount to. Throws when those do not verify. */
@@ -204,10 +206,11 @@ export function firstRules(db: DatabaseSync): FirstRules {
     hide: [...hide],
     act,
   })
+  // Times and nothing else are the least of "who and when". The tools that list events stay off.
   const calendar = on(READS.calendar)
     ? { see: 80, hide: PRIVATE }
     : on(["calendar_busy"])
-      ? { see: 10, hide: ACCESS_HIDES }
+      ? { see: 11, hide: ACCESS_HIDES.filter((hide) => hide !== "when") }
       : NOTHING
   const email = emailRules(db, access)
   const todos = todosActs(db, access.tools, held)
@@ -230,5 +233,8 @@ export function firstRules(db: DatabaseSync): FirstRules {
   return {
     rules,
     carried: new Map([...todos.tools].filter(([, act]) => act > todos.act)),
+    off: new Set(
+      access.tools.filter((tool) => !tool.enabled).map((tool) => tool.name)
+    ),
   }
 }

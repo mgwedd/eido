@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import { isPersonalDomain, matchEntry } from "@eido/schemas"
-import type { AccessArea } from "@eido/schemas"
+import type { AssistantWorkAccess } from "@eido/gate"
 import { sentMailUnknown } from "../connectors/mail/sent"
 import { senderKey } from "../mail/marks"
 import { automated } from "../obligations/replies"
@@ -13,6 +13,10 @@ import { parseAddress } from "../propose/draft-recipients"
 // the owner knows, a claim to be a business or a copy to more people, can put its sender only in a
 // kind that closes. `undefined` means that the index cannot tell. The rules then let every kind
 // close and none open, which is more careful than any guess here.
+//
+// eido itself can send a mail an agent proposed, where the owner's rules let it, and that mail is in
+// the sent folder too. The gate says which those are. None of them counts, and neither does a mail
+// that could be one of them: otherwise an agent could open to itself the mail of whoever it writes to.
 
 /** Ids from SENDER_KINDS in @eido/schemas. */
 const WRITTEN = "written"
@@ -22,13 +26,34 @@ const BULK = "bulk"
 
 export type SenderKinds = readonly string[] | undefined
 
+/** The mails eido sent without the owner's passkey, as the gate last said; undefined before it did. */
+export type UnaskedMail = NonNullable<AssistantWorkAccess["unasked"]>
+
+/** How far the date on a mail can be from when eido began to send it. */
+const NEAR_MS = 86_400_000
+
+/** Who a mail is from: `own` when the owner sent it. */
+export interface MailAuthor {
+  address: string
+  own: boolean
+}
+
 export interface SenderReader {
+  /**
+   * Who a mail is really from, by its document id, as far as eido can say: exactly one sender, whose
+   * domain the provider's own check showed it to be from, and the owner only for mail read from
+   * their sent folder. Undefined for any other: then nobody on it may open anything.
+   */
+  authorOf: (sha256: string) => MailAuthor | undefined
   /** Of a mail, by its document id. */
   ofMail: (sha256: string) => SenderKinds
   /** Of a text conversation with these people. */
   ofChat: (chat: string, people: readonly string[]) => SenderKinds
   /** Of someone the owner typed into the test bench, who has no mail or conversation there. */
-  ofTyped: (area: AccessArea, addresses: readonly string[]) => SenderKinds
+  ofTyped: (
+    area: "email" | "texts",
+    addresses: readonly string[]
+  ) => SenderKinds
   /** Changes when a sender may have moved to another kind. */
   stamp: () => string
 }
@@ -51,10 +76,14 @@ function answered(inReplyTo: unknown, references: unknown): string | undefined {
   return typeof last === "string" ? last : undefined
 }
 
+/** A Message-ID without its angle brackets, which not everyone keeps. */
+const bareId = (id: string): string => id.trim().replace(/^<(.*)>$/u, "$1")
+
 export function createSenderReader(
   db: DatabaseSync,
   /** The owner's own addresses, in lower case. */
-  own: () => ReadonlySet<string>
+  own: () => ReadonlySet<string>,
+  unasked: () => UnaskedMail | undefined
 ): SenderReader {
   const addressed = db.prepare(
     "SELECT role, address FROM mail_addresses WHERE sha256 = ? ORDER BY role, position"
@@ -122,36 +151,93 @@ export function createSenderReader(
         const replyTo = roles.filter((one) => one.role === "reply_to")
         const answers = replyTo.length === 1 ? "reply_to" : "from"
         const on = roles.filter((one) => one.address === address)
-        return on.length === 0 || on.some((one) => one.role === answers)
+        // One that names several people is answered to all of them, whoever put them there.
+        const alone = roles.filter((one) => one.role === answers).length === 1
+        return (
+          on.length === 0 || (alone && on.some((one) => one.role === answers))
+        )
       })
     )
   }
 
-  const wroteTo = (address: string): boolean =>
-    lettersTo.all(address).some((row) => {
-      const sha256 = String(row["sha256"])
-      return (
-        // An automatic answer, such as an away note, is not something the owner wrote.
-        byMachine(sha256, "") === false &&
-        chosen(
-          sha256,
-          address,
-          answered(row["in_reply_to"], row["references_json"])
-        )
-      )
-    })
+  const kept = db.prepare(
+    `SELECT d.source_ref, d.ingested_at, t.occurred_at, t.message_id
+     FROM documents d JOIN document_text t ON t.sha256 = d.sha256 WHERE d.sha256 = ?`
+  )
+  const sentAs = db.prepare(
+    `SELECT 1 FROM mail_sent s JOIN documents d ON d.sha256 = s.sha256
+       WHERE d.source_ref IN (?1, ?2)
+     UNION ALL
+     SELECT 1 FROM mail_sent s JOIN document_text t ON t.sha256 = s.sha256
+       WHERE t.message_id IN (?1, ?2) LIMIT 1`
+  )
 
-  /** What the owner's own mail says about an address; undefined before all of it was read. */
+  /** Whether the owner had a say in a mail in their sent folder; undefined when nobody can tell. */
+  function theirs(sha256: string): boolean | undefined {
+    const list = unasked()
+    const row = kept.get(sha256)
+    // Stored after the gate last said: it may have gone since.
+    if (
+      list === undefined ||
+      row === undefined ||
+      String(row["ingested_at"]) >= list.asOf
+    )
+      return undefined
+    const names = [row["source_ref"], row["message_id"]].map((name) =>
+      bareId(text(name) ?? "")
+    )
+    if (
+      list.mails.some(
+        ({ ref }) => ref !== undefined && names.includes(bareId(ref))
+      )
+    )
+      return false
+    // One that eido sent and that is not found by its name could be any mail of about that time.
+    const date = Date.parse(text(row["occurred_at"]) ?? "")
+    const lost = list.mails.some(
+      ({ at, ref }) =>
+        !(Math.abs(Date.parse(at) - date) > NEAR_MS) &&
+        (ref === undefined ||
+          sentAs.get(bareId(ref), `<${bareId(ref)}>`) === undefined)
+    )
+    return lost ? undefined : true
+  }
+
+  /** Whether the owner wrote to an address; undefined when only mail nobody can vouch for says so. */
+  function wroteTo(address: string): boolean | undefined {
+    const said = lettersTo
+      .all(address)
+      .filter((row) => {
+        const sha256 = String(row["sha256"])
+        return (
+          // An automatic answer, such as an away note, is not something the owner wrote.
+          byMachine(sha256, "") === false &&
+          chosen(
+            sha256,
+            address,
+            answered(row["in_reply_to"], row["references_json"])
+          )
+        )
+      })
+      .map((row) => theirs(String(row["sha256"])))
+    return said.includes(true) || (said.includes(undefined) ? undefined : false)
+  }
+
+  /** What the owner's own mail says about an address; undefined when it cannot tell yet. */
   function knownBy(address: string): string[] | undefined {
-    if (!wroteTo(address)) return sentMailUnknown(db) ? undefined : [NEW]
+    const wrote = wroteTo(address)
+    if (wrote !== true)
+      return wrote === undefined || sentMailUnknown(db) ? undefined : [NEW]
     const domain = address.slice(address.lastIndexOf("@") + 1)
     return isPersonalDomain(domain) ? [WRITTEN] : [WRITTEN, BUSINESS]
   }
 
   const sent = db.prepare("SELECT 1 FROM mail_sent WHERE sha256 = ?")
-  const forged = db.prepare(
-    `SELECT 1 FROM mail_message_signals
-     WHERE sha256 = ? AND kind IN ('spf_fail', 'dkim_fail', 'dmarc_fail') LIMIT 1`
+  // A pass is needed, and with one a failed check still tells against the mail.
+  const shown = db.prepare(
+    `SELECT 1 FROM mail_checks c WHERE c.sha256 = ? AND c.vouched = 1
+       AND NOT EXISTS (SELECT 1 FROM mail_message_signals s WHERE s.sha256 = c.sha256
+         AND s.kind IN ('spf_fail', 'dkim_fail', 'dmarc_fail'))`
   )
   // A message of the owner's with nothing to index, such as a photo, counts as well.
   const wrote = db.prepare(
@@ -169,24 +255,41 @@ export function createSenderReader(
     ]
   }
 
+  const unchecked = db.prepare(
+    `SELECT count(*) AS n FROM documents d WHERE d.mime = 'message/rfc822'
+       AND NOT EXISTS (SELECT 1 FROM mail_checks c WHERE c.sha256 = d.sha256)`
+  )
+  const listed = db.prepare(
+    `SELECT count(*) AS n FROM mail_sent s JOIN documents d ON d.sha256 = s.sha256
+     WHERE d.ingested_at < ?`
+  )
+
+  function authorOf(sha256: string): MailAuthor | undefined {
+    const from = people(sha256).filter((one) => one.role === "from")
+    const address = parseAddress(from[0]?.address ?? "")
+    if (address === null || from.length > 1) return undefined
+    // A mail that only says it is the owner's could be from anyone.
+    if (own().has(address))
+      return sent.get(sha256) === undefined ? undefined : { address, own: true }
+    return shown.get(sha256) === undefined ? undefined : { address, own: false }
+  }
+
   return {
+    authorOf,
     ofChat,
     ofMail(sha256) {
-      const from = people(sha256).filter((one) => one.role === "from")
-      const sender = parseAddress(from[0]?.address ?? "")
-      if (sender === null || from.length > 1) return undefined
-      // The owner is no kind of sender. A mail that only says it is theirs could be from anyone.
-      if (own().has(sender))
-        return sent.get(sha256) === undefined ? undefined : []
-      if (forged.get(sha256) !== undefined) return undefined
-      const kinds = knownBy(sender)
-      const machine = marked(sender) || byMachine(sha256, sender)
+      const author = authorOf(sha256)
+      if (author === undefined) return undefined
+      // The owner is no kind of sender.
+      if (author.own) return []
+      const kinds = knownBy(author.address)
+      const machine =
+        marked(author.address) || byMachine(sha256, author.address)
       return kinds === undefined || machine === undefined
         ? undefined
         : [...kinds, ...(machine ? [BULK] : [])]
     },
     ofTyped(area, addresses) {
-      if (area !== "email" && area !== "texts") return []
       const [typed] = addresses
       if (typed === undefined || addresses.length > 1) return undefined
       if (area === "texts") {
@@ -213,6 +316,9 @@ export function createSenderReader(
     stamp: () =>
       JSON.stringify([
         sentMailUnknown(db),
+        unasked()?.mails,
+        listed.get(unasked()?.asOf ?? "")?.["n"],
+        unchecked.get()?.["n"],
         ...["mail_sent", "mail_sender_marks"].map((table) => {
           const row = db
             .prepare(`SELECT count(*) AS n, max(rowid) AS last FROM ${table}`)

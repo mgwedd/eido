@@ -9,8 +9,10 @@ import {
   catalogRows,
   healthLabel,
   invitationsWait,
+  sendingAccounts,
   sessionNotice,
 } from "../lib/connectors"
+import { connector } from "./fixtures/connections"
 import {
   AS_OF,
   appleUnavailable,
@@ -78,15 +80,15 @@ describe("signed out on the Mac", () => {
         filesUnavailable,
       ])
     ).toBe(
-      "Things, Apple Calendar & Reminders and Local folders come back when you sign in on the Mac."
+      "Things, Apple Calendar and Folders come back when you sign in on the Mac."
     )
     expect(sessionNotice([appleUnavailable, filesUnavailable])).toBe(
-      "Apple Calendar & Reminders and Local folders come back when you sign in on the Mac."
+      "Apple Calendar and Folders come back when you sign in on the Mac."
     )
   })
   test("one connector takes the singular", () => {
     expect(sessionNotice([filesUnavailable])).toBe(
-      "Local folders comes back when you sign in on the Mac."
+      "Folders comes back when you sign in on the Mac."
     )
   })
   test("no notice without an unavailable enabled connector", () => {
@@ -180,13 +182,13 @@ describe("catalogRows", () => {
   test("lists the nine built-in connectors in catalog order when the gate reports none", () => {
     expect(catalogRows([]).map((row) => row.name)).toEqual([
       "Gmail",
-      "Drive",
-      "Proton Mail (Bridge)",
-      "Proton Calendar (invitations via Bridge)",
-      "SimpleFIN",
-      "Local folders",
+      "Google Drive",
+      "Proton Mail",
+      "Proton Calendar",
+      "Bank",
+      "Folders",
       "Things",
-      "Apple Calendar & Reminders",
+      "Apple Calendar",
       "Messages",
     ])
   })
@@ -225,5 +227,46 @@ describe("catalogRows", () => {
       "apple-eventkit": "/?open=connections&connector=apple-eventkit",
       messages: "/?open=messages",
     })
+  })
+})
+
+describe("sendingAccounts", () => {
+  const sender = connector("gmail", { accountEmail: "a@x.invalid" })
+  const stored = (credentialStored: boolean) => ({
+    gmail: { clientIdConfigured: true, credentialStored },
+  })
+
+  test("names each mail connection that can send, and nothing else", () => {
+    expect(
+      sendingAccounts({
+        connectors: [sender, connector("proton-mail"), connector("drive")],
+        googleTargets: stored(true),
+      })
+    ).toEqual([
+      { name: "Gmail", address: "a@x.invalid" },
+      { name: "Proton Mail" },
+    ])
+  })
+
+  test("a Gmail that may only read does not send", () => {
+    expect(
+      sendingAccounts({ connectors: [sender], googleTargets: stored(false) })
+    ).toEqual([])
+  })
+
+  test("one that is off does not send, and one whose newer setup waits says so", () => {
+    const update = {
+      manifestHash: "a".repeat(64),
+      added: ["send_message"],
+      removed: [],
+    }
+    expect(
+      sendingAccounts({
+        connectors: [
+          { ...sender, enabled: false },
+          connector("proton-mail", { update }),
+        ],
+      })
+    ).toEqual([{ name: "Proton Mail", waits: true }])
   })
 })

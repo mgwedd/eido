@@ -3,10 +3,12 @@ import { createHash } from "node:crypto"
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, describe, expect, test, vi } from "vitest"
+import { InCard } from "./in-card"
 import { QueueView } from "../components/queue-view"
 import { OpenThingProvider, type Open } from "../components/things/context"
 import { queued } from "./fixtures/queue"
 import { stubIphone } from "./platform"
+import { stood } from "./stood"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -46,11 +48,13 @@ function prepared(
   hash: string,
   payload = PAYLOAD,
   rationale = "The thread waited three days.",
-  kind = "email.reply"
+  kind = "email.reply",
+  party = "eido"
 ) {
   return {
     intentId: "intent-a",
     kind,
+    party,
     origin: "reactive",
     state: "pending",
     payload,
@@ -66,7 +70,9 @@ type Routes = {
   payload?: string
   rationale?: string
   kind?: string
+  party?: string
   rationaleFrom?: "gate"
+  warnings?: string[]
   history?: "ok" | "fail" | "empty" | "edited"
   /** The id the pending intent was edited from. */
   editedFrom?: string
@@ -105,12 +111,14 @@ function routed(routes: Routes = {}) {
             routes.hash ?? HASH,
             routes.payload,
             routes.rationale,
-            routes.kind
+            routes.kind,
+            routes.party
           ),
           ...(routes.editedFrom ? { editedFrom: routes.editedFrom } : {}),
           ...(routes.rationaleFrom
             ? { rationaleFrom: routes.rationaleFrom }
             : {}),
+          ...(routes.warnings ? { warnings: routes.warnings } : {}),
         })
       )
     if (url.endsWith("/history"))
@@ -193,7 +201,9 @@ async function render(open: Open = () => undefined): Promise<HTMLElement> {
   act(() => {
     createRoot(container).render(
       <OpenThingProvider value={open}>
-        <QueueView />
+        <InCard>
+          <QueueView />
+        </InCard>
       </OpenThingProvider>
     )
   })
@@ -210,6 +220,10 @@ async function unfold() {
 const fact = (view: HTMLElement, label: string) =>
   [...view.querySelectorAll("dt")].find((term) => term.textContent === label)
     ?.nextElementSibling
+
+/** Why it waits, in view. */
+const why = (view: HTMLElement) =>
+  view.querySelector<HTMLElement>("article [data-slot=why]")
 
 const button = (label: string) =>
   [...document.querySelectorAll("button")].find((b) =>
@@ -244,33 +258,31 @@ describe("Queue card", () => {
     expect(
       view.querySelector("article [data-mark]")?.getAttribute("data-mark")
     ).toBe("waits")
+    // Whom it goes to stands whole on the line above, so no row says it again.
     expect([...view.querySelectorAll("dt")].map((n) => n.textContent)).toEqual([
-      "To",
       "Subject",
     ])
     expect(
       view.querySelector('section[aria-label="Message"]')?.textContent
     ).toBe("Hello there")
+    expect(why(view)?.textContent).toBe("It goes to another person.")
     expect(view.textContent).not.toContain("The thread waited three days.")
-    expect(view.textContent).not.toContain("Payload hash")
+    expect(view.textContent).not.toContain("Hash")
   })
 
-  test("the fold holds why it waits, the model's note, the sources, the history and the hash", async () => {
+  test("the fold holds the model's note, the sources, the history and the hash", async () => {
     routed()
     const view = await render()
     await unfold()
-    expect(fact(view, "Waits because")?.textContent).toBe(
-      "It goes to another person."
-    )
     expect(fact(view, "Model's note")?.textContent).toBe(
       "The thread waited three days.Not part of what you sign"
     )
     expect(fact(view, "Based on")?.textContent).toBe("2 sources")
-    expect(fact(view, "Payload hash")?.textContent).toBe(
+    expect(fact(view, "Hash")?.textContent).toBe(
       `${HASH.slice(0, 4)} ${HASH.slice(4, 8)}`
     )
     expect(view.querySelector("time")?.getAttribute("title")).toBe(
-      "2026-10-17T10:00:00.000Z"
+      "Oct 17, 2026, 10:00:00 AM"
     )
   })
 
@@ -318,9 +330,19 @@ describe("Queue card", () => {
       "Not shown above: Cc, 7 more; Message, 22 more lines"
     )
 
-    await click("7 more")
+    const showAll = async (label: string) => {
+      act(() =>
+        view
+          .querySelector<HTMLElement>(`[aria-label="Show all: ${label}"]`)
+          ?.click()
+      )
+      await settle()
+    }
+    // How much is folded is said once, beside the button.
+    expect(view.textContent?.match(/7 more/g)).toHaveLength(1)
+    await showAll("Cc")
     expect(people("Cc")).toEqual(many.slice(5, 17))
-    await click("22 more lines")
+    await showAll("Message")
     expect(letter()).toBe(body)
     expect(view.querySelector("[data-slot=not-shown]")).toBeNull()
 
@@ -330,27 +352,34 @@ describe("Queue card", () => {
     )
   })
 
-  test("a folded text can be opened full size, on the same approval", async () => {
+  test("an email to several counts them on the line and lists every one under it", async () => {
     const payload = JSON.stringify({
       args: {
-        body: "A sentence that goes on. ".repeat(60),
+        bcc: ["c@example.invalid"],
+        body: "Hello",
+        cc: ["b@example.invalid"],
         subject: "Hi",
-        to: ["x@example.invalid"],
+        to: ["a@example.invalid"],
       },
       kind: "email.reply",
+      recipientDomains: [{ domain: "example.invalid", kind: "business" }],
     })
-    const open = vi.fn()
     routed({
       payload,
       hash: createHash("sha256").update(payload).digest("hex"),
     })
-    await render(open)
-    await click("Full size")
-    expect(open).toHaveBeenCalledWith(
-      "waiting",
-      { intent: "intent-a" },
-      { full: true }
+    const view = await render()
+    expect(view.querySelector("article [data-mark=waits]")?.textContent).toBe(
+      "You3 people"
     )
+    expect(
+      [...view.querySelectorAll("article dd li")].map((li) => li.textContent)
+    ).toEqual([
+      "a@example.invalid · Business",
+      "b@example.invalid · Business",
+      "c@example.invalid · Business",
+    ])
+    expect(view.textContent).not.toContain("Domain")
   })
 
   test("a payload that did not match can be read again", async () => {
@@ -359,6 +388,9 @@ describe("Queue card", () => {
     routed()
     await click("Read it again")
     expect(view.querySelector('[role="alert"]')).toBeNull()
+    // Another text than before, so the rest of a double press does not send it.
+    expect(button("Send")?.disabled).toBe(true)
+    await stood()
     expect(button("Send")?.disabled).toBe(false)
   })
 
@@ -368,7 +400,7 @@ describe("Queue card", () => {
     routed({ payload: changed, hash: changedHash })
     const view = await render()
     await unfold()
-    expect(fact(view, "Payload hash")?.textContent).toBe(
+    expect(fact(view, "Hash")?.textContent).toBe(
       `${changedHash.slice(0, 4)} ${changedHash.slice(4, 8)}`
     )
   })
@@ -382,7 +414,7 @@ describe("Queue card", () => {
     const view = await render()
     await click("Send")
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "This is not what the gate stored. Nothing was signed or sent."
+      "This does not match what eido stored. Nothing was done."
     )
     expect(button("Send")?.disabled).toBe(true)
   })
@@ -391,12 +423,12 @@ describe("Queue card", () => {
     routed({ hash: "0".repeat(64) })
     const view = await render()
     expect(view.querySelector('[role="alert"]')?.textContent).toBe(
-      "This is not what the gate stored. Nothing was signed or sent."
+      "This does not match what eido stored. Nothing was done."
     )
     expect(button("Send")?.disabled).toBe(true)
   })
 
-  test("history failure shows an alert and Try again reloads it", async () => {
+  test("history failure shows an alert and Retry reloads it", async () => {
     routed({ history: "fail" })
     const view = await render()
     await unfold()
@@ -404,8 +436,8 @@ describe("Queue card", () => {
       "Couldn't load the history."
     )
     routed({ history: "ok" })
-    await click("Try again")
-    expect(fact(view, "History")?.textContent).toContain("proposed")
+    await click("Retry")
+    expect(fact(view, "History")?.textContent).toContain("Asked for by you")
   })
 
   test("the history is read only once the fold opens", async () => {
@@ -461,25 +493,85 @@ describe("Queue card", () => {
     expect(document.activeElement?.textContent).toContain("Nothing is waiting")
   })
 
-  test("the gate's own note is the reason it waits, and says Claude asked", async () => {
+  test("the gate's own note stands whole over the buttons, with its warning marked", async () => {
+    const warning = "This same email was already sent once."
     routed({
       rationaleFrom: "gate",
-      rationale: "Proposed by Claude. It mentions money.",
+      rationale: `Proposed by Claude. ${warning}`,
+      warnings: [warning],
     })
     const view = await render()
-    await unfold()
-    expect(fact(view, "Waits because")?.textContent).toBe(
-      "Proposed by Claude. It mentions money."
+    expect(why(view)?.textContent).toBe(
+      `Proposed by Claude.Warning: ${warning}`
     )
+    expect(why(view)?.querySelector("[data-slot=warning]")?.textContent).toBe(
+      `Warning: ${warning}`
+    )
+    // Read before the button is reached, by eye and by screen reader.
+    expect(
+      (why(view)?.compareDocumentPosition(button("Send")!) ?? 0) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    await unfold()
     expect(fact(view, "Model's note")).toBeUndefined()
+  })
+
+  test("each sentence of the gate's note that warns is marked on its own line", async () => {
+    const warnings = ["The text may hold a password.", "You turned it down."]
+    routed({
+      rationaleFrom: "gate",
+      rationale: `It has a link in it. ${warnings.join(" ")}`,
+      warnings,
+    })
+    const view = await render()
+    expect(why(view)?.textContent).toBe(
+      "It has a link in it.Warning: The text may hold a password.Warning: You turned it down."
+    )
+    expect(
+      [...(why(view)?.querySelectorAll("[data-slot=warning]") ?? [])].map(
+        (line) => line.textContent
+      )
+    ).toEqual(warnings.map((warning) => `Warning: ${warning}`))
+  })
+
+  test("a note of the gate that warns of nothing marks nothing", async () => {
+    routed({ rationaleFrom: "gate", rationale: "It has a link in it." })
+    const view = await render()
+    expect(why(view)?.textContent).toBe("It has a link in it.")
+    expect(view.querySelector("[data-slot=warning]")).toBeNull()
+  })
+
+  test.each([
+    [
+      "calendar.edit",
+      { eventUid: "event-1", guests: ["dana@example.invalid"] },
+      "Guests may be told. A guest who is added gets the whole event: title, place, notes and time.",
+    ],
+    [
+      "calendar.delete",
+      { eventUid: "event-1" },
+      "Guests may be told that it is cancelled.",
+    ],
+  ])("%s says in view what guests get", async (kind, args, text) => {
+    const payload = JSON.stringify({ args, kind })
+    routed({
+      payload,
+      kind,
+      hash: createHash("sha256").update(payload).digest("hex"),
+    })
+    expect(why(await render())?.textContent).toBe(text)
   })
 
   test("a 409 on reject removes the card as already decided", async () => {
     routed({ decision: 409 })
-    const view = await render()
+    const open = vi.fn<Open>()
+    const view = await render(open)
     await click("Turn down")
     await click("No reason")
     expect(view.textContent).toContain("Already decided")
+    // Often it is this device's own approval, whose answer was lost.
+    await click("What happened")
+    expect(open).toHaveBeenCalledWith("done", { intent: "intent-a" })
   })
 
   test("approve signs over the prepared approval and then says Approved", async () => {
@@ -499,11 +591,11 @@ describe("Queue card", () => {
   })
 
   test.each([
-    ["refused", "Approved, but the gate refused it. Nothing was sent."],
+    ["refused", "Approved, but eido did not do it. Nothing was sent."],
     ["failed", "Approved, but it did not go through."],
     [
       "unknown",
-      "Approved, but Eido can't tell whether the email was sent. Look in Sent before you try again.",
+      "Approved, but eido can't tell whether the email was sent. Look in Sent before you try again.",
     ],
   ] as const)(
     "approving an intent whose write is %s says so in an alert, stops the line and opens what eido did",
@@ -538,12 +630,15 @@ describe("Queue card", () => {
     await click("Send")
     expect(
       view.querySelector('[data-decided] [role="status"]')?.textContent
-    ).toMatch(/^Sent to x@example\.invalid, \d/)
+    ).toMatch(/^Sent, \d/)
     expect(
       view
         .querySelector("[data-decided] div[data-mark]")
         ?.getAttribute("data-mark")
     ).toBe("so")
+    expect(
+      view.querySelector("[data-decided] .motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(view.querySelector('[role="alert"]')).toBeNull()
   })
 
@@ -576,6 +671,12 @@ describe("Queue card", () => {
     })
     const view = await render()
     await click("Send")
+    // It slid under the finger: the rest of a double press takes nothing back.
+    await click("Undo")
+    expect(calls.map((c) => c.url)).not.toContain(
+      "/api/gate/executions/intent-a/undo"
+    )
+    await stood()
     await click("Undo")
     expect(calls.map((c) => c.url)).toContain(
       "/api/gate/executions/intent-a/undo"
@@ -607,6 +708,23 @@ describe("Queue card", () => {
     ).toEqual(["Send with passkey", "Edit", "Turn down"])
   })
 
+  test("in a narrow card the decision has a row to itself, and the others share the next", async () => {
+    routed()
+    await render()
+    const rows = [...document.querySelectorAll("article button")]
+      .slice(0, 3)
+      .map((b) => [
+        b.classList.contains("basis-full"),
+        b.classList.contains("flex-1"),
+        b.classList.contains("@md:flex-none"),
+      ])
+    expect(rows).toEqual([
+      [true, true, true],
+      [false, true, true],
+      [false, true, true],
+    ])
+  })
+
   test("a second tap while signing does nothing", async () => {
     routed()
     signApproval.mockReturnValue(new Promise(() => undefined))
@@ -617,14 +735,12 @@ describe("Queue card", () => {
     expect(button("Send")?.disabled).toBe(true)
   })
 
-  test("the row says who asked and when, and nothing mentions expiry", async () => {
+  test("who asked and when is said once, and nothing mentions expiry", async () => {
     routed()
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date("2026-10-18T08:01:30.000Z"))
     const view = await render()
-    expect(view.querySelector("[data-queue-row]")?.textContent).toMatch(
-      /^Reply to x@example\.invalidYou asked, Yesterday, \d/
-    )
+    expect(view.textContent.match(/You asked, yesterday, \d/g)).toHaveLength(1)
     expect(view.textContent).not.toMatch(/expir/i)
   })
 
@@ -639,7 +755,7 @@ describe("Queue card", () => {
     const statuses = [...view.querySelectorAll('[role="status"]')].map((n) =>
       n.textContent?.trim()
     )
-    expect(statuses).toContain("Cancelled. Nothing was sent.")
+    expect(statuses).toContain("Cancelled. Nothing was done.")
     expect(view.querySelector('[role="alert"]')).toBeNull()
     expect(button("Send")?.disabled).toBe(false)
   })
@@ -653,7 +769,7 @@ describe("Queue card", () => {
     })
     const view = await render()
     await click("Send")
-    expect(view.textContent).toContain("Cancelled. Nothing was sent.")
+    expect(view.textContent).toContain("Cancelled. Nothing was done.")
     expect(view.textContent).not.toContain("did not complete")
   })
 
@@ -695,12 +811,19 @@ describe("Queue card", () => {
       })
     )
     expect(rows).toEqual([
-      { iso: "2026-10-17T10:00:00.000Z", text: " · proposed · Agent" },
+      { iso: "2026-10-17T10:00:00.000Z", text: "Asked for by you, " },
       {
         iso: "2026-10-17T10:01:00.000Z",
-        text: " · proposed to pending · Policy",
+        text: "Waits for you by your rules, ",
       },
     ])
+  })
+
+  test("the first step names whoever the line above says asked", async () => {
+    routed({ rationaleFrom: "gate" })
+    const view = await render()
+    await unfold()
+    expect(fact(view, "History")?.textContent).toContain("Asked for by Claude")
   })
 
   test("the history shows no payload text", async () => {
@@ -712,13 +835,16 @@ describe("Queue card", () => {
     expect(history?.textContent).not.toContain("x@example.invalid")
   })
 
-  test("an edited intent's history names the intent it replaced", async () => {
+  test("an edited intent's history opens the intent it replaced", async () => {
     routed({ history: "edited", editedFrom: "intent-orig" })
     const view = await render()
     await unfold()
     const first = fact(view, "History")?.querySelector("li")
-    expect(first?.textContent).toContain("edited from intent-orig")
-    expect(first?.textContent).not.toContain("edited from intent-orig edited")
+    expect(first?.textContent).toMatch(/^Made by your edit, /)
+    expect(first?.querySelector("a")?.textContent).toBe("What it replaced")
+    expect(first?.querySelector("a")?.getAttribute("href")).toBe(
+      "/?open=done&intent=intent-orig"
+    )
   })
 
   test("a failing history call leaves a card with a good payload approvable", async () => {
@@ -760,22 +886,60 @@ describe("Queue card", () => {
     const view = await render()
     await click("Send")
     expect(view.textContent).toContain(
-      "Signature refused. The gate logged this. Nothing was sent."
+      "Your passkey wasn’t accepted. Nothing was done."
     )
   })
 
-  test("a step the rules have since closed is let go, not left as an error", async () => {
-    routed()
+  test("after a refusal it is read again and shown, and signed only on a new press", async () => {
+    const calls = routed()
+    const nonces = () =>
+      calls.filter(({ url }) => url.endsWith("/nonce")).length
     signApproval.mockResolvedValue({
       ok: false,
-      error: { code: "forbidden", message: "x" },
+      error: { code: "verification_failed", message: "x" },
     })
     const view = await render()
-    await click("Send with passkey")
-    expect(view.textContent).toContain(
-      "Let go. Your access rules no longer let this be done."
-    )
+    await click("Send")
+    expect(nonces()).toBe(1)
+    // The nonce it was read with is spent: pressing again could only be refused again.
+    expect(button("Send")?.disabled).toBe(true)
+    await click("Read it again")
+    expect(nonces()).toBe(2)
+    expect(view.textContent).not.toContain("wasn’t accepted")
+    expect(view.textContent).toContain("Hello there")
+    await click("Send")
+    expect(signApproval).toHaveBeenCalledTimes(1)
+    await stood()
+    await click("Send")
+    expect(signApproval).toHaveBeenCalledTimes(2)
   })
+
+  test.each([
+    ["email.reply", "eido"],
+    // Both may ask for this one, so its kind does not say whose rule it was.
+    ["email.send", "eido"],
+    ["email.send", "claude"],
+  ])(
+    "a %s of %s that the rules have since closed is let go, with a link to that rule",
+    async (kind, party) => {
+      routed({ kind, party })
+      signApproval.mockResolvedValue({
+        ok: false,
+        error: { code: "forbidden", message: "x" },
+      })
+      const view = await render()
+      await click("Send with passkey")
+      expect(view.textContent).toContain(
+        "Not done. You closed this while it waited."
+      )
+      const rule = [...view.querySelectorAll("a")].find(
+        (link) => link.textContent === "See the rule"
+      )
+      expect(rule?.getAttribute("href")).toBe(
+        `/?open=access&thing=area%3Aemail&party=${party}`
+      )
+    }
+  )
 })
 
 async function drag(
@@ -792,7 +956,12 @@ async function drag(
   ] as const) {
     await act(async () => {
       const event = new Event(type, { bubbles: true })
-      Object.assign(event, { clientX: x, pointerId: 1, pointerType })
+      Object.assign(event, {
+        clientX: x,
+        pointerId: 1,
+        isPrimary: true,
+        pointerType,
+      })
       article.dispatchEvent(event)
       await new Promise((resolve) => setTimeout(resolve, 20))
     })
@@ -818,19 +987,47 @@ describe("Queue swipe", () => {
     expect(signApproval).not.toHaveBeenCalled()
   })
 
+  test("a second finger never decides, wherever it lands", async () => {
+    routed()
+    const view = await render()
+    const article = view.querySelector("article")!
+    Object.assign(article, { setPointerCapture: () => undefined })
+    for (const [type, clientX, pointerId] of [
+      ["pointerdown", 300, 1],
+      ["pointerdown", 50, 2],
+      ["pointermove", 301, 1],
+      ["pointermove", 200, 2],
+      ["pointerup", 301, 1],
+      ["pointerup", 200, 2],
+    ] as const)
+      await act(async () => {
+        const event = new Event(type, { bubbles: true })
+        Object.assign(event, {
+          clientX,
+          pointerId,
+          isPrimary: pointerId === 1,
+          pointerType: "touch",
+        })
+        article.dispatchEvent(event)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+    expect(signApproval).not.toHaveBeenCalled()
+    expect(document.body.textContent).not.toContain("Why?")
+  })
+
   test("a short swipe does nothing", async () => {
     routed()
     const view = await render()
     await drag(view.querySelector("article")!, 0, 60)
     expect(signApproval).not.toHaveBeenCalled()
-    expect(document.body.textContent).not.toContain("Why? You can skip this.")
+    expect(document.body.textContent).not.toContain("Why?")
   })
 
   test("a swipe left past the threshold asks why", async () => {
     routed()
     const view = await render()
     await drag(view.querySelector("article")!, 200, 50)
-    expect(document.body.textContent).toContain("Why? You can skip this.")
+    expect(document.body.textContent).toContain("Why?")
   })
 
   test("a swipe past the threshold signs the same prepared approval as the button", async () => {
@@ -848,6 +1045,180 @@ describe("Queue swipe", () => {
   })
 })
 
+describe("A swipe right while something is folded", () => {
+  const payload = JSON.stringify({
+    args: {
+      body: Array.from({ length: 30 }, (_, n) => `Line ${String(n)}`).join(
+        "\n"
+      ),
+      subject: "Hi",
+      to: ["x@example.invalid"],
+    },
+    kind: "email.reply",
+  })
+  const long = {
+    payload,
+    hash: createHash("sha256").update(payload).digest("hex"),
+  }
+
+  test("approves nothing until all of it is on screen", async () => {
+    routed(long)
+    signApproval.mockReturnValue(new Promise(() => undefined))
+    const view = await render()
+    await dragHold(view.querySelector("article")!, 0, 60)
+    expect(view.textContent).toContain("Show all of it first")
+    await drag(view.querySelector("article")!, 0, 120)
+    expect(signApproval).not.toHaveBeenCalled()
+    await click("Show all")
+    await drag(view.querySelector("article")!, 0, 120)
+    expect(signApproval).toHaveBeenCalledTimes(1)
+  })
+
+  test("a swipe left still asks why", async () => {
+    routed(long)
+    const view = await render()
+    await drag(view.querySelector("article")!, 200, 50)
+    expect(document.body.textContent).toContain("Why?")
+  })
+})
+
+describe("The hint about swiping", () => {
+  const pointer = (coarse: boolean) =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: coarse && query === "(pointer: coarse)",
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+  const hint = () =>
+    document.querySelector("[data-slot=swipe-hint]")?.textContent
+  afterEach(() => localStorage.clear())
+
+  test("shows once on a touch screen, for a moment", async () => {
+    pointer(true)
+    routed()
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true })
+    await render()
+    expect(hint()).toBe("Swipe right to send, left to turn down")
+    act(() => {
+      vi.advanceTimersByTime(6_000)
+    })
+    expect(hint()).toBeUndefined()
+    document.body.innerHTML = ""
+    await render()
+    expect(button("Send")).toBeDefined()
+    expect(hint()).toBeUndefined()
+  })
+
+  test("never shows with a mouse", async () => {
+    pointer(false)
+    routed()
+    await render()
+    expect(hint()).toBeUndefined()
+    expect(localStorage).toHaveLength(0)
+  })
+
+  test("waits for a card that a swipe works on", async () => {
+    pointer(true)
+    routed({ hash: "0".repeat(64) })
+    await render()
+    expect(hint()).toBeUndefined()
+    routed()
+    await click("Read it again")
+    await stood()
+    expect(hint()).toBe("Swipe right to send, left to turn down")
+  })
+})
+
+describe("The focus", () => {
+  const on = (label: string) => {
+    act(() => button(label)?.focus())
+    return click(label)
+  }
+  const focused = () => document.activeElement
+
+  test("goes to the card when the button that read it again is gone", async () => {
+    routed({ hash: "0".repeat(64) })
+    await render()
+    routed()
+    await on("Read it again")
+    expect(focused()?.id).toBe("card-intent-a")
+  })
+
+  test("goes to the card when Retry in the history is gone", async () => {
+    routed({ history: "fail" })
+    await render()
+    await unfold()
+    routed({ history: "ok" })
+    await on("Retry")
+    expect(focused()?.id).toBe("card-intent-a")
+  })
+
+  test("comes back to the button once a passkey prompt was cancelled", async () => {
+    routed()
+    let answer: (value: unknown) => void = () => undefined
+    signApproval.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    await render()
+    await on("Send")
+    // A browser takes the focus off a button that is switched off.
+    act(() => button("Send")?.blur())
+    await act(async () => {
+      answer({ ok: false, error: { code: "cancelled", message: "x" } })
+      await Promise.resolve()
+    })
+    await settle()
+    expect(focused()?.textContent).toBe("Send with passkey")
+  })
+
+  test("stays where the owner went", async () => {
+    routed({ history: "fail" })
+    await render()
+    await unfold()
+    act(() => button("Retry")?.focus())
+    act(() => button("Retry")?.blur())
+    await settle()
+    routed({ history: "ok" })
+    await click("Retry")
+    expect(focused()).toBe(document.body)
+  })
+})
+
+describe("A swipe that is not on the card", () => {
+  const approves = () =>
+    signApproval.mockResolvedValue({
+      ok: true,
+      value: { intentId: "intent-a", state: "approved" },
+    })
+
+  test.each(["Edit", "Turn down"])(
+    "inside the %s sheet decides nothing",
+    async (opener) => {
+      routed()
+      approves()
+      await render()
+      await click(opener)
+      const sheet = document.querySelector('[role="dialog"]')
+      if (sheet === null) throw new Error("no sheet")
+      await drag(sheet, 0, 200)
+      await drag(sheet, 200, 0)
+      expect(signApproval).not.toHaveBeenCalled()
+      expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+    }
+  )
+
+  test("nor on the card itself while a sheet is open over it", async () => {
+    routed()
+    approves()
+    const view = await render()
+    await click("Turn down")
+    await drag(view.querySelector("article")!, 0, 200)
+    expect(signApproval).not.toHaveBeenCalled()
+  })
+})
+
 describe("Queue swipe and the buttons in the card", () => {
   async function pointer(
     target: Element,
@@ -856,7 +1227,12 @@ describe("Queue swipe and the buttons in the card", () => {
     for (const [type, clientX, buttons] of steps) {
       await act(async () => {
         const event = new Event(type, { bubbles: true })
-        Object.assign(event, { clientX, buttons, pointerId: 1 })
+        Object.assign(event, {
+          clientX,
+          buttons,
+          pointerId: 1,
+          isPrimary: true,
+        })
         target.dispatchEvent(event)
         await Promise.resolve()
       })
@@ -923,7 +1299,7 @@ async function dragHold(article: Element, from: number, to: number) {
   ] as const) {
     await act(async () => {
       const event = new Event(type, { bubbles: true })
-      Object.assign(event, { clientX: x, pointerId: 1 })
+      Object.assign(event, { clientX: x, pointerId: 1, isPrimary: true })
       article.dispatchEvent(event)
       await new Promise((resolve) => setTimeout(resolve, 20))
     })

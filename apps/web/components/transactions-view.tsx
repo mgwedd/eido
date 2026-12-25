@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Banknote } from "lucide-react"
 import { Button } from "@eido/ui/components/button"
 import {
   Select,
@@ -11,11 +10,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@eido/ui/components/select"
+import { ReadProblem } from "@/components/day-section"
 import {
   BusinessFilter,
   CardFoot,
   ListNote,
-  LoadFailed,
   LoadingRows,
   LoadMore,
   OpenButton,
@@ -98,12 +97,6 @@ function TransactionRow({
   return (
     <li>
       <ThingRow
-        mark={
-          <Banknote
-            aria-hidden
-            className="size-4 shrink-0 text-muted-foreground"
-          />
-        }
         title={row.description}
         detail={
           full ? (
@@ -160,10 +153,7 @@ export function TransactionsBody({
     return <LoadingRows label="Loading transactions…" rows={full ? 6 : 3} />
   if (state.status === "error")
     return (
-      <LoadFailed
-        message="Couldn't load your transactions."
-        onRetry={onRetry}
-      />
+      <ReadProblem text="Couldn't load your transactions." onRetry={onRetry} />
     )
   if (state.status === "offline")
     return (
@@ -174,12 +164,12 @@ export function TransactionsBody({
   if (rows.length === 0)
     return Object.keys(filters).length === 0 ? (
       <ListNote>
-        No transactions yet. They come in once a bank is connected.{" "}
+        No transactions yet.{" "}
         <Link
           href={thingHref("connections")}
           className="underline underline-offset-4"
         >
-          Connections
+          Connect a bank
         </Link>
       </ListNote>
     ) : (
@@ -197,7 +187,7 @@ export function TransactionsBody({
     <>
       {extra.storedAt === undefined ? null : (
         <ListNote>
-          Offline. Kept {formatStoredTimestamp(extra.storedAt)}.
+          Offline. This is from {formatStoredTimestamp(extra.storedAt)}.
         </ListNote>
       )}
       <ThingRows aria-label="Transactions">

@@ -43,7 +43,7 @@ describeStates("Recovery cancel states", [
     state: "empty: no recovery pending",
     render: card({ status: "none" }),
     role: "status",
-    message: "No one is trying to recover this eido",
+    message: "No recovery is under way",
   },
   {
     state: "pending: shown with Cancel",
@@ -67,32 +67,26 @@ describeStates("Recovery cancel states", [
     state: "gate refused the cancel",
     render: card(pending({ notice: "refused" })),
     role: "alert",
-    message: "The gate did not accept the cancel. Try again.",
+    message: "eido did not cancel it. Try again.",
   },
   {
     state: "signed out",
     render: card(pending({ notice: "signed-out" })),
     role: "alert",
-    message: "Your session ended. Unlock Eido and try again.",
+    message: "Your session ended. Unlock eido and try again.",
   },
   {
     state: "gate unreachable",
     render: card({ status: "failed", offline: true }),
     role: "alert",
-    message: "Cannot reach the Mac.",
+    message: "No answer from your Mac.",
   },
 ])
 
 describeStates("Recovery key card states", [
   {
     state: "shown once, nothing copied yet",
-    render: () => (
-      <RecoveryKeyCard
-        recoveryKey={KEY}
-        overline="Recovery cancelled"
-        onContinue={noop}
-      />
-    ),
+    render: () => <RecoveryKeyCard recoveryKey={KEY} onContinue={noop} />,
     role: "status",
     message: null,
   },

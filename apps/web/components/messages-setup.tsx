@@ -7,8 +7,9 @@ import { InfoTip } from "@/components/info-tip"
 import { CommandBlock, type AskState } from "@/components/messages-parts"
 import type { ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import { onConnectionsChanged } from "@/lib/connections"
 import {
   askForNames,
@@ -55,10 +56,7 @@ export function useMessagesSetup(): {
   /** Takes an answer; one that failed is handed to `failed`, which says what stays on screen. */
   const take = React.useCallback((load: SetupLoad, failed: () => void) => {
     if (!alive.current) return
-    if (load.status === "expired")
-      window.location.replace(
-        expiredUnlockUrl(window.location.pathname + window.location.search)
-      )
+    if (load.status === "expired") goToUnlock()
     else if (load.status === "failed") failed()
     else {
       setState(load)
@@ -189,9 +187,7 @@ function NextStep({
           ) : null}
         </div>
         {control.ask === "failed" ? (
-          <p role="alert" className="text-sm text-destructive">
-            That did not go through. Try again.
-          </p>
+          <ProblemLine>That did not go through. Try again.</ProblemLine>
         ) : null}
       </div>
     </div>

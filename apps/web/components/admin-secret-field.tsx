@@ -6,6 +6,8 @@ import * as React from "react"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
+import { SECRET_INPUT, SavedAs } from "@/components/secret-input"
+import { ProblemLine } from "@/components/trace-lines"
 import type { SecretResult } from "@/lib/admin/connectors"
 
 /**
@@ -20,13 +22,12 @@ function secretMessage(result: SecretResult): {
     case "sealed":
       return {
         role: "status",
-        text:
-          result.message ?? "Sealed in the gate's vault. The field is cleared.",
+        text: result.message ?? "Saved on your Mac.",
       }
     case "refused":
       return {
         role: "alert",
-        text: "Not saved: the passkey signature was refused. The field is cleared; type it again.",
+        text: "Not saved: your passkey was not accepted. The field is cleared; type it again.",
       }
     case "failed":
       return {
@@ -124,17 +125,12 @@ export function AdminSecretField({
     <form className="flex flex-col gap-3" onSubmit={submit}>
       {children}
       <Field>
+        <SavedAs name={`eido ${label.toLowerCase()}`} />
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <Input
           ref={input}
           id={id}
-          type="password"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          data-1p-ignore
-          data-lpignore="true"
+          {...SECRET_INPUT}
           disabled={busy !== "none"}
         />
       </Field>
@@ -160,9 +156,7 @@ export function AdminSecretField({
         {message?.role === "status" ? message.text : ""}
       </p>
       {message?.role === "alert" ? (
-        <p role="alert" className="text-sm text-destructive">
-          {message.text}
-        </p>
+        <ProblemLine>{message.text}</ProblemLine>
       ) : null}
     </form>
   )

@@ -103,6 +103,7 @@ export function ReplyRow({
   itemKey,
   title,
   detail,
+  unread,
   aside,
   channel,
   mark,
@@ -119,6 +120,7 @@ export function ReplyRow({
   itemKey: string
   title: string
   detail: React.ReactNode
+  unread: boolean
   /** How long, by when or how many, on the right. */
   aside: string | null
   channel?: Channel
@@ -164,12 +166,19 @@ export function ReplyRow({
               </span>
             )}
             <span className="flex min-w-0 flex-1 flex-col">
-              <bdi
-                data-row-title
-                className="font-medium [overflow-wrap:anywhere]"
-              >
-                {title}
-              </bdi>
+              <span className="font-medium [overflow-wrap:anywhere]">
+                <bdi data-row-title>{title}</bdi>
+                {unread ? (
+                  <>
+                    <span
+                      aria-hidden
+                      data-unread
+                      className="ml-2 inline-block size-2 rounded-full bg-foreground align-middle"
+                    />
+                    <span className="sr-only">, unread</span>
+                  </>
+                ) : null}
+              </span>
               <span className="text-sm text-muted-foreground">{detail}</span>
             </span>
             <span className="flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground">

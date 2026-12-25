@@ -80,6 +80,14 @@ test.each([
   ["SMS;-;01632960123", "+441632960123"],
   ["SMS;-;00441632960123", "+441632960123"],
   ["SMS;-;012345678", "+39012345678"],
+  // The digit that mobile numbers had, or have only when called from abroad.
+  ["iMessage;-;+5215512345678", "+525512345678"],
+  ["iMessage;-;+525512345678", "+5215512345678"],
+  ["SMS;-;+5491123456789", "+541123456789"],
+  ["SMS;-;1123456789", "+5491123456789"],
+  // Two numbers that end alike: closing one closes the other, and a pick opens it.
+  ["SMS;-;+12025550101", "+13025550101"],
+  ["SMS;-;+15555550101", "+445555550101"],
 ])("the exception %s closes the same number as %s", (excepted, handle) => {
   expect(excepting(excepted, handle)).toBe(0)
 })
@@ -87,11 +95,10 @@ test.each([
 test.each([
   ["another number", "iMessage;-;+15555550101", "+15555550102"],
   [
-    "the same end after another area code",
+    "a number that ends in the same eight",
     "SMS;-;+12025550101",
-    "+13025550101",
+    "+12125550101",
   ],
-  ["another country", "SMS;-;+15555550101", "+445555550101"],
   ["a short code that a number ends with", "SMS;-;50101", "+15555550101"],
   [
     "another address of the same person",
@@ -105,6 +112,27 @@ test.each([
   ],
 ])("an exception leaves %s open", (_what, excepted, handle) => {
   expect(excepting(excepted, handle)).toBe(1)
+})
+
+test("numbers that end alike count as one only to close: a pick opens its own conversation", () => {
+  const listed = [
+    chat("iMessage;-;+525512345678", { participants: ["+525512345678"] }),
+    chat("iMessage;-;+5215512345678", { participants: ["+5215512345678"] }),
+  ]
+  const picked = ["iMessage;-;+525512345678"]
+  expect([...messagesScope({ conversations: picked }, listed).keys()]).toEqual(
+    picked
+  )
+  expect([
+    ...messagesScope(
+      {
+        conversations: picked,
+        everyoneWrittenTo: true,
+        except: ["iMessage;-;+5215512345678"],
+      },
+      listed
+    ).keys(),
+  ]).toEqual(picked)
 })
 
 test("an exception closes the number under which Messages lists the conversation", () => {
@@ -165,7 +193,30 @@ test.each<[string, GateMessagesAllowlist, GateMessagesAllowlist, boolean]>([
   expect(opensNoMore(before, after)).toBe(less)
 })
 
-test("what opens no more never opens a conversation that was closed", () => {
+test("under a full list, closing one opens the rule's next one and nothing else", () => {
+  const handles = Array.from(
+    { length: 1002 },
+    (_, index) => `p${String(index)}@example.org`
+  )
+  const listed = [
+    ...handles
+      .slice(0, 1000)
+      .map((handle) => chat(handle, { participants: [handle] })),
+    chat("group", { style: "group" }),
+    chat("never-answered", { writtenTo: false }),
+    ...handles
+      .slice(1000)
+      .map((handle) => chat(handle, { participants: [handle] })),
+  ]
+  const after = rule({ except: ["p3@example.org"] })
+  expect(opensNoMore(rule(), after)).toBe(true)
+  const open = messagesScope(rule(), listed)
+  expect(
+    [...messagesScope(after, listed).keys()].filter((guid) => !open.has(guid))
+  ).toEqual(["p1000@example.org"])
+})
+
+test("below that limit, what opens no more never opens a conversation that was closed", () => {
   const listed = [
     chat("iMessage;-;+15555550101"),
     chat("SMS;-;5555550101", { participants: ["5555550101"] }),

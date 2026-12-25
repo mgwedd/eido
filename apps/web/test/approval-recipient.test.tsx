@@ -17,12 +17,11 @@ const shown = (args: Record<string, unknown>) =>
 
 test("a text's To shows the name set apart, then the handle", () => {
   expect(shown({ to: "+15555550101", name: "Sam Rivera" })).toContain(
-    '<bdi class="font-medium">Sam Rivera</bdi> +15555550101</dd>'
+    '<bdi class="font-medium">Sam Rivera</bdi> <bdi>+15555550101</bdi></dd>'
   )
 })
 
 test("without a name To is the handle", () => {
   const html = shown({ to: "+15555550101" })
-  expect(html).toContain(">+15555550101</dd>")
-  expect(html).not.toContain("<bdi")
+  expect(html).toContain("><bdi>+15555550101</bdi></dd>")
 })

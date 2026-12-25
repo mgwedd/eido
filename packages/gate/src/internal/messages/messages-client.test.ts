@@ -56,6 +56,7 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
 }
 
 const PAGE = {
+  choice: "a".repeat(64),
   conversations: [CHAT_A],
   messages: [textMessage(3, CHAT_A, "invented text")],
   nextCursor: { rowid: 3, changedAt: "8" },

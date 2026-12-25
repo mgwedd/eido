@@ -1,6 +1,7 @@
 import type {
   GateFileRoots,
   GateInferenceRoutes,
+  GateMessagesAllowlist,
   GatePassSettings,
   GateSettingsTools,
   InferenceBucket,
@@ -13,6 +14,7 @@ import { approvedFileRoots, fileRoots } from "./files/file-roots"
 import { inferenceRoutes } from "./inference/assignments"
 import { messagesAllowlist } from "./messages/allowlist"
 import { storeNarrowing } from "./narrowing"
+import { auditRows, WEBAUTHN } from "./test-fixtures"
 import { OpensAccess, OwnerTableUnverified } from "./owner-table"
 import type { OwnerTable } from "./owner-table"
 import { passSettings } from "./pass/settings"
@@ -33,7 +35,13 @@ afterEach(() => {
 /** Signs `before`, then closes it to `after` without a signature. */
 function closes<T>(table: OwnerTable<T>, before: T, after: T): void {
   gate.set(table, before)
+  // Another screen waits for the passkey meanwhile, to sign what is being closed.
+  const waiting = gate.sign(table.prepare(gate.db, before))
   table.narrow(gate.db, after)
+  expect(table.approved(gate.db)).toEqual(after)
+  expect(() =>
+    table.set(gate.db, before, { config: WEBAUTHN, request: waiting })
+  ).toThrow("control approval refused")
   expect(table.approved(gate.db)).toEqual(after)
   gate.stop()
   gate.start()
@@ -44,11 +52,15 @@ function closes<T>(table: OwnerTable<T>, before: T, after: T): void {
 
 function refuses<T>(table: OwnerTable<T>, before: T, after: T): void {
   gate.set(table, before)
-  const log = () => gate.db.prepare("SELECT COUNT(*) AS n FROM audit_log").get()
-  const logged = log()
+  const logged = auditRows(gate.db).length
   expect(() => table.narrow(gate.db, after)).toThrow(OpensAccess)
   expect(table.approved(gate.db)).toEqual(before)
-  expect(log()).toEqual(logged)
+  // The attempt is on record, once, and nothing else is.
+  expect(
+    auditRows(gate.db)
+      .slice(logged)
+      .map(({ action }) => action)
+  ).toEqual(["access.open_refused"])
 }
 
 const root = (
@@ -290,6 +302,23 @@ describe("the AI models a task may go to", () => {
 })
 
 describe("invariant: what the owner closed on a setting stays closed", () => {
+  it("cannot be opened again by a signature that was prepared before", () => {
+    const both: GateMessagesAllowlist = { conversations: ["chat-a", "chat-b"] }
+    gate.set(messagesAllowlist, both)
+    const prepared = messagesAllowlist.prepare(gate.db, both)
+    messagesAllowlist.narrow(gate.db, { conversations: ["chat-a"] })
+    expect(() =>
+      messagesAllowlist.set(gate.db, both, {
+        config: WEBAUTHN,
+        request: gate.sign(prepared),
+      })
+    ).toThrow("control approval refused")
+    expect(messagesAllowlist.approved(gate.db)).toEqual({
+      conversations: ["chat-a"],
+    })
+    expect(gate.denied()).toBeUndefined()
+  })
+
   it("is not used once the row is not the one the gate wrote", () => {
     gate.set(messagesAllowlist, { conversations: ["chat-a", "chat-b"] })
     messagesAllowlist.narrow(gate.db, { conversations: [] })
@@ -312,6 +341,15 @@ describe("invariant: what the owner closed on a setting stays closed", () => {
       conversations: ["chat-b"],
     })
     expect(driveSettings.approved(gate.db)).toEqual({ folders: [] })
+  })
+
+  it("leaves an approval that waits for another setting as it is", () => {
+    const folders = { folders: [{ id: "one", name: "One", token: "TOKENone" }] }
+    gate.set(messagesAllowlist, { conversations: ["chat-a"] })
+    const waiting = gate.sign(driveSettings.prepare(gate.db, folders))
+    messagesAllowlist.narrow(gate.db, { conversations: [] })
+    driveSettings.set(gate.db, folders, { config: WEBAUTHN, request: waiting })
+    expect(driveSettings.approved(gate.db)).toEqual(folders)
   })
 
   it("is not used when it holds more than was signed, even if the gate wrote it", () => {

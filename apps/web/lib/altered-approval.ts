@@ -15,6 +15,7 @@ import {
   type ApprovalResult,
 } from "@/lib/approval/sign"
 import { queueBanner, sendsEmail } from "@/lib/exec-outcome"
+import { actOf } from "@/lib/queue/acts"
 import { buildCard, textRecipient, type CardField } from "@/lib/queue/card"
 import { describeKind } from "@/lib/today"
 import { tracedFetch } from "@/lib/traced-fetch"
@@ -256,9 +257,9 @@ export function alteredView(altered: GateAlteredApproval): AlteredView {
         ? "It changed after you approved it"
         : "It changed before it ran",
     to:
-      before?.find((field) => field.label === "To")?.value ??
-      describeKind(kind).split(" · ")[0] ??
-      kind,
+      approved !== undefined && before?.some((field) => field.label === "To")
+        ? actOf(kind, approved.payload).to
+        : (describeKind(kind).split(" · ")[0] ?? kind),
     nothing: sends(kind) ? "Nothing was sent." : "Nothing was changed.",
     same: [],
     hidden: false,

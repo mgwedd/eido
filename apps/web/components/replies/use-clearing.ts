@@ -3,10 +3,10 @@
 import * as React from "react"
 import { goToUnlock } from "@/components/approval-parts"
 import { clearTexts, refusalText } from "@/lib/replies/core"
+import type { WaitingText } from "@/lib/replies/texts"
 
-/** A conversation to sort, and what it is called in the line that says so. */
-export interface Clearable {
-  chat: string
+/** A conversation to sort, how far the owner saw it, and what the line that says so calls it. */
+export interface Clearable extends Pick<WaitingText, "chat" | "seen"> {
   who: string
 }
 
@@ -59,7 +59,10 @@ export function useClearing(read: object | null, reload: () => void): Clearing {
     const chats = texts.map(({ chat }) => chat)
     mark(chats, { asking: true })
     setNotice(null)
-    const answer = await clearTexts({ chats, cleared: true })
+    const answer = await clearTexts({
+      chats: texts.map(({ chat, seen }) => ({ chat, seen })),
+      cleared: true,
+    })
     if (!answer.ok) {
       unmark(chats)
       if (answer.reason === "unauthenticated") return goToUnlock()

@@ -8,9 +8,11 @@ import {
   withControlView,
 } from "./control-checkpoint"
 import {
+  ApprovalSuperseded,
   approvedControlValue,
   controlApprovalChallenge,
   prepareControlApproval,
+  supersedePrepared,
   withControlApproval,
 } from "./control-approvals"
 import type {
@@ -48,13 +50,49 @@ export class OpensAccess extends Error {
   }
 }
 
+/** The value in force is no longer the one a change was made from. */
+export class SettingStale extends Error {
+  constructor(name: string) {
+    super(`the ${name} changed since you opened them`)
+    this.name = "SettingStale"
+  }
+}
+
+/**
+ * Runs a change that needs no signature, and leaves one row in the log when it would have opened
+ * something: whoever holds the session tried to open access without the passkey.
+ */
+export function refusedOpening<T>(
+  db: DatabaseSync,
+  target: string,
+  change: () => T
+): T {
+  try {
+    return change()
+  } catch (error) {
+    if (error instanceof OpensAccess)
+      append(db, {
+        actor: "owner",
+        action: "access.open_refused",
+        target,
+        detailHash: payloadHash({ target }),
+      })
+    throw error
+  }
+}
+
 export type OwnerTable<T> = {
   /** Parses a value as `prepare` does; throws `OwnerTableInvalid`. */
   checked: (value: unknown) => T
-  /** Prepares the ceremony over exactly this value; it is the whole replacement. */
+  /**
+   * Prepares the ceremony over exactly this value; it is the whole replacement. `replaces` is the
+   * hash of the value the change was made from, and another one in force throws `SettingStale`. A
+   * screen that shows only what changes has to send it. One that shows the whole new value does not.
+   */
   prepare: (
     db: DatabaseSync,
-    value: unknown
+    value: unknown,
+    replaces?: string
   ) => PreparedControlApproval & { challenge: string; value: T }
   /** Replaces the stored value only inside a verified, single-use approval of this exact value. */
   set: (
@@ -67,8 +105,11 @@ export type OwnerTable<T> = {
    * ever signed or closed. Throws when it does not verify.
    */
   approved: (db: DatabaseSync) => T
-  /** Replaces the value in force with one that lets through less. Needs no signature. */
-  narrow: (db: DatabaseSync, value: unknown) => T
+  /**
+   * Replaces the value in force with one that lets through less. Needs no signature. `replaces` is
+   * as for `prepare`. What was prepared for signing before is worthless from then on.
+   */
+  narrow: (db: DatabaseSync, value: unknown, replaces?: string) => T
 }
 
 export type OwnerTableOptions<T> = {
@@ -85,7 +126,11 @@ export type OwnerTableOptions<T> = {
   validate: (value: unknown) => ValidationResult<T>
   /** The rules the schema cannot say; returns what is wrong, or undefined. */
   problem?: (value: T) => string | undefined
-  /** Runs inside the signing transaction, before the value is stored; throws to refuse it. */
+  /**
+   * Throws to refuse a value that was made for another state. Runs inside the signing transaction,
+   * before the value is stored. It also says why an approval has ended: a closing ends the one that
+   * was prepared before it.
+   */
   current?: (db: DatabaseSync, value: T) => void
   /** Whether `after` lets through no more than `before`. Without it only a signature changes it. */
   narrower?: (before: T, after: T) => boolean
@@ -165,11 +210,26 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
     })
   }
 
+  function checkReplaces(inForce: T, replaces: string): void {
+    if (replaces !== payloadHash(inForce ?? null)) throw new SettingStale(name)
+  }
+
+  /** Nothing is in force under a value that does not verify, and signing a new one is the way out. */
+  function inForce(db: DatabaseSync): T {
+    try {
+      return approved(db)
+    } catch (error) {
+      if (error instanceof OwnerTableUnverified) return options.empty
+      throw error
+    }
+  }
+
   return {
     checked,
 
-    prepare(db, value) {
+    prepare(db, value, replaces) {
       const parsed = checked(value)
+      if (replaces !== undefined) checkReplaces(inForce(db), replaces)
       const prepared = prepareControlApproval(db, "policy.set", target, parsed)
       return {
         ...prepared,
@@ -181,40 +241,50 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
     set(db, value, authorization) {
       const parsed = checked(value)
       const hash = payloadHash(parsed)
-      return withControlApproval(
-        db,
-        "policy.set",
-        target,
-        hash,
-        authorization,
-        (approvalRefHash, approvalId) => {
-          options.current?.(db, parsed)
-          db.prepare(
-            `INSERT INTO ${table} (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id`
-          ).run(canonicalize(parsed), hash, approvalId)
-          const audit = append(db, {
-            actor: "approver",
-            action,
-            target,
-            detailHash: detail(hash, approvalRefHash),
-          })
-          return { result: parsed, auditSeq: audit.seq }
-        }
-      )
+      try {
+        return withControlApproval(
+          db,
+          "policy.set",
+          target,
+          hash,
+          authorization,
+          (approvalRefHash, approvalId) => {
+            options.current?.(db, parsed)
+            db.prepare(
+              `INSERT INTO ${table} (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id`
+            ).run(canonicalize(parsed), hash, approvalId)
+            const audit = append(db, {
+              actor: "approver",
+              action,
+              target,
+              detailHash: detail(hash, approvalRefHash),
+            })
+            return { result: parsed, auditSeq: audit.seq }
+          }
+        )
+      } catch (error) {
+        if (error instanceof ApprovalSuperseded) options.current?.(db, parsed)
+        throw error
+      }
     },
 
     approved,
 
-    narrow(db, value) {
+    narrow(db, value, replaces) {
       const parsed = checked(value)
-      if (canonicalize(approved(db) ?? null) === canonicalize(parsed))
-        return parsed
-      return controlTransaction(db, "narrowing", () => {
-        if (options.narrower?.(approved(db), parsed) !== true)
-          throw new OpensAccess(name)
-        storeNarrowing(db, target, parsed)
-        return parsed
-      })
+      const before = approved(db)
+      // Asked again after an answer that got lost: it is so already.
+      if (canonicalize(before ?? null) === canonicalize(parsed)) return parsed
+      if (replaces !== undefined) checkReplaces(before, replaces)
+      return refusedOpening(db, target, () =>
+        controlTransaction(db, "narrowing", () => {
+          if (options.narrower?.(approved(db), parsed) !== true)
+            throw new OpensAccess(name)
+          storeNarrowing(db, target, parsed)
+          supersedePrepared(db, "policy.set", target)
+          return parsed
+        })
+      )
     },
   }
 }

@@ -24,8 +24,8 @@ export interface Closing {
 
 export const OPEN: Closing = { status: "open", closed: [] }
 
-/** Closing and reopening rows in place. */
-export function useClosing() {
+/** Closing and reopening rows in place. `onChanged` runs after each that core may have made. */
+export function useClosing(onChanged: () => void) {
   const [marks, setMarks] = React.useState<ReadonlyMap<object, Closing>>(
     new Map()
   )
@@ -47,6 +47,7 @@ export function useClosing() {
     void run(before).then((after) => {
       busy.current.delete(source)
       set(after)
+      onChanged()
     })
   }
 

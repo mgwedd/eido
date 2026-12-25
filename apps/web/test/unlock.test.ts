@@ -75,6 +75,20 @@ describe("safeNext", () => {
     ["/a/../../unlock", "/"],
     ["/queue?filter=email#top", "/queue?filter=email#top"],
     ["/a/./b?x=1", "/a/b?x=1"],
+    ["/.//evil.example.invalid", "/"],
+    ["/a/..//evil.example.invalid", "/"],
+    ["/./\\evil.example.invalid", "/"],
+    ["/%2e//evil.example.invalid", "/"],
+    ["/a/%2E%2e//evil.example.invalid?x=1", "/"],
+    ["/.\t/\n/evil.example.invalid", "/"],
+    ["/\t.//evil.example.invalid", "/"],
+    ["/.//unlock", "/"],
+    ["/..///evil.example.invalid", "/"],
+    ["/.\\.\\\\evil.example.invalid", "/"],
+    // Encoded slashes stay encoded, so these are paths here.
+    ["/%2F%2Fevil.example.invalid", "/%2F%2Fevil.example.invalid"],
+    ["/%5Cevil.example.invalid", "/%5Cevil.example.invalid"],
+    ["/?next=//evil.example.invalid", "/?next=//evil.example.invalid"],
   ])("%j -> %s", (input, expected) => {
     expect(safeNext(input)).toBe(expected)
   })
@@ -281,7 +295,7 @@ describe("unlock", () => {
     expect(await unlock()).toEqual({
       ok: false,
       reason: "rejected",
-      message: "The gate answered 502.",
+      message: "eido could not do this (502).",
     })
   })
 

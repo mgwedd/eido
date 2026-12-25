@@ -68,13 +68,13 @@ describeStates("Connections", [
     state: "gate unreachable",
     render: body({ status: "unreachable" }),
     role: "alert",
-    message: "The Mac did not answer, so the connections cannot be shown.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error",
     render: body({ status: "error" }),
     role: "alert",
-    message: "Could not read the connections from the gate.",
+    message: "The connections could not be read.",
   },
   {
     state: "nothing connected yet",
@@ -101,7 +101,7 @@ describeStates("Connections", [
     render: ready(data({ connectors: [...macOfflineConnectors] })),
     role: "status",
     selector: '[data-slot="offline-notice"]',
-    message: "Your Mac is offline. Eido catches up by itself when it is back.",
+    message: "Your Mac is offline. eido catches up by itself when it is back.",
   },
   {
     state: "signed out on the Mac",
@@ -109,27 +109,27 @@ describeStates("Connections", [
     role: "status",
     selector: '[data-slot="session-notice"]',
     message:
-      "Things, Apple Calendar & Reminders and Local folders come back when you sign in on the Mac.",
+      "Things, Apple Calendar and Folders come back when you sign in on the Mac.",
   },
   {
     state: "back from Google, connected",
     render: ready(data({ connectors: [connector("drive")] }), {
-      notice: { role: "status", text: "Drive connected." },
+      notice: { role: "status", text: "Google Drive connected." },
       only: "drive",
     }),
     role: "status",
-    message: "Drive connected.",
+    message: "Google Drive connected.",
   },
   {
     state: "back from Google, denied",
     render: ready(data(), {
       notice: {
         role: "alert",
-        text: "Drive was not connected. Google sign-in was denied.",
+        text: "Google Drive was not connected. Google sign-in was denied.",
       },
     }),
     role: "alert",
-    message: "Drive was not connected. Google sign-in was denied.",
+    message: "Google Drive was not connected. Google sign-in was denied.",
   },
   {
     state: "Messages reader not configured",
@@ -177,7 +177,7 @@ describeStates("Connections", [
     state: "the allowed folders cannot be read",
     render: ready(data({ connectors: [connector("files")], roots: null })),
     role: "alert",
-    message: "Could not read the allowed folders from the gate.",
+    message: "The allowed folders could not be read.",
   },
   {
     state: "nobody chosen for Messages yet",

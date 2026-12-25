@@ -11,6 +11,8 @@ import {
 import {
   awaitsUpdate,
   catalogRows,
+  displayName,
+  isBuiltIn,
   isSetUp,
   statusTime,
   syncFailureMessage,
@@ -19,7 +21,12 @@ import {
   type SyncStatus,
 } from "@/lib/connectors"
 import type { ViewLoad } from "@/lib/owner-settings"
-import { CLI_MESSAGES, expiryNote } from "@/lib/proton-pass"
+import {
+  MANAGERS,
+  commandProblem,
+  expiryNote,
+  managerOf,
+} from "@/lib/password-manager"
 import { formatTime } from "@/lib/simplefin-sync"
 
 /**
@@ -58,24 +65,12 @@ export type ConnectionsData = {
   drive: ViewLoad<GateProtonDriveView>
 }
 
-export const PASS_CONNECTION = "proton-pass"
+export const PASS_CONNECTION = "password-manager"
 export const PROTON_DRIVE_CONNECTION = "proton-drive"
 
 /** The gate's connectors that share one node. Proton Calendar signs in with Proton Mail's password. */
 const SHARED: Readonly<Record<string, string>> = {
   "proton-calendar": "proton-mail",
-}
-
-/** Short names for the graph. A connector that is not here goes by the name the gate gave. */
-const NAMES: Readonly<Record<string, string>> = {
-  gmail: "Gmail",
-  drive: "Google Drive",
-  "proton-mail": "Proton Mail",
-  simplefin: "Bank",
-  files: "Folders",
-  things: "Things",
-  "apple-eventkit": "Calendar",
-  messages: "Messages",
 }
 
 /** The node that stands for a connector or a connection's own id. */
@@ -177,16 +172,15 @@ const count = (n: number, one: string, many: string) =>
 
 function passStanding(load: ConnectionsData["pass"], now: Date): Standing {
   if (load.status !== "ready")
-    return stopped("Proton Pass could not be read from the gate.", false)
-  const { tokenSet, verified, cli, settings } = load.view
+    return stopped("The password manager could not be read.", false)
+  const { tokenSet, verified, commands, settings } = load.view
   if (!verified)
-    return stopped(
-      "The stored settings could not be verified. Sign them again.",
-      true
-    )
+    return stopped("The settings could not be checked. Save them again.", true)
   if (!tokenSet) return NOT_CONNECTED
-  if (cli !== "ready") return stopped(CLI_MESSAGES[cli], true)
-  const expiry = expiryNote(settings.tokenExpiresOn, now.getTime())
+  const manager = managerOf(settings)
+  const problem = commandProblem(manager, commands[manager])
+  if (problem !== undefined) return stopped(problem, true)
+  const expiry = expiryNote(manager, settings.tokenExpiresOn, now.getTime())
   if (expiry.urgent)
     return settings.tokenExpiresOn !== undefined &&
       settings.tokenExpiresOn < now.toISOString().slice(0, 10)
@@ -195,15 +189,18 @@ function passStanding(load: ConnectionsData["pass"], now: Date): Standing {
   return works(count(settings.keys.length, "key", "keys"))
 }
 
+/** The manager eido reads by its own name, once one is connected. */
+const passName = (load: ConnectionsData["pass"]): string =>
+  load.status === "ready" && load.view.tokenSet
+    ? MANAGERS[managerOf(load.view.settings)].name
+    : "Password manager"
+
 function driveStanding(load: ConnectionsData["drive"]): Standing {
   if (load.status !== "ready")
-    return stopped("Proton Drive could not be read from the gate.", false)
+    return stopped("Proton Drive could not be read.", false)
   const { verified, settings, locked } = load.view
   if (!verified)
-    return stopped(
-      "The stored folders could not be verified. Add them again.",
-      true
-    )
+    return stopped("The folders could not be checked. Add them again.", true)
   if (settings.folders.length === 0) return NOT_CONNECTED
   if (locked.length > 0)
     return stopped(
@@ -236,7 +233,7 @@ export function connectionsFrom(
   const unknown = new Map<string, Connector[]>()
   for (const row of catalogRows(data.gate.connectors)) {
     const id = connectionId(row.id)
-    const list = NAMES[id] === undefined ? unknown : nodes
+    const list = isBuiltIn(id) ? nodes : unknown
     const members = list.get(id) ?? []
     if (isSetUp(row.connector)) members.push(row.connector)
     list.set(id, members)
@@ -256,7 +253,7 @@ export function connectionsFrom(
         ? { ...NOT_CONNECTED, status: "No folders" }
         : standing),
       id,
-      name: NAMES[id] ?? id,
+      name: displayName(id),
       connectors,
       ...(lastWorkedAt === undefined ? {} : { lastWorkedAt }),
     }
@@ -266,7 +263,7 @@ export function connectionsFrom(
     {
       ...passStanding(data.pass, today),
       id: PASS_CONNECTION,
-      name: "Proton Pass",
+      name: passName(data.pass),
       connectors: [],
     },
     {
@@ -289,6 +286,20 @@ export function firstChosen(
     connections.find(({ id }) => id === wanted) ??
     [...connections].sort((a, b) => urgency(a) - urgency(b))[0]
   )?.id
+}
+
+/** How many connections work, wait and have stopped, for whoever cannot see the lines. */
+export function countLine(connections: readonly Connection[]): string {
+  const of = (mark: ConnectionMark) =>
+    connections.filter((connection) => connection.mark === mark).length
+  const waiting = of("waits")
+  return [
+    `${String(of("so"))} of ${String(connections.length)} connected`,
+    ...(waiting === 0
+      ? []
+      : [`${String(waiting)} ${waiting === 1 ? "waits" : "wait"} for you`]),
+    ...(of("stopped") === 0 ? [] : [`${String(of("stopped"))} stopped`]),
+  ].join(", ")
 }
 
 /**

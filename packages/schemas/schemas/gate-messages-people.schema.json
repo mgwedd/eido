@@ -4,11 +4,6 @@
   "description": "Response of POST /messages/people on the gate's data-plane socket (ADR 0017): who is in each conversation the owner's signed choice opens, with Contacts names. Core keeps it beside the messages and drops it when the conversation closes. No message text. The request body is an empty object.",
   "type": "object",
   "properties": {
-    "names": {
-      "description": "Whether Contacts could be read. When unknown, every name is null and says nothing about the person.",
-      "type": "string",
-      "enum": ["known", "unknown"]
-    },
     "people": {
       "type": "array",
       "maxItems": 1000,

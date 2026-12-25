@@ -3,7 +3,14 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
 import { useSearchParams } from "next/navigation"
-import { ArrowUp, Folder, LayoutGrid, MessageSquare } from "lucide-react"
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  Folder,
+  LayoutGrid,
+  MessageSquare,
+} from "lucide-react"
 import type { AccessConfirm } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
@@ -33,12 +40,12 @@ import {
 import {
   ArchivedNotice,
   StoredTranscript,
-  TranscriptError,
   TranscriptLoading,
   type TranscriptState,
 } from "@/components/ask-threads"
 import { QuestionBubble } from "@/components/ask-turn"
 import { ConnectionBanner } from "@/components/connection-banner"
+import { ReadProblem } from "@/components/day-section"
 import { useMailSignalCounts } from "@/components/mail-signals"
 import { useQueueCount, useRefreshQueueCount } from "@/components/queue-count"
 import { useReachability } from "@/components/reachability"
@@ -50,10 +57,13 @@ import {
   useOpenLegend,
 } from "@/components/shortcuts-provider"
 import { FoldedCard, ThingCard } from "@/components/thing-card"
+import { LeaveUnsaved } from "@/components/leave-unsaved"
 import { OpenThingProvider } from "@/components/things/context"
 import { Dot } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
 import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
   actionableFollowUps,
   loadAnswer,
@@ -79,28 +89,32 @@ import {
   type Thread,
   type TranscriptLoad,
 } from "@/lib/ask-threads"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { performSignOut } from "@/lib/auth/sign-out"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   activeCard,
+  announcedCard,
   chatLog,
   emptyLog,
   keptCards,
   latestTurn,
   newId,
+  placeHref,
   shownEntries,
+  type CardEntry,
   type ChatEntry,
   type ChatLog,
   type TurnState,
 } from "@/lib/chat-log"
 import { chatAddress, hashTarget } from "@/lib/old-addresses"
-import { readOpenCards, saveOpenCards } from "@/lib/open-cards"
+import { readOpenCards, saveOpenCards, setChatPlace } from "@/lib/open-cards"
 import { REQUEST_MAX_LENGTH } from "@/lib/proposals"
 import { badgeText, type QueueCount } from "@/lib/queue/badge"
+import { serviceWorkers } from "@/lib/service-worker"
 import { ASK_INPUT_ID, isDialogOpen } from "@/lib/shortcuts"
 import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
 import {
   canOpen,
-  isThingKind,
   openedThing,
   thingAskedFor,
   thingOf,
@@ -108,6 +122,31 @@ import {
   type ThingKind,
   type ThingParams,
 } from "@/lib/things"
+import { holdUnsaved, unsavedTitles } from "@/lib/unsaved-work"
+
+/** Where the owner goes once they let go of what is not saved in the cards named. */
+type Leaving = { to: { thread: string } | "signed-out"; names: string[] }
+
+/** How long the answer to a stopped question is still heard, for a change that got through. */
+const STOPPED_ANSWER_MS = 60_000
+
+/** What became of a turn's cards, by the turn and then by the card's place in its answer. */
+type ByTurn<T> = Readonly<Record<string, Readonly<Record<number, T>>>>
+
+function withCard<T>(
+  states: ByTurn<T>,
+  turn: string,
+  index: number,
+  state: T
+): ByTurn<T> {
+  return { ...states, [turn]: { ...states[turn], [index]: state } }
+}
+
+function anyIs(states: ByTurn<{ status: string }>, status: string): boolean {
+  return Object.values(states).some((cards) =>
+    Object.values(cards).some((card) => card.status === status)
+  )
+}
 
 /** The shortcuts above the question box, in order. */
 const CHIPS = [
@@ -119,20 +158,7 @@ const CHIPS = [
   "done",
 ] as const satisfies readonly ThingKind[]
 
-function waitingCount(queue: QueueCount): string | null {
-  return queue.status === "ready" ? badgeText(queue.count) : null
-}
-
-function ChatHeader({
-  queue,
-  onOpen,
-  onEverything,
-}: {
-  queue: QueueCount
-  onOpen: (kind: ThingKind) => void
-  onEverything: () => void
-}) {
-  const waiting = waitingCount(queue)
+function ChatHeader({ onEverything }: { onEverything: () => void }) {
   return (
     <header className="flex shrink-0 items-center gap-2 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:px-5">
       <h1 className="mr-auto flex items-center gap-2 text-lg font-semibold tracking-tight">
@@ -142,17 +168,6 @@ function ChatHeader({
         />
         eido
       </h1>
-      {waiting !== null && (
-        <Button
-          variant="ghost"
-          className="min-h-11 tabular-nums"
-          aria-label={`${waiting} waiting for you`}
-          onClick={() => onOpen("waiting")}
-        >
-          <Dot mark="waits" />
-          {waiting}
-        </Button>
-      )}
       <Button variant="outline" className="min-h-11" onClick={onEverything}>
         <LayoutGrid aria-hidden />
         Everything
@@ -171,7 +186,8 @@ function Chips({
   queue: QueueCount
   onOpen: (kind: ThingKind) => void
 }) {
-  const waiting = waitingCount(queue)
+  // The one count that stays on screen whatever the conversation shows.
+  const waiting = queue.status === "ready" ? badgeText(queue.count) : null
   return (
     <div
       role="group"
@@ -180,18 +196,20 @@ function Chips({
     >
       {CHIPS.map((kind) => {
         const { title, icon: Icon } = thingOf(kind)
+        const count = kind === "waiting" ? waiting : null
         return (
           <Button
             key={kind}
+            aria-label={count === null ? undefined : `${title}, ${count}`}
             variant="outline"
             className="min-h-11 shrink-0 rounded-full md:min-h-10"
             onClick={() => onOpen(kind)}
           >
             <Icon aria-hidden className="text-muted-foreground" />
             {title}
-            {kind === "waiting" && waiting !== null && (
+            {count !== null && (
               <span className="font-semibold text-wait tabular-nums">
-                {waiting}
+                {count}
               </span>
             )}
           </Button>
@@ -221,7 +239,8 @@ function ScopeLine({
         className="ml-auto min-h-11 shrink-0"
         onClick={onLeave}
       >
-        Back to the main chat
+        <ChevronLeft aria-hidden />
+        Main chat
       </Button>
     </div>
   )
@@ -234,6 +253,32 @@ function ScrollToShown({ show }: { show: ChatLog["show"] }) {
     if (show !== null) scrollToMessage(show.id, { align: "start" })
   }, [show, scrollToMessage])
   return null
+}
+
+/** Says that a card opened further down, and leads to it. The page itself stays where it is. */
+function Announced({
+  card,
+  onGo,
+}: {
+  card: CardEntry | undefined
+  onGo: () => void
+}) {
+  return (
+    <div role="status" className="flex justify-center empty:hidden">
+      {card === undefined ? null : (
+        <Button
+          variant="outline"
+          className="mt-2 min-h-11 rounded-full md:min-h-9"
+          onClick={onGo}
+        >
+          <Dot mark="waits" />
+          {thingOf(card.kind).title}
+          <span className="sr-only">, further down</span>
+          <ArrowDown aria-hidden className="text-muted-foreground" />
+        </Button>
+      )}
+    </div>
+  )
 }
 
 type AskScreenProps = {
@@ -260,6 +305,9 @@ type AskScreenProps = {
   onFull: (id: string) => void
   onCloseFull: () => void
   onTouch: (id: string) => void
+  onUnsaved: (id: string, unsaved: boolean) => void
+  /** Goes to the card that opened by itself. */
+  onGo: () => void
   onLeaveThread: () => void
 }
 
@@ -284,6 +332,8 @@ export function AskScreen({
   onFull,
   onCloseFull,
   onTouch,
+  onUnsaved,
+  onGo,
   onLeaveThread,
 }: AskScreenProps) {
   const queue = useQueueCount()
@@ -299,7 +349,8 @@ export function AskScreen({
   )
   const stored = transcript.status === "ready" ? transcript.turns : []
   const empty = stored.length === 0 && entries.length === 0
-  const off = actions.busy || offline || thread.archived
+  const closed = offline || thread.archived
+  const off = closed || actions.busy
   const typing = () => document.activeElement?.id === ASK_INPUT_ID
 
   const entryRow = (entry: ChatEntry, index: number) => {
@@ -316,7 +367,11 @@ export function AskScreen({
             key={entry.id}
             messageId={entry.id}
             // Its own words above it are what the conversation scrolls to.
-            scrollAnchor={!entry.folded && entries[index - 1]?.type !== "said"}
+            scrollAnchor={
+              !entry.folded &&
+              entry.quiet !== true &&
+              entries[index - 1]?.type !== "said"
+            }
           >
             {entry.folded && log.full !== entry.id ? (
               <FoldedCard
@@ -328,10 +383,12 @@ export function AskScreen({
                 card={entry}
                 full={log.full === entry.id}
                 active={active === entry.id}
-                autoFocus={() => !typing() && log.show?.focus === entry.id}
+                asked={log.show?.focus === entry.id ? log.show : null}
+                mayFocus={() => !typing()}
                 onFull={() => onFull(entry.id)}
                 onClose={onCloseFull}
                 onTouch={() => onTouch(entry.id)}
+                onUnsaved={(unsaved) => onUnsaved(entry.id, unsaved)}
               />
             )}
           </MessageScrollerItem>
@@ -379,7 +436,10 @@ export function AskScreen({
           <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3 px-4 pt-2 md:px-5">
             {thread.archived && <ArchivedNotice />}
             {transcript.status === "error" && (
-              <TranscriptError onRetry={onRetryTranscript} />
+              <ReadProblem
+                text="Couldn't load this chat."
+                onRetry={onRetryTranscript}
+              />
             )}
             {transcript.status === "loading" && entries.length === 0 && (
               <TranscriptLoading />
@@ -393,7 +453,7 @@ export function AskScreen({
         )}
         <MessageScrollerProvider
           key={thread.id}
-          autoScroll
+          autoScroll={!log.still}
           defaultScrollPosition="last-anchor"
         >
           <ScrollToShown show={log.show} />
@@ -416,6 +476,7 @@ export function AskScreen({
       </main>
       <footer className="shrink-0 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-5">
         <div className="mx-auto max-w-[720px]">
+          <Announced card={announcedCard(log)} onGo={onGo} />
           <Chips queue={queue} onOpen={onOpen} />
           {thread.id !== MAIN_THREAD_ID && (
             <ScopeLine thread={thread} onLeave={onLeaveThread} />
@@ -443,7 +504,11 @@ export function AskScreen({
                   rows={1}
                   value={input}
                   maxLength={REQUEST_MAX_LENGTH}
-                  disabled={off}
+                  disabled={closed}
+                  // Not off while a question runs: that would drop the focus, and the keys typed
+                  // ahead would go to the page.
+                  readOnly={actions.busy}
+                  aria-busy={actions.busy}
                   placeholder="Ask, or say what to do"
                   enterKeyHint="send"
                   autoComplete="off"
@@ -454,6 +519,8 @@ export function AskScreen({
                     if (event.nativeEvent.isComposing) return
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault()
+                      // Held since before the box had the keyboard, as on Stop.
+                      if (event.repeat) return
                       event.currentTarget.form?.requestSubmit()
                     } else if (event.key === "Escape")
                       event.currentTarget.blur()
@@ -513,15 +580,14 @@ function cleanAddress() {
 }
 
 /** What the service worker posts when a tapped alert finds the chat already open (public/sw.js). */
-function alertKind(data: unknown): ThingKind | null {
+function alertThing(data: unknown): OpenThing | null {
   return typeof data === "object" &&
     data !== null &&
     "type" in data &&
     data.type === "eido:open" &&
-    "kind" in data &&
-    typeof data.kind === "string" &&
-    isThingKind(data.kind)
-    ? data.kind
+    "search" in data &&
+    typeof data.search === "string"
+    ? openedThing(data.search)
     : null
 }
 
@@ -554,7 +620,13 @@ export function AskView() {
   const { devPanel } = useServerFacts()
   const queue = useQueueCount()
   const recount = useRefreshQueueCount()
+  const workChanged = useWorkChanged()
+  const settingsChanged = useSettingsChanged(() => undefined)
   const { text: input, setText: setInput } = useTextDraft("ask")
+  const typed = React.useRef(input)
+  React.useEffect(() => {
+    typed.current = input
+  }, [input])
   const [keyboardInset, setKeyboardInset] = React.useState(0)
   const [log, dispatch] = React.useReducer(chatLog, MAIN_THREAD_ID, emptyLog)
   const [everything, setEverything] = React.useState(false)
@@ -563,24 +635,32 @@ export function AskView() {
   const status: AskState["status"] = pending?.status ?? "idle"
   const offline = useReachability() === "unreachable"
   /** The question in flight, and the name core stops it by. */
-  const running = React.useRef<{ controller: AbortController; askId: string }>(
-    undefined
+  const running = React.useRef<{
+    controller: AbortController
+    askId: string
+    stopped: boolean
+    /** Ends the wait for a stopped question's answer. */
+    giveUp?: ReturnType<typeof setTimeout>
+  }>(undefined)
+  const [proposals, setProposals] = React.useState<ByTurn<ProposalState>>({})
+  const [settings, setSettings] = React.useState<ByTurn<SettingsProposalState>>(
+    {}
   )
-  const [proposals, setProposals] = React.useState<
-    Record<number, ProposalState>
-  >({})
-  const [settings, setSettings] = React.useState<
-    Record<number, SettingsProposalState>
-  >({})
-  const lock = React.useRef(false)
+  /** What has the floor: a question, or a card being proposed or signed. Only it gives it back. */
+  const lock = React.useRef<object>(undefined)
   const controllers = React.useRef(new Set<AbortController>())
   const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const threadId = log.thread
   // The thread list: undefined until core answers. A failed list leaves the main chat alone.
   const [threadList, setThreadList] = React.useState<readonly Thread[]>()
   const [listAttempt, setListAttempt] = React.useState(0)
-  // A conversation asked for by address, opened once the list has it.
-  const wantedThread = React.useRef<string>(undefined)
+  // A conversation asked for by address, opened once the list has it, and the card to open there.
+  const wantedThread = React.useRef<{ id: string; thing: OpenThing | null }>(
+    undefined
+  )
+  /** What the owner touched or went to last is in a card, and not the box or an answer. */
+  const inCard = React.useRef(false)
+  const [leaving, setLeaving] = React.useState<Leaving | null>(null)
   // What core stored for the open thread, with the thread and attempt it answers. Any other
   // attempt reads as loading, so a switch or a retry shows the skeleton without a state reset.
   const [stored, setStored] = React.useState<{
@@ -597,8 +677,8 @@ export function AskView() {
   const thread = threads.find(({ id }) => id === threadId) ?? MAIN_THREAD
   const busy =
     status === "running" ||
-    Object.values(proposals).some((p) => p.status === "proposing") ||
-    Object.values(settings).some((s) => s.status === "signing")
+    anyIs(proposals, "proposing") ||
+    anyIs(settings, "signing")
 
   /** Puts a card at the end of the conversation, or over it at full size. */
   function open(
@@ -615,6 +695,7 @@ export function AskView() {
       full: options.full === true,
       said: options.said,
       unasked: options.unasked,
+      elsewhere: inCard.current,
     })
     recount()
   }
@@ -673,30 +754,52 @@ export function AskView() {
     }
     if (window.location.search !== "" || window.location.hash !== "")
       cleanAddress()
-    if (wanted !== null) openThread(wanted)
-    if (thing !== null) open(thing.kind, thing.params, { full: thing.full })
+    if (wanted !== null) openThread(wanted, thing)
+    else if (thing !== null)
+      open(thing.kind, thing.params, { full: thing.full })
   })
   React.useEffect(() => {
     readChatAddress()
   }, [search])
   React.useEffect(() => {
-    if (started.current) saveOpenCards(keptCards(log, MAIN_THREAD_ID))
+    if (!started.current) return
+    saveOpenCards(keptCards(log, MAIN_THREAD_ID))
+    setChatPlace(placeHref(log, MAIN_THREAD_ID))
   }, [log])
 
-  const openAlert = React.useEffectEvent((kind: ThingKind) => {
+  const unsaved = [
+    ...new Set(
+      log.entries.flatMap((entry) =>
+        entry.type === "card" && entry.unsaved === true
+          ? [thingOf(entry.kind).title]
+          : []
+      )
+    ),
+  ]
+  const unsavedNames = unsaved.join("\n")
+  React.useEffect(() => {
+    if (unsavedNames !== "") return holdUnsaved(unsavedNames.split("\n"))
+  }, [unsavedNames])
+
+  const openAlert = React.useEffectEvent(({ kind, params }: OpenThing) => {
     leaveFull()
-    open(kind)
+    open(kind, params)
   })
   React.useEffect(() => {
-    if (!("serviceWorker" in navigator)) return
-    const worker = navigator.serviceWorker
+    const worker = serviceWorkers()
+    if (worker === null) return
     const onMessage = (event: MessageEvent<unknown>) => {
-      const kind = alertKind(event.data)
-      if (kind !== null) openAlert(kind)
+      const thing = alertThing(event.data)
+      if (thing !== null) openAlert(thing)
     }
     worker.addEventListener("message", onMessage)
     return () => worker.removeEventListener("message", onMessage)
   }, [])
+
+  function noticePlace({ target }: React.SyntheticEvent) {
+    inCard.current =
+      target instanceof Element && target.closest("[data-thing]") !== null
+  }
 
   /** A link to a thing opens its card here instead of loading the page again. */
   function onLinkClick(event: React.MouseEvent) {
@@ -763,8 +866,10 @@ export function AskView() {
   const openWanted = React.useEffectEvent((list: readonly Thread[]) => {
     const wanted = wantedThread.current
     wantedThread.current = undefined
-    if (wanted !== undefined && list.some(({ id }) => id === wanted))
-      selectThread(wanted)
+    if (wanted === undefined) return
+    if (list.some(({ id }) => id === wanted.id)) selectThread(wanted.id)
+    const { thing } = wanted
+    if (thing !== null) open(thing.kind, thing.params, { full: thing.full })
   })
   React.useEffect(() => {
     const controller = new AbortController()
@@ -846,20 +951,28 @@ export function AskView() {
 
   /** Sends words as they are to core. Asking an earlier question again takes its place away. */
   async function submit(question: string, replaces?: string) {
-    if (lock.current || offline || thread.archived || question.trim() === "")
+    if (
+      lock.current !== undefined ||
+      offline ||
+      thread.archived ||
+      question.trim() === ""
+    )
       return
-    lock.current = true
     const id = newId()
     const asked = question.trim()
     const askedAt = Date.now()
     const controller = new AbortController()
     controllers.current.add(controller)
     const askId = crypto.randomUUID()
-    running.current = { controller, askId }
-    setProposals({})
-    setSettings({})
+    const asking: NonNullable<typeof running.current> = {
+      controller,
+      askId,
+      stopped: false,
+    }
+    running.current = asking
+    lock.current = asking
     // Asking an earlier question again leaves what is being typed.
-    setInput(question === input ? "" : input)
+    if (question === input) setInput("")
     if (replaces !== undefined) dispatch({ type: "drop-turn", id: replaces })
     const show = (turn: TurnState) => dispatch({ type: "turn", id, turn })
     let turn: Extract<TurnState, { status: "running" }> = {
@@ -867,7 +980,7 @@ export function AskView() {
       question: asked,
     }
     const hear = (heard: Partial<typeof turn>) => {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || asking.stopped) return
       turn = { ...turn, ...heard }
       show(turn)
     }
@@ -883,17 +996,23 @@ export function AskView() {
       askId
     )
     controllers.current.delete(controller)
-    running.current = undefined
-    lock.current = false
+    clearTimeout(asking.giveUp)
+    if (asking.stopped) {
+      if (controller.signal.aborted || loaded.status !== "ready") return
+      if (typed.current === asked) setInput("")
+    } else if (lock.current === asking) {
+      running.current = undefined
+      lock.current = undefined
+    }
     if (controller.signal.aborted) return
     if (loaded.status === "ready") {
       show({ status: "ready", question: asked, result: loaded.value })
       const { proposalResult } = loaded.value
       if (proposalResult !== undefined) settle.current(asked, proposalResult)
     } else if (loaded.reason === "unauthenticated") {
-      window.location.replace(
-        expiredUnlockUrl(window.location.pathname + window.location.search)
-      )
+      // Back in the box after signing in, before anything typed since.
+      saveTextDraft("ask", [asked, typed.current].filter(Boolean).join("\n"))
+      goToUnlock()
     } else if (loaded.reason === "network") {
       // Kept for a reload until core is known to have it; the box itself stays empty.
       saveTextDraft("ask", asked)
@@ -906,12 +1025,16 @@ export function AskView() {
    * refused whole is followed by the question why, with a way to propose it again.
    */
   const onProposed: OnProposed = (request, response) => {
-    recount()
+    workChanged()
     const waiting = response.intents.find(({ state }) => state === "pending")
-    if (waiting !== undefined) open("waiting", { intent: waiting.intentId })
+    // It comes when the answer does, maybe under a key already on its way down.
+    if (waiting !== undefined)
+      open("waiting", { intent: waiting.intentId }, { unasked: true })
     const seed = rejectionSeed(request, response)
     if (
       seed === undefined ||
+      // Another question has the floor: this was a stopped one, whose words are in the box again.
+      lock.current !== undefined ||
       log.entries.some(
         (entry) => entry.type === "retry" && entry.request === seed.request
       )
@@ -934,78 +1057,118 @@ export function AskView() {
     open(kind, {}, { said: input.trim() })
   }
 
-  /** Stops the turn in flight and puts its question back in the box, so nothing typed is lost. */
+  /**
+   * Stops the turn in flight and puts its question back in the box, so nothing typed is lost. What
+   * was already written of its answer stays, as a stopped one. Its
+   * answer is still heard for a moment: a change that had reached the gate is shown, not repeated.
+   */
   function cancel() {
     if (latest?.turn.status !== "running") return
     if (running.current !== undefined) {
       const { controller, askId } = running.current
-      controller.abort()
-      controllers.current.delete(controller)
+      running.current.stopped = true
+      running.current.giveUp = setTimeout(
+        () => controller.abort(),
+        STOPPED_ANSWER_MS
+      )
       void stopAnswer(askId)
     }
     running.current = undefined
-    lock.current = false
-    setInput(latest.turn.question)
-    dispatch({ type: "drop-turn", id: latest.id })
+    lock.current = undefined
+    const { question, text, found } = latest.turn
+    setInput(question)
+    dispatch(
+      text === undefined || text === ""
+        ? { type: "drop-turn", id: latest.id }
+        : {
+            type: "turn",
+            id: latest.id,
+            turn: { status: "stopped", question, text, found },
+          }
+    )
+    // Stop goes away with the keyboard on it, and its question is in the box again.
+    inputRef.current?.focus()
   }
-  /** Opens another thread: the turn in flight stops, and the session starts over on that thread. */
+  /** Opens another thread, once the owner lets go of what is not saved in this one. */
   function selectThread(id: string) {
     leaveFull()
     if (id === threadId) return
+    if (unsaved.length > 0) setLeaving({ to: { thread: id }, names: unsaved })
+    else goToThread(id)
+  }
+  /** The turn in flight stops, and the session starts over on that thread. */
+  function goToThread(id: string) {
+    setLeaving(null)
     for (const controller of controllers.current) controller.abort()
     controllers.current.clear()
     running.current = undefined
-    lock.current = false
+    lock.current = undefined
     setProposals({})
     setSettings({})
-    setInput("")
     dispatch({ type: "thread", id })
   }
+  /** Asks before the session ends: once it has, nothing can be saved any more. */
+  function signOut() {
+    const names = unsavedTitles()
+    if (names.length > 0) setLeaving({ to: "signed-out", names })
+    else void performSignOut()
+  }
   /** Opens a thread by id, asking core for the list again when it is not known yet. */
-  function openThread(id: string) {
-    if (threadList?.some((known) => known.id === id) === true)
-      return selectThread(id)
-    wantedThread.current = id
+  function openThread(id: string, thing: OpenThing | null = null) {
+    if (threadList?.some((known) => known.id === id) === true) {
+      selectThread(id)
+      if (thing !== null) open(thing.kind, thing.params, { full: thing.full })
+      return
+    }
+    wantedThread.current = { id, thing }
     if (threadList !== undefined) reloadThreads()
   }
   async function propose(index: number) {
     if (
-      lock.current ||
+      lock.current !== undefined ||
       latest?.turn.status !== "ready" ||
-      proposals[index] !== undefined
+      proposals[latest.id]?.[index] !== undefined
     )
       return
-    const followUp = actionableFollowUps(latest.turn.result)[index]
+    const { id, turn } = latest
+    const followUp = actionableFollowUps(turn.result)[index]
     if (followUp === undefined) return
-    lock.current = true
     const controller = new AbortController()
+    lock.current = controller
     controllers.current.add(controller)
-    setProposals((previous) => ({
-      ...previous,
-      [index]: { status: "proposing" },
-    }))
+    setProposals((states) =>
+      withCard(states, id, index, { status: "proposing" })
+    )
     const loaded = await submitFollowUp(followUp.intent, controller.signal)
     controllers.current.delete(controller)
     if (controller.signal.aborted) return
-    lock.current = false
-    setProposals((previous) => ({ ...previous, [index]: loaded }))
-    recount()
+    lock.current = undefined
+    setProposals((states) => withCard(states, id, index, loaded))
+    workChanged()
   }
   async function sign(index: number, strength: AccessConfirm) {
-    if (lock.current || latest?.turn.status !== "ready") return
-    const ceremony = latest.turn.result.proposals?.[index]?.ceremony
+    if (lock.current !== undefined || latest?.turn.status !== "ready") return
+    const { id, turn } = latest
+    const ceremony = turn.result.proposals?.[index]?.ceremony
+    const before = settings[id]?.[index]?.status
     if (
       ceremony === undefined ||
       !signedOnCard(ceremony) ||
-      settings[index]?.status === "saved" ||
-      settings[index]?.status === "closed"
+      before === "saved" ||
+      before === "closed"
     )
       return
-    lock.current = true
-    setSettings((previous) => ({ ...previous, [index]: { status: "signing" } }))
+    const signing = {}
+    lock.current = signing
+    setSettings((states) => withCard(states, id, index, { status: "signing" }))
     const outcome = await signProposal(ceremony, strength)
-    lock.current = false
-    setSettings((previous) => ({ ...previous, [index]: outcome }))
+    // The chat may have moved to another conversation meanwhile, with a question of its own.
+    if (lock.current === signing) lock.current = undefined
+    setSettings((states) => withCard(states, id, index, outcome))
+    if (outcome.status === "saved" || outcome.status === "closed")
+      settingsChanged()
+    // Closing access lets go of what waited under it.
+    if (outcome.status === "closed") workChanged()
   }
 
   const chat: Chat = {
@@ -1014,6 +1177,7 @@ export function AskView() {
     selectThread,
     reloadThreads,
     focusBox,
+    signOut,
   }
   return (
     <ShortcutsProvider
@@ -1026,16 +1190,17 @@ export function AskView() {
     >
       <OpenThingProvider value={open}>
         <ChatProvider value={chat}>
-          <div className="contents" onClickCapture={onLinkClick}>
+          <div
+            className="contents"
+            onClickCapture={onLinkClick}
+            onFocusCapture={noticePlace}
+            onPointerDownCapture={noticePlace}
+          >
             <div
               inert={full !== null}
               className="flex h-dvh flex-col overflow-hidden"
             >
-              <ChatHeader
-                queue={queue}
-                onOpen={open}
-                onEverything={() => setEverything(true)}
-              />
+              <ChatHeader onEverything={() => setEverything(true)} />
               <ConnectionBanner />
               <RecoveryBanner open={activeCard(log)?.kind === "recovery"} />
               <AskScreen
@@ -1044,8 +1209,10 @@ export function AskView() {
                 transcript={transcript}
                 input={input}
                 actions={{
-                  proposals,
-                  settings,
+                  proposals:
+                    latest === undefined ? {} : (proposals[latest.id] ?? {}),
+                  settings:
+                    latest === undefined ? {} : (settings[latest.id] ?? {}),
                   busy,
                   onPropose: (index) => void propose(index),
                   onSign: (index, strength) => void sign(index, strength),
@@ -1075,10 +1242,26 @@ export function AskView() {
                 onFull={(id) => dispatch({ type: "full", id })}
                 onCloseFull={closeFull}
                 onTouch={(id) => dispatch({ type: "touch", id })}
+                onUnsaved={(id, on) =>
+                  dispatch({ type: "unsaved", id, unsaved: on })
+                }
+                onGo={() => dispatch({ type: "go" })}
                 onLeaveThread={() => selectThread(MAIN_THREAD_ID)}
               />
             </div>
           </div>
+          <LeaveUnsaved
+            names={leaving?.names ?? []}
+            leave={leaving?.to === "signed-out" ? "Sign out" : "Leave"}
+            onStay={() => setLeaving(null)}
+            onLeave={() => {
+              if (leaving === null) return
+              if (leaving.to !== "signed-out")
+                return goToThread(leaving.to.thread)
+              setLeaving(null)
+              void performSignOut()
+            }}
+          />
           <Everything
             queue={queue}
             open={everything}
@@ -1086,6 +1269,7 @@ export function AskView() {
             onOpen={open}
             onAsk={(question) => {
               leaveFull()
+              inCard.current = false
               // A question already in flight keeps its turn: the words wait in the box.
               if (busy || offline || thread.archived) setInput(question)
               else void submit(question)

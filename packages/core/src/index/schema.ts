@@ -525,13 +525,18 @@ CREATE INDEX mail_addresses_address ON mail_addresses(lower(trim(address)), role
   // sure it is of each topic, and its summaries by length. One row per item holds the version it
   // was made from; a new version replaces the row, and everything made from the old one goes with
   // it. `access_sources` names the documents behind an item, so removing one's text removes this
-  // too. `topic` and `maker` are hashes over the definition or prompt, and the model.
+  // too; for a payment it is `transaction:` and the payment's id, and the trigger removes it with
+  // the payment. `sure` is NULL where the topic was not in the parts that were read of a very long
+  // text. `topic` and `maker` are hashes over the definition or prompt, and the model.
   // `password_finds` lists the items someone wrote a password in, and never the password:
   // `seen_at` once the owner put the reminder away. `password_notice` holds the last document
   // looked at, which starts at what is stored now, and whether the owner turned the reminder off.
   // `mail_sent` names the stored mails that were read from a sent folder. Only those say whom the
   // owner wrote to: a From line that names the owner can be forged. The sent streams start over
   // once to fill it: what is stored is not stored again.
+  // `mail_checks` says of each mail whether its provider's own check shows that it is from its
+  // From address. A mail with no row was stored before this and is from nobody eido can vouch for.
+  // Proton's folders are read through once more to fill it; Gmail's sync reads each such mail again.
   `
 CREATE TABLE access_items (
   item TEXT PRIMARY KEY CHECK (length(item) > 0),
@@ -544,18 +549,24 @@ CREATE TABLE access_sources (
   PRIMARY KEY (sha256, item)
 );
 CREATE INDEX access_sources_item ON access_sources(item);
+CREATE TRIGGER transactions_drop_access AFTER DELETE ON transactions
+BEGIN
+  DELETE FROM access_items WHERE item IN (
+    SELECT item FROM access_sources WHERE sha256 = 'transaction:' || OLD.id);
+END;
 CREATE TABLE access_topics (
   item TEXT NOT NULL REFERENCES access_items(item) ON DELETE CASCADE,
   topic TEXT NOT NULL,
-  sure INTEGER NOT NULL CHECK (sure BETWEEN 0 AND 100),
+  sure INTEGER CHECK (sure BETWEEN 0 AND 100),
   PRIMARY KEY (item, topic)
 );
 CREATE TABLE access_summaries (
   item TEXT NOT NULL REFERENCES access_items(item) ON DELETE CASCADE,
   cap INTEGER NOT NULL CHECK (cap > 0),
+  hide TEXT NOT NULL,
   maker TEXT NOT NULL,
   text TEXT NOT NULL CHECK (length(text) > 0),
-  PRIMARY KEY (item, cap)
+  PRIMARY KEY (item, cap, hide)
 );
 CREATE TABLE password_finds (
   document_id TEXT PRIMARY KEY,
@@ -574,15 +585,29 @@ CREATE TABLE mail_sent (
 );
 DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
   OR (connector = 'proton' AND stream = 'Sent');
+CREATE TABLE mail_checks (
+  sha256 TEXT PRIMARY KEY REFERENCES documents(sha256),
+  vouched INTEGER NOT NULL CHECK (vouched IN (0, 1))
+);
+CREATE TRIGGER mail_checks_no_update BEFORE UPDATE ON mail_checks
+BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
+CREATE TRIGGER mail_checks_no_delete BEFORE DELETE ON mail_checks
+BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
+UPDATE cursors SET cursor = '0'
+  WHERE connector = 'proton' AND stream NOT LIKE 'sent-%';
 `,
   // v29: what core knows of each open conversation. A row, with the names and the mark under it, is
   // there only while the owner's signed choice opens the conversation. `history` says whether it was
   // read from its start: conversations indexed before this version are read once more, which stores
   // nothing twice. `message_people.name` is a label from the owner's contacts and decides nothing.
   // `message_removed` lists the messages the owner deleted or unsent, so that a conversation that is
-  // closed and opened again gets every other text back. `message_clears` holds what the owner sorted
-  // in eido, through which message, and the owed replies that closed with it.
+  // closed and opened again gets every other text back. `message_facts.mac_rowid` is the message's row
+  // in chat.db, which says in which order the messages reached the Mac; it is null for what was
+  // stored before. `message_clears` holds what the owner sorted in eido, how far they had seen the
+  // conversation then (its newest text, and the last row read from the Mac), and the owed replies
+  // that closed with it.
   `
+ALTER TABLE message_facts ADD COLUMN mac_rowid INTEGER;
 CREATE TABLE message_chats (
   chat TEXT PRIMARY KEY CHECK (length(chat) > 0),
   history TEXT NOT NULL CHECK (history IN ('waiting', 'reading', 'done')),
@@ -602,9 +627,8 @@ CREATE TABLE message_people (
 CREATE TABLE message_removed (guid TEXT PRIMARY KEY);
 CREATE TABLE message_clears (
   chat TEXT PRIMARY KEY REFERENCES message_chats(chat) ON DELETE CASCADE,
-  through_guid TEXT NOT NULL,
   through_at TEXT NOT NULL,
-  cleared_at TEXT NOT NULL,
+  through_rowid INTEGER NOT NULL,
   dismissed_json TEXT NOT NULL CHECK (json_valid(dismissed_json))
 );
 `,

@@ -35,6 +35,7 @@ const SECRET = "the spare key sits under the third flowerpot"
 const CHAT = "iMessage;-;jordan@example.invalid"
 
 const syncPage: GateMessagesSyncPage = {
+  choice: "a".repeat(64),
   conversations: [CHAT],
   messages: [
     {

@@ -49,6 +49,46 @@ describe("every kind in the schemas reads as words", () => {
   })
 })
 
+describe("who a message goes to, on a short line", () => {
+  const label = (kind: PendingIntent["kind"], title: string) => {
+    const now = new Date("2026-10-18T12:00:00.000Z")
+    const { createdAt, ...rest } = intent("i1", "2026-10-18T10:00:00.000Z")
+    const { title: short, detail } = pendingLabel(
+      { ...rest, createdAt, kind, title },
+      now,
+      new Map()
+    )
+    return [short, detail]
+  }
+
+  test("the name first, and the rest of the address under it", () => {
+    expect(
+      label("email.send", "Email to dana@yard.example.invalid and 3 more")
+    ).toEqual([
+      "Email to dana and 3 more",
+      "@yard.example.invalid · Waiting 2 h",
+    ])
+    expect(
+      label("email.reply", "Reply to Dana Whitlock <dana@example.invalid>")
+    ).toEqual(["Reply to Dana Whitlock", "dana@example.invalid · Waiting 2 h"])
+    expect(label("messages.send", "Text to dana@example.invalid")[0]).toBe(
+      "Text to dana"
+    )
+  })
+
+  test.each([
+    // A name that looks like an address must not stand in for the real one.
+    ["email.send", "Email to bank@example.invalid <x@other.example.invalid>"],
+    ["email.send", "Email to a@b@example.invalid"],
+    ["email.draft", "Draft"],
+    ["messages.send", "Text to +15550100"],
+    // The owner's own words are never taken apart.
+    ["things.add_todo", "Email to dana@example.invalid"],
+  ] as const)("%s: %s stays whole", (kind, title) => {
+    expect(label(kind, title)[0]).toBe(title)
+  })
+})
+
 describe("pendingLabel", () => {
   const now = new Date("2026-10-18T12:00:00.000Z")
   const complete: PendingIntent = {

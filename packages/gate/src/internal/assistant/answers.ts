@@ -1,16 +1,20 @@
 import {
   ACCESS_HIDES,
+  askedFor,
+  heldTo,
   maskedText,
   maskText,
   seeZone,
+  summaryCap,
   validateGateAssistantAskAnswer,
   validateGateAssistantWorkFailure,
 } from "@eido/schemas"
 import type { AccessHide, GateAssistantAskAnswer } from "@eido/schemas"
 import { containsAddress, normalizeText } from "../address"
-import { isDeterministicSensitive } from "../sensitivity"
+import { isDeterministicSensitive, sensitiveWords } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 import { decideItem } from "../decisions/places"
+import { choiceInForce } from "../messages/scope"
 import { onlyKeys, requiredText } from "./args"
 import type { Args } from "./args"
 import { factsOf, HIDDEN } from "./shown"
@@ -18,10 +22,10 @@ import type { AssistantContext, WithheldReason } from "./types"
 import { WorkUnavailable } from "./work"
 
 // ask_local (#1338): the remote assistant asks a question, core's Ask answers it on the local
-// model over the owner's mail, files and calendar, and only the answer text comes back through the
-// work channel (work.ts). Core leaves out what the owner's access rules do not open to the party
-// and says what it used; the gate decides each of those again (ADR 0023), hides in the answer what
-// any of them hides, and withholds it when one is not open. Then the gate applies ADR 0012's checks for
+// model over what is open to it, mail, texts, documents, calendar and to-dos alike, and only the
+// answer text comes back through the work channel (work.ts). Core leaves out what the owner's
+// access rules do not open to the party and says what it used; the gate decides each of those again
+// (ADR 0023), hides in the answer what any of them hides, and withholds it when one is not open. Then the gate applies ADR 0012's checks for
 // anything that leaves the Mac: a size limit, the owner's sensitivity rules, and a refusal of an
 // answer that quotes addresses or mail headers (raw mail), read through the same folding as the
 // shared address detector. Core withholds an answer that repeats its source material word for
@@ -81,32 +85,57 @@ export function withholdReason(
 }
 
 /**
- * What the owner hides in anything the answer drew on, or why it may not go. An answer that names
- * no source cannot be checked, so it does not go either.
+ * What the owner hides in anything the answer drew on, and the shortest summary they allow of any
+ * of it, or why it may not go. An answer that names no source cannot be checked, so it does not go
+ * either.
  */
 function sourcesProblem(
   { party, access }: AssistantContext,
   used: GateAssistantAskAnswer["used"]
-): WithheldReason | { hide: AccessHide[]; names: string[] } {
+):
+  | WithheldReason
+  | { hide: AccessHide[]; names: string[]; cap: number | undefined } {
   if (used.length === 0) return "not_open"
   const hidden = new Set<AccessHide>()
+  let cap: number | undefined
   const now = access().layers
-  for (const { area, id, addresses, matches, sensitive, senderKinds } of used) {
-    const level = decideItem(now, party, {
+  for (const source of used) {
+    const { area, id, partOf, keptIn, matches, sensitive } = source
+    const own = decideItem(now, party, {
       area,
       id,
-      facts: factsOf(addresses, senderKinds),
+      ...(partOf === undefined ? {} : { partOf }),
+      facts: factsOf(source),
       matches,
     })
+    const level = heldTo(own, now, { area, party }, keptIn)
     const zone = seeZone(level.see)
     if (zone !== "summary" && zone !== "every") return "not_open"
     if (sensitive && level.hide.includes("sensitive")) return "sensitive"
     for (const hide of level.hide) hidden.add(hide)
+    if (zone === "summary") {
+      const most = summaryCap(level.see, source.length ?? 0)
+      cap = Math.min(cap ?? most, most)
+    }
   }
   return {
     hide: ACCESS_HIDES.filter((hide) => hidden.has(hide)),
     names: [...new Set(used.flatMap((source) => source.names ?? []))],
+    cap,
   }
+}
+
+/**
+ * The first characters of a text, whole words of them. Cut after what is hidden is out: what tells
+ * that a number is a code may stand last.
+ */
+export function cutToWords(text: string, most: number | undefined): string {
+  if (most === undefined || text.length <= most) return text
+  const space = text.slice(0, most + 1).search(/\s\S*$/u)
+  // Never inside a character that takes two.
+  return space > 0
+    ? text.slice(0, space).trimEnd()
+    : text.slice(0, most).replace(/[\uD800-\uDBFF]$/u, "")
 }
 
 export async function askLocal(
@@ -125,6 +154,7 @@ export async function askLocal(
   const layers = [...context.access().layers]
   if (work === undefined || layers.length === 0)
     return { outcome: "failed", message: UNAVAILABLE }
+  const chosen = choiceInForce(context.db)
   let body: unknown
   try {
     body = await work.ask(
@@ -149,14 +179,23 @@ export async function askLocal(
   if (status === "refused") return { outcome: "withheld", reason: "declined" }
   if (status === "withheld") return { outcome: "withheld", reason: "verbatim" }
   // Read again: the owner may have closed something while core was answering.
-  const sources = sourcesProblem(context, used)
+  const closed =
+    used.some(({ area }) => area === "texts") &&
+    (chosen === undefined || choiceInForce(context.db) !== chosen)
+  const sources = closed ? "not_open" : sourcesProblem(context, used)
   if (typeof sources === "string")
     return { outcome: "withheld", reason: sources }
-  const answer = maskedText(
-    maskText(parsed.value.answer, {
-      ...sources,
-      terms: sensitivity.terms,
-    })
+  const { cap, ...hidden } = sources
+  const answer = cutToWords(
+    maskedText(
+      maskText(parsed.value.answer, {
+        ...hidden,
+        ...sensitiveWords(sensitivity),
+        // "What is the wifi password?" over a bare word says that the word is one.
+        under: askedFor(question),
+      })
+    ),
+    cap
   )
   if (answer.replaceAll(HIDDEN, "").trim() === "")
     return { outcome: "withheld", reason: "sensitive" }

@@ -169,7 +169,7 @@ describe("the rows", () => {
       "+15555550106, +15555550107",
     ])
     expect(row(SAM).textContent).toBe(
-      "Sam Rivera+15555550101iMessage, SMS · Today 09:14 · partly open"
+      "Sam Rivera+15555550101iMessage, SMS · Today 9:14 AM · partly open"
     )
     expect(row(FRIEND).textContent).toBe("friend@example.invalidiMessage · Mon")
     expect(row(TRIP).textContent).toBe(
@@ -522,7 +522,7 @@ describe("a review that ends elsewhere", () => {
 
 describe("when the reader cannot be read", () => {
   test.each([
-    ["unavailable", "Try again"],
+    ["unavailable", "Retry"],
     ["auth_failed", "Check again"],
   ])("after %s, %s asks again and shows the rows", async (code, name) => {
     let up = false

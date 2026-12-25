@@ -7,7 +7,11 @@ import { createServer, request as httpRequest } from "node:http"
 import type { IncomingHttpHeaders } from "node:http"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { GateUnavailableError, createInferenceClient } from "@eido/gate"
+import {
+  GateUnavailableError,
+  createInferenceClient,
+  payloadHash,
+} from "@eido/gate"
 import type { InferenceClient } from "@eido/gate"
 import {
   validateGateControlPrepared,
@@ -277,6 +281,7 @@ export type Owner = {
   /** Prepares a list and returns the gate's reply without signing it. */
   prepareRoutes: (buckets: readonly InferenceBucket[]) => Promise<ControlReply>
   setKey: (vendor: InferenceVendor, key: string) => Promise<ControlReply>
+  /** Taking a key away needs no signature. */
   removeKey: (vendor: InferenceVendor) => Promise<ControlReply>
 }
 
@@ -291,8 +296,11 @@ export function createOwner(gate: Gate): Owner {
     return signCount
   }
 
-  const prepareRoutes = (buckets: readonly InferenceBucket[]) =>
-    controlRequest(gate, "POST", "/inference/routes/prepare", { buckets })
+  const prepareRoutes = async (buckets: readonly InferenceBucket[]) =>
+    controlRequest(gate, "POST", "/inference/routes/prepare", {
+      routes: { buckets },
+      replaces: payloadHash(await gate.inference.routes()),
+    })
 
   async function completeRoutes(
     buckets: readonly InferenceBucket[],
@@ -335,7 +343,6 @@ export function createOwner(gate: Gate): Owner {
         key,
         authorization: await keyCeremony(vendor),
       }),
-    // Taking a key away only closes something, so it is not signed (ADR 0023).
     removeKey: (vendor) =>
       controlRequest(gate, "POST", "/inference/keys/remove", { vendor }),
   }

@@ -9,55 +9,42 @@ import type {
 /** Why a conversation is open. */
 export type MessagesOpen = "picked" | "written_to"
 
-/** The most conversations a choice can open at once; the rule stops at the most recent ones. */
+/**
+ * The most conversations a choice can open at once. The rule stops at the most recent ones, and goes
+ * on to the next when one of them closes.
+ */
 export const MAX_OPEN_CONVERSATIONS = 1000
 /** A phone number has more digits than any short code. */
 const MIN_PHONE_DIGITS = 9
 
-/** What is dialed before a number at home or abroad, `0` or `00`; the number itself stays whole. */
-const DIAL_ZEROS = new RegExp(`^0+(?=\\d{${MIN_PHONE_DIGITS}})`, "u")
-
-/** The digits of a whole phone number, or undefined for any other handle. */
-function phoneDigits(handle: string): string | undefined {
+/** The last digits of a whole phone number, or undefined for any other handle. */
+function phoneEnding(handle: string): string | undefined {
   if (!/^\+?[\d().-]+$/u.test(handle)) return undefined
   const digits = handle.replace(/\D/gu, "")
   return digits.length >= MIN_PHONE_DIGITS
-    ? digits.replace(DIAL_ZEROS, "")
+    ? digits.slice(-MIN_PHONE_DIGITS)
     : undefined
 }
 
 /** Whether a handle can be a person's: a whole phone number or a mail address, never a short code. */
 export const personHandle = (handle: string): boolean =>
-  /^[^\s@]+@[^\s@]+$/u.test(handle) || phoneDigits(handle) !== undefined
+  /^[^\s@]+@[^\s@]+$/u.test(handle) || phoneEnding(handle) !== undefined
 
 /**
- * Whether a handle is one of `handles`. A number with its country code and the same one without it
- * are one: the shorter ends the longer. Two numbers that only look alike this way close together,
- * which is the safe mistake.
+ * Whether a handle is one of `handles`, for closing only. Two numbers with the same last nine digits
+ * count as one, since the forms of one number differ before them: with a country code or without,
+ * with a zero or a mobile digit in front ("+52 1 55…" and "+52 55…"). Two people's numbers that only
+ * look alike this way close together, which is the safe mistake; one the owner picks stays open.
  */
 function oneOf(handles: Iterable<string>): (handle: string) => boolean {
-  const exact = new Set<string>()
-  /** By their last digits, which two forms of one number share. */
-  const phones = new Map<string, string[]>()
-  const ending = (digits: string) => digits.slice(-MIN_PHONE_DIGITS)
-  for (const handle of handles) {
-    exact.add(handle.toLowerCase())
-    const digits = phoneDigits(handle)
-    if (digits === undefined) continue
-    const alike = phones.get(ending(digits))
-    if (alike === undefined) phones.set(ending(digits), [digits])
-    else alike.push(digits)
+  const known = new Set<string>()
+  const formsOf = (handle: string): string[] => {
+    const ending = phoneEnding(handle)
+    return [handle.toLowerCase(), ...(ending === undefined ? [] : [ending])]
   }
-  return (handle) => {
-    if (exact.has(handle.toLowerCase())) return true
-    const digits = phoneDigits(handle)
-    return (
-      digits !== undefined &&
-      (phones.get(ending(digits)) ?? []).some(
-        (other) => other.endsWith(digits) || digits.endsWith(other)
-      )
-    )
-  }
+  for (const handle of handles)
+    for (const form of formsOf(handle)) known.add(form)
+  return (handle) => formsOf(handle).some((form) => known.has(form))
 }
 
 /** Whether the rule alone would open it: one person, whom the owner has written to. */
@@ -109,9 +96,14 @@ export function messagesScope(
 }
 
 /**
- * Whether `after` opens nothing that `before` keeps closed, whatever Messages holds now or later. It
- * goes by the choices alone, so a conversation the old rule opens and the new choice picks counts as
- * more: a pick stays open where the rule may not.
+ * Whether `after` asks for nothing that `before` does not: every pick was picked, the rule was on,
+ * and every exception still holds, whatever Messages holds now or later. It goes by the choices
+ * alone, so a conversation the old rule opens and the new choice picks counts as more: a pick stays
+ * open where the rule may not.
+ *
+ * One conversation can still open this way. A choice opens at most `MAX_OPEN_CONVERSATIONS`, and
+ * where the rule covers more than that, closing one makes room for the rule's next one. The owner
+ * signed the rule, which says that it opens everyone they wrote to, so no new signature is asked for.
  */
 export function opensNoMore(
   before: GateMessagesAllowlist,

@@ -97,9 +97,9 @@ describeStates("documents collect states", [
   row(
     "stored",
     {},
-    (container) => press(container, "Store for later"),
+    (container) => press(container, "Keep in Documents"),
     "status",
-    "Stored 3 documents."
+    "Kept in Documents."
   ),
   row(
     "starting a thread",
@@ -120,7 +120,7 @@ describeStates("documents collect states", [
     { list: "empty" },
     (container) => press(container, "Add to a collection"),
     "status",
-    "No collections yet Ask about these documents to create one."
+    "No collections yet. Ask about these documents to make one."
   ),
   row(
     "adding",
@@ -141,6 +141,6 @@ describeStates("documents collect states", [
     { members: "fail" },
     pickFirstAndAdd,
     "alert",
-    "Couldn't add documents. Nothing changed."
+    "Couldn't add every document."
   ),
 ])

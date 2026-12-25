@@ -180,7 +180,7 @@ describe("EnrollView", () => {
     await submit()
     expect(replace).not.toHaveBeenCalled()
     expect(alertText()).toBe(
-      "The passkey prompt was cancelled. Nothing was saved. You can try again."
+      "The passkey prompt was cancelled. Nothing was saved."
     )
     expect(button()?.disabled).toBe(false)
   })
@@ -212,17 +212,16 @@ describe("EnrollView", () => {
     })
     await render("/queue")
     expect(container.querySelector("[role=status]")?.textContent).toBe(
-      "This phone can now approve actions."
+      "This device can now approve actions."
     )
     expect(container.textContent).toContain("Passkey created")
-    expect(container.textContent).toContain("revoked from the Mac")
     expect(container.querySelector("input")).toBeNull()
   })
 
   it("does not ask the gate anything from the wrong address", async () => {
     setup({ hostname: "192.168.1.5" })
     await render()
-    expect(alertText()).toContain("Open Eido from its Tailscale address")
+    expect(alertText()).toContain("Open eido at its Tailscale address")
     expect(container.querySelector("input")).toBeNull()
     expect(vi.mocked(fetch)).not.toHaveBeenCalled()
   })
@@ -230,7 +229,7 @@ describe("EnrollView", () => {
   it("explains a browser without passkeys", async () => {
     setup({ webauthn: false })
     await render()
-    expect(alertText()).toContain("This browser cannot create passkeys.")
+    expect(alertText()).toContain("This browser can't create passkeys.")
   })
 })
 
@@ -250,7 +249,9 @@ describe("EnrollView recovery key", () => {
     )
     expect(replace).not.toHaveBeenCalled()
     await act(async () => {
-      container.querySelector("label")?.click()
+      ;[...container.querySelectorAll("label")]
+        .find((label) => label.textContent.includes("I saved this key"))
+        ?.click()
     })
     await act(async () => {
       ;[...container.querySelectorAll("button")]

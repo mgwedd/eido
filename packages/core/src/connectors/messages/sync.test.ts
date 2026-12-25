@@ -18,6 +18,7 @@ import {
   sweepDeletedMessages,
   syncMessages,
 } from "./sync"
+import { CHOICE } from "./messages.test-support"
 import type { MessagesClient } from "./sync"
 
 // Synthetic only: invented handles at example.invalid and the fictional 555-01xx range.
@@ -50,6 +51,7 @@ function page(
   extra: Partial<GateMessagesSyncPage> = {}
 ): GateMessagesSyncPage {
   return {
+    choice: CHOICE,
     conversations: [CHAT_A, CHAT_B],
     messages,
     nextCursor: { rowid: messages.length, changedAt: "0" },

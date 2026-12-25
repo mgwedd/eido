@@ -1,8 +1,13 @@
 import type { DatabaseSync } from "node:sqlite"
-import { validateGateAssistantAskAnswer } from "@eido/schemas"
+import {
+  ACCESS_AREAS,
+  areaThing,
+  validateGateAssistantAskAnswer,
+} from "@eido/schemas"
+import type { AccessArea } from "@eido/schemas"
 import { beforeEach, describe, expect, test } from "vitest"
-import { ingestMatching } from "../ask/ask.test-support"
-import { ingest, mail, sha } from "../context/context.test-support"
+import { syncTexts, text } from "../connectors/messages/messages.test-support"
+import { mail, sha } from "../context/context.test-support"
 import { plainContent } from "../inference/fence"
 import { createInferenceQueue } from "../inference/queue"
 import type { InferenceQueue, Lane } from "../inference/queue"
@@ -12,41 +17,68 @@ import type {
   ModelClient,
 } from "../inference/types"
 import { ingestBatch } from "../index/ingest"
-import { openIndex } from "../index/schema"
-import { fakeModel, layer, line, rulesOf } from "../access/access.test-support"
-import { areaOf } from "../access/areas"
+import type { IndexedDocument } from "../index/ingest"
+import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import {
+  fakeModel,
+  layer,
+  line,
+  nothingUnasked,
+  rulesOf,
+} from "../access/access.test-support"
 import { createUnitReader } from "../access/units"
 import { ANSWER_MAX, assistantAsk } from "./ask"
 import type { AssistantAskOptions } from "./ask"
 
 let db: DatabaseSync
+let entityId: string
 
-/** A question under rules that open one area word for word, so nothing has to be judged. */
+/** A question under rules that open these areas word for word, so nothing has to be judged. */
 const ask = (
   question: string,
-  deps: { queue: InferenceQueue },
-  options?: AssistantAskOptions,
-  area = "email"
+  {
+    areas = ["email"],
+    ...deps
+  }: { queue: InferenceQueue; areas?: AccessArea[] },
+  options?: AssistantAskOptions
 ) =>
   assistantAsk(
     {
       question,
       party: "claude",
-      rules: rulesOf(layer([line(`area:${area}`, 100)])),
+      rules: rulesOf(layer(areas.map((area) => line(areaThing(area), 100)))),
     },
     {
       db,
-      reader: createUnitReader(db, () => new Set()),
+      reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      textsCurrent: () => true,
       model: fakeModel(),
       budgetTokens: 3000,
+      stepMs: 1,
       ...deps,
     },
     options
   )
 
-beforeEach(() => {
-  db = openIndex(":memory:")
-  ingestMatching(db, 2, "invoice")
+const store = (...documents: IndexedDocument[]) =>
+  addDocs(
+    db,
+    documents.map((document) => ({ ...document, entityId }))
+  )
+
+beforeEach(async () => {
+  const fixture = await ledgerFixture()
+  db = fixture.db
+  entityId = fixture.property.id
+  store(
+    ...["2030-01-01", "2030-01-02"].map((day) =>
+      mail({
+        id: `invoice-${day}`,
+        date: `${day}T00:00:00.000Z`,
+        body: "The invoice is attached.",
+      })
+    )
+  )
 })
 
 function queueAnswering(replies: string[]) {
@@ -79,6 +111,7 @@ const otherDocument = (
     documents: [
       {
         ...head,
+        entityId,
         mime: "text/plain",
         body,
         occurredAt: "2030-01-09T09:00:00Z",
@@ -125,66 +158,6 @@ describe("assistantAsk", () => {
     expect(requests.map((request) => request.kind)).toEqual(["ask.plan"])
   })
 
-  test("draws on what the rules open, never on what they keep closed", async () => {
-    otherDocument("messages", "The spare key and the invoice are at home.")
-    const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
-    await ask("Was the invoice paid?", { queue })
-    const content = requests[1]?.messages[0]?.content
-    if (content === undefined || typeof content === "string")
-      throw new Error("expected prompt parts")
-    const read = plainContent(content, "B")
-    expect(read).toContain("matched: 2\nsearched: 2\n")
-    expect(read).toContain("[M2] gmail")
-    expect(read).not.toContain("spare key")
-  })
-
-  test.each(["messages", "things"])(
-    "answers no match when only a %s item matches and the rules keep it closed",
-    async (source) => {
-      otherDocument(source, "The spare key is under the pot.")
-      const { requests, queue } = queueAnswering([plan("spare")])
-      expect(await ask("Where is the spare key?", { queue })).toEqual({
-        status: "no_match",
-        answer: "",
-        used: [],
-      })
-      expect(requests.map((request) => request.kind)).toEqual(["ask.plan"])
-    }
-  )
-
-  test.each([
-    "gmail",
-    "proton",
-    "drive",
-    "files",
-    "proton-drive",
-    "upload",
-    "apple-eventkit",
-    "things",
-  ])("draws on a %s item once the rules open its area", async (source) => {
-    otherDocument(source, "The regatta starts at nine.")
-    const { queue } = queueAnswering([plan("regatta"), "At nine [M1]."])
-    expect(
-      await ask("When is the regatta?", { queue }, undefined, areaOf(source))
-    ).toMatchObject({ status: "answered", answer: "At nine [M1]." })
-  })
-
-  test("an overview reads nothing around a mail that comes from elsewhere", async () => {
-    otherDocument("gmail", "The regatta starts at nine.", "thread-1")
-    otherDocument("messages", "The spare key is at home.", "thread-1")
-    const { requests, queue } = queueAnswering([
-      JSON.stringify({ terms: ["regatta"], wants: "summarize" }),
-      "At nine.",
-    ])
-    await ask("Sum up the regatta", { queue })
-    const content = requests[1]?.messages[0]?.content
-    if (content === undefined || typeof content === "string")
-      throw new Error("expected prompt parts")
-    const read = plainContent(content, "B")
-    expect(read).toContain("starts at nine")
-    expect(read).not.toContain("spare key")
-  })
-
   test("cuts an over-long answer to the schema limit, for the gate to refuse by size", async () => {
     const { queue } = queueAnswering([
       plan("invoice"),
@@ -196,19 +169,129 @@ describe("assistantAsk", () => {
   })
 })
 
+/** What the model was shown to answer from. */
+function read(requests: readonly InferenceRequest[]): string {
+  const content = requests[1]?.messages[0]?.content
+  if (content === undefined || typeof content === "string")
+    throw new Error("expected prompt parts")
+  return plainContent(content, "B")
+}
+
+test("invariant: an answer repeats no password that its material gives away", async () => {
+  otherDocument("files", "For the guests: the wifi password is velvetharbor.")
+  const { requests, queue } = queueAnswering([
+    plan("guests"),
+    "Ada wrote [hidden] there. The wifi password is velvetharbor [M1].",
+  ])
+  const { answer } = await ask("What did Ada write about the guests?", {
+    queue,
+    areas: ["docs"],
+  })
+  // The model never reads it, so it can say it only by a guess, and that is hidden as well.
+  expect(read(requests)).toContain("wifi password is [hidden]")
+  expect(JSON.stringify(requests)).not.toContain("velvetharbor")
+  expect(answer).toBe(
+    "Ada wrote [hidden] there. The wifi password is [hidden]."
+  )
+})
+
+describe("assistantAsk draws on the areas the rules open, and no other", () => {
+  const key = "The spare key and the invoice are at home."
+
+  const texted = (body: string) =>
+    syncTexts(db, entityId, [text("t1", "2030-01-09T09:00:00.000Z", body)])
+
+  test("reads and counts no text beside the mail that is open", async () => {
+    await texted(key)
+    const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
+    await ask("Was the invoice paid?", { queue })
+    expect(read(requests)).toContain("matched: 2\nsearched: 2\n")
+    expect(read(requests)).toContain("[M2] gmail")
+    expect(read(requests)).not.toContain("spare key")
+  })
+
+  test("reads and counts a text once a rule opens texts", async () => {
+    await texted(key)
+    const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
+    await ask("Was the invoice paid?", { queue, areas: ["email", "texts"] })
+    expect(read(requests)).toContain("matched: 3\nsearched: 3\n")
+    expect(read(requests)).toContain("spare key")
+  })
+
+  test.each<[source: string, area: AccessArea]>([
+    ["gmail", "email"],
+    ["proton", "email"],
+    ["messages", "texts"],
+    ["drive", "docs"],
+    ["files", "docs"],
+    ["proton-drive", "docs"],
+    ["upload", "docs"],
+    ["apple-eventkit", "calendar"],
+    ["things", "todos"],
+  ])("draws on a %s item only while %s is open", async (source, area) => {
+    const body = "The regatta starts at nine."
+    if (source === "messages") await texted(body)
+    else otherDocument(source, body)
+    const open = queueAnswering([plan("regatta"), "At nine [M1]."])
+    expect(
+      await ask("When is the regatta?", { queue: open.queue, areas: [area] })
+    ).toMatchObject({
+      status: "answered",
+      answer: "At nine [M1].",
+      used: [{ area }],
+    })
+    const closed = queueAnswering([plan("regatta")])
+    expect(
+      await ask("When is the regatta?", {
+        queue: closed.queue,
+        areas: ACCESS_AREAS.filter((other) => other !== area),
+      })
+    ).toEqual({ status: "no_match", answer: "", used: [] })
+    expect(closed.requests.map((request) => request.kind)).toEqual(["ask.plan"])
+  })
+
+  test("an overview reads nothing around a mail that comes from elsewhere", async () => {
+    otherDocument("gmail", "The regatta starts at nine.", "thread-1")
+    otherDocument("drive", "The spare key is at home.", "thread-1")
+    const { requests, queue } = queueAnswering([
+      JSON.stringify({ terms: ["regatta"], wants: "summarize" }),
+      "At nine.",
+    ])
+    await ask("Sum up the regatta", { queue })
+    expect(read(requests)).toContain("starts at nine")
+    expect(read(requests)).not.toContain("spare key")
+  })
+
+  test("a word used only elsewhere does not change what mail matches", async () => {
+    const written = mail({
+      id: "avery-1",
+      date: "2030-01-05T09:00:00.000Z",
+      body: "The regatta starts at nine.",
+    })
+    store({ ...written, names: [{ role: "from", name: "Avery Jon" }] })
+    await texted("john says hi")
+    const { queue } = queueAnswering([plan("john"), "At nine [M1]."])
+    expect(await ask("What did John write?", { queue })).toMatchObject({
+      status: "answered",
+      answer: "At nine [M1].",
+      used: [{ area: "email", id: sha("avery-1") }],
+    })
+  })
+})
+
 const BODY =
   "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
 
 describe("assistantAsk holds back a verbatim repeat", () => {
   beforeEach(() => {
-    ingest(db, [
+    store(
       mail({
         id: "venue-1",
         date: new Date(Date.UTC(2030, 0, 5)).toISOString(),
         subject: "Venue options",
         body: `The invoice note. ${BODY}`,
-      }),
-    ])
+      })
+    )
   })
 
   test("withholds an answer that repeats twelve words of the material it read", async () => {
@@ -277,11 +360,8 @@ describe("assistantAsk yields the model", () => {
     const client: ModelClient = {
       complete: (_req: InferenceRequest, opts?: CompleteOptions) => {
         signals.push(opts?.signal)
-        return new Promise((_resolve, reject) => {
-          opts?.signal?.addEventListener("abort", () => {
-            reject(new Error("cut off"))
-          })
-        })
+        // A provider that ignores its signal: the question ends at the deadline all the same.
+        return new Promise(() => undefined)
       },
     }
     await expect(

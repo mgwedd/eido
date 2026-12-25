@@ -339,6 +339,47 @@ describe("migrations", () => {
     db.close()
   })
 
+  test("an answer from before a text was edited goes with the upgrade, a later one stays", () => {
+    const path = tempPath()
+    const old = databaseBeforeLastMigration(path)
+    old.exec(
+      "INSERT INTO entities (id, kind, name, tag, created_at) VALUES ('e', 'personal', 'Me', 'ME', '')"
+    )
+    const versions = [sha("first"), sha("second")]
+    for (const version of versions)
+      old
+        .prepare(
+          `INSERT INTO documents (sha256, source, source_ref, mime, entity_id, ingested_at)
+           VALUES (?, 'messages', 'm', 'application/x-eido-message', 'e', '')`
+        )
+        .run(version)
+    old
+      .prepare(
+        "INSERT INTO document_heads VALUES ('messages', 'm', ?, '2030-01-02T00:00:00.000Z')"
+      )
+      .run(versions[1] ?? "")
+    old.exec(
+      `INSERT INTO conversations (id, created_at, last_activity_at) VALUES ('c1', '', ''), ('c2', '', '');
+       INSERT INTO conversation_source_tags VALUES ('c1', 'M1', 'm'), ('c2', 'M1', 'other');
+       INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json) VALUES
+         ('t1', 'c1', 0, 'assistant', 'As it was.', '2030-01-01T00:00:00.000Z', '["M1"]'),
+         ('t2', 'c1', 1, 'assistant', 'As it is.', '2030-01-03T00:00:00.000Z', '["M1"]'),
+         ('t3', 'c2', 0, 'assistant', 'Something else.', '2030-01-01T00:00:00.000Z', '["M1"]');
+       INSERT INTO conversation_digests VALUES
+         ('c1', 'f1', 'p', 'As it was.', '2030-01-01T00:00:00.000Z', 's', 1),
+         ('c2', 'f2', 'p', 'Something else.', '2030-01-01T00:00:00.000Z', 's', 1)`
+    )
+    old.close()
+    const db = openDataDb(path)
+    expect(
+      db.prepare("SELECT id FROM conversation_turns ORDER BY id").all()
+    ).toEqual([{ id: "t2" }, { id: "t3" }])
+    expect(
+      db.prepare("SELECT conversation_id FROM conversation_digests").all()
+    ).toEqual([{ conversation_id: "c2" }])
+    db.close()
+  })
+
   test("a turn stored before the route column loads after the upgrade, with no route", () => {
     const path = tempPath()
     const old = databaseBeforeLastMigration(path)

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
-import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
+import type { CoreApiTextsSeen } from "@eido/schemas"
+import { MESSAGES_CONNECTOR, storedCursor } from "../connectors/messages/sync"
 import { tokenize } from "../index/text"
 import {
   chatRules,
@@ -8,7 +9,7 @@ import {
   recentChats,
   textAsks,
 } from "../obligations/texts"
-import type { Received, TextRepliesConfig } from "../obligations/texts"
+import type { Chat, Received, TextRepliesConfig } from "../obligations/texts"
 import { peopleReader } from "./people"
 import type { ChatPeople, Person } from "./people"
 
@@ -35,6 +36,8 @@ export interface WaitingConversation {
   documentId: string
   /** When the newest one came. */
   newestAt: string
+  /** How far the conversation goes now, which is what a Clear of it covers. */
+  seen: CoreApiTextsSeen
   /** How many texts are unanswered. */
   unanswered: number
   /** Whether one of them asks something. The others are only unanswered. */
@@ -118,6 +121,24 @@ function whoIn(
   }
 }
 
+/**
+ * How far a conversation goes: its newest text, whoever wrote it, and the last message on the Mac
+ * that was read. One of its own can be later than that while a run is still storing pages.
+ */
+function seenOf(
+  { messages }: Chat,
+  now: Date,
+  readTo: number
+): CoreApiTextsSeen {
+  let at = 0
+  let rowid = readTo
+  for (const message of messages) {
+    if (message.at <= now.getTime()) at = Math.max(at, message.at)
+    rowid = Math.max(rowid, message.macRowid ?? 0)
+  }
+  return { at: new Date(at).toISOString(), rowid }
+}
+
 /** The conversations that wait: the ones that ask something first, then by the newest text. */
 export function waitingConversations(
   now: Date,
@@ -128,6 +149,7 @@ export function waitingConversations(
   const rules = chatRules(now, cfg)
   const people = peopleReader(db)
   const settled = settledThreads(db)
+  const readTo = storedCursor(db)?.rowid ?? 0
   const waiting: WaitingConversation[] = []
   for (const chat of chats.values()) {
     const { received, asking } = openTexts(chat, rules)
@@ -148,6 +170,7 @@ export function waitingConversations(
       since: new Date(oldest.at).toISOString(),
       documentId: oldest.sha256,
       newestAt: new Date(newest.at).toISOString(),
+      seen: seenOf(chat, now, readTo),
       unanswered: open.length,
       asks: asking !== undefined,
     })

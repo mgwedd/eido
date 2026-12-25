@@ -58,8 +58,7 @@ const LABELS = {
     "An email from Claude was let go without asking: you have approved email to this address before",
   "intent.email_rule.business":
     "An email from Claude was let go without asking: it goes to a business address",
-  "intent.remote_policy_tier":
-    "A change from Claude followed your permission settings",
+  "intent.remote_policy_tier": "A change from Claude followed your rules",
   "intent.duplicate_proposal": "Suggested again, already waiting for you",
   "intent.tier_escalated": "Held for your approval",
   "intent.transition": "A suggested change moved on",
@@ -82,7 +81,7 @@ const LABELS = {
   egress_allowed: "Fetched data from a connected service",
   egress_refused: "Blocked a request to a service",
   "inference.remote": "Asked a remote AI model",
-  "pass.read": "Looked up an AI model key in Proton Pass",
+  "pass.read": "Looked up an AI model key in your password manager",
   // Connectors.
   "connector.connected": "Connected",
   "connector.enable": "You turned a connector on",
@@ -117,7 +116,9 @@ const LABELS = {
   "drive.folders.changed": "You changed the Proton Drive folders",
   "access.rules.changed": "You changed who gets what",
   "access.narrowed": "You took some access away",
-  "pass.settings.changed": "You changed the Proton Pass settings",
+  "access.open_refused": "Refused to open access without your passkey",
+  "changes.many": "Many changes in a few minutes, so you were alerted",
+  "pass.settings.changed": "You changed the password manager settings",
   "messages.conversations.changed": "You changed the conversations eido reads",
   "messages.sending_check.imessage":
     "Checked sending texts: iMessage is signed in",
@@ -133,12 +134,12 @@ const LABELS = {
   "inference.routes.changed": "You changed which AI models are used",
   "inference.key.set": "You saved an AI model key",
   "inference.key.remove": "You removed an AI model key",
-  "settings.tools.changed": "You changed what Ask may do in Settings",
-  "settings.tool_call.ok": "Ask used a settings tool",
-  "settings.tool_call.proposed": "Ask suggested a settings change",
-  "settings.tool_call.refused": "Ask was refused a settings tool",
-  "settings.tool_call.invalid": "Ask used a settings tool wrongly",
-  "settings.tool_call.error": "A settings tool did not work for Ask",
+  "settings.tools.changed": "You changed what the chat may do to your settings",
+  "settings.tool_call.ok": "The chat used a settings tool",
+  "settings.tool_call.proposed": "The chat suggested a settings change",
+  "settings.tool_call.refused": "The chat was refused a settings tool",
+  "settings.tool_call.invalid": "The chat used a settings tool wrongly",
+  "settings.tool_call.error": "A settings tool did not work for the chat",
   // Claude's access to eido.
   "assistant.access.changed": "You changed what Claude can do",
   "assistant.link_token.issued": "Made a new link for Claude",
@@ -217,11 +218,13 @@ const PUSH_SUBJECTS = {
   "": "approvals waiting",
   execution_: "a change that did not run",
   connector_: "a connector that stopped",
+  changes_: "many changes in a few minutes",
   recovery_: "account recovery",
   probe_: "a delivery test",
   apns_pending_: "approvals waiting",
   apns_execution_: "a change that did not run",
   apns_connector_: "a connector that stopped",
+  apns_changes_: "many changes in a few minutes",
   apns_recovery_: "account recovery",
 } as const
 

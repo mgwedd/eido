@@ -2,18 +2,17 @@ import {
   validateGateBatchDecisionRequest,
   validateGateTapDecisionRequest,
 } from "@eido/schemas"
-import type { GateApiError, GateBatchDecisionResult } from "@eido/schemas"
+import type { GateBatchDecisionResult } from "@eido/schemas"
 import { tapApprovals } from "../approvals"
 import type { TapsResult } from "../approvals"
 import { verifyBatchApproval } from "../batch-approval"
 import type { BatchRefusal } from "../batch-approval"
 import type { ExecutionResult } from "../executor"
-import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { intentSummary } from "../intents"
 import type { Clock } from "../sessions"
 import { runInOrder } from "./approvals"
-import { invalid, jsonBody } from "./shared"
+import { approvalRefused, invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
 
 /**
@@ -21,16 +20,6 @@ import type { PhoneState } from "./types"
  * phone or a proxy holds a request open, so what has not finished by now is reported `running`.
  */
 export const BATCH_REPLY_MS = 20_000
-
-const REFUSAL_TEXT: Readonly<Record<BatchRefusal, string>> = {
-  duplicate: "the batch names an item twice",
-  not_found: "no such intent",
-  not_pending: "an item is no longer pending",
-  stale: "an item was prepared again since it was signed",
-  changed: "an item no longer matches its payload hash",
-  ineligible: "an item can only be approved on its own",
-  signature: "the approval was refused",
-}
 
 /** POST /approvals/batch/decision: approves every item or none, then runs them in order. */
 export async function batchDecision(
@@ -49,7 +38,7 @@ export async function batchDecision(
     threshold: state.nudge?.threshold,
     windowMs: state.nudge?.windowMs,
   })
-  if (!result.ok) return refused(result.reason, result.intentId)
+  if (!result.ok) return approvalRefused(result.reason, result.intentId)
   return approvedAll(state, result.intentIds, result.nudge, replyMs, execute)
 }
 
@@ -59,6 +48,7 @@ const TAP_REASONS = {
   not_pending: "not_pending",
   closed: "not_pending",
   needs_passkey: "ineligible",
+  alone: "ineligible",
   mismatch: "changed",
   changed: "changed",
 } as const satisfies Record<
@@ -79,20 +69,9 @@ export async function tapMany(
   const checked = validateGateTapDecisionRequest(body.value)
   if (!checked.ok) return invalid("several taps", checked.errors)
   const result = tapApprovals(state.db, checked.value.items, now())
-  if (!result.ok) return refused(TAP_REASONS[result.code], result.intentId)
+  if (!result.ok)
+    return approvalRefused(TAP_REASONS[result.code], result.intentId)
   return approvedAll(state, result.intentIds, false, replyMs, execute)
-}
-
-function refused(reason: BatchRefusal, intentId?: string): Reply {
-  if (reason === "not_found")
-    return apiError(404, "not_found", REFUSAL_TEXT.not_found)
-  const refusal: GateApiError = {
-    code: "batch_refused",
-    reason,
-    ...(intentId === undefined ? {} : { intentId }),
-    message: REFUSAL_TEXT[reason],
-  }
-  return { status: reason === "signature" ? 403 : 409, body: refusal }
 }
 
 /** Waits for `work`, but no longer than `ms`: what it does goes on after that. */

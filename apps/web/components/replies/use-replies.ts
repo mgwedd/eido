@@ -25,15 +25,15 @@ import {
   type Phase,
 } from "@/lib/replies/phase"
 import type { Answerable, Waiter } from "@/lib/replies/waiter"
+import {
+  forgetWritten,
+  NOTHING_WRITTEN,
+  useWritten,
+  write,
+  type Written,
+} from "@/lib/replies/written"
 import { loadHistory, rejectIntent } from "@/lib/queue/api"
 
-/** What the owner has in the box: which prepared text, and their own version of each. */
-export interface Written {
-  choice: number
-  edits: Readonly<Record<number, string>>
-}
-
-const NOTHING_WRITTEN: Written = { choice: 0, edits: {} }
 const NOTHING_SENT = "Nothing was sent."
 const ALREADY = "This conversation already had a reply. Yours was not added."
 /** When the gate is asked again how an approved reply ended. */
@@ -51,7 +51,12 @@ export interface Replies {
   choose: (waiter: Answerable, choice: number) => void
   edit: (waiter: Answerable, text: string) => void
   /** Proposes the text, and signs it when the gate holds just that. */
-  send: (waiter: Answerable, to: string, text: string) => void
+  send: (
+    waiter: Answerable,
+    to: string,
+    text: string,
+    from: string | null
+  ) => void
   /** Keeps the text as a draft in the mailbox; without one, eido writes it. */
   save: (waiter: Waiter, text?: string) => void
   /** Signs the reply the gate holds, as it is on screen. */
@@ -63,17 +68,23 @@ export interface Replies {
   again: (waiter: Answerable, intentId: string) => void
 }
 
+/** One that went out, or is in the mailbox as a draft: the words are no longer only here. */
+const isDelivered = (phase: Phase): boolean =>
+  phase.step === "done" && (phase.end === "sent" || phase.end === "saved")
+
 /**
  * The replies of a list, each from the text in the box to what the gate says became of it. It is
- * held here and not in the open row, so closing a row loses nothing and stops nothing.
+ * held here and not in the open row, so closing a row loses nothing and stops nothing. `onChanged`
+ * runs after what the gate holds may have changed.
  */
-export function useReplies(waiters: readonly Answerable[]): Replies {
+export function useReplies(
+  waiters: readonly Answerable[],
+  onChanged: () => void
+): Replies {
   const [steps, setSteps] = React.useState<
     ReadonlyMap<string, { phase: Phase; seen: Answerable }>
   >(new Map())
-  const [written, setWritten] = React.useState<ReadonlyMap<string, Written>>(
-    new Map()
-  )
+  const written = useWritten()
   // Outside the render, so a second press in the same tick finds the first one running.
   const busy = React.useRef(new Set<string>())
   const latest = React.useRef(waiters)
@@ -82,6 +93,7 @@ export function useReplies(waiters: readonly Answerable[]): Replies {
   })
 
   const setPhase = (waiter: Answerable, phase: Phase) => {
+    if (isDelivered(phase)) forgetWritten(waiter.id)
     const seen = latest.current.find(({ id }) => id === waiter.id) ?? waiter
     setSteps((current) => new Map(current).set(waiter.id, { phase, seen }))
   }
@@ -93,16 +105,23 @@ export function useReplies(waiters: readonly Answerable[]): Replies {
     )
   }
   const writtenOf = ({ id }: Answerable) => written.get(id) ?? NOTHING_WRITTEN
-  const write = ({ id }: Answerable, change: (now: Written) => Written) =>
-    setWritten((current) =>
-      new Map(current).set(id, change(current.get(id) ?? NOTHING_WRITTEN))
-    )
+  // Sent from another card or another device.
+  const delivered = waiters
+    .filter((waiter) => written.has(waiter.id) && isDelivered(phaseOf(waiter)))
+    .map(({ id }) => id)
+    .join(" ")
+  React.useEffect(() => {
+    if (delivered !== "") delivered.split(" ").forEach(forgetWritten)
+  }, [delivered])
 
   const once = (waiter: Answerable, action: () => Promise<void>) => {
     if (busy.current.has(waiter.id)) return
     busy.current.add(waiter.id)
     void action().finally(() => busy.current.delete(waiter.id))
   }
+  /** One that asks the gate for something, so what waits or was done can be another after it. */
+  const change = (waiter: Answerable, action: () => Promise<void>) =>
+    once(waiter, () => action().finally(onChanged))
 
   /** The gate no longer waits for this one; its history says what became of it. */
   const decided = (waiter: Answerable, { intentId, kind }: Intent) =>
@@ -153,9 +172,7 @@ export function useReplies(waiters: readonly Answerable[]): Replies {
     setPhase(waiter, {
       step: "working",
       label:
-        seen?.strength === "tap"
-          ? "Asking the gate…"
-          : "Waiting for your passkey…",
+        seen?.strength === "tap" ? "Checking…" : "Waiting for your passkey…",
       held: seen,
     })
     const outcome = await signMessage(intentId, shown)
@@ -238,8 +255,9 @@ export function useReplies(waiters: readonly Answerable[]): Replies {
         const history = await loadHistory(phase.intentId)
         if (!history.ok) return
         const next = phaseFromHistory(phase, history.value)
-        if (next.step !== "done" || next.end !== phase.end)
-          setPhase(waiter, next)
+        if (next.step === "done" && next.end === phase.end) return
+        setPhase(waiter, next)
+        onChanged()
       })
     )
   })
@@ -267,17 +285,17 @@ export function useReplies(waiters: readonly Answerable[]): Replies {
   return {
     phaseOf,
     writtenOf,
-    choose: (waiter, choice) => write(waiter, (now) => ({ ...now, choice })),
+    choose: (waiter, choice) => write(waiter.id, (now) => ({ ...now, choice })),
     edit: (waiter, text) =>
-      write(waiter, (now) => ({
+      write(waiter.id, (now) => ({
         ...now,
         edits: { ...now.edits, [now.choice]: text },
       })),
-    send: (waiter, to, text) =>
-      once(waiter, async () => {
+    send: (waiter, to, text, from) =>
+      change(waiter, async () => {
         setPhase(waiter, {
           step: "working",
-          label: "Asking the gate…",
+          label: "Checking…",
           held: null,
         })
         const intent = await propose(
@@ -291,12 +309,12 @@ export function useReplies(waiters: readonly Answerable[]): Replies {
           await sign(
             waiter,
             intent.intentId,
-            messageOnScreen(waiter.channel, to, text),
+            messageOnScreen(waiter.channel, to, text, from),
             null
           )
       }),
     save: (waiter, text) =>
-      once(waiter, async () => {
+      change(waiter, async () => {
         setPhase(waiter, {
           step: "working",
           label: "Saving the draft…",
@@ -314,11 +332,11 @@ export function useReplies(waiters: readonly Answerable[]): Replies {
         if (intent !== null) await readInto(waiter, intent, null)
       }),
     approve: (waiter, intentId, held) =>
-      once(waiter, () => sign(waiter, intentId, held.message, held)),
+      change(waiter, () => sign(waiter, intentId, held.message, held)),
     read: (waiter, intent) =>
       once(waiter, () => readInto(waiter, intent, null)),
     discard: (waiter, intent) =>
-      once(waiter, async () => {
+      change(waiter, async () => {
         const { intentId, kind } = intent
         const before = phaseOf(waiter)
         setPhase(waiter, {
@@ -327,7 +345,10 @@ export function useReplies(waiters: readonly Answerable[]): Replies {
           held: before.step === "held" ? before.held : null,
         })
         const result = await rejectIntent(intentId)
-        if (result.ok) return setPhase(waiter, { ...WRITE, over: intentId })
+        if (result.ok) {
+          forgetWritten(waiter.id)
+          return setPhase(waiter, { ...WRITE, over: intentId })
+        }
         if (result.error.code === "unauthenticated") return goToUnlock()
         if (result.error.code === "already_decided")
           return decided(waiter, intent)

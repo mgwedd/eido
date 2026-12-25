@@ -6,11 +6,13 @@ import { confirmFor, type CoreApiReplyPreparation } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Textarea } from "@eido/ui/components/textarea"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Folds, NotShown, PayloadFields } from "@/components/approval-parts"
+import { ReadProblem } from "@/components/day-section"
+import { Exact, UnseenNote } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import {
   FilterPills,
   LinkRow,
-  LoadFailed,
   LoadingRows,
   RowLink,
 } from "@/components/list-parts"
@@ -18,12 +20,19 @@ import { Note, Said } from "@/components/replies/parts"
 import { usePrepared, type Read } from "@/components/replies/use-conversation"
 import type { Replies } from "@/components/replies/use-replies"
 import { FlowLine, ThingRow, ThingRows } from "@/components/things/marks"
-import { TAP_EFFECT } from "@/lib/approval/sign"
+import { useSecondPressOver, useStillFirst } from "@/hooks/use-second-press"
+import { tapEffect } from "@/lib/approval/sign"
 import { enrolUrl } from "@/lib/enrol"
 import { recipients, type Held } from "@/lib/replies/approve"
 import type { PreparedReply } from "@/lib/replies/core"
 import { endText, isOpenEnded, markOf, type Phase } from "@/lib/replies/phase"
-import { exact, gapsIn, isUnfinished, oneLine } from "@/lib/replies/plain"
+import {
+  exact,
+  gapsIn,
+  isUnfinished,
+  oneLine,
+  plain,
+} from "@/lib/replies/plain"
 import { dayText, type Answerable, type Waiter } from "@/lib/replies/waiter"
 import { thingHref } from "@/lib/things"
 import { documentParams } from "@/lib/viewer-url"
@@ -41,12 +50,15 @@ export interface Signing {
 /** The one button that approves, or for a device without a passkey the way to make one. */
 export function ApproveButton({
   signing: { offline, enrolled },
+  kind,
   strength,
   returnTo,
   disabled = false,
   ...props
 }: Omit<React.ComponentProps<typeof ConfirmButton>, "title"> & {
   signing: Signing
+  /** What it approves, which says what a tap does. */
+  kind: string
   /** Where enrolling comes back to. */
   returnTo: string
 }) {
@@ -57,7 +69,7 @@ export function ApproveButton({
         href={enrolUrl(returnTo)}
         className={buttonVariants({ className: ACTION })}
       >
-        Enroll this device
+        Set up this device
       </Link>
     )
   return (
@@ -72,7 +84,7 @@ export function ApproveButton({
       />
       {strength === "tap" ? (
         <span id={id} className="text-sm text-muted-foreground">
-          {TAP_EFFECT}
+          {tapEffect([kind])}
         </span>
       ) : null}
     </>
@@ -82,11 +94,16 @@ export function ApproveButton({
 const returnTo = ({ doc }: Answerable) => thingHref("replies", { doc })
 
 /** Who it goes to, always the address and not only a name. */
-function To({ children }: { children: string }) {
+function To({ name, address }: { name?: string; address: string }) {
   return (
     <p className="text-sm [overflow-wrap:anywhere]">
       <span className="text-muted-foreground">To </span>
-      <bdi>{children}</bdi>
+      {name === undefined ? null : (
+        <>
+          <bdi className="font-medium">{name}</bdi>{" "}
+        </>
+      )}
+      <bdi>{address}</bdi>
     </p>
   )
 }
@@ -145,6 +162,9 @@ function WriteReply({
   prepared,
   signing,
   full,
+  from,
+  namesFrom,
+  cameUp,
   done,
 }: {
   waiter: Answerable
@@ -153,6 +173,9 @@ function WriteReply({
   prepared: PreparedReply | null
   signing: Signing
   full: boolean
+  from: string | null
+  namesFrom: boolean
+  cameUp: boolean
   done: React.ReactNode
 }) {
   const box = React.useRef<HTMLTextAreaElement>(null)
@@ -160,9 +183,11 @@ function WriteReply({
     prepared?.preparation ?? null
   const options = preparation?.options ?? []
   const { choice, edits } = replies.writtenOf(waiter)
-  const text = edits[choice] ?? options[choice]?.body ?? ""
+  // A model wrote it, and a text box cannot show what is invisible: that never gets in.
+  const text = edits[choice] ?? plain(options[choice]?.body ?? "")
   const to = preparation?.to ?? waiter.address
   const copyOnly = preparation?.copyOnly ?? waiter.copyOnly
+  const sends = waiter.channel === "mail" ? "email.reply" : "messages.send"
   const working = phase.step === "working"
   const gaps = gapsIn(text)
   const notReady = working || isUnfinished(text)
@@ -170,6 +195,11 @@ function WriteReply({
   /** Only mail has drafts to save, and there a reply is always owed. */
   const mail =
     waiter.obligationId !== null && waiter.channel === "mail" ? waiter : null
+  // Not the text in the box: that changes only by the owner's own hand.
+  const pressable = useSecondPressOver(
+    JSON.stringify([to, from, options.map(({ body }) => body)]),
+    cameUp
+  )
   // eido can be asked for a draft again only where it could write one.
   const canDraft =
     preparation === null &&
@@ -195,9 +225,21 @@ function WriteReply({
       {copyOnly === "group" ? null : to === null ? (
         <Note alert>This message names no address to answer.</Note>
       ) : (
-        <To>{exact(to)}</To>
+        <To
+          address={exact(to)}
+          // A number says nothing of who it is; a mail address mostly does.
+          {...(waiter.channel === "mail" || waiter.who === to
+            ? {}
+            : { name: waiter.who })}
+        />
       )}
       {copyOnly === null ? null : <Note>{COPY_ONLY[copyOnly]}</Note>}
+      {copyOnly !== null || from === null || !namesFrom ? null : (
+        <p className="text-sm [overflow-wrap:anywhere]">
+          <span className="text-muted-foreground">From </span>
+          <Exact>{from}</Exact>
+        </p>
+      )}
       <Textarea
         ref={box}
         aria-label={`Reply to ${waiter.who}`}
@@ -207,6 +249,7 @@ function WriteReply({
         readOnly={working}
         onChange={(event) => replies.edit(waiter, event.target.value)}
       />
+      <UnseenNote text={text} />
       {gaps.length === 0 ? null : (
         <div
           role="group"
@@ -243,15 +286,16 @@ function WriteReply({
         ) : (
           <ApproveButton
             action="Send"
+            kind={sends}
             strength={confirmFor(
-              waiter.channel === "mail" ? "email.reply" : "messages.send",
+              sends,
               preparation?.injectionSuspected === true
             )}
             signing={signing}
             returnTo={returnTo(waiter)}
-            disabled={notReady || to === null}
+            disabled={notReady || to === null || !pressable}
             onConfirm={() => {
-              if (to !== null) replies.send(waiter, to, text)
+              if (to !== null) replies.send(waiter, to, text, from)
             }}
           />
         )}
@@ -259,7 +303,7 @@ function WriteReply({
           <Button
             variant="outline"
             className={ACTION}
-            disabled={notReady || to === null || signing.offline}
+            disabled={notReady || to === null || signing.offline || !pressable}
             onClick={() => replies.save(mail, text)}
           >
             Save as draft
@@ -287,6 +331,7 @@ function HeldReply({
   held,
   note,
   signing,
+  cameUp,
   onApprove,
   onDiscard,
 }: {
@@ -294,15 +339,17 @@ function HeldReply({
   held: Held
   note: React.ReactNode
   signing: Signing
+  cameUp: boolean
   /** Both absent while one of them is on its way. */
   onApprove?: () => void
   onDiscard?: () => void
 }) {
   const { message, injection } = held
+  const pressable = useSecondPressOver(JSON.stringify(held), cameUp)
   return (
-    <>
+    <Folds>
       <InjectionFlag injection={injection} />
-      <To>{recipients(message)}</To>
+      <To address={recipients(message)} />
       {message.subject === null ? null : (
         <p className="text-sm [overflow-wrap:anywhere]">
           <span className="text-muted-foreground">Subject </span>
@@ -312,6 +359,7 @@ function HeldReply({
       <p className="rounded-xl bg-muted/50 px-3.5 py-3 [overflow-wrap:anywhere] whitespace-pre-wrap">
         <bdi>{exact(message.text)}</bdi>
       </p>
+      <PayloadFields fields={message.rest ?? []} />
       {note === null ? (
         <Note>
           {message.kind === "email.draft"
@@ -321,13 +369,15 @@ function HeldReply({
       ) : (
         note
       )}
+      <NotShown />
       <div className="flex flex-wrap items-center gap-2">
         <ApproveButton
           action={message.kind === "email.draft" ? "Save as draft" : "Send"}
+          kind={message.kind}
           strength={held.strength}
           signing={signing}
           returnTo={returnTo(waiter)}
-          disabled={onApprove === undefined}
+          disabled={onApprove === undefined || !pressable}
           onConfirm={onApprove}
         />
         <Button
@@ -339,7 +389,7 @@ function HeldReply({
           Discard
         </Button>
       </div>
-    </>
+    </Folds>
   )
 }
 
@@ -465,6 +515,12 @@ interface ReplyBoxProps {
   replies: Replies
   signing: Signing
   full: boolean
+  /** The mail account the answer goes out from, when it is known. */
+  from?: string | null
+  /** The owner has more than one, so it is said. */
+  namesFrom?: boolean
+  /** The conversation opened by itself. */
+  cameUp: boolean
   /** The button that closes this without an answer. */
   done: React.ReactNode
   now: Date
@@ -479,6 +535,9 @@ export function ReplyBox({
   replies,
   signing,
   full,
+  from = null,
+  namesFrom = false,
+  cameUp,
   done,
   now,
   children,
@@ -490,6 +549,17 @@ export function ReplyBox({
   const ready = prepared?.read.status === "ready" ? prepared.read.value : null
   const preparation = full ? (ready?.preparation ?? null) : null
   const phase = replies.phaseOf(waiter)
+  /** False for a reply that had gone before this opened. */
+  const [waited] = React.useState(() => markOf(phase) === "waits")
+  // Once a press changed what stands here, whatever comes after it came up by itself too.
+  const step =
+    phase.step !== "working" ? phase.step : phase.held ? "held" : "write"
+  const opened = useStillFirst(
+    prepared?.read.status === "loading"
+      ? undefined
+      : `${step} ${prepared?.read.status ?? "none"}`
+  )
+  const comesUp = cameUp || !opened
   const reply = React.useRef<HTMLDivElement>(null)
   const before = React.useRef(phase.step)
   React.useEffect(() => {
@@ -506,7 +576,15 @@ export function ReplyBox({
 
   return (
     <>
-      <FlowLine from="You" to={waiter.who} mark={markOf(phase)} />
+      {/* In a card the row over it says to whom, so the line only says what became of it. */}
+      {full || phase.step === "done" ? (
+        <FlowLine
+          from="You"
+          to={waiter.who}
+          mark={markOf(phase)}
+          waited={waited}
+        />
+      ) : null}
       {preparation === null ? null : <Gist preparation={preparation} />}
       {children}
       <div
@@ -522,6 +600,7 @@ export function ReplyBox({
             held={phase.held}
             note={<Note>{phase.label}</Note>}
             signing={signing}
+            cameUp={comesUp}
           />
         ) : phase.step === "write" || phase.step === "working" ? (
           prepared?.read.status === "loading" ? (
@@ -529,8 +608,8 @@ export function ReplyBox({
           ) : (
             <>
               {prepared?.read.status === "failed" ? (
-                <LoadFailed
-                  message="Couldn't load the prepared reply."
+                <ReadProblem
+                  text="Couldn't load the prepared reply."
                   onRetry={prepared.retry}
                 />
               ) : null}
@@ -541,6 +620,9 @@ export function ReplyBox({
                 prepared={ready}
                 signing={signing}
                 full={full}
+                from={from}
+                namesFrom={namesFrom}
+                cameUp={comesUp}
                 done={done}
               />
             </>
@@ -559,6 +641,7 @@ export function ReplyBox({
                 phase.note === null ? null : <Note alert>{phase.note}</Note>
               }
               signing={signing}
+              cameUp={comesUp}
               onApprove={() => {
                 if (phase.held !== null)
                   replies.approve(waiter, phase.intentId, phase.held)

@@ -2,24 +2,23 @@ import { describe, expect, it } from "vitest"
 import { confirmFor, KIND_ACCESS, mostAct } from "./model"
 import { plainView, summaryCap, viewItem } from "./view"
 import type { AccessItem } from "./view"
-import { hideWords, levelWords, seeWords } from "./words"
 
 const item: AccessItem = {
   id: "m1",
-  who: "Harbor Yachts",
+  who: "Greenhouse Supply",
   names: ["Dana Whitlock"],
   when: "2027-01-05T10:00:00Z",
-  about: "Survey for Dana",
-  text: "The survey is on Tuesday. Dana will meet you.",
-  summary: "The survey is on Tuesday and Dana will be there.",
+  about: "Inspection for Dana",
+  text: "The inspection is on Tuesday. Dana will meet you.",
+  summary: "The inspection is on Tuesday and Dana will be there.",
 }
-const terms = { health: ["surgery"] }
+const words = { terms: { health: ["surgery"] }, flags: ["project \\d+"] }
 const shown = (
   see: number,
   change: Partial<AccessItem> = {},
   hide: Parameters<typeof viewItem>[1]["hide"] = []
 ) => {
-  const view = viewItem({ ...item, ...change }, { see, hide }, terms)
+  const view = viewItem({ ...item, ...change }, { see, hide }, words)
   return view === undefined || view === "count" ? view : plainView(view)
 }
 
@@ -30,18 +29,22 @@ describe("viewItem along the scale", () => {
   })
 
   it("gives who and when, then what about, then a summary, then every word", () => {
-    const who = { id: "m1", who: "Harbor Yachts", when: "2027-01-05T10:00:00Z" }
+    const who = {
+      id: "m1",
+      who: "Greenhouse Supply",
+      when: "2027-01-05T10:00:00Z",
+    }
     expect(shown(20)).toEqual(who)
-    expect(shown(29)).toEqual({ ...who, about: "Survey for Dana" })
+    expect(shown(29)).toEqual({ ...who, about: "Inspection for Dana" })
     expect(shown(95)).toEqual({
       ...who,
-      about: "Survey for Dana",
+      about: "Inspection for Dana",
       text: item.summary,
       summarized: true,
     })
     expect(shown(96)).toEqual({
       ...who,
-      about: "Survey for Dana",
+      about: "Inspection for Dana",
       text: item.text,
     })
   })
@@ -49,7 +52,7 @@ describe("viewItem along the scale", () => {
   it("invariant: never gives the text itself in place of a summary that is missing", () => {
     const bare: AccessItem = { ...item }
     delete bare.summary
-    const view = viewItem(bare, { see: 60, hide: [] }, terms)
+    const view = viewItem(bare, { see: 60, hide: [] }, words)
     expect(JSON.stringify(view)).not.toContain("meet you")
   })
 
@@ -63,10 +66,10 @@ describe("viewItem along the scale", () => {
     const bare: AccessItem = { ...item, summary: "word ".repeat(100) }
     delete bare.text
     expect(
-      viewItem({ ...bare, length: 3_000 }, { see: 30, hide: [] }, terms)
+      viewItem({ ...bare, length: 3_000 }, { see: 30, hide: [] }, words)
     ).toMatchObject({ text: [{ text: "word ".repeat(100) }] })
     expect(
-      viewItem({ ...bare, length: 900 }, { see: 30, hide: [] }, terms)
+      viewItem({ ...bare, length: 900 }, { see: 30, hide: [] }, words)
     ).toMatchObject({ text: [{ text: "word ".repeat(30) }] })
   })
 
@@ -77,6 +80,16 @@ describe("viewItem along the scale", () => {
         text: "Here it is.\nSoon.\n4829",
       })
     ).toMatchObject({ text: "Here it is.\nSoon.\n[hidden]" })
+  })
+
+  it("invariant: hides a password in the subject that only the text calls one", () => {
+    const change = {
+      about: "Re: velvetharbor for the cabin",
+      text: "The wifi password is velvetharbor.",
+      summary: "It gives the wifi password, velvetharbor.",
+    }
+    for (const see of [20, 25, 60, 100])
+      expect(JSON.stringify(shown(see, change))).not.toContain("velvetharbor")
   })
 
   it("invariant: cutting a summary never leaves a code without the words that hide it", () => {
@@ -90,8 +103,8 @@ describe("viewItem along the scale", () => {
       id: "m1",
       who: "[hidden]",
       when: "2027-01-05T10:00:00Z",
-      about: "Survey for [hidden]",
-      text: "The survey is on Tuesday. [hidden] will meet you.",
+      about: "Inspection for [hidden]",
+      text: "The inspection is on Tuesday. [hidden] will meet you.",
     })
   })
 
@@ -122,6 +135,46 @@ describe("summaryCap", () => {
 
   it("is nothing outside it", () => {
     expect([summaryCap(29, 2_000), summaryCap(96, 2_000)]).toEqual([0, 0])
+  })
+})
+
+describe("what the owner calls sensitive", () => {
+  const about = (title: string) => shown(100, { about: title }, ["sensitive"])
+
+  it("invariant: withholds an item by their own pattern as by their word", () => {
+    const withheld = { id: "m1", withheld: true }
+    expect(about("Before the surgery")).toEqual(withheld)
+    expect(about("PROJECT 47")).toEqual(withheld)
+    expect(shown(100, { who: "Project 47 Ltd" }, ["sensitive"])).toEqual(
+      withheld
+    )
+    expect(about("The projects")).toHaveProperty("about", "The projects")
+  })
+
+  it("invariant: hides the sentence that their pattern finds", () => {
+    expect(
+      shown(100, { text: "It is dry. See project 47 there. Bye." }, [
+        "sensitive",
+      ])
+    ).toHaveProperty("text", "It is dry. [hidden] Bye.")
+  })
+})
+
+it("invariant: hides a password that something else gave away, in any case and in every part", () => {
+  const view = viewItem(
+    {
+      id: "m1",
+      about: "Re: velvetharbor",
+      text: "Is Velvetharbor for guests?",
+    },
+    { see: 100, hide: [] },
+    { ...words, given: ["velvetharbor"] }
+  )
+  if (typeof view !== "object") throw new Error("no view")
+  expect(plainView(view)).toEqual({
+    id: "m1",
+    about: "Re: [hidden]",
+    text: "Is [hidden] for guests?",
   })
 })
 
@@ -183,29 +236,5 @@ describe("how a step is confirmed", () => {
     expect(mostAct("claude", "todos")).toBe(2)
     expect(mostAct("eido", "texts")).toBe(1)
     expect(mostAct("eido", "calendar")).toBe(2)
-  })
-})
-
-describe("words", () => {
-  it.each([
-    [0, "Nothing"],
-    [5, "Only that something’s there"],
-    [20, "Who and when"],
-    [29, "What it’s about"],
-    [54, "A short summary"],
-    [79, "A summary"],
-    [95, "Most of it"],
-    [96, "Every word"],
-  ])("says %s as %s", (see, words) => {
-    expect(seeWords(see)).toBe(words)
-  })
-
-  it("says a level and what is hidden in a few words", () => {
-    expect(levelWords({ see: 45, act: 1 })).toBe("Summary · asks")
-    expect(levelWords({ see: 0, act: 2 })).toBe("asks if it matters")
-    expect(levelWords({ see: 0, act: 0 })).toBe("Nothing")
-    expect(hideWords([])).toBe("Nothing")
-    expect(hideWords(["numbers"])).toBe("Numbers")
-    expect(hideWords(["numbers", "people"])).toBe("2 kinds")
   })
 })

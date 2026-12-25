@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto"
-import type { GateAccessRules, GateAssistantWorkPoll } from "@eido/schemas"
+import type {
+  GateAccessRules,
+  GateAssistantWorkPoll,
+  SensitiveWords,
+} from "@eido/schemas"
 import { apiError, NOT_FOUND } from "../http"
 import type { GateRequest, Reply } from "../http"
 
@@ -36,8 +40,11 @@ export type AssistantWork = {
 }
 
 export type WorkOptions = {
-  /** Read for every poll answer; `undefined` leaves core with what it last heard. */
-  access?: () => WorkAccess | undefined
+  /**
+   * Read for every poll answer, with the time the read began; `undefined` leaves core with what it
+   * last heard.
+   */
+  access?: (asOf: string) => WorkAccess | undefined
   /** How long a poll waits for a job before it answers with none. */
   pollWaitMs?: number
   /** How long a job waits for core's answer. */
@@ -68,15 +75,19 @@ const MAX_SUBJECTS = 50
 const MAX_WORDS = 1000
 const MAX_SUBJECT_LENGTH = 100
 const MAX_WORD_LENGTH = 200
+const MAX_PATTERNS = 50
+const MAX_PATTERN_LENGTH = 1000
 
 /**
- * The rules in force and the owner's words for private subjects, as every poll answer carries them,
- * so core can prepare only what some party could be given. Core decides nothing by them. What the
- * schema cannot take is left out, since one long word must not stop core from taking jobs.
+ * The rules in force and what makes a text sensitive to the owner, as every poll answer carries
+ * them, so core can prepare only what some party could be given. Core decides nothing by them. What
+ * the schema cannot take is left out, since one long word must not stop core from taking jobs.
+ * `messages` names the choice of conversations in force (`choiceInForce`).
  */
 export function workAccess(
   layers: readonly GateAccessRules[],
-  terms: Readonly<Record<string, readonly string[]>>
+  { terms, flags }: SensitiveWords,
+  { unasked, messages }: Pick<WorkAccess, "unasked" | "messages"> = {}
 ): WorkAccess {
   const fits = (text: string, most: number): boolean =>
     text !== "" && text.length <= most
@@ -91,8 +102,17 @@ export function workAccess(
           .filter((word) => fits(word, MAX_WORD_LENGTH))
           .slice(0, MAX_WORDS),
       })),
+    patterns: flags
+      .filter((pattern) => fits(pattern, MAX_PATTERN_LENGTH))
+      .slice(0, MAX_PATTERNS),
+    ...(messages === undefined ? {} : { messages }),
+    ...(unasked === undefined ? {} : { unasked }),
   }
 }
+
+/** What makes the rules news to core. The time of the list alone does not. */
+const newsIn = ({ unasked, ...access }: WorkAccess): string =>
+  JSON.stringify([access, unasked?.mails])
 
 const NO_JOBS: Reply = { status: 200, body: { jobs: [] } }
 /** Core processes to remember; only one runs, and one that restarts is a new one. */
@@ -134,15 +154,18 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     return jobs
   }
 
+  const accessNow = (): WorkAccess | undefined =>
+    options.access?.(new Date().toISOString())
+
   /** An answer to a poll, with the rules in force; a gate that stops has none to read. */
   function handed(
     poller: string,
     jobs: GateAssistantWorkPoll["jobs"],
-    access = stopped ? undefined : options.access?.()
+    access = stopped ? undefined : accessNow()
   ): Reply {
     if (access === undefined) return { status: 200, body: { jobs } }
     heard.delete(poller)
-    heard.set(poller, JSON.stringify(access))
+    heard.set(poller, newsIn(access))
     for (const old of [...heard.keys()].slice(0, -MAX_POLLERS))
       heard.delete(old)
     const body: GateAssistantWorkPoll = { jobs, access }
@@ -185,11 +208,10 @@ export function createAssistantWork(options: WorkOptions = {}): AssistantWork {
     // A function, so the check after the wait reads the state then, not the narrowed one.
     const over = (): boolean => stopped || closed?.aborted === true
     if (over()) return NO_JOBS
-    const access = options.access?.()
+    const access = accessNow()
     const ready = take(poller)
     // A core that just started, or that rules changed for, hears them now and not after the wait.
-    const news =
-      access !== undefined && heard.get(poller) !== JSON.stringify(access)
+    const news = access !== undefined && heard.get(poller) !== newsIn(access)
     if (ready.length > 0 || news) return handed(poller, ready, access)
     await new Promise<void>((resolve) => {
       const done = (): void => {

@@ -2,7 +2,7 @@
 import { act } from "react"
 import { vi } from "vitest"
 import type { AccessTryAnswer } from "@eido/schemas"
-import { AccessBar } from "../components/access/access-bar"
+import { AccessBar, type DraftWords } from "../components/access/access-bar"
 import { AccessBench, TRY_AFTER_MS } from "../components/access/access-bench"
 import AccessCard from "../components/access/access-card"
 import {
@@ -59,18 +59,17 @@ describeStates("Who gets what", [
     state: "gate unreachable",
     render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "network-failure" },
-    settle: regionSays(ACCESS_ALERT, "Eido"),
+    settle: regionSays(ACCESS_ALERT, "No answer"),
     role: "alert",
-    message:
-      "Eido on your Mac did not answer. Check that Tailscale is connected.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "error",
     render: () => <AccessCard params={{}} size="full" />,
     fetch: { kind: "response", status: 500 },
-    settle: regionSays(ACCESS_ALERT, "The"),
+    settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
-    message: "The access rules could not be read.",
+    message: "Your rules could not be read.",
   },
   {
     state: "signed out",
@@ -94,7 +93,7 @@ describeStates("Who gets what", [
     role: "status",
     selector: "[data-sentence]",
     message:
-      "Claude gets a short summary of email about any topic from anyone, with account and other numbers, sensitive subjects, contact details and amounts hidden, and asks before every change.",
+      "Claude gets a short summary of email about any topic from anyone, with account numbers, sensitive subjects, contact details and amounts hidden, and asks before every change.",
   },
   {
     state: "nothing chosen yet",
@@ -109,10 +108,10 @@ describeStates("Who gets what", [
     render: answering({
       "/access": json(200, accessView({ verified: false, chosen: false })),
     }),
-    settle: regionSays(ACCESS_ALERT, "Eido"),
+    settle: regionSays(ACCESS_ALERT, "Your"),
     role: "alert",
     message:
-      "Eido could not check these rules, so nothing leaves your Mac and it asks before every step. Sign them again to put them back in force.",
+      "Your rules could not be checked. Nothing leaves your Mac and eido asks before every step. Set what you want, then sign.",
   },
 ])
 
@@ -179,7 +178,7 @@ describeStates("The test bench", [
     {
       selector: RESULT,
       message:
-        "Rowan HaleSurvey on TuesdayThe yard needs a hidden: AmountsSummaryTested.",
+        "Rowan HaleVisit on TuesdayThe nursery needs a hidden: AmountsSummaryTested.",
     }
   ),
   answered(
@@ -187,7 +186,7 @@ describeStates("The test bench", [
     { summarized: false, text: [{ hidden: "secret" }] },
     {
       selector: RESULT,
-      message: "Rowan HaleSurvey on Tuesdayhidden: Password or codeTested.",
+      message: "Rowan HaleVisit on Tuesdayhidden: Password or codeTested.",
     }
   ),
   answered(
@@ -213,9 +212,9 @@ describeStates("The test bench", [
     {
       matches: {
         topics: [
-          { group: "boats", sure: 82 },
+          { group: "garden", sure: 82 },
           { group: "gone", sure: 90 },
-          { group: "example-yard", sure: 12 },
+          { group: "example-nursery", sure: 12 },
         ],
         unjudged: ["rowan-hale"],
       },
@@ -223,7 +222,7 @@ describeStates("The test bench", [
     },
     {
       selector: "[aria-label='Found in it']",
-      message: "Boats · 82% sureRowan Hale · not judged yetSensitive",
+      message: "Garden · 82% sureRowan Hale · not judged yetSensitive",
     }
   ),
   answered(
@@ -237,6 +236,20 @@ describeStates("The test bench", [
   ),
 ])
 
+const OPENS: DraftWords = {
+  opens: [
+    {
+      pair: { thing: "area:email", party: "claude" },
+      name: "Email for Claude",
+      short: "Email",
+      text: "nothing → every word",
+      wider: true,
+    },
+  ],
+  closes: [],
+  gone: [],
+  drops: 0,
+}
 const barRow = (
   state: string,
   props: Partial<React.ComponentProps<typeof AccessBar>>,
@@ -245,9 +258,12 @@ const barRow = (
   state,
   render: () => (
     <AccessBar
-      words={["More for Claude in Email."]}
+      words={OPENS}
+      switches={{ state: "known", tools: [] }}
+      held={false}
       strength="passkey"
-      action="Open"
+      action="Allow"
+      onList={() => undefined}
       busy={false}
       notice={null}
       onSave={() => Promise.resolve()}
@@ -260,16 +276,64 @@ const barRow = (
   ...row,
 })
 describeStates("The bar", [
-  barRow("something opens", {}, { message: "Open with passkey" }),
+  barRow("something opens", {}, { message: "Allow with passkey" }),
   barRow(
     "something closes",
-    { strength: "tap", action: "Close now" },
-    { message: "Close now" }
+    { strength: "tap", action: "Save" },
+    { message: "Save" }
   ),
   barRow(
     "waiting for the passkey",
     { busy: true },
     { message: "Waiting for your passkey…" }
+  ),
+  barRow(
+    "one line for each thing it opens",
+    {},
+    { selector: "ul", message: "Email for Claude: nothing to every word" }
+  ),
+  barRow(
+    "what is dropped and what leaves the Mac",
+    { words: { ...OPENS, drops: 1, outside: "Claude" } },
+    {
+      selector: "ul + p",
+      message: "1 change waiting for you will be dropped.",
+    }
+  ),
+  barRow(
+    "what cannot be taken back",
+    { words: { ...OPENS, outside: "Claude" } },
+    {
+      selector: "ul + p",
+      message:
+        "What Claude reads leaves your Mac and can’t be taken back. Hiding can miss something.",
+    }
+  ),
+  barRow(
+    "what it switches on again",
+    { switches: { state: "known", tools: ["asking eido questions"] } },
+    {
+      selector: "ul + p",
+      message: "Switches on what you had off: asking eido questions.",
+    }
+  ),
+  barRow(
+    "still asking what it switches on again",
+    { switches: { state: "asking" }, held: true },
+    { selector: "ul + p", message: "Checking what this switches on…" }
+  ),
+  barRow(
+    "what it switches on again could not be asked",
+    { switches: { state: "failed", retry: () => undefined }, held: true },
+    {
+      selector: "ul + div",
+      message: "Couldn’t check what this switches on.Retry",
+    }
+  ),
+  barRow(
+    "signed out before that was answered",
+    { switches: { state: "expired" }, held: true },
+    { selector: "ul + div", message: "Your session ended.Sign in" }
   ),
   barRow(
     "refused",
@@ -282,7 +346,7 @@ describeStates("The bar", [
   ),
   barRow(
     "saved",
-    { words: [], notice: { role: "status", text: "It’s in force." } },
+    { words: undefined, notice: { role: "status", text: "It’s in force." } },
     { selector: "[role=status]", message: "It’s in force." }
   ),
 ])

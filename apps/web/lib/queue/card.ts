@@ -1,12 +1,16 @@
 import {
   validateIntent,
   type ConfirmFieldIntent,
-  type GateIntentHistory,
   type GateRejectReason,
 } from "@eido/schemas"
 import { mailAccountLabel } from "@/lib/connectors"
 import type { ChoiceSource } from "@/lib/queue/edit"
-import { DOMAIN_LABELS, recipientDomains } from "@/lib/queue/recipient-domains"
+import { foldList } from "@/lib/queue/fold"
+import {
+  DOMAIN_LABELS,
+  domainOf,
+  recipientDomains,
+} from "@/lib/queue/recipient-domains"
 import { describeKind, kindAction } from "@/lib/today"
 
 /** One file a payload carries, as it names it. */
@@ -25,6 +29,8 @@ export type CardField = {
   block?: boolean
   /** The same value as a list, one line each: people, checklist items, messages. */
   items?: readonly string[]
+  /** What stands beside each item, and in `value`: how eido counts an address's domain. */
+  notes?: readonly (string | undefined)[]
   /** The files it carries, one row each. */
   files?: readonly CardFile[]
   /** `value` is an id in this list: the card shows the name core gives it. */
@@ -41,6 +47,8 @@ export type CardView = {
   /** "Email · Send": the connector and the action. */
   heading: string
   title: string
+  /** The title of a card that names the document itself. */
+  short?: string
   fields: CardField[]
   /** The Things to-do the payload names by id. */
   todoId?: string
@@ -364,9 +372,6 @@ export function firstOf(value: unknown): string {
   return `${all[0] ?? ""}${more}`
 }
 
-/** Letters written right to left, which would pull the number after them out of place. */
-const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u
-
 /** The signed Contacts name of a text's recipient; undefined for any other kind or none. */
 function recipientName(kind: string, args: Args): string | undefined {
   const name = args["name"]
@@ -375,12 +380,17 @@ function recipientName(kind: string, args: Args): string | undefined {
     : undefined
 }
 
-/** "Sam Rivera (+15555550101)": a text goes to the handle, so the name never stands without it. */
-export function textRecipient(name: string | undefined, to: string): string {
-  if (name === undefined) return to
-  const shown = RIGHT_TO_LEFT.test(name) ? `\u2068${name}\u2069` : name
-  return `${shown} (${to})`
-}
+/**
+ * "Sam Rivera (+15555550101)": a text goes to the handle, so the name never stands without it. The
+ * name is isolated, so that one written right to left cannot move the number after it.
+ */
+export const textRecipient = (name: string | undefined, to: string): string =>
+  name === undefined ? to : `\u2068${name}\u2069 (${to})`
+
+/** Whether a text's conversation id says no more than its service and who it goes to. */
+const saysNoMore = ({ conversation, service, to }: Args): boolean =>
+  typeof to === "string" &&
+  [`any;-;${to}`, `${String(service)};-;${to}`].includes(String(conversation))
 
 const fileName = (args: Args): string =>
   plain(args["path"] ?? "")
@@ -393,22 +403,31 @@ function messages(args: Args): string {
   return count === 1 ? "1 message" : `${String(count)} messages`
 }
 
+const fieldName = (args: Args): string =>
+  plain(args["field"] ?? "a value").replace(/_/g, " ")
+
 function titleFor(kind: string, args: Args): string {
   const subject = typeof args["subject"] === "string" ? args["subject"] : ""
   const title = typeof args["title"] === "string" ? args["title"] : ""
-  const to = firstOf(args["to"])
+  // Copies counted, as the gate counts them for the row.
+  const to = firstOf(
+    [args["to"], args["cc"], args["bcc"]]
+      .flat()
+      .filter((one) => one !== undefined)
+  )
   switch (kind) {
     case "email.send":
-    case "email.draft":
       return to ? `Email to ${to}` : "Email"
+    case "email.draft":
+      return to ? `Draft to ${to}` : "Draft"
     case "email.reply":
       return to ? `Reply to ${to}` : "Reply"
     case "email.forward":
       return to ? `Forward to ${to}` : "Forward"
     case "messages.send":
       return to
-        ? `Message to ${textRecipient(recipientName(kind, args), to)}`
-        : "Message"
+        ? `Text to ${textRecipient(recipientName(kind, args), to)}`
+        : "Text"
     case "email.label":
       return `Label ${messages(args)}`
     case "email.archive":
@@ -442,11 +461,10 @@ function titleFor(kind: string, args: Args): string {
     case "things.cancel_todo":
     case "things.add_project":
       return title || kindAction(kind)
-    case "confirm.field": {
-      const doc = plain(args["documentTitle"] ?? "")
-      const field = plain(args["field"] ?? "a value").replace(/_/g, " ")
-      return doc === "" ? `Confirm ${field}` : `Confirm ${doc} ${field}`
-    }
+    case "confirm.field":
+      return ["Confirm", plain(args["documentTitle"] ?? ""), fieldName(args)]
+        .filter((part) => part !== "")
+        .join(" ")
     default:
       return subject || describeKind(kind)
   }
@@ -475,15 +493,54 @@ function accountField(kind: string, beside: Args): CardField[] {
   return value === "" ? [] : [{ label, value }]
 }
 
-/** Who an email goes to: how Eido counts their domains is shown right after these. */
+/** Who an email goes to: how eido counts their domains is shown with these. */
 const RECIPIENTS = ["to", "cc", "bcc"]
 
-/** One row for each domain an email from Claude goes to, with how Eido counts it. */
-const domainFields = (beside: Args): CardField[] =>
-  recipientDomains(beside["recipientDomains"]).map(({ domain, kind }) => ({
-    label: "Domain",
-    value: `${domain}: ${DOMAIN_LABELS[kind]}`,
-  }))
+/** How eido counts the domain of an address, when the payload says. */
+const kindOf = (address: string, beside: Args): string | undefined => {
+  const kind = recipientDomains(beside["recipientDomains"]).find(
+    ({ domain }) => domain === domainOf(address)
+  )?.kind
+  return kind === undefined ? undefined : DOMAIN_LABELS[kind]
+}
+
+const withNote = (item: string, note: string | undefined) =>
+  note === undefined ? item : `${item} · ${note}`
+
+/**
+ * One row for the domains an email from Claude goes to that stand beside none of the addresses in
+ * view, with how eido counts each. All of it stays in view, since the owner's answer becomes a
+ * rule; what makes an email wait comes first.
+ */
+function domainFields(
+  { args, beside }: Payload,
+  shown: readonly string[]
+): CardField[] {
+  const beheld = new Set(
+    shown
+      .flatMap((key) => {
+        const value = args[key]
+        const all = Array.isArray(value) ? value.map(plain) : []
+        return foldList(all)?.head ?? all
+      })
+      .map(domainOf)
+  )
+  const domains = recipientDomains(beside["recipientDomains"]).filter(
+    ({ domain }) => !beheld.has(domain)
+  )
+  const said = [
+    ...domains.filter(({ kind }) => kind !== "business"),
+    ...domains.filter(({ kind }) => kind === "business"),
+  ].map(({ domain, kind }) => `${domain}: ${DOMAIN_LABELS[kind]}`)
+  return said.length === 0
+    ? []
+    : [
+        {
+          label: said.length === 1 ? "Domain" : "Domains",
+          value: said.join(", "),
+        },
+      ]
+}
 
 /** What stands beside `args` that no other field says; what has no words here, under its own name. */
 export function otherFields(kind: string, beside: Args): CardField[] {
@@ -507,30 +564,25 @@ export function otherFields(kind: string, beside: Args): CardField[] {
   ]
 }
 
-/**
- * The card as a pure function of the stored payload text: a fixed title per kind and one labelled
- * field per part of the payload, the ones beside `args` included. Nothing is interpreted as markup
- * and nothing is left out but `NOT_SHOWN`, so what is shown is what is signed. A kind or a field
- * this version does not know is shown under the name the payload gives it.
- * Returns undefined when the payload cannot be read, so the card cannot be approved.
- */
-export function buildCard(
+/** One field per part of a payload, but for the arguments in `drawn`, which stand elsewhere. */
+function fieldsOf(
   kind: string,
-  payload: string,
-  now: Date = new Date()
-): CardView | undefined {
-  const parsed = parsePayload(payload)
-  if (parsed === undefined) return undefined
-  const { args, beside } = parsed
+  { args, beside }: Payload,
+  now: Date,
+  drawn: readonly string[] = []
+): CardField[] {
   const when = whenText(kind, args)
   // One line stands for the three.
   const inWhen = when === undefined ? [] : ["end", "allDay"]
   // The recipient's name is on its handle's row, so it has none of its own.
   const name = args["to"] === undefined ? undefined : recipientName(kind, args)
   const inTo = name === undefined ? [] : ["name"]
+  const inConversation =
+    kind === "messages.send" && saysNoMore(args) ? ["conversation"] : []
   const keys = Object.keys(args).filter(
     (key) =>
-      !Object.hasOwn(NOT_SHOWN, key) && ![...inWhen, ...inTo].includes(key)
+      !Object.hasOwn(NOT_SHOWN, key) &&
+      ![...inWhen, ...inTo, ...inConversation, ...drawn].includes(key)
   )
   keys.sort((a, b) => {
     const ia = ORDER.indexOf(a)
@@ -556,10 +608,17 @@ export function buildCard(
       LISTS.has(key) && Array.isArray(value) && value.length > 0
         ? value.map(labelsText)
         : undefined
+    const notes = RECIPIENTS.includes(key)
+      ? items?.map((address) => kindOf(address, beside))
+      : undefined
     return {
       label: labelFor(kind, key),
-      value: items?.join(", ") ?? fieldText(kind, key, args),
+      value:
+        items
+          ?.map((item, index) => withNote(item, notes?.[index]))
+          .join(", ") ?? fieldText(kind, key, args),
       ...(items === undefined ? {} : { items }),
+      ...(notes?.some((note) => note !== undefined) ? { notes } : {}),
       ...(BLOCK_FIELDS.has(key) ? { block: true } : {}),
       ...(source ? { source } : {}),
       ...(key === "id" && todoId !== undefined ? { todo: true } : {}),
@@ -567,65 +626,57 @@ export function buildCard(
       ...(key === "to" && name !== undefined ? { name } : {}),
     }
   }
+  const recipients = keys.filter((key) => RECIPIENTS.includes(key))
+  return [
+    ...recipients.map(field),
+    ...domainFields({ args, beside }, recipients),
+    ...accountField(kind, beside),
+    ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
+    ...otherFields(kind, beside),
+  ]
+}
+
+/** What a view with a form of its own, such as a reply, still has to list: all but `drawn`. */
+export function restOfFields(
+  kind: string,
+  payload: string,
+  drawn: readonly string[]
+): CardField[] {
+  const parsed = parsePayload(payload)
+  return parsed === undefined ? [] : fieldsOf(kind, parsed, new Date(), drawn)
+}
+
+/** "Gmail": the account a payload is carried out by; null when it names none. */
+export const accountIn = (kind: string, payload: string): string | null =>
+  accountField(kind, parsePayload(payload)?.beside ?? {})[0]?.value ?? null
+
+/**
+ * The card as a pure function of the stored payload text: a fixed title per kind and one labelled
+ * field per part of the payload, the ones beside `args` included. Nothing is interpreted as markup
+ * and nothing is left out but `NOT_SHOWN` and what another row says already, so what is shown is
+ * what is signed. A kind or a field this version does not know is shown under the name the payload
+ * gives it.
+ * Returns undefined when the payload cannot be read, so the card cannot be approved.
+ */
+export function buildCard(
+  kind: string,
+  payload: string,
+  now: Date = new Date()
+): CardView | undefined {
+  const parsed = parsePayload(payload)
+  if (parsed === undefined) return undefined
+  const { args } = parsed
+  const id = args["id"]
+  const todoId = isThings(kind) && typeof id === "string" ? id : undefined
   return {
     heading: describeKind(kind),
     title: titleFor(kind, args),
+    ...(kind === "confirm.field"
+      ? { short: `Confirm ${fieldName(args)}` }
+      : {}),
     ...(todoId === undefined ? {} : { todoId }),
-    fields: [
-      ...keys.filter((key) => RECIPIENTS.includes(key)).map(field),
-      ...domainFields(beside),
-      ...accountField(kind, beside),
-      ...keys.filter((key) => !RECIPIENTS.includes(key)).map(field),
-      ...otherFields(kind, beside),
-    ],
+    fields: fieldsOf(kind, parsed, now),
   }
-}
-
-export type HistoryRow = {
-  key: string
-  time: string
-  iso: string
-  change: string
-  actor: string
-  reason?: string
-}
-
-const ACTORS: Readonly<Record<string, string>> = {
-  "data-plane": "Agent",
-  policy: "Policy",
-  approver: "You",
-  executor: "Gate",
-  system: "System",
-}
-
-/**
- * Oldest first, as the gate sends it. An undo is an executed to executed entry. The entry that
- * created an edited intent carries the reason `edited`; `editedFrom` (the original's id, from
- * the pending list) names which intent it replaced.
- */
-export function historyRows(
-  history: GateIntentHistory,
-  formatTime: (iso: string) => string,
-  editedFrom?: string
-): HistoryRow[] {
-  return history.entries.map((entry, index) => {
-    const undo = entry.from === "executed" && entry.to === "executed"
-    const creation = entry.from === null && entry.reason === "edited"
-    const reason =
-      creation && editedFrom ? `edited from ${editedFrom}` : entry.reason
-    return {
-      key: `${entry.at}-${index}`,
-      time: formatTime(entry.at),
-      iso: entry.at,
-      change: undo
-        ? "undone"
-        : entry.from === null
-          ? entry.to
-          : `${entry.from} to ${entry.to}`,
-      actor: ACTORS[entry.actor] ?? entry.actor,
-      ...(reason ? { reason } : {}),
-    }
-  })
 }
 
 export const REJECT_REASONS: readonly {

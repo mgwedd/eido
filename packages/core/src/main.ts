@@ -19,16 +19,21 @@ import {
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
 import { AHEAD_TICK_INTERVAL_MS, createAhead } from "./access/ahead"
 import { createLook } from "./access/look"
+import { topicsIn } from "./access/rules"
 import type { AccessModel } from "./access/model"
 import { findPasswords } from "./access/passwords"
 import { tryAccess } from "./access/try"
+import type { UnaskedMail } from "./access/senders"
 import { createUnitReader } from "./access/units"
 import { assistantAsk } from "./assistant/ask"
 import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
 import { createProtonDriveSync } from "./connectors/proton-drive/sync"
-import { createMessagesSyncRuntime } from "./connectors/messages"
+import {
+  createMessagesChoice,
+  createMessagesSyncRuntime,
+} from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
 import {
   FILES_TICK_INTERVAL_MS,
@@ -111,6 +116,7 @@ import {
   storedSummary,
 } from "./conversation/index"
 import { DEFAULT_DIGEST_IDLE_TTL_MINUTES } from "./conversation/digest"
+import type { DigestFailures } from "./conversation/digest"
 import { createProfileStore, readDefaultEntityId } from "./profile/store"
 import type { ProfileStore } from "./profile/store"
 import { createAccessAuditor } from "./access-audit/index"
@@ -1629,8 +1635,12 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     ])
     return { queue, modelId, contextTokens: model.getContextTokens() }
   }
-  const accessItems = createUnitReader(db, () =>
-    ownerAddresses(db, ownAccounts())
+  let unaskedMail: UnaskedMail | undefined
+  const messagesChoice = createMessagesChoice(() => messagesTimer?.runNow())
+  const accessItems = createUnitReader(
+    db,
+    () => ownerAddresses(db, ownAccounts()),
+    () => unaskedMail
   )
   const ahead = createAhead({
     db,
@@ -1643,8 +1653,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     reader: accessItems,
     model: accessModel,
     opensArea: ahead.opensArea,
-    worthJudging: ahead.worthJudging,
-    terms: ahead.terms,
+    textsCurrent: messagesChoice.current,
+    words: ahead.words,
     wanted: ahead.want,
   })
   const passwordAbort = new AbortController()
@@ -1929,6 +1939,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
               conversation?.refreshIndex()
               onBatchCommitted()
             },
+            onChoice: messagesChoice.synced,
             log,
           }),
           MESSAGES_SYNC_INTERVAL_MS
@@ -2020,13 +2031,29 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   const assistantWork = startAssistantWork({
     client: createAssistantWorkClient({
       socketPath: config.gateSocket,
-      onAccess: ahead.learn,
+      onAccess: (access) => {
+        unaskedMail = access.unasked
+        messagesChoice.heard(access.messages)
+        ahead.learn(access)
+      },
     }),
     handle: async (job, signal) => {
       switch (job.kind) {
         case "reply_tracking":
-          return replyTracking(db, new Date())
+          return replyTracking(
+            db,
+            new Date(),
+            { party: job.party, layers: job.layers, ...ahead.words() },
+            {
+              threadOf: await look.thread(
+                topicsIn(job.layers, "email"),
+                signal
+              ),
+              read: accessItems.ofDocument,
+            }
+          )
         case "look":
+          ahead.learn({ layers: job.layers })
           return look.look(job, signal)
         case "look_texts":
           return look.texts(job, signal)
@@ -2041,11 +2068,12 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               question: job.question,
               party: job.party,
-              rules: { layers: job.layers, terms: ahead.terms() },
+              rules: { layers: job.layers, ...ahead.words() },
             },
             {
               db,
               reader: accessItems,
+              textsCurrent: messagesChoice.current,
               model: local,
               wanted: ahead.want,
               queue: local.queue,
@@ -2114,7 +2142,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             tryAccess(
               request,
               await accessModel(),
-              ahead.terms(),
+              ahead.words(),
               accessItems.senders,
               signal
             ),
@@ -2316,14 +2344,19 @@ export async function serveDataPlane(
             ...(collectionId === null ? {} : { collectionId }),
             ...turn,
           })
-          await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
-            role: "assistant",
-            text: result.answer,
-            at: new Date().toISOString(),
-            sources: result.citations.map((citation) => citation.tag),
-            ...(result.route === undefined ? {} : { route: result.route }),
-          })
+          // Refused, as any answer whose source went meanwhile is, when a text it cites was removed.
+          await conversation.appendTurn(
+            conversationId,
+            {
+              id: randomUUID(),
+              role: "assistant",
+              text: result.answer,
+              at: new Date().toISOString(),
+              sources: result.citations.map((citation) => citation.tag),
+              ...(result.route === undefined ? {} : { route: result.route }),
+            },
+            result.citations.map((citation) => citation.documentId)
+          )
           return result
         }
   // A voice turn keeps no conversation: each spoken question stands alone (ADR 0016).
@@ -2410,6 +2443,7 @@ export async function serveDataPlane(
           things: plane.things,
         })
   let sweeping = false
+  const digestFailures: DigestFailures = new Map()
   const sweep = async (): Promise<void> => {
     if (
       sweeping ||
@@ -2422,6 +2456,7 @@ export async function serveDataPlane(
       const result = await runDigestSweep(plane.conversation, {
         queue: await getQueue(),
         now: () => new Date(),
+        failures: digestFailures,
         config: {
           digestIdleTtlMinutes: config.conversationDigestIdleTtlMinutes,
         },
@@ -2460,7 +2495,6 @@ export async function serveDataPlane(
     fileFolders: plane.files,
     connectorAccounts: plane.connectorAccounts,
     connectorSyncStatus: plane.connectorSyncStatus,
-    sendFrom: config.protonUsername,
     ...(ask === undefined ? {} : { ask }),
     ...(voiceTurn === undefined ? {} : { voiceTurn }),
     ...(draftReply === undefined ? {} : { draftReply }),

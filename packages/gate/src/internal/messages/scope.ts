@@ -34,6 +34,16 @@ export function signedChoice(
   }
 }
 
+/**
+ * Names the choice in force, as each page of a sync names the one it was read under. Undefined when
+ * it does not verify. Core keeps no more than this of it, and gives a remote assistant a text only
+ * while its last whole sync ran under the same one.
+ */
+export function choiceInForce(db: DatabaseSync): string | undefined {
+  const choice = signedChoice(db)
+  return choice === undefined ? undefined : payloadHash(choice)
+}
+
 /** The reader's conversations now, kept for the reads of the next minute under this choice. */
 export async function listNow(
   reader: MessagesReader,

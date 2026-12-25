@@ -1,9 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { TOPIC_LINE, summaryMaker } from "./summary"
+import { TOPIC_LINE, hideKey, summaryMaker } from "./summary"
+import type { HiddenFrom, SummaryReader } from "./summary"
 import { topicKey } from "./topics"
-import type { AccessTopic } from "./topics"
+import type { AccessTopic, Sure } from "./topics"
 import { unitKey } from "./units"
 import type { AccessUnit } from "./units"
 
@@ -11,15 +12,19 @@ import type { AccessUnit } from "./units"
 // item's version and the topic's definition, so neither an older text nor an older definition is
 // ever answered for.
 
-type Unit = Pick<AccessUnit, "area" | "id" | "version" | "sources">
+type Unit = Pick<AccessUnit, "area" | "id" | "version" | "sources" | "ref">
+
+/** What `access_sources` calls the payment behind an item; any other item names its documents. */
+const paymentSource = (transaction: string): string =>
+  `transaction:${transaction}`
 
 /** How sure the model was of each of these topics, by topic id. One it lacks was not judged. */
 export function readTopics(
   db: DatabaseSync,
-  unit: Unit,
+  unit: Pick<Unit, "area" | "id" | "version">,
   topics: readonly AccessTopic[],
   modelId: string
-): Map<string, number> {
+): Map<string, Sure> {
   const stored = new Map(
     db
       .prepare(
@@ -27,9 +32,12 @@ export function readTopics(
          WHERE i.item = ? AND i.version = ?`
       )
       .all(unitKey(unit), unit.version)
-      .map((row) => [String(row["topic"]), Number(row["sure"])] as const)
+      .map(
+        ({ topic, sure }) =>
+          [String(topic), sure === null ? null : Number(sure)] as const
+      )
   )
-  const found = new Map<string, number>()
+  const found = new Map<string, Sure>()
   for (const topic of topics) {
     const sure = stored.get(topicKey(topic, modelId))
     if (sure !== undefined) found.set(topic.id, sure)
@@ -42,22 +50,30 @@ export interface StoredSummary {
   text: string
 }
 
-/** The longest summary made in at most `length` characters. */
+/** The longest summary made in at most `length` characters with exactly this hidden from it. */
 export function readSummary(
   db: DatabaseSync,
   unit: Unit,
   length: number,
+  hidden: HiddenFrom,
   modelId: string
 ): StoredSummary | undefined {
   const row = db
     .prepare(
       `SELECT s.cap, s.text FROM access_summaries s JOIN access_items i ON i.item = s.item
-       WHERE i.item = ? AND i.version = ? AND s.maker = ? AND s.cap <= ?
+       WHERE i.item = ? AND i.version = ? AND s.hide = ? AND s.maker = ? AND s.cap <= ?
          -- The line that says what a conversation is about is no summary.
          AND (s.cap = ? OR s.cap > ${String(TOPIC_LINE)})
        ORDER BY s.cap DESC LIMIT 1`
     )
-    .get(unitKey(unit), unit.version, summaryMaker(modelId), length, length)
+    .get(
+      unitKey(unit),
+      unit.version,
+      hideKey(hidden.hide),
+      summaryMaker(modelId, hidden),
+      length,
+      length
+    )
   return row === undefined
     ? undefined
     : { cap: Number(row["cap"]), text: String(row["text"]) }
@@ -81,9 +97,12 @@ function keep(
     )
     db.exec("SAVEPOINT access_cache")
     try {
-      const whole = unit.sources.every(
-        (sha256) => live.get(sha256) !== undefined
-      )
+      const whole =
+        unit.ref.kind === "transaction"
+          ? db
+              .prepare("SELECT 1 FROM transactions WHERE id = ?")
+              .get(unit.ref.transaction) !== undefined
+          : unit.sources.every((sha256) => live.get(sha256) !== undefined)
       if (whole) {
         db.prepare(
           "DELETE FROM access_items WHERE item = ? AND version <> ?"
@@ -97,7 +116,10 @@ function keep(
           "INSERT INTO access_sources (sha256, item) VALUES (?, ?)"
         )
         if (Number(changes) > 0)
-          for (const sha256 of unit.sources) source.run(sha256, item)
+          for (const from of unit.ref.kind === "transaction"
+            ? [paymentSource(unit.ref.transaction)]
+            : unit.sources)
+            source.run(from, item)
         save(item)
       }
       db.exec("RELEASE access_cache")
@@ -114,7 +136,7 @@ export function writeTopics(
   db: DatabaseSync,
   unit: Unit,
   topics: readonly AccessTopic[],
-  judged: ReadonlyMap<string, number>,
+  judged: ReadonlyMap<string, Sure>,
   modelId: string
 ): Promise<boolean> {
   return keep(db, unit, (item) => {
@@ -133,12 +155,57 @@ export function writeSummary(
   unit: Unit,
   cap: number,
   text: string,
+  hidden: HiddenFrom,
   modelId: string
 ): Promise<boolean> {
   return keep(db, unit, (item) => {
     db.prepare(
-      "INSERT OR REPLACE INTO access_summaries (item, cap, maker, text) VALUES (?, ?, ?, ?)"
-    ).run(item, cap, summaryMaker(modelId), text)
+      "INSERT OR REPLACE INTO access_summaries (item, cap, hide, maker, text) VALUES (?, ?, ?, ?, ?)"
+    ).run(item, cap, hideKey(hidden.hide), summaryMaker(modelId, hidden), text)
+  })
+}
+
+/** The items a summary is kept of: the version it was made from, and a document behind each. */
+export const summarized = (
+  db: DatabaseSync
+): { item: string; version: string; sha256: string }[] =>
+  db
+    .prepare(
+      `SELECT i.item, i.version, min(s.sha256) AS sha256
+       FROM access_items i JOIN access_sources s ON s.item = i.item
+       WHERE i.item IN (SELECT item FROM access_summaries) GROUP BY i.item`
+    )
+    .all()
+    .map((row) => ({
+      item: String(row["item"]),
+      version: String(row["version"]),
+      sha256: String(row["sha256"]),
+    }))
+
+/** Drops the summaries of an item that none of these readers may be given. */
+export async function dropSummaries(
+  db: DatabaseSync,
+  item: string,
+  readers: readonly SummaryReader[]
+): Promise<void> {
+  const closed = db
+    .prepare("SELECT cap, hide FROM access_summaries WHERE item = ?")
+    .all(item)
+    .map((row) => ({ cap: Number(row["cap"]), hide: String(row["hide"]) }))
+    .filter(
+      ({ cap, hide }) =>
+        !readers.some(
+          (reader) =>
+            (!reader.line || cap === TOPIC_LINE) &&
+            reader.hide.every((kind) => hide.split(" ").includes(kind))
+        )
+    )
+  if (closed.length === 0) return
+  await writeQueueFor(db).run(() => {
+    const drop = db.prepare(
+      "DELETE FROM access_summaries WHERE item = ? AND cap = ? AND hide = ?"
+    )
+    for (const { cap, hide } of closed) drop.run(item, cap, hide)
   })
 }
 

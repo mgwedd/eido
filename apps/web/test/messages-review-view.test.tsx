@@ -17,7 +17,6 @@ import {
   saveMessagesDraft,
 } from "@/lib/messages-draft"
 import {
-  challengeHex,
   data,
   many,
   now,
@@ -212,7 +211,7 @@ describe("reviewing", () => {
     expect(container.textContent).not.toContain("Sam Rivera")
     await click(button(/^Stays 1$/))
     expect(container.textContent).toContain(
-      "Sam Rivera+15555550101iMessage · Today 09:14"
+      "Sam Rivera+15555550101iMessage · Today 9:14 AM"
     )
   })
 
@@ -226,7 +225,7 @@ describe("reviewing", () => {
     expect(part("Opens")).toEqual([
       "Opens 3",
       "Trip planningAna Lima +15555550102, +15555550103iMessage · Yesterday",
-      "Sam Rivera+15555550105SMS · 3 Sep",
+      "Sam Rivera+15555550105SMS · Sep 3",
       "sample@example.invalidiMessage · No activity",
     ])
     expect(part("Closes")).toEqual([
@@ -288,12 +287,9 @@ describe("reviewing", () => {
     expect(container.textContent).toContain("1 chat is not in Messages now.")
   })
 
-  test("shows the challenge beside Sign", async () => {
+  test("says beside Sign that nothing changes before", async () => {
     gate(reviewable)
     await render()
-    expect(
-      container.querySelector('[data-region="messages-challenge"]')?.textContent
-    ).toBe(challengeHex(preparedFor(request).challenge))
     expect(status()).toBe("Nothing changes until you sign.")
   })
 
@@ -421,10 +417,20 @@ describe("a choice that opens no more", () => {
     expect(status()).toBe("No passkey is needed.")
   }, 30_000)
 
-  test("is signed after all when the gate says it opens something", async () => {
+  test("is signed after all when the gate says it opens something, next to what is in force now", async () => {
     const next = { conversations: ["chat-sam"] }
     await review(data.allowlist, next, apiError("opens_access", 409))
+    expect(part("Opens")).toBeUndefined()
+    // Another screen closed Sam meanwhile.
+    const calls = gate({
+      [LIST]: json({ ...data, allowlist: { conversations: [] } }),
+      [PREPARE]: json(preparedFor(next)),
+      [NARROW]: apiError("opens_access", 409),
+    })
     await click(button(/^Save$/))
+    await prepared()
+    expect(calls.map(({ url }) => url)).toEqual([NARROW, LIST, PREPARE])
+    expect(part("Opens")?.[0]).toBe("Opens 1")
     expect(button(/^Sign with passkey$/).disabled).toBe(false)
     expect(status()).toBe("Nothing changes until you sign.")
     expect(readMessagesDraft()).toEqual(next)
@@ -434,7 +440,7 @@ describe("a choice that opens no more", () => {
     const next = { conversations: ["chat-sam"] }
     await review(data.allowlist, next)
     await click(button(/^Save$/))
-    expect(alertText()).toContain("The gate did not answer. Nothing changed.")
+    expect(alertText()).toContain("No answer from your Mac. Nothing changed.")
     expect(readMessagesDraft()).toEqual(next)
   })
 })
@@ -445,7 +451,7 @@ describe("signing", () => {
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
-    expect(status()).toBe("Waiting for your passkey…")
+    expect(status()).toContain("Waiting for your passkey…")
     expect(button(/Waiting for/).disabled).toBe(true)
     expect(button(/Waiting for/).getAttribute("aria-busy")).toBe("true")
     await sign(approve)
@@ -465,8 +471,11 @@ describe("signing", () => {
     )
   })
 
-  test("a refused signature says nothing changed and offers to sign again", async () => {
-    gate({ ...reviewable, [COMPLETE]: apiError("already_decided", 409) })
+  test("a refused signature says nothing changed and prepares the choice again to sign", async () => {
+    const calls = gate({
+      ...reviewable,
+      [COMPLETE]: apiError("already_decided", 409),
+    })
     const { device, approve } = prompt()
     await render(device)
     await click(button(/Sign with/))
@@ -474,10 +483,17 @@ describe("signing", () => {
     await vi.waitFor(async () => {
       await act(settle)
       expect(alertText()).toBe(
-        "The passkey was not accepted Nothing changed. Sign again to apply the choice."
+        "The passkey was not accepted. Nothing changed. Sign again."
       )
     })
     expect(button(/Sign with/).disabled).toBe(false)
+    expect(calls.map(({ url }) => url)).toEqual([
+      LIST,
+      PREPARE,
+      COMPLETE,
+      LIST,
+      PREPARE,
+    ])
     expect(readMessagesDraft()).toEqual(pendingDraft)
   })
 

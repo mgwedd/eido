@@ -3,11 +3,11 @@
 import * as React from "react"
 import { Library } from "lucide-react"
 import { CollectionDetail } from "@/components/collection-detail"
+import { ReadProblem } from "@/components/day-section"
 import {
   CardFoot,
   LinkRow,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
   RowLink,
@@ -75,8 +75,8 @@ export function CollectionsView({
     return <LoadingRows label="Loading collections…" rows={3} />
   if (list.kind === "failed")
     return (
-      <LoadFailed
-        message="Couldn't load collections."
+      <ReadProblem
+        text="Couldn't load collections."
         onRetry={() => {
           setList({ kind: "loading" })
           setAttempt((count) => count + 1)
@@ -100,7 +100,7 @@ export function CollectionsView({
           <ListNote>
             {archived === null
               ? "This collection is not here."
-              : `${archived.name} archived. Its chats stay readable.`}
+              : `${archived.name} archived.`}
           </ListNote>
         ) : (
           <CollectionDetail
@@ -128,9 +128,7 @@ export function CollectionsView({
   if (collections.length === 0)
     return (
       <>
-        <ListNote>
-          No collections yet. Upload documents to put them in one.
-        </ListNote>
+        <ListNote>No collections yet.</ListNote>
         <CardFoot>
           <OpenButton kind="documents">Upload</OpenButton>
         </CardFoot>

@@ -1,18 +1,21 @@
 "use client"
 
-import { ServerOff, WifiOff } from "lucide-react"
+import { WifiOff } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
-import { ElevatedChip, useAdmin } from "@/components/admin-step-up"
+import { useAdmin } from "@/components/admin-step-up"
 import { ConnectionGraph } from "@/components/connection-graph"
 import { ConnectionPanel } from "@/components/connection-panel"
+import type { ConnectorActions } from "@/components/connector-sign-in"
+import { ReadProblem } from "@/components/day-section"
 import {
   NoticeLine,
-  type ConnectorActions,
+  UNREACHABLE,
+  UnlockedFor,
   type Notice,
-} from "@/components/connector-sign-in"
+} from "@/components/settings-parts"
 import { useOpenThing, type ThingSize } from "@/components/things/context"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
@@ -35,6 +38,7 @@ import {
   connectionsFrom,
   firstChosen,
   onConnectionsChanged,
+  countLine,
   shortList,
   type ConnectionsData,
 } from "@/lib/connections"
@@ -46,7 +50,7 @@ import {
   sessionNotice,
 } from "@/lib/connectors"
 import { loadDrive } from "@/lib/proton-drive"
-import { loadPass } from "@/lib/proton-pass"
+import { loadPass } from "@/lib/password-manager"
 import { loadFileRoots } from "@/lib/settings"
 import type { ThingParams } from "@/lib/things"
 
@@ -194,6 +198,11 @@ function askedFor(params: ThingParams): string | undefined {
   return params["google"] === "gmail-read" ? "gmail" : params["google"]
 }
 
+const FOLDERS_SAVED: Notice = {
+  role: "status",
+  text: "Allowed folders updated.",
+}
+
 /** What the connections look like in a state; no fetching here. */
 export function ConnectionsBody({
   state,
@@ -213,7 +222,7 @@ export function ConnectionsBody({
   asked?: string | undefined
   /** Shows this one connection and no graph. */
   only?: string | undefined
-  /** The day the Proton Pass token's expiry is measured from. */
+  /** The day the password manager token's expiry is measured from. */
   today: Date
   onRetry: () => void
 }) {
@@ -231,23 +240,14 @@ export function ConnectionsBody({
     )
   if (state.status !== "ready")
     return (
-      <div className="flex flex-col gap-3">
-        <p role="alert" className="flex items-center gap-2 text-sm">
-          {state.status === "unreachable" ? (
-            <ServerOff aria-hidden className="size-4 shrink-0" />
-          ) : null}
-          {state.status === "unreachable"
-            ? "The Mac did not answer, so the connections cannot be shown."
-            : "Could not read the connections from the gate."}
-        </p>
-        <Button
-          variant="outline"
-          className="min-h-11 self-start"
-          onClick={onRetry}
-        >
-          Try again
-        </Button>
-      </div>
+      <ReadProblem
+        text={
+          state.status === "unreachable"
+            ? UNREACHABLE
+            : "The connections could not be read."
+        }
+        onRetry={onRetry}
+      />
     )
 
   const { data } = state
@@ -280,7 +280,7 @@ export function ConnectionsBody({
         {only === undefined ? (
           <div className="flex flex-col gap-2">
             <p role="status" className="sr-only" data-slot="count">
-              {`${all.filter(({ mark }) => mark !== "none").length} of ${all.length} connected`}
+              {countLine(all)}
             </p>
             <ConnectionGraph
               connections={shown}
@@ -347,10 +347,14 @@ export function ConnectionsView({
   const [today] = React.useState(() => new Date())
   return (
     <>
-      {size === "full" ? <ElevatedChip /> : null}
+      {size === "full" ? <UnlockedFor /> : null}
       <ConnectionsBody
         state={state}
-        notice={notice ?? landing}
+        notice={
+          notice ??
+          landing ??
+          (params["saved"] === "folders" ? FOLDERS_SAVED : null)
+        }
         actions={actions}
         size={size}
         asked={askedFor(params)}

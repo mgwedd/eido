@@ -49,7 +49,10 @@ export type Log = Logger
 
 export function apiError(
   status: number,
-  code: Exclude<GateApiError, { rootId: string } | { reason: string }>["code"],
+  code: Exclude<
+    GateApiError,
+    { rootId: string } | { reason: string } | { notPutBack: unknown }
+  >["code"],
   message: string
 ): Reply {
   const body: GateApiError = { code, message }

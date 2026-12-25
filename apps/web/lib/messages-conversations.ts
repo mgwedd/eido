@@ -66,28 +66,14 @@ export async function loadConversations(
   }
 }
 
-const pad = (value: number) => String(value).padStart(2, "0")
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const
+const format = (options: Intl.DateTimeFormatOptions, date: Date): string =>
+  new Intl.DateTimeFormat(undefined, options).format(date)
 
 const startOfDay = (date: Date) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate())
 
 /**
- * "Today 09:14", "Yesterday", "Mon" within the last week, "3 Oct" within the year, else the
+ * "Today 9:14 AM", "Yesterday", "Mon" within the last week, "Oct 3" within the year, else the
  * year. The device's own time zone decides what day it is.
  */
 export function formatLastActivity(iso: string | null, now: Date): string {
@@ -97,11 +83,11 @@ export function formatLastActivity(iso: string | null, now: Date): string {
   const days = Math.round(
     (startOfDay(now).getTime() - startOfDay(at).getTime()) / 86_400_000
   )
-  if (days <= 0) return `Today ${pad(at.getHours())}:${pad(at.getMinutes())}`
+  if (days <= 0) return `Today ${format({ timeStyle: "short" }, at)}`
   if (days === 1) return "Yesterday"
-  if (days < 7) return WEEKDAYS[at.getDay()] ?? ""
+  if (days < 7) return format({ weekday: "short" }, at)
   if (at.getFullYear() === now.getFullYear())
-    return `${at.getDate()} ${MONTHS[at.getMonth()] ?? ""}`
+    return format({ month: "short", day: "numeric" }, at)
   return String(at.getFullYear())
 }
 
@@ -114,7 +100,7 @@ export type PreparedAllowlist = {
 /** A failed step: a session that expired (401), or what to show. */
 export type MessagesFailure =
   | { ok: false; expired: true }
-  | { ok: false; expired?: undefined; unreachable: boolean; message: string }
+  | { ok: false; expired?: undefined; message: string }
 
 export type PrepareOutcome =
   { ok: true; value: PreparedAllowlist } | MessagesFailure
@@ -127,23 +113,19 @@ export type SignOutcome =
   | MessagesFailure
 
 export const MESSAGES_FAILURES = {
-  unreachable: "Can't reach the gate on the host. Nothing was changed.",
-  unreadable: "The gate sent an unreadable answer. Nothing was changed.",
+  unreachable: "No answer from your Mac. Nothing changed.",
+  unreadable: "eido's answer could not be read. Nothing changed.",
   noAccess:
-    "The Messages reader has no Full Disk Access on the Mac. Nothing was changed.",
-  readerDown:
-    "Can't reach the Messages reader on the Mac. Nothing was changed.",
+    "The Messages reader has no Full Disk Access on the Mac. Nothing changed.",
+  readerDown: "Can't reach the Messages reader on the Mac. Nothing changed.",
   unknownConversation:
     "A conversation in the choice is no longer on this Mac. Go back and review again.",
-  mismatch:
-    "The list the gate prepared does not match the list asked for. Nothing was signed.",
-  cannotCheck:
-    "The gate can't check the signature right now. Nothing was changed.",
+  mismatch: "eido prepared another choice, so nothing was signed.",
+  cannotCheck: "eido can't check the signature right now. Nothing changed.",
 } as const
 
-const failure = (message: string, unreachable = false): MessagesFailure => ({
+const failure = (message: string): MessagesFailure => ({
   ok: false,
-  unreachable,
   message,
 })
 
@@ -166,7 +148,7 @@ async function post(
       signal,
     })
   } catch {
-    return { ok: false, outcome: failure(MESSAGES_FAILURES.unreachable, true) }
+    return { ok: false, outcome: failure(MESSAGES_FAILURES.unreachable) }
   }
   if (response.status === 401)
     return { ok: false, outcome: { ok: false, expired: true } }
@@ -180,7 +162,7 @@ async function post(
     return {
       ok: false,
       outcome: gateDown
-        ? failure(MESSAGES_FAILURES.unreachable, true)
+        ? failure(MESSAGES_FAILURES.unreachable)
         : failure(MESSAGES_FAILURES.unreadable),
     }
   }
@@ -241,7 +223,7 @@ export async function prepareAllowlist(
       if (code === "invalid_request")
         return failure(MESSAGES_FAILURES.unknownConversation)
       return status >= 500
-        ? failure(MESSAGES_FAILURES.readerDown, true)
+        ? failure(MESSAGES_FAILURES.readerDown)
         : failure(MESSAGES_FAILURES.unreadable)
     },
     signal

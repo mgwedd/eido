@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { OpenThingProvider } from "../components/things/context"
 import { ProfileView } from "../components/profile-view"
+import { connector } from "./fixtures/connections"
 import {
   calendarToRental,
   gmailAccount,
@@ -61,7 +62,13 @@ beforeEach(() => {
         },
         "GET /default-entity": { entityId: null },
         "GET /connectors/accounts": { accounts: [gmailAccount] },
-        "GET /connectors/send-from": { address: SEND_FROM },
+        "GET /api/gate/connector-settings": {
+          connectors: [
+            connector("gmail", { accountEmail: SEND_FROM }),
+            connector("proton-mail"),
+            connector("drive"),
+          ],
+        },
         "PATCH /profile": { profile: owner },
       }
       const body = served[key]
@@ -146,8 +153,51 @@ test("the assistant address has no control", async () => {
   const row = [...container.querySelectorAll("li")].find((li) =>
     li.textContent?.includes(SEND_FROM)
   )
-  expect(row?.textContent).toBe(`${SEND_FROM}Sends your email`)
+  expect(row?.textContent).toBe(`${SEND_FROM}Sends your email with Gmail`)
   expect(row?.querySelectorAll("input, textarea, button, a")).toHaveLength(0)
+  expect(container.textContent).toContain(
+    "Proton MailSends your email with Proton Mail"
+  )
+})
+
+test("a mail connection with a newer setup waiting leads to it", async () => {
+  overrides["GET /api/gate/connector-settings"] = () =>
+    Response.json({
+      connectors: [
+        connector("gmail", {
+          update: { manifestHash: "a".repeat(64), added: ["x"], removed: [] },
+        }),
+      ],
+    })
+  await render()
+  const row = [...container.querySelectorAll("li")].find((li) =>
+    li.textContent?.includes("Gmail waits for you before it can send")
+  )
+  expect(row?.querySelector("a")?.getAttribute("href")).toBe(
+    "/?open=connections"
+  )
+})
+
+test.each([
+  [
+    "none is connected",
+    () => Response.json({ connectors: [connector("drive")] }),
+    "No account sends your email",
+  ],
+  [
+    "the gate does not answer",
+    () => failing(),
+    "Could not check what sends your email",
+  ],
+])("when %s it says so and leads to Connections", async (_, answer, line) => {
+  overrides["GET /api/gate/connector-settings"] = answer
+  await render()
+  const row = [...container.querySelectorAll("li")].find((li) =>
+    li.textContent?.includes(line)
+  )
+  expect(row?.querySelector("a")?.getAttribute("href")).toBe(
+    "/?open=connections"
+  )
 })
 
 test("the page asks for no credential and has no working-hours control", async () => {
@@ -184,13 +234,16 @@ test("Sign out ends the gate session in passkey mode, not just the web cookie", 
   ])
 })
 
-test("Sign out follows the link when Auth0 is enabled", async () => {
+test("Sign out ends both sessions when Auth0 is enabled", async () => {
   vi.stubEnv("NEXT_PUBLIC_AUTH0_ENABLED", "true")
-  vi.stubGlobal("location", { href: "http://localhost:3000/profile" })
+  const location = { href: "http://localhost:3000/profile" }
+  vi.stubGlobal("location", location)
   await render()
-  const event = clickSignOut()
-  expect(event.defaultPrevented).toBe(false)
-  expect(calls.filter((c) => c.path === "/api/gate/auth/logout")).toEqual([])
+  expect(clickSignOut().defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(location.href).toBe("/auth/logout"))
+  expect(calls.filter((c) => c.path === "/api/gate/auth/logout")).toHaveLength(
+    1
+  )
 })
 
 test("a malformed email shows the message on the field and sends nothing", async () => {
@@ -338,7 +391,7 @@ test("a failed profile save says so and keeps the dialog open", async () => {
     [...document.body.querySelectorAll('[role="alert"]')].map(
       (a) => a.textContent
     )
-  ).toEqual(["Not saved. Retry."])
+  ).toEqual(["Not saved. Try again."])
   expect(byLabel("Save")).toBeDefined()
 })
 
@@ -421,7 +474,7 @@ test("a failed address removal says so", async () => {
   await render()
   await click(`Remove ${owner.addresses[1]?.address}`)
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Not saved. Retry."
+    "Not saved. Try again."
   )
 })
 
@@ -429,7 +482,7 @@ test("an unreachable store shows an alert and Retry loads again", async () => {
   overrides["GET /entities"] = () => failing()
   await render()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not reach the data store."
+    "Couldn't load your profile."
   )
   delete overrides["GET /entities"]
   const before = calls.length
@@ -489,7 +542,7 @@ test("a failed removal that is not a reference says to retry", async () => {
   await render()
   await click("Edit Rental")
   await click("Remove business")
-  expect(document.body.textContent).toContain("Not removed. Retry.")
+  expect(document.body.textContent).toContain("Not removed. Try again.")
 })
 
 test("an account on another entity is disabled and says which", async () => {
@@ -612,7 +665,7 @@ test("a refused save shows an error and keeps the old default", async () => {
   await chooseDefault("Rental")
   expect(
     container.querySelector('[data-slot="default-entity-error"]')?.textContent
-  ).toBe("Not saved. Retry.")
+  ).toBe("Not saved. Try again.")
   expect(shownDefault()).toBe("None")
 })
 

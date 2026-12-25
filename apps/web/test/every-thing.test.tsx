@@ -39,7 +39,6 @@ import {
   gmailAccount,
   gmailToPersonal,
   owner,
-  SEND_FROM,
 } from "./fixtures/profile"
 import { batchPrepared, batchQueue } from "./fixtures/queue-batch"
 import {
@@ -205,7 +204,6 @@ const ANSWERS: Answers = {
   },
   "/api/core/default-entity": { entityId: null },
   "/api/core/connectors/accounts": { accounts: [gmailAccount] },
-  "/api/core/connectors/send-from": { address: SEND_FROM },
   "/api/gate/admin/models": modelList,
   "/api/gate/admin/stack": stackAvailable(running),
   "/api/gate/inference/routes": routes,
@@ -281,11 +279,11 @@ const SHOWS: Readonly<
   document: { shows: "Slip 22 lease.pdf", params: { id: SHA } },
   collections: { shows: "Set 0" },
   money: { shows: "Corner Market" },
-  done: { shows: "wait for you", full: "The record is complete" },
+  done: { shows: "waiting for you", full: "The record is complete" },
   chats: { shows: "Main chat" },
   access: { shows: "Main dial" },
   connections: { shows: "of 10 connected" },
-  folders: { shows: "/Users/owner.example/Notes", full: "2 folders" },
+  folders: { shows: "/Users/owner.example/Notes", full: "Add folder" },
   "folders-review": { shows: "/Users/owner.example/Notes" },
   messages: {
     shows: "3 chats open · sends over iMessage and SMS",
@@ -300,7 +298,7 @@ const SHOWS: Readonly<
   look: { shows: "Dark" },
   health: { shows: "Core Running" },
   dev: { shows: "Web, gate and core are answering." },
-  recovery: { shows: "No one is trying to recover this eido" },
+  recovery: { shows: "No recovery is under way" },
 }
 /** Nothing on it failed to read or to draw, and every link on it leads to a thing. */
 function healthy(kind: ThingKind) {
@@ -398,12 +396,11 @@ describe("Messages, in the chat as it ships", slow, () => {
 /** What a card says stands where its rows end, and the thing that holds the rest. */
 const MORE: readonly [ThingKind, string][] = [
   ["waiting", "2 more"],
-  ["bills", "5 more"],
+  ["bills", "6 more"],
   ["replies", "6 more"],
   ["documents", "3 more"],
   ["collections", "3 more"],
   ["money", "3 more"],
-  ["done", "Every step"],
   ["connections", "2 more"],
   ["you", "Addresses and businesses"],
   ["model", "All models, routes and keys"],

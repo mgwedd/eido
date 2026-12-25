@@ -4,11 +4,11 @@ import * as React from "react"
 import Link from "next/link"
 import type { CoreApiTextsWaiting } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
+import { ReadProblem } from "@/components/day-section"
 import {
   BusinessFilter,
   CardFoot,
   ListNote,
-  LoadFailed,
   LoadingRows,
   OpenButton,
 } from "@/components/list-parts"
@@ -51,6 +51,8 @@ import { useCardKeys } from "@/hooks/use-card-keys"
 import { usePages } from "@/hooks/use-pages"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
+import { useSecondPressOver, useStillFirst } from "@/hooks/use-second-press"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadConnectors, type Connector } from "@/lib/connectors"
 import { loadLedgerObligations } from "@/lib/ledger"
 import {
@@ -221,12 +223,13 @@ export function RepliesView({
   const page = state.status === "ready" ? state.page : null
   const waiters = page?.rows ?? []
   const { asking = [], quiet: unasked = [] } = page?.extra.texts ?? {}
-  const replies = useReplies([...waiters, ...asking, ...unasked])
-  const closing = useClosing()
-  const clearing = useClearing(page?.extra.given ?? null, reload)
+  const changed = useWorkChanged(reload)
+  const replies = useReplies([...waiters, ...asking, ...unasked], changed)
+  const closing = useClosing(changed)
+  const clearing = useClearing(page?.extra.given ?? null, changed)
 
-  const isListed = ({ chat }: Line) =>
-    chat === undefined || !clearing.isCleared(chat)
+  const isListed = ({ text }: Line) =>
+    text === undefined || !clearing.isCleared(text.chat)
   /** One that is answered or done stays in the list until it is read again, and waits no more. */
   const stillWaits = (line: Line) => {
     const to = answerableOf(line)
@@ -266,6 +269,9 @@ export function RepliesView({
   const open =
     opens ??
     (full && loose === undefined ? (waiting[0] ?? quietWaiting[0]) : undefined)
+  const stillFirst = useStillFirst(
+    page === null ? undefined : (open?.key ?? null)
+  )
 
   const inThisSize = (line: Line) => full || !isSent(line)
   const listed = lines.filter(inThisSize)
@@ -274,10 +280,20 @@ export function RepliesView({
   const shownQuiet = cut(listedQuiet, open, full ? undefined : CARD_QUIET_ROWS)
   const hidden =
     listed.length + listedQuiet.length - shown.length - shownQuiet.length
+  const owing = page?.extra.owing.length ?? 0
+  /** What the card's button to the whole list says; null when there is no more to see there. */
+  const openWords =
+    [
+      ...(hidden > 0 ? [`${String(hidden)} more`] : []),
+      ...(owing > 0 ? [`${String(owing)} owed to you`] : []),
+    ].join(", ") ||
+    (listed.length + listedQuiet.length === 0 ? "All conversations" : null)
 
   /** What Clear can take: every text that waits. */
-  const texts = [...waiting, ...quietWaiting].flatMap(({ chat, ...line }) =>
-    chat === undefined ? [] : [{ ...line, chat, who: line.title }]
+  const texts = [...waiting, ...quietWaiting].flatMap(({ text, ...line }) =>
+    text === undefined
+      ? []
+      : [{ ...line, chat: text.chat, seen: text.seen, who: line.title }]
   )
   const chosenTexts = texts.filter(({ chat }) => chosen?.has(chat) === true)
   const choosing = chosen !== null && texts.length > 0
@@ -290,8 +306,8 @@ export function RepliesView({
     rowButtons()
       .find((button) => button.dataset["replyRow"] === key)
       ?.focus()
-  const finish = ({ key, closable, chat, title }: Line) => {
-    if (chat !== undefined) {
+  const finish = ({ key, closable, text, title }: Line) => {
+    if (text !== undefined) {
       // The row goes, so the keyboard goes on from the one next to it.
       const buttons = rowButtons()
       const at = buttons.findIndex(
@@ -299,7 +315,7 @@ export function RepliesView({
       )
       ;(buttons[at + 1] ?? buttons[at - 1])?.focus()
       if (open?.key === key) setOpened(null)
-      return clearing.clear([{ chat, who: title }])
+      return clearing.clear([{ ...text, who: title }])
     }
     if (closable === undefined) return
     // The row stays, says so and has Undo; what it had open is over.
@@ -327,11 +343,17 @@ export function RepliesView({
     began.current = choosing
   }, [choosing])
 
-  const keys = useCardKeys(root, "j k Escape d", (event) => {
+  /** The row in hand. One that closed gives the keyboard to the one after it, by itself. */
+  const [inHand, setInHand] = React.useState<{
+    key: string | undefined
+    wentTo: boolean
+  }>({ key: undefined, wentTo: false })
+  const mayFinish = useSecondPressOver(inHand.key ?? null, !inHand.wentTo)
+  const keyOf = (element: Element | null) =>
+    element?.closest<HTMLElement>("[data-reply-item]")?.dataset["replyItem"]
+  const keys = useCardKeys(root, "j k Escape m", (event) => {
     const buttons = rowButtons()
-    const key =
-      document.activeElement?.closest<HTMLElement>("[data-reply-item]")
-        ?.dataset["replyItem"]
+    const key = keyOf(document.activeElement)
     if (event.key === "j" || event.key === "k") {
       if (buttons.length === 0) return
       event.preventDefault()
@@ -339,7 +361,10 @@ export function RepliesView({
         (button) => button.dataset["replyRow"] === key
       )
       const to = at === -1 ? 0 : event.key === "j" ? at + 1 : at - 1
-      buttons[Math.min(Math.max(to, 0), buttons.length - 1)]?.focus()
+      const row = buttons[Math.min(Math.max(to, 0), buttons.length - 1)]
+      row?.focus()
+      // The owner went to this one, so it can be done at once.
+      setInHand({ key: row?.dataset["replyRow"], wentTo: true })
     } else if (event.key === "Escape" && choosing) {
       event.preventDefault()
       choose(null)
@@ -349,10 +374,11 @@ export function RepliesView({
       event.preventDefault()
       setOpened(null)
       focusRow(open.key)
-    } else if (event.key === "d" && !event.repeat) {
+    } else if (event.key === "m" && !event.repeat) {
       const line = all.find((candidate) => candidate.key === key)
-      if (line?.closable === undefined && line?.chat === undefined) return
+      if (line?.closable === undefined && line?.text === undefined) return
       event.preventDefault()
+      if (key !== inHand.key || !(inHand.wentTo || mayFinish)) return
       if (signing.offline) return
       if (
         line.closable === undefined ||
@@ -373,6 +399,7 @@ export function RepliesView({
         signing={signing}
         full={full}
         now={now}
+        cameUp={opened === null && !stillFirst}
         saving={
           line?.closable !== undefined &&
           closing.stateOf(line.closable).status === "saving"
@@ -380,7 +407,7 @@ export function RepliesView({
         onDone={
           line === undefined ||
           (line.closable === undefined
-            ? line.chat === undefined
+            ? line.text === undefined
             : closing.stateOf(line.closable).status === "done")
             ? undefined
             : () => finish(line)
@@ -393,6 +420,8 @@ export function RepliesView({
                 if (found !== undefined) setOpened({ key: found.key })
               }
         }
+        onChanged={changed}
+        onStale={reload}
         onSaid={(next) => {
           setSaid(next)
           reload()
@@ -402,7 +431,7 @@ export function RepliesView({
 
   const detail = (of: Line["detail"]) =>
     typeof of === "string" ? (
-      <bdi className="line-clamp-2 [overflow-wrap:anywhere]">{of}</bdi>
+      <bdi className="line-clamp-1 [overflow-wrap:anywhere]">{of}</bdi>
     ) : (
       <Gist {...of} />
     )
@@ -422,6 +451,7 @@ export function RepliesView({
         itemKey={line.key}
         title={line.title}
         detail={detail(line.detail)}
+        unread={line.unread === true}
         aside={word ?? line.aside}
         {...(line.channel === undefined ? {} : { channel: line.channel })}
         {...(phase === undefined || (isQuiet && phase.step === "write")
@@ -489,12 +519,15 @@ export function RepliesView({
   const total = page?.extra.given?.total ?? 0
   const given = page?.extra.given?.conversations.length ?? 0
   const quietId = React.useId()
-  const owing = page?.extra.owing.length ?? 0
   return (
     <div
       ref={root}
       {...keys}
       className="@container flex flex-col gap-3"
+      onFocus={({ target }) => {
+        const key = keyOf(target)
+        if (key !== inHand.key) setInHand({ key, wentTo: false })
+      }}
       onKeyDown={(event) => {
         // Out of the text and back to its row, before Escape means anything else.
         if (event.key !== "Escape" || !(event.target instanceof HTMLElement))
@@ -534,7 +567,7 @@ export function RepliesView({
       {state.status === "loading" ? (
         <LoadingRows label="Loading replies…" rows={full ? 6 : 3} />
       ) : page === null ? (
-        <LoadFailed message="Couldn't load your replies." onRetry={retry} />
+        <ReadProblem text="Couldn't load your replies." onRetry={retry} />
       ) : choosing ? (
         <>
           <ul aria-label="Texts to choose from" className="flex flex-col">
@@ -558,8 +591,8 @@ export function RepliesView({
         <>
           {paused === null ? null : <ListNote>{paused}</ListNote>}
           {page.extra.failed ? (
-            <LoadFailed
-              message="Couldn't load the texts that wait."
+            <ReadProblem
+              text="Couldn't load the texts that wait."
               onRetry={reload}
             />
           ) : null}
@@ -568,13 +601,14 @@ export function RepliesView({
               {detailOf({ group: "doc", doc: loose })}
             </OpenPane>
           )}
-          {listed.length === 0 && listedQuiet.length === 0 ? (
-            <ListNote>
-              {filtered
-                ? "No reply you owe matches."
-                : "Nobody is waiting to hear from you."}
-            </ListNote>
-          ) : null}
+          {listed.length > 0 || listedQuiet.length > 0 ? null : filtered ? (
+            <ListNote>No reply you owe matches.</ListNote>
+          ) : (
+            // The title says it.
+            <p role="status" className="sr-only">
+              {waitingTitle([])}
+            </p>
+          )}
           <div
             {...(full ? { "data-full": "" } : {})}
             className="flex flex-col @3xl:data-full:grid @3xl:data-full:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] @3xl:data-full:gap-x-6"
@@ -626,16 +660,13 @@ export function RepliesView({
               Only the newest messages are listed. Search for older ones.
             </ListNote>
           ) : null}
-          {!full && (hidden > 0 || owing > 0 || selectButton !== null) ? (
+          {!full && (openWords !== null || selectButton !== null) ? (
             <CardFoot>
-              {hidden > 0 || owing > 0 ? (
+              {openWords === null ? null : (
                 <OpenButton kind="replies" params={business ? { entity } : {}}>
-                  {[
-                    ...(hidden > 0 ? [`${String(hidden)} more`] : []),
-                    ...(owing > 0 ? [`${String(owing)} owed to you`] : []),
-                  ].join(", ")}
+                  {openWords}
                 </OpenButton>
-              ) : null}
+              )}
               {selectButton}
             </CardFoot>
           ) : null}

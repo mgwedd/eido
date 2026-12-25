@@ -1,10 +1,5 @@
 import { describe, expect, test, vi } from "vitest"
-import {
-  buildCard,
-  historyRows,
-  swipeOutcome,
-  swipeStyle,
-} from "../lib/queue/card"
+import { buildCard, swipeOutcome, swipeStyle } from "../lib/queue/card"
 
 describe("buildCard", () => {
   test("an email reply lists recipients first and the body as a block", () => {
@@ -33,6 +28,26 @@ describe("buildCard", () => {
       },
     ])
   })
+
+  test.each(["gmail", "proton-mail"])(
+    "invariant: an email from %s shows the exact subject and text that are signed",
+    (connector) => {
+      const subject = `Re: 50% =C3=A9 & <b> ${"and what is left to do ".repeat(6)}`
+      const body = `<b>Not</b> markup &amp; not =20\n\n  Caf\u00e9.\n${"x".repeat(5_000)}\n.\nEnd`
+      const to = ["ada@example.invalid"]
+      const payload = JSON.stringify({
+        kind: "email.send",
+        connector,
+        args: { to, subject, body },
+      })
+      expect(buildCard("email.send", payload)?.fields).toEqual(
+        expect.arrayContaining([
+          { label: "Subject", value: subject },
+          { label: "Message", value: body, block: true },
+        ])
+      )
+    }
+  )
 
   const account = (kind: string, top: Record<string, unknown>) =>
     buildCard(kind, JSON.stringify({ kind, args: { subject: "Hi" }, ...top }))
@@ -90,14 +105,27 @@ describe("buildCard", () => {
       })
     )
     expect(card?.heading).toBe("Messages · Send message")
-    expect(card?.title).toBe("Message to +15550100")
+    expect(card?.title).toBe("Text to +15550100")
     expect(card?.fields).toEqual([
       { label: "To", value: "+15550100" },
       { label: "Message", value: text, block: true },
       { label: "Service", value: "iMessage" },
-      { label: "Conversation", value: "iMessage;-;+15550100" },
     ])
   })
+
+  test.each([
+    ["SMS;-;+15550100", "another service"],
+    ["iMessage;-;+15550199", "another number"],
+    ["iMessage;+;chat7", "a group"],
+  ])(
+    "a text's conversation id is shown when it says more: %s",
+    (conversation) => {
+      expect(
+        text({ to: "+15550100", service: "iMessage", text: "Hi", conversation })
+          ?.fields
+      ).toContainEqual({ label: "Conversation", value: conversation })
+    }
+  )
 
   const text = (args: Record<string, unknown>) =>
     buildCard("messages.send", JSON.stringify({ kind: "messages.send", args }))
@@ -110,7 +138,7 @@ describe("buildCard", () => {
       text: "On my way.",
       name: "Sam Rivera",
     })
-    expect(card?.title).toBe("Message to Sam Rivera (+15555550101)")
+    expect(card?.title).toBe("Text to \u2068Sam Rivera\u2069 (+15555550101)")
     expect(card?.fields[0]).toEqual({
       label: "To",
       value: "+15555550101",
@@ -118,20 +146,23 @@ describe("buildCard", () => {
     })
     expect(card?.fields.map((f) => f.label)).toEqual([
       "To",
-      "Conversation",
       "Service",
       "Message",
     ])
   })
 
-  test("a right-to-left name cannot move the number after it", () => {
-    expect(text({ to: "+15555550101", name: "דנה" })?.title).toBe(
-      "Message to \u2068דנה\u2069 (+15555550101)"
-    )
-  })
+  // Adlam is written right to left as well, and stands outside the ranges of Hebrew and Arabic.
+  test.each(["דנה", "\u{1e900}\u{1e901}"])(
+    "a right-to-left name cannot move the number after it: %s",
+    (name) => {
+      expect(text({ to: "+15555550101", name })?.title).toBe(
+        `Text to \u2068${name}\u2069 (+15555550101)`
+      )
+    }
+  )
 
   test("a name without a handle, or on another kind, stays an argument of its own", () => {
-    expect(text({ name: "Sam Rivera" })?.title).toBe("Message")
+    expect(text({ name: "Sam Rivera" })?.title).toBe("Text")
     expect(text({ name: "Sam Rivera" })?.fields).toEqual([
       { label: "name", value: "Sam Rivera" },
     ])
@@ -417,88 +448,6 @@ describe("readable values", () => {
   })
 })
 
-describe("historyRows", () => {
-  test("keeps the gate's order and names an undo", () => {
-    const rows = historyRows(
-      {
-        intentId: "i",
-        entries: [
-          {
-            at: "2026-10-01T10:00:00.000Z",
-            from: null,
-            to: "proposed",
-            actor: "data-plane",
-          },
-          {
-            at: "2026-10-01T11:00:00.000Z",
-            from: "executed",
-            to: "executed",
-            actor: "approver",
-            reason: "undone",
-          },
-        ],
-      },
-      (iso) => `t:${iso}`
-    )
-    expect(rows.map((r) => [r.change, r.actor])).toEqual([
-      ["proposed", "Agent"],
-      ["undone", "You"],
-    ])
-    expect(rows[1]?.reason).toBe("undone")
-  })
-})
-
-describe("historyRows edited from", () => {
-  const entries = [
-    {
-      at: "2026-10-01T10:00:00.000Z",
-      from: null,
-      to: "proposed",
-      actor: "approver",
-      reason: "edited",
-    },
-    {
-      at: "2026-10-01T10:00:01.000Z",
-      from: "proposed",
-      to: "pending",
-      actor: "policy",
-    },
-  ] as const
-  const history = { intentId: "new", entries: [...entries] }
-  const format = (iso: string) => iso
-
-  test("the creating entry names the original intent", () => {
-    const rows = historyRows(history, format, "orig-1")
-    expect(rows.map((r) => r.reason)).toEqual(["edited from orig-1", undefined])
-  })
-
-  test("without an original id the gate's reason shows unchanged", () => {
-    expect(historyRows(history, format)[0]?.reason).toBe("edited")
-  })
-
-  test("the original's own rejected-as-edited entry keeps its reason", () => {
-    const original = {
-      intentId: "orig-1",
-      entries: [
-        {
-          at: "2026-10-01T09:00:00.000Z",
-          from: "pending",
-          to: "rejected",
-          actor: "approver",
-          reason: "edited",
-        },
-      ],
-    } as const
-    expect(
-      historyRows(
-        { ...original, entries: [...original.entries] },
-        format,
-        "x"
-      )[0]?.reason
-    ).toBe("edited")
-  })
-})
-
 describe("swipeStyle", () => {
   test.each([
     [0, false, false, { transition: "transform 200ms" }],
@@ -539,7 +488,8 @@ describe("card titles", () => {
   const cases: [string, Record<string, unknown>, string][] = [
     ["email.send", { to: ["a@x.invalid"] }, "Email to a@x.invalid"],
     ["email.send", {}, "Email"],
-    ["email.draft", { to: ["a@x.invalid"] }, "Email to a@x.invalid"],
+    ["email.draft", { to: ["a@x.invalid"] }, "Draft to a@x.invalid"],
+    ["email.draft", {}, "Draft"],
     ["email.reply", {}, "Reply"],
     ["email.forward", { to: ["a@x.invalid"] }, "Forward to a@x.invalid"],
     ["email.forward", {}, "Forward"],
@@ -548,6 +498,13 @@ describe("card titles", () => {
       { to: ["a@x.invalid", "b@x.invalid", "c@x.invalid"] },
       "Email to a@x.invalid and 2 more",
     ],
+    // Copies counted, as in the row over the card.
+    [
+      "email.reply",
+      { to: ["a@x.invalid"], cc: ["b@x.invalid"], bcc: ["c@x.invalid"] },
+      "Reply to a@x.invalid and 2 more",
+    ],
+    ["email.draft", { cc: ["b@x.invalid"] }, "Draft to b@x.invalid"],
     ["email.label", { messageIds: ["1"] }, "Label 1 message"],
     ["email.archive", { messageIds: ["1", "2"] }, "Archive 2 messages"],
     [
@@ -602,7 +559,7 @@ describe("card titles", () => {
   })
 })
 
-test("each domain an email goes to is named beside its recipients, with how Eido counts it", () => {
+test("each domain an email goes to is named beside its recipients, with how eido counts it", () => {
   const view = buildCard(
     "email.send",
     JSON.stringify({
@@ -618,11 +575,37 @@ test("each domain an email goes to is named beside its recipients, with how Eido
     })
   )
   expect(view?.fields.map(({ label, value }) => [label, value])).toEqual([
-    ["To", "ada@example.com"],
-    ["Domain", "example.com: Business"],
-    ["Domain", "gmail.com: Personal"],
-    ["Domain", "example.org: Personal"],
+    ["To", "ada@example.com · Business"],
+    // Every domain that stands beside no address is still in view.
+    ["Domains", "gmail.com: Personal, example.org: Personal"],
     ["From", "owner@example.invalid (Gmail)"],
+    ["Subject", "Hi"],
+    ["Message", "Hello"],
+  ])
+})
+
+test("a domain whose addresses are folded away keeps a row of its own, what makes it wait first", () => {
+  const to = Array.from({ length: 6 }, (_, n) => `p${String(n)}@example.com`)
+  const fields = (rest: object) =>
+    buildCard(
+      "email.send",
+      JSON.stringify({
+        kind: "email.send",
+        recipientDomains: [
+          { domain: "example.com", kind: "business" },
+          { domain: "gmail.com", kind: "provider" },
+        ],
+        args: { subject: "Hi", body: "Hello", ...rest },
+      })
+    )?.fields.map(({ label, value }) => [label, value])
+  expect(fields({ to: [...to, "kai@gmail.com"] })?.[1]).toEqual([
+    "Domain",
+    "gmail.com: Personal",
+  ])
+  // Written another way it is the same domain; the kind stands beside each address.
+  expect(fields({ to: ["a@Example.com"], cc: ["kai@gmail.com"] })).toEqual([
+    ["To", "a@Example.com · Business"],
+    ["Cc", "kai@gmail.com · Personal"],
     ["Subject", "Hi"],
     ["Message", "Hello"],
   ])

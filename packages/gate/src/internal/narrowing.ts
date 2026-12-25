@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
-import { append, verifyChain } from "./audit"
+import { append, chainHolds } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
+import { supersedePrepared } from "./control-approvals"
 import { captureNarrowing } from "./control-checkpoint"
 
 // What the owner closed since they last signed a setting (ADR 0023). Opening access takes the
@@ -40,7 +41,8 @@ export function latestSignature(
 
 /**
  * Stores `value` as what is left of a setting. The caller holds a `narrowing` control transaction
- * and has checked that the value opens nothing against what is in force.
+ * and has checked that the value opens nothing against what is in force. An approval prepared
+ * before was a change to what was in force then, so the owner has to be asked again.
  */
 export function storeNarrowing(
   db: DatabaseSync,
@@ -59,6 +61,7 @@ export function storeNarrowing(
     `INSERT INTO control_narrowed (target, payload_json, payload_hash, base_approval_id, audit_seq) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(target) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, base_approval_id = excluded.base_approval_id, audit_seq = excluded.audit_seq`
   ).run(target, canonicalize(value), hash, base ?? null, seq)
+  supersedePrepared(db, "policy.set", target)
   captureNarrowing(db, {
     target,
     payloadHash: hash,
@@ -99,7 +102,7 @@ export function storedNarrowing(db: DatabaseSync, target: string): unknown {
     canonicalize(value) !== text ||
     hash !== row["payload_hash"] ||
     written["detail_hash"] !== detail(hash, signed?.id) ||
-    !verifyChain(db).ok
+    !chainHolds(db)
   )
     throw new NarrowingUnverified(target)
   return value

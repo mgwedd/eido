@@ -6,10 +6,10 @@ import * as React from "react"
 import { Button } from "@eido/ui/components/button"
 import { Switch } from "@eido/ui/components/switch"
 import { useAdmin } from "@/components/admin-step-up"
+import { ReadProblem } from "@/components/day-section"
 import {
   Group,
   LoadingRows,
-  LoadProblem,
   OpenFull,
   SupervisorDown,
   UnlockedFor,
@@ -22,6 +22,7 @@ import {
 } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
 import { useServerFacts } from "@/components/things/server-facts"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import {
@@ -222,7 +223,8 @@ const CHECK_WORD = {
   ok: "OK",
 } as const satisfies Record<StackCheck["status"], string>
 
-function CheckRow({ check }: { check: StackCheck }) {
+/** One check. How to fix it, often a command to run on the Mac, is for full size. */
+function CheckRow({ check, size }: { check: StackCheck; size: ThingSize }) {
   return (
     <li>
       <ThingRow
@@ -233,7 +235,7 @@ function CheckRow({ check }: { check: StackCheck }) {
             {check.summary}
           </>
         }
-        detail={check.fix?.text}
+        detail={size === "full" ? check.fix?.text : undefined}
       />
     </li>
   )
@@ -246,7 +248,7 @@ function Checks({ checks }: { checks: ChecksState }) {
   const { issues, ok } = splitChecks(checks.checks)
   const shown = open || issues.length === 0
   const row = (check: StackCheck) => (
-    <CheckRow key={`${check.id}: ${check.summary}`} check={check} />
+    <CheckRow key={`${check.id}: ${check.summary}`} check={check} size="full" />
   )
   return (
     <>
@@ -333,7 +335,7 @@ const unread = (load: SectionLoad<unknown> | null): string | null =>
     : load.status === "ready"
       ? null
       : load.status === "offline"
-        ? "Can't reach the gate to check"
+        ? "No answer from your Mac"
         : "Could not be checked"
 
 function backupLine(load: RecordState["backup"]): {
@@ -391,11 +393,7 @@ function RecordRows({
                     ? unread(record.chain)
                     : chainSummary(chain)}
               </span>
-              {why === null ? null : (
-                <span role="alert" className="block text-destructive">
-                  {why}
-                </span>
-              )}
+              {why === null ? null : <ProblemLine>{why}</ProblemLine>}
             </>
           }
         >
@@ -542,13 +540,10 @@ function StatusBody({
   if (state.status === "loading")
     return <LoadingRows label="Checking how eido is…" count={5} />
   if (state.status === "unreachable")
-    return <LoadProblem message={UNREACHABLE} onRetry={onRetry} />
+    return <ReadProblem text={UNREACHABLE} onRetry={onRetry} />
   if (state.status === "error")
     return (
-      <LoadProblem
-        message="Could not read how eido is from the gate."
-        onRetry={onRetry}
-      />
+      <ReadProblem text="eido's state could not be read." onRetry={onRetry} />
     )
   const parts =
     state.status === "ready" ? (
@@ -556,11 +551,7 @@ function StatusBody({
     ) : (
       <SupervisorDown />
     )
-  const problem = notice ? (
-    <p role="alert" className="text-sm text-destructive">
-      {notice}
-    </p>
-  ) : null
+  const problem = notice ? <ProblemLine>{notice}</ProblemLine> : null
   const recordRows = (
     <RecordRows record={record} checking={checking} onCheck={onCheck} />
   )
@@ -577,7 +568,11 @@ function StatusBody({
         <ThingRows>
           {recordRows}
           {issues.slice(0, CARD_ISSUES).map((check) => (
-            <CheckRow key={`${check.id}: ${check.summary}`} check={check} />
+            <CheckRow
+              key={`${check.id}: ${check.summary}`}
+              check={check}
+              size="card"
+            />
           ))}
         </ThingRows>
         <OpenFull kind="health">

@@ -15,15 +15,13 @@ import { firstRules } from "../access/first-rules"
 import { batchEligible } from "../batch-kinds"
 import { confirmStored } from "../decisions/places"
 import {
+  decidePending,
   editIntent,
   expireAllClosed,
   pendingIntents,
+  propose as proposeIntent,
   transition,
 } from "../intents"
-import {
-  prepareMessagesAllowlist,
-  setMessagesAllowlist,
-} from "../messages/allowlist"
 import {
   CHAT_A,
   CHAT_B,
@@ -33,7 +31,6 @@ import {
 } from "../messages/fake-messages-reader.test-support"
 import type { FakeReaderAnswers } from "../messages/fake-messages-reader.test-support"
 import {
-  controlAuthorization,
   loggedText,
   passkeyApprover,
   setup,
@@ -41,9 +38,10 @@ import {
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { createAssistantServer } from "./mcp"
-import { contextOf, workOf } from "./rules.test-support"
+import { contextOf, openConversations, workOf } from "./rules.test-support"
 import { TEXT_PER_HOUR } from "./text"
 import { offeredTools } from "./tools"
+import { NOT_FOR_YOU } from "./types"
 import { WorkUnavailable } from "./work"
 import type { WorkJob } from "./work"
 
@@ -91,6 +89,7 @@ const BEA_ONLY: Partial<GateAccessRules> = {
 
 const fact = (id: string, addresses: string[], over = {}): Target["item"] => ({
   id,
+  version: "v1",
   addresses,
   senderKinds: ["written"],
   matches: { topics: [], unjudged: [] },
@@ -141,12 +140,7 @@ function made(
   current = s
   const { db } = s
   signedAccess(db, rules)
-  const known = new Set(CONVERSATIONS.map(({ guid }) => guid))
-  setMessagesAllowlist(
-    db,
-    open,
-    controlAuthorization(db, prepareMessagesAllowlist(db, open, known))
-  )
+  openConversations(db, open)
   const jobs: WorkJob[] = []
   const reader =
     answers === null
@@ -189,7 +183,8 @@ function made(
   })
   const server = createAssistantServer(
     {
-      offers: () => offeredTools(db, ["texts", "look", "proposals"], context),
+      offers: () =>
+        offeredTools(db, ["status", "texts", "look", "proposals"], context),
       context: () => context,
     },
     () => state.now
@@ -219,7 +214,7 @@ function made(
     state,
     call,
     offered: () =>
-      offeredTools(db, ["texts", "look", "proposals"], context).map(
+      offeredTools(db, ["status", "texts", "look", "proposals"], context).map(
         ({ tool }) => tool.name
       ),
     propose: (item: string, text = TEXT) =>
@@ -313,7 +308,13 @@ describe("propose_text", () => {
     await propose(ITEM_B)
     const [card] = stored()
     expect(card).toMatchObject({ tier: "approval", state: "pending" })
-    expect(confirmStored("messages.send", null)).toBe("passkey")
+    expect(
+      confirmStored({
+        kind: "messages.send",
+        injection_reasons_json: null,
+        edited_from: null,
+      })
+    ).toBe("passkey")
     expect(batchEligible("messages.send", null)).toBe(false)
     expect(
       db.prepare("SELECT count(*) AS n FROM execution_attempts").get()?.["n"]
@@ -452,7 +453,8 @@ describe("propose_text", () => {
       ITEM_A
     )
     expect(refusals.length).toBeGreaterThan(12)
-    for (const [why, text] of refusals) expect(text, why).toBe(refusals[0]?.[1])
+    for (const [why, text] of refusals)
+      expect(text, why).toBe(NOT_FOR_YOU.message)
   })
 
   it("invariant: a core that lies about who it goes to gets no further than a person the rules let it text", async () => {
@@ -465,6 +467,10 @@ describe("propose_text", () => {
       ["a stranger, in the conversation with Bea", { to: STRANGER }],
       ["Bea, in the conversation with Ada", { conversation: CHAT_A }],
       ["Bea, in a group", { conversation: CHAT_C }],
+      [
+        "somebody else than who the item is with",
+        { to: ADA, conversation: CHAT_A, item: fact(ITEM_B, [BEA]) },
+      ],
       ["a conversation nobody has", { conversation: "SMS;-;+15555550199" }],
       ["another item", { item: fact(ITEM_A, [BEA]) }],
     ] as [string, Partial<Target>][]) {
@@ -630,13 +636,187 @@ describe("propose_text", () => {
     expect(stored()).toEqual([])
   })
 
-  it("takes ten an hour", async () => {
-    const { propose, stored } = made(BEA_ONLY)
+  it("takes ten an hour, and lets ten wait at once", async () => {
+    const { propose, stored, state, db } = made(BEA_ONLY)
     for (let i = 0; i < TEXT_PER_HOUR; i++)
       await propose(ITEM_B, `n ${String(i)}`)
     expect(said(await propose(ITEM_B, "one more"))).toContain("Too many")
     expect(stored()).toHaveLength(TEXT_PER_HOUR)
+    state.now += 2 * HOUR
+    const full = said(await propose(ITEM_B, "one more"))
+    expect(full).toContain("10 texts you proposed already wait for the owner")
+    // It says the same whoever the item is with, and one that waits is still answered with.
+    expect(said(await propose(ITEM_B, "another"))).toBe(full)
+    expect(
+      (await propose(ITEM_B, "n 4")).result?.structuredContent
+    ).toMatchObject({ proposalId: stored()[4]?.id, duplicate: true })
+    expect(stored()).toHaveLength(10)
+    decidePending(db, stored()[0]?.id ?? "", "rejected", "approver", {})
+    expect(
+      (await propose(ITEM_B, "one more")).result?.structuredContent
+    ).toMatchObject({ state: "pending" })
   })
+
+  it("invariant: makes a proposal of its own for each item, so that none tells that two are with one person", async () => {
+    const again = "e".repeat(64)
+    const both = {
+      ...TARGETS,
+      [again]: { ...(TARGETS[ITEM_B] as Target), item: fact(again, [BEA]) },
+    }
+    const { propose, stored, db } = made(BEA_ONLY, { targets: both })
+    const value = async (item: string) =>
+      (await propose(item)).result?.structuredContent ?? {}
+    const first = await value(ITEM_B)
+    const second = await value(again)
+    expect(second).toEqual({ ...first, proposalId: stored()[1]?.id })
+    expect(stored()).toHaveLength(2)
+    expect(await value(again)).toMatchObject({
+      proposalId: second["proposalId"],
+      duplicate: true,
+    })
+    // Nor once one of them went, or was turned down.
+    const [one = "", two = ""] = stored().map(({ id }) => id)
+    decidePending(db, two, "rejected", "approver", {})
+    passkeyApprover(db)(one)
+    transition(db, one, "executed", "executor")
+    const third = made(BEA_ONLY, {
+      targets: {
+        ...both,
+        [ITEM_GROUP]: {
+          ...(both[again] as Target),
+          item: fact(ITEM_GROUP, [BEA]),
+        },
+      },
+    })
+    await third.propose(ITEM_B)
+    const [sent = ""] = third.stored().map(({ id }) => id)
+    passkeyApprover(third.db)(sent)
+    transition(third.db, sent, "executed", "executor")
+    for (const item of [again, ITEM_GROUP]) {
+      const reply = (await third.propose(item)).result?.structuredContent
+      expect(reply, item).not.toHaveProperty("duplicate")
+      expect(reply, item).toMatchObject({ state: "pending" })
+    }
+    const turned = third.stored().at(-1)?.id ?? ""
+    decidePending(third.db, turned, "rejected", "approver", {})
+    // The same words wait for `again`, and that is all it says there.
+    expect(
+      (await third.propose(again)).result?.structuredContent
+    ).toMatchObject({ duplicate: true })
+  })
+
+  it("refuses for a day the words the owner turned down or changed for that item", async () => {
+    const { propose, stored, state, db, s } = made(BEA_ONLY)
+    await propose(ITEM_B)
+    decidePending(db, stored()[0]?.id ?? "", "rejected", "approver", {})
+    for (const text of [TEXT, `  ${TEXT.toUpperCase()}`]) {
+      const reply = await propose(ITEM_B, text)
+      expect(reply.result?.isError).toBe(true)
+      expect(said(reply)).toContain("turned down or changed this same text")
+    }
+    expect(stored()).toHaveLength(1)
+    await propose(ITEM_B, "At eleven, then?")
+    const [, card] = stored()
+    if (card === undefined) throw new Error("no card")
+    editIntent(
+      db,
+      s.policy,
+      card.id,
+      { kind: "messages.send", args: { ...card.args, text: "At noon?" } },
+      "approver"
+    )
+    expect(said(await propose(ITEM_B, "At eleven, then?"))).toContain(
+      "turned down or changed"
+    )
+    // The owner's own words read as any others, so that no guess at them can be checked.
+    decidePending(db, stored().at(-1)?.id ?? "", "rejected", "approver", {})
+    expect(
+      (await propose(ITEM_B, "At noon?")).result?.structuredContent
+    ).not.toHaveProperty("duplicate")
+    expect(pendingIntents(db)).toHaveLength(1)
+    // What eido let go of by itself is not the owner's no.
+    await propose(ITEM_B, "Third")
+    transition(db, stored().at(-1)?.id ?? "", "rejected", "system", "closed")
+    expect(
+      (await propose(ITEM_B, "Third")).result?.structuredContent
+    ).toMatchObject({ state: "pending" })
+    state.now += 25 * HOUR
+    expect((await propose(ITEM_B)).result?.structuredContent).toMatchObject({
+      state: "pending",
+    })
+  })
+
+  it("invariant: says of a text that did not go only that, and never why", async () => {
+    const { propose, stored, db, call } = made(BEA_ONLY)
+    const status = async (id: string) =>
+      (
+        (await call("proposal_status", { proposalIds: [id] })).result
+          ?.structuredContent?.["proposals"] as Record<string, unknown>[]
+      )[0]
+    const ended: Record<string, unknown>[] = []
+    for (const [i, end] of (
+      [
+        (id) => decidePending(db, id, "rejected", "approver", {}),
+        (id) =>
+          decidePending(db, id, "rejected", "approver", { reason: "wrong" }),
+        (id) => transition(db, id, "rejected", "system", "closed"),
+      ] as ((id: string) => unknown)[]
+    ).entries()) {
+      await propose(ITEM_B, `n ${String(i)}`)
+      const id = stored().at(-1)?.id ?? ""
+      end(id)
+      const { proposalId, ...rest } = (await status(id)) ?? {}
+      expect(proposalId).toBe(id)
+      ended.push(rest)
+    }
+    expect(ended).toEqual(ended.map(() => ({ state: "rejected" })))
+    for (const reason of [
+      "conversation_not_allowed",
+      "participants_changed",
+      "messages_unavailable",
+    ]) {
+      await propose(ITEM_B, reason)
+      const id = stored().at(-1)?.id ?? ""
+      passkeyApprover(db)(id)
+      transition(db, id, "failed", "executor", reason)
+      expect(await status(id)).toEqual({ proposalId: id, state: "failed" })
+    }
+  })
+
+  it.each<[string, GateAccessLine]>([
+    ["only another person", line("group:texts/bea", { ...read, act: 1 })],
+    ["all texts", line("area:texts", { ...read, act: 1 })],
+  ])(
+    "invariant: counts among what waits only its own texts, with %s open",
+    async (_what, open) => {
+      const { propose, call, s, db } = made({ groups: GROUPS, lines: [open] })
+      const waiting = async () =>
+        (await call("approvals_waiting", {})).result?.structuredContent
+      const none = await waiting()
+      expect(none).toEqual({ waiting: 0, byKind: {}, oldestAt: null })
+      const drafted = proposeIntent(db, s.policy, {
+        origin: "reactive",
+        messages: {},
+        intent: {
+          kind: "messages.send",
+          args: {
+            conversation: CHAT_A,
+            to: ADA,
+            service: "iMessage",
+            text: "See you",
+          },
+        },
+      })
+      expect(drafted.ok).toBe(true)
+      expect(pendingIntents(db)).toHaveLength(1)
+      expect(await waiting()).toEqual(none)
+      await propose(ITEM_B)
+      expect(await waiting()).toMatchObject({
+        waiting: 1,
+        byKind: { "messages.send": 1 },
+      })
+    }
+  )
 
   it("lets go of a waiting text once the owner closes the line", async () => {
     const { propose, db, state } = made(BEA_ONLY)
@@ -656,7 +836,7 @@ describe("the ids look gives", () => {
     [ITEM_GROUP]: { who: "Bea Vane, Ada Quill", text: "All" },
   }
   const group: Target = {
-    item: fact(ITEM_GROUP, [BEA, ADA]),
+    item: fact(ITEM_GROUP, [], { others: [BEA, ADA] }),
     conversation: CHAT_C,
     to: BEA,
     service: "iMessage",
@@ -697,6 +877,15 @@ describe("the ids look gives", () => {
       who: "Bea Vane",
       text: "Hello",
     })
+    // A second person who only reads along is still one more who would get the text.
+    const joined = {
+      ...TARGETS,
+      [ITEM_B]: {
+        ...(TARGETS[ITEM_B] as Target),
+        item: fact(ITEM_B, [BEA], { others: [STRANGER] }),
+      },
+    }
+    expect((await looked(BEA_ONLY, joined))[1]).not.toHaveProperty("id")
     expect(await looked(BEA_ONLY)).toEqual([
       { who: "Ada Quill", text: "Hi" },
       { id: ITEM_B, who: "Bea Vane", text: "Hello" },

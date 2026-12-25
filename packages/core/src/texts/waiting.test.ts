@@ -101,6 +101,7 @@ describe("who waits", () => {
         since: "2030-02-11T09:00:00.000Z",
         documentId: documentOf("b"),
         newestAt: "2030-02-12T09:00:00.000Z",
+        seen: { at: "2030-02-12T09:00:00.000Z", rowid: 1 },
         unanswered: 2,
         asks: false,
       },

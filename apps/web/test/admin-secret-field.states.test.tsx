@@ -21,8 +21,8 @@ const sign: Signer = (_change, send) => send()
 const field = () => (
   <AdminSecretField
     label="Setup token"
-    submitLabel="Seal and connect"
-    busyLabel="Sealing…"
+    submitLabel="Save and connect"
+    busyLabel="Saving…"
     onSeal={(read) => sealSimpleFin(sign, read)}
   />
 )
@@ -39,7 +39,9 @@ function stubGate(submit: () => Response) {
 }
 
 const input = (container: HTMLElement) => {
-  const found = container.querySelector<HTMLInputElement>("input")
+  const found = container.querySelector<HTMLInputElement>(
+    "input[type=password]"
+  )
   if (found === null) throw new Error("no input")
   return found
 }
@@ -70,7 +72,7 @@ describeStates("Admin secret field", [
     },
     interact: (container) => typeAndSubmit(container, SECRET),
     role: "status",
-    message: "Sealed in the gate's vault. The field is cleared.",
+    message: "Saved on your Mac.",
   },
   {
     state: "passkey signature refused",
@@ -83,7 +85,7 @@ describeStates("Admin secret field", [
     interact: (container) => typeAndSubmit(container, SECRET),
     role: "alert",
     message:
-      "Not saved: the passkey signature was refused. The field is cleared; type it again.",
+      "Not saved: your passkey was not accepted. The field is cleared; type it again.",
   },
   {
     state: "gate refused the value",
@@ -96,7 +98,7 @@ describeStates("Admin secret field", [
     interact: (container) => typeAndSubmit(container, SECRET),
     role: "alert",
     message:
-      "Not saved: the gate did not accept that value. The field is cleared; type it again.",
+      "Not saved: that value was not accepted. The field is cleared; type it again.",
   },
   {
     state: "nothing typed",
@@ -182,12 +184,22 @@ describe("the secret stays in the field", () => {
     )
   })
 
+  test("the field takes no login the browser saved for this address", () => {
+    stubGate(() => json(201, sealedHealth))
+    const container = mount()
+    expect(input(container).autocomplete).toBe("new-password")
+    // Saved under a name of its own, so it never replaces the saved recovery key.
+    expect(
+      container.querySelector("input[autocomplete=username]")
+    ).toHaveProperty("value", "eido setup token")
+  })
+
   test("the field has no reveal control and never leaves password type", () => {
     stubGate(() => json(201, sealedHealth))
     const container = mount()
     expect(
       [...container.querySelectorAll("button")].map((b) => b.textContent)
-    ).toEqual(["Seal and connect"])
-    expect(container.querySelectorAll("input")).toHaveLength(1)
+    ).toEqual(["Save and connect"])
+    expect(container.querySelectorAll("input[type=password]")).toHaveLength(1)
   })
 })

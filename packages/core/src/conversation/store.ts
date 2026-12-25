@@ -37,10 +37,15 @@ export interface ConversationStore {
   getConversation(conversationId: string): ConversationInfo | undefined
   /**
    * Add a raw turn, once. It is never edited, and deleted only as an answer that cites a text that
-   * was removed. Creates the conversation on its first turn. An assistant turn may carry the
-   * `route` Ask took.
+   * was removed or edited. Creates the conversation on its first turn. An assistant turn may carry
+   * the `route` Ask took. `documents` are the ids of what an answer cites: one that cites a text that
+   * was removed or edited while it was written is refused, and nothing is stored.
    */
-  appendTurn(conversationId: string, turn: RawTurn): Promise<void>
+  appendTurn(
+    conversationId: string,
+    turn: RawTurn,
+    documents?: readonly string[]
+  ): Promise<void>
   /** The raw turns of a conversation in order; empty when it does not exist. */
   getTurns(conversationId: string): RawTurn[]
   /**
@@ -64,6 +69,7 @@ export interface ConversationStore {
    * Store the final compaction of `turns` as the conversation's digest, replacing the old one
    * and its index entry. `parentRawFingerprint` is the fingerprint of the turns it summarized;
    * `start` is the model's summary of them before references were appended, and their count.
+   * Undefined, with nothing stored, when one of those turns was removed while it was written.
    */
   putDigest(
     conversationId: string,
@@ -71,7 +77,7 @@ export interface ConversationStore {
     parentRawFingerprint: string,
     createdAt: string,
     start: SummaryStart
-  ): Promise<ConversationDigest>
+  ): Promise<ConversationDigest | undefined>
   getConversationDigest(conversationId: string): ConversationDigest | undefined
   /** The stored digest's summary and turn count, for the next build to fold new turns into. */
   digestStart(conversationId: string): SummaryStart | undefined
@@ -160,6 +166,32 @@ function transaction<T>(db: DatabaseSync, work: () => T): Promise<T> {
       throw error
     }
   })
+}
+
+/** Whether an answer cites a text that is gone, or `documents` holds an earlier version of one. */
+function citesRemovedText(
+  db: DatabaseSync,
+  conversationId: string,
+  tags: readonly string[],
+  documents: readonly string[]
+): boolean {
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM conversation_source_tags t
+         JOIN document_heads h ON h.source = 'messages' AND h.source_ref = t.source_ref
+         WHERE t.conversation_id = ? AND t.tag IN (SELECT value FROM json_each(?))
+           AND h.sha256 IS NULL
+         UNION ALL
+         SELECT 1 FROM documents d
+         JOIN document_heads h ON h.source = d.source AND h.source_ref = d.source_ref
+         WHERE d.source = 'messages' AND d.sha256 IN (SELECT value FROM json_each(?))
+           AND h.sha256 IS NOT d.sha256
+         LIMIT 1`
+      )
+      .get(conversationId, JSON.stringify(tags), JSON.stringify(documents)) !==
+    undefined
+  )
 }
 
 export function createConversationStore(
@@ -264,11 +296,13 @@ export function createConversationStore(
 
     getConversation,
 
-    async appendTurn(conversationId, turn) {
+    async appendTurn(conversationId, turn, documents = []) {
       if (Number.isNaN(Date.parse(turn.at))) {
         throw new RangeError("a turn's `at` must be an ISO 8601 timestamp")
       }
       const seq = await transaction(db, () => {
+        if (citesRemovedText(db, conversationId, turn.sources, documents))
+          throw new Error("a cited text was removed while it was read")
         const stamp = now().toISOString()
         db.prepare(
           "INSERT OR IGNORE INTO conversations (id, created_at, last_activity_at) VALUES (?, ?, ?)"
@@ -354,7 +388,9 @@ export function createConversationStore(
         text,
         createdAt,
       }
-      await transaction(db, () => {
+      const stored = await transaction(db, () => {
+        const covered = getTurns(conversationId).slice(0, start.coveredTurns)
+        if (fingerprintTurns(covered) !== parentRawFingerprint) return false
         db.prepare(
           "DELETE FROM conversation_digests WHERE conversation_id = ?"
         ).run(conversationId)
@@ -369,7 +405,9 @@ export function createConversationStore(
           start.summary,
           start.coveredTurns
         )
+        return true
       })
+      if (!stored) return undefined
       replaceDigestPassages(index, conversationId, text)
       return digest
     },

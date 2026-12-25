@@ -129,6 +129,7 @@ try {
       client: {
         sync: () =>
           Promise.resolve({
+            choice: "a".repeat(64),
             conversations: chats,
             messages: Array.from({ length: 500 }, (_, i) => {
               const chat = chats[pick(chats.length)] ?? ""

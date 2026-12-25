@@ -1,10 +1,11 @@
+import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
+import { isForbiddenSettingsTool } from "@eido/schemas"
 import type { GateSettingsTools } from "@eido/schemas"
 import type { ToolAuditSink } from "./audit"
 import {
   APPROVAL_RANK,
   DEFAULTS_BY_KIND,
-  FORBIDDEN_TOOLS,
   effectiveConfig,
   type Approval,
   type ParsedArgs,
@@ -246,7 +247,7 @@ export function createToolLimitPrepareTool(deps: {
           "needs tool (a tool name), enabled (true or false) and approval (none, step-up or signed)",
       }
     const tool = args.tool
-    if (FORBIDDEN_TOOLS.some((forbidden) => forbidden === tool))
+    if (isForbiddenSettingsTool(tool))
       return { ok: false, reason: "that capability is never offered" }
     const kind = deps.kinds().get(tool)
     if (kind === undefined)
@@ -317,6 +318,7 @@ export function createToolLimitPrepareTool(deps: {
             target: "settings-tools",
             route: "/permissions/tools/prepare",
             payload,
+            replaces: payloadHash(signed),
           },
         },
       }
@@ -326,7 +328,7 @@ export function createToolLimitPrepareTool(deps: {
 
 /**
  * `connector_pin_prepare`: proposes re-pinning a connector that manifest drift turned off. The
- * owner reviews the added and removed tools and signs the `manifest.pin` ceremony on the phone.
+ * owner reviews everything that changed and signs the `manifest.pin` ceremony on the phone.
  */
 export function createConnectorPinPrepareTool(
   gate: Pick<SettingsReader, "view">
@@ -335,7 +337,7 @@ export function createConnectorPinPrepareTool(
     name: "connector_pin_prepare",
     kind: "signed-prepare",
     description:
-      "Propose re-pinning a connector that was turned off because its tool manifest changed. The owner reviews the added and removed tools and signs on the phone; nothing changes before that. Use settings_read with area connectors to find one.",
+      "Propose re-pinning a connector that was turned off because its tool manifest changed. The owner reviews everything that changed and signs on the phone; nothing changes before that. Use settings_read with area connectors to find one.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -364,13 +366,17 @@ export function createConnectorPinPrepareTool(
         }
       const added = found.drift.added.length
       const removed = found.drift.removed.length
+      const changed =
+        added + removed === 0
+          ? "the same tools, other hosts, routes or limits"
+          : `${added} added, ${removed} removed`
       return {
         type: "proposal",
-        summary: `Re-pin ${connector}'s tool manifest (${added} added, ${removed} removed). Review and sign on the phone to turn it back on.`,
+        summary: `Re-pin ${connector}'s tool manifest (${changed}). Review and sign on the phone to turn it back on.`,
         proposal: {
           what: `connector ${connector} manifest`,
           from: "pinned manifest, connector off",
-          to: `current manifest (${added} added, ${removed} removed), connector on`,
+          to: `current manifest (${changed}), connector on`,
           ceremony: {
             purpose: "manifest.pin",
             target: connector,

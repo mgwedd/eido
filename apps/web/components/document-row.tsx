@@ -36,7 +36,7 @@ export function waitsForTrash(
   )
 }
 
-const TRASH_WAITS = "Waiting for you to approve its move to Eido Trash"
+export const TRASH_WAITS = "Move to eido trash waits for you"
 
 /** A document in a list; full size also says whose it is, where from, and what was read in it. */
 export function DocumentRow({
@@ -51,10 +51,7 @@ export function DocumentRow({
   const date = formatDocumentDate(doc.occurredAt ?? doc.ingestedAt)
   const about = [date, formatDocumentType(doc)]
   if (full)
-    about.push(
-      formatDocumentSource(doc.source, undefined, doc.mime),
-      doc.entity.name
-    )
+    about.push(formatDocumentSource(doc.source, doc.mime), doc.entity.name)
   return (
     <LinkRow>
       <ThingRow

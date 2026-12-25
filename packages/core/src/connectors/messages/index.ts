@@ -1,3 +1,4 @@
+export { createMessagesChoice } from "./choice"
 export { messagesManifest } from "./manifest"
 export {
   MESSAGES_CONNECTOR,

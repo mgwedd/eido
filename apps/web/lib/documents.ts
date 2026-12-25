@@ -2,28 +2,32 @@ import { tracedFetch } from "@/lib/traced-fetch"
 import {
   validateCoreApiDocumentList,
   validateCoreApiDocumentType,
-  validateGatePendingIntentList,
   validateGateProposeResult,
   type CoreApiDocumentList,
   type CoreApiDocumentType,
   type CoreApiDocumentTypeRequest,
   type DocumentTypeLabel,
 } from "@eido/schemas"
+import { loadQueue } from "@/lib/queue/api"
 
 export type DocumentItem = CoreApiDocumentList["documents"][number]
 
 const DOCUMENTS_URL = "/api/core/documents"
 
+/**
+ * What the owner calls each source core indexes, everywhere one is named. `test/documents.test.ts`
+ * holds the table against core's own list.
+ */
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   gmail: "Gmail",
-  "proton-mail": "Proton Mail",
-  "google-drive": "Drive",
-  "local-folder": "Files",
   proton: "Proton Mail",
+  messages: "Messages",
+  drive: "Google Drive",
+  "proton-drive": "Proton Drive",
+  files: "Folders",
+  upload: "Uploads",
   "apple-eventkit": "Apple Calendar",
   things: "Things",
-  messages: "Messages",
-  upload: "Uploads",
 }
 
 export function formatSourceLabel(source: string): string {
@@ -36,6 +40,7 @@ const TYPE_LABELS: Readonly<Record<string, string>> = {
   "application/x-eido-calendar-event": "Event",
   "application/x-eido-message": "Text message",
   "application/x-eido-proton-skipped": "Email, not read",
+  "application/x-eido-mail-not-read": "Email, not read",
   "message/rfc822": "Email",
   "application/pdf": "PDF",
 }
@@ -64,28 +69,18 @@ export function formatDocumentDate(isoString: string): string {
   }
 }
 
-/** Formats source with provenance distinguishing Files, Drive and Gmail attachment per design. */
-export function formatDocumentSource(
-  source: string,
-  entityName?: string,
-  mime?: string
-): string {
-  if (source === "local-folder" || source === "files") {
-    return entityName ? `Files/${entityName}` : "Files"
-  }
-  if (source === "gmail") {
-    return mime && mime !== "message/rfc822" ? "Gmail attachment" : "Gmail"
-  }
-  if (source === "proton-mail") {
-    return mime && mime !== "message/rfc822"
-      ? "Proton attachment"
-      : "Proton Mail"
-  }
-  if (source === "google-drive" || source === "drive") {
-    return "Drive"
-  }
-  if (source === "proton-drive") {
-    return "Proton Drive"
+/** The types a mail itself is stored under; any other came with one. */
+const MAIL_TYPES: ReadonlySet<string> = new Set([
+  "message/rfc822",
+  "application/x-eido-mail-not-read",
+  "application/x-eido-proton-skipped",
+])
+
+/** The source a document came from; a file that came with an email says so. */
+export function formatDocumentSource(source: string, mime: string): string {
+  if (!MAIL_TYPES.has(mime)) {
+    if (source === "gmail") return "Gmail attachment"
+    if (source === "proton") return "Proton attachment"
   }
   return formatSourceLabel(source)
 }
@@ -189,7 +184,7 @@ export async function loadDocumentsList(
 
 /** Returns whether the source represents a local file. */
 export function isLocalFile(source: string): boolean {
-  return source === "local-folder" || source === "files"
+  return source === "files"
 }
 
 /** Parses root and relative path from a local file document. */
@@ -222,10 +217,9 @@ export function parseFileLocation(
   return null
 }
 
-export type ProposeTrashResult =
-  { ok: true; intentId: string } | { ok: false; message: string }
+export type ProposeTrashResult = { ok: true; intentId: string } | { ok: false }
 
-/** Proposes moving a local file to Eido Trash (file.delete intent). */
+/** Proposes moving a local file to eido trash (file.delete intent). */
 export async function proposeMoveToTrash(
   root: string,
   path: string,
@@ -245,22 +239,15 @@ export async function proposeMoveToTrash(
       }),
       signal,
     })
-    if (!response.ok) {
-      return { ok: false, message: `Core answered HTTP ${response.status}` }
-    }
+    if (!response.ok) return { ok: false }
     const parsed = validateGateProposeResult(await response.json())
-    if (!parsed.ok || parsed.value.tier === "forbidden") {
-      return { ok: false, message: "Intent was rejected or forbidden" }
-    }
+    if (!parsed.ok || parsed.value.tier === "forbidden") return { ok: false }
     return { ok: true, intentId: parsed.value.id }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw error
     }
-    return {
-      ok: false,
-      message: error instanceof Error ? error.message : "Network error",
-    }
+    return { ok: false }
   }
 }
 
@@ -269,30 +256,16 @@ export async function loadPendingTrashKeys(
   signal?: AbortSignal
 ): Promise<Set<string>> {
   const keys = new Set<string>()
-  try {
-    const response = await tracedFetch("/api/gate/approvals", {
-      cache: "no-store",
-      signal,
-    })
-    if (!response.ok) return keys
-    const parsed = validateGatePendingIntentList(await response.json())
-    if (!parsed.ok) return keys
-    for (const item of parsed.value.intents) {
-      if (item.kind === "file.delete") {
-        if (item.subtitle) {
-          keys.add(item.subtitle)
-          const slash = item.subtitle.indexOf("/")
-          if (slash !== -1) {
-            keys.add(item.subtitle.slice(slash + 1))
-          }
-        }
-        if (item.title && item.title.startsWith("Move to Eido Trash: ")) {
-          keys.add(item.title.replace("Move to Eido Trash: ", ""))
-        }
-      }
+  const queue = await loadQueue(signal)
+  for (const item of queue.ok ? queue.value : []) {
+    if (item.kind !== "file.delete") continue
+    if (item.subtitle) {
+      keys.add(item.subtitle)
+      const slash = item.subtitle.indexOf("/")
+      if (slash !== -1) keys.add(item.subtitle.slice(slash + 1))
     }
-  } catch {
-    // Ignore network error on pending check
+    if (item.title?.startsWith("Move to eido trash: "))
+      keys.add(item.title.replace("Move to eido trash: ", ""))
   }
   return keys
 }

@@ -95,7 +95,7 @@ describe("secretPathViolations", () => {
   it.each([
     `import { submitControl } from "@/lib/admin/control"`,
     `import { ConnectorSignIn } from "@/components/connector-sign-in"`,
-    `const view = import("@/components/proton-pass-view")`,
+    `const view = import("@/components/password-manager-view")`,
   ])("flags a server action elsewhere with %s", (line) => {
     expect(
       secretPathViolations([

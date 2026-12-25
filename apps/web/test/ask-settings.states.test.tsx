@@ -1,12 +1,36 @@
 // @vitest-environment happy-dom
+import { vi } from "vitest"
 import type { SettingsProposalState } from "@/lib/ask-settings"
 import { AskScreenAt } from "./ask-screen"
-import { settingsAnswered } from "./fixtures/ask"
+import { settingsAnswered, toolLimits, toolsInForce } from "./fixtures/ask"
 import { describeStates } from "./render-states"
+import { waitUntil } from "./wait-until"
 
 const CARDS = '[aria-label="Settings proposals"]'
 
-function render(settings: Record<number, SettingsProposalState> = {}) {
+/** The gate answers what is in force, never when that is null; every other request stays pending. */
+function gateHas(inForce: unknown) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      url === "/api/gate/permissions/tools" && inForce !== null
+        ? Promise.resolve(Response.json(inForce))
+        : new Promise<Response>(() => {})
+    )
+  )
+}
+
+const offered = (container: HTMLElement) =>
+  waitUntil(
+    () => container.querySelector(`${CARDS} button`) !== null,
+    "the card never offered the change"
+  )
+
+function render(
+  settings: Record<number, SettingsProposalState> = {},
+  inForce: unknown = toolsInForce
+) {
+  gateHas(inForce)
   return (
     <AskScreenAt
       turns={[
@@ -25,6 +49,33 @@ function render(settings: Record<number, SettingsProposalState> = {}) {
 }
 
 describeStates("Ask settings proposal states", [
+  {
+    state: "made from limits that are no longer in force",
+    selector: `${CARDS} [role="alert"]`,
+    render: () => render({}, toolLimits),
+    settle: (container) =>
+      waitUntil(
+        () => container.querySelector(`${CARDS} [role="alert"]`) !== null,
+        "the card never said so"
+      ),
+    role: "alert",
+    message: "This setting changed since. Ask again.",
+  },
+  {
+    state: "limits in force that cannot be read",
+    selector: `${CARDS} [role="alert"]`,
+    render: () => render({}, { odd: true }),
+    settle: offered,
+    role: "alert",
+    message: "This setting could not be read.",
+  },
+  {
+    state: "reading",
+    selector: `${CARDS} [role="status"]`,
+    render: () => render({}, null),
+    role: "status",
+    message: "Reading the setting…",
+  },
   {
     state: "settings answer",
     render: () => render(),
@@ -47,6 +98,7 @@ describeStates("Ask settings proposal states", [
   },
   {
     state: "cancelled",
+    settle: offered,
     selector: `${CARDS} [role="status"]`,
     render: () => render({ 0: { status: "cancelled" } }),
     role: "status",
@@ -54,13 +106,15 @@ describeStates("Ask settings proposal states", [
   },
   {
     state: "mismatch",
+    settle: offered,
     selector: `${CARDS} [role="alert"]`,
     render: () => render({ 0: { status: "mismatch" } }),
     role: "alert",
-    message: "The gate prepared a different change. Nothing was signed.",
+    message: "eido prepared another change, so nothing was signed.",
   },
   {
     state: "refused",
+    settle: offered,
     selector: `${CARDS} [role="alert"]`,
     render: () =>
       render({
@@ -74,6 +128,7 @@ describeStates("Ask settings proposal states", [
   },
   {
     state: "session ended",
+    settle: offered,
     selector: `${CARDS} [role="alert"]`,
     render: () => render({ 0: { status: "expired" } }),
     role: "alert",
@@ -81,9 +136,10 @@ describeStates("Ask settings proposal states", [
   },
   {
     state: "gate unreachable",
+    settle: offered,
     selector: `${CARDS} [role="alert"]`,
     render: () => render({ 0: { status: "unreachable" } }),
     role: "alert",
-    message: "The gate did not answer. Nothing changed.",
+    message: "No answer from your Mac. Nothing changed.",
   },
 ])

@@ -86,13 +86,13 @@ describeStates("Admin Model", [
     state: "error",
     render: body({ status: "error" }),
     role: "alert",
-    message: "Could not read the models from the gate.",
+    message: "The models could not be read.",
   },
   {
     state: "gate unreachable",
     render: body({ status: "unreachable" }),
     role: "alert",
-    message: "Can't reach the gate on the host.",
+    message: "No answer from your Mac. Check that Tailscale is connected.",
   },
   {
     state: "action refused",

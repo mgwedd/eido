@@ -7,6 +7,7 @@ import { Skeleton } from "@eido/ui/components/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import type { ThingKind, ThingParams } from "@/lib/things"
 import type { FilterEntity } from "@/lib/today-due-soon"
 
@@ -87,25 +88,6 @@ export function LoadingRows({ label, rows }: { label: string; rows: number }) {
   )
 }
 
-export function LoadFailed({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p role="alert" className="text-sm text-destructive">
-        {message}
-      </p>
-      <Button variant="outline" className="min-h-11" onClick={onRetry}>
-        Retry
-      </Button>
-    </div>
-  )
-}
-
 /** A list with nothing in it, or a line about what the list leaves out. */
 export function ListNote({ children }: { children: React.ReactNode }) {
   return (
@@ -157,9 +139,7 @@ export function LoadMore({
   return (
     <>
       {more === "error" ? (
-        <p role="alert" className="text-sm text-destructive">
-          Could not load more.
-        </p>
+        <ProblemLine>Couldn&apos;t load more.</ProblemLine>
       ) : null}
       {hasNext ? (
         <Button

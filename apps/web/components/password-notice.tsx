@@ -6,12 +6,26 @@ import Link from "next/link"
 import type { PasswordNotice, PasswordNoticeAnswer } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Dot, ThingRow } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { answerPasswordNotice, loadPasswordNotice } from "@/lib/access/api"
-import { displayName } from "@/lib/connectors"
+import { formatDocumentDate, formatSourceLabel } from "@/lib/documents"
 import { thingHref } from "@/lib/things"
 
 type Answer = PasswordNoticeAnswer["answer"]
+
+/** An item by its title, or by where it is and its day: a conversation has no title of its own. */
+const nameOf = ({
+  title = "",
+  source,
+  occurredAt,
+}: PasswordNotice["items"][number]): string =>
+  title !== ""
+    ? title
+    : [
+        formatSourceLabel(source),
+        ...(occurredAt === undefined ? [] : [formatDocumentDate(occurredAt)]),
+      ].join(" · ")
 
 /**
  * One calm reminder that a password someone wrote down is safer in a password manager. It names
@@ -51,11 +65,7 @@ export function PasswordNoticeSection({
               href={thingHref("document", { id: item.documentId })}
               className="flex min-h-11 items-center underline underline-offset-4"
             >
-              <span className="truncate">
-                {item.title === undefined || item.title === ""
-                  ? displayName(item.source)
-                  : item.title}
-              </span>
+              <span className="truncate">{nameOf(item)}</span>
             </Link>
           </li>
         ))}
@@ -82,9 +92,7 @@ export function PasswordNoticeSection({
         </Button>
       </div>
       {failed ? (
-        <p role="alert" className="text-sm text-destructive">
-          That was not saved. Try again.
-        </p>
+        <ProblemLine>That was not saved. Try again.</ProblemLine>
       ) : null}
     </section>
   )
@@ -139,9 +147,7 @@ export function PasswordRemindersOff() {
         Turn on
       </Button>
       {failed ? (
-        <span role="alert" className="text-destructive">
-          That was not saved. Try again.
-        </span>
+        <ProblemLine>That was not saved. Try again.</ProblemLine>
       ) : null}
     </div>
   )

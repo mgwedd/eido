@@ -122,6 +122,7 @@ function AdminInferenceView() {
       return {
         status: "ready",
         capabilities: outcome.value.capabilities,
+        inForce: outcome.value.routes,
         saved,
         draft,
         selected: open?.key ?? null,
@@ -173,14 +174,6 @@ function AdminInferenceView() {
   React.useEffect(() => {
     if (saved !== null) tellOthers()
   }, [saved, dirty, tellOthers])
-
-  // A reload still loses them, so it asks first.
-  React.useEffect(() => {
-    if (!dirty) return
-    const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener("beforeunload", beforeUnload)
-    return () => window.removeEventListener("beforeunload", beforeUnload)
-  }, [dirty])
 
   const reloadCapabilities = React.useCallback(async () => {
     const outcome = await loadCapabilities()
@@ -368,19 +361,43 @@ function AdminInferenceView() {
                     : `${STATUS_LABELS[row.status]}: ${row.detail}`,
                 ] as const
             ),
-            ["Buckets after", String(ready.draft.length)] as const,
+            ["Routes after", String(ready.draft.length)] as const,
           ]
           const result = await saveRoutes(
             confirms.current,
-            ready.saved,
+            ready.inForce,
             ready.draft,
             fields
           )
           if (!mounted.current) return
+          if (result.kind === "stale") {
+            const now = await loadInference()
+            if (!mounted.current) return
+            if (now.kind === "expired") sessionEnded.current()
+            // The edits stay, over the list that is in force now.
+            update((item) => ({
+              ...item,
+              ...(now.kind === "ok"
+                ? {
+                    inForce: now.value.routes,
+                    saved: fromRoutes(now.value.routes),
+                    sign: { phase: "stale" },
+                  }
+                : {
+                    sign: {
+                      phase: "refused",
+                      message: notSaved("the routes changed somewhere else"),
+                    },
+                  }),
+            }))
+            return
+          }
           if (result.kind === "expired") sessionEnded.current()
           update((item) => ({
             ...item,
-            saved: result.kind === "saved" ? ready.draft : item.saved,
+            ...(result.kind === "saved"
+              ? { inForce: toRoutes(ready.draft), saved: ready.draft }
+              : {}),
             sign:
               result.kind === "saved"
                 ? { phase: "saved" }

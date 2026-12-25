@@ -1,82 +1,90 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { CoreApiTextsSeen } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 
 // Conversations the owner sorted in eido. macOS has no way to archive, label or mark a text as read
-// for another app, so the mark is eido's own and nothing in Messages changes. It says through which
-// message the owner is done, and a later message from someone else needs attention by itself.
-
-/** The most conversations one call clears or restores. */
-export const MAX_CLEAR = 200
+// for another app, so the mark is eido's own and nothing in Messages changes. It says how far the
+// owner had seen the conversation, and any other message from someone else needs attention by itself.
 
 export interface ClearMark {
-  /** When the last message it covers was sent. */
+  /** When the newest text the owner saw was sent. */
   at: number
-  guid: string
-  clearedAt: number
+  /** The last message on the Mac that was read by then. */
+  rowid: number
 }
 
 /** What says whether a mark covers a text. */
 export interface Received {
-  guid: string
   at: number
-  ingestedAt: number
+  macRowid: number | null
 }
 
-/** Whether the owner was done with this text: it is no later than the last one the mark covers. */
+/**
+ * Whether the owner was done with this text. A text can reach the Mac after ones that were sent
+ * later, so its time alone does not say so: it must also have been on the Mac. A text from the
+ * history of a conversation was, however late it is read, and so was one that is edited now.
+ */
 export const covers = (mark: ClearMark, text: Received): boolean =>
-  text.at < mark.at ||
-  (text.at === mark.at &&
-    (text.guid === mark.guid || text.ingestedAt <= mark.clearedAt))
+  text.at <= mark.at && (text.macRowid === null || text.macRowid <= mark.rowid)
+
+export const rowidOf = (value: unknown): number | null =>
+  typeof value === "number" ? value : null
 
 /** Every mark, by conversation. */
 export const clearMarks = (db: DatabaseSync): Map<string, ClearMark> =>
   new Map(
     db
-      .prepare(
-        "SELECT chat, through_guid, through_at, cleared_at FROM message_clears"
-      )
+      .prepare("SELECT chat, through_at, through_rowid FROM message_clears")
       .all()
       .map((row) => [
         String(row["chat"]),
         {
           at: Date.parse(String(row["through_at"])),
-          guid: String(row["through_guid"]),
-          clearedAt: Date.parse(String(row["cleared_at"])),
+          rowid: Number(row["through_rowid"]),
         },
       ])
   )
 
-/** Says whether a conversation is cleared, from the id of the newest text someone else wrote in it. */
-export function clearedReader(
-  db: DatabaseSync
-): (chat: string, received: string | null) => boolean {
+/** Says whether a conversation is cleared: its mark covers every text someone else wrote in it. */
+export function clearedReader(db: DatabaseSync): (chat: string) => boolean {
   const marks = clearMarks(db)
-  const read = db.prepare(
-    `SELECT d.source_ref, d.ingested_at, t.occurred_at FROM documents d
-     JOIN document_text t ON t.sha256 = d.sha256 WHERE d.sha256 = ?`
+  // Whole seconds, so that both ways of writing a time compare the same; `covers` decides.
+  const later = db.prepare(
+    `SELECT f.mac_rowid, t.occurred_at FROM message_facts f
+     JOIN document_text t ON t.sha256 = f.sha256
+     WHERE f.chat = ? AND f.from_me = 0 AND (f.mac_rowid > ? OR t.occurred_at >= ?)`
   )
-  return (chat, received) => {
+  const known = new Map<string, boolean>()
+  return (chat) => {
+    const answered = known.get(chat)
+    if (answered !== undefined) return answered
     const mark = marks.get(chat)
-    if (mark === undefined) return false
-    const row = received === null ? undefined : read.get(received)
-    return (
-      row === undefined ||
-      covers(mark, {
-        guid: String(row["source_ref"]),
-        at: Date.parse(String(row["occurred_at"])),
-        ingestedAt: Date.parse(String(row["ingested_at"])),
-      })
-    )
+    const cleared =
+      mark !== undefined &&
+      later
+        .all(chat, mark.rowid, new Date(mark.at).toISOString().slice(0, 19))
+        .every((row) =>
+          covers(mark, {
+            at: Date.parse(String(row["occurred_at"])),
+            macRowid: rowidOf(row["mac_rowid"]),
+          })
+        )
+    known.set(chat, cleared)
+    return cleared
   }
 }
 
+/** An open owed reply, and the text it is owed to. */
+type OpenReply = Dismissed & Received
+
 /** The open owed replies on texts, by conversation. */
-function openReplies(db: DatabaseSync): Map<string, Dismissed[]> {
-  const replies = new Map<string, Dismissed[]>()
+function openReplies(db: DatabaseSync): Map<string, OpenReply[]> {
+  const replies = new Map<string, OpenReply[]>()
   const rows = db
     .prepare(
-      `SELECT o.id, o.updated_at, f.chat FROM obligations o
+      `SELECT o.id, o.updated_at, f.chat, f.mac_rowid, t.occurred_at FROM obligations o
        JOIN message_facts f ON f.sha256 = o.doc_id
+       JOIN document_text t ON t.sha256 = o.doc_id
        WHERE o.status = 'open' AND o.direction = 'owed'`
     )
     .all()
@@ -84,7 +92,12 @@ function openReplies(db: DatabaseSync): Map<string, Dismissed[]> {
     const chat = String(row["chat"])
     const known = replies.get(chat) ?? []
     replies.set(chat, known)
-    known.push({ id: Number(row["id"]), updatedAt: String(row["updated_at"]) })
+    known.push({
+      id: Number(row["id"]),
+      updatedAt: String(row["updated_at"]),
+      at: Date.parse(String(row["occurred_at"])),
+      macRowid: rowidOf(row["mac_rowid"]),
+    })
   }
   return replies
 }
@@ -109,6 +122,17 @@ function parseDismissed(json: string): Dismissed[] {
   )
 }
 
+/** The owed replies that the marks there are now dismissed. */
+export const dismissedByClear = (db: DatabaseSync): Set<number> =>
+  new Set(
+    db
+      .prepare("SELECT dismissed_json FROM message_clears")
+      .all()
+      .flatMap((row) =>
+        parseDismissed(String(row["dismissed_json"])).map(({ id }) => id)
+      )
+  )
+
 /** Runs `work` in one transaction on the connection's write queue. */
 const write = <T>(db: DatabaseSync, work: () => T): Promise<T> =>
   writeQueueFor(db).run(() => {
@@ -124,50 +148,54 @@ const write = <T>(db: DatabaseSync, work: () => T): Promise<T> =>
   })
 
 /**
- * Marks conversations as done through their newest message, and dismisses their open owed replies.
- * Returns the ones that were marked: one that is not open, or that holds no text, is left out.
+ * Marks conversations as done as far as the owner saw them, and dismisses the open owed replies to
+ * what they saw. A text that came in since stays as it is. Returns the conversations that were
+ * marked: one that is not open, or that holds no text, is left out.
  */
 export function clearConversations(
   db: DatabaseSync,
-  chats: readonly string[],
-  now: Date
+  chats: readonly { chat: string; seen: CoreApiTextsSeen }[]
 ): Promise<string[]> {
   return write(db, () => {
-    const newest = db.prepare(
-      `SELECT f.guid, t.occurred_at FROM message_facts f
-       JOIN message_chats c ON c.chat = f.chat
-       JOIN document_text t ON t.sha256 = f.sha256
-       WHERE f.chat = ? ORDER BY t.occurred_at DESC, f.sha256 DESC LIMIT 1`
+    const holdsText = db.prepare(
+      `SELECT 1 FROM message_chats c WHERE c.chat = ?
+       AND EXISTS (SELECT 1 FROM message_facts f WHERE f.chat = c.chat)`
     )
     const before = db.prepare(
       "SELECT dismissed_json FROM message_clears WHERE chat = ?"
     )
+    const marks = clearMarks(db)
     const open = openReplies(db)
     const dismiss = db.prepare(
       "UPDATE obligations SET status = 'dismissed' WHERE id = ?"
     )
-    const mark = db.prepare(
+    const store = db.prepare(
       `INSERT OR REPLACE INTO message_clears
-         (chat, through_guid, through_at, cleared_at, dismissed_json) VALUES (?, ?, ?, ?, ?)`
+         (chat, through_at, through_rowid, dismissed_json) VALUES (?, ?, ?, ?)`
     )
-    return [...new Set(chats)].filter((chat) => {
-      const last = newest.get(chat)
-      if (last === undefined) return false
-      const rows = open.get(chat) ?? []
+    const asked = new Map(chats.map(({ chat, seen }) => [chat, seen]))
+    return [...asked].flatMap(([chat, seen]) => {
+      if (holdsText.get(chat) === undefined) return []
+      // An older list on another screen takes nothing back of what is cleared.
+      const known = marks.get(chat)
+      const mark: ClearMark = {
+        at: Math.max(Date.parse(seen.at), known?.at ?? 0),
+        rowid: Math.max(seen.rowid, known?.rowid ?? 0),
+      }
+      const rows = (open.get(chat) ?? []).filter((row) => covers(mark, row))
       for (const { id } of rows) dismiss.run(id)
       // Clearing twice keeps what the first time dismissed, so one undo brings it back.
       const earlier = before.get(chat)?.["dismissed_json"]
-      mark.run(
+      store.run(
         chat,
-        String(last["guid"]),
-        String(last["occurred_at"]),
-        now.toISOString(),
+        new Date(mark.at).toISOString(),
+        mark.rowid,
         JSON.stringify([
           ...(typeof earlier === "string" ? parseDismissed(earlier) : []),
-          ...rows,
+          ...rows.map(({ id, updatedAt }) => ({ id, updatedAt })),
         ])
       )
-      return true
+      return [chat]
     })
   })
 }

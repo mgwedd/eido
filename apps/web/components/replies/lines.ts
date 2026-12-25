@@ -14,6 +14,7 @@ import {
   type JoinedTexts,
   type LooseText,
   type TextGist,
+  type WaitingText,
 } from "@/lib/replies/texts"
 import {
   answerBy,
@@ -42,10 +43,11 @@ export interface Line {
   item: Item
   title: string
   detail: string | TextGist
+  unread?: boolean
   aside: string | null
   channel?: Channel
-  /** The text conversation it is, which Clear sorts. */
-  chat?: string
+  /** The text conversation it is, as far as this line shows it: what Clear sorts. */
+  text?: Pick<WaitingText, "chat" | "seen">
   /** The messages an address can name it by. */
   docs?: readonly string[]
   /** What Done closes, for what is the owner's to close. */
@@ -58,15 +60,16 @@ const ofWaiter = (waiter: Waiter, now: Date): Line => ({
   title: waiter.who,
   detail: waiter.text?.brief
     ? gistOf(waiter.text, waiter.about)
-    : [
-        waiter.about,
+    : // The row is one line, so what comes last is what is cut.
+      [
         ...(waiter.deadline === null ? [] : [answerBy(waiter.deadline, now)]),
-        ...(waiter.unread === true ? ["unread"] : []),
+        waiter.about,
       ].join(", "),
+  unread: waiter.unread === true,
   aside: waitedText(waiter.since, now),
   channel: waiter.channel,
   docs: waiter.docs,
-  ...(waiter.text === null ? {} : { chat: waiter.text.chat }),
+  ...(waiter.text === null ? {} : { text: waiter.text }),
   closable: {
     source: waiter,
     obligationIds: waiter.obligationIds,
@@ -75,7 +78,7 @@ const ofWaiter = (waiter: Waiter, now: Date): Line => ({
 })
 
 export const ofText = (loose: LooseText, now: Date): Line => {
-  const { chat, asks, since, newestAt } = loose.text
+  const { asks, since, newestAt } = loose.text
   return {
     key: `reply ${loose.id}`,
     item: { group: "text", loose },
@@ -84,7 +87,7 @@ export const ofText = (loose: LooseText, now: Date): Line => {
     // Those that ask stand by how long they wait, the others by their newest text.
     aside: waitedText(asks ? since : newestAt, now),
     channel: loose.channel,
-    chat,
+    text: loose.text,
     docs: loose.docs,
   }
 }
@@ -147,10 +150,8 @@ const ofPerson = (row: CoreApiMailRow, now: Date): Line => ({
   key: `mail ${row.documentId}`,
   item: { group: "person", row },
   title: partyName(row.sender),
-  detail: [
-    oneLine(row.subject, "No subject"),
-    ...(row.unread === true ? ["unread"] : []),
-  ].join(", "),
+  detail: oneLine(row.subject, "No subject"),
+  unread: row.unread === true,
   aside: waitedText(row.date, now),
   channel: row.kind,
 })

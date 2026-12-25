@@ -16,6 +16,7 @@ import {
   unassignAccount,
   updateEntity,
 } from "../lib/profile"
+import { connector } from "./fixtures/connections"
 import {
   calendarAccount,
   calendarToRental,
@@ -239,8 +240,10 @@ describe("loadProfilePage", () => {
     "GET /default-entity": () => Response.json({ entityId: rental.id }),
     "GET /connectors/accounts": () =>
       Response.json({ accounts: [gmailAccount] }),
-    "GET /connectors/send-from": () =>
-      Response.json({ address: "a@x.invalid" }),
+    "GET /api/gate/connector-settings": () =>
+      Response.json({
+        connectors: [connector("gmail", { accountEmail: "a@x.invalid" })],
+      }),
   }
 
   test("returns what core served", async () => {
@@ -253,7 +256,7 @@ describe("loadProfilePage", () => {
         assignments: [gmailToPersonal],
         defaultEntityId: rental.id,
         accounts: [gmailAccount],
-        sendFrom: "a@x.invalid",
+        sendsFrom: [{ name: "Gmail", address: "a@x.invalid" }],
       },
     })
   })
@@ -279,12 +282,12 @@ describe("loadProfilePage", () => {
       ...ok,
       "GET /connectors/accounts": () =>
         failure(503, { code: "gate_unavailable", message: "x" }),
-      "GET /connectors/send-from": () =>
+      "GET /api/gate/connector-settings": () =>
         failure(500, { code: "internal", message: "x" }),
     })
     const load = await loadProfilePage(new AbortController().signal)
     expect(load.status === "ready" && load.data.accounts).toBeNull()
-    expect(load.status === "ready" && load.data.sendFrom).toBeUndefined()
+    expect(load.status === "ready" && load.data.sendsFrom).toBeNull()
   })
 
   test("an unreadable default entity leaves the page usable and marked unavailable", async () => {
@@ -313,15 +316,6 @@ describe("loadProfilePage", () => {
     })
     const load = await loadProfilePage(new AbortController().signal)
     expect(load.status === "ready" && load.data.defaultEntityId).toBeNull()
-  })
-
-  test("an unconfigured Proton keeps a null send-from", async () => {
-    core({
-      ...ok,
-      "GET /connectors/send-from": () => Response.json({ address: null }),
-    })
-    const load = await loadProfilePage(new AbortController().signal)
-    expect(load.status === "ready" && load.data.sendFrom).toBeNull()
   })
 })
 
@@ -375,9 +369,7 @@ describe("what the page shows", () => {
     )
     expect(
       inUseMessage(["documents", "entity_assignments", "obligations"])
-    ).toBe(
-      "Not removed. Still used by documents, assigned accounts and ledger obligations."
-    )
+    ).toBe("Not removed. Still used by documents, assigned accounts and bills.")
     expect(inUseMessage(["mystery_table"])).toBe(
       "Not removed. Still used by mystery_table."
     )

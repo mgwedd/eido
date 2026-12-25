@@ -1,5 +1,6 @@
 import {
   ACCESS_AREAS,
+  ACCESS_HIDES,
   ACCESS_PARTIES,
   areaThing,
   decide,
@@ -169,10 +170,10 @@ describe("the first rules", () => {
     })
     const layers = accessLayers(db)
     expect(level(layers, "todos").see).toBe(0)
-    // Busy times stay, as a count of when and nothing else.
+    // Busy times stay, as when and nothing else.
     expect(level(layers, "calendar")).toMatchObject({
-      see: 10,
-      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+      see: 11,
+      hide: ["numbers", "sensitive", "contact", "amounts", "people"],
     })
   })
 
@@ -235,9 +236,8 @@ describe("the first rules", () => {
     )
     const layers = accessLayers(s.db)
     expect(level(layers, "email", "bea+work@example.com").act).toBe(1)
-    expect(level(layers, "email", "bea+home@example.com").actFrom).toBe(
-      "area:email"
-    )
+    // Let itself go once, but the line for its mailbox holds it too.
+    expect(level(layers, "email", "bea+home@example.com").act).toBe(1)
     expect(level(layers, "email", "cy@example.com").act).toBe(2)
   })
 
@@ -283,12 +283,14 @@ describe("the first rules", () => {
   })
 })
 
-// A small fixed generator, so a failure is the same failure on every run.
+// A small fixed generator (mulberry32), so a failure is the same failure on every run.
 function random(seed: number) {
   let state = seed
   return (max: number) => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
-    return Math.floor((state / 2_147_483_648) * max)
+    state = (state + 0x6d_2b_79_f5) | 0
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)
+    return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * max)
   }
 }
 
@@ -311,198 +313,206 @@ const ENTRIES = [
 ] as const
 
 describe("invariant: the update never lets anyone do or see what the owner had refused", () => {
-  it(
-    "holds for every reader, step, person and kind of change, over random earlier settings",
-    { timeout: 120_000 },
-    () => {
-      const next = random(23)
-      const some = <T>(items: readonly T[], one: number) =>
-        items.filter(() => next(one) === 0)
-      const pick = <T>(items: readonly [T, ...T[]]): T =>
-        items[next(items.length)] ?? items[0]
-      const seen = {
-        read: 0,
-        busy: 0,
-        ran: 0,
-        listed: 0,
-        known: 0,
-        held: 0,
-        apart: 0,
-      }
-
-      for (let run = 0; run < 160; run++) {
-        const reversible = next(5) > 0
-        const s = made(reversible)
-        const written = next(2) === 0 ? some(POOL, 2) : []
-        if (written.length > 0) wroteTo(s, written)
-        // One run in two starts from everything on, or the widest rules would almost never occur.
-        const generous = next(2) === 0
-        const tool = (
-          name: string,
-          modes: readonly ["each", ...("each" | "policy" | "auto" | "rules")[]]
-        ) =>
-          next(generous ? 12 : 3) === 0
-            ? next(2) === 0
-              ? []
-              : [{ name, enabled: false }]
-            : [
-                {
-                  name,
-                  enabled: true,
-                  approval: generous ? (modes.at(-1) ?? "each") : pick(modes),
-                },
-              ]
-        const access: GateAssistantAccess = {
-          tools: [
-            ...[...READS.todos, ...READS.calendar].flatMap((name) =>
-              next(generous ? 20 : 4) === 0
-                ? [{ name, enabled: next(3) === 0 }]
-                : []
-            ),
-            ...THINGS_TOOLS.flatMap(([name]) =>
-              tool(name, ["each", "policy", "auto"])
-            ),
-            ...["propose_reminder", "propose_reminder_complete"].flatMap(
-              (name) => tool(name, ["each", "policy"])
-            ),
-            ...PROPOSALS.calendar.flatMap((name) =>
-              tool(name, ["each", "policy"])
-            ),
-            ...tool("propose_email", ["each", "rules"]),
-          ],
-          email: {
-            business: pick(["known_address", "any", "ask"]),
-            holdSensitive: next(2) === 0,
-            perDay: pick([0, 5, 10, 20, 50]),
-            allow: some(ENTRIES, 4),
-            ask: some(ENTRIES, 6),
-          },
-        }
-        const overlay = Object.fromEntries(
-          [...MAIL_OPS, ...CALENDAR_OPS, ...FILE_OPS, ...thingsOps(reversible)]
-            .filter(() => next(generous ? 25 : 6) === 0)
-            .map(({ intentKind, reversibility }) => [
-              String(intentKind),
-              reversibility === "reversible" && next(2) === 0
-                ? ("auto" as const)
-                : ("approval" as const),
-            ])
-        )
-        if (next(8) > 0) signedAssistantAccess(s.db, access)
-        else access.tools = []
-        if (next(4) > 0) signedPermissions(s.db, { version: 1, tiers: overlay })
-        else for (const kind of Object.keys(overlay)) delete overlay[kind]
-        const old: OldSettings = { access, overlay }
-        const known: Known = {
-          addresses: new Set(written),
-          businesses: new Set(
-            written.flatMap((address) => address.split("@")[1] ?? [])
-          ),
-        }
-        const state = accessState(s.db)
-        expect(state).toMatchObject({ verified: true, chosen: false })
-        const { layers } = state
-        const wrong = (what: string) =>
-          new Error(`${what}: ${JSON.stringify({ old, written, layers })}`)
-
-        // Reading, for the area and for anything with any of these people on it.
-        for (const address of [undefined, ...POOL]) {
-          for (const area of ACCESS_AREAS) {
-            const { see, hide, act } = level(layers, area, address)
-            const reads =
-              area === "todos" || area === "calendar" ? READS[area] : undefined
-            if (see > 0) {
-              const needed = see <= 10 ? ["calendar_busy"] : reads
-              if (needed === undefined || (see <= 10 && area !== "calendar"))
-                throw wrong(`${area} was never readable`)
-              if (!needed.every((name) => oldOffered(old, name)))
-                throw wrong(`${area} reads more than its tools did`)
-              for (const kind of ["numbers", "sensitive", "contact"] as const)
-                if (!hide.includes(kind)) throw wrong(`${area} hides less`)
-              if (see > 10) seen.read++
-              else seen.busy++
-            }
-            const steps =
-              area === "todos" || area === "calendar" || area === "email"
-                ? PROPOSALS[area]
-                : undefined
-            if (act > 0) {
-              if (steps === undefined) throw wrong(`${area} never took a step`)
-              if (!steps.every((name) => oldOffered(old, name)))
-                throw wrong(`${area} takes a step it could not propose`)
-            }
-            if (area === "todos" && act === 2) {
-              for (const [name, kind] of THINGS_TOOLS)
-                if (
-                  !oldProposalRan(
-                    old,
-                    name,
-                    kind,
-                    operationFor(kind, reversible)
-                  )
-                )
-                  throw wrong(`${kind} ran only with the passkey`)
-              seen.ran++
-            }
-          }
-          // An email goes without the passkey to someone the owner's line names, or to an address
-          // they wrote to before at a business, where the area lets it.
-          if (address === undefined) continue
-          const { act, actFrom } = level(layers, "email", address)
-          const domain = address.split("@")[1] ?? ""
-          const listed = actFrom !== areaThing("email")
-          const goes =
-            act === 2 &&
-            (listed ||
-              (known.addresses.has(address) &&
-                known.businesses.has(domain) &&
-                domain !== "gmail.com"))
-          if (goes && !oldEmailWent(old, address, known))
-            throw wrong(`an email to ${address} waited`)
-          if (goes && (access.email?.perDay ?? 0) < EMAILS_UNASKED_PER_DAY)
-            throw wrong("more emails go in a day")
-          if (goes) seen[listed ? "listed" : "known"]++
-        }
-
-        // Each to-do change does exactly what its own tool did, whatever the other tools say.
-        const steps = stepRules(s.db)
-        for (const [name, kind] of THINGS_TOOLS) {
-          const did = !oldOffered(old, name)
-            ? 0
-            : oldProposalRan(old, name, kind, operationFor(kind, reversible))
-              ? 2
-              : 1
-          const { act } = decideStep(steps, "claude", sample(kind))
-          if (act !== did) throw wrong(`${kind} went from ${did} to ${act}`)
-          if (level(layers, "todos").act !== act) seen.apart++
-        }
-
-        for (const [kind, { area, unasked }] of Object.entries(KIND_ACCESS)) {
-          if (unasked["eido"] === undefined) continue
-          const intentKind = sample(kind as Intent["kind"]).kind
-          const { act } = level(layers, area, undefined, "eido")
-          const ran = oldKindRan(
-            old,
-            intentKind,
-            operationFor(intentKind, reversible)
-          )
-          if (act === 2 && !ran) throw wrong(`eido asked before ${kind}`)
-          if (act < 2) seen.held++
-        }
-        for (const party of [...ACCESS_PARTIES.map(({ id }) => id), "other"])
-          if (
-            party !== "eido" &&
-            party !== "claude" &&
-            ACCESS_AREAS.some((area) => {
-              const one = level(layers, area, undefined, party)
-              return one.see > 0 || one.act > 0
-            })
-          )
-            throw wrong(`${party} gets something`)
-      }
-      // Every way of allowing something came up, so none of the checks above passed by silence.
-      for (const [what, times] of Object.entries(seen))
-        expect([what, times > 5]).toEqual([what, true])
+  it("holds for every reader, step, person and kind of change, over random earlier settings", () => {
+    const next = random(23)
+    const some = <T>(items: readonly T[], one: number) =>
+      items.filter(() => next(one) === 0)
+    const pick = <T>(items: readonly [T, ...T[]]): T =>
+      items[next(items.length)] ?? items[0]
+    const seen = {
+      read: 0,
+      busy: 0,
+      ran: 0,
+      listed: 0,
+      known: 0,
+      held: 0,
+      apart: 0,
     }
-  )
+
+    const holds = (
+      s: Setup,
+      reversible: boolean,
+      written: readonly string[]
+    ) => {
+      // One run in two starts from everything on, or the widest rules would almost never occur.
+      const generous = next(2) === 0
+      const tool = (
+        name: string,
+        modes: readonly ["each", ...("each" | "policy" | "auto" | "rules")[]]
+      ) =>
+        next(generous ? 12 : 3) === 0
+          ? next(2) === 0
+            ? []
+            : [{ name, enabled: false }]
+          : [
+              {
+                name,
+                enabled: true,
+                approval: generous ? (modes.at(-1) ?? "each") : pick(modes),
+              },
+            ]
+      const access: GateAssistantAccess = {
+        tools: [
+          ...[...READS.todos, ...READS.calendar].flatMap((name) =>
+            next(generous ? 20 : 4) === 0
+              ? [{ name, enabled: next(3) === 0 }]
+              : []
+          ),
+          ...THINGS_TOOLS.flatMap(([name]) =>
+            tool(name, ["each", "policy", "auto"])
+          ),
+          ...["propose_reminder", "propose_reminder_complete"].flatMap((name) =>
+            tool(name, ["each", "policy"])
+          ),
+          ...PROPOSALS.calendar.flatMap((name) =>
+            tool(name, ["each", "policy"])
+          ),
+          ...tool("propose_email", ["each", "rules"]),
+        ],
+        email: {
+          business: pick(["known_address", "any", "ask"]),
+          holdSensitive: next(2) === 0,
+          perDay: pick([0, 5, 10, 20, 50]),
+          allow: some(ENTRIES, 4),
+          ask: some(ENTRIES, 6),
+        },
+      }
+      const overlay = Object.fromEntries(
+        [...MAIL_OPS, ...CALENDAR_OPS, ...FILE_OPS, ...thingsOps(reversible)]
+          .filter(() => next(generous ? 25 : 6) === 0)
+          .map(({ intentKind, reversibility }) => [
+            String(intentKind),
+            reversibility === "reversible" && next(2) === 0
+              ? ("auto" as const)
+              : ("approval" as const),
+          ])
+      )
+      if (next(8) > 0) signedAssistantAccess(s.db, access)
+      else access.tools = []
+      if (next(4) > 0) signedPermissions(s.db, { version: 1, tiers: overlay })
+      else for (const kind of Object.keys(overlay)) delete overlay[kind]
+      const old: OldSettings = { access, overlay }
+      const known: Known = {
+        addresses: new Set(written),
+        businesses: new Set(
+          written.flatMap((address) => address.split("@")[1] ?? [])
+        ),
+      }
+      const state = accessState(s.db)
+      expect(state).toMatchObject({ verified: true, chosen: false })
+      const { layers, off } = state
+      const wrong = (what: string) =>
+        new Error(`${what}: ${JSON.stringify({ old, written, layers })}`)
+
+      for (const name of [...READS.todos, ...READS.calendar])
+        if (oldOffered(old, name) === off?.has(name))
+          throw wrong(`${name} is not as it was`)
+      // Reading, for the area and for anything with any of these people on it.
+      for (const address of [undefined, ...POOL]) {
+        for (const area of ACCESS_AREAS) {
+          const { see, hide, act } = level(layers, area, address)
+          const reads =
+            area === "todos" || area === "calendar" ? READS[area] : undefined
+          if (see > 0) {
+            // Nothing but when: all that busy times said.
+            const busy = see <= 11 && hide.length === ACCESS_HIDES.length - 1
+            const needed = busy ? ["calendar_busy"] : reads
+            if (needed === undefined || (busy && area !== "calendar"))
+              throw wrong(`${area} was never readable`)
+            if (!needed.every((name) => oldOffered(old, name)))
+              throw wrong(`${area} reads more than its tools did`)
+            for (const kind of ["numbers", "sensitive", "contact"] as const)
+              if (!hide.includes(kind)) throw wrong(`${area} hides less`)
+            if (!busy) seen.read++
+            else seen.busy++
+          }
+          const steps =
+            area === "todos" || area === "calendar" || area === "email"
+              ? PROPOSALS[area]
+              : undefined
+          if (act > 0) {
+            if (steps === undefined) throw wrong(`${area} never took a step`)
+            if (!steps.every((name) => oldOffered(old, name)))
+              throw wrong(`${area} takes a step it could not propose`)
+          }
+          if (area === "todos" && act === 2) {
+            for (const [name, kind] of THINGS_TOOLS)
+              if (
+                !oldProposalRan(old, name, kind, operationFor(kind, reversible))
+              )
+                throw wrong(`${kind} ran only with the passkey`)
+            seen.ran++
+          }
+        }
+        // An email goes without the passkey to someone the owner's line names, or to an address
+        // they wrote to before at a business, where the area lets it.
+        if (address === undefined) continue
+        const { act, actFrom } = level(layers, "email", address)
+        const domain = address.split("@")[1] ?? ""
+        const listed = actFrom !== areaThing("email")
+        const goes =
+          act === 2 &&
+          (listed ||
+            (known.addresses.has(address) &&
+              known.businesses.has(domain) &&
+              domain !== "gmail.com"))
+        if (goes && !oldEmailWent(old, address, known))
+          throw wrong(`an email to ${address} waited`)
+        if (goes && (access.email?.perDay ?? 0) < EMAILS_UNASKED_PER_DAY)
+          throw wrong("more emails go in a day")
+        if (goes) seen[listed ? "listed" : "known"]++
+      }
+
+      // Each to-do change does exactly what its own tool did, whatever the other tools say.
+      const steps = stepRules(s.db)
+      for (const [name, kind] of THINGS_TOOLS) {
+        const did = !oldOffered(old, name)
+          ? 0
+          : oldProposalRan(old, name, kind, operationFor(kind, reversible))
+            ? 2
+            : 1
+        const { act } = decideStep(steps, "claude", sample(kind))
+        if (act !== did) throw wrong(`${kind} went from ${did} to ${act}`)
+        if (level(layers, "todos").act !== act) seen.apart++
+      }
+
+      for (const [kind, { area, unasked }] of Object.entries(KIND_ACCESS)) {
+        if (unasked["eido"] === undefined) continue
+        const intentKind = sample(kind as Intent["kind"]).kind
+        const { act } = level(layers, area, undefined, "eido")
+        const ran = oldKindRan(
+          old,
+          intentKind,
+          operationFor(intentKind, reversible)
+        )
+        if (act === 2 && !ran) throw wrong(`eido asked before ${kind}`)
+        if (act < 2) seen.held++
+      }
+      for (const party of [...ACCESS_PARTIES.map(({ id }) => id), "other"])
+        if (
+          party !== "eido" &&
+          party !== "claude" &&
+          ACCESS_AREAS.some((area) => {
+            const one = level(layers, area, undefined, party)
+            return one.see > 0 || one.act > 0
+          })
+        )
+          throw wrong(`${party} gets something`)
+    }
+    // The emails the owner signed and sent take the longest, so many settings share them.
+    for (const reversible of [true, false])
+      for (const written of [[], some(POOL, 2), some(POOL, 2)]) {
+        const s = made(reversible)
+        if (written.length > 0) wroteTo(s, written)
+        for (let run = 0; run < 16; run++) {
+          s.db.exec("SAVEPOINT run")
+          holds(s, reversible, written)
+          s.db.exec("ROLLBACK TO run; RELEASE run")
+        }
+      }
+    // Every way of allowing something came up, so none of the checks above passed by silence.
+    for (const [what, times] of Object.entries(seen))
+      expect([what, times > 5]).toEqual([what, true])
+    // About a second, and several on a busy runner.
+  }, 20_000)
 })

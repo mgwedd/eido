@@ -64,7 +64,7 @@ describeStates("Messages picker", [
     render: () => reader(() => Response.json({ ...data, conversations: [] })),
     settle: loaded,
     role: "status",
-    message: "No conversations found on this Mac",
+    message: "No conversations on this Mac.",
   },
   {
     state: "Full Disk Access missing",
@@ -78,7 +78,7 @@ describeStates("Messages picker", [
     settle: loaded,
     role: "alert",
     message:
-      "Full Disk Access is missing Turn on eido-messages-reader on the Mac, in System Settings › Privacy & Security.",
+      "Full Disk Access is missing. Turn on eido-messages-reader on the Mac, in System Settings › Privacy & Security.",
   },
   {
     state: "reader unreachable",

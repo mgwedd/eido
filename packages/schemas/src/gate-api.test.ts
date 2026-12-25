@@ -36,6 +36,7 @@ import {
   validateGateProposeResult,
   validateGateRejectReason,
   validateGateResolveRequest,
+  validateGateTapRequest,
   validateGateResolveResult,
   validateGateRetryResult,
   validateGateAlteredApproval,
@@ -43,6 +44,7 @@ import {
   validateGateControlDenyReason,
   validateGateControlStatus,
   validateGateKeychainResult,
+  validateGateRepinPrepare,
   validateGateRepinPrepared,
   validateGateRepinRequest,
   validateGateRepinResult,
@@ -261,6 +263,7 @@ describe("prepare approval", () => {
   const prepared = {
     intentId: "i-1",
     kind: "email.send",
+    party: "eido",
     origin: "reactive",
     state: "pending",
     payload: '{"body":"Hi","subject":"Hi","to":["a@example.com"]}',
@@ -407,6 +410,24 @@ describe("decision request", () => {
         reasonCode: "wrong_recipient",
       }).ok
     ).toBe(true)
+  })
+
+  test("an approval with no signature names the payload that was shown", () => {
+    const shown = { payloadHash: "a".repeat(64) }
+    const tap = { intentId: "i-1", decision: "approved", ...shown }
+    expect(validateGateDecisionRequest(tap).ok).toBe(true)
+    expect(validateGateDecisionRequest(without(tap, "payloadHash")).ok).toBe(
+      false
+    )
+    expect(validateGateDecisionRequest({ ...approve, ...shown }).ok).toBe(false)
+
+    expect(validateGateTapRequest(shown).ok).toBe(true)
+    expect(errorsOf(validateGateTapRequest({}))).toEqual([
+      "$.payloadHash: required",
+    ])
+    expect(errorsOf(validateGateTapRequest({ ...shown, all: true }))).toEqual([
+      "$.all: unknown key",
+    ])
   })
 
   test("rejects an approval without an assertion", () => {
@@ -572,10 +593,11 @@ describe("decision result and error", () => {
     )
   })
 
-  test("a not-run list item needs its outcome, code and time, and the connector is optional", () => {
+  test("a not-run list item needs its party, outcome, code and time, and the connector is optional", () => {
     const item = {
       id: "i-1",
       kind: "email.send",
+      party: "eido",
       outcome: "refused",
       code: "missing_approval",
       at: "2026-05-01T10:00:00.000Z",
@@ -589,6 +611,11 @@ describe("decision result and error", () => {
     expect(errorsOf(validateGateNotRunList({ items: [withoutCode] }))).toEqual([
       "$.items[0].code: required",
     ])
+    const withoutParty: Record<string, unknown> = { ...item }
+    delete withoutParty["party"]
+    expect(errorsOf(validateGateNotRunList({ items: [withoutParty] }))).toEqual(
+      ["$.items[0].party: required"]
+    )
   })
 
   test("a not-run list cannot carry an executed outcome", () => {
@@ -599,6 +626,7 @@ describe("decision result and error", () => {
             {
               id: "i-1",
               kind: "email.send",
+              party: "eido",
               outcome: "executed",
               code: "x",
               at: "2026-05-01T10:00:00.000Z",
@@ -1626,6 +1654,13 @@ describe("connector re-pin", () => {
     expect(
       validateGateRepinPrepared({ ...prepared, purpose: "intent.approve" }).ok
     ).toBe(false)
+  })
+
+  test("a re-pin is asked for by the manifest that was shown", () => {
+    expect(validateGateRepinPrepare({ manifestHash: HASH }).ok).toBe(true)
+    expect(errorsOf(validateGateRepinPrepare({}))).toEqual([
+      "$.manifestHash: required",
+    ])
   })
 
   test("a prepared card refuses a malformed hash, nonce or challenge", () => {

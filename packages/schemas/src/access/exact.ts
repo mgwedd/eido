@@ -1,12 +1,25 @@
 import type { AccessHide } from "../generated/types"
+import { AMOUNT_RULES, DATE_RULES } from "./mask-figures"
+import { BARE_LINK, foldText, onItsOwn, plainLetters } from "./mask-text"
+import type { Span } from "./mask-text"
+import { isFirstName } from "./mask-words"
 
 // What eido can tell for what it is, with where it ends: links, addresses, phone and account
-// numbers, codes and the names it knows (ADR 0012, ADR 0023). The finder in mask.ts runs these
-// beside its broader guesses. Only what is found here gets a label, since a stand-in such as
-// PHONE_QKXWZT has to stand for one whole thing to be swapped back.
+// numbers, codes, amounts, dates and the names it knows (ADR 0012, ADR 0023). The finder in mask.ts
+// runs these beside its broader guesses. Only what is found here gets a label, since a stand-in such
+// as PHONE_QKXWZT has to stand for one whole thing to be swapped back.
 
 export type PrivateLabel =
-  "link" | "email" | "phone" | "address" | "number" | "code" | "name" | "other"
+  | "link"
+  | "email"
+  | "phone"
+  | "address"
+  | "number"
+  | "code"
+  | "name"
+  | "amount"
+  | "date"
+  | "other"
 
 /** What the owner hides when they hide each of these. */
 export const LABEL_KIND: Readonly<Record<PrivateLabel, AccessHide>> = {
@@ -17,6 +30,8 @@ export const LABEL_KIND: Readonly<Record<PrivateLabel, AccessHide>> = {
   number: "numbers",
   code: "numbers",
   name: "people",
+  amount: "amounts",
+  date: "when",
   other: "sensitive",
 }
 
@@ -26,6 +41,8 @@ export const LABEL_KIND: Readonly<Record<PrivateLabel, AccessHide>> = {
 type Rule = {
   label: PrivateLabel
   pattern: RegExp
+  /** What a text must hold for the pattern to find anything: a quick look before a slow one. */
+  needs?: RegExp
   /** Looks again at what the pattern found; a match it turns down stays readable. */
   accept?: (match: string, text: string, index: number) => boolean
   /** Looks for the next find inside this one too, where the shape may take a part of the next. */
@@ -42,8 +59,6 @@ const LINKS: readonly Rule[] = [
   { label: "email", pattern: EMAIL },
 ]
 const INTERNATIONAL_PHONE = /\+\d[\d\s().-]{6,}\d/g
-const STREET =
-  /\b\d{1,6}\s+(?:[\p{Lu}\d][\p{L}\d.'’-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle)\b\.?/giu
 /** Capitals and digits together, as in a booking or tracking code. */
 const CODE: Rule = {
   label: "code",
@@ -177,31 +192,77 @@ export const escapeRegex = (text: string) =>
 /** Lower case for looking up plain letters; the "iu" flags also match a long s with an s. */
 export const foldCase = (text: string) =>
   text.toLowerCase().replaceAll("\u017F", "s").replaceAll("\u212A", "k")
-export const PLAIN = /^[\x20-\x7e]*$/
-
-const whole = (body: string, flags: string) =>
-  new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, flags)
+const PLAIN = /^[\x20-\x7e]*$/
 
 /**
- * The patterns that find one person's name: the full name in any case, then each part of it where
- * it is written as a name (capitalised or in capitals), so "Will" is masked and "will" is not.
- * Only patterns whose words the text holds are built: a request may name hundreds of people, and
- * each pattern reads the whole text.
+ * The words of a name that are long enough to look for, without accents (`plainLetters`). Each has a
+ * letter or a digit: one of signs alone could also be what stands between two words, and a search
+ * would try every way to split them.
+ */
+export const nameWords = (name: string): string[] =>
+  plainLetters(foldText(name))
+    .split(/[^\p{L}\p{M}\p{N}'\u2019-]+/u)
+    .filter((word) => [...word].length >= 2 && /[\p{L}\p{N}]/u.test(word))
+
+/** Whether a text in lower case (`foldCase`) may hold these words, so a pattern is worth building. */
+export const mayHold = (folded: string, words: readonly string[]): boolean =>
+  words.every((word) => !PLAIN.test(word) || folded.includes(foldCase(word)))
+
+/** The body as words of their own. `word` is the text that it finds. */
+const whole = (word: string, body: string, flags: string) =>
+  new RegExp(onItsOwn(word, body), flags)
+
+/**
+ * What may stand between the words of a name: in the name of a file "_" does, as a space does. Run
+ * together, two short ones can make a word.
+ */
+const nameGap = (words: readonly string[]): string =>
+  `[\\s,._-]${words.join("").length < 6 ? "+" : "*"}`
+
+/**
+ * The patterns that find one person's name: the full name in any case, also run together, what
+ * someone of that name goes by online ("@danaw"), then each part of it where it is written as a name
+ * (capitalised or in capitals), so "Will" is masked and "will" is not. A first name that is no
+ * other word counts in any case. `text` is without accents (`plainLetters`), as the words are. Only
+ * patterns whose words the text holds are built: a request may name hundreds of people, and each
+ * pattern reads the whole text.
  */
 function namePatterns(name: string, text: string, folded: string): RegExp[] {
-  const clean = name.normalize("NFKC").trim()
-  const parts = clean
-    .split(/[^\p{L}\p{M}\p{N}'’-]+/u)
-    .filter((part) => [...part].length >= 2)
+  const parts = nameWords(name)
   if (parts.length === 0) return []
-  const full = parts.every(
-    (part) => !PLAIN.test(part) || folded.includes(part.toLowerCase())
-  )
-    ? [whole(parts.map(escapeRegex).join("[\\s,.]+"), "giu")]
+  const full = mayHold(folded, parts)
+    ? [
+        whole(
+          parts.join(" "),
+          parts.map(escapeRegex).join(nameGap(parts)),
+          "giu"
+        ),
+      ]
     : []
+  const first = parts[0] ?? ""
+  const last = parts.at(-1) ?? ""
+  const online =
+    parts.length > 1 && text.includes("@")
+      ? [
+          [first, last.charAt(0)],
+          [first.charAt(0), last],
+        ]
+          .filter((words) => mayHold(folded, words))
+          .map((words) =>
+            whole(
+              words.join(""),
+              `(?<=@)${words.map(escapeRegex).join("[._-]?")}`,
+              "giu"
+            )
+          )
+      : []
   const single = parts
     .filter((part) => !COMMON.has(part.toLowerCase()))
     .flatMap((part) => {
+      if (isFirstName(part))
+        return mayHold(folded, [part])
+          ? [whole(part, `${escapeRegex(part)}s?`, "giu")]
+          : []
       const [first = "", ...rest] = [...part]
       const tail = rest.join("")
       const forms = new Set([
@@ -211,9 +272,9 @@ function namePatterns(name: string, text: string, folded: string): RegExp[] {
       ])
       return [...forms]
         .filter((form) => text.includes(form))
-        .map((form) => whole(escapeRegex(form), "gu"))
+        .map((form) => whole(form, escapeRegex(form), "gu"))
     })
-  return parts.length === 1 ? single : [...full, ...single]
+  return parts.length === 1 ? single : [...full, ...online, ...single]
 }
 
 const WORD_CHARACTER = /\w/
@@ -240,11 +301,7 @@ const joins = (text: string, index: number) =>
  * Widens a match that stops inside a word or a run of digits to the whole of it, so no part of
  * the number stays readable next to its label.
  */
-function wholeRun(
-  text: string,
-  start: number,
-  end: number
-): { start: number; end: number } {
+function wholeRun(text: string, start: number, end: number): Span {
   for (;;) {
     if (at(text, start - 1, WORD_CHARACTER)) start -= 1
     else if (start > 1 && joins(text, start - 1)) start -= 2
@@ -259,12 +316,7 @@ function wholeRun(
 }
 
 /** A find: where it stands, and how long the longest single match in it was, which names it. */
-export type Found = {
-  start: number
-  end: number
-  label: PrivateLabel
-  longest: number
-}
+export type Found = Span & { label: PrivateLabel; longest: number }
 
 function* overlappingFinds(text: string, pattern: RegExp) {
   pattern.lastIndex = 0
@@ -279,8 +331,9 @@ function* overlappingFinds(text: string, pattern: RegExp) {
 /** What one rule finds, each find widened to its whole run; a name or a link ends where it ends. */
 function spansOf(
   text: string,
-  { label, pattern, accept, overlapping }: Rule
+  { label, pattern, needs, accept, overlapping }: Rule
 ): Found[] {
+  if (needs?.test(text) === false) return []
   const widen = label !== "name" && label !== "link" && label !== "email"
   const spans: Found[] = []
   const finds = overlapping
@@ -318,54 +371,71 @@ export function joined(spans: readonly Found[]): Found[] {
   return out
 }
 
-// An address written out: dana [at] yard [dot] example, dana at yard dot com, dana @ yard . example.
+// An address written out: dana [at] greenhouse [dot] example, dana at greenhouse dot com, dana @ greenhouse . example.
 const HOST_WORD = String.raw`[\p{L}\p{N}][\p{L}\p{N}_-]{0,62}`
+/** A host with its own dots, where a bracket already says that this is an address. */
+const HOST = String.raw`[\p{L}\p{N}_.-]{0,99}[\p{L}\p{N}]`
 const SENDER = String.raw`[\p{L}\p{N}._%+-]{1,64}`
 const BRACKET_AT = String.raw`[\[({<]\s*at\s*[\])}>]`
 const BRACKET_DOT = String.raw`\s*[\[({<]\s*dot\s*[\])}>]\s*`
 const DOT = String.raw`(?:\s*\.\s*|\s+dot\s+|${BRACKET_DOT})`
 // A spelled-out at is common English ("lunch at noon"), so there the dot must be tight or spelled
-// out and the last word must start with a letter, as a top-level domain does ("at 3.30" is a time).
-const TIGHT_DOT = String.raw`(?:\.|\s+dot\s+|${BRACKET_DOT})`
+// out, and after a tight one the last word must start with a letter, as a top-level domain does
+// ("at 3.30" is a time).
+const SPELLED_DOT = String.raw`(?:\s+dot\s+|${BRACKET_DOT})`
+const TIGHT_DOT = String.raw`(?:\.|${SPELLED_DOT})`
 const LAST_WORD = String.raw`\p{L}[\p{L}\p{N}-]{0,62}`
-const WRITTEN_OUT: readonly RegExp[] = [
-  new RegExp(
-    String.raw`${SENDER}\s*${BRACKET_AT}\s*${HOST_WORD}(?:${DOT}${HOST_WORD}){0,4}`,
-    "giu"
-  ),
-  new RegExp(
-    String.raw`${SENDER}\s+at\s+${HOST_WORD}(?:${TIGHT_DOT}${HOST_WORD}){0,4}${TIGHT_DOT}${LAST_WORD}`,
-    "giu"
-  ),
-  new RegExp(
-    String.raw`${SENDER}\s*@\s*${HOST_WORD}(?:${DOT}${HOST_WORD}){0,4}${DOT}${LAST_WORD}`,
-    "giu"
-  ),
+const WRITTEN_OUT: readonly (Rule & { needs: RegExp })[] = [
+  {
+    label: "email",
+    needs: new RegExp(BRACKET_AT, "iu"),
+    pattern: new RegExp(
+      String.raw`${SENDER}\s*${BRACKET_AT}\s*${HOST}(?:${DOT}${HOST}){0,4}`,
+      "giu"
+    ),
+  },
+  {
+    label: "email",
+    needs: /\sat\s/iu,
+    pattern: new RegExp(
+      String.raw`${SENDER}\s+at\s+${HOST_WORD}(?:${TIGHT_DOT}${HOST_WORD}){0,4}(?:\.${LAST_WORD}|${SPELLED_DOT}${HOST_WORD})`,
+      "giu"
+    ),
+  },
+  {
+    label: "email",
+    needs: /@/u,
+    pattern: new RegExp(
+      String.raw`${SENDER}\s*@\s*${HOST_WORD}(?:${DOT}${HOST_WORD}){0,4}${DOT}${LAST_WORD}`,
+      "giu"
+    ),
+  },
 ]
 const ADDRESS_SIGNS: readonly RegExp[] = [
-  ...WRITTEN_OUT,
   // user@host, with a dot in the host or not.
   /[\p{L}\p{N}._%+-]@[\p{L}\p{N}[]/gu,
   // Letters spaced out on either side of the @: "a v e r y @ x", "x @ e x a m p l e".
-  /(?:[\p{L}\p{N}]\s){2,}@|@\s?(?:[\p{L}\p{N}]\s){2,}/gu,
+  /(?:[\p{L}\p{N}]\s){2}@|@\s?(?:[\p{L}\p{N}]\s){2}/gu,
 ]
 
 /** Whether a folded text holds something that reads as a mail address, in any of those forms. */
 export const readsAsAddress = (text: string): boolean =>
-  ADDRESS_SIGNS.some((pattern) => text.search(pattern) !== -1)
+  WRITTEN_OUT.some(
+    ({ needs, pattern }) => needs.test(text) && text.search(pattern) !== -1
+  ) || ADDRESS_SIGNS.some((pattern) => text.search(pattern) !== -1)
 
 /** These may hold a link or an address, so they read the text with nothing taken out. */
 const AROUND_LINKS: readonly Rule[] = [
-  ...WRITTEN_OUT.map((pattern) => ({ label: "email" as const, pattern })),
-  // One street can end where the next one starts, or take a phone number for its house number.
-  { label: "address", pattern: STREET, overlapping: true },
-  // With the letter after a house number, and the flat after the street.
+  ...WRITTEN_OUT,
+  // With the letter after a house number, and the flat after the street. One street can end where
+  // the next one starts, or take a phone number for its house number.
   {
     label: "address",
     overlapping: true,
     pattern:
       /\b\d{1,6}[A-Za-z]?\s+(?:[\p{Lu}\d][\p{L}\d.'\u2019-]*\s+){1,4}(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|way|highway|hwy|terrace|parkway|pkwy|circle|square|sq)\b\.?(?:,?\s+(?:apt|apartment|unit|suite|ste|#)\.?\s*[\p{L}\d-]{1,8})?/giu,
   },
+  { label: "link", pattern: BARE_LINK },
   { label: "address", pattern: /\bP\.? ?O\.? Box \d{1,8}\b/giu },
 ]
 
@@ -389,6 +459,8 @@ function ownRules(patterns: Readonly<Record<string, string>>): Rule[] {
 }
 
 const RULES: readonly Rule[] = [
+  ...DATE_RULES,
+  ...AMOUNT_RULES,
   ...ACCOUNT_NUMBERS,
   { label: "phone", pattern: INTERNATIONAL_PHONE },
   AREA_PHONE,
@@ -434,30 +506,27 @@ export function exactFinder(options: {
     ? [...options.names].sort((a, b) => b.length - a.length)
     : []
   return (text) => {
-    const folded = foldCase(text)
+    const plain = names.length === 0 ? text : plainLetters(text)
+    const folded = foldCase(plain)
     const people = new Map(
       names
-        .flatMap((name) => namePatterns(name, text, folded))
+        .flatMap((name) => namePatterns(name, plain, folded))
         .map((pattern) => [String(pattern), pattern])
     )
-    const found: Found[] = []
+    let found: Found[] = []
     let rest = text
     for (const rule of LINKS) {
       const links = spansOf(rest, rule)
       rest = blanked(rest, links)
-      if (wanted(rule)) found.push(...links)
+      if (wanted(rule)) found = found.concat(links)
     }
-    const rules: Rule[] = [
-      ...[...people.values()].map((pattern) => ({
-        label: "name" as const,
-        pattern,
-      })),
-      ...before,
-      ...after,
-    ]
+    const plainRest = names.length === 0 ? rest : plainLetters(rest)
     return found.concat(
       around.flatMap((rule) => spansOf(text, rule)),
-      rules.flatMap((rule) => spansOf(rest, rule))
+      [...people.values()].flatMap((pattern) =>
+        spansOf(plainRest, { label: "name", pattern })
+      ),
+      [...before, ...after].flatMap((rule) => spansOf(rest, rule))
     )
   }
 }

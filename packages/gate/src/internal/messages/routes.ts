@@ -248,7 +248,7 @@ const opensNothing = (choice: GateMessagesAllowlist): boolean =>
  * read, the reader is not asked for messages: none, the same cursor (or the start cursor when core
  * sent none) and `more: false`. A message whose chat was not asked for is dropped even if the
  * reader returned it. `conversations` is always the whole scope, because core drops what is not in
- * it.
+ * it, and `choice` names the choice it is the scope of.
  */
 async function syncRoute(
   request: GateRequest,
@@ -266,8 +266,10 @@ async function syncRoute(
     return unverified()
   }
   const { cursor, limit, only } = parsed.value
+  const under = payloadHash(choice)
   const nothing = (conversations: string[]): Answer => ({
     body: {
+      choice: under,
       conversations,
       messages: [],
       nextCursor: cursor ?? START_CURSOR,
@@ -286,6 +288,7 @@ async function syncRoute(
     const messages = deduped(read.messages, new Set(chats))
     return {
       body: {
+        choice: under,
         conversations: scope,
         messages,
         nextCursor: read.nextCursor,

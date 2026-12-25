@@ -2,7 +2,8 @@
 
 import Link from "next/link"
 import * as React from "react"
-import { Check, CircleCheck, CircleSlash } from "lucide-react"
+import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
+import { CircleCheck, CircleSlash } from "lucide-react"
 
 import type { GateDecisionResult, GatePrepareApproval } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
@@ -22,9 +23,13 @@ import {
   Folds,
   goToUnlock,
   NotShown,
-  RoomProvider,
+  WholeProvider,
+  useAnyFolded,
+  WhyItWaits,
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { ReadProblem } from "@/components/day-section"
+import { ExactTitle, UnseenNote } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import {
@@ -35,12 +40,19 @@ import {
 } from "@/components/queue-bodies"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { useReachability } from "@/components/reachability"
-import { useOpenThing, type ThingSize } from "@/components/things/context"
+import type { ThingSize } from "@/components/things/context"
 import { FlowLine } from "@/components/things/marks"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
-import { prepareApproval, strengthOf, TAP_EFFECT } from "@/lib/approval/sign"
+import { useSecondPressOver } from "@/hooks/use-second-press"
+import {
+  prepareApproval,
+  strengthOf,
+  strengthOnceEdited,
+  tapEffect,
+  type ApprovalFailure,
+} from "@/lib/approval/sign"
 import { confirmStep } from "@/lib/approval/confirm"
 import { authenticatorCopy, useAuthenticatorLabel } from "@/lib/authenticator"
 import { enrolUrl } from "@/lib/enrol"
@@ -81,7 +93,7 @@ export type Decision =
   | { kind: "turned-down"; act: Act; title: string }
   | { kind: "already-decided"; title: string }
   /** The owner's access rules changed since it was asked, and no longer let it be done. */
-  | { kind: "let-go"; title: string }
+  | { kind: "let-go"; title: string; party: string }
 
 type CardState =
   | { status: "loading" }
@@ -94,6 +106,10 @@ type Action =
   | { status: "signing" }
   | { status: "cancelled" }
   | { status: "error"; message: string }
+  /** The gate held another payload than the one that was on screen: it is shown as it is now. */
+  | { status: "changed" }
+  /** The gate no longer takes what is on screen, so it has to be read again before another try. */
+  | { status: "refused"; message: string }
 
 type RejectCode = (typeof REJECT_REASONS)[number]["code"]
 
@@ -113,7 +129,7 @@ function TurnDownSheet({
       <SheetContent side="bottom">
         <SheetHeader>
           <SheetTitle>Turn down</SheetTitle>
-          <SheetDescription>Why? You can skip this.</SheetDescription>
+          <SheetDescription>Why?</SheetDescription>
         </SheetHeader>
         <div className="flex flex-wrap gap-2 px-4">
           {REJECT_REASONS.map((reason) => (
@@ -143,41 +159,91 @@ function TurnDownSheet({
   )
 }
 
-const ACTION = "min-h-11 px-3.5 text-base @md:px-4 @md:text-sm"
+const SWIPE_HINT_KEY = "eido.waiting.swipe-hint"
+const SWIPE_HINT_MS = 6_000
+
+/** The first card on a touch screen that a swipe works on; never again on this device. */
+function hintIsDue(): boolean {
+  try {
+    return (
+      window.matchMedia("(pointer: coarse)").matches &&
+      window.localStorage.getItem(SWIPE_HINT_KEY) === null
+    )
+  } catch {
+    return false
+  }
+}
+
+/** What a swipe does, said once and for a moment. The buttons say it to everybody else. */
+function SwipeHint({ right, left }: { right: string; left?: string }) {
+  const [shown, setShown] = React.useState(hintIsDue)
+  React.useEffect(() => {
+    if (!shown) return
+    try {
+      window.localStorage.setItem(SWIPE_HINT_KEY, "1")
+    } catch {
+      // Storage is blocked or full: it is said once more another time.
+    }
+    const timer = setTimeout(() => setShown(false), SWIPE_HINT_MS)
+    return () => clearTimeout(timer)
+  }, [shown])
+  if (!shown) return null
+  return (
+    <p
+      aria-hidden
+      data-slot="swipe-hint"
+      className="text-center text-sm text-muted-foreground"
+    >
+      Swipe right to {right}
+      {left === undefined ? null : `, left to ${left}`}
+    </p>
+  )
+}
+
+/** In a narrow card the decision has a row to itself, and the other buttons share the next. */
+const ACTION =
+  "min-h-11 flex-1 px-3.5 text-base @md:flex-none @md:px-4 @md:text-sm"
+const DECISION = `${ACTION} basis-full`
 
 /** Which way a touch drags the card. A mouse selects the text instead. */
 function useSwipe({
+  off,
   onRight,
   onLeft,
 }: {
+  /** The owner is signing, editing or choosing a reason: a swipe decides nothing now. */
+  off: boolean
   onRight: () => void
   onLeft: () => void
 }) {
   const [dx, setDx] = React.useState(0)
   const [dragging, setDragging] = React.useState(false)
-  const start = React.useRef<number | null>(null)
+  const start = React.useRef<{ x: number; pointer: number } | null>(null)
   const reducedMotion = useReducedMotion()
   const stop = () => {
     start.current = null
     setDragging(false)
     setDx(0)
   }
+  /** React also hands over what happens in a sheet opened from the card, which stands outside it. */
+  const isMine = ({ target, currentTarget }: React.PointerEvent) =>
+    !off && target instanceof Node && currentTarget.contains(target)
   return {
-    dx,
+    dx: off ? 0 : dx,
     props: {
-      style: swipeStyle(dx, dragging, reducedMotion),
+      style: swipeStyle(off ? 0 : dx, dragging, reducedMotion),
       onPointerDown: (event: React.PointerEvent) => {
-        if (event.pointerType === "mouse") return
-        start.current = event.clientX
+        // A second finger is a pinch or a slip, never a decision.
+        if (start.current !== null) return stop()
+        if (event.pointerType === "mouse" || !event.isPrimary || !isMine(event))
+          return
+        start.current = { x: event.clientX, pointer: event.pointerId }
       },
       onPointerMove: (event: React.PointerEvent) => {
-        if (start.current === null) return
+        if (start.current?.pointer !== event.pointerId) return
         // Released outside the card before it became a swipe, so no pointerup arrived here.
-        if (event.buttons === 0) {
-          start.current = null
-          return
-        }
-        const moved = event.clientX - start.current
+        if (event.buttons === 0 || !isMine(event)) return stop()
+        const moved = event.clientX - start.current.x
         if (!dragging) {
           if (Math.abs(moved) < SWIPE_START_PX) return
           // Only a swipe takes the pointer: a captured press never clicks the button under it.
@@ -186,8 +252,9 @@ function useSwipe({
         }
         setDx(moved)
       },
-      onPointerUp: () => {
-        const outcome = swipeOutcome(dx)
+      onPointerUp: (event: React.PointerEvent) => {
+        if (start.current?.pointer !== event.pointerId) return
+        const outcome = isMine(event) ? swipeOutcome(dx) : "none"
         stop()
         if (outcome === "approve") onRight()
         if (outcome === "reject") onLeft()
@@ -216,7 +283,7 @@ function usePrepared(intentId: string, onReady: (title: string) => void) {
         })
       setCard({ status: "ready", prepared: result.value })
       const view = buildCard(result.value.kind, result.value.payload)
-      if (view !== undefined) ready(view.title)
+      if (view !== undefined) ready(view.short ?? view.title)
     })()
     return () => controller.abort()
   }, [intentId, reads])
@@ -230,31 +297,16 @@ function usePrepared(intentId: string, onReady: (title: string) => void) {
   }
 }
 
-/**
- * One approval, open: where it goes, exactly what will happen from the signed payload, the action
- * by its verb, and who asked folded under it.
- */
-export function ApprovalCard({
-  intent,
-  now,
-  asked,
-  todos,
-  size,
-  passkeyEnrolled,
-  isKey,
-  onTitle,
-  onDecided,
-  onReplaced,
-  onSkip,
-  onHeld,
-}: {
+type ApprovalCardProps = {
   intent: PendingIntent
   now: Date
-  /** "Claude asked, Today, 9:12 AM". */
+  /** "Claude asked, 9:12 AM". */
   asked: string
   /** What Things calls the to-dos proposals name by id; shown beside the payload, never in it. */
   todos: ThingsTodos
   size: ThingSize
+  /** It took the place of one that was decided or skipped; the owner did not open it. */
+  cameUp: boolean
   /** False only when the gate says this device has no passkey; unknown counts as enrolled. */
   passkeyEnrolled: boolean
   /** Whether a key press is meant for the card this stands in. */
@@ -268,9 +320,36 @@ export function ApprovalCard({
   onSkip?: () => void
   /** True while the owner is signing, editing or choosing a reason, so nothing may move under them. */
   onHeld: (held: boolean) => void
-}) {
+}
+
+/**
+ * One approval, open: where it goes, exactly what will happen from the signed payload, the action
+ * by its verb, and who asked folded under it.
+ */
+export function ApprovalCard(props: ApprovalCardProps) {
+  return (
+    <Folds>
+      <OpenApproval {...props} />
+    </Folds>
+  )
+}
+
+function OpenApproval({
+  intent,
+  now,
+  asked,
+  todos,
+  size,
+  cameUp,
+  passkeyEnrolled,
+  isKey,
+  onTitle,
+  onDecided,
+  onReplaced,
+  onSkip,
+  onHeld,
+}: ApprovalCardProps) {
   const copy = authenticatorCopy(useAuthenticatorLabel())
-  const openThing = useOpenThing()
   const { card, mismatch, reload } = usePrepared(intent.id, onTitle)
   const [action, setAction] = React.useState<Action>({ status: "idle" })
   const [turnDownOpen, setTurnDownOpen] = React.useState(false)
@@ -292,17 +371,6 @@ export function ApprovalCard({
     [prepared, now]
   )
   const facts = React.useMemo(() => ({ now, todos }), [now, todos])
-  const room = React.useMemo(
-    () =>
-      size === "full"
-        ? { whole: true }
-        : {
-            whole: false,
-            openFull: () =>
-              openThing("waiting", { intent: intent.id }, { full: true }),
-          },
-    [size, openThing, intent.id]
-  )
   const act = actOf(intent.kind, prepared?.payload ?? "")
   const title = view?.title ?? describeKind(intent.kind)
   const todo = view?.todoId === undefined ? undefined : todos.get(view.todoId)
@@ -327,21 +395,60 @@ export function ApprovalCard({
   // A confirm card that cannot be read whole has nothing to confirm.
   const readable = isConfirm ? confirmData !== undefined : view !== undefined
   const strength = strengthOf(prepared ?? intent)
-  const canApprove =
+  const pressable = useSecondPressOver(
+    card.status === "loading" ? null : card,
+    cameUp
+  )
+  const mayApprove =
     !isConfirm &&
     readable &&
     !busy &&
     !offline &&
+    action.status !== "refused" &&
     (strength === "tap" || passkeyEnrolled)
-  const canTurnDown = !isConfirm && !busy && !offline
-  const canConfirm = isConfirm && readable && !busy && !offline
+  const canApprove = mayApprove && pressable
+  const canTurnDown = !isConfirm && !busy && !offline && pressable
+  const canConfirm = isConfirm && readable && !busy && !offline && pressable
   const canEdit =
     !isConfirm &&
     prepared !== undefined &&
     readable &&
     !busy &&
     !offline &&
+    pressable &&
+    // Without a passkey, an edit that needs one would leave a change nobody here can approve.
+    (passkeyEnrolled || strengthOnceEdited(prepared) === "tap") &&
     editableFields(prepared.payload).length > 0
+
+  /** Answers a refusal that means more for the card than words. False for any other. */
+  const answered = (
+    { code }: ApprovalFailure,
+    { party }: GatePrepareApproval
+  ): boolean => {
+    switch (code) {
+      case "unauthenticated":
+        goToUnlock()
+        return true
+      case "already_decided":
+        onDecided({ kind: "already-decided", title })
+        return true
+      // The gate's one meaning of this here.
+      case "forbidden":
+        onDecided({ kind: "let-go", title, party })
+        return true
+      case "changed":
+        setCorrection(null)
+        setAction({ status: "changed" })
+        reload()
+        return true
+      case "payload_changed":
+        setAction({ status: "idle" })
+        mismatch()
+        return true
+      default:
+        return false
+    }
+  }
 
   const approve = async () => {
     if (prepared === undefined) return
@@ -355,27 +462,25 @@ export function ApprovalCard({
         title,
         execution: result.value.execution,
       })
-    if (result.error.code === "unauthenticated") return goToUnlock()
-    if (result.error.code === "already_decided")
-      return onDecided({ kind: "already-decided", title })
-    // The gate's one meaning of this here.
-    if (result.error.code === "forbidden")
-      return onDecided({ kind: "let-go", title })
-    if (result.error.code === "payload_changed") {
-      setAction({ status: "idle" })
-      return mismatch()
-    }
+    if (answered(result.error, prepared)) return
     if (result.error.code === "cancelled")
       return setAction({ status: "cancelled" })
+    if (result.error.code !== "verification_failed")
+      return setAction({ status: "error", message: result.error.message })
+    // Often the same proposal was opened somewhere else since, which ends what was read here.
     setAction({
-      status: "error",
+      status: "refused",
       message:
-        result.error.code !== "verification_failed"
-          ? result.error.message
-          : strength === "tap"
-            ? "This one takes your passkey. Nothing was done. Reload to sign it."
-            : "Signature refused. The gate logged this. Nothing was sent.",
+        strength === "tap"
+          ? "This one needs your passkey. Nothing was done yet."
+          : "Your passkey wasn’t accepted. Nothing was done.",
     })
+  }
+
+  /** Shows what the gate holds now. Approving it is another press. */
+  const readAgain = () => {
+    setAction({ status: "idle" })
+    reload()
   }
 
   const submitEdit = async (values: Record<string, string>) => {
@@ -396,6 +501,15 @@ export function ApprovalCard({
         return onDecided({ kind: "already-decided", title })
       }
       return setEditError(editRefusal(result.error))
+    }
+    const shown = prepared.warnings ?? []
+    if (result.value.warnings?.some((warning) => !shown.includes(warning))) {
+      // The edit gave the gate something to warn of, and nothing is signed unseen.
+      setEditOpen(false)
+      return onReplaced(
+        result.value.intentId,
+        "Edit saved. It has a warning now, so it still waits."
+      )
     }
     const signed = await confirmStep(result.value)
     if (!signed.ok && signed.error.code === "unauthenticated")
@@ -421,10 +535,10 @@ export function ApprovalCard({
   }
 
   const confirm = async () => {
-    if (confirmData === undefined) return
+    if (confirmData === undefined || prepared === undefined) return
     setAction({ status: "signing" })
     const result = await confirmFieldIntent(
-      intent.id,
+      prepared,
       confirmData.extractionId,
       confirmData.field,
       correction ?? undefined
@@ -437,7 +551,8 @@ export function ApprovalCard({
         title,
         execution: "executed",
       })
-    setAction({ status: "error", message: result.message })
+    if (answered(result.error, prepared)) return
+    setAction({ status: "error", message: result.error.message })
   }
 
   const turnDown = async (code?: RejectCode) => {
@@ -467,7 +582,7 @@ export function ApprovalCard({
   const keyAction = (event: KeyboardEvent): (() => void) | undefined => {
     switch (event.key) {
       case "s":
-        return busy ? undefined : onSkip
+        return busy || !pressable ? undefined : onSkip
       case "a":
         if (canApprove) return () => void approve()
         return canConfirm ? () => void confirm() : undefined
@@ -494,19 +609,26 @@ export function ApprovalCard({
     run()
   })
 
+  // A swipe is quick, so it decides nothing while a part of what it would sign is folded away.
+  const folded = useAnyFolded()
+  const canSwipeRight = (canApprove || canConfirm) && !folded
   const swipe = useSwipe({
+    off: held,
     onRight: () => {
+      if (!canSwipeRight) return
       if (canApprove) void approve()
       if (canConfirm) void confirm()
     },
     onLeft: () => {
       if (canTurnDown) setTurnDownOpen(true)
-      if (isConfirm) onSkip?.()
+      if (isConfirm && pressable) onSkip?.()
     },
   })
   const swipeLabel =
     swipe.dx >= SWIPE_LABEL_PX
-      ? act.verb
+      ? canSwipeRight
+        ? act.verb
+        : (canApprove || canConfirm) && "Show all of it first"
       : swipe.dx > -SWIPE_LABEL_PX
         ? null
         : isConfirm
@@ -516,7 +638,7 @@ export function ApprovalCard({
   const turnDownButton = (
     <Button
       variant={turnDownFirst ? "default" : "ghost"}
-      className={turnDownFirst ? ACTION : `${ACTION} text-muted-foreground`}
+      className={turnDownFirst ? DECISION : `${ACTION} text-muted-foreground`}
       disabled={!canTurnDown}
       aria-keyshortcuts="r"
       onClick={() => setTurnDownOpen(true)}
@@ -528,6 +650,7 @@ export function ApprovalCard({
   return (
     <article
       ref={article}
+      {...{ [NEXT_FOCUS]: "" }}
       id={`card-${intent.id}`}
       tabIndex={-1}
       aria-labelledby={`title-${intent.id}`}
@@ -539,7 +662,7 @@ export function ApprovalCard({
         id={`title-${intent.id}`}
         className="sr-only text-lg font-semibold break-words @3xl:not-sr-only"
       >
-        {title}
+        <ExactTitle>{view?.short ?? title}</ExactTitle>
       </h3>
       {swipeLabel ? (
         <p aria-hidden className="text-sm font-semibold">
@@ -564,169 +687,169 @@ export function ApprovalCard({
         </>
       ) : null}
       {card.status === "failed" || (prepared && !readable) ? (
-        <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">
-            Couldn&apos;t read what it would do.
-          </OutcomeLine>
-          <Button variant="outline" className="min-h-11" onClick={reload}>
-            Try again
-          </Button>
-        </div>
+        <ReadProblem text="Couldn't read what it would do." onRetry={reload} />
       ) : null}
       {card.status === "mismatch" ? (
         <div className="flex flex-col items-start gap-2">
-          <OutcomeLine role="alert">
-            This is not what the gate stored. Nothing was signed or sent.
-          </OutcomeLine>
+          <ProblemLine>
+            This does not match what eido stored. Nothing was done.
+          </ProblemLine>
           <Button variant="outline" className="min-h-11" onClick={reload}>
             Read it again
           </Button>
         </div>
       ) : null}
 
-      <Folds>
-        {prepared && readable ? (
-          <>
-            {settled ? (
-              <OutcomeLine role="status" icon={<CircleCheck />}>
-                {settled}
-              </OutcomeLine>
-            ) : null}
-            <FlowLine
-              from={
-                isConfirm ? (confirmData?.documentTitle ?? "A document") : "You"
-              }
-              to={act.to}
-              mark="waits"
-            />
-            <QueueFactsProvider value={facts}>
-              <RoomProvider value={room}>
-                <ApprovalBody intent={prepared} />
-              </RoomProvider>
-            </QueueFactsProvider>
-          </>
-        ) : null}
-        {correction !== null && confirmData ? (
-          <Field>
-            <FieldLabel htmlFor={`edit-field-${intent.id}`}>
-              Correct {confirmFieldLabel(confirmData.field).toLowerCase()}
-            </FieldLabel>
-            <Input
-              id={`edit-field-${intent.id}`}
-              type="text"
-              className="min-h-11"
-              value={correction}
-              onChange={(event) => setCorrection(event.target.value)}
-              disabled={busy}
-            />
-          </Field>
-        ) : null}
-        {busy ? (
-          <RunningLine
-            label={
-              isConfirm
-                ? "Confirming…"
-                : strength === "tap"
-                  ? "Working…"
-                  : "Waiting for your passkey"
-            }
+      {prepared && readable ? (
+        <>
+          {settled ? (
+            <OutcomeLine icon={<CircleCheck />}>{settled}</OutcomeLine>
+          ) : null}
+          {action.status === "changed" ? (
+            <OutcomeLine>Changed. This is how it is now.</OutcomeLine>
+          ) : null}
+          {/* A confirm card goes nowhere: it only asks whether eido read this right. */}
+          {isConfirm ? null : <FlowLine from="You" to={act.to} mark="waits" />}
+          <QueueFactsProvider value={facts}>
+            <WholeProvider value={size === "full"}>
+              <ApprovalBody intent={prepared} said={act.to} />
+            </WholeProvider>
+          </QueueFactsProvider>
+          <WhyItWaits of={prepared} />
+        </>
+      ) : null}
+      {correction !== null && confirmData ? (
+        <Field>
+          <FieldLabel htmlFor={`edit-field-${intent.id}`}>
+            Correct {confirmFieldLabel(confirmData.field).toLowerCase()}
+          </FieldLabel>
+          <Input
+            id={`edit-field-${intent.id}`}
+            type="text"
+            className="min-h-11"
+            value={correction}
+            onChange={(event) => setCorrection(event.target.value)}
+            disabled={busy}
           />
-        ) : null}
-        {action.status === "cancelled" ? (
-          <OutcomeLine role="status" icon={<CircleSlash />}>
-            Cancelled. Nothing was sent.
-          </OutcomeLine>
-        ) : null}
-        {action.status === "error" ? (
-          <OutcomeLine role="alert">{action.message}</OutcomeLine>
-        ) : null}
-        <NotShown />
-        {canApprove && strength === "tap" ? (
-          <p
-            id={`effect-${intent.id}`}
-            className="text-sm text-muted-foreground"
-          >
-            {TAP_EFFECT}
-          </p>
-        ) : null}
-        <div className="flex flex-wrap gap-2">
-          {turnDownFirst ? turnDownButton : null}
-          {isConfirm ? (
-            <Button
-              className={ACTION}
-              disabled={!canConfirm}
-              aria-keyshortcuts="c"
-              onClick={() => void confirm()}
-            >
-              <Check aria-hidden />
-              Confirm
-            </Button>
-          ) : passkeyEnrolled || strength === "tap" ? (
-            <ConfirmButton
-              strength={strength}
-              action={act.verb}
-              variant={turnDownFirst ? "outline" : "default"}
-              className={ACTION}
-              disabled={!canApprove}
-              aria-describedby={
-                strength === "tap" ? `effect-${intent.id}` : undefined
-              }
-              aria-keyshortcuts="a"
-              onConfirm={approve}
-            />
-          ) : (
-            <Link
-              href={enrolUrl(thingHref("waiting", { intent: intent.id }))}
-              className={`${buttonVariants()} ${ACTION}`}
-            >
-              Enroll this device
-            </Link>
-          )}
-          {isConfirm ? (
-            <Button
-              variant="outline"
-              className={ACTION}
-              disabled={!canConfirm}
-              aria-keyshortcuts="e"
-              aria-expanded={correction !== null}
-              onClick={toggleCorrection}
-            >
-              {correction === null ? "Edit" : "Cancel edit"}
-            </Button>
-          ) : hasEditForm(intent.kind) ? (
-            <Button
-              variant="outline"
-              className={ACTION}
-              disabled={!canEdit}
-              aria-expanded={editOpen}
-              aria-keyshortcuts="e"
-              onClick={openEdit}
-            >
-              Edit
-            </Button>
-          ) : null}
-          {turnDownFirst || isConfirm ? null : turnDownButton}
-          {onSkip ? (
-            <Button
-              variant="ghost"
-              className={`${ACTION} text-muted-foreground`}
-              disabled={busy}
-              aria-keyshortcuts="s"
-              onClick={onSkip}
-            >
-              Skip
-            </Button>
-          ) : null}
+          <UnseenNote text={correction} />
+        </Field>
+      ) : null}
+      {busy ? (
+        <RunningLine
+          label={
+            isConfirm
+              ? "Confirming…"
+              : strength === "tap"
+                ? "Approving…"
+                : "Waiting for your passkey"
+          }
+        />
+      ) : null}
+      {action.status === "cancelled" ? (
+        <OutcomeLine icon={<CircleSlash />}>
+          Cancelled. Nothing was done.
+        </OutcomeLine>
+      ) : null}
+      {action.status === "error" ? (
+        <ProblemLine>{action.message}</ProblemLine>
+      ) : null}
+      {action.status === "refused" ? (
+        <div className="flex flex-col items-start gap-2">
+          <ProblemLine>{action.message}</ProblemLine>
+          <Button variant="outline" className="min-h-11" onClick={readAgain}>
+            Read it again
+          </Button>
         </div>
-      </Folds>
+      ) : null}
+      <NotShown />
+      {mayApprove && strength === "tap" ? (
+        <p id={`effect-${intent.id}`} className="text-sm text-muted-foreground">
+          {tapEffect([intent.kind])}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {turnDownFirst ? turnDownButton : null}
+        {isConfirm ? (
+          <ConfirmButton
+            strength="tap"
+            action="Confirm"
+            className={DECISION}
+            disabled={!canConfirm}
+            aria-keyshortcuts="c"
+            onConfirm={confirm}
+          />
+        ) : passkeyEnrolled || strength === "tap" ? (
+          <ConfirmButton
+            strength={strength}
+            action={act.verb}
+            variant={turnDownFirst ? "outline" : "default"}
+            className={DECISION}
+            disabled={!canApprove}
+            aria-describedby={
+              strength === "tap" ? `effect-${intent.id}` : undefined
+            }
+            aria-keyshortcuts="a"
+            onConfirm={approve}
+          />
+        ) : (
+          <Link
+            href={enrolUrl(thingHref("waiting", { intent: intent.id }))}
+            className={buttonVariants({ className: DECISION })}
+          >
+            Set up this device
+          </Link>
+        )}
+        {isConfirm ? (
+          <Button
+            variant="outline"
+            className={ACTION}
+            disabled={!canConfirm}
+            aria-keyshortcuts="e"
+            aria-expanded={correction !== null}
+            onClick={toggleCorrection}
+          >
+            {correction === null ? "Edit" : "Cancel edit"}
+          </Button>
+        ) : hasEditForm(intent.kind) ? (
+          <Button
+            variant="outline"
+            className={ACTION}
+            disabled={!canEdit}
+            aria-expanded={editOpen}
+            aria-keyshortcuts="e"
+            onClick={openEdit}
+          >
+            Edit
+          </Button>
+        ) : null}
+        {turnDownFirst || isConfirm ? null : turnDownButton}
+        {isConfirm && onSkip ? (
+          <Button
+            variant="ghost"
+            className={`${ACTION} text-muted-foreground`}
+            disabled={busy || !pressable}
+            aria-keyshortcuts="s"
+            onClick={onSkip}
+          >
+            Skip
+          </Button>
+        ) : null}
+      </div>
       {prepared ? <AskedBy summary={asked} of={prepared} /> : null}
+      {canSwipeRight && !held ? (
+        <SwipeHint
+          right={act.verb.charAt(0).toLowerCase() + act.verb.slice(1)}
+          left={isConfirm ? onSkip && "skip" : "turn down"}
+        />
+      ) : null}
       {prepared ? (
         <QueueEditSheet
           open={editOpen}
           intentId={intent.id}
           kind={intent.kind}
           payload={prepared.payload}
-          strength={strength}
+          strength={strengthOnceEdited(prepared)}
+          why={<WhyItWaits of={prepared} />}
           busy={busy}
           refusal={editError}
           onSubmit={(values) => void submitEdit(values)}

@@ -1,13 +1,12 @@
 import type { DatabaseSync } from "node:sqlite"
 import { writeQueueFor } from "../../db/write-queue"
-import type { IngestEntities } from "../ingest-entity"
 import {
   MESSAGES_CONNECTOR,
   MESSAGES_PAGE_LIMIT,
   ingestPage,
   storedCursor,
 } from "./sync"
-import type { MessagesClient } from "./sync"
+import type { MessagesSyncOptions } from "./sync"
 
 // Reads newly opened conversations from their start. The sync has one cursor, and it is long past
 // what was written in a conversation the owner opens today, so those are read with a cursor of their
@@ -64,11 +63,12 @@ export async function readHistory({
   db,
   client,
   entities,
-}: {
-  db: DatabaseSync
-  client: Pick<MessagesClient, "sync">
-  entities: Pick<IngestEntities, "getDefaultEntityId">
-}): Promise<{ pages: number; ingested: number; removed: number }> {
+  onPage,
+}: MessagesSyncOptions): Promise<{
+  pages: number
+  ingested: number
+  removed: number
+}> {
   const result = { pages: 0, ingested: 0, removed: 0 }
   const queue = writeQueueFor(db)
   const entityId = await entities.getDefaultEntityId()
@@ -97,6 +97,7 @@ export async function readHistory({
         },
       })
     )
+    onPage?.(stored)
     result.pages++
     result.ingested += stored.ingested
     result.removed += stored.removed

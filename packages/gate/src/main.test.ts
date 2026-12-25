@@ -218,7 +218,7 @@ describe("gateConfig", () => {
       sha256: "a".repeat(64),
     })
   })
-  it("takes the Proton Pass CLI and its pin together, and only with a vault", () => {
+  it("takes a password manager's command and its pin together, and only with a vault", () => {
     const base = {
       EIDO_GATE_DATA_DIR: "/d",
       EIDO_GATE_SOCKET: "/d/gate.sock",
@@ -230,7 +230,25 @@ describe("gateConfig", () => {
     expect(() => gateConfig(base)).toThrow("must be set together")
     expect(() =>
       gateConfig({ ...base, EIDO_PASS_CLI_SHA256: "a".repeat(64) })
-    ).toThrow("needs a configured gate vault")
+    ).toThrow("EIDO_PASS_CLI_PATH needs a configured gate vault")
+    const vault = {
+      ...base,
+      EIDO_PASS_CLI_PATH: "",
+      EIDO_OP_CLI_PATH: "/opt/op",
+      EIDO_OP_CLI_SHA256: "b".repeat(64),
+      EIDO_DEV_VAULT: "1",
+      EIDO_GATE_VAULT_FILE: "/d/vault",
+      EIDO_BWS_SERVER_URL: "https://vault.bitwarden.eu",
+    }
+    expect(gateConfig(vault)).toMatchObject({
+      passCommands: {
+        onepassword: { path: "/opt/op", sha256: "b".repeat(64) },
+      },
+      bitwardenServerUrl: "https://vault.bitwarden.eu",
+    })
+    expect(() =>
+      gateConfig({ ...vault, EIDO_BWS_SERVER_URL: "http://example.invalid" })
+    ).toThrow("must be https")
   })
   it("takes the Google daily request budget from EIDO_GOOGLE_DAILY_REQUESTS and rejects anything but a positive integer", () => {
     const base = {
@@ -904,6 +922,28 @@ describe("runGate", () => {
     expect(logged).not.toContain("evil")
   })
 
+  it.skipIf(process.platform === "win32")(
+    "closes its data folder and database to other users at start, whatever they were before",
+    async () => {
+      const c = config()
+      mkdirSync(c.dataDir, { recursive: true })
+      const path = join(c.dataDir, CONTROL_DB_FILE)
+      openControlDb(path).close()
+      chmodSync(c.dataDir, 0o755)
+      chmodSync(path, 0o644)
+      const gate = await runGate(c)
+      const modes = Object.fromEntries(
+        readdirSync(c.dataDir)
+          .filter((name) => name.startsWith(CONTROL_DB_FILE))
+          .map((name) => [name, statSync(join(c.dataDir, name)).mode & 0o777])
+      )
+      expect(statSync(c.dataDir).mode & 0o777).toBe(0o700)
+      expect(modes).toMatchObject({ [CONTROL_DB_FILE]: 0o600 })
+      expect(new Set(Object.values(modes))).toEqual(new Set([0o600]))
+      await gate.close()
+    }
+  )
+
   // These rows start real gates: see the note on the ADR 0004 row above (#898).
   it("opens the control DB, serves both sockets, logs to its own file and stops cleanly", async () => {
     const c = config()
@@ -978,23 +1018,35 @@ describe("runGate", () => {
     expect(copies(c.dataDir)).toEqual([])
   }, 60_000)
 
-  it("starts with Proton Pass off when its CLI no longer has the pinned bytes, and removes the copy it runs", async () => {
+  it("starts with a password manager off when its command no longer has the pinned bytes, and removes the copies it runs", async () => {
     const source = join(realpathSync.native(dir), "pass-cli")
     writeFileSync(source, "synthetic cli bytes", { mode: 0o700 })
-    const passCli = {
-      path: source,
-      sha256: createHash("sha256").update("synthetic cli bytes").digest("hex"),
+    const other = join(realpathSync.native(dir), "op")
+    writeFileSync(other, "synthetic op bytes", { mode: 0o700 })
+    const pinned = (path: string, bytes: string) => ({
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    })
+    const c: GateConfig = {
+      ...config(),
+      passCommands: {
+        proton_pass: pinned(source, "synthetic cli bytes"),
+        onepassword: pinned(other, "synthetic op bytes"),
+      },
     }
-    const c: GateConfig = { ...config(), passCli }
     const copies = () => readdirSync(join(c.dataDir, "proton-pass", "bin"))
+    const others = () => readdirSync(join(c.dataDir, "onepassword", "bin"))
     const gate = await runGate(c)
     expect(copies()).toHaveLength(1)
+    expect(others()).toHaveLength(1)
     await gate.close()
     expect(copies()).toEqual([])
+    expect(others()).toEqual([])
 
     writeFileSync(source, "an update of the cli")
     const again = await runGate(c)
     expect(copies()).toEqual([])
+    expect(others()).toHaveLength(1)
     await again.close()
   }, 60_000)
 

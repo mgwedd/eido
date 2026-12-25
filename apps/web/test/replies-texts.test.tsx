@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { CoreApiTextsClearRequest } from "@eido/schemas"
 import { act } from "react"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { ReachabilityProvider } from "../components/reachability"
@@ -6,6 +7,7 @@ import { RepliesView } from "../components/replies-view"
 import RepliesThing from "../components/things/replies"
 import { joinTexts, textName } from "../lib/replies/texts"
 import { waiterOf } from "../lib/replies/waiter"
+import { clearTextDrafts } from "../lib/text-draft"
 import { NOW } from "./fixtures/ledger"
 import {
   averyText,
@@ -40,6 +42,7 @@ import {
   proposed,
   serve,
   signs,
+  tookAll,
   TEXTS,
   THREAD,
   waits,
@@ -52,7 +55,10 @@ vi.setConfig({ testTimeout: WAITING_TEST_TIMEOUT_MS })
 
 const SEND = "Send with passkey"
 const page = cardPage()
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  clearTextDrafts()
+})
 
 const rows = () => [
   ...page.el().querySelectorAll<HTMLElement>("[data-reply-row]"),
@@ -128,11 +134,11 @@ function sorting(texts: Waiting[], list = emptyList): Routes {
     }),
     [TEXTS]: () => waitingTexts(texts.filter(({ chat }) => !cleared.has(chat))),
     [CLEAR]: ({ body }: Asked) => {
-      const asked = body as { chats: string[]; cleared: boolean }
-      for (const chat of asked.chats)
-        if (asked.cleared) cleared.add(chat)
+      const answer = tookAll(body as CoreApiTextsClearRequest)
+      for (const chat of answer.chats)
+        if (answer.cleared) cleared.add(chat)
         else cleared.delete(chat)
-      return asked
+      return answer
     },
   }
 }
@@ -261,7 +267,7 @@ describe("texts in the list of who waits", () => {
   test("without Messages nothing is said of texts", async () => {
     await show("full", { [LIST]: emptyList })
     expect(page.text()).not.toMatch(/text/i)
-    expect(page.text()).toContain("Nobody is waiting to hear from you.")
+    expect(page.text()).toContain("You owe no replies")
   })
 
   test("a search and one business leave out what core cannot tell of", async () => {
@@ -356,7 +362,7 @@ describe("one text conversation", () => {
     )
     await openRow("Avery Quinn")
     expect(field().value).toBe(YES)
-    expect(page.text()).toContain(`To ${TEXT}`)
+    expect(page.text()).toContain(`To Avery Quinn ${TEXT}`)
     await page.press(SEND)
     await waitUntil(() => page.text().includes(`Sent to ${TEXT}.`), "not sent")
     expect(server.to(PROPOSE)[0]?.body).toMatchObject({ obligationId: 31 })
@@ -386,7 +392,7 @@ describe("one text conversation", () => {
     await openRow("Mira Holt")
     expect(server.to(THREAD)[0]?.query["doc"]).toBe(mira.documentId)
     expect(page.text()).toContain("Did you see this?")
-    expect(page.text()).toContain(`To ${MIRA}`)
+    expect(page.text()).toContain(`To Mira Holt ${MIRA}`)
     expect(page.text()).not.toContain("eido cannot send here")
     expect(page.find("Copy")).toHaveLength(0)
     expect(page.find("Save as draft")).toHaveLength(0)
@@ -551,7 +557,7 @@ describe("one text conversation", () => {
     vi.stubGlobal("navigator", { clipboard: { writeText: copy } })
     await show("card", only([{ ...mira, ...over }]))
     await openRow("Mira Holt")
-    expect(page.text()).toContain(`To ${MIRA}`)
+    expect(page.text()).toContain(`To Mira Holt ${MIRA}`)
     expect(page.text()).toContain(
       "eido cannot send here. Copy the text and send it yourself."
     )
@@ -638,6 +644,8 @@ describe("one text conversation", () => {
 describe("Clear", () => {
   const cleared = (server: ReturnType<typeof serve>) =>
     server.to(CLEAR).map(({ body }) => body)
+  /** A conversation as the list on the screen has it. */
+  const seen = ({ chat, seen }: Waiting) => ({ chat, seen })
 
   test("takes one off the list, says so, and Undo brings it back", async () => {
     const server = await show("card", sorting([mira, club]))
@@ -650,7 +658,7 @@ describe("Clear", () => {
     expect(people()).toEqual(["Mira Holt", "Boat club"])
     expect(page.text()).not.toContain("cleared.")
     expect(cleared(server)).toEqual([
-      { chats: [mira.chat], cleared: true },
+      { chats: [seen(mira)], cleared: true },
       { chats: [mira.chat], cleared: false },
     ])
   })
@@ -663,6 +671,9 @@ describe("Clear", () => {
     await page.settle()
     expect(people()).toEqual(["Kai Mercer", "Harbor Marina"])
     expect(page.title()).toBe("2 people wait for a reply")
+    expect(cleared(server)).toEqual([
+      { chats: [seen(averyText)], cleared: true },
+    ])
     expect(
       server.asked.filter(({ path }) => path.includes("/obligations/"))
     ).toEqual([])
@@ -686,7 +697,7 @@ describe("Clear", () => {
     await page.press("Clear 2")
     await page.settle()
     expect(cleared(server)).toEqual([
-      { chats: [stranger.chat, mira.chat], cleared: true },
+      { chats: [seen(stranger), seen(mira)], cleared: true },
     ])
     expect(page.text()).toContain("2 cleared.")
     expect(choices()).toEqual([])
@@ -717,6 +728,9 @@ describe("Clear", () => {
     await page.press("All 2")
     await page.press("Clear 2")
     await page.settle()
+    expect(cleared(server)).toEqual([
+      { chats: [seen(mira), seen(club)], cleared: true },
+    ])
     expect(rows()).toEqual([])
     expect(page.text()).toContain("2 cleared.")
   })
@@ -794,12 +808,12 @@ describe("Clear", () => {
     expect(names()).toEqual(["Mira HoltHall: The hall is off.by text, today"])
   })
 
-  test("d clears the row in hand and goes on to the next one", async () => {
+  test("m clears the row in hand and goes on to the next one", async () => {
     const server = await show("card", sorting([mira, club]))
     await page.key("j")
-    await page.key("d")
+    await page.key("m")
     await page.settle()
-    expect(cleared(server)).toEqual([{ chats: [mira.chat], cleared: true }])
+    expect(cleared(server)).toEqual([{ chats: [seen(mira)], cleared: true }])
     expect(document.activeElement).toBe(row("Boat club"))
   })
 
@@ -829,7 +843,7 @@ describe("Clear", () => {
     await page.settle()
     expect(page.get("Clear: Mira Holt").title).toBe("Unavailable offline")
     await page.key("j")
-    await page.key("d")
+    await page.key("m")
     await page.press("Select texts")
     await page.press("All 2")
     expect(page.get("Clear 2").hasAttribute("disabled")).toBe(true)

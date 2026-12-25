@@ -1,10 +1,9 @@
 "use client"
 
-import { ChevronRight, WifiOff } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import * as React from "react"
 import type { AccessConfirm, GateMessagesConversations } from "@eido/schemas"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import {
   Collapsible,
@@ -21,15 +20,15 @@ import {
 } from "@/components/messages-parts"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { closeSetting, outcomeMessage } from "@/lib/ask-settings"
-import { expiredUnlockUrl } from "@/lib/auth/unlock"
+import { goToUnlock } from "@/lib/auth/unlock"
 import {
   authenticatorCopy,
   useAuthenticatorLabel,
   type AuthenticatorLabel,
 } from "@/lib/authenticator"
 import { connectionsChanged } from "@/lib/connections"
-import { challengeCode } from "@/lib/file-roots"
 import {
   allowlistOf,
   changeOf,
@@ -69,7 +68,7 @@ export type MessagesReviewState =
   | ({ status: "review"; refused: boolean } & Reviewed)
   | ({ status: "waiting" } & Reviewed)
   | ({ status: "done" } & Reviewed)
-  | { status: "failed"; message: string; unreachable: boolean }
+  | { status: "failed"; message: string }
 
 /** Everything one part of the change is about, by name and handle. None is left out or cut. */
 function PartList({ parts, now }: { parts: readonly RowPart[]; now: Date }) {
@@ -187,17 +186,13 @@ export function MessagesReview({
   if (state.status === "empty" || state.status === "failed")
     return (
       <>
-        <p
-          role={state.status === "failed" ? "alert" : "status"}
-          className="flex items-center gap-2 text-sm"
-        >
-          {state.status === "failed" && state.unreachable ? (
-            <WifiOff aria-hidden className="size-4 shrink-0" />
-          ) : null}
-          {state.status === "failed"
-            ? state.message
-            : "There is no change to review."}
-        </p>
+        {state.status === "failed" ? (
+          <ProblemLine>{state.message}</ProblemLine>
+        ) : (
+          <p role="status" className="text-sm">
+            There is no change to review.
+          </p>
+        )}
         <Button
           variant="outline"
           className="min-h-11 self-start"
@@ -244,12 +239,10 @@ export function MessagesReview({
         everyone={allowlist.everyoneWrittenTo === true}
       />
       {state.status === "review" && state.refused ? (
-        <Alert role="none" variant="destructive">
-          <AlertDescription role="alert">
-            <strong>The {label} was not accepted</strong> Nothing changed. Sign
-            again to apply the choice.
-          </AlertDescription>
-        </Alert>
+        <ProblemLine>
+          <strong>The {label} was not accepted.</strong> Nothing changed. Sign
+          again.
+        </ProblemLine>
       ) : null}
       <Part title="Opens" parts={opens} now={now} />
       <Part
@@ -266,17 +259,9 @@ export function MessagesReview({
       />
       <FoldedPart title="Not opened by the rule" parts={excepted} now={now} />
       <ChangeBar label="Confirm">
-        <div className="min-w-0 flex-1 basis-40 text-sm">
-          <p role="status">{statusText()}</p>
-          {tap || done ? null : (
-            <p className="text-xs text-muted-foreground">
-              Challenge{" "}
-              <span data-region="messages-challenge" className="font-mono">
-                {challengeCode(list.challenge)}
-              </span>
-            </p>
-          )}
-        </div>
+        <p role="status" className="min-w-0 flex-1 basis-40 text-sm">
+          {statusText()}
+        </p>
         {done ? (
           <Button type="button" className="min-h-11" onClick={onDone}>
             Done
@@ -307,17 +292,20 @@ export function MessagesReview({
   )
 }
 
-const toUnlock = () =>
-  window.location.replace(
-    expiredUnlockUrl(window.location.pathname + window.location.search)
-  )
+/** One reading of the choice, and what came of the one before it. */
+type Reading = {
+  /** The gate did not accept the last signature. */
+  refused: boolean
+  /** Asked for whatever this page works out: the gate said that the change opens something. */
+  strength?: AccessConfirm
+}
 
 /** Reads the conversations, prepares the kept choice, then signs or saves it on request. */
 function useMessagesReview(device?: MessagesDevice) {
   const [state, setState] = React.useState<MessagesReviewState>({
     status: "preparing",
   })
-  const [attempt, setAttempt] = React.useState(0)
+  const [reading, setReading] = React.useState<Reading>({ refused: false })
   const signing = React.useRef<AbortController | null>(null)
 
   React.useEffect(() => {
@@ -325,18 +313,16 @@ function useMessagesReview(device?: MessagesDevice) {
     const settle = (next: MessagesReviewState) => {
       if (!controller.signal.aborted) setState(next)
     }
-    const fail = (message: string, unreachable: boolean) =>
-      settle({ status: "failed", message, unreachable })
+    const fail = (message: string) => settle({ status: "failed", message })
     void (async () => {
       const draft = readMessagesDraft()
       if (draft === undefined) return settle({ status: "empty" })
       const load = await loadConversations(controller.signal)
       if (controller.signal.aborted) return
-      if (load.status === "expired") return toUnlock()
-      if (load.status === "no-access")
-        return fail(MESSAGES_FAILURES.noAccess, false)
+      if (load.status === "expired") return goToUnlock()
+      if (load.status === "no-access") return fail(MESSAGES_FAILURES.noAccess)
       if (load.status === "unreachable")
-        return fail(MESSAGES_FAILURES.readerDown, true)
+        return fail(MESSAGES_FAILURES.readerDown)
       // What is signed is the kept choice as the reader reports its conversations now.
       const data = load.value
       const prepared = await prepareAllowlist(
@@ -347,20 +333,22 @@ function useMessagesReview(device?: MessagesDevice) {
       if (prepared.ok)
         settle({
           status: "review",
-          refused: false,
+          refused: reading.refused,
           data,
           list: prepared.value,
-          strength: changeStrength(
-            "messages-conversations",
-            data.allowlist,
-            prepared.value.prepared.allowlist
-          ),
+          strength:
+            reading.strength ??
+            changeStrength(
+              "messages-conversations",
+              data.allowlist,
+              prepared.value.prepared.allowlist
+            ),
         })
-      else if (prepared.expired) toUnlock()
-      else fail(prepared.message, prepared.unreachable)
+      else if (prepared.expired) goToUnlock()
+      else fail(prepared.message)
     })()
     return () => controller.abort()
-  }, [attempt])
+  }, [reading])
 
   // The card stays open under the picker, so the next choice handed over is read here.
   React.useEffect(
@@ -368,7 +356,7 @@ function useMessagesReview(device?: MessagesDevice) {
       onMessagesReview(() => {
         signing.current?.abort()
         setState({ status: "preparing" })
-        setAttempt((count) => count + 1)
+        setReading({ refused: false })
       }),
     []
   )
@@ -384,6 +372,15 @@ function useMessagesReview(device?: MessagesDevice) {
     const settle = (next: MessagesReviewState) => {
       if (!controller.signal.aborted) setState(next)
     }
+    /**
+     * The setting is not what it was when this was prepared, or may not be. What is compared and
+     * signed next is read and prepared anew.
+     */
+    const readAgain = (next: Reading) => {
+      if (controller.signal.aborted) return
+      setState({ status: "preparing" })
+      setReading(next)
+    }
     const stored = () => {
       // By then the kept choice can be the next one.
       if (!controller.signal.aborted) clearMessagesDraft()
@@ -396,19 +393,12 @@ function useMessagesReview(device?: MessagesDevice) {
         (outcome) => {
           if (outcome.status === "closed") stored()
           else if (outcome.status === "opens")
-            settle({
-              status: "review",
-              refused: false,
-              data,
-              list,
-              strength: "passkey",
-            })
-          else if (outcome.status === "expired") toUnlock()
+            readAgain({ refused: false, strength: "passkey" })
+          else if (outcome.status === "expired") goToUnlock()
           else
             settle({
               status: "failed",
               message: outcomeMessage(outcome).text,
-              unreachable: outcome.status === "unreachable",
             })
         }
       )
@@ -420,16 +410,14 @@ function useMessagesReview(device?: MessagesDevice) {
       controller.signal
     ).then((outcome) => {
       if (outcome.ok) stored()
-      else if (outcome.expired) toUnlock()
+      else if (outcome.expired) goToUnlock()
       else if ("cancelled" in outcome)
         settle({ status: "review", refused: false, ...reviewed })
-      else if ("refused" in outcome)
-        settle({ status: "review", refused: true, ...reviewed })
+      else if ("refused" in outcome) readAgain({ refused: true })
       else
         settle({
           status: "failed",
           message: outcome.message,
-          unreachable: outcome.unreachable,
         })
     })
   }, [state, device])

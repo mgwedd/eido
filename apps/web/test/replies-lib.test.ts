@@ -29,10 +29,10 @@ import {
 } from "@/lib/replies/plain"
 import {
   answerBy,
-  archiveCount,
   archiveLabel,
   dayText,
   longestFirst,
+  sendsFrom,
   waitedText,
   waiterOf,
   waitingTitle,
@@ -44,6 +44,7 @@ import {
   kai,
   KAI,
   ledger,
+  mailList,
   marina,
   on,
   replyIntent,
@@ -155,14 +156,13 @@ describe("days and counts", () => {
     expect(dayText("whenever", NOW)).toBe("whenever")
   })
   test("an archive says exactly how many it takes", () => {
-    expect(archiveLabel({ archivable: 18 })).toBe("Archive 18")
-    expect(archiveLabel({ archivable: 1212 })).toBe("Archive 50 of 1,212")
-    expect(archiveCount({ archivable: 1212 })).toBe(50)
+    expect(archiveLabel(18, 18)).toBe("Archive 18")
+    expect(archiveLabel(50, 1212)).toBe("Archive 50 of 1,212")
   })
 })
 
 describe("what the gate holds against what is on screen", () => {
-  const shown = messageOnScreen("mail", KAI, "Yes")
+  const shown = messageOnScreen("mail", KAI, "Yes", "Gmail")
   const base = replyIntent("Yes")
   if (base.kind !== "email.reply") throw new Error("fixture")
   const holds = (args: object) =>
@@ -182,6 +182,41 @@ describe("what the gate holds against what is on screen", () => {
     const held = holds(args)
     expect(held && differenceOf(shown, held)).toBe(difference)
   })
+  test("another account, or anything Send did not ask for, is a difference", () => {
+    const other = messageIn(waits({ ...base, connector: "proton-mail" }))
+    expect(other && differenceOf(shown, other)).toBe("account")
+    const marked = messageIn(waits({ ...base, sensitivity: "sensitive" }))
+    expect(marked && differenceOf(shown, marked)).toBe("other")
+    // An account the list does not name was never on screen.
+    const plainly = holds({})
+    const unnamed = messageOnScreen("mail", KAI, "Yes", null)
+    expect(plainly && differenceOf(unnamed, plainly)).toBe("account")
+  })
+  test("one read before is compared in every part, its conversation too", () => {
+    const before = holds({})
+    const same = holds({})
+    const moved = holds({ messageId: "m-2" })
+    expect(before && same && differenceOf(before, same)).toBeNull()
+    expect(before && moved && differenceOf(before, moved)).toBe("other")
+  })
+  test("the account is the one the mail came to", () => {
+    const { accounts } = mailList
+    expect(sendsFrom(waiterOf(kai, new Map()), accounts)).toBe("Gmail")
+    expect(
+      sendsFrom({ channel: "mail", account: "else@example.invalid" }, accounts)
+    ).toBeNull()
+    expect(sendsFrom(waiterOf(text, new Map()), accounts)).toBeNull()
+    expect(
+      sendsFrom({ channel: "mail", account: "p@example.invalid" }, [
+        {
+          id: "p@example.invalid",
+          label: "P",
+          source: "proton",
+          unreadKnown: true,
+        },
+      ])
+    ).toBe("Proton Mail")
+  })
   test("a draft with that text is not a reply, and its blind copies count as people", () => {
     const draft = draftIntent("Yes")
     if (draft.kind !== "email.draft") throw new Error("fixture")
@@ -194,7 +229,7 @@ describe("what the gate holds against what is on screen", () => {
   test("a text to that number", () => {
     const held = messageIn(waits(textIntent("Yes")))
     expect(
-      held && differenceOf(messageOnScreen("text", TEXT, "Yes"), held)
+      held && differenceOf(messageOnScreen("text", TEXT, "Yes", null), held)
     ).toBeNull()
     expect(waiterOf(text, new Map()).address).toBe(TEXT)
   })
@@ -341,10 +376,10 @@ describe("what is said of a reply", () => {
       "Cancelled. Nothing was sent."
     )
     expect(approvalText("payload_changed", nothing)).toBe(
-      "The gate holds something else than this. Nothing was sent."
+      "This does not match what eido stored. Nothing was sent."
     )
     expect(approvalText("not_found", nothing)).toBe(
-      "The gate did not accept this. Nothing was sent."
+      "eido did not accept this. Nothing was sent."
     )
     // The signature may have arrived: nothing is claimed.
     expect(approvalText("network", nothing)).not.toContain(nothing)
@@ -355,9 +390,9 @@ describe("what is said of a reply", () => {
     [
       "gate_unavailable",
       "sent",
-      "The gate does not answer. Nothing was sent. Try again.",
+      "eido does not answer. Nothing was sent. Try again.",
     ],
-    ["no_draft", "sent", "The gate did not take this. Nothing was sent."],
+    ["no_draft", "sent", "eido did not accept this. Nothing was sent."],
     ["connector_paused", "saved", "This account is paused. Nothing was saved."],
     ["busy", "sent", "Too many at once. Nothing was sent. Try again later."],
     ["not_found", "archived", "This is no longer open. Nothing was archived."],

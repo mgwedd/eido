@@ -22,11 +22,23 @@ export type DraftEvent =
 
 const MOST_STEPS = 60
 
-export const startDraft = (view: GateAccessView): DraftState => ({
-  view,
-  draft: view.rules,
-  past: [],
-})
+/** What ended since does not come back with a draft from before. */
+const since = (
+  { rules: { linesOnly } }: GateAccessView,
+  rules: GateAccessRules
+): GateAccessRules =>
+  linesOnly === undefined ? rules : { ...rules, linesOnly }
+
+/** Starts at the rules in force, or at what was left unsaved over them, which Undo takes back. */
+export function startDraft(
+  view: GateAccessView,
+  unsaved?: GateAccessRules
+): DraftState {
+  const draft = unsaved === undefined ? view.rules : since(view, unsaved)
+  return sameRules(draft, view.rules)
+    ? { view, draft: view.rules, past: [] }
+    : { view, draft, past: [view.rules] }
+}
 
 export function nextDraft(state: DraftState, event: DraftEvent): DraftState {
   const { view, draft, past, held } = state
@@ -51,9 +63,14 @@ export function nextDraft(state: DraftState, event: DraftEvent): DraftState {
     }
     case "discard":
       return { view, draft: view.rules, past: [...past, draft] }
-    case "adopt":
-      return event.keep
-        ? { ...state, view: event.view }
-        : startDraft(event.view)
+    case "adopt": {
+      if (!event.keep) return startDraft(event.view)
+      return {
+        ...state,
+        view: event.view,
+        draft: since(event.view, draft),
+        past: past.map((rules) => since(event.view, rules)),
+      }
+    }
   }
 }

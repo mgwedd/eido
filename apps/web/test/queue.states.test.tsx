@@ -167,7 +167,7 @@ describeStates("Queue", [
     render: render({ payload: "hash-mismatch" }),
     settle: waitForRegion('[role="alert"]'),
     role: "alert",
-    message: "This is not what the gate stored. Nothing was signed or sent.",
+    message: "This does not match what eido stored. Nothing was done.",
   },
   {
     state: "history failed",
@@ -196,7 +196,7 @@ describeStates("Queue", [
     interact: sign,
     role: "status",
     selector: "article [data-slot=trace-line][role=status]",
-    message: "Cancelled. Nothing was sent.",
+    message: "Cancelled. Nothing was done.",
   },
   {
     state: "verification failed",
@@ -205,7 +205,7 @@ describeStates("Queue", [
     interact: sign,
     role: "alert",
     selector: "article [data-slot=trace-line][role=alert]",
-    message: "Signature refused. The gate logged this. Nothing was sent.",
+    message: "Your passkey wasn’t accepted. Nothing was done.",
   },
   {
     state: "approved",

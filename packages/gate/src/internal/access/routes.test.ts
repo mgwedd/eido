@@ -4,6 +4,7 @@ import {
   accessOffers,
   decide,
   takeOffers,
+  validateGateAccessDrops,
   validateGateAccessPrepared,
   validateGateAccessView,
   validateGateApiError,
@@ -13,14 +14,19 @@ import type {
   GateAccessRules,
   GateAccessView,
   GateControlNarrow,
+  GatePassSettings,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { reject } from "../approvals"
+import { payloadHash } from "../canonical"
 import type { Reply } from "../http"
 import { pinManifest, prepareManifestPin } from "../connectors"
 import { intentHistory, intentStatus, propose } from "../intents"
+import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
-import { PASS_TOKEN_KEY } from "../pass/pass-cli"
+import { ownerTable } from "../owner-table"
+import type { OwnerTable } from "../owner-table"
+import { passTokenKey } from "../pass/reader"
 import { passSettings } from "../pass/settings"
 import { phoneHandler } from "../phone-routes"
 import type { PhoneState } from "../phone-routes"
@@ -28,10 +34,12 @@ import { loadPolicy } from "../policy"
 import { saveLinks, storedLinks } from "../proton-drive/links"
 import { driveSettings } from "../proton-drive/settings"
 import { SESSION_COOKIE, startSession } from "../sessions"
+import { settingsTools } from "../settings-tools"
 import { manifest, sample, THINGS_OPS, WEBAUTHN } from "../test-fixtures"
 import { InMemoryVault } from "../vault/vault"
 import type { Vault } from "../vault/vault"
 import { guardedGate } from "./guarded.test-support"
+import { OLD_ASSISTANT_ACCESS } from "./old-settings"
 import type { GuardedGate } from "./guarded.test-support"
 
 // The routes as the phone reaches them, with a session and no passkey unless a test signs.
@@ -116,8 +124,10 @@ describe("the access routes", () => {
   it.each([
     ["GET", "/access"],
     ["POST", "/access/prepare"],
+    ["POST", "/access/prepare/tools"],
     ["POST", "/access/complete"],
     ["POST", "/access/close"],
+    ["POST", "/access/close/drops"],
     ["POST", "/access/suggestions/decline"],
     ["POST", "/control/narrow"],
   ] as const)("%s %s needs a session", async (method, path) => {
@@ -269,8 +279,10 @@ describe("closing over the routes", () => {
 
   it.each([
     ["/access/prepare", {}],
+    ["/access/prepare/tools", {}],
     ["/access/complete", {}],
     ["/access/close", {}],
+    ["/access/close/drops", {}],
     ["/access/suggestions/decline", { id: "x" }],
     ["/control/narrow", { target: "access-rules", value: {} }],
   ])("%s refuses a body it cannot read", async (path, body) => {
@@ -352,6 +364,39 @@ describe("the newest defaults", () => {
       expect(at(kept.rules, area), area).toEqual(at(first.rules, area))
   })
 
+  it("leave what ran from earlier settings on the screen until it ends", async () => {
+    gate.set(ownerTable(OLD_ASSISTANT_ACCESS), {
+      tools: [
+        { name: "propose_things_todo", enabled: true, approval: "each" },
+        { name: "propose_things_update", enabled: true, approval: "auto" },
+      ],
+    })
+    const carried = [{ kind: "things.update_todo", act: 2 }]
+    const first = await view()
+    expect(first).toMatchObject({ chosen: false, carried })
+    const kept = viewOf(
+      await call("POST", "/access/close", {
+        rules: takeOffers(first.rules, first.chosen, parties, new Set()),
+        replaces: first.hash,
+      })
+    )
+    expect(kept).toMatchObject({ chosen: true, carried })
+    const lowered = viewOf(
+      await call("POST", "/access/close", {
+        rules: {
+          ...kept.rules,
+          lines: kept.rules.lines.map((line) =>
+            line.party === "claude" && line.thing === "area:todos"
+              ? { ...line, act: 0 }
+              : line
+          ),
+        },
+        replaces: kept.hash,
+      })
+    )
+    expect(lowered.carried).toBeUndefined()
+  })
+
   it("stay on offer when the owner only closes something first", async () => {
     const first = await view()
     const closed = viewOf(
@@ -385,6 +430,150 @@ describe("what waits when the rules change", () => {
       expect(intentHistory(gate.db, waiting).at(-1)?.reason).toBe("closed")
     }
   )
+
+  it("lets the others go when one that waits was altered to no JSON", async () => {
+    const propose = proposesCancel()
+    const [altered, waiting] = [propose("one"), propose("two")]
+    gate.db
+      .prepare("UPDATE intents SET payload_json = 'not json' WHERE id = ?")
+      .run(altered)
+    const first = await view()
+    expect(first.waiting).toMatchObject([{ area: "todos", count: 1 }])
+    viewOf(
+      await call("POST", "/access/close", {
+        rules: email(0),
+        replaces: first.hash,
+      })
+    )
+    expect(intentStatus(gate.db, waiting)?.state).toBe("rejected")
+  })
+})
+
+describe("what the screen says beside the rules", () => {
+  /** The rules with the assistant's to-do line at another act. */
+  const todosAt = (rules: GateAccessRules, act: 0 | 1): GateAccessRules => ({
+    ...rules,
+    lines: rules.lines.map((line) =>
+      line.party === "claude" && line.thing === "area:todos"
+        ? { ...line, act }
+        : line
+    ),
+  })
+  const close = (rules: GateAccessRules, replaces: string) =>
+    call("POST", "/access/close", { rules, replaces })
+
+  it("names what waits, by who asked and where, and which of it a closing would drop", async () => {
+    const waiting = proposesCancel()
+    waiting("one")
+    waiting("two")
+    const first = await view()
+    const all = [{ party: "claude", area: "todos", count: 2 }]
+    expect(first.waiting).toEqual(all)
+    const drops = async (rules: GateAccessRules, replaces = first.hash) => {
+      const reply = await call("POST", "/access/close/drops", {
+        rules,
+        replaces,
+      })
+      if (reply.status !== 200) return refused(reply)
+      const checked = validateGateAccessDrops(reply.body)
+      if (!checked.ok) throw new Error(checked.errors.join("; "))
+      return checked.value.drops
+    }
+    expect(await drops(todosAt(first.rules, 0))).toEqual(all)
+    expect(await drops(first.rules)).toEqual([])
+    expect(
+      await drops({
+        ...first.rules,
+        lines: [
+          ...first.rules.lines,
+          { party: "claude", thing: "item:todos:one", act: 0 },
+        ],
+      })
+    ).toEqual([{ party: "claude", area: "todos", count: 1 }])
+    // Asking changes nothing, and is refused for what closing would refuse, without a row.
+    const rows = () =>
+      gate.db
+        .prepare("SELECT action FROM audit_log ORDER BY seq")
+        .all()
+        .map(({ action }) => action)
+    const before = rows()
+    expect(await drops(email(100, 2))).toEqual([409, "opens_access"])
+    expect(await drops(first.rules, "0".repeat(64))).toEqual([409, "stale"])
+    expect(new Set(rows().slice(before.length))).toEqual(
+      new Set(["policy.loaded"])
+    )
+    expect(await view()).toEqual(first)
+
+    const closed = viewOf(await close(todosAt(first.rules, 0), first.hash))
+    expect(closed.waiting).toEqual([])
+  })
+
+  it("keeps the rules from before a closing, to start a draft from", async () => {
+    const first = await view()
+    expect(first.signed).toBeUndefined()
+    const closed = viewOf(await close(todosAt(first.rules, 0), first.hash))
+    expect(closed.signed).toEqual(first.rules)
+    const further = viewOf(
+      await close({ ...closed.rules, lines: [] }, closed.hash)
+    )
+    expect(further.signed).toEqual(first.rules)
+    const signed = viewOf(await sign(first.rules, further.hash))
+    expect(signed.rules).toEqual(first.rules)
+    expect(signed.signed).toBeUndefined()
+    // It would open what was closed, so a session alone cannot put it back.
+    expect(
+      refused(await close({ ...first.rules, dial: 5 }, signed.hash))
+    ).toEqual([409, "opens_access"])
+  })
+
+  it("says what the update stopped, until the owner opens enough for it", async () => {
+    expect((await view()).stopped).toBeUndefined()
+    gate.set(ownerTable(OLD_ASSISTANT_ACCESS), {
+      tools: [
+        { name: "reply_tracking", enabled: true },
+        { name: "ask_local", enabled: true },
+        { name: "things_list", enabled: false },
+      ],
+    })
+    const first = await view()
+    expect(first.stopped).toEqual(["replies", "questions"])
+    const counted = viewOf(await sign(email(0), first.hash))
+    expect(counted.stopped).toEqual(["replies", "questions"])
+    const some = viewOf(await sign(email(20), counted.hash))
+    expect(some.stopped).toEqual(["questions"])
+    const enough = viewOf(await sign(email(45), some.hash))
+    expect(enough.stopped).toBeUndefined()
+  })
+
+  it("names the tools the owner had switched off, which come back with a signature", async () => {
+    gate.set(ownerTable(OLD_ASSISTANT_ACCESS), {
+      tools: [
+        { name: "calendar_events", enabled: false },
+        { name: "reply_tracking", enabled: false },
+        { name: "things_list", enabled: true },
+      ],
+    })
+    const first = await view()
+    expect(first.off).toEqual(["calendar_events", "reply_tracking"])
+    expect(first.stopped).toBeUndefined()
+    const told = (rules: GateAccessRules, replaces = first.hash) =>
+      call("POST", "/access/prepare/tools", { rules, replaces })
+    expect(await told(email(20))).toMatchObject({
+      status: 200,
+      body: { tools: ["reply_tracking"] },
+    })
+    // Asking changes nothing, and is refused for what a signature would be refused.
+    expect(await view()).toEqual(first)
+    expect(refused(await told(email(20), "0".repeat(64)))).toEqual([
+      409,
+      "stale",
+    ])
+    const signed = viewOf(await sign(email(20), first.hash))
+    expect(signed.off).toBeUndefined()
+    expect(await told(email(45), signed.hash)).toMatchObject({
+      body: { tools: [] },
+    })
+  })
 })
 
 describe("POST /access/suggestions/decline", () => {
@@ -442,13 +631,78 @@ describe("POST /control/narrow", () => {
     ).toEqual([409, "opens_access"])
   })
 
-  it.each<GateControlNarrow>([
-    { target: "file-roots", value: { roots: [] } },
-    { target: "inference-routes", value: { buckets: [] } },
-    { target: "settings-tools", value: { tools: [] } },
-    { target: "proton-drive", value: { folders: [] } },
-    { target: "proton-pass", value: { token: "remove", keys: [] } },
-  ])("answers for $target", async (change) => {
+  /** What a change sent from the setting in force names as what it replaces. */
+  const hashOf = <T>(table: OwnerTable<T>) =>
+    payloadHash(table.approved(gate.db))
+
+  it.each<[string, () => GateControlNarrow]>([
+    ["file-roots", () => ({ target: "file-roots", value: { roots: [] } })],
+    [
+      "inference-routes",
+      () => ({
+        target: "inference-routes",
+        value: { buckets: [] },
+        replaces: hashOf(inferenceRoutes),
+      }),
+    ],
+    [
+      "settings-tools",
+      () => ({
+        target: "settings-tools",
+        value: { tools: [] },
+        replaces: hashOf(settingsTools),
+      }),
+    ],
+    [
+      "proton-drive",
+      () => ({
+        target: "proton-drive",
+        value: { folders: [] },
+        replaces: hashOf(driveSettings),
+      }),
+    ],
+    [
+      "proton-pass",
+      () => ({
+        target: "proton-pass",
+        value: { token: "remove", keys: [] },
+        replaces: hashOf(passSettings),
+      }),
+    ],
+  ])("answers for %s", async (_target, make) => {
+    const change = make()
+    expect(await narrow(change)).toMatchObject({ status: 200, body: change })
+  })
+
+  it("refuses less than was in force once something else is, and changes nothing", async () => {
+    const [a, b, c] = ["one", "two", "three"].map((id) => ({
+      id,
+      name: id,
+      token: `TOKEN${id}`,
+    }))
+    if (a === undefined || b === undefined || c === undefined)
+      throw new Error("expected three folders")
+    gate.set(driveSettings, { folders: [a, b] })
+    // Seen with two folders, where taking one away left one. A third came since.
+    const change: GateControlNarrow = {
+      target: "proton-drive",
+      value: { folders: [a] },
+      replaces: hashOf(driveSettings),
+    }
+    gate.set(driveSettings, { folders: [a, b, c] })
+    expect(refused(await narrow(change))).toEqual([409, "stale"])
+    expect(driveSettings.approved(gate.db)).toEqual({ folders: [a, b, c] })
+  })
+
+  it("answers the same again for a change that is in force already", async () => {
+    const folder = { id: "one", name: "One", token: "TOKENone" }
+    gate.set(driveSettings, { folders: [folder] })
+    const change: GateControlNarrow = {
+      target: "proton-drive",
+      value: { folders: [] },
+      replaces: hashOf(driveSettings),
+    }
+    expect((await narrow(change)).status).toBe(200)
     expect(await narrow(change)).toMatchObject({ status: 200, body: change })
   })
 
@@ -474,6 +728,7 @@ describe("POST /control/narrow", () => {
         await narrow({
           target: "proton-drive",
           value: { folders: [folder("two")] },
+          replaces: hashOf(driveSettings),
         })
       ).status
     ).toBe(200)
@@ -481,29 +736,70 @@ describe("POST /control/narrow", () => {
     expect(closed).toBe(1)
   })
 
-  it("deletes the Proton Pass token and its session when the owner takes it away", async () => {
+  const manager = () => {
+    const forgotten: string[] = []
+    const reader = (name: string) => ({
+      read: () => Promise.reject(new Error("not asked")),
+      items: () => Promise.reject(new Error("not asked")),
+      forget: () => {
+        forgotten.push(name)
+        return Promise.resolve()
+      },
+    })
     const vault = new InMemoryVault()
-    await vault.set(PASS_TOKEN_KEY, "pst_synthetic")
-    let forgotten = 0
     extra = {
       vault,
       pass: {
-        read: () => Promise.reject(new Error("not asked")),
-        items: () => Promise.reject(new Error("not asked")),
-        forget: () => {
-          forgotten++
-          return Promise.resolve()
-        },
+        proton_pass: reader("proton_pass"),
+        onepassword: reader("onepassword"),
+        bitwarden: reader("bitwarden"),
       },
     }
+    return { vault, forgotten }
+  }
+
+  it("deletes a password manager's token and its session when the owner takes it away", async () => {
+    const { vault, forgotten } = manager()
+    await vault.set(passTokenKey("proton_pass"), "synthetic")
     gate.set(passSettings, { token: "set", keys: [] })
     await narrow({
       target: "proton-pass",
       value: { token: "remove", keys: [] },
+      replaces: hashOf(passSettings),
     })
-    expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
-    expect(forgotten).toBe(1)
+    expect(await vault.get(passTokenKey("proton_pass"))).toBeUndefined()
+    expect(forgotten).toContain("proton_pass")
   })
+
+  it.each([
+    { manager: "bitwarden", token: "keep", keys: [] },
+    { manager: "bitwarden", token: "remove", keys: [] },
+    { token: "keep", keys: [] },
+  ] as const)(
+    "invariant: another password manager opens access, so $manager is refused",
+    async (value) => {
+      const { vault, forgotten } = manager()
+      await vault.set(passTokenKey("onepassword"), "synthetic")
+      const before: GatePassSettings = {
+        manager: "onepassword",
+        token: "set",
+        keys: [],
+      }
+      gate.set(passSettings, before)
+      expect(
+        refused(
+          await narrow({
+            target: "proton-pass",
+            value: { ...value, keys: [] },
+            replaces: hashOf(passSettings),
+          })
+        )
+      ).toEqual([409, "opens_access"])
+      expect(passSettings.approved(gate.db)).toEqual(before)
+      expect(await vault.get(passTokenKey("onepassword"))).toBe("synthetic")
+      expect(forgotten).toEqual([])
+    }
+  )
 
   it("stays closed when the vault does not answer, and says that it did not", async () => {
     const locked: Vault = {
@@ -516,7 +812,13 @@ describe("POST /control/narrow", () => {
       folders: [{ id: "one", name: "One", token: "TOKENone" }],
     })
     expect(
-      refused(await narrow({ target: "proton-drive", value: { folders: [] } }))
+      refused(
+        await narrow({
+          target: "proton-drive",
+          value: { folders: [] },
+          replaces: hashOf(driveSettings),
+        })
+      )
     ).toEqual([503, "unavailable"])
     expect(driveSettings.approved(gate.db)).toEqual({ folders: [] })
   })

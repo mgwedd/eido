@@ -7,7 +7,7 @@ import type {
   MessagesMessage,
 } from "@eido/schemas"
 import { storePeople } from "../../texts/people"
-import { syncMessages } from "./sync"
+import { storedCursor, syncMessages } from "./sync"
 import type { MessagesClient } from "./sync"
 
 export const MIRA = "+15555550123"
@@ -49,6 +49,9 @@ export function own(
   return message
 }
 
+/** The hash of the owner's choice a page is read under, when a test says no other. */
+export const CHOICE = "a".repeat(64)
+
 /** Syncs one page of messages, with these conversations on the owner's signed list. */
 export async function syncTexts(
   db: DatabaseSync,
@@ -56,14 +59,19 @@ export async function syncTexts(
   messages: MessagesMessage[],
   conversations: string[] = [MIRA_CHAT, TOBIN_CHAT, GROUP_CHAT]
 ): Promise<void> {
+  const rowid = Math.max(
+    storedCursor(db)?.rowid ?? 1,
+    ...messages.map((message) => message.rowid)
+  )
   await syncMessages({
     db,
     client: {
       sync: () =>
         Promise.resolve({
+          choice: CHOICE,
           conversations,
           messages,
-          nextCursor: { rowid: 1, changedAt: "0" },
+          nextCursor: { rowid, changedAt: "0" },
           more: false,
         }),
     },
@@ -113,6 +121,8 @@ export class FakeMessages {
   /** In rowid order, as chat.db holds them. */
   messages: MessagesMessage[] = []
   open: string[] = []
+  /** Names the owner's choice that opens them. */
+  choice = CHOICE
   named: GateMessagesPeople["people"] = []
   /** The guids the owner deleted: no read returns them. */
   readonly deleted = new Set<string>()
@@ -139,6 +149,7 @@ export class FakeMessages {
       )
       const messages = left.slice(0, request.limit)
       return Promise.resolve({
+        choice: this.choice,
         conversations: this.open,
         messages,
         nextCursor: {

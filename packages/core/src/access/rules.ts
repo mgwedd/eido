@@ -2,8 +2,10 @@ import {
   ACCESS_PARTIES,
   decide,
   groupsOf,
+  heldTo,
   parseThing,
   seeZone,
+  sensitiveText,
   summaryCap,
   widest,
 } from "@eido/schemas"
@@ -13,12 +15,13 @@ import type {
   AccessMatch,
   AccessTopicMatches,
   GateAccessRules,
-  MaskOptions,
+  SensitiveWords,
 } from "@eido/schemas"
-import { TOPIC_LINE, summaryLength } from "./summary"
-import { SENSITIVE_TOPIC } from "./topics"
-import type { AccessTopic } from "./topics"
-import type { AccessUnit } from "./units"
+import { TOPIC_LINE, hideKey, summaryLength } from "./summary"
+import type { SummaryReader, SummaryWanted } from "./summary"
+import { SENSITIVE_TOPIC, matchesOf } from "./topics"
+import type { AccessTopic, Sure } from "./topics"
+import type { AccessUnit, PlacedUnit } from "./units"
 
 // Reads the owner's access rules for one item (ADR 0023). `decide` from @eido/schemas is what
 // decides; this only gathers what it asks for, and works out ahead of time which judgements could
@@ -27,13 +30,23 @@ import type { AccessUnit } from "./units"
 
 export type AccessLayers = readonly GateAccessRules[]
 
-/** The owner's rules and words for sensitive subjects. */
-export interface AccessRules {
+/** The owner's rules, and what makes a text sensitive to them. */
+export interface AccessRules extends SensitiveWords {
   layers: AccessLayers
-  terms: MaskOptions["terms"]
 }
 
-type Placed = Pick<AccessUnit, "area" | "id" | "addresses" | "senderKinds">
+/** Below this a reader gets at most a count, and nothing the model could judge matters. */
+export const SHOWN_FROM = 11
+/** From here a reader may be told what an item is about. */
+const ABOUT_FROM = 21
+
+type Placed = Pick<
+  AccessUnit,
+  "area" | "id" | "addresses" | "others" | "senderKinds" | "keptIn"
+> & { within?: Pick<AccessUnit, "id"> }
+
+/** The topics one answer to the gate has room for. An item that lacks one of the rest only closes. */
+const MOST_TOPICS = 300
 
 /** The topics the rules look for in an area. */
 export function topicsIn(
@@ -45,8 +58,28 @@ export function topicsIn(
     for (const { id, kind, name, about, areas } of layer.groups)
       if (kind === "topic" && areas.includes(area) && !found.has(id))
         found.set(id, { id, name, about })
-  return [...found.values()]
+  return [...found.values()].slice(0, MOST_TOPICS)
 }
+
+/** Whether who an item is from, or its title, names one of the owner's sensitive subjects. */
+export const namesSensitive = (
+  named: readonly (string | undefined)[],
+  words: SensitiveWords
+): boolean =>
+  named.some((text) => text !== undefined && sensitiveText(text, words))
+
+/** The same of an item that was read, with the mail an attachment came with. */
+export const unitNamesSensitive = (
+  {
+    who,
+    about,
+    groupName,
+    within,
+  }: Pick<AccessUnit, "who" | "about" | "groupName" | "within">,
+  words: SensitiveWords
+): boolean =>
+  namesSensitive([who, about, groupName], words) ||
+  (within !== undefined && unitNamesSensitive(within, words))
 
 /** Everyone outside the Mac the rules could give something to. */
 export function readersIn(layers: AccessLayers): string[] {
@@ -61,13 +94,20 @@ export function readersIn(layers: AccessLayers): string[] {
   ].filter((party) => !inside.has(party))
 }
 
+/** The most anyone outside the Mac could get of anything in an area. */
+const mostIn = (layers: AccessLayers, area: AccessArea): number =>
+  Math.max(
+    0,
+    ...readersIn(layers).map((party) => widest(layers, area, party).see)
+  )
+
 /** Whether the rules give anyone outside the Mac anything at all in an area. */
 export const opensArea = (layers: AccessLayers, area: AccessArea): boolean =>
-  readersIn(layers).some((party) => widest(layers, area, party).see > 0)
+  mostIn(layers, area) > 0
 
 const groupsOn = (
   layers: AccessLayers,
-  { area, addresses, senderKinds }: Placed,
+  { area, addresses, others, senderKinds }: Placed,
   matches?: AccessTopicMatches
 ): AccessMatch[] =>
   groupsOf(
@@ -75,6 +115,7 @@ const groupsOn = (
     {
       // A phone number counts only where it is who a text is with, never in a mail's header.
       ...(area === "texts" ? { handles: addresses } : { addresses }),
+      others,
       ...(senderKinds === undefined ? {} : { senderKinds }),
     },
     matches
@@ -86,14 +127,20 @@ export const accessTo = (
   matches: AccessTopicMatches,
   party: string
 ): AccessDecision =>
-  decide(
+  heldTo(
+    decide(
+      layers,
+      {
+        area: unit.area,
+        groups: groupsOn(layers, unit, matches),
+        item: unit.id,
+        ...(unit.within === undefined ? {} : { partOf: unit.within.id }),
+      },
+      party
+    ),
     layers,
-    {
-      area: unit.area,
-      groups: groupsOn(layers, unit, matches),
-      item: unit.id,
-    },
-    party
+    { area: unit.area, party },
+    unit.keptIn
   )
 
 /** The topics that could change what a party gets of an item. */
@@ -200,11 +247,51 @@ export function judgementsFor(
   ]
 }
 
+/** Whether the rules could give anyone more of an item than that it is there. */
+export const opensItem = (layers: AccessLayers, unit: Placed): boolean =>
+  readersIn(layers).some(
+    (party) => judgementsFor(layers, unit, party, SHOWN_FROM) !== undefined
+  )
+
+/**
+ * Who could be given a summary of an item, going by what `judged` says of its topics, and the topics
+ * that are not judged and could still tell.
+ */
+export function summariesOpen(
+  layers: AccessLayers,
+  words: SensitiveWords,
+  unit: PlacedUnit,
+  judged: (topics: readonly AccessTopic[]) => ReadonlyMap<string, Sure>
+): { to: SummaryReader[]; missing: AccessTopic[] } {
+  const missing = new Map<string, AccessTopic>()
+  const to = readersIn(layers).flatMap((party): SummaryReader[] => {
+    const needed = judgementsFor(layers, unit, party, ABOUT_FROM)
+    if (needed === undefined) return []
+    const known = judged(needed)
+    for (const topic of needed)
+      if (!known.has(topic.id)) missing.set(topic.id, topic)
+    const { matches, sensitive } = matchesOf(topicsIn(layers, unit.area), known)
+    const { see, hide } = accessTo(layers, unit, matches, party)
+    const secret = sensitive || namesSensitive(unit.named, words)
+    return see < ABOUT_FROM || (secret && hide.includes("sensitive"))
+      ? []
+      : [{ hide, line: seeZone(see) === "about" }]
+  })
+  return { to, missing: [...missing.values()] }
+}
+
+/** Names one summary of an item among the others. */
+export const summaryKey = ({ length, hide }: SummaryWanted): string =>
+  `${String(length)} ${hideKey(hide)}`
+
 /** What the model should have ready for one item: judgements, then a summary per reader. */
 export interface Preparation {
   topics: AccessTopic[]
-  /** The summary length a reader would get, once the topics are judged. */
-  lengths: (matches: AccessTopicMatches, sensitive: boolean) => number[]
+  /** The summary each reader would get, once the topics are judged. */
+  summaries: (
+    matches: AccessTopicMatches,
+    sensitive: boolean
+  ) => SummaryWanted[]
 }
 
 /** What to prepare of an item, or undefined when the rules open it to nobody. */
@@ -215,8 +302,7 @@ export function preparationFor(
   const topics = new Map<string, AccessTopic>()
   const readers: string[] = []
   for (const party of readersIn(layers)) {
-    // Up to a count, a reader learns nothing the model could judge.
-    const needed = judgementsFor(layers, unit, party, 11)
+    const needed = judgementsFor(layers, unit, party, SHOWN_FROM)
     if (needed === undefined) continue
     readers.push(party)
     for (const topic of needed) topics.set(topic.id, topic)
@@ -224,20 +310,24 @@ export function preparationFor(
   if (readers.length === 0) return undefined
   return {
     topics: [...topics.values()],
-    lengths: (matches, sensitive) => {
-      const lengths = new Set<number>()
+    summaries: (matches, sensitive) => {
+      const wanted = new Map<string, SummaryWanted>()
       for (const party of readers) {
         const { see, hide } = accessTo(layers, unit, matches, party)
         if (sensitive && hide.includes("sensitive")) continue
         const zone = seeZone(see)
         // A transaction is one line already, written by code.
         if (unit.area === "money") continue
-        if (zone === "about" && unit.about === undefined)
-          lengths.add(TOPIC_LINE)
-        if (zone === "summary")
-          lengths.add(summaryLength(summaryCap(see, unit.length)))
+        const length =
+          zone === "summary"
+            ? summaryLength(summaryCap(see, unit.length))
+            : zone === "about" && unit.about === undefined
+              ? TOPIC_LINE
+              : 0
+        if (length > 0)
+          wanted.set(summaryKey({ length, hide }), { length, hide })
       }
-      return [...lengths].filter((length) => length > 0)
+      return [...wanted.values()]
     },
   }
 }

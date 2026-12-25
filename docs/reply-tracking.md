@@ -36,7 +36,7 @@ A conversation is kept only while the signed choice opens it. Its texts, the nam
 - A conversation that opens again gets its texts back. A message the owner deleted or unsent stays away, also when it is served again.
 - Who is in a conversation, with their names in the owner's contacts, is read when a new conversation shows up and at most every 15 minutes otherwise. While the contacts cannot be read, the names stay as they were. A name is a label shown beside the number or address. No recipient, thread or permission is decided by it, and one that reads as an address or a phone number is not shown.
 - A one-time code or a sign-in link is not stored, also when the reader on the Mac is an older one. Codes that were stored before are removed once, when core starts.
-- An Ask answer that cites a text goes when that text is removed, for whatever reason. The question stays. A later answer that repeats it without citing it is not found.
+- An Ask answer that cites a text goes when that text is edited or removed, for whatever reason, and so does the summary of its chat, which is written again. The question stays. An answer that was still being written then is not kept, and the owner is told that eido could not answer. A later answer that repeats it without citing it is not found.
 
 ## Texts that wait
 
@@ -50,7 +50,14 @@ A conversation is kept only while the signed choice opens it. Its texts, the nam
 
 A conversation that waits without an owed reply gets a brief: a topic of at most four words and one or two sentences. It is written by the local model after the owed replies, under the same task kind, checks, retries and removal as a prepared reply, and holds no draft. A topic or a summary with a link, or with an address, number or code that is not in the texts, is refused.
 
-`POST /texts/clear` with `chats` (at most 200) and `cleared` sorts conversations. macOS gives no way to archive, label or mark a text as read, so the mark is eido's own: nothing changes in Messages and no passkey is needed. A cleared conversation does not wait, its open owed reply is dismissed, and the Mail page lists it only in a search. A later text from someone else makes it wait again, for the new texts only. `cleared: false` takes the mark off; the reply comes back only when it still waits.
+`POST /texts/clear` with `chats` (at most 200) and `cleared` sorts conversations. macOS gives no way to archive, label or mark a text as read, so the mark is eido's own: nothing changes in Messages and no passkey is needed. A cleared conversation does not wait, its open owed reply is dismissed, and the Mail page lists it only in a search. `cleared: false` takes the mark off, and then `chats` holds the ids alone; the reply comes back only when it still waits.
+
+A clear covers what the owner saw and nothing else. Each row of the list has `seen`: when the conversation's newest text was sent, and the last message on the Mac that was read by then. The clear takes it back with each `chat`. A text from someone else that is not covered makes the conversation wait again, for that text only, and is owed a reply when it asks something:
+
+- one that came in after the list was read, also before the owner pressed Clear;
+- one that reaches the Mac later but was sent before the newest text the owner saw.
+
+A text that is edited stays covered, and so does the history of a conversation that opened again, however late it is read.
 
 On the web the `replies` card shows them. One with an owed reply is that reply's row, with the topic and the summary; the ones that ask something without one stand among the replies, and the ones that ask nothing under a heading of their own. A row without an owed reply has no drafts, only an empty box. What the owner writes there is sent like an owed text (see "Answering a text that owes no reply"). It can only be copied in a group, on a service other than iMessage and SMS, and while no local model is configured, for core then takes no reply. Clear takes one or several off the list, with one Undo for the last of them. A search and the business filter leave out the ones without an owed reply, for core can say neither for them.
 
@@ -112,7 +119,7 @@ For a text conversation `body` is required, and becomes one `messages.send` that
 
 `PUT /mail/senders` marks a sender as not important or clears the mark. Marking dismisses the sender's open owed replies, also one the owner reopened, and both reply passes skip a marked sender, so none comes back. Clearing the mark restores none of them; new mail counts again. A marked sender's deadlines stay listed.
 
-`POST /mail/archive` proposes one `email.archive` for a sender's newest inbox messages, at most 50 and from one account, and always waits for the owner, who approves it with a tap (ADR 0023). Core names the messages, only from mail it knows to be in the Gmail inbox. Proton Mail has no archive.
+`POST /mail/archive` proposes one `email.archive` for a sender's newest inbox messages, at most 50 and from one account, and always waits for the owner, who approves it with a tap (ADR 0023). Core names the messages, only from mail it knows to be in the Gmail inbox. The sender's row in the list says how many and carries a hash of their ids (`archive`); the web app approves only an archive of those same messages. Proton Mail has no archive.
 
 ## Settings
 

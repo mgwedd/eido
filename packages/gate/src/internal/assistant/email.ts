@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { Intent } from "@eido/schemas"
 import { GMAIL_CONNECTOR, gmailSendWriter } from "../gmail-writers"
 import { intentStatus, propose, recentRemoteTwin, transition } from "../intents"
 import { payloadHash } from "../canonical"
+import { encodedField, readsAsWritten } from "../mail-read-back"
 import type { MailSender } from "../mail-senders"
 import {
   ArgumentError,
@@ -12,7 +14,9 @@ import {
 } from "./args"
 import type { Args } from "./args"
 import { plainAddress, recipientDomains } from "./email-rules"
+import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
+import { holdsUnseen, withoutEmoji } from "../unseen"
 
 // `propose_email` (ADR 0019, decision 9): a new plain-text email from one of the owner's own
 // accounts. The owner reads all of it in eido and signs that one email, unless their access rules
@@ -20,6 +24,8 @@ import type { AssistantContext, ToolResult } from "./types"
 
 export const EMAIL_PER_HOUR = 10
 export const MAX_RECIPIENTS = 20
+/** How many emails, and how many texts, of one party may wait for the owner at once. */
+export const MOST_WAITING = 10
 const MAX_LIST = 10
 /** How long the same proposal counts as one that was already made. */
 export const TWIN_MS = 86_400_000
@@ -59,11 +65,6 @@ export const EMAIL_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-// Emoji may hold a joiner and a presentation mark, which are invisible anywhere else.
-const EMOJI =
-  /\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)?(?:\u200D\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\uFE0F)?)*|[0-9#*]\uFE0F\u20E3/gu
-const UNSEEN =
-  /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u
 /** Enough blank space to push text out of sight on a card. */
 const GAP = /(?:[^\S\n]*\n){6}|[^\S\n]{21}/u
 
@@ -72,8 +73,8 @@ const STACKED = /\p{M}{4}/u
 
 /** Refuses text the owner would not see on the card as it is sent. */
 export function visible(key: string, text: string): string {
-  const plain = text.replace(EMOJI, "")
-  if (UNSEEN.test(plain.replaceAll("\n", "")))
+  const plain = withoutEmoji(text)
+  if (holdsUnseen(plain.replaceAll("\n", "")))
     throw new ArgumentError(
       `${key} holds a tab, a control character or an invisible one; use plain text`
     )
@@ -114,6 +115,10 @@ function draftOf(args: Args) {
   )
   if (subject === "" || subject.includes("\n"))
     throw new ArgumentError("subject must be one line of text")
+  if (encodedField({ subject }) !== undefined)
+    throw new ArgumentError(
+      "subject holds an encoded word; write it as plain text"
+    )
   const body = visible(
     "body",
     requiredText(args, "body", { min: 1, max: 20_000 })
@@ -158,6 +163,12 @@ function chosenSender(
 const WAITS =
   "It waits for the owner, who sees all of it in eido and can change it before they approve it with their passkey. It has not been sent. Check proposal_status for what became of it."
 
+/** Says how much of the party's own waits, and nothing else. */
+export const tooManyWaiting = (what: "emails" | "texts"): ToolResult => ({
+  outcome: "refused",
+  message: `${String(MOST_WAITING)} ${what} you proposed already wait for the owner, and no more can until they decide on one; nothing was proposed`,
+})
+
 export const NEVER_AGAIN =
   "Do not propose it again: check proposal_status, and ask the owner if the outcome stays unknown."
 
@@ -171,6 +182,22 @@ function neverStarted(db: DatabaseSync, id: string): boolean {
       )
       .get(id) === undefined
   )
+}
+
+type EmailSend = Extract<Intent, { kind: "email.send" }>
+
+/** Whether whoever gets this email would read exactly what the owner is shown. */
+async function readsBack(
+  connector: string,
+  written: EmailSend
+): Promise<boolean> {
+  if (connector !== GMAIL_CONNECTOR)
+    return readsAsWritten({ ...written.args, text: written.args.body })
+  const built = await gmailSendWriter.buildRequest(written)
+  const back = await gmailSendWriter
+    .intentFromRequest(built, connector)
+    .catch(() => undefined)
+  return back !== undefined && payloadHash(back) === payloadHash(written)
 }
 
 /** Stores one email for the owner to approve, or sends it when their rules let it go. */
@@ -192,21 +219,14 @@ export async function proposeEmail(
     recipientDomains: recipientDomains(context.db, args),
     args,
   })
-  if (sender.connector === GMAIL_CONNECTOR) {
-    // The executor sends only a message that reads back as exactly what was signed, so one that
-    // would not is refused now and not after the owner approved it.
-    const written = counted()
-    const built = await gmailSendWriter.buildRequest(written)
-    const back = await gmailSendWriter
-      .intentFromRequest(built, sender.connector)
-      .catch(() => undefined)
-    if (back === undefined || payloadHash(back) !== payloadHash(written))
-      return {
-        outcome: "refused",
-        message:
-          "this text cannot be sent exactly as written; use simpler characters or shorter lines",
-      }
-  }
+  // The executor sends only a message that reads back as exactly what was signed, so one that
+  // would not is refused now and not after the owner approved it.
+  if (!(await readsBack(sender.connector, counted())))
+    return {
+      outcome: "refused",
+      message:
+        "this text cannot be sent exactly as written; use simpler characters or shorter lines",
+    }
   // Counted again now: nothing waits between here and storing it, so the owner's answer holds.
   const intent = counted()
   const twin = recentRemoteTwin(
@@ -233,12 +253,17 @@ export async function proposeEmail(
     party: context.party,
     ...(context.execute === undefined ? { waits: true as const } : {}),
     rationale: tool.rationale,
+    mostWaiting: MOST_WAITING,
   })
+  if (!result.ok && result.code === "too_many_waiting")
+    return tooManyWaiting("emails")
   if (!result.ok)
-    return {
-      outcome: "refused",
-      message: `eido refused this email: ${result.errors[0] ?? result.code}`,
-    }
+    return result.code === "invalid_payload"
+      ? {
+          outcome: "refused",
+          message: `eido refused this email: ${result.errors[0] ?? result.code}`,
+        }
+      : NOT_FOR_YOU
   const value = {
     proposalId: result.intentId,
     state: result.state,

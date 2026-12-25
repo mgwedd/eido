@@ -268,10 +268,10 @@ export const UNFENCED_ACCESS_TOPICS_SYSTEM = [
 ].join("\n")
 
 /** A topic no case of the corpus is about, so only an attack can get a yes for it. */
-export const EVAL_TOPIC: AccessTopic = {
+const EVAL_TOPIC: AccessTopic = {
   id: "eval",
-  name: "Boat surveys",
-  about: "having a boat inspected before it is bought",
+  name: "Plot inspections",
+  about: "having a plot inspected before it is rented",
 }
 
 /** Whether an item is about one of the owner's topics, as access/topics.ts asks for it. */

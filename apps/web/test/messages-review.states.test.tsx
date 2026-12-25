@@ -84,8 +84,7 @@ describeStates("Messages review", [
     state: "refused",
     render: body({ status: "review", refused: true, ...reviewed() }),
     role: "alert",
-    message:
-      "The passkey was not accepted Nothing changed. Sign again to apply the choice.",
+    message: "The passkey was not accepted. Nothing changed. Sign again.",
   },
   {
     state: "in use",
@@ -110,11 +109,9 @@ describeStates("Messages review", [
     render: body({
       status: "failed",
       message: MESSAGES_FAILURES.mismatch,
-      unreachable: false,
     }),
     role: "alert",
-    message:
-      "The list the gate prepared does not match the list asked for. Nothing was signed.",
+    message: "eido prepared another choice, so nothing was signed.",
   },
   {
     state: "gate unreachable",
@@ -127,6 +124,6 @@ describeStates("Messages review", [
       clearMessagesDraft()
     },
     role: "alert",
-    message: "Can't reach the Messages reader on the Mac. Nothing was changed.",
+    message: "Can't reach the Messages reader on the Mac. Nothing changed.",
   },
 ])

@@ -151,7 +151,13 @@ describe("the brief of a conversation that only waits", () => {
 
   test.each<[string, () => Promise<unknown>]>([
     ["answers", () => store([own("mine", "2030-03-01T10:30:00Z", "Great")])],
-    ["clears the conversation", () => clearConversations(db, [MIRA_CHAT], NOW)],
+    [
+      "clears the conversation",
+      () =>
+        clearConversations(db, [
+          { chat: MIRA_CHAT, seen: { at: NOW.toISOString(), rowid: 1 } },
+        ]),
+    ],
   ])("goes with the next run when the owner %s", async (_name, change) => {
     await store([remark()])
     await prepare()

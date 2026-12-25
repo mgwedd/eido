@@ -5,7 +5,8 @@ import Link from "next/link"
 import { Paperclip } from "lucide-react"
 import type { CoreApiMailThread } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { LoadFailed, LoadingRows } from "@/components/list-parts"
+import { ReadProblem } from "@/components/day-section"
+import { LoadingRows } from "@/components/list-parts"
 import { MailSignalsBody } from "@/components/mail-signals"
 import { Said } from "@/components/replies/parts"
 import type { Read } from "@/components/replies/use-conversation"
@@ -22,16 +23,16 @@ const documentHref = (id: string) => thingHref("document", documentParams(id))
 
 /** A long message starts folded in a card, and says how much more there is. */
 function MessageText({ text, whole }: { text: string; whole: boolean }) {
-  const [open, setOpen] = React.useState(whole)
+  const [opened, setOpened] = React.useState(false)
   const fold = foldText(plain(text))
-  if (fold === null || open) return <Said>{text}</Said>
+  if (fold === null || whole || opened) return <Said>{text}</Said>
   return (
     <>
       <Said>{fold.head}</Said>
       <Button
         variant="ghost"
         className="-ml-3 min-h-11 self-start px-3 text-muted-foreground"
-        onClick={() => setOpen(true)}
+        onClick={() => setOpened(true)}
       >
         {fold.rest}
       </Button>
@@ -147,7 +148,7 @@ export function Conversation({
         These messages are gone.
       </p>
     ) : (
-      <LoadFailed message="Couldn't load the messages." onRetry={onRetry} />
+      <ReadProblem text="Couldn't load the messages." onRetry={onRetry} />
     )
   const { messages, total } = read.value
   const recent = whole ? 5 : 2

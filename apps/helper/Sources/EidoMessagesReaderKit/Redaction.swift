@@ -22,8 +22,9 @@ import Foundation
 /// 4. it has a sign-in phrase and, anywhere, 5 to 8 digits, together or split, or 4 digits after
 ///    "use" or "enter" or before "to log in";
 /// 5. it says "do not share" within 80 UTF-16 units of a number as in 2;
-/// 6. within 80 UTF-16 units of a keyword that is not just a word for "password", it has 4 to 16
-///    characters that mix Latin letters and digits, or two to four groups of them. A number with a
+/// 6. within 80 UTF-16 units of a keyword it has 4 to 16 characters that mix Latin letters and
+///    digits, or two to four groups of them. A keyword that is just a word for "password" counts
+///    only when the text also says that it runs out or is to be kept to oneself. A number with a
 ///    unit ("10am", "30min"), a time like "19h30" and a number hyphened to a word ("24-hour") do
 ///    not count;
 /// 7. it has a link with a long random part (a UUID, 16 letters and digits together, 20 characters
@@ -32,7 +33,8 @@ import Foundation
 ///    a sign-in phrase or a password keyword.
 ///
 /// A code sent alone in a text of its own ("482913") is not caught: it reads like any other number.
-/// A lasting password that someone tells the owner is not one of these, and is returned.
+/// A lasting password that someone tells the owner is not one of these, and is returned. One that
+/// the text calls one-time is a code.
 public enum OneTimeCode {
   // MARK: The patterns, matched against the folded body
 
@@ -40,9 +42,10 @@ public enum OneTimeCode {
 
   /// Words for a secret the reader is told to type. These also mark a link as a sign-in link.
   private static let passwordWords = [
-    "verif", "passcode", "password", "authenticat", #"one[- ]time"#,
+    "verif", "passcode", "password", "authenticat", #"one[- \u2010-\u2015]?time"#,
     // German
     "bestatigungs?(?:code|link)", "kennwort", "passwort", "einmalig",
+    #"einmal(?=[- \u2010-\u2015]?(?:pass|kenn)wort)"#,
     // French
     "mot de passe", "usage unique",
     // Spanish, Portuguese, Italian
@@ -76,10 +79,53 @@ public enum OneTimeCode {
     #"رمز(?!ي)"#,
     #"(?<!\p{L})(?:ال)?كود(?!\p{L})"#,
     #"कोड(?![\p{L}\p{M}])"#, "รหัส", "コード", "코드",
+    // Good for one use. Beside a word for a password, these say that it is not a lasting one.
+    #"\bsingle[- \u2010-\u2015]?use\b"#,
+    #"(?<=\bcontrasena )(?:unica|dinamica)\b"#,
+    #"(?<=\bsenha )(?:descartavel|unica)\b"#,
+    #"(?<=has[lł]o )sms\b"#,
+    "tek seferlik",
+    #"\bразов"#,
+    "一次性|动态(?=密码|口令)|動態(?=密碼|口令)",
+    // "1회용", as it reads once every digit is written as 0.
+    #"일회용|\b0회용"#,
   ]
 
   /// Asking to keep something to oneself: a number beside it is a code, whatever it is called.
   private static let keepPhrases = [#"\b(?:do not|don[\u0027\u2019]?t|never) share\b"#]
+
+  /// What a text says of a password that is good for a short time or for the reader alone. Letters
+  /// and digits beside a word for a password are a code in such a text.
+  private static let shortLivedPhrases = [
+    // English
+    #"(?<!\b(?:never|not|doesn[\u0027\u2019]?t) )\bexpires?\b"#,
+    #"\b(?:valid|good) (?:for|until)\b"#,
+    #"\bfor the next \d{1,3} (?:min|sec|hour)"#,
+    // German
+    #"nicht (?:an dritte )?weiter(?:geben|gegeben|leiten)|\bg(?:eben|ib) [^.!?\r\n]{1,40} nicht (?:an dritte )?weiter\b"#,
+    #"\blauft [^.!?\r\n]{1,30} ab\b|gultig (?:fur|bis)\b|\bnachsten \d{1,3} min"#,
+    // French
+    #"\bne (?:l[ae] |les )?(?:partage|communique|divulgue)[rsz]? (?:pas|jamais)\b|\bexpirera\b"#,
+    #"\bvalable (?:pendant|jusqu|\d)|\bpendant (?:les )?\d{1,3} min|\b\d{1,3} prochaines min"#,
+    // Spanish, Portuguese, Italian
+    #"\bn(?:o|ao) (?:l[ao] |[ao] )?(?:compart|partilh)|\b(?:expir|caduc)a(?:ra)?\b"#,
+    #"\bvalid[ao] (?:por|durante|hasta|ate|per|fino)\b|\bproximos \d{1,3} min"#,
+    #"\bnon (?:condivide|comunica)r|\bscad(?:e|ra)\b|\bprossimi \d{1,3} min"#,
+    // Dutch, Danish and Norwegian, Swedish
+    #"\bdeel [^.!?\r\n]{1,30} (?:niet|nooit)\b|\bverloopt\b|\bgeldig (?:voor|tot)\b|\bkomende \d{1,3} min"#,
+    #"\bdel(?:a)? (?:[^.!?\r\n]{1,20} )?(?:aldrig|aldri|ikke|inte)\b|\bgar ut (?:om|kl)\b|\b(?:udløber|utløper)\b"#,
+    #"\b(?:giltigt?|gyldig) (?:i|til|till)\b|\bnasta \d{1,3} min"#,
+    // Polish, Turkish, Vietnamese
+    #"\bnie (?:udostepnia|podawa|przekazu)j|\bwygas(?:a|nie)\b|\bwazn[eay] (?:przez|do)\b"#,
+    #"\bpayla[sş]ma|\bgecerli|\bsuresi dol"#,
+    #"\bkhong (?:chia se|cung cap|tiet lo)\b|\bhet han\b|\bhieu luc\b"#,
+    // Russian, whose "й" lost its mark
+    #"\bникому не\b|\bне (?:сообщаи|передаваи|показываи|делитес)|\bистека|\bдеиств(?:ует|ител)"#,
+    // Japanese, Chinese, Korean
+    "有効期限|有効です|(?:教え|伝え|共有し)ないで",
+    "(?:请勿|請勿|切勿|不要)(?:泄露|泄漏|洩露|洩漏|告|转发|轉發|分享)|有效期|[内內]有效|过期|過期|失效",
+    "유효 ?(?:시간|기간|합니다)|만료|공유하지 ?마|알려 ?주지 ?마",
+  ]
 
   /// Phrases for signing in.
   private static let signInPhrases = [
@@ -165,7 +211,9 @@ public enum OneTimeCode {
     #"(?<=[^/]/|[=#?])(?!(?:(?:[A-Z][a-z]{2,40}){1,10}|(?:[A-Z][a-z]{1,40}){1,3})(?![A-Za-z0-9_\-]))(?=[a-z0-9_\-]{0,40}[A-Z][a-z0-9_\-]{0,40}[A-Z])(?=[A-Z0-9_\-]{0,40}[a-z][A-Z0-9_\-]{0,40}[a-z])[A-Za-z0-9_\-]{8}"#
 
   /// Words for a password that lasts. Letters and digits beside one are most often a password someone
-  /// told the owner, not a code, so on its own it does not make them one.
+  /// told the owner, not a code, so on its own it does not make them one. A word for "one-time"
+  /// beside it does, and so does a text that says that the password runs out or is to be kept to
+  /// oneself.
   private static let lastingWords = [
     "password|kennwort|passwort|mot de passe|contrasena|wachtwoord|losenord|has[lł]o",
     #"\bsenha\b|\bsifre|\bparola|\bmat khau\b|парол"#,
@@ -180,6 +228,7 @@ public enum OneTimeCode {
   private static let sender = expression(senderForms)
   private static let keyword = expression(passwordWords + codeWords)
   private static let keepPhrase = expression(keepPhrases)
+  private static let shortLived = expression(keepPhrases + shortLivedPhrases)
   private static let number = expression(
     [digitsTogether, digitsSplit, digitsOneByOne, digitsSpelled] + rareSplits)
   private static let said = expression([saidDigits])
@@ -203,7 +252,9 @@ public enum OneTimeCode {
     if !keywords.isEmpty {
       if matches(number, body) { return true }
       let whole = body as NSString
-      let codeWords = keywords.filter { !matches(lasting, whole.substring(with: $0)) }
+      let codeWords =
+        matches(shortLived, body)
+        ? keywords : keywords.filter { !matches(lasting, whole.substring(with: $0)) }
       if near(ranges(mixedCode, body), codeWords) { return true }
     }
     if near(ranges(number, body), ranges(keepPhrase, body)) { return true }

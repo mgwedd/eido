@@ -5,7 +5,7 @@ import { rewordLines } from "../brief/store"
 import { tokenize } from "../index/text"
 import { insertObligation } from "../ledger/store"
 import { markedSenders } from "../mail/marks"
-import { clearMarks, covers } from "../texts/clear"
+import { clearMarks, covers, dismissedByClear, rowidOf } from "../texts/clear"
 import type { ClearMark } from "../texts/clear"
 import { peopleReader, shownAs } from "../texts/people"
 import type { ChatPeople } from "../texts/people"
@@ -97,6 +97,8 @@ interface TextMessage {
   replyTo: string | null
   at: number
   ingestedAt: number
+  /** The message's row on the Mac, or null for one stored before that was kept. */
+  macRowid: number | null
   body: string
 }
 
@@ -116,7 +118,7 @@ const text = (value: unknown): string | null =>
 export function recentChats(db: DatabaseSync, since: Date): Map<string, Chat> {
   const rows = db
     .prepare(
-      `SELECT f.sha256, f.guid, f.chat, f.sender, f.from_me, f.reply_to,
+      `SELECT f.sha256, f.guid, f.chat, f.sender, f.from_me, f.reply_to, f.mac_rowid,
          d.entity_id, d.ingested_at, t.body, t.occurred_at
        FROM message_facts f JOIN documents d ON d.sha256 = f.sha256
        JOIN document_text t ON t.sha256 = f.sha256
@@ -145,6 +147,7 @@ export function recentChats(db: DatabaseSync, since: Date): Map<string, Chat> {
       replyTo: text(row["reply_to"]),
       at: Date.parse(String(row["occurred_at"])),
       ingestedAt: Date.parse(String(row["ingested_at"])),
+      macRowid: rowidOf(row["mac_rowid"]),
       body: String(row["body"]),
     })
   }
@@ -414,11 +417,13 @@ export async function syncTextObligations(
     return last >= askedAt && last <= now.getTime()
   }
   const people = peopleReader(db)
+  const cleared = dismissedByClear(db)
   const closedGuids = new Set<string>()
   const closedAt = new Map<string, number>()
   const close = (row: StoredRow): void => {
     closedGuids.add(row.guid)
-    if (row.closedAt !== null)
+    // What the owner cleared ends where their mark does, and not when they pressed the button.
+    if (row.closedAt !== null && !cleared.has(row.id))
       closedAt.set(
         row.threadId,
         Math.max(row.closedAt, closedAt.get(row.threadId) ?? 0)

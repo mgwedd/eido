@@ -48,7 +48,7 @@ import {
   prepareMessagesConversationsRoute,
 } from "./routes"
 import type { MessagesRouteState } from "./routes"
-import { SCOPE_CACHE_MS } from "./scope"
+import { SCOPE_CACHE_MS, choiceInForce } from "./scope"
 
 // The committed manifest, so the breaker under test has the thresholds the owner pins.
 const MANIFEST: ConnectorManifest = (() => {
@@ -184,6 +184,7 @@ describe("POST /messages/sync", () => {
       },
     ])
     expect(body).toEqual({
+      choice: payloadHash(APPROVED),
       conversations: [CHAT_A, CHAT_B],
       messages: [page.messages[0], page.messages[2]],
       nextCursor: { rowid: 3, changedAt: "40" },
@@ -244,6 +245,8 @@ describe("POST /messages/sync", () => {
   test("an empty allowlist answers without asking the reader", async () => {
     const { db, reader, state } = world({}, { conversations: [] })
     expect(syncPage(await sync(state))).toEqual({
+      // As the assistant's work channel names it, so that core can tell the two are one.
+      choice: choiceInForce(db),
       conversations: [],
       messages: [],
       nextCursor: { rowid: 0, changedAt: "0" },
@@ -439,6 +442,7 @@ describe("POST /messages/sync of some conversations", () => {
     expect(
       syncPage(await sync(state, { cursor, limit: 9, only: [CHAT_C] }))
     ).toEqual({
+      choice: payloadHash(APPROVED),
       conversations: [CHAT_A, CHAT_B],
       messages: [],
       nextCursor: cursor,

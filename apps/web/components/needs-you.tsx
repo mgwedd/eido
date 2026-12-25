@@ -2,10 +2,12 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Inbox, Receipt } from "lucide-react"
+import { Inbox, Newspaper, Receipt } from "lucide-react"
 
 import { buttonVariants } from "@eido/ui/components/button"
+import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
+import { AccessReviewLine } from "@/components/access-review-line"
 import { AlertsStoppedLine } from "@/components/alerts-stopped-line"
 import {
   ConnectorsSection,
@@ -20,18 +22,18 @@ import {
 import { DoneAutomatically } from "@/components/done-automatically-card"
 import { DueSoonSection } from "@/components/due-soon-card"
 import {
-  MorningBriefLines,
   MorningBriefSection,
+  MorningBriefWarnings,
 } from "@/components/morning-brief-card"
 import { PasswordNoticeOnDay } from "@/components/password-notice"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
-import { Dot, ThingRows } from "@/components/things/marks"
+import { Dot, Rest, ThingRows } from "@/components/things/marks"
 import { TodayEvents } from "@/components/today-events-card"
 import { useNotPaid } from "@/hooks/use-looks-paid"
 import { useNow } from "@/hooks/use-now"
-import { useQueueChange } from "@/hooks/use-queue-change"
 import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { loadConnectors } from "@/lib/connectors"
 import { notRunSummary } from "@/lib/exec-outcome"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
@@ -42,14 +44,13 @@ import {
   selectNeedsYou,
   type PendingIntent,
 } from "@/lib/today"
-import { loadLatestBrief } from "@/lib/today-brief"
+import { briefCount, loadLatestBrief, type BriefState } from "@/lib/today-brief"
 import { stoppedConnections } from "@/lib/today-connectors"
 import {
   formatDueText,
   loadDuePage,
   LOCAL_STORAGE_ENTITY_KEY,
   nextBill,
-  type DueSoonState,
 } from "@/lib/today-due-soon"
 import {
   dayIn,
@@ -97,42 +98,58 @@ function Chip({
       href={href}
       className={cn(
         buttonVariants({ variant: "outline" }),
-        "h-auto min-h-11 max-w-full shrink rounded-full px-3.5 [&_svg]:text-muted-foreground"
+        "h-auto min-h-11 max-w-full shrink rounded-3xl px-3.5 py-1.5 text-left whitespace-normal [&_svg]:text-muted-foreground"
       )}
     >
       {icon}
-      <span className="min-w-0 truncate">{children}</span>
+      <span className="line-clamp-2 min-w-0 break-words">{children}</span>
     </Link>
   )
 }
 
-/** What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing. */
+/**
+ * What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing.
+ * The first time they come together: one that came late would push the others from under a finger.
+ */
 export function DayChips({
   needs,
-  due,
+  bill,
   connectors,
+  brief,
+  loading,
   now,
   day,
 }: {
   needs: NeedsYouState
-  due: DueSoonState
+  bill: ReturnType<typeof nextBill>
   connectors: ConnectorsState
+  brief: BriefState
+  /** Whether any of these is still being read. */
+  loading: boolean
   now: Date
   /** Any moment of the owner's day, which bills are counted from. */
   day: Date
 }) {
-  const notPaid = useNotPaid()
-  const waiting = needs.status === "ready" ? needs.intents.length : 0
+  const [read, setRead] = React.useState(false)
+  if (!read) {
+    if (loading)
+      return (
+        <div aria-hidden className="flex gap-2">
+          <Skeleton className="h-11 w-40 rounded-full" />
+        </div>
+      )
+    setRead(true)
+  }
+  const waiting = needs.status === "ready" ? needs.waiting : 0
   const notRun = needs.status === "ready" ? (needs.notRun ?? []) : []
-  const bill =
-    due.status === "ready" ? nextBill(due.entries, notPaid) : undefined
+  const inBrief = brief.status === "ready" ? briefCount(brief.brief) : 0
   const stopped =
     connectors.status === "ready"
       ? stoppedConnections(connectors.connectors, now)
       : []
   const [first] = stopped
   if (
-    waiting + notRun.length === 0 &&
+    waiting + notRun.length + inBrief === 0 &&
     bill === undefined &&
     first === undefined
   )
@@ -168,11 +185,19 @@ export function DayChips({
           {`${bill.action}, ${formatDueText(bill.dueAt, day, "short").text}`}
         </Chip>
       )}
+      {inBrief > 0 ? (
+        <Chip
+          href={thingHref("day", {}, { full: true })}
+          icon={<Newspaper aria-hidden />}
+        >
+          {`Morning brief, ${String(inBrief)}`}
+        </Chip>
+      ) : null}
     </div>
   )
 }
 
-/** Every approval that waits, oldest first, after the changes that did not go through. */
+/** What waits for approval, oldest first, after the changes that did not go through. */
 export function NeedsYouSection({
   state,
   now,
@@ -187,10 +212,11 @@ export function NeedsYouSection({
 }) {
   const intents = state.status === "ready" ? state.intents : []
   const shown = selectNeedsYou(intents)
-  const hidden = intents.length - shown.length
+  const waiting = state.status === "ready" ? state.waiting : 0
+  const hidden = waiting - shown.length
   const notRun = state.status === "ready" ? state.notRun : []
   // All the changes that did not go through are one stop, so they count once.
-  const total = intents.length + (notRun !== null && notRun.length > 0 ? 1 : 0)
+  const total = waiting + (notRun !== null && notRun.length > 0 ? 1 : 0)
   return (
     <DaySection title="Needs you">
       {state.status === "loading" ? (
@@ -205,9 +231,7 @@ export function NeedsYouSection({
         <ReadProblem text="Couldn't load what needs you." onRetry={onRetry} />
       ) : null}
       {state.status === "ready" && total === 0 && notRun !== null ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Nothing waiting for you.
-        </p>
+        <Rest>Nothing waiting for you.</Rest>
       ) : null}
       {total > 0 ? (
         <>
@@ -258,8 +282,8 @@ const listed = new Intl.ListFormat("en-US", { type: "conjunction" })
 const NONE: readonly PendingIntent[] = []
 
 /**
- * The owner's day. A card is the day on a line, what asks for the owner and the first lines of the
- * brief; full size adds the rest of the brief, what is due, what eido did and the connections.
+ * The owner's day. A card is the day on a line, what asks for the owner and what the brief says is
+ * overdue; full size adds the rest of the brief, what is due, what eido did and the connections.
  */
 export function TodayView({
   size = "full",
@@ -276,9 +300,13 @@ export function TodayView({
   const due = useRead(loadDuePage)
   const connectors = useRead(loadConnectors)
   const filter = useEntityFilter(entity)
+  const notPaid = useNotPaid()
   const intents = needs.state.status === "ready" ? needs.state.intents : NONE
   const todos = useThingsTodos(size === "full" ? intents : NONE)
-  useQueueChange(needs.refresh)
+  // What was approved can be an event, and what was paid is in the brief's count.
+  const changed = useWorkChanged(() => {
+    for (const read of [needs, events, due, brief]) read.refresh()
+  })
 
   // The day is the owner's, by their profile: abroad, this device can be a day ahead of it.
   const ownersDay = due.state.status === "ready" ? due.state.today : undefined
@@ -301,11 +329,16 @@ export function TodayView({
       ({ read: { state } }) =>
         state.status === "error" || state.status === "offline"
     )
+    const bill =
+      due.state.status === "ready"
+        ? nextBill(due.state.entries, notPaid)
+        : undefined
     const unchecked =
       needs.state.status === "ready" && needs.state.notRun === null
     return (
       <div className="@container flex flex-col gap-4">
         <AlertsStoppedLine />
+        <AccessReviewLine />
         <PasswordNoticeOnDay />
         {events.state.status === "error" ? null : (
           <TodayEvents
@@ -318,15 +351,23 @@ export function TodayView({
         )}
         <DayChips
           needs={needs.state}
-          due={due.state}
+          bill={bill}
           connectors={connectors.state}
+          brief={brief.state}
+          loading={[needs, due, connectors, brief].some(
+            ({ state }) => state.status === "loading"
+          )}
           now={now}
           day={day}
         />
-        <MorningBriefLines state={brief.state} now={day} />
+        <MorningBriefWarnings state={brief.state} now={day} bill={bill?.id} />
         {failed.length > 0 ? (
           <ReadProblem
-            text={`Couldn't load ${listed.format(failed.map(({ name }) => name))}.`}
+            text={
+              failed.length === parts.length
+                ? "Couldn't load your day."
+                : `Couldn't load ${listed.format(failed.map(({ name }) => name))}.`
+            }
             onRetry={() => failed.forEach(({ read }) => read.retry())}
           />
         ) : null}
@@ -343,6 +384,7 @@ export function TodayView({
   return (
     <div className="@container flex flex-col gap-6">
       <AlertsStoppedLine />
+      <AccessReviewLine />
       <PasswordNoticeOnDay />
       <div className="grid grid-cols-1 items-start gap-8 @3xl:grid-cols-2 @3xl:gap-12">
         <div className="flex min-w-0 flex-col gap-8">
@@ -373,7 +415,10 @@ export function TodayView({
             activeEntity={filter.active}
             onSelectEntity={filter.select}
             onRetry={due.retry}
-            onChanged={brief.refresh}
+            onChanged={() => {
+              brief.refresh()
+              changed()
+            }}
           />
           <DoneAutomatically />
           <ConnectorsSection

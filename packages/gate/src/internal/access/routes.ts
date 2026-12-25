@@ -7,7 +7,9 @@ import {
   validateGateControlNarrow,
 } from "@eido/schemas"
 import type {
+  GateAccessDrops,
   GateAccessPrepared,
+  GateAccessSwitchedOn,
   GateAccessView,
   GateControlNarrow,
 } from "@eido/schemas"
@@ -17,9 +19,11 @@ import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { inferenceRoutes } from "../inference/assignments"
 import { messagesAllowlist } from "../messages/allowlist"
-import { OpensAccess, OwnerTableInvalid } from "../owner-table"
-import { expireAllClosed } from "../intents"
-import { settleToken } from "../pass/routes"
+import { OpensAccess, OwnerTableInvalid, SettingStale } from "../owner-table"
+import { allowedTools, offeredTools } from "../assistant/tools"
+import { REMOTE_ASSISTANT } from "../decisions/places"
+import { expireAllClosed, waitingSteps } from "../intents"
+import { settleTokens } from "../pass/routes"
 import type { PassRouteState } from "../pass/routes"
 import { passSettings } from "../pass/settings"
 import { invalid, jsonBody } from "../phone/shared"
@@ -33,10 +37,13 @@ import {
   accessHash,
   accessState,
   accessTable,
-  AccessStale,
+  afterClosing,
+  checkNewRules,
   closeAccess,
   partiesIn,
 } from "./layers"
+import type { AccessState } from "./layers"
+import { oldAssistantAccess } from "./old-settings"
 import { accessSuggestions, declineSuggestion } from "./suggestions"
 
 // The phone listener's side of the access rules (ADR 0023). Opening anything is a signed policy.set
@@ -48,12 +55,39 @@ type AccessRouteState = {
   webAuthn?: WebAuthnConfig
 }
 
+/** The tools that read the owner's mail, which the update to access rules closed for everyone. */
+const READ_MAIL = { reply_tracking: "replies", ask_local: "questions" } as const
+
+/** Which of them the owner had on before, and the assistant still cannot use. */
+function stoppedByUpdate(
+  db: DatabaseSync,
+  state: AccessState
+): GateAccessView["stopped"] {
+  if (!state.verified) return undefined
+  const had = new Set(
+    oldAssistantAccess(db)
+      .tools.filter((tool) => tool.enabled)
+      .map((tool) => tool.name)
+  )
+  const offered = new Set(
+    offeredTools(db, ["replies", "answers"], {
+      party: REMOTE_ASSISTANT,
+      access: () => state,
+    }).map(({ tool }) => tool.name)
+  )
+  const stopped = Object.entries(READ_MAIL).flatMap(([name, what]) =>
+    had.has(name) && !offered.has(name) ? [what] : []
+  )
+  return stopped.length === 0 ? undefined : stopped
+}
+
 function accessView(db: DatabaseSync, now: number): GateAccessView {
   const state = accessState(db)
-  const { verified, chosen, layers, carried } = state
+  const { verified, chosen, layers, carried, off } = state
   const [signed, closed] = layers
   const rules = closed ?? signed
   if (rules === undefined) throw new Error("no access rules")
+  const stopped = stoppedByUpdate(db, state)
   return {
     verified,
     chosen,
@@ -71,6 +105,10 @@ function accessView(db: DatabaseSync, now: number): GateAccessView {
             act === 0 ? [] : [{ kind, act }]
           ),
         }),
+    ...(signed === undefined || closed === undefined ? {} : { signed }),
+    waiting: waitingSteps(db),
+    ...(stopped === undefined ? {} : { stopped }),
+    ...(off === undefined ? {} : { off: [...off] }),
   }
 }
 
@@ -83,7 +121,8 @@ const viewed = (db: DatabaseSync, now: Clock): Reply => ({
 function refusal(error: unknown): Reply {
   if (error instanceof OwnerTableInvalid)
     return apiError(400, "invalid_request", error.message.slice(0, 300))
-  if (error instanceof AccessStale) return apiError(409, "stale", error.message)
+  if (error instanceof SettingStale)
+    return apiError(409, "stale", error.message)
   if (error instanceof OpensAccess)
     return apiError(409, "opens_access", error.message)
   return apiError(503, "unavailable", "the stored settings cannot be verified")
@@ -104,8 +143,7 @@ export async function prepareAccessRoute(
   const checked = validateGateAccessValue(parsed.value)
   if (!checked.ok) return invalid("access rules", checked.errors)
   try {
-    if (checked.value.replaces !== accessHash(accessState(state.db).layers))
-      throw new AccessStale()
+    checkNewRules(state.db, checked.value)
     const prepared = accessTable.prepare(state.db, checked.value)
     const body: GateAccessPrepared = {
       id: prepared.id,
@@ -115,6 +153,36 @@ export async function prepareAccessRoute(
       nonce: prepared.nonce,
       challenge: prepared.challenge,
       value: checked.value,
+    }
+    return { status: 200, body }
+  } catch (error) {
+    return refusal(error)
+  }
+}
+
+/**
+ * `POST /access/prepare/tools`: the tools the owner had switched off before there were rules, and
+ * that signing exactly these would give the assistant again. Changes nothing. The rules answer as
+ * they do for what is on offer, so an app that is not connected yet counts too: its tools would come
+ * with it later, with no other question asked.
+ */
+export async function switchedOnRoute(
+  request: GateRequest,
+  state: AccessRouteState
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  const checked = validateGateAccessValue(parsed.value)
+  if (!checked.ok) return invalid("access rules", checked.errors)
+  const { rules } = checked.value
+  try {
+    checkNewRules(state.db, checked.value)
+    const { off } = accessState(state.db)
+    const body: GateAccessSwitchedOn = {
+      tools: allowedTools({
+        party: REMOTE_ASSISTANT,
+        access: () => ({ layers: [rules] }),
+      }).flatMap(({ tool }) => (off?.has(tool.name) === true ? tool.name : [])),
     }
     return { status: 200, body }
   } catch (error) {
@@ -143,7 +211,7 @@ export async function completeAccessRoute(
       request: checked.value.authorization,
     })
   } catch (error) {
-    return error instanceof OwnerTableInvalid || error instanceof AccessStale
+    return error instanceof OwnerTableInvalid || error instanceof SettingStale
       ? refusal(error)
       : apiError(409, "already_decided", "the access rules were refused")
   }
@@ -169,6 +237,22 @@ export async function closeAccessRoute(
   return viewed(state.db, now)
 }
 
+/** `POST /access/close/drops`: the waiting steps that closing would let go of. Changes nothing. */
+export async function closeDropsRoute(
+  request: GateRequest,
+  state: AccessRouteState
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  try {
+    const after = stepRules(state.db, afterClosing(state.db, parsed.value))
+    const body: GateAccessDrops = { drops: waitingSteps(state.db, after) }
+    return { status: 200, body }
+  } catch (error) {
+    return refusal(error)
+  }
+}
+
 /** `POST /access/suggestions/decline`: the suggestion is not offered again. */
 export async function declineSuggestionRoute(
   request: GateRequest,
@@ -191,20 +275,20 @@ export async function declineSuggestionRoute(
   return viewed(state.db, now)
 }
 
-function narrow(db: DatabaseSync, { target, value }: GateControlNarrow): void {
-  switch (target) {
+function narrow(db: DatabaseSync, change: GateControlNarrow): void {
+  switch (change.target) {
     case "file-roots":
-      return void fileRoots.narrow(db, value)
+      return void fileRoots.narrow(db, change.value)
     case "messages-conversations":
-      return void messagesAllowlist.narrow(db, value)
+      return void messagesAllowlist.narrow(db, change.value)
     case "inference-routes":
-      return void inferenceRoutes.narrow(db, value)
+      return void inferenceRoutes.narrow(db, change.value, change.replaces)
     case "settings-tools":
-      return void settingsTools.narrow(db, value)
+      return void settingsTools.narrow(db, change.value, change.replaces)
     case "proton-drive":
-      return void driveSettings.narrow(db, value)
+      return void driveSettings.narrow(db, change.value, change.replaces)
     case "proton-pass":
-      return void passSettings.narrow(db, value)
+      return void passSettings.narrow(db, change.value, change.replaces)
   }
 }
 
@@ -226,7 +310,7 @@ export async function narrowRoute(
   // The setting is closed from here on. What it no longer needs leaves the vault as well.
   try {
     if (change.target === "proton-drive") await settleLinks(state, change.value)
-    if (change.target === "proton-pass") await settleToken(state, change.value)
+    if (change.target === "proton-pass") await settleTokens(state, change.value)
   } catch {
     return apiError(503, "unavailable", "the vault did not take the change")
   }

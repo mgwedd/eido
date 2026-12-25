@@ -128,6 +128,7 @@ export const waitsFor = (
   people: [{ handle, name }],
   since: on(day),
   newestAt: on(day),
+  seen: { at: on(day), rowid: day },
   unanswered: 1,
   asks: false,
   brief: null,
@@ -219,6 +220,16 @@ export const boatyard = reply(41, {
   },
 })
 
+/** What an archive of the messages in `archiveIntent(18)` and `archiveIntent(12)` takes. */
+export const ARCHIVE_18 = {
+  messages: 18,
+  idsHash: "96d038b6ddd71c8b1db6a90c7c5306e1a2ec992cf93d76ab00da1f0de3b5f33c",
+}
+export const ARCHIVE_12 = {
+  messages: 12,
+  idsHash: "5ae291f7de7c0375db9243c90d99500d9d0f026f8c02e6ae92f32ebc7893b6be",
+}
+
 export const sender = (
   documentId: string,
   name: string,
@@ -237,6 +248,7 @@ export const sender = (
     account: OWNER,
   },
   archivable: 18,
+  archive: ARCHIVE_18,
   ...over,
 })
 
@@ -268,7 +280,11 @@ export const mailList: CoreApiMailList = {
   others: [shop],
   totals: { messages: 18, senders: 1 },
   notImportant: [
-    sender(DOCS.news, "Example News", { unread: null, archivable: 0 }),
+    sender(DOCS.news, "Example News", {
+      unread: null,
+      archivable: 0,
+      archive: null,
+    }),
   ],
 }
 
@@ -399,10 +415,13 @@ export const textIntent = (body: string, to: string = TEXT): Intent => ({
   },
 })
 
-export const archiveIntent = (messages: number): Intent => ({
+export const archiveIntent = (messages: number, of = "m"): Intent => ({
   kind: "email.archive",
   connector: "gmail",
   args: {
-    messageIds: Array.from({ length: messages }, (_, n) => `m-${String(n)}`),
+    messageIds: Array.from(
+      { length: messages },
+      (_, n) => `${of}-${String(n)}`
+    ),
   },
 })

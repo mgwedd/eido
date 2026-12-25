@@ -20,6 +20,7 @@ import {
   WEBAUTHN,
 } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
+import { FIELD_SEPARATOR } from "../things/runner"
 import { RUN_GAP_MS, RUN_MOST } from "./activity-runs"
 
 let s: Setup
@@ -53,7 +54,7 @@ function change(
   {
     after = 1_000,
     inverse = restores,
-  }: { after?: number; inverse?: typeof restores | null } = {}
+  }: { after?: number; inverse?: Record<string, string> | null } = {}
 ): string {
   vi.setSystemTime(Date.now() + after)
   made++
@@ -139,6 +140,84 @@ describe("a run in Activity", () => {
       expect(rows.every((entry) => entry.run === first)).toBe(true)
     }
     expect(entries.some((entry) => entry.run === undefined)).toBe(true)
+  })
+
+  it("names the newest few of what cannot be undone, where eido knows what they are called", async () => {
+    for (let i = 0; i < 5; i++)
+      change("things.add_todo", "claude", { inverse: null })
+    change("things.cancel_todo", "claude", { inverse: null })
+    const { runs, entries } = await (await open()).page()
+    const titles = entries.flatMap(({ action, title }) =>
+      action === "execute" && title !== undefined ? [title] : []
+    )
+    expect(titles).toHaveLength(5)
+    expect(runs?.[0]?.cannotUndo).toEqual([
+      { kind: "things.add_todo", count: 5, titles: titles.slice(0, 3) },
+      { kind: "things.cancel_todo", count: 1 },
+    ])
+  })
+
+  it("calls a to-do that was only named by its id what it was called then", async () => {
+    const id = "A".repeat(22)
+    const state = ["to do", id, "completed", "Water the beds"].concat([
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "0",
+      "0",
+      "0",
+      "",
+      "",
+      "end",
+    ])
+    change("things.complete_todo", "claude", {
+      inverse: {
+        op: "things.restore",
+        for: "things.complete_todo",
+        id,
+        expected: state.join(FIELD_SEPARATOR),
+        status: "open",
+      },
+    })
+    const { entries } = await (await open()).page()
+    expect(entries.find(({ action }) => action === "execute")).toMatchObject({
+      title: "Water the beds",
+      undo: "available",
+    })
+  })
+
+  it("is paged change by change when it is asked for, by any change in it", async () => {
+    const other = change("things.add_todo", "eido")
+    const ids = Array.from({ length: 70 }, () => change("things.add_todo"))
+    change("things.add_todo", "claude", { after: RUN_GAP_MS + 1 })
+    const alone = change("email.archive", "eido", { after: RUN_GAP_MS + 1 })
+    const { page, handler, cookie } = await open()
+    const first = await page(`run=${ids[30] ?? ""}`)
+    expect(first.runs).toMatchObject([{ id: ids[0], changes: 70 }])
+    expect(first.entries).toHaveLength(50)
+    const second = await page(
+      `run=${ids[0] ?? ""}&before=${String(first.nextBefore)}`
+    )
+    expect(second.nextBefore).toBeUndefined()
+    const all = [...first.entries, ...second.entries]
+    expect(all.map(({ target }) => target)).toEqual([...ids].reverse())
+    expect(all.every(({ undo, run }) => undo && run === ids[0])).toBe(true)
+    expect(all.map(({ target }) => target)).not.toContain(other)
+
+    const one = await page(`run=${alone}`)
+    expect(one.entries.map(({ target }) => target)).toEqual([alone])
+    expect(one.runs).toBeUndefined()
+    expect(await page("run=nothing")).toEqual({ entries: [] })
+    const both = await call(
+      handler,
+      `/audit?run=${alone}&view=actions`,
+      cookie,
+      "GET"
+    )
+    expect(both.status).toBe(400)
   })
 
   it("ends at a longer pause, and never mixes two parties however they take turns", async () => {

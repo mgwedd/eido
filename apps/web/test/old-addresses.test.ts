@@ -21,6 +21,7 @@ const PAGES: [string, string][] = [
   ],
   ["/ask?conversation=c1", "/?open=chats&conversation=c1"],
   ["/activity?intent=int_1", "/?open=done&intent=int_1"],
+  ["/activity?run=run-1", "/?open=done&run=run-1"],
   ["/activity#not-run", "/?open=done#not-run"],
   ["/ledger?status=overdue", "/?open=bills&status=overdue"],
   ["/ledger/replies?entity=2", "/?open=replies&entity=2"],
@@ -33,6 +34,10 @@ const PAGES: [string, string][] = [
   ["/settings", "/?open=look"],
   ["/settings/assistant", "/?open=access"],
   ["/settings/access", "/?open=access"],
+  [
+    "/settings/access?thing=area%3Atodos&party=claude",
+    "/?open=access&thing=area%3Atodos&party=claude",
+  ],
   ["/settings/pass", "/?open=pass"],
   ["/settings/drive", "/?open=drive"],
   ["/settings/folders/edit", "/?open=folders"],
@@ -99,6 +104,10 @@ test.each(["/unlock", "/enroll", "/recover", "/healthz", "/", "/queue/x/y"])(
 describe("hashTarget", () => {
   test("names a connection, or what an old settings section became", () => {
     expect(hashTarget("connections", "#proton-mail")).toEqual({
+      kind: "connections",
+      params: { connector: "proton-mail" },
+    })
+    expect(hashTarget("connections", "#connector-proton-mail")).toEqual({
       kind: "connections",
       params: { connector: "proton-mail" },
     })

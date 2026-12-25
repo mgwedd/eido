@@ -35,6 +35,7 @@ import {
   propose as proposeIntent,
 } from "../intents"
 import { resendAltered } from "../phone/altered"
+import { namedPendingIntents } from "../phone/pending"
 import { dataPlaneHandler } from "../routes"
 import type { GateState } from "../routes"
 import type {
@@ -317,6 +318,14 @@ describe("the send path, step by step", () => {
     ).toContain(TEXT)
     expect(loggedText(w.db)).not.toContain(TEXT)
     expect(JSON.stringify(auditRows(w.db))).not.toContain(ADA)
+  })
+
+  test("the owner's list says who a waiting text goes to, and never what it says", async () => {
+    const w = world()
+    const { body } = await propose(w)
+    const listed = namedPendingIntents(w.db)
+    expect(listed).toMatchObject([{ id: body.id, title: `Text to ${ADA}` }])
+    expect(JSON.stringify(listed)).not.toContain(TEXT)
   })
 
   test("skipping the approval sends nothing: a pending send does not execute", async () => {

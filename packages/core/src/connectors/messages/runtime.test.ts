@@ -7,7 +7,14 @@ import type {
 import { beforeEach, describe, expect, test, vi } from "vitest"
 import { openIndex } from "../../index/schema"
 import { peopleReader } from "../../texts/people"
-import { chatWith } from "./messages.test-support"
+import {
+  CHOICE,
+  FakeMessages,
+  MIRA_CHAT,
+  TOBIN_CHAT,
+  chatWith,
+  text as textFrom,
+} from "./messages.test-support"
 import { createMessagesSyncRuntime } from "./runtime"
 import type { MessagesClient } from "./sync"
 
@@ -15,6 +22,7 @@ const CHAT = "iMessage;-;robin@example.invalid"
 
 function page(guid: string, text: string): GateMessagesSyncPage {
   return {
+    choice: CHOICE,
     conversations: [CHAT],
     messages: [
       {
@@ -91,6 +99,50 @@ describe("createMessagesSyncRuntime", () => {
     expect(h.committed()).toBe(1)
   })
 
+  test("invariant: says which choice the texts are of only after a whole sync under it", async () => {
+    const mac = new FakeMessages()
+    mac.open = [MIRA_CHAT, TOBIN_CHAT]
+    mac.write(textFrom("m1", "2030-01-10T09:00:00.000Z", "Hi"))
+    let up = true
+    let pages = 0
+    const told: (string | undefined)[] = []
+    const run = createMessagesSyncRuntime({
+      db,
+      gate: healthy,
+      client: {
+        ...mac.client,
+        sync: async (request) => {
+          if (!up) throw new Error("away")
+          const answer = await mac.client.sync(request)
+          pages += 1
+          // The first page under another choice says that there is more, and then the reader goes.
+          if (mac.choice === CHOICE || pages > 1) return answer
+          up = false
+          return { ...answer, more: true }
+        },
+      },
+      entities: { getDefaultEntityId: () => Promise.resolve(null) },
+      onChoice: (choice) => told.push(choice),
+      log: () => undefined,
+    })
+    await run()
+    await run()
+    expect(told).toEqual([CHOICE])
+    // The owner closes one while the reader is away: nothing new is said.
+    mac.open = [TOBIN_CHAT]
+    mac.choice = "b".repeat(64)
+    up = false
+    await run()
+    expect(told).toEqual([CHOICE])
+    up = true
+    pages = 0
+    await run()
+    expect(told).toEqual([CHOICE, undefined])
+    up = true
+    await run()
+    expect(told).toEqual([CHOICE, undefined, mac.choice])
+  })
+
   test("sweeps again only once the interval has passed", async () => {
     let clock = 0
     let sweeps = 0
@@ -164,6 +216,77 @@ describe("createMessagesSyncRuntime", () => {
       { event: "messages_sync_failed", fields: { reason: "run_failed" } },
     ])
     expect(h.committed()).toBe(0)
+  })
+
+  test.each<[string, MessagesClient]>([
+    [
+      "the next page",
+      {
+        people: nobody,
+        sync: ({ cursor }) =>
+          cursor === null
+            ? Promise.resolve({ ...page("g-1", "Hello"), more: true })
+            : Promise.reject(new Error("the reader went away")),
+        present: () => Promise.resolve({ present: ["g-1"] }),
+      },
+    ],
+    [
+      "the look for deleted messages",
+      {
+        people: nobody,
+        sync: () => Promise.resolve(page("g-1", "Hello")),
+        present: () => Promise.reject(new Error("the reader went away")),
+      },
+    ],
+  ])(
+    "what was committed before %s failed is still signalled",
+    async (_step, client) => {
+      const h = harness(client)
+      await h.run()
+      expect(h.logs).toEqual([
+        { event: "messages_sync_failed", fields: { reason: "run_failed" } },
+        {
+          event: "messages_synced",
+          fields: { ingested: "1", removed: "0" },
+        },
+      ])
+      expect(h.committed()).toBe(1)
+    }
+  )
+
+  test("a page of history counts when the next one fails", async () => {
+    const opened = "iMessage;-;kai@example.invalid"
+    let failing = false
+    const client: MessagesClient = {
+      people: nobody,
+      sync: ({ cursor, only }) => {
+        if (only === undefined)
+          return Promise.resolve({
+            ...page("g-1", "Hello"),
+            conversations: failing ? [CHAT, opened] : [CHAT],
+          })
+        if (cursor !== null)
+          return Promise.reject(new Error("the reader went away"))
+        const [message] = page("g-0", "An older one").messages
+        return Promise.resolve({
+          choice: CHOICE,
+          conversations: [CHAT, opened],
+          messages: message === undefined ? [] : [{ ...message, chat: opened }],
+          nextCursor: { rowid: 1, changedAt: "0" },
+          more: true,
+        })
+      },
+      present: ({ guids }) => Promise.resolve({ present: guids }),
+    }
+    const h = harness(client)
+    await h.run()
+    failing = true
+    await h.run()
+    expect(h.logs.slice(1)).toEqual([
+      { event: "messages_history_failed", fields: { reason: "read_failed" } },
+      { event: "messages_synced", fields: { ingested: "1", removed: "0" } },
+    ])
+    expect(h.committed()).toBe(2)
   })
 
   test("overlapping calls share one run", async () => {

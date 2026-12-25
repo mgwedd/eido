@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateDecisionRequest } from "@eido/schemas"
-import { verifyChain } from "./audit"
+import { chainHolds } from "./audit"
 import { canonicalize, payloadHash } from "./canonical"
 import {
   approvalRefHash,
@@ -55,6 +55,18 @@ export function controlApprovalChallenge(
   )
 }
 
+/** Makes every unused ceremony for this target worthless. */
+export function supersedePrepared(
+  db: DatabaseSync,
+  purpose: ControlPurpose,
+  target: string,
+  now = new Date().toISOString()
+): void {
+  db.prepare(
+    "UPDATE control_approvals SET superseded_at = ? WHERE purpose = ? AND target = ? AND used_at IS NULL AND superseded_at IS NULL"
+  ).run(now, purpose, target)
+}
+
 /** Prepares a fresh control ceremony; replacing it invalidates any earlier card for this target. */
 export function prepareControlApproval(
   db: DatabaseSync,
@@ -67,9 +79,7 @@ export function prepareControlApproval(
     const nonce = randomBytes(32).toString("base64url")
     const hash = payloadHash(payload)
     const now = new Date().toISOString()
-    db.prepare(
-      "UPDATE control_approvals SET superseded_at = ? WHERE purpose = ? AND target = ? AND used_at IS NULL AND superseded_at IS NULL"
-    ).run(now, purpose, target)
+    supersedePrepared(db, purpose, target, now)
     db.prepare(
       "INSERT INTO control_approvals (id, purpose, target, payload_hash, nonce, issued_at) VALUES (?, ?, ?, ?, ?, ?)"
     ).run(id, purpose, target, hash, nonce, now)
@@ -115,6 +125,14 @@ const refused = (): never => {
   throw new Error("control approval refused")
 }
 
+/** The approval was never used, and a newer one or a closing of the same setting ended it. */
+export class ApprovalSuperseded extends Error {
+  constructor() {
+    super("control approval refused")
+    this.name = "ApprovalSuperseded"
+  }
+}
+
 /** Verifies at the mutation boundary; no caller-supplied "verified" object can authorize a write. */
 export function withControlApproval<T>(
   db: DatabaseSync,
@@ -139,10 +157,10 @@ export function withControlApproval<T>(
       row["target"] !== target ||
       row["payload_hash"] !== hash ||
       row["nonce"] !== signed.nonce ||
-      row["used_at"] !== null ||
-      row["superseded_at"] !== null
+      row["used_at"] !== null
     )
       return refused()
+    if (row["superseded_at"] !== null) throw new ApprovalSuperseded()
     const assertion = signed.assertion
     const authBytes = fromBase64url(assertion.authenticatorData)
     const clientBytes = fromBase64url(assertion.clientDataJSON)
@@ -286,6 +304,6 @@ export function approvedControlValue(
     audit?.["action"] === action &&
     audit["target"] === target &&
     audit["detail_hash"] === detail(ref) &&
-    verifyChain(db).ok
+    chainHolds(db)
   )
 }

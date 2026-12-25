@@ -2,10 +2,10 @@ import type {
   CoreApiMailList,
   CoreApiMailLiveIntent,
   CoreApiMailRow,
-  CoreApiMailSender,
 } from "@eido/schemas"
 import { daysTo } from "@/lib/bill-line"
 import type { ObligationItem } from "@/lib/ledger"
+import { mailAccountLabel } from "@/lib/connectors"
 import { oneLine } from "@/lib/replies/plain"
 import type { LooseText, WaitingText } from "@/lib/replies/texts"
 
@@ -64,6 +64,20 @@ export const partyName = ({
   name: string | null
   address: string | null
 }): string => oneLine(name ?? address, "Unknown sender")
+
+/** The gate's name for the connector of each source of mail. */
+const CONNECTORS = { gmail: "gmail", proton: "proton-mail" } as const
+
+/** The account an answer goes out from, as an approval names it; null when it is not known. */
+export function sendsFrom(
+  { channel, account }: Pick<Waiter, "channel" | "account">,
+  accounts: CoreApiMailList["accounts"]
+): string | null {
+  const found = accounts.find(({ id }) => id === account)
+  return channel !== "mail" || found === undefined
+    ? null
+    : mailAccountLabel(CONNECTORS[found.source], undefined)
+}
 
 /** `owed` are the open owed replies in the ledger, which know when each message came. */
 export function waiterOf(
@@ -172,21 +186,8 @@ export const answerBy = (day: string, now: Date): string =>
 export const count = (n: number, one: string, many = `${one}s`): string =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`
 
-/** The most messages one archive takes: core's cap and the gate's. */
-const ARCHIVE_MOST = 50
-
-/** How many messages one archive of this sender takes: what the owner approves. */
-export const archiveCount = ({
-  archivable,
-}: Pick<CoreApiMailSender, "archivable">): number =>
-  Math.min(archivable, ARCHIVE_MOST)
-
 /** Always the exact number, and out of how many when one archive cannot take them all. */
-export const archiveLabel = (
-  sender: Pick<CoreApiMailSender, "archivable">
-): string => {
-  const taken = archiveCount(sender)
-  return taken === sender.archivable
+export const archiveLabel = (taken: number, inInbox: number): string =>
+  taken === inInbox
     ? `Archive ${String(taken)}`
-    : `Archive ${String(taken)} of ${sender.archivable.toLocaleString("en-US")}`
-}
+    : `Archive ${String(taken)} of ${inInbox.toLocaleString("en-US")}`

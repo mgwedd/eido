@@ -6,7 +6,8 @@
 // `fixtures/messages/one-time-codes.json` holds both to it. Change them together.
 // A code sent alone in a text of its own ("482913") is not caught: it reads like any other number.
 // A lasting password that someone tells the owner is not one of these. It stays, and is hidden from
-// every reader outside the Mac with the other private details (`maskText`).
+// every reader outside the Mac with the other private details (`maskText`). One that the text calls
+// one-time, or that it says runs out or is to be kept to oneself, is a code.
 
 /** Bumped when the rule changes, so that the texts already stored are looked at again. */
 export const CODE_RULE = "2"
@@ -24,11 +25,12 @@ const PASSWORD_WORDS = [
   "passcode",
   "password",
   "authenticat",
-  "one[- ]time",
+  String.raw`one[- \u2010-\u2015]?time`,
   "bestatigungs?(?:code|link)",
   "kennwort",
   "passwort",
   "einmalig",
+  String.raw`einmal(?=[- \u2010-\u2015]?(?:pass|kenn)wort)`,
   "mot de passe",
   "usage unique",
   "contrasena",
@@ -86,11 +88,56 @@ const CODE_WORDS = [
   "รหัส",
   "コード",
   "코드",
+  // Good for one use. Beside a word for a password, these say that it is not a lasting one.
+  String.raw`\bsingle[- \u2010-\u2015]?use\b`,
+  String.raw`(?<=\bcontrasena )(?:unica|dinamica)\b`,
+  String.raw`(?<=\bsenha )(?:descartavel|unica)\b`,
+  String.raw`(?<=has[lł]o )sms\b`,
+  "tek seferlik",
+  String.raw`\bразов`,
+  "一次性|动态(?=密码|口令)|動態(?=密碼|口令)",
+  // "1회용", as it reads once every digit is written as 0.
+  String.raw`일회용|\b0회용`,
 ]
 
 /** Asking to keep something to oneself: a number beside it is a code, whatever it is called. */
 const KEEP_PHRASES = [
   String.raw`\b(?:do not|don[\u0027\u2019]?t|never) share\b`,
+]
+
+/**
+ * What a text says of a password that is good for a short time or for the reader alone. Letters and
+ * digits beside a word for a password are a code in such a text.
+ */
+const SHORT_LIVED = [
+  // English
+  String.raw`(?<!\b(?:never|not|doesn[\u0027\u2019]?t) )\bexpires?\b`,
+  String.raw`\b(?:valid|good) (?:for|until)\b`,
+  String.raw`\bfor the next \d{1,3} (?:min|sec|hour)`,
+  // German
+  String.raw`nicht (?:an dritte )?weiter(?:geben|gegeben|leiten)|\bg(?:eben|ib) [^.!?\r\n]{1,40} nicht (?:an dritte )?weiter\b`,
+  String.raw`\blauft [^.!?\r\n]{1,30} ab\b|gultig (?:fur|bis)\b|\bnachsten \d{1,3} min`,
+  // French
+  String.raw`\bne (?:l[ae] |les )?(?:partage|communique|divulgue)[rsz]? (?:pas|jamais)\b|\bexpirera\b`,
+  String.raw`\bvalable (?:pendant|jusqu|\d)|\bpendant (?:les )?\d{1,3} min|\b\d{1,3} prochaines min`,
+  // Spanish, Portuguese, Italian
+  String.raw`\bn(?:o|ao) (?:l[ao] |[ao] )?(?:compart|partilh)|\b(?:expir|caduc)a(?:ra)?\b`,
+  String.raw`\bvalid[ao] (?:por|durante|hasta|ate|per|fino)\b|\bproximos \d{1,3} min`,
+  String.raw`\bnon (?:condivide|comunica)r|\bscad(?:e|ra)\b|\bprossimi \d{1,3} min`,
+  // Dutch, Danish and Norwegian, Swedish
+  String.raw`\bdeel [^.!?\r\n]{1,30} (?:niet|nooit)\b|\bverloopt\b|\bgeldig (?:voor|tot)\b|\bkomende \d{1,3} min`,
+  String.raw`\bdel(?:a)? (?:[^.!?\r\n]{1,20} )?(?:aldrig|aldri|ikke|inte)\b|\bgar ut (?:om|kl)\b|\b(?:udløber|utløper)\b`,
+  String.raw`\b(?:giltigt?|gyldig) (?:i|til|till)\b|\bnasta \d{1,3} min`,
+  // Polish, Turkish, Vietnamese
+  String.raw`\bnie (?:udostepnia|podawa|przekazu)j|\bwygas(?:a|nie)\b|\bwazn[eay] (?:przez|do)\b`,
+  String.raw`\bpayla[sş]ma|\bgecerli|\bsuresi dol`,
+  String.raw`\bkhong (?:chia se|cung cap|tiet lo)\b|\bhet han\b|\bhieu luc\b`,
+  // Russian, whose "й" lost its mark
+  String.raw`\bникому не\b|\bне (?:сообщаи|передаваи|показываи|делитес)|\bистека|\bдеиств(?:ует|ител)`,
+  // Japanese, Chinese, Korean
+  "有効期限|有効です|(?:教え|伝え|共有し)ないで",
+  "(?:请勿|請勿|切勿|不要)(?:泄露|泄漏|洩露|洩漏|告|转发|轉發|分享)|有效期|[内內]有效|过期|過期|失效",
+  "유효 ?(?:시간|기간|합니다)|만료|공유하지 ?마|알려 ?주지 ?마",
 ]
 
 const SIGN_IN_PHRASES = [
@@ -185,7 +232,8 @@ const MIXED_CASE_PART = String.raw`(?<=[^/]/|[=#?])(?!(?:(?:[A-Z][a-z]{2,40}){1,
 const REACH = 80
 /**
  * A word for a password that lasts. Letters and digits beside one are most often a password someone
- * told the owner, not a code, so on its own it does not make them one.
+ * told the owner, not a code, so on its own it does not make them one. A word for "one-time" beside
+ * it does, and so does a text that says that the password runs out or is to be kept to oneself.
  */
 const LASTING = expression([
   "password|kennwort|passwort|mot de passe|contrasena|wachtwoord|losenord|has[lł]o",
@@ -196,6 +244,7 @@ const LASTING = expression([
 const sender = expression(SENDER_FORMS)
 const keyword = expression([...PASSWORD_WORDS, ...CODE_WORDS])
 const keepPhrase = expression(KEEP_PHRASES)
+const shortLived = expression([...KEEP_PHRASES, ...SHORT_LIVED])
 const RARE_SPLITS = [THREES, SINGLE_DIGITS_ALIKE, BRACKETED_DIGITS]
 const number = expression([
   DIGITS,
@@ -255,8 +304,13 @@ function near(codes: readonly Range[], keywords: readonly Range[]): boolean {
   return false
 }
 
+/** The keywords that make letters and digits near them a code. */
 const codeWords = (body: string, keywords: readonly Range[]): Range[] =>
-  keywords.filter(({ start, end }) => !matches(LASTING, body.slice(start, end)))
+  matches(shortLived, body)
+    ? [...keywords]
+    : keywords.filter(
+        ({ start, end }) => !matches(LASTING, body.slice(start, end))
+      )
 
 /** Whether a text holds a one-time code or a link that signs someone in. */
 export function holdsOneTimeCode(text: string): boolean {

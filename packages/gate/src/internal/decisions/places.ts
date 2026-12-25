@@ -13,6 +13,7 @@ import type {
   AccessDecision,
   AccessFacts,
   AccessTopicMatches,
+  GateAccessLine,
   GateAccessRules,
   Intent,
 } from "@eido/schemas"
@@ -41,11 +42,6 @@ export type StepRules = {
   senderKinds?: (address: string) => readonly string[]
 }
 
-const lower = (a: AccessAct, b: AccessAct): AccessAct => (a < b ? a : b)
-
-/** `name+tag@` reaches the same mailbox as `name@`. */
-const withoutTag = (address: string): string => address.replace(/\+[^@]*@/, "@")
-
 /** Nobody sent it: it is the owner's own, so no rule about a sender speaks of it. */
 export const NOBODY: AccessFacts = { senderKinds: [] }
 
@@ -56,35 +52,24 @@ export function decideItem(
   item: {
     area: AccessArea
     id?: string
+    /** The item it is a part of, as an attachment is of its mail. */
+    partOf?: string
     facts?: AccessFacts
     matches?: AccessTopicMatches
   }
 ): AccessDecision {
-  const { area, id } = item
+  const { area, id, partOf } = item
   const facts = item.facts ?? (area === "todos" ? NOBODY : {})
-  const at = (place: AccessFacts) =>
-    decide(
-      layers,
-      {
-        area,
-        groups: groupsOf(layers, place, item.matches),
-        ...(id === undefined ? {} : { item: id }),
-      },
-      party
-    )
-  const exact = at(facts)
-  const addresses = facts.addresses ?? []
-  const untagged = addresses.map(withoutTag)
-  if (untagged.every((address, index) => address === addresses[index]))
-    return exact
-  // A line for the plain address holds for the tagged one, but only to take access away.
-  const plain = at({ ...facts, addresses: [...addresses, ...untagged] })
-  return {
-    ...joinReading(exact, plain),
-    act: lower(exact.act, plain.act),
-    readFrom: plain.see < exact.see ? plain.readFrom : exact.readFrom,
-    actFrom: plain.act < exact.act ? plain.actFrom : exact.actFrom,
-  }
+  return decide(
+    layers,
+    {
+      area,
+      groups: groupsOf(layers, facts, item.matches),
+      ...(id === undefined ? {} : { item: id }),
+      ...(partOf === undefined ? {} : { partOf }),
+    },
+    party
+  )
 }
 
 /** Every topic judged as not matching: what the rules say with the topics left out. */
@@ -99,11 +84,23 @@ const noTopic = (layers: Layers): AccessTopicMatches => ({
 
 type StepPlace = { id?: string; facts: AccessFacts }
 
+/** The arguments that name what a step puts something in, by id. */
+const HOLDERS = ["project", "area", "listId", "calendarId"] as const
+
+/** The project, the area, the list or the calendar a step puts something in. */
+const holdersOf = ({ args }: Intent): StepPlace[] =>
+  Object.entries(args).flatMap(([name, id]): StepPlace[] =>
+    HOLDERS.some((holder) => holder === name) && typeof id === "string"
+      ? [{ id, facts: NOBODY }]
+      : []
+  )
+
 /** Each recipient, and each item, a step touches. The rules have to allow all of them. */
 function placesOf(
-  { kind, args }: Intent,
+  intent: Intent,
   senderKinds: StepRules["senderKinds"]
 ): StepPlace[] {
+  const { kind, args } = intent
   const { area } = KIND_ACCESS[kind]
   const mail = (addresses: readonly string[]): AccessFacts[] =>
     addresses.map((address) => recipient(address, senderKinds))
@@ -129,9 +126,12 @@ function placesOf(
           : "id" in args && args.id !== undefined
             ? [args.id]
             : []
-  return (people.length === 0 ? [unknown] : people).flatMap((facts) =>
-    ids.length === 0 ? [{ facts }] : ids.map((id) => ({ id, facts }))
-  )
+  return [
+    ...(people.length === 0 ? [unknown] : people).flatMap((facts) =>
+      ids.length === 0 ? [{ facts }] : ids.map((id) => ({ id, facts }))
+    ),
+    ...holdersOf(intent),
+  ]
 }
 
 function recipient(
@@ -162,23 +162,25 @@ function decidePlace(
   const guessed = decideItem(layers, party, item)
   // Nothing judges what a proposal is about, and eido may not know whose mail it touches. A line
   // that only might speak of it cannot refuse it: it makes it wait, and the owner reads it.
-  return guessed.act < plain.act
-    ? { act: lower(plain.act, 1), actFrom: guessed.actFrom }
+  // One that waits all the same waits for its own reason.
+  return plain.act === 2 && guessed.act < 2
+    ? { act: 1, actFrom: guessed.actFrom }
     : plain
 }
 
 const TODOS = areaThing("todos")
 
-const todosLine = (rules: GateAccessRules | undefined) =>
-  rules?.lines.find(
+/** The line for all of the remote assistant's to-dos, which earlier settings stand in for. */
+export const todosLine = (rules: GateAccessRules): GateAccessLine | undefined =>
+  rules.lines.find(
     (line) => line.party === REMOTE_ASSISTANT && line.thing === TODOS
   )
 
 /**
  * The rules as they stand for one kind of step. One setting per tool came before one line for all
- * to-dos, so a tool the owner had set apart keeps doing exactly what it did until they sign rules
- * (`first-rules.ts`). It counts in the to-do line alone: whatever else the owner closes since, and
- * that line itself once they lower it, holds for the tool as well.
+ * to-dos, so a tool the owner had set apart does exactly what it did until they sign rules or close
+ * anything about to-dos (`access/layers.ts`). It counts in the to-do line alone: whatever else the
+ * owner closes since holds for the tool as well.
  */
 export function layersFor(
   { layers, carried }: StepRules,
@@ -186,18 +188,13 @@ export function layersFor(
   kind: Intent["kind"]
 ): Layers {
   const act = party === REMOTE_ASSISTANT ? carried?.get(kind) : undefined
-  const signed = todosLine(layers[0])?.act
-  if (act === undefined || signed === undefined) return layers
+  if (act === undefined) return layers
   return layers.map((layer) => {
     const own = todosLine(layer)
-    return own?.act !== signed
-      ? layer
-      : {
-          ...layer,
-          lines: layer.lines.map((line) =>
-            line === own ? { ...own, act } : line
-          ),
-        }
+    return {
+      ...layer,
+      lines: layer.lines.map((line) => (line === own ? { ...own, act } : line)),
+    }
   })
 }
 
@@ -229,7 +226,24 @@ export function decideStep(
   return least ?? { act: 0, actFrom: "dial" }
 }
 
-/** Whether a kind of change may run without asking for a party at "asks when it matters". */
+/**
+ * How much a party gets of everything a step names: the least of any part. What the step is about
+ * was not judged, so a line about a topic only closes.
+ */
+export const readStep = (
+  { layers, senderKinds }: StepRules,
+  party: string,
+  intent: Intent
+): Pick<AccessDecision, "see" | "hide"> =>
+  placesOf(intent, senderKinds)
+    .map((place) => {
+      const { area } = KIND_ACCESS[intent.kind]
+      const { see, hide } = decideItem(layers, party, { area, ...place })
+      return { see, hide }
+    })
+    .reduce(joinReading)
+
+/** Whether a kind of change may run without asking for a party where its rule has `act` 2. */
 export function unaskedKind(
   kind: Intent["kind"],
   party: string
@@ -238,18 +252,45 @@ export function unaskedKind(
   return Object.hasOwn(unasked, party) ? unasked[party] : undefined
 }
 
-/** How a waiting step is confirmed, from its stored row. */
-export function confirmStored(
-  kind: unknown,
-  injectionJson: unknown
-): AccessConfirm {
-  return confirmFor(String(kind), injectionJson !== null)
+/** A stored step, as its row in `intents` says it, for how strong a yes it needs. */
+export type StoredConfirm = {
+  kind: unknown
+  injection_reasons_json: unknown
+  edited_from: unknown
 }
 
-/** The kinds the owner can undo with a tap: those confirmed with one, and a file's trash. */
+/** Those columns of a row read from `intents`. */
+export const confirmRow = (row: Record<string, unknown>): StoredConfirm => ({
+  kind: row["kind"],
+  injection_reasons_json: row["injection_reasons_json"],
+  edited_from: row["edited_from"],
+})
+
+/** How a waiting step is confirmed, from its stored row. */
+export const confirmStored = (row: StoredConfirm): AccessConfirm =>
+  confirmFor(
+    String(row.kind),
+    row.injection_reasons_json !== null,
+    row.edited_from !== null
+  )
+
+/**
+ * Whether a tap approves this step only by itself: the owner has to have read this very one, since
+ * its material tried to give eido orders or their answer is taken as a fact.
+ */
+export const tappedAlone = (row: StoredConfirm): boolean =>
+  row.injection_reasons_json !== null || row.kind === "confirm.field"
+
+/**
+ * The kinds the owner can undo with a tap: those confirmed with one, and a file's trash. Not a mail
+ * draft: taking one out of the mailbox moves it to the trash, which needs the passkey, and neither
+ * provider can be asked to do that only if nobody changed it since.
+ */
 export const UNDOABLE_KINDS: readonly string[] = [
   ...Object.entries(KIND_ACCESS)
-    .filter(([, access]) => access.confirm === "tap")
+    .filter(
+      ([kind, access]) => access.confirm === "tap" && kind !== "email.draft"
+    )
     .map(([kind]) => kind),
   "file.delete",
 ]

@@ -85,8 +85,22 @@ const waiting = async (prepares = true): Promise<CoreApiTextsWaiting> => {
   if (!checked.ok) throw new Error(checked.errors.join("; "))
   return checked.value
 }
-const clear = (chats: string[], cleared: boolean) =>
-  call("POST", "/texts/clear", { chats, cleared })
+const restore = (chats: string[]) =>
+  call("POST", "/texts/clear", { chats, cleared: false })
+/** Clears what the list shows now; a conversation that is not in it is asked for all the same. */
+const clear = async (chats: string[]) => {
+  const { conversations } = await waiting()
+  return call("POST", "/texts/clear", {
+    cleared: true,
+    chats: chats.map((chat) => ({
+      chat,
+      seen: conversations.find((row) => row.chat === chat)?.seen ?? {
+        at: NOW.toISOString(),
+        rowid: 1,
+      },
+    })),
+  })
+}
 
 const AT = "2030-03-01T10:00:00Z"
 const storeTexts = async (): Promise<void> => {
@@ -145,6 +159,7 @@ describe("GET /texts/waiting", () => {
       people: [{ handle: MIRA, name: "Mira Holt" }],
       since: "2030-03-01T10:00:00.000Z",
       newestAt: "2030-03-01T10:00:00.000Z",
+      seen: { at: "2030-03-01T10:00:00.000Z", rowid: 1 },
       unanswered: 1,
       asks: true,
       brief,
@@ -245,7 +260,7 @@ describe("POST /texts/clear", () => {
   test("clears many at once, and undoes it", async () => {
     await storeTexts()
     const all = [MIRA_CHAT, TOBIN_CHAT, GROUP_CHAT]
-    const cleared = await clear([...all, "SMS;-;+15555550166"], true)
+    const cleared = await clear([...all, "SMS;-;+15555550166"])
     expect(cleared).toEqual({
       status: 200,
       body: { chats: all, cleared: true },
@@ -253,7 +268,7 @@ describe("POST /texts/clear", () => {
     expect(validateCoreApiTextsClearResponse(cleared.body).ok).toBe(true)
     expect((await waiting()).total).toBe(0)
 
-    expect((await clear([MIRA_CHAT], false)).body).toEqual({
+    expect((await restore([MIRA_CHAT])).body).toEqual({
       chats: [MIRA_CHAT],
       cleared: false,
     })
@@ -265,14 +280,14 @@ describe("POST /texts/clear", () => {
 
   test("a reply that was answered meanwhile is closed in the same answer", async () => {
     await storeTexts()
-    await clear([MIRA_CHAT], true)
+    await clear([MIRA_CHAT])
     const answer = {
       ...text("mine", "2030-03-01T11:00:00Z", "Yes"),
       fromMe: true,
     }
     delete answer.sender
     await syncTexts(db, fixture.property.id, [answer])
-    await clear([MIRA_CHAT], false)
+    await restore([MIRA_CHAT])
     expect(db.prepare("SELECT status FROM obligations").all()).toEqual([
       { status: "done" },
     ])
@@ -282,9 +297,10 @@ describe("POST /texts/clear", () => {
     ["no conversation", { chats: [], cleared: true }],
     [
       "more than 200",
-      { chats: Array.from({ length: 201 }, (_, i) => `c${i}`), cleared: true },
+      { chats: Array.from({ length: 201 }, (_, i) => `c${i}`), cleared: false },
     ],
     ["no mark", { chats: [MIRA_CHAT] }],
+    ["a clear without what was seen", { chats: [MIRA_CHAT], cleared: true }],
   ])("refuses %s", async (_name, body) => {
     expect((await call("POST", "/texts/clear", body)).status).toBe(422)
     expect(changes).toBe(0)

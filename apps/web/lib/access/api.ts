@@ -1,6 +1,8 @@
 import {
   validateAccessTryAnswer,
+  validateGateAccessDrops,
   validateGateAccessPrepared,
+  validateGateAccessSwitchedOn,
   validateGateAccessView,
   validatePasswordNotice,
   type AccessConfirm,
@@ -11,11 +13,12 @@ import {
   type PasswordNotice,
   type PasswordNoticeAnswer,
 } from "@eido/schemas"
+import { sameRules } from "@/lib/access/draft"
 import { submitControl } from "@/lib/admin/control"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
 import {
   checkSettingsPrepared,
-  loadView,
+  viewOf,
   type ViewLoad,
 } from "@/lib/owner-settings"
 import { tracedFetch } from "@/lib/traced-fetch"
@@ -26,10 +29,19 @@ import { tracedFetch } from "@/lib/traced-fetch"
 
 const ACCESS_PATH = "/access"
 
-export const loadAccess = (
-  signal?: AbortSignal
-): Promise<ViewLoad<GateAccessView>> =>
-  loadView(ACCESS_PATH, validateGateAccessView, signal)
+/** `older`: the gate has no such page, because it is from before the access rules. */
+export type AccessLoad = ViewLoad<GateAccessView> | { status: "older" }
+
+export async function loadAccess(signal?: AbortSignal): Promise<AccessLoad> {
+  const outcome = await callGate(
+    ACCESS_PATH,
+    validateGateAccessView,
+    signal === undefined ? {} : { signal }
+  )
+  if (outcome.kind === "refused" && outcome.status === 404)
+    return { status: "older" }
+  return viewOf(outcome)
+}
 
 /** What saving came to. */
 export type AccessSave =
@@ -38,39 +50,78 @@ export type AccessSave =
   | { status: "stale"; view: GateAccessView }
   /** The gate says it opens something, so it takes the passkey after all. */
   | { status: "opens" }
+  /** The gate did not take the passkey. */
+  | { status: "refused" }
   | { status: "cancelled" }
   | { status: "expired" }
+  /** It was sent and no answer came, nor to reading the rules after it. `check` reads them again. */
+  | { status: "unknown"; check: () => Promise<AccessSave> }
   | { status: "failed"; message: string }
 
 const failed = (message: string): AccessSave => ({ status: "failed", message })
 
-/** What a call that did not save comes to. A 409 is told apart by reading the rules again. */
-async function notSaved(
-  outcome: Exclude<GateOutcome<unknown>, { kind: "ok" }>,
+type NotOk = Exclude<GateOutcome<unknown>, { kind: "ok" }>
+
+const NOT_SAVED = "Not saved. Nothing changed."
+const NO_ANSWER = "No answer from your Mac. Nothing changed. Try again."
+
+/**
+ * What became of rules that were sent when no answer came: the rules in force say. They are the
+ * ones sent, still the ones from before, or something else again.
+ */
+async function lookedUp(
+  value: GateAccessValue,
+  unchanged: string
+): Promise<AccessSave> {
+  const now = await loadAccess()
+  if (now.status === "expired") return { status: "expired" }
+  if (now.status !== "ready")
+    return { status: "unknown", check: () => lookedUp(value, unchanged) }
+  if (now.view.hash === value.replaces) return failed(unchanged)
+  return sameRules(now.view.rules, value.rules)
+    ? { status: "saved", view: now.view }
+    : { status: "stale", view: now.view }
+}
+
+/** What a refusal comes to. A 409 is told apart by its code, or by reading the rules again. */
+async function refusal(
+  outcome: Extract<NotOk, { kind: "refused" }>,
   replaces: string
+): Promise<AccessSave> {
+  if (outcome.status !== 409)
+    return failed(
+      outcome.message === undefined
+        ? NOT_SAVED
+        : `Not saved: ${outcome.message}.`
+    )
+  if (outcome.code === "opens_access") return { status: "opens" }
+  const now = await loadAccess()
+  if (now.status === "expired") return { status: "expired" }
+  if (now.status !== "ready") return failed(NOT_SAVED)
+  if (now.view.hash !== replaces) return { status: "stale", view: now.view }
+  // The one other thing the gate refuses here is a signature over exactly these rules.
+  return outcome.code === "already_decided"
+    ? { status: "refused" }
+    : failed(NOT_SAVED)
+}
+
+/** What a call that did not save comes to. `sent`: it carried the change, so it may have taken. */
+async function notSaved(
+  outcome: NotOk,
+  value: GateAccessValue,
+  sent: boolean
 ): Promise<AccessSave> {
   switch (outcome.kind) {
     case "expired":
     case "step-up":
       return { status: "expired" }
     case "unreachable":
-      return failed("Eido on your Mac did not answer. Nothing changed.")
     case "invalid":
-      return failed("The answer was not understood. Reload to see the rules.")
-    case "refused": {
-      if (outcome.status !== 409)
-        return failed(
-          outcome.message === undefined
-            ? "Not saved. Nothing changed."
-            : `Not saved: ${outcome.message}.`
-        )
-      const now = await loadAccess()
-      if (now.status === "expired") return { status: "expired" }
-      if (now.status !== "ready") return failed("Not saved. Nothing changed.")
-      return now.view.hash === replaces
-        ? { status: "opens" }
-        : { status: "stale", view: now.view }
-    }
+      return sent ? lookedUp(value, NO_ANSWER) : failed(NO_ANSWER)
+    case "refused":
+      return sent && outcome.status >= 500
+        ? lookedUp(value, NOT_SAVED)
+        : refusal(outcome, value.replaces)
   }
 }
 
@@ -81,13 +132,13 @@ async function openAccess(value: GateAccessValue): Promise<AccessSave> {
     validateGateAccessPrepared,
     { method: "POST", body: value }
   )
-  if (prepared.kind !== "ok") return notSaved(prepared, value.replaces)
+  if (prepared.kind !== "ok") return notSaved(prepared, value, false)
   const same = await checkSettingsPrepared(
     { ...prepared.value, settings: prepared.value.value },
     { target: "access-rules", settings: value }
   )
   if (!same)
-    return failed("Eido prepared another change, so nothing was signed.")
+    return failed("eido prepared another change, so nothing was signed.")
   const saved = await submitControl(
     prepared.value,
     `${ACCESS_PATH}/complete`,
@@ -98,7 +149,7 @@ async function openAccess(value: GateAccessValue): Promise<AccessSave> {
   if (saved.kind === "cancelled") return { status: "cancelled" }
   return saved.kind === "ok"
     ? { status: "saved", view: saved.value }
-    : notSaved(saved, value.replaces)
+    : notSaved(saved, value, true)
 }
 
 /** Puts rules in force that only take access away. No passkey. */
@@ -109,7 +160,47 @@ async function closeAccess(value: GateAccessValue): Promise<AccessSave> {
   })
   return saved.kind === "ok"
     ? { status: "saved", view: saved.value }
-    : notSaved(saved, value.replaces)
+    : notSaved(saved, value, true)
+}
+
+/**
+ * How many waiting changes these rules would let go of, asked before the press that closes. Nothing
+ * is changed. Undefined when the gate does not say, as for rules that open something.
+ */
+export async function countDrops(
+  value: GateAccessValue
+): Promise<number | undefined> {
+  const outcome = await callGate(
+    `${ACCESS_PATH}/close/drops`,
+    validateGateAccessDrops,
+    { method: "POST", body: value }
+  )
+  return outcome.kind === "ok"
+    ? outcome.value.drops.reduce((sum, { count }) => sum + count, 0)
+    : undefined
+}
+
+/** The tools a signature over some rules switches on again, by name, or why that is not known. */
+export type SwitchedOn =
+  | { status: "ready"; tools: readonly string[] }
+  | { status: "expired" }
+  | { status: "error" }
+
+/**
+ * Which tools the owner had switched off come back when exactly these rules are signed, asked
+ * before the press that signs. Nothing is changed.
+ */
+export async function loadSwitchedOn(
+  value: GateAccessValue
+): Promise<SwitchedOn> {
+  const outcome = await callGate(
+    `${ACCESS_PATH}/prepare/tools`,
+    validateGateAccessSwitchedOn,
+    { method: "POST", body: value }
+  )
+  if (outcome.kind === "ok")
+    return { status: "ready", tools: outcome.value.tools }
+  return { status: outcome.kind === "expired" ? "expired" : "error" }
 }
 
 export const saveAccess = (

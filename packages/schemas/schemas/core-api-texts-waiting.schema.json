@@ -82,6 +82,9 @@
             "format": "date-time",
             "description": "When the newest one came."
           },
+          "seen": {
+            "$ref": "core-api-texts-seen.schema.json"
+          },
           "unanswered": {
             "type": "integer",
             "minimum": 1,
@@ -205,6 +208,7 @@
           "people",
           "since",
           "newestAt",
+          "seen",
           "unanswered",
           "asks",
           "brief",

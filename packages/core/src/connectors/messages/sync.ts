@@ -47,6 +47,14 @@ export interface MessagesSyncOptions {
   db: DatabaseSync
   client: Pick<MessagesClient, "sync">
   entities: Pick<IngestEntities, "getDefaultEntityId">
+  /** Told what each page stored and removed once it is committed: a later one can still fail. */
+  onPage?: (stored: PageCounts) => void
+}
+
+/** Message versions that were stored for the first time, and versions that lost their text. */
+export interface PageCounts {
+  ingested: number
+  removed: number
 }
 
 export interface MessagesSyncResult {
@@ -216,8 +224,8 @@ function insertFacts(
 ): void {
   db.prepare(
     `INSERT OR IGNORE INTO message_facts
-       (sha256, guid, chat, service, sender, from_me, edited_at, reply_to, attachments_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (sha256, guid, chat, service, sender, from_me, edited_at, reply_to, attachments_json, mac_rowid)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     sha256,
     message.guid,
@@ -227,7 +235,8 @@ function insertFacts(
     message.fromMe ? 1 : 0,
     message.editedAt ?? null,
     message.replyTo ?? null,
-    JSON.stringify(message.attachments)
+    JSON.stringify(message.attachments),
+    message.rowid
   )
 }
 
@@ -309,7 +318,7 @@ export function ingestPage(
   page: GateMessagesSyncPage,
   entityId: string | null,
   { stream, chats, settle }: PageTarget
-): { ingested: number; removed: number } {
+): PageCounts {
   // The last version of each guid on the page is its current state.
   const current = new Map<string, MessagesMessage>()
   for (const message of page.messages)
@@ -373,6 +382,7 @@ export async function syncMessages({
   db,
   client,
   entities,
+  onPage,
 }: MessagesSyncOptions): Promise<MessagesSyncResult> {
   const entityId = await entities.getDefaultEntityId()
   const result: MessagesSyncResult = {
@@ -392,6 +402,7 @@ export async function syncMessages({
         settle: () => updateChats(db, open, cursor === null),
       })
     )
+    onPage?.(stored)
     result.pages++
     result.messages += page.messages.length
     result.ingested += stored.ingested

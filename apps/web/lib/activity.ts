@@ -91,7 +91,7 @@ export function entryName(
 export const ACTOR_LABEL = {
   you: "you",
   auto: "eido on its own",
-  gate: "eido's gate",
+  gate: "eido",
 } as const
 
 /** "Oct 18, 2026, 9:04:12 AM" in the viewer's locale and time zone. */
@@ -138,6 +138,12 @@ export function formatDayTime(iso: string, now: Date = new Date()): string {
   }).format(date)
   return `${day}, ${time}`
 }
+
+/** The same inside a line: "today, 9:04 AM". */
+export const dayTimeWithin = (iso: string, now?: Date): string =>
+  formatDayTime(iso, now).replace(/^(?:Today|Yesterday)/, (day) =>
+    day.toLowerCase()
+  )
 
 export type DayGroup = { key: string; label: string; entries: AuditEntry[] }
 
@@ -189,10 +195,18 @@ export function mergePage(
   return [...loaded, ...page.filter((entry) => !seen.has(entry.seq))]
 }
 
+/** The owner signing in and out. A refused one is not among them: that is worth seeing. */
+const SIGN_INS: ReadonlySet<string> = new Set([
+  "session.created",
+  "session.stepped_up",
+  "session.elevation_used",
+  "session.logged_out",
+])
+
 /**
  * The latest things done by one actor, one row for each change: its approval, its run and its undo
  * are separate entries, and the one that can be undone stands for them. `except` holds the changes
- * that are shown elsewhere.
+ * that are shown elsewhere. A sign-in is only in the full record.
  */
 export function latestDeeds(
   entries: readonly AuditEntry[],
@@ -201,6 +215,7 @@ export function latestDeeds(
 ): AuditEntry[] {
   const deeds = new Map<string, AuditEntry>()
   for (const entry of entries) {
+    if (SIGN_INS.has(entry.action)) continue
     const intentId = intentIdOf(entry)
     if (intentId !== null && except.includes(intentId)) continue
     const key = intentId ?? `entry ${String(entry.seq)}`
@@ -209,6 +224,15 @@ export function latestDeeds(
       deeds.set(key, entry)
   }
   return [...deeds.values()].filter((entry) => entry.displayActor === actor)
+}
+
+/** Who asked for a change, from its own rows; undefined when they start after it was asked for. */
+export function proposedBy(
+  own: readonly AuditEntry[]
+): "Claude" | "eido" | undefined {
+  const did = (action: string) => own.some((entry) => entry.action === action)
+  if (did("intent.remote_proposed")) return "Claude"
+  return did("intent.proposed") ? "eido" : undefined
 }
 
 /** The cursor for the next page: the lowest seq loaded, or null when the gate said there is no more. */
@@ -244,8 +268,8 @@ export function chainBrokenMessage(
   status: Extract<GateAuditChainStatus, { ok: false }>
 ): string {
   return status.brokenAtSeq >= 1
-    ? `Audit chain broken at entry ${status.brokenAtSeq}. Log entries after this point cannot be trusted.`
-    : "Audit chain failed verification."
+    ? `The record is broken at entry ${status.brokenAtSeq}. What comes after it can't be trusted.`
+    : "The record failed its check, so it can't be trusted."
 }
 
 export type Failure =
@@ -338,6 +362,46 @@ export async function loadAudit(
         nextBefore: result.value.nextBefore,
       }
     : result
+}
+
+/** The most pages one run can take: it has at most 200 changes. */
+const RUN_PAGES = 10
+
+export type RunLoad =
+  | {
+      status: "ready"
+      entries: AuditEntry[]
+      /** Absent when the change was made on its own. */
+      run: AuditRun | undefined
+    }
+  | Failure
+
+/**
+ * Every change of a run, one row each, newest first, however far back it goes. `id` is any change
+ * of it.
+ */
+export async function loadRun(
+  id: string,
+  signal: AbortSignal
+): Promise<RunLoad> {
+  let entries: AuditEntry[] = []
+  let run: AuditRun | undefined
+  let before: number | undefined
+  for (let page = 0; page < RUN_PAGES; page++) {
+    const query = new URLSearchParams({ run: id, limit: String(PAGE_SIZE) })
+    if (before !== undefined) query.set("before", String(before))
+    const next = await read(
+      `${AUDIT_URL}?${query}`,
+      signal,
+      validateGateAuditPage
+    )
+    if (next.status !== "ready") return next
+    entries = mergePage(entries, next.value.entries)
+    run ??= next.value.runs?.[0]
+    before = next.value.nextBefore
+    if (before === undefined) break
+  }
+  return { status: "ready", entries, run }
 }
 
 export async function loadHistory(

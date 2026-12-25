@@ -8,6 +8,8 @@ export type BatchGate = {
   nonce?: "ok" | "never" | "unreachable" | "hash-mismatch"
   /** What the pending list holds; the default has two proposals that may be batched. */
   intents?: readonly PendingIntent[]
+  /** How many wait in all, when the gate lists only the newest. */
+  total?: number
   /** Payload texts by intent, instead of the fixtures' own. */
   payloads?: Readonly<Record<string, string>>
   /** The proposal the gate takes no tap for, and so none for those with it. */
@@ -23,6 +25,7 @@ export function hashOf(intentId: string): string {
 export function stubBatchGate({
   nonce = "ok",
   intents = batchQueue,
+  total,
   payloads = {},
   refusesTap,
 }: BatchGate = {}) {
@@ -32,7 +35,7 @@ export function stubBatchGate({
         Response.json({ enrolled: true, sessionExpiresAt: null })
       )
     if (url.endsWith("/approvals"))
-      return Promise.resolve(Response.json({ intents }))
+      return Promise.resolve(Response.json({ intents, total }))
     const prepare = /\/approvals\/([^/]+)\/nonce$/.exec(url)?.[1]
     if (prepare !== undefined) {
       if (nonce === "never") return new Promise<Response>(() => {})

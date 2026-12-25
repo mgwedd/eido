@@ -7,6 +7,7 @@ import {
   createConversationStore,
   openConversationIndex,
 } from "../../conversation/index"
+import type { ConversationStore } from "../../conversation/index"
 import { rawTurn } from "../../conversation/conversation.test-support"
 import { ledgerFixture } from "../../ledger/ledger.test-support"
 import { openIndex } from "../../index/schema"
@@ -14,6 +15,7 @@ import { search } from "../../index/search"
 import { removeStoredCodes } from "./code-scan"
 import { FakeMessages, MIRA_CHAT, own, text } from "./messages.test-support"
 import * as rule from "./one-time-code"
+import { createMessagesSyncRuntime } from "./runtime"
 import { syncMessages } from "./sync"
 
 const AT = "2030-03-01T10:00:00Z"
@@ -46,6 +48,30 @@ async function storeUnchecked(
   await sync()
   blind.mockRestore()
 }
+
+/** Runs `work` on a conversation store over a ledger, whose index is a file. */
+async function withStore(
+  work: (store: ConversationStore, indexPath: string) => Promise<void>
+): Promise<void> {
+  const fixture = await ledgerFixture()
+  db = fixture.db
+  entityId = fixture.property.id
+  const dir = mkdtempSync(join(tmpdir(), "eido-turns-"))
+  const path = join(dir, "conversation-index.db")
+  const index = openConversationIndex(path)
+  try {
+    await work(createConversationStore({ db, index }), path)
+  } finally {
+    index.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+/** Stores a digest of every turn of c1 so far. */
+const digest = (store: ConversationStore, words: string) =>
+  store.putDigest("c1", words, store.fingerprint("c1") ?? "", AT, {
+    summary: words,
+    coveredTurns: store.getTurns("c1").length,
+  })
 
 describe("a code an older reader lets through", () => {
   test("is not stored, and the owner's own still counts as an answer", async () => {
@@ -80,18 +106,11 @@ describe("removeStoredCodes", () => {
   })
 
   test("takes the Ask answers that cite one with it, and leaves every other turn", async () => {
-    const fixture = await ledgerFixture()
-    db = fixture.db
-    entityId = fixture.property.id
-    await storeUnchecked(
-      text("a", AT, CODE),
-      text("c", AT, "Lunch at the harbour")
-    )
-    const dir = mkdtempSync(join(tmpdir(), "eido-turns-"))
-    const path = join(dir, "conversation-index.db")
-    const index = openConversationIndex(path)
-    try {
-      const store = createConversationStore({ db, index })
+    await withStore(async (store, path) => {
+      await storeUnchecked(
+        text("a", AT, CODE),
+        text("c", AT, "Lunch at the harbour")
+      )
       await store.appendTurn("c1", rawTurn(1, "What did they send me?"))
       const code = await store.allocateSourceTag("c1", "a")
       const lunch = await store.allocateSourceTag("c1", "c")
@@ -101,10 +120,7 @@ describe("removeStoredCodes", () => {
         rawTurn(4, `At the harbour [${lunch}].`, { sources: [lunch] }),
       ]
       for (const turn of turns) await store.appendTurn("c1", turn)
-      await store.putDigest("c1", "They got code 482913.", "f", AT, {
-        summary: "They got code 482913.",
-        coveredTurns: 4,
-      })
+      await digest(store, "They got code 482913.")
       // The same tag in another conversation is another source.
       await store.appendTurn("c2", rawTurn(5, "Lunch?"))
       const tag = await store.allocateSourceTag("c2", "c")
@@ -126,10 +142,7 @@ describe("removeStoredCodes", () => {
       expect(() =>
         db.exec("DELETE FROM conversation_turns WHERE id = 't4'")
       ).toThrow("immutable")
-    } finally {
-      index.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
+    })
   })
 
   test("goes on where it was stopped, and does not look twice", async () => {
@@ -143,7 +156,17 @@ describe("removeStoredCodes", () => {
        WHEN (SELECT count(*) FROM message_facts) <= 700
        BEGIN SELECT RAISE(ABORT, 'stopped'); END`
     )
-    await expect(removeStoredCodes(db)).rejects.toThrow("stopped")
+    // The run fails, and what it removed before that is still signalled.
+    const signalled = vi.fn()
+    await createMessagesSyncRuntime({
+      db,
+      gate: { getConnectorHealth: () => Promise.resolve([]) },
+      client: mac.client,
+      entities,
+      onBatchCommitted: signalled,
+      log: () => undefined,
+    })()
+    expect(signalled).toHaveBeenCalledOnce()
     db.exec("DROP TRIGGER stop")
     expect(db.prepare("SELECT count(*) AS n FROM message_facts").get()).toEqual(
       { n: 700 }
@@ -153,5 +176,94 @@ describe("removeStoredCodes", () => {
     expect(await removeStoredCodes(db)).toBe(0)
     expect(looks).toHaveBeenCalledTimes(700)
     looks.mockRestore()
+  })
+})
+
+describe("an Ask answer that cites a text", () => {
+  const LUNCH = text("m", AT, "Lunch at the harbour at noon")
+  const edited = text("m", AT, "Lunch at the mill", {
+    editedAt: "2030-03-01T11:00:00Z",
+  })
+  const version = (): string =>
+    String(
+      db
+        .prepare("SELECT sha256 FROM document_heads WHERE source_ref = 'm'")
+        .get()?.["sha256"]
+    )
+
+  test("goes when the text is edited, and one that read the edited text stays", async () => {
+    await withStore(async (store) => {
+      mac.write(LUNCH)
+      await sync()
+      await store.appendTurn("c1", rawTurn(1, "Where is lunch?"))
+      const tag = await store.allocateSourceTag("c1", "m")
+      const cites = { sources: [tag] }
+      await store.appendTurn("c1", rawTurn(2, "At the harbour.", cites))
+      await digest(store, "Lunch is at the harbour.")
+
+      mac.write(edited)
+      await sync()
+      store.refreshIndex()
+      expect(store.getTurns("c1").map(({ id }) => id)).toEqual(["t1"])
+      expect(store.getConversationDigest("c1")).toBeUndefined()
+      expect(store.searchConversations("harbour")).toEqual([])
+
+      await store.appendTurn("c1", rawTurn(3, "At the mill.", cites))
+      // The same version once more is no edit.
+      mac.write(edited)
+      await sync()
+      expect(store.getTurns("c1").map(({ id }) => id)).toEqual(["t1", "t3"])
+    })
+  })
+
+  test("is not kept when the text went or changed while it was written", async () => {
+    await withStore(async (store) => {
+      mac.write(LUNCH)
+      await sync()
+      await store.appendTurn("c1", rawTurn(1, "Where is lunch?"))
+      const tag = await store.allocateSourceTag("c1", "m")
+      const cites = { sources: [tag] }
+      const read = version()
+
+      mac.write(edited)
+      await sync()
+      await expect(
+        store.appendTurn("c1", rawTurn(2, "At the harbour.", cites), [read])
+      ).rejects.toThrow("a cited text was removed")
+      await store.appendTurn("c1", rawTurn(3, "At the mill.", cites), [
+        version(),
+      ])
+
+      mac.open = []
+      await sync()
+      await expect(
+        store.appendTurn("c1", rawTurn(4, "At the mill.", cites))
+      ).rejects.toThrow("a cited text was removed")
+      expect(store.getTurns("c1").map(({ id }) => id)).toEqual(["t1"])
+      expect(store.searchConversations("harbour")).toEqual([])
+    })
+  })
+
+  test("a digest written from it meanwhile is not kept either", async () => {
+    await withStore(async (store) => {
+      mac.write(LUNCH)
+      await sync()
+      await store.appendTurn("c1", rawTurn(1, "Where is lunch?"))
+      const sources = [await store.allocateSourceTag("c1", "m")]
+      await store.appendTurn("c1", rawTurn(2, "At the harbour.", { sources }))
+      const covered = store.fingerprint("c1") ?? ""
+      mac.open = []
+      await sync()
+      store.refreshIndex()
+      const words = "Lunch is at the harbour."
+      expect(
+        await store.putDigest("c1", words, covered, AT, {
+          summary: words,
+          coveredTurns: 2,
+        })
+      ).toBeUndefined()
+      expect(store.getConversationDigest("c1")).toBeUndefined()
+      expect(store.searchConversations("harbour")).toEqual([])
+    })
   })
 })

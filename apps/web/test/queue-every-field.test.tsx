@@ -25,8 +25,8 @@ const KINDS = Object.keys(FULL_INTENTS) as Intent["kind"][]
 const READS_AS: Readonly<Record<string, string>> = {
   sensitivity: "MarkedSensitive",
   "email.send connector": "owner@example.invalid (Gmail)",
-  "email.send recipientDomains[0].kind": "yard.example.invalid: Business",
-  "email.send recipientDomains[1].kind": "mail.example.invalid: Personal",
+  "email.send recipientDomains[0].kind": "dana@yard.example.invalid · Business",
+  "email.send recipientDomains[1].kind": "copy@mail.example.invalid · Personal",
   "email.reply connector": "FromProton Mail",
   "email.reply args.replyAll": "Reply to allYes",
   "email.forward connector": "FromGmail",
@@ -44,6 +44,8 @@ const READS_AS: Readonly<Record<string, string>> = {
   "calendar.edit args.start": "Mon, Dec 28 to Tue, Dec 29, 2026",
   "calendar.edit args.end": "Mon, Dec 28 to Tue, Dec 29, 2026",
   "calendar.edit args.allDay": "Dec 29, 2026, all day",
+  // A text to one person: its conversation is the service and the number, each on its own row.
+  "messages.send args.conversation": "+15550100",
   "reminder.create args.due": "DueWed, Dec 30, 2026, 2:00 PM UTC",
   "apple.event_create args.start": "Thu, Dec 24, 2026, 4:00 to 5:00 PM UTC",
   "apple.event_create args.end": "Thu, Dec 24, 2026, 4:00 to 5:00 PM UTC",
@@ -121,6 +123,7 @@ async function openCard(kind: string, payload: string) {
             ? Response.json({
                 intentId: "intent-a",
                 kind,
+                party: "eido",
                 origin: "reactive",
                 state: "pending",
                 payload,

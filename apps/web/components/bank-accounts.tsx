@@ -15,6 +15,7 @@ import {
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { useOpenThing } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { failureWhy } from "@/lib/connector-problem"
 import {
   balanceLine,
@@ -193,26 +194,20 @@ export function BankSyncRow({ onSynced }: { onSynced?: () => void }) {
       ) : null}
       {outcome?.status === "refused" &&
       outcome.reason === "connector_unavailable" ? (
-        <Alert variant="destructive">
-          <AlertDescription>{UNAVAILABLE_MESSAGE}</AlertDescription>
-        </Alert>
+        <ProblemLine>{UNAVAILABLE_MESSAGE}</ProblemLine>
       ) : null}
       {outcome?.status === "refused" && outcome.reason === "sync_failed" ? (
-        <Alert variant="destructive">
-          <AlertDescription>
-            {SYNC_FAILED_MESSAGE}
-            {lastError === undefined ? null : (
-              <span className="block text-xs">
-                {failureWhy("simplefin", lastError)}
-              </span>
-            )}
-          </AlertDescription>
-        </Alert>
+        <ProblemLine>
+          {SYNC_FAILED_MESSAGE}
+          {lastError === undefined ? null : (
+            <span className="block text-xs">
+              {failureWhy("simplefin", lastError)}
+            </span>
+          )}
+        </ProblemLine>
       ) : null}
       {outcome?.status === "failed" ? (
-        <Alert variant="destructive">
-          <AlertDescription>{REQUEST_FAILED_MESSAGE}</AlertDescription>
-        </Alert>
+        <ProblemLine>{REQUEST_FAILED_MESSAGE}</ProblemLine>
       ) : null}
     </div>
   )
@@ -304,11 +299,7 @@ export function BankAccounts({
       </p>
     )
   if (load.status === "error")
-    return (
-      <p role="alert" className="text-sm">
-        Could not read the bank accounts.
-      </p>
-    )
+    return <ProblemLine>Could not read the bank accounts.</ProblemLine>
 
   const { accounts, entities } = load
   const { label } = unassignedSummary(accounts)
@@ -329,7 +320,7 @@ export function BankAccounts({
       ) : entities.length === 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-sm">
-            Add a business first, then choose what each account counts as.
+            Add a business first.
           </p>
           <Button
             variant="outline"
@@ -345,9 +336,7 @@ export function BankAccounts({
         </p>
       )}
       {failedName === null ? null : (
-        <Alert variant="destructive">
-          <AlertDescription>{saveErrorMessage(failedName)}</AlertDescription>
-        </Alert>
+        <ProblemLine>{saveErrorMessage(failedName)}</ProblemLine>
       )}
       <ThingRows aria-label="Bank accounts">
         {shown.map((account) => (

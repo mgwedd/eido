@@ -193,7 +193,7 @@ describe("assembleContext phishing signals", () => {
     if (!isPack(result)) throw new Error("refused")
     const text = packText(result)
     expect(text).toContain(
-      "\n\n[M1] gmail | Eido checks found: sender failed DMARC; Reply-To is on a different domain than the sender; a link's text shows a different domain than where it goes\n<material"
+      "\n\n[M1] gmail | Eido checks found: sender failed DMARC; Reply-To is on a different domain than the sender; a link may not go where its text says\n<material"
     )
     expect(text).toContain("\n\n[M2] gmail\n<material")
   })
@@ -458,6 +458,7 @@ describe("assembleContext for Messages", () => {
       client: {
         sync: () =>
           Promise.resolve({
+            choice: "a".repeat(64),
             conversations: [chat],
             messages: [
               {

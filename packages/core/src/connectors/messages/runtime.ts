@@ -7,7 +7,7 @@ import { storePeople, unnamedChats } from "../../texts/people"
 import { removeStoredCodes } from "./code-scan"
 import { readHistory } from "./history"
 import { MESSAGES_CONNECTOR, sweepDeletedMessages, syncMessages } from "./sync"
-import type { MessagesClient } from "./sync"
+import type { MessagesClient, PageCounts } from "./sync"
 
 /** How often the runtime asks which indexed messages are gone: deletion is found by sweep only. */
 export const MESSAGES_PRESENT_INTERVAL_MS = 15 * 60_000
@@ -26,12 +26,20 @@ export interface MessagesSyncRuntime {
   gate: ConnectorHealthReader
   client: MessagesClient
   entities: Pick<IngestEntities, "getDefaultEntityId">
-  /** Called after a run that stored or removed something, as the other syncs do. */
+  /** Called after a run that stored or removed something, also when it failed after that. */
   onBatchCommitted?: () => void
+  /** Hears which of the owner's choices the texts are of (`choice.ts`). */
+  onChoice?: (choice: string | undefined) => void
   log: MessagesSyncLog
   presentIntervalMs?: number
   peopleIntervalMs?: number
   now?: () => number
+}
+
+/** What a run committed so far. */
+interface Done extends PageCounts {
+  /** Conversations whose people or names changed. */
+  named: number
 }
 
 /**
@@ -68,7 +76,25 @@ function peopleRefresher(
 export function createMessagesSyncRuntime(
   input: MessagesSyncRuntime
 ): () => Promise<void> {
-  const { db, gate, client, entities, onBatchCommitted, log } = input
+  const { db, gate, entities, onBatchCommitted, log } = input
+  /** The choice of the last page, and the one the last whole sync ended under. */
+  let page: string | undefined
+  let whole: string | undefined
+  const readUnder = (choice: string | undefined): void => {
+    if (choice === whole) return
+    whole = choice
+    input.onChoice?.(choice)
+  }
+  const client: MessagesClient = {
+    ...input.client,
+    async sync(request) {
+      const answer = await input.client.sync(request)
+      page = answer.choice
+      // Texts of what another choice opens may be stored now, until a sync under it is whole.
+      if (page !== whole) readUnder(undefined)
+      return answer
+    },
+  }
   const interval = input.presentIntervalMs ?? MESSAGES_PRESENT_INTERVAL_MS
   const now = input.now ?? Date.now
   const refreshPeople = peopleRefresher(
@@ -91,48 +117,47 @@ export function createMessagesSyncRuntime(
       onBatchCommitted?.()
     } catch {
       log("messages_codes_failed", { reason: "scan_failed" })
+      // It removes them in parts, and the ones before the failure are gone.
+      onBatchCommitted?.()
     }
   }
 
-  const read = async (): Promise<{
-    ingested: number
-    removed: number
-    named: number
-  }> => {
-    const synced = await syncMessages({ db, client, entities })
-    const named = await refreshPeople().catch(() => {
+  /** Adds to `done` what each step committed, which stands when a later one fails. */
+  const read = async (done: Done): Promise<void> => {
+    const onPage = ({ ingested, removed }: PageCounts): void => {
+      done.ingested += ingested
+      done.removed += removed
+    }
+    await syncMessages({ db, client, entities, onPage })
+    readUnder(page)
+    done.named = await refreshPeople().catch(() => {
       log("messages_people_failed", { reason: "read_failed" })
       return 0
     })
-    const history = await readHistory({ db, client, entities }).catch(() => {
+    await readHistory({ db, client, entities, onPage }).catch(() => {
       log("messages_history_failed", { reason: "read_failed" })
-      return { ingested: 0, removed: 0 }
     })
-    const ingested = synced.ingested + history.ingested
-    const removed = synced.removed + history.removed
-    if (lastSweep !== undefined && now() - lastSweep < interval)
-      return { ingested, removed, named }
-    const swept = await sweepDeletedMessages({ db, client })
+    if (lastSweep !== undefined && now() - lastSweep < interval) return
+    done.removed += (await sweepDeletedMessages({ db, client })).removed
     lastSweep = now()
-    return { ingested, removed: removed + swept.removed, named }
   }
 
   const once = async (): Promise<void> => {
     await removeCodes()
+    const done: Done = { ingested: 0, removed: 0, named: 0 }
     try {
-      const run = await healthAwareSyncRunner(gate)(MESSAGES_CONNECTOR, read)
-      if (run.status === "skipped") return
-      const { ingested, removed, named } = run.result
-      if (ingested + removed + named === 0) return
-      log("messages_synced", {
-        ingested: String(ingested),
-        removed: String(removed),
-        ...(named === 0 ? {} : { named: String(named) }),
-      })
-      onBatchCommitted?.()
+      await healthAwareSyncRunner(gate)(MESSAGES_CONNECTOR, () => read(done))
     } catch {
       log("messages_sync_failed", { reason: "run_failed" })
     }
+    const { ingested, removed, named } = done
+    if (ingested + removed + named === 0) return
+    log("messages_synced", {
+      ingested: String(ingested),
+      removed: String(removed),
+      ...(named === 0 ? {} : { named: String(named) }),
+    })
+    onBatchCommitted?.()
   }
 
   return () => {

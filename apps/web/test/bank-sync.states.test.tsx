@@ -45,7 +45,7 @@ describeStates("Bank sync row", [
     render: row(json(health()), () => new Promise<Response>(() => undefined)),
     interact: click,
     role: "status",
-    message: "Syncing SimpleFIN…",
+    message: "Syncing…",
   },
   {
     state: "synced",
@@ -66,7 +66,7 @@ describeStates("Bank sync row", [
     render: row(json(health()), json(refused("connector_unavailable"), 409)),
     interact: click,
     role: "alert",
-    message: "SimpleFIN is paused or failing in the gate. Nothing was synced.",
+    message: "Bank is paused or failing. Nothing was synced.",
   },
   {
     state: "refused: sync failed",
@@ -84,12 +84,12 @@ describeStates("Bank sync row", [
     render: row(json(health()), () => Promise.reject(new TypeError("network"))),
     interact: click,
     role: "alert",
-    message: "Could not reach core. Nothing was synced.",
+    message: "No answer from your Mac. Nothing was synced.",
   },
   {
     state: "offline",
     render: row(() => Promise.reject(new TypeError("network"))),
     role: "status",
-    message: "Offline. Sync needs a connection to the host.",
+    message: "Offline. Syncing needs your Mac.",
   },
 ])

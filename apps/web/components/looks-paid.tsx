@@ -2,6 +2,7 @@
 
 import { Button } from "@eido/ui/components/button"
 import { cn } from "@eido/ui/lib/utils"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   useNotPaid,
   type BillRow,
@@ -79,9 +80,9 @@ export function LooksPaid({
               : looksPaidText(payment, now)}
         </p>
         {failed === undefined || hintOnly ? null : (
-          <p role="alert" className="text-destructive">
+          <ProblemLine className="text-xs">
             {markPaidFailureMessage(failed)}
-          </p>
+          </ProblemLine>
         )}
       </div>
       <div className="flex items-center gap-1">

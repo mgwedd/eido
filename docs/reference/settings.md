@@ -294,7 +294,7 @@ Turns on web push and names the sender in the VAPID header.
 - Default: unset, which means push is off. It needs a vault.
 - Values: `mailto:name@example.invalid` or an `https://` URL.
 - Change: `stack.env` (restart).
-- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, or that a recovery started. They never say which or what. See `docs/push-reliability.md`.
+- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what. See `docs/push-reliability.md`.
 
 ### `EIDO_PUSH_WINDOW_MS`
 
@@ -758,9 +758,9 @@ The pin of the file helper binary.
 
 ### `EIDO_PASS_CLI_PATH`
 
-The path of Proton's `pass-cli`, which the gate runs to read a model vendor's API key from Proton Pass (ADR 0021). See [Proton Pass](../proton-pass.md).
+The path of `pass-cli`, which the gate runs to read a model vendor's API key from Proton Pass (ADR 0021). See [Password managers](../password-managers.md).
 
-- Default: unset; the gate never runs it and the Proton Pass page says it is not set up.
+- Default: unset; the gate never runs it and the Password manager page says it is not set up.
 - Values: an absolute path; set it together with `EIDO_PASS_CLI_SHA256`. The file and every directory above it must be owned by root or the gate's user and not writable by anyone else, so a Homebrew path is refused.
 - Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. The gate runs this binary and gives it the Proton Pass access token; the pin makes that safe.
@@ -772,7 +772,61 @@ The pin of `pass-cli`.
 - Default: unset.
 - Values: 64 lowercase hex characters.
 - Change: `stack.env` (restart), on the Mac only.
-- Risk: when the binary does not match, the gate starts with Proton Pass off and logs `pass_cli_refused`. Renew the pin after an update of `pass-cli`.
+- Risk: when the binary does not match, the gate starts with Proton Pass off and logs `pass_cli_refused` with the manager. Renew the pin after an update of `pass-cli`.
+
+### `EIDO_OP_CLI_PATH`
+
+The path of `op`, which the gate runs to read a model vendor's API key from 1Password (ADR 0021). See [Password managers](../password-managers.md).
+
+- Default: unset; the gate never runs it and the Password manager page says it is not set up.
+- Values: an absolute path; set it together with `EIDO_OP_CLI_SHA256`. The file and every directory above it must be owned by root or the gate's user and not writable by anyone else, so a Homebrew path is refused.
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
+- Risk: high. The gate runs this binary and gives it the 1Password access token; the pin makes that safe.
+
+### `EIDO_OP_CLI_SHA256`
+
+The pin of `op`.
+
+- Default: unset.
+- Values: 64 lowercase hex characters.
+- Change: `stack.env` (restart), on the Mac only.
+- Risk: when the binary does not match, the gate starts with 1Password off and logs `pass_cli_refused` with the manager. Renew the pin after an update of `op`.
+
+### `EIDO_OP_ACCOUNT_HOST`
+
+The sign-in address of your 1Password account. The gate's token already names it to `op`; this setting is for the gate user's network allowlist, which can hold host names only.
+
+- Default: `my.1password.com`.
+- Values: a host name under `1password.com`, `1password.ca` or `1password.eu`.
+- Change: `stack.env`, on the Mac only, then run the `host plane` plan again. No effect unless `EIDO_OP_CLI_PATH` is set and the gate runs as its own user.
+- Risk: low. A wrong value leaves 1Password unreachable.
+
+### `EIDO_BWS_CLI_PATH`
+
+The path of `bws`, which the gate runs to read a model vendor's API key from Bitwarden (ADR 0021). See [Password managers](../password-managers.md).
+
+- Default: unset; the gate never runs it and the Password manager page says it is not set up.
+- Values: an absolute path; set it together with `EIDO_BWS_CLI_SHA256`. The file and every directory above it must be owned by root or the gate's user and not writable by anyone else, so a Homebrew path is refused.
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
+- Risk: high. The gate runs this binary and gives it the Bitwarden access token; the pin makes that safe.
+
+### `EIDO_BWS_CLI_SHA256`
+
+The pin of `bws`.
+
+- Default: unset.
+- Values: 64 lowercase hex characters.
+- Change: `stack.env` (restart), on the Mac only.
+- Risk: when the binary does not match, the gate starts with Bitwarden off and logs `pass_cli_refused` with the manager. Renew the pin after an update of `bws`.
+
+### `EIDO_BWS_SERVER_URL`
+
+The Bitwarden server `bws` signs in to, and the host the gate user may reach for it.
+
+- Default: unset; `bws` uses Bitwarden's own servers in the US, `api.bitwarden.com` and `identity.bitwarden.com`.
+- Values: `https://` and a host name, with no port or path, such as `https://vault.bitwarden.eu`.
+- Change: `stack.env` (restart), on the Mac only; run the `host plane` plan again if the gate runs as its own user.
+- Risk: high. The Bitwarden access token is sent to this server.
 
 ## Inference and models
 
@@ -1083,6 +1137,15 @@ The Ask routing eval cases file.
 - Change: shell environment.
 - Risk: none.
 
+### `EIDO_EVAL_CONTENT_CASES`
+
+The content eval cases file (sorting, summaries and masking). `eval-content` and the gate's `masking-spans` both read it.
+
+- Default: `fixtures/eval/content/cases.json` (synthetic).
+- Values: a file path.
+- Change: shell environment.
+- Risk: none.
+
 ### `EIDO_EVAL_OUT`
 
 Where results are written.
@@ -1129,7 +1192,7 @@ A Theme choice: three buttons that set the theme on this device only. Pressing D
 
 ### Notifications
 
-A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, or that a recovery started. They never say which or what.
+A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what.
 
 ### Devices and passkeys
 
@@ -1139,8 +1202,8 @@ The enrolled passkeys, by short fingerprint, with a way to add a device and to r
 
 Three cards about who may read or do what.
 
-- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in three steps: who it is for, what it is about, how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
-- **Proton Pass**: model keys eido reads from your Proton Pass ([proton-pass.md](../proton-pass.md)).
+- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Password manager** (`/?open=pass`): model keys eido reads from 1Password, Bitwarden or Proton Pass ([password-managers.md](../password-managers.md)).
 - **Proton Drive**: shared folders eido may read and search ([proton-drive.md](../proton-drive.md)).
 
 ### Data

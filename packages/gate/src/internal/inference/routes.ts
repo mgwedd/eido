@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   INFERENCE_VENDOR_HOSTS,
   validateGateInferenceRoutesCompletion,
+  validateGateInferenceRoutesRequest,
   validateInferenceVendor,
 } from "@eido/schemas"
 import type {
@@ -12,7 +13,8 @@ import type {
 } from "@eido/schemas"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { OwnerTableInvalid } from "../owner-table"
+import { OwnerTableInvalid, SettingStale } from "../owner-table"
+import { invalid } from "../phone/shared"
 import type { Vault } from "../vault/vault"
 import type { WebAuthnConfig } from "../webauthn"
 import {
@@ -97,7 +99,7 @@ export async function getInferenceCapabilities(
   state: Pick<InferenceRouteState, "db" | "vault">
 ): Promise<Reply> {
   try {
-    // A vendor read from Proton Pass has a key when the owner signed where it is (ADR 0021).
+    // A vendor read from the password manager has a key when the owner signed where it is (ADR 0021).
     const fromPass = passVendors(state.db)
     const keys = await Promise.all(
       VENDORS.map(async (vendor) => ({
@@ -122,15 +124,22 @@ export async function getInferenceCapabilities(
   }
 }
 
-/** Prepare: parses the whole replacement list and returns the ceremony the passkey signs. */
+/**
+ * Prepare: the ceremony the passkey signs over the whole replacement list, made from the list that
+ * is in force.
+ */
 export async function prepareInferenceRoutesRoute(
   request: GateRequest,
   state: InferenceRouteState
 ): Promise<Reply> {
   const parsed = await readJson(request)
   if (!parsed.ok) return parsed.reply
+  const checked = validateGateInferenceRoutesRequest(parsed.value)
+  if (!checked.ok)
+    return invalid("inference routes and what they replace", checked.errors)
   try {
-    const prepared = prepareInferenceRoutes(state.db, parsed.value)
+    const { routes, replaces } = checked.value
+    const prepared = prepareInferenceRoutes(state.db, routes, replaces)
     const body: GateInferenceRoutesPrepared = {
       id: prepared.id,
       purpose: "policy.set",
@@ -144,6 +153,8 @@ export async function prepareInferenceRoutesRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
+    if (error instanceof SettingStale)
+      return apiError(409, "stale", error.message)
     return apiError(
       503,
       "unavailable",

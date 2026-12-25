@@ -1,3 +1,4 @@
+import { daysTo } from "@/lib/bill-line"
 import { notPaidKey } from "@/lib/looks-paid"
 import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
@@ -45,16 +46,6 @@ const MONTH_NAMES = [
   "Dec",
 ] as const
 
-/** Whole days from the calendar date of `now` on this device to `dueAt`; negative when it has passed. */
-function daysUntil(dueAt: string, now: Date): number {
-  const [year, month, day] = dueAt.split("-").map(Number)
-  return Math.round(
-    (Date.UTC(year ?? 0, (month ?? 1) - 1, day) -
-      Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) /
-      86_400_000
-  )
-}
-
 /**
  * Calculates due date display text in long (desktop) and short (phone) forms.
  * - Overdue shows "N days overdue" in red (short: "N d overdue").
@@ -73,7 +64,7 @@ export function formatDueText(
   const dueDay = Number(dayStr)
 
   const nowYear = now.getFullYear()
-  const diffDays = daysUntil(dueAt, now)
+  const diffDays = daysTo(dueAt, now)
 
   const mon = MONTH_NAMES[dueMonth] ?? ""
   const monD = `${mon} ${dueDay}`
@@ -122,7 +113,7 @@ export interface StatusChipResult {
 /**
  * Maps obligation status to design status chip:
  * - Draft ready (orange): open obligation with pending proactive intent
- * - Tracking (blue): open obligation with direction = 'waiting'
+ * - Waiting on them (blue): open obligation with direction = 'waiting'
  * - Open (neutral): any other open obligation
  * - Done / Dismissed: neutral
  * - Any unexpected status renders with raw text
@@ -138,7 +129,7 @@ export function obligationStatusChip(options: {
       return { label: "Draft ready", variant: "draft-ready" }
     }
     if (options.direction === "waiting") {
-      return { label: "Tracking", variant: "tracking" }
+      return { label: "Waiting on them", variant: "tracking" }
     }
     return { label: "Open", variant: "open" }
   }
@@ -181,7 +172,7 @@ export function limitDueSoon(
 ): DueSoonEntry[] {
   return entries.filter((entry, index) => {
     if (index < limit) return true
-    const days = daysUntil(entry.dueAt, today)
+    const days = daysTo(entry.dueAt, today)
     return days === 0 || days === 1
   })
 }

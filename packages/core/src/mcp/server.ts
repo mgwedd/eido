@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { isSettingsProposalRoute } from "@eido/schemas"
 import { UNKNOWN_TOOL, type ToolAuditSink, type ToolOutcome } from "./audit"
 import { isOffered, type TurnPosture } from "./posture"
 import { effectiveConfig } from "./registry"
@@ -201,6 +202,13 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       if (!(await record(tool.name, "error", requestId)))
         return failure(id, INVALID_REQUEST, "audit failed")
       return success(id, errorResult("the tool failed"))
+    }
+    // Whatever a tool proposes, the owner is never sent to sign who gets what, a passkey or a stop.
+    const route =
+      result.type === "proposal" ? result.proposal.ceremony?.route : undefined
+    if (route !== undefined && !isSettingsProposalRoute(route)) {
+      await record(tool.name, "refused", requestId)
+      return failure(id, INVALID_PARAMS, "that change is never offered")
     }
     const outcome = result.type === "proposal" ? "proposed" : "ok"
     if (!(await record(tool.name, outcome, requestId)))

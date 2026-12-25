@@ -59,12 +59,12 @@ describe("formatLastActivity", () => {
     new Date(2026, month, day, hour, minute).toISOString()
 
   test.each([
-    ["earlier today", at(9, 7, 0, 5), "Today 00:05"],
+    ["earlier today", at(9, 7, 0, 5), "Today 12:05 AM"],
     ["yesterday", at(9, 6, 23, 59), "Yesterday"],
     ["two days ago names the weekday", at(9, 5), "Mon"],
     ["six days ago is still a weekday", at(9, 1), "Thu"],
-    ["seven days ago is a date", at(8, 30), "30 Sep"],
-    ["earlier this year", at(0, 3), "3 Jan"],
+    ["seven days ago is a date", at(8, 30), "Sep 30"],
+    ["earlier this year", at(0, 3), "Jan 3"],
     ["a previous year", new Date(2025, 11, 30, 9, 0).toISOString(), "2025"],
   ])("%s", (_name, iso, expected) => {
     expect(formatLastActivity(iso, now)).toBe(expected)
@@ -213,7 +213,6 @@ describe("prepareAllowlist", () => {
     gate({ [PREPARE]: json(preparedFor({ conversations: ["chat-0001"] })) })
     expect(await prepareAllowlist(request)).toEqual({
       ok: false,
-      unreachable: false,
       message: MESSAGES_FAILURES.mismatch,
     })
   })
@@ -222,7 +221,6 @@ describe("prepareAllowlist", () => {
     gate({ [PREPARE]: apiError("invalid_request", 400) })
     expect(await prepareAllowlist(request)).toEqual({
       ok: false,
-      unreachable: false,
       message: MESSAGES_FAILURES.unknownConversation,
     })
   })
@@ -238,7 +236,6 @@ describe("prepareAllowlist", () => {
     gate({ [PREPARE]: apiError("unavailable", 503) })
     expect(await prepareAllowlist(request)).toEqual({
       ok: false,
-      unreachable: true,
       message: MESSAGES_FAILURES.readerDown,
     })
   })
@@ -246,7 +243,6 @@ describe("prepareAllowlist", () => {
   test("another gate error is an unreadable answer", async () => {
     gate({ [PREPARE]: apiError("unauthorized", 403) })
     expect(await prepareAllowlist(request)).toMatchObject({
-      unreachable: false,
       message: MESSAGES_FAILURES.unreadable,
     })
   })
@@ -262,7 +258,6 @@ describe("prepareAllowlist", () => {
   test("a gate that answers 502 with no body is down", async () => {
     gate({ [PREPARE]: () => new Response("", { status: 502 }) })
     expect(await prepareAllowlist(request)).toMatchObject({
-      unreachable: true,
       message: MESSAGES_FAILURES.unreachable,
     })
   })
@@ -270,7 +265,6 @@ describe("prepareAllowlist", () => {
   test("another status with no body is unreadable", async () => {
     gate({ [PREPARE]: () => new Response("", { status: 500 }) })
     expect(await prepareAllowlist(request)).toMatchObject({
-      unreachable: false,
       message: MESSAGES_FAILURES.unreadable,
     })
   })
@@ -278,7 +272,6 @@ describe("prepareAllowlist", () => {
   test("a network failure is unreachable", async () => {
     gate({})
     expect(await prepareAllowlist(request)).toMatchObject({
-      unreachable: true,
       message: MESSAGES_FAILURES.unreachable,
     })
   })

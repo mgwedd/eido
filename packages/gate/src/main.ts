@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs"
 import type { Server } from "node:http"
 import { isAbsolute, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -55,6 +54,7 @@ import {
 } from "./internal/messages/send"
 import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
 import { messagesProbe } from "./internal/messages/routes"
+import { choiceInForce } from "./internal/messages/scope"
 import type { SessionBridgeConfig } from "./internal/session-bridge/config"
 import {
   THINGS_WRITERS,
@@ -65,6 +65,7 @@ import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
 import { openControlDb } from "./internal/control-db"
+import { secureDatabase, secureDataDir } from "./internal/data-perms"
 import { createExecutor, writerLookup } from "./internal/executor"
 import {
   basePath,
@@ -82,6 +83,7 @@ import { createRemoteInference } from "./internal/inference/proxy"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
 import { executeUnasked } from "./internal/phone/approvals"
+import { manyChanges } from "./internal/phone/many-changes"
 import { phoneHandler } from "./internal/phone-routes"
 import {
   reconcileBridgePin,
@@ -99,8 +101,17 @@ import {
   vapidPublicKey,
 } from "./internal/push-crypto"
 import { APNS_KEY, createApnsSender, isApnsKey } from "./internal/push-apns"
-import { parseAssistantSetting } from "@eido/schemas"
-import type { ApnsEnvironment, AssistantSetting } from "@eido/schemas"
+import {
+  parseAssistantSetting,
+  parseBitwardenServer,
+  PASS_MANAGER_NAMES,
+  PASS_MANAGERS,
+} from "@eido/schemas"
+import type {
+  ApnsEnvironment,
+  AssistantSetting,
+  PassManager,
+} from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
@@ -110,6 +121,8 @@ import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
 import { createAssistantWork, workAccess } from "./internal/assistant/work"
+import { mailsSentUnasked } from "./internal/mail-unasked"
+import { sensitiveWords } from "./internal/sensitivity"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -134,11 +147,16 @@ import { createFileReads } from "./internal/files/file-reads"
 import { assertFileHelperInstall } from "./internal/files/file-install"
 import { installFileHelperCopy } from "./internal/files/file-helper-copy"
 import {
-  installPassCli,
-  PASS_DIR,
-  passCliConfig,
+  installPassCommand,
+  PASS_DIRS,
+  passCommandsConfig,
 } from "./internal/pass/install"
+import type { PassCommands } from "./internal/pass/install"
+import { createBwsCli } from "./internal/pass/bws-cli"
+import { createOpCli } from "./internal/pass/op-cli"
 import { createPassCli } from "./internal/pass/pass-cli"
+import type { PassReaders } from "./internal/pass/reader"
+import type { PassCommandStates } from "./internal/pass/routes"
 import { vendorKey } from "./internal/pass/vendor-keys"
 import { createDriveReader } from "./internal/proton-drive/reader"
 import type { DriveReader } from "./internal/proton-drive/reader"
@@ -330,9 +348,11 @@ export type GateConfig = {
    * Unix socket, never another host, or `gateConfig` throws. Unused by buckets without it.
    */
   headroom?: HeadroomAddress
-  /** The owner's pinned Proton Pass CLI (ADR 0021); absent leaves Pass off. */
-  passCli?: { path: string; sha256: string }
-  /** The gate vault the web app's connector secret routes seal into (#661). */
+  /** The owner's pinned password manager commands (ADR 0021); a manager without one is off. */
+  passCommands?: PassCommands
+  /** The Bitwarden server `bws` signs in to; absent for Bitwarden's own. */
+  bitwardenServerUrl?: string
+  /** The gate vault the Admin page's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /**
    * The remote assistant relay the gate dials out to (#1186, ADR 0018): its loopback agent port
@@ -546,9 +566,15 @@ export function gateConfig(
     throw new Error("EIDO_FILE_HELPER_SHA256 must be a lowercase SHA-256 pin")
   if (fileHelperPath !== "" && !isAbsolute(fileHelperPath))
     throw new Error("EIDO_FILE_HELPER_PATH must be an absolute path")
-  const passCli = passCliConfig(env)
-  if (passCli !== undefined && vault === undefined)
-    throw new Error("EIDO_PASS_CLI_PATH needs a configured gate vault")
+  const passCommands = passCommandsConfig(env)
+  const passManagers = PASS_MANAGER_NAMES.filter(
+    (manager) => passCommands[manager] !== undefined
+  )
+  if (passManagers[0] !== undefined && vault === undefined)
+    throw new Error(
+      `${PASS_MANAGERS[passManagers[0]].pathEnv} needs a configured gate vault`
+    )
+  const bitwardenServer = parseBitwardenServer(env)
   const requireVault = (service: string): VaultConfig => {
     if (vault === undefined)
       throw new Error(
@@ -603,7 +629,10 @@ export function gateConfig(
     ...(fileHelperPath === ""
       ? {}
       : { fileHelper: { path: fileHelperPath, sha256: fileHelperSha256 } }),
-    ...(passCli === undefined ? {} : { passCli }),
+    ...(passManagers.length === 0 ? {} : { passCommands }),
+    ...(bitwardenServer.url === undefined
+      ? {}
+      : { bitwardenServerUrl: bitwardenServer.url }),
     ...(vault === undefined ? {} : { vault, profileAudit: { vault, epoch } }),
     ...(vault?.kind === "keychain"
       ? {
@@ -787,7 +816,7 @@ export async function runGate(
   retrySchedule?: RetrySchedule
 ): Promise<RunningGate> {
   assertOneKeychain(config)
-  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 })
+  secureDataDir(config.dataDir)
   const log = fileLog(join(config.dataDir, GATE_LOG_FILE))
   // Before anything opens the vault or the control checkpoint. A rejected passphrase stops the
   // start; the error names no secret, and neither does the log line.
@@ -802,7 +831,10 @@ export async function runGate(
     }
     log("keychain_unlocked")
   }
-  const db: DatabaseSync = openControlDb(join(config.dataDir, CONTROL_DB_FILE))
+  const controlDbPath = join(config.dataDir, CONTROL_DB_FILE)
+  secureDatabase(controlDbPath)
+  const db: DatabaseSync = openControlDb(controlDbPath)
+  secureDatabase(controlDbPath)
   if (config.googleDailyRequests !== undefined)
     configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
   // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
@@ -850,7 +882,7 @@ export async function runGate(
   let assistantAgent: AssistantAgent | undefined
   let assistantWork: AssistantWork | undefined
   let helperCopy: FileHelperCopy | undefined
-  let passCopy: FileHelperCopy | undefined
+  const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
   try {
     // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
@@ -955,14 +987,18 @@ export async function runGate(
         config.dataDir
       )
     }
-    if (config.passCli !== undefined) {
-      // The owner's own copy updates itself, so a pin that no longer matches is expected. Pass is
-      // then off until the pin is renewed; it is no reason for the gate not to start (ADR 0021).
-      passCopy = await installPassCli(
-        config.passCli,
-        join(config.dataDir, PASS_DIR)
+    for (const manager of PASS_MANAGER_NAMES) {
+      const command = config.passCommands?.[manager]
+      if (command === undefined) continue
+      // The owner's own copy updates itself, so a pin that no longer matches is expected. That
+      // manager is then off until the pin is renewed; it is no reason for the gate not to start
+      // (ADR 0021).
+      const copy = await installPassCommand(
+        command,
+        join(config.dataDir, PASS_DIRS[manager])
       )
-      if (passCopy === undefined) log("pass_cli_refused", {})
+      if (copy === undefined) log("pass_cli_refused", { manager })
+      else passCopies.set(manager, copy)
     }
     // No fallback: with a bridge configured, a call it cannot carry fails.
     const sessionBridge =
@@ -1119,15 +1155,36 @@ export async function runGate(
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
     const gate = runningGate()
-    const passBinary = passCopy
-    const pass =
-      passBinary === undefined || secretVault === undefined
+    // A manager with no copy still has its reader, which can run nothing but can drop a session.
+    const readerOptions = (manager: PassManager, vault: Vault) => ({
+      binary: async () => passCopies.get(manager)?.verified(),
+      vault,
+      sessionDir: join(config.dataDir, PASS_DIRS[manager], "session"),
+    })
+    const pass: PassReaders | undefined =
+      secretVault === undefined
         ? undefined
-        : createPassCli({
-            binary: () => passBinary.verified(),
-            vault: secretVault,
-            sessionDir: join(config.dataDir, PASS_DIR, "session"),
-          })
+        : {
+            proton_pass: createPassCli(
+              readerOptions("proton_pass", secretVault)
+            ),
+            onepassword: createOpCli(readerOptions("onepassword", secretVault)),
+            bitwarden: createBwsCli({
+              ...readerOptions("bitwarden", secretVault),
+              server:
+                config.bitwardenServerUrl === undefined
+                  ? {}
+                  : { url: config.bitwardenServerUrl },
+            }),
+          }
+    const passCommands: PassCommandStates = Object.fromEntries(
+      PASS_MANAGER_NAMES.filter(
+        (manager) => config.passCommands?.[manager] !== undefined
+      ).map((manager) => [
+        manager,
+        passCopies.has(manager) ? "ready" : "refused",
+      ])
+    )
     // Starts no process until a signed folder is read (ADR 0022).
     drive =
       secretVault === undefined
@@ -1166,7 +1223,7 @@ export async function runGate(
       ...(secretVault === undefined ? {} : { vault: secretVault }),
       ...(bridge === undefined ? {} : { bridge }),
       ...(pass === undefined ? {} : { pass }),
-      passConfigured: config.passCli !== undefined,
+      passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
       fileHelper: nativeFiles,
       files: fileReads,
@@ -1244,8 +1301,15 @@ export async function runGate(
       return execute(id)
     }
     // The data plane and the assistant run only what needs no approval, and drop its result.
-    const executeAlone = executeUnasked(db, execute, (outcome) =>
-      notifier?.notifyUnaskedExecution(outcome)
+    const many = manyChanges(db)
+    const executeAlone = executeUnasked(
+      db,
+      execute,
+      (outcome) => notifier?.notifyUnaskedExecution(outcome),
+      (id) => {
+        const changes = many(id)
+        return changes && notifier?.notifyManyChanges(changes)
+      }
     )
     onConnectorStopped(db, () => {
       void notifier?.notifyConnectorStopped().catch(() => undefined)
@@ -1254,11 +1318,17 @@ export async function runGate(
     // assistant, so GET /assistant/work answers 404 and core's poller backs off.
     if (config.assistant !== undefined)
       assistantWork = createAssistantWork({
-        access: () => {
+        access: (asOf) => {
           const { db: current, policy } = state()
+          const mails = mailsSentUnasked(current)
+          const messages = choiceInForce(current)
           return workAccess(
             accessState(current).layers,
-            policy.sensitivity.terms
+            sensitiveWords(policy.sensitivity),
+            {
+              ...(mails === undefined ? {} : { unasked: { asOf, mails } }),
+              ...(messages === undefined ? {} : { messages }),
+            }
           )
         },
       })
@@ -1400,7 +1470,7 @@ export async function runGate(
     checkpoint?.close()
     db.close()
     await helperCopy?.remove()
-    await passCopy?.remove()
+    for (const copy of passCopies.values()) await copy.remove()
     drive?.close()
     throw error
   }
@@ -1419,7 +1489,7 @@ export async function runGate(
       checkpoint?.close()
       db.close()
       await helperCopy?.remove()
-      await passCopy?.remove()
+      for (const copy of passCopies.values()) await copy.remove()
       drive?.close()
       log("stopped")
     },

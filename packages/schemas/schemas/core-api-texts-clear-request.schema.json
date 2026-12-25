@@ -1,26 +1,65 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CoreApiTextsClearRequest",
-  "description": "Request body for POST /texts/clear. Marks conversations as done through their newest text, or takes the mark off. It changes only eido: nothing in Messages is archived, read or sent.",
-  "type": "object",
-  "properties": {
-    "chats": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 200,
-      "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256,
-        "pattern": "^[\\x21-\\x7e]+$"
+  "description": "Request body for POST /texts/clear. Marks conversations as done as far as the owner saw them, or takes the mark off. It changes only eido: nothing in Messages is archived, read or sent.",
+  "oneOf": [
+    {
+      "title": "CoreApiTextsClear",
+      "type": "object",
+      "description": "Takes the conversations off the waiting list and dismisses their open owed replies. What came in after the list the owner saw still waits.",
+      "properties": {
+        "cleared": {
+          "const": true
+        },
+        "chats": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "title": "CoreApiTextsClearChat",
+            "type": "object",
+            "properties": {
+              "chat": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[\\x21-\\x7e]+$",
+                "description": "The conversation, as GET /texts/waiting names it."
+              },
+              "seen": {
+                "$ref": "core-api-texts-seen.schema.json"
+              }
+            },
+            "required": ["chat", "seen"],
+            "additionalProperties": false
+          }
+        }
       },
-      "description": "The chat of each conversation, as GET /texts/waiting names it."
+      "required": ["cleared", "chats"],
+      "additionalProperties": false
     },
-    "cleared": {
-      "type": "boolean",
-      "description": "True takes the conversations off the waiting list and dismisses their open owed replies, until someone writes again. False undoes that: a reply comes back only when it still waits."
+    {
+      "title": "CoreApiTextsRestore",
+      "type": "object",
+      "description": "Undoes that: a reply comes back only when it still waits.",
+      "properties": {
+        "cleared": {
+          "const": false
+        },
+        "chats": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[\\x21-\\x7e]+$"
+          }
+        }
+      },
+      "required": ["cleared", "chats"],
+      "additionalProperties": false
     }
-  },
-  "required": ["chats", "cleared"],
-  "additionalProperties": false
+  ]
 }

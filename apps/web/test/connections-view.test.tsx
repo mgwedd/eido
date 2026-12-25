@@ -174,6 +174,14 @@ const rowsOf = (label: string) =>
     (row) => row.textContent
   )
 
+test("after the folders are signed the connection says so", async () => {
+  serve([connector("files")])
+  await render({ connector: "files", saved: "folders" }, "full")
+  expect(
+    [...document.querySelectorAll("[role=status]")].map((el) => el.textContent)
+  ).toContain("Allowed folders updated.")
+})
+
 describe("the graph", () => {
   test("names every connection with its state in words, and draws a line only for a connected one", async () => {
     serve([
@@ -192,11 +200,15 @@ describe("the graph", () => {
       "Bank Paused",
       "Folders Not connected",
       "Things Waits for you",
-      "Calendar at",
+      "Apple Calendar at",
       "Messages Not connected",
-      "Proton Pass Not connected",
+      "Password manager Not connected",
       "Proton Drive Not connected",
     ])
+    // One that has stopped is not counted as connected.
+    expect(document.querySelector("[data-slot=count]")?.textContent).toBe(
+      "1 of 10 connected, 1 waits for you, 2 stopped"
+    )
     // Each connection is drawn twice, for a narrow and a wide card; a stopped one in two pieces.
     expect(wires("gmail")).toHaveLength(4)
     expect(wires("gmail").every((c) => c.includes("destructive"))).toBe(true)
@@ -215,7 +227,7 @@ describe("the graph", () => {
     await render()
     expect(chosen()).toBe("Google Drive Stopped")
     expect(panel().textContent).toContain(
-      "Google refused Eido's access. Sign in again."
+      "Google refused eido's access. Sign in again."
     )
     await click(nodes().find((text) => text?.startsWith("Gmail")) ?? "")
     expect(panel().getAttribute("aria-label")).toBe("Gmail")
@@ -267,10 +279,10 @@ describe("reading", () => {
     delete answers[SETTINGS]
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The Mac did not answer, so the connections cannot be shown."
+      "No answer from your Mac. Check that Tailscale is connected."
     )
     answers[SETTINGS] = settings
-    await click("Try again")
+    await click("Retry")
     expect(panel().textContent).toContain("Gmail is working")
   })
 
@@ -278,7 +290,7 @@ describe("reading", () => {
     serve([], { [SETTINGS]: { connectors: [{ name: "gmail" }] } })
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not read the connections from the gate."
+      "The connections could not be read."
     )
     expect(nodes()).toEqual([])
   })
@@ -332,7 +344,7 @@ describe("one connection", () => {
     expect(chosen()).toBe("Proton Mail Stopped")
     expect(panel().textContent).toContain("Open Proton Mail Bridge on the Mac.")
     expect(panel().textContent).toContain(
-      "Invitations wait while Bridge is paused."
+      "Invitations are sent once Bridge recovers."
     )
   })
 
@@ -340,7 +352,7 @@ describe("one connection", () => {
     serve([...sharedBridgeOpen], { [SYNC]: { connectors: [gmailSynced] } })
     await render({ connector: "proton-mail" }, "full")
     expect(panel().textContent).not.toContain("handshake_failed")
-    await click("Proton Mail (Bridge) details")
+    await click("Proton Mail details")
     for (const fact of [
       "Last error: handshake_failed",
       "Failures3",
@@ -357,24 +369,6 @@ describe("one connection", () => {
       "mail.read",
     ])
       expect(panel().textContent).toContain(fact)
-  })
-
-  test("a card leads to all settings of the connection it shows", async () => {
-    serve([connector("things")])
-    await render()
-    expect(container.textContent).not.toContain("details")
-    await click("All settings")
-    expect(open).toHaveBeenCalledWith(
-      "connections",
-      { connector: "things" },
-      { full: true }
-    )
-  })
-
-  test("a card with nothing more to say of a connection offers no more", async () => {
-    serve([])
-    await render({ connector: "things" })
-    expect(() => button("All settings")).toThrow()
   })
 
   test("Google without a client leads to its steps", async () => {
@@ -467,12 +461,12 @@ describe("folders, conversations, keys and shared folders", () => {
     expect(open).toHaveBeenLastCalledWith("messages")
   })
 
-  test("Proton Pass lists the keys it hands over, Proton Drive its folders", async () => {
+  test("a password manager lists the keys it hands over, Proton Drive its folders", async () => {
     serve([], {
       "/api/gate/pass": passSet,
       "/api/gate/proton-drive": { ...driveSet, locked: ["trips"] },
     })
-    await render({ connector: "proton-pass" })
+    await render({ connector: "password-manager" })
     expect(rowsOf("Keys read from Proton Pass")).toEqual(["OpenAIWork key"])
     await click("Choose keys")
     expect(open).toHaveBeenLastCalledWith("pass", {}, { full: true })
@@ -484,8 +478,8 @@ describe("folders, conversations, keys and shared folders", () => {
 
   test("a Proton service that is not connected offers just that", async () => {
     serve([])
-    await render({ connector: "proton-pass" })
-    expect(button("Connect Proton Pass")).toBeTruthy()
+    await render({ connector: "password-manager" })
+    expect(button("Connect a password manager")).toBeTruthy()
     await render({ connector: "proton-drive" })
     expect(button("Add a folder")).toBeTruthy()
   })
@@ -494,7 +488,7 @@ describe("folders, conversations, keys and shared folders", () => {
 describe("the things that open from here", () => {
   const all: [string, React.ReactElement, string][] = [
     ["folders", <FoldersCard key="f" params={{}} size="card" />, "Folders"],
-    ["pass", <PassCard key="p" params={{}} size="card" />, "Proton Pass"],
+    ["pass", <PassCard key="p" params={{}} size="card" />, "Password manager"],
     ["drive", <DriveCard key="d" params={{}} size="card" />, "Proton Drive"],
   ]
   test.each(all)(
@@ -523,34 +517,49 @@ describe("the things that open from here", () => {
     await show(<MessagesReviewCard />)
     expect(container.textContent).toContain("There is no change to review.")
     await show(<FoldersReviewCard params={{}} size="full" />)
-    expect(container.textContent).toContain("No allowed folders are signed.")
+    expect(container.textContent).toContain("No folders are allowed yet.")
     await show(<FoldersReviewCard params={{ list: "edited" }} size="full" />)
     expect(container.textContent).toContain("There is no change to review.")
   })
 })
 
 describe("re-pin", () => {
-  const review = async (name = "Re-pin with passkey") => {
+  const review = async (name = "Approve with passkey") => {
     act(() => button(name).click())
     await settle()
   }
 
-  test("lists what was added and removed, signs it and reads again", async () => {
+  test("lists everything that changed, not tools only, signs it and reads again", async () => {
     const { answers } = serve([driveDrifted])
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     expect(panel().textContent).toContain(
-      "What Drive can do changed since you approved it. Review the change to turn it back on."
+      "What Google Drive can do changed since you approved it. Review the change to turn it back on."
     )
-    expect(
-      [...panel().querySelectorAll("section li")].map((li) => li.textContent)
-    ).toEqual(["+ drive.move_bulk", "- drive.save"])
+    const lists = [...panel().querySelectorAll("section ul")].map((list) => [
+      document.getElementById(list.getAttribute("aria-labelledby") ?? "")
+        ?.textContent,
+      ...[...list.children].map((li) => li.textContent),
+    ])
+    expect(lists).toEqual([
+      [
+        "Opens",
+        "+ drive.move_bulk",
+        "+ network: POST files.example.invalid/v3 and below",
+      ],
+      ["Takes away", "- drive.save"],
+    ])
+    // Only what the signature opens has the mark of what waits for the owner.
+    const marks = [...panel().querySelectorAll('section [data-mark="waits"]')]
+    expect(marks.map((mark) => mark.parentElement?.textContent)).toEqual([
+      "Opens",
+    ])
     answers[SETTINGS] = { connectors: [connector("drive")] }
     await review()
     await settle()
-    expect(repin).toHaveBeenCalledWith("drive", driveDrifted.drift)
+    expect(repin).toHaveBeenCalledWith("drive", driveDrifted.update)
     expect(panel().textContent).toContain("Google Drive is working")
-    expect(() => button("Re-pin with passkey")).toThrow()
+    expect(() => button("Approve with passkey")).toThrow()
   })
 
   test("a newer setup is signed as exactly what it lists", async () => {
@@ -563,16 +572,75 @@ describe("re-pin", () => {
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     const section = panel().querySelector('section[aria-label^="New setup"]')
-    expect(section?.textContent).toContain(
-      "Gmail keeps working as it is. These changes start once you approve."
-    )
+    expect(section?.textContent).toContain("What would change")
     expect(
       [...(section?.querySelectorAll("li") ?? [])].map((li) => li.textContent)
     ).toEqual(["+ send: POST mail.example.invalid/send", "- label"])
     await review("Approve with passkey")
-    expect(repin).toHaveBeenCalledWith("gmail", update, {
-      shown: update.manifestHash,
+    expect(repin).toHaveBeenCalledWith("gmail", update)
+  })
+
+  test("where only a host changed, the host is listed", async () => {
+    const line = "network: GET moved.example.invalid/simplefin and below"
+    serve([
+      {
+        ...driveDrifted,
+        drift: { added: [], removed: [] },
+        update: { manifestHash: "e".repeat(64), added: [line], removed: [] },
+      },
+    ])
+    await render()
+    const section = panel().querySelector('section[aria-label^="What changed"]')
+    expect(section?.textContent).toContain(line)
+    expect(section?.textContent).not.toContain("Takes away")
+  })
+
+  test("a new version that allows the same says so, and is still signed", async () => {
+    const update = { manifestHash: "e".repeat(64), added: [], removed: [] }
+    serve([{ ...driveDrifted, drift: { added: [], removed: [] }, update }])
+    repin.mockResolvedValueOnce({ ok: true })
+    await render()
+    expect(panel().textContent).toContain(
+      "Nothing it may do changes, only its version."
+    )
+    await review()
+    expect(repin).toHaveBeenCalledWith("drive", update)
+  })
+
+  test("invariant: with nothing whole to show there is nothing to sign", async () => {
+    serve([{ ...driveDrifted, update: undefined }])
+    await render()
+    expect(panel().textContent).toContain("drive.move_bulk")
+    expect(panel().textContent).toContain(
+      "eido has no setup that fits this yet, so there is nothing to approve."
+    )
+    expect(() => button("Approve with passkey")).toThrow()
+  })
+
+  test("a setup that changed meanwhile is listed again, and nothing is signed", async () => {
+    const { answers } = serve([driveDrifted])
+    repin.mockResolvedValueOnce({
+      ok: false,
+      stale: true,
+      message: "Changed. This is how it is now. Nothing was signed.",
     })
+    await render()
+    answers[SETTINGS] = {
+      connectors: [
+        {
+          ...driveDrifted,
+          update: {
+            manifestHash: "f".repeat(64),
+            added: ["sign-in: another.scope"],
+            removed: [],
+          },
+        },
+      ],
+    }
+    await review()
+    await settle()
+    expect(panel().textContent).toContain("sign-in: another.scope")
+    expect(panel().textContent).toContain("This is how it is now.")
   })
 
   test("a connection that is off for another reason offers no review", async () => {
@@ -584,7 +652,7 @@ describe("re-pin", () => {
     ])
     await render({ connector: "drive" })
     expect(panel().textContent).toContain(
-      "Eido turned Drive off. It stays off until its access is approved again."
+      "eido turned Google Drive off. It stays off until its access is approved again."
     )
     expect(panel().querySelector("section")).toBeNull()
   })
@@ -593,14 +661,14 @@ describe("re-pin", () => {
     serve([driveDrifted])
     repin.mockResolvedValueOnce({
       ok: false,
-      message: "The gate refused the signature. The old pin is unchanged.",
+      message: "eido did not take the approval. Nothing was changed.",
     })
     await render()
     await review()
     expect(panel().querySelector('[role="alert"]')?.textContent).toContain(
-      "The gate refused the signature. The old pin is unchanged."
+      "eido did not take the approval. Nothing was changed."
     )
-    expect(button("Re-pin with passkey").disabled).toBe(false)
+    expect(button("Approve with passkey").disabled).toBe(false)
   })
 
   test.each([
@@ -612,7 +680,7 @@ describe("re-pin", () => {
     repin.mockReturnValueOnce(new Promise(() => undefined))
     await render()
     await review(
-      what === "the passkey" ? "Re-pin with passkey" : "Re-pin with Face ID"
+      what === "the passkey" ? "Approve with passkey" : "Approve with Face ID"
     )
     expect(
       [...panel().querySelectorAll('[role="status"]')].map((p) => p.textContent)
@@ -704,7 +772,7 @@ describe("what the accounts count as", () => {
     expect(
       question()?.querySelector('[data-slot="entity-question-error"]')
         ?.textContent
-    ).toBe("Not saved. Retry.")
+    ).toBe("Not saved. Try again.")
     expect(picked()).toBe("Choose")
   })
 

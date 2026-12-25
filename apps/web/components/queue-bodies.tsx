@@ -6,6 +6,7 @@ import Link from "next/link"
 
 import type { GatePrepareApproval } from "@eido/schemas"
 import { Fact, Facts, PayloadFields } from "@/components/approval-parts"
+import { Exact } from "@/components/exact"
 import { actOf } from "@/lib/queue/acts"
 import {
   buildCard,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/queue/card"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
+import { formatMoney } from "@/lib/transactions"
 
 /** What a body may draw from: the payload the passkey signs, never the note beside it. */
 export type SignedIntent = Pick<
@@ -23,7 +25,11 @@ export type SignedIntent = Pick<
   "intentId" | "kind" | "payload"
 >
 
-export type ApprovalBodyProps = { intent: SignedIntent }
+export type ApprovalBodyProps = {
+  intent: SignedIntent
+  /** Who it goes to, when that stands whole on the line above: one person is not named again. */
+  said?: string
+}
 
 /** What is known around the payload: the time the list was read, and what Things calls a to-do. */
 export type QueueFacts = { now: Date; todos: ThingsTodos }
@@ -31,30 +37,29 @@ const QueueFactsContext = React.createContext<QueueFacts | null>(null)
 export const QueueFactsProvider = QueueFactsContext.Provider
 
 /** The payload's own fields, whatever they are. A kind with no body of its own uses this. */
-function FieldsBody({ intent }: ApprovalBodyProps) {
+function FieldsBody({ intent, said }: ApprovalBodyProps) {
   const facts = React.useContext(QueueFactsContext)
   const view = buildCard(intent.kind, intent.payload, facts?.now)
   if (view === undefined) return null
   const act = actOf(intent.kind, intent.payload)
   return (
     <PayloadFields
-      fields={view.fields}
+      fields={view.fields.filter(
+        ({ label, value }) => label !== "To" || value !== said
+      )}
       todos={facts?.todos ?? NO_TODOS}
       to={act.sends || intent.kind === "email.draft" ? act.to : undefined}
     />
   )
 }
 
-/** "USD 250.00", "2026-11-01" or the words as they were read. */
+/** "$250.00", "2026-11-01" or the words as they were read. */
 export function confirmValueText(value: ConfirmFieldCardData["value"]): string {
   const { typed, raw } = value
   if (typed === undefined || typed === null) return raw
   if (typeof typed !== "object") return String(typed)
-  const amount = (typed.amount_minor / 100).toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
-  return `${typed.currency} ${amount}`
+  // "CHF" has a hard space after it, which must not get into the box the owner corrects it in.
+  return formatMoney(typed.amount_minor, typed.currency).replace("\u00A0", " ")
 }
 
 /** "Due date", from the field's own name. */
@@ -93,12 +98,12 @@ function ConfirmFieldBody({ intent }: ApprovalBodyProps) {
           {confirmFieldLabel(data.field)}
         </span>
         <span className="text-2xl font-semibold tracking-tight break-words">
-          {shown}
+          <Exact>{shown}</Exact>
         </span>
       </div>
       <Facts>
         {value.raw === shown ? null : (
-          <Fact label="Written">&ldquo;{value.raw}&rdquo;</Fact>
+          <Fact label="Written">{`“${value.raw}”`}</Fact>
         )}
         <Fact label="Read in">
           <Link
@@ -116,7 +121,9 @@ function ConfirmFieldBody({ intent }: ApprovalBodyProps) {
             className="inline-flex min-h-11 max-w-full items-center gap-1.5 underline underline-offset-4 @md:min-h-0"
           >
             <FileText aria-hidden className="size-4 shrink-0" />
-            <span className="min-w-0 break-words">{passage}</span>
+            <span className="min-w-0 break-words">
+              <Exact>{passage}</Exact>
+            </span>
           </Link>
         </Fact>
         {data.documentSource === undefined ? null : (
@@ -152,6 +159,6 @@ const BODIES: ReadonlyMap<
 > = new Map([["confirm.field", ConfirmFieldBody]])
 
 /** Exactly what will happen, from the signed payload. An unknown kind shows its raw fields. */
-export function ApprovalBody({ intent }: ApprovalBodyProps) {
-  return React.createElement(BODIES.get(intent.kind) ?? FieldsBody, { intent })
+export function ApprovalBody(props: ApprovalBodyProps) {
+  return React.createElement(BODIES.get(props.intent.kind) ?? FieldsBody, props)
 }

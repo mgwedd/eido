@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GatePassItems",
-  "description": "Response of POST /pass/items: the items the stored token can see, by title, for the owner to pick from. Titles and ids only; no field value is read.",
+  "description": "Response of POST /pass/items: the items the stored token can see, by title, for the owner to pick from, and the field an item of that kind keeps a key in. Titles, field names and ids only; no value is returned.",
   "type": "object",
   "properties": {
     "items": {
@@ -31,9 +31,14 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200
+          },
+          "field": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           }
         },
-        "required": ["shareId", "itemId", "vault", "title"],
+        "required": ["shareId", "itemId", "vault", "title", "field"],
         "additionalProperties": false
       }
     }

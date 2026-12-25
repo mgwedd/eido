@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import { assembleContext, messageSender, packEntry } from "../context/assemble"
+import {
+  assembleContext,
+  messageSender,
+  packEntry,
+  peopleFor,
+} from "../context/assemble"
 import type { ContextRefusal } from "../context/assemble"
 import {
   ESTIMATE_BOUNDARY,
@@ -65,16 +70,16 @@ export function focusDoc(
   if (row === undefined) throw new Error("a pack entry is not in the index")
   const text = (value: unknown): string =>
     typeof value === "string" ? value : ""
-  const sender =
-    view?.people === false
-      ? ""
-      : text(row["sender"]) || (messageSender(db, sha256) ?? "")
-  const shown = view?.text ?? ((value: string): string => value)
+  const [sender = ""] = peopleFor(view, [
+    text(row["sender"]) || (messageSender(db, sha256) ?? ""),
+  ])
+  const item = { title: text(row["title"]), text: String(row["body"]) }
+  const shown = view?.item(item) ?? item
   return {
     sha256,
     label: String(row["source"]),
-    title: shown(text(row["title"])),
-    body: shown(String(row["body"])),
+    title: shown.title,
+    body: shown.text,
     occurredAt: view?.when === false ? "" : text(row["occurred_at"]),
     from: sender === "" ? undefined : sender,
     attachment: text(row["attachment_of"]) !== "",
