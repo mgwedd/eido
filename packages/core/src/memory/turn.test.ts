@@ -5,7 +5,8 @@ import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, expect, test } from "vitest"
 import { openDataDb } from "../ledger/db"
 import { createMemoryStore } from "./store"
-import { turnMemories } from "./turn"
+import { fakeModel, picked } from "./capture.test-support"
+import { queueForTurns, turnMemories } from "./turn"
 import type { MemoryStore } from "./types"
 
 let dir: string
@@ -33,7 +34,7 @@ const leftOut = (): unknown[] =>
     .all()
     .map((row) => row["turn_id"])
 const turn = (earlier: string[] = []) =>
-  turnMemories({ store, question: "q2", earlier })
+  turnMemories({ store, question: "q2", earlier, typed: true })
 
 test("an answer is linked to what its prompt held and to what the earlier turns were written with", async () => {
   const tea = await typed("I like tea")
@@ -72,3 +73,42 @@ test.each(["changed", "deleted"])(
     expect(leftOut()).toEqual(["a1", "a2"])
   }
 )
+
+test("only a typed question can save one", () => {
+  const given = (isTyped: boolean) =>
+    turnMemories({ store, question: "q2", earlier: [], typed: isTyped }).memory
+  expect(given(true).remember).toBeTypeOf("function")
+  expect(given(false)).not.toHaveProperty("remember")
+})
+
+test("an answer to words that were kept already goes with that memory", async () => {
+  const id = await typed("I like tea")
+  const { memory, link } = turn()
+  const model = fakeModel({ "ask.remember": picked(["I like tea"]) })
+  expect(await memory.remember?.("I like tea", model.queue)).toMatchObject({
+    remembered: [],
+  })
+  await store.remove(id)
+  await link("a2", {})
+  expect(leftOut()).toEqual(["a2", "q2"])
+})
+
+test("a prompt of turns that said a memory, or were written with one, stays on this Mac", async () => {
+  const id = await typed("I like tea")
+  await store.used("a1", [id])
+  await store.save("I work on Tuesdays", { origin: "chat", turn: "q3" })
+  const sent = async (...ids: string[]) => {
+    const model = fakeModel({ "ask.route": "{}" })
+    await queueForTurns(
+      model.queue,
+      store,
+      ids.map((each) => ({ id: each }))
+    ).run("foreground", (client) =>
+      client.complete({ kind: "ask.route", system: "", messages: [] })
+    )
+    return model.requests[0]?.onMac
+  }
+  expect(await sent("q1", "a1")).toBe(true)
+  expect(await sent("q3")).toBe(true)
+  expect(await sent("q1")).toBeUndefined()
+})

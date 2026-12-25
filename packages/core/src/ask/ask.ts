@@ -25,8 +25,9 @@ import {
   noteUsed,
 } from "../memory/prompt"
 import type { MemoryBlock, PromptMemories } from "../memory/prompt"
-import { asksToRemember } from "../memory/capture"
+import { askedUntyped, asksToRemember } from "../memory/capture"
 import type { Captured } from "../memory/types"
+import type { Turn } from "../conversation/types"
 import { indexedFollowUps } from "./follow-ups"
 import { foundItems } from "./found"
 import {
@@ -238,8 +239,8 @@ function factsText(
   ].join("\n")
 }
 
-function conversationParts(turns: AskDeps["conversation"]): PromptPart[] {
-  if (turns === undefined || turns.length === 0) return []
+function conversationParts(turns: readonly Turn[] = []): PromptPart[] {
+  if (turns.length === 0) return []
   return [
     "Conversation so far (prior turns may help interpret the question):\n",
     ...turns.flatMap((turn) =>
@@ -462,7 +463,7 @@ async function run(
 
   const hits = opened?.hits ?? prepared.ranked(limit)
   if (deps.fenceQuestion !== true) deps.onFound?.(foundItems(db, hits))
-  const historyParts = conversationParts(deps.conversation)
+  const historyParts = conversationParts(deps.conversation?.())
   // A bound thread reads only its members: the broad pack and the zoom pull in the thread and
   // attachments around a hit, which may lie outside the collection, so it always packs focused.
   const focused =
@@ -738,11 +739,8 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   if (captured === undefined) return answerTurn(question, deps)
   if (captured.only) return captureAnswer(captured)
   try {
-    // The question itself now holds a memory, so no step of this turn goes to a vendor.
-    const queue =
-      captured.remembered.length === 0
-        ? deps.queue
-        : queueWith(deps.queue, { onMac: true })
+    // The question says a memory, new or known, or what is not kept: no step goes to a vendor.
+    const queue = queueWith(deps.queue, { onMac: true })
     return withCapture(await answerTurn(question, { ...deps, queue }), captured)
   } catch (error) {
     // Failing the whole turn would leave a saved memory unsaid.
@@ -756,14 +754,15 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   }
 }
 
-/** What was kept from the owner's typed message, or that they want something forgotten. */
+/** What was kept from the owner's own message, or that they want something forgotten. */
 async function capture(
   question: string,
   deps: AskDeps,
   memory: AskMemory
 ): Promise<Captured | "forget" | undefined> {
-  if (memory.spoken === true || memory.remember === undefined) return undefined
+  if (memory.spoken === true) return undefined
   if (asksToForget(question)) return "forget"
+  if (memory.remember === undefined) return askedUntyped(question)
   // A request to set a password or a key is answered by code and never reaches the model.
   if (
     deps.settings !== undefined &&
@@ -823,7 +822,7 @@ function memoryTurn(
         {
           leanings: NO_LEANINGS,
           budgetTokens: deps.budgetTokens,
-          conversation: deps.conversation,
+          conversation: deps.conversation?.(),
           charsPerToken: deps.charsPerToken,
           onText: deps.onText,
           memory: held,
@@ -878,6 +877,7 @@ async function routedAsk(
   // The proposal's to-do ids come from the last read of Things.
   await whenFresh(deps)
   return proposeTurn(question, routed.propose, {
+    queue: deps.queue,
     signal: deps.signal,
     memory: deps.memory === undefined ? undefined : promptMemory(deps.memory),
   })
@@ -922,7 +922,7 @@ async function routedTurn(
   const content = routeRequestContent(
     today,
     question,
-    routing.history,
+    routing.history?.(),
     deps.budgetTokens,
     charsPerToken
   )

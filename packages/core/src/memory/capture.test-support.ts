@@ -75,9 +75,10 @@ export function fakeStore(
 /** Stands in for `memoryText` of `memory/text.ts`: a digit run or a password is a secret. */
 export const memoryText: RememberDeps["memoryText"] = (raw) => {
   const text = raw.trim()
-  if (text === "" || text.length > 300) return { ok: false, reason: "unusable" }
-  return /\d{4,}|\bpassword is\b/iu.test(text)
-    ? { ok: false, reason: "secret" }
+  if (/\d{4,}|\bpassword is\b/iu.test(text))
+    return { ok: false, reason: "secret" }
+  return text === "" || text.length > 300
+    ? { ok: false, reason: "unusable" }
     : { ok: true, text }
 }
 

@@ -216,6 +216,11 @@ export interface ApiDeps {
        * accepted a change it proposed: that one ends and is stored as any other.
        */
       signal: AbortSignal
+      /**
+       * Set when a composer saw the whole question being typed (`CoreApiAskRequest.typed`). No
+       * memory is saved from any other.
+       */
+      typed?: true
       /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
       conversationId: string
     }
@@ -718,19 +723,22 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       const role = (await deps.callerRole?.(request)) ?? "owner"
       const { ask } = deps
+      const from = {
+        role,
+        conversationId,
+        ...(validation.value.typed === true ? { typed: true as const } : {}),
+      }
       const stopping = stops.begin(validation.value.askId)
       if (wantsStream(request)) {
         const { signal } = stopping
         return askEventStream(signal, (hears) =>
-          ask(question, { role, ...hears, signal, conversationId }).finally(
-            stopping.end
-          )
+          ask(question, { ...from, ...hears, signal }).finally(stopping.end)
         )
       }
       const signal = AbortSignal.any([stopping.signal, request.signal])
       let result: AskResult
       try {
-        result = await ask(question, { role, signal, conversationId })
+        result = await ask(question, { ...from, signal })
       } catch {
         if (signal.aborted) return stopped()
         return failure("busy", "ask is temporarily unavailable")

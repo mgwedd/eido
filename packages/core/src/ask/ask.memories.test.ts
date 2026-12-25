@@ -151,6 +151,58 @@ describe("a message that says how the owner likes things", () => {
     ])
   })
 
+  test("that is known already goes to no vendor either", async () => {
+    const model = fakeModel({
+      "ask.remember": picked(["I like tea"], true),
+      "ask.route": SEARCH,
+      "ask.plan": PLAN,
+      "ask.answer": [new PromptTooLargeError(9, 9, 9), "It ends in May [M1]."],
+    })
+    const { result } = await turn("I like tea. When does the lease end?", {
+      model,
+      store: fakeStore(["I like tea"]),
+      extra: { routing: { planAssigned: () => Promise.resolve(true) } },
+    })
+    expect(result.answer).toContain("I already remember that.")
+    // The last is the answer asked for again, without the memories.
+    expect(model.kinds().slice(1)).toEqual([
+      "ask.route",
+      "ask.plan",
+      "ask.answer",
+      "ask.answer",
+    ])
+    expect(model.requests.every(({ onMac }) => onMac === true)).toBe(true)
+  })
+
+  test("and proposes a change does it on the Mac", async () => {
+    const model = fakeModel({
+      "ask.remember": picked(["I like tea"], true),
+      "ask.route": { route: "propose" },
+      "propose.intents": "{}",
+    })
+    await turn("I like tea. Mail Cleo that I agree", {
+      model,
+      extra: {
+        routing: {
+          propose: async (_text, _signal, _memory, queue) => {
+            await queue.run("foreground", (client) =>
+              client.complete({
+                kind: "propose.intents",
+                system: "",
+                messages: [],
+              })
+            )
+            return { limited: true }
+          },
+        },
+      },
+    })
+    expect(model.requests.at(-1)).toMatchObject({
+      kind: "propose.intents",
+      onMac: true,
+    })
+  })
+
   test("is said to be kept even when the rest of the turn fails", async () => {
     const model = fakeModel({
       "ask.remember": picked(["I like tea"], true),
@@ -222,6 +274,27 @@ describe("what is not kept", () => {
     expect(result).not.toHaveProperty("remembered")
   })
 
+  test("one of two wishes", async () => {
+    const store = fakeStore()
+    const model = fakeModel({
+      "ask.remember": picked(["I like tea", "I like jam"]),
+    })
+    const { result } = await turn("I like tea. I like jam.", {
+      model,
+      store: {
+        ...store,
+        save: (text, from) =>
+          text === "I like jam"
+            ? Promise.reject(new Error("disk full"))
+            : store.save(text, from),
+      },
+    })
+    expect(result.remembered?.map(({ text }) => text)).toEqual(["I like tea"])
+    expect(result.answer).toBe(
+      "I’ll remember that. I haven’t saved the rest. You can add it in Memories (/?open=memories)."
+    )
+  })
+
   test("a wish past the limit", async () => {
     const model = fakeModel({ "ask.remember": picked(["I like tea"]) })
     const { result } = await turn("I like tea", {
@@ -241,6 +314,52 @@ describe("what is not kept", () => {
     expect(result.answer).toBe(
       "I haven’t saved that as a memory. You can add it in Memories (/?open=memories)."
     )
+  })
+
+  describe("because nobody saw it typed", () => {
+    const UNTYPED =
+      "I only remember what you type yourself. You can add it in Memories (/?open=memories)."
+    const untyped = (question: string, model: FakeModel) => {
+      const store = fakeStore()
+      return turn(question, {
+        model,
+        store,
+        extra: { memory: { known: () => ({ memories: store.list() }) } },
+      })
+    }
+
+    test("an outright request is answered by code", async () => {
+      const model = fakeModel({})
+      const { result, store } = await untyped("Remember that I like tea", model)
+      expect(result.answer).toBe(UNTYPED)
+      expect(store.writes).toEqual([])
+      expect(model.requests).toEqual([])
+    })
+
+    test("a question beside the request is answered too, on the Mac", async () => {
+      const model = fakeModel({
+        "ask.route": SEARCH,
+        "ask.answer": "It ends in May [M1].",
+      })
+      const { result } = await untyped(
+        "Remember that I like tea. When does the lease end?",
+        model
+      )
+      expect(result.answer).toBe(`It ends in May [M1].\n\n${UNTYPED}`)
+      expect(model.kinds()).toEqual(["ask.route", "ask.answer"])
+      expect(model.requests.every(({ onMac }) => onMac === true)).toBe(true)
+    })
+
+    test("a remark passes without a word", async () => {
+      const model = fakeModel({
+        "ask.route": { route: "chat", topic: "general" },
+        "ask.chat": "Nice.",
+      })
+      const { result, store } = await untyped("I like tea", model)
+      expect(result.answer).toBe("Nice.")
+      expect(model.kinds()).toEqual(["ask.route", "ask.chat"])
+      expect(store.writes).toEqual([])
+    })
   })
 
   test("is said beside the reason when the rest is refused", async () => {
@@ -516,10 +635,15 @@ describe("where memories go", () => {
       store,
       extra: { routing: { propose } },
     })
-    expect(propose).toHaveBeenCalledWith("Mail Cleo that I agree", undefined, {
-      known: expect.any(Function) as unknown,
-      onUsed: expect.any(Function) as unknown,
-    })
+    expect(propose).toHaveBeenCalledWith(
+      "Mail Cleo that I agree",
+      undefined,
+      {
+        known: expect.any(Function) as unknown,
+        onUsed: expect.any(Function) as unknown,
+      },
+      model.queue
+    )
   })
 })
 
@@ -587,7 +711,7 @@ describe("text that says it is the owner's wish", () => {
       "an earlier answer",
       "I like tea. When does the lease end?",
       () => ({
-        conversation: [
+        conversation: () => [
           {
             id: "t0",
             role: "assistant",

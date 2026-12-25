@@ -1,6 +1,7 @@
 import type { ProposalOutcome } from "../api/proposal-route"
 import { formatCount } from "./answer"
 import { CHAT_COVERAGE_LABEL } from "./chat"
+import type { InferenceQueue } from "../inference/queue"
 import type { PromptMemories } from "../memory/prompt"
 import type { AskProposer, AskResult } from "./types"
 
@@ -74,12 +75,14 @@ export function proposeAnswer(outcome: ProposalOutcome): {
 export async function proposeTurn(
   question: string,
   propose: AskProposer,
-  options: { signal?: AbortSignal; memory?: PromptMemories } = {}
+  options: {
+    queue: InferenceQueue
+    signal?: AbortSignal
+    memory?: PromptMemories
+  }
 ): Promise<AskResult> {
-  const { signal, memory } = options
-  const outcome = await (memory === undefined
-    ? propose(question, signal)
-    : propose(question, signal, memory))
+  const { queue, signal, memory } = options
+  const outcome = await propose(question, signal, memory, queue)
   const { status, answer, reason } = proposeAnswer(outcome)
   return {
     status,

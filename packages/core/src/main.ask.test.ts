@@ -4,10 +4,17 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CoreApi } from "./api/index"
 import { ingestBatch } from "./index/ingest"
+import type { InferenceQueue } from "./inference/queue"
 import { startStubModelServer } from "./inference/stub-server"
 import { fakeGate } from "./propose/propose.test-support"
 import type { StubModelServer, StubReply } from "./inference/stub-server"
-import { dataPlaneConfig, runDataPlane, serveDataPlane } from "./main"
+import type { InferenceRequest } from "./inference/types"
+import {
+  CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
+  dataPlaneConfig,
+  runDataPlane,
+  serveDataPlane,
+} from "./main"
 import type { DataPlane } from "./main"
 
 // The chat over the whole data plane: what a question waits for, what a stop leaves behind, and
@@ -28,10 +35,36 @@ let api: CoreApi
 /** What the plane's gate is asked to store, and what happens as it is asked. */
 let proposals: ReturnType<typeof fakeGate>["proposals"]
 let onProposal: () => Promise<void>
+/** Every request the queue sends on, and what happens before it is answered. */
+let requests: InferenceRequest[]
+let onRequest: (request: InferenceRequest) => Promise<unknown>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "eido-core-ask-"))
   onProposal = () => Promise.resolve()
+  requests = []
+  onRequest = () => Promise.resolve()
+})
+
+/** `queue` that lets the test see each request and act before its answer. */
+const watched = (queue: InferenceQueue): InferenceQueue => ({
+  run: (lane, job, options) =>
+    queue.run(
+      lane,
+      (client) =>
+        job({
+          complete: async (request, more) => {
+            requests.push(request)
+            await onRequest(request)
+            return client.complete(request, more)
+          },
+        }),
+      options
+    ),
+  runBatched: (...args) => queue.runBatched(...args),
+  get pending() {
+    return queue.pending
+  },
 })
 
 afterEach(async () => {
@@ -63,6 +96,7 @@ async function serve(
   plane = {
     ...running,
     freshen,
+    getInferenceQueue: async () => watched(await running.getInferenceQueue()),
     gate: {
       ...running.gate,
       propose: async (proposal) => {
@@ -322,7 +356,10 @@ describe("what the owner told eido", () => {
   it("is kept from the chat, said so, used for the next answer, and gone after Undo", async () => {
     await serve([kept(), CHAT, "Scattering.", CHAT, "Reflection, and more."])
     const saved: unknown = await (
-      await post("/ask", { question: `Remember that ${MEMORY}.` })
+      await post("/ask", {
+        question: `Remember that ${MEMORY}.`,
+        typed: true,
+      })
     ).json()
     expect(saved).toMatchObject({ remembered: [{ text: MEMORY }] })
     const [memory] = plane.memories?.list() ?? []
@@ -343,6 +380,132 @@ describe("what the owner told eido", () => {
     // The owner still reads what they wrote.
     expect(turns()?.[0]).toEqual(["user", `Remember that ${MEMORY}.`])
   }, 30_000)
+
+  it("is not saved from a question that nobody saw typed, streamed or not", async () => {
+    await serve([kept()])
+    const question = `Remember that ${MEMORY}.`
+    const said = "I only remember what you type yourself."
+    expect(await (await post("/ask", { question })).text()).toContain(said)
+    expect(await (await post("/ask", { question }, STREAM)).text()).toContain(
+      said
+    )
+    expect(plane.memories?.list()).toEqual([])
+    await (await post("/ask", { question, typed: true }, STREAM)).text()
+    expect(plane.memories?.list()).toHaveLength(1)
+  }, 30_000)
+
+  const SUMMARY = JSON.stringify({ summary: "They spoke of boats." })
+  /** A long thread whose first turn said the memory; its id. */
+  async function longThread(): Promise<string> {
+    const saved = await plane.memories?.save(MEMORY, {
+      origin: "chat",
+      turn: "old-0",
+    })
+    for (let n = 0; n < 18; n++)
+      await plane.conversation?.appendTurn("ask", {
+        id: `old-${String(n)}`,
+        role: n % 2 === 0 ? "user" : "assistant",
+        text: `${n === 0 || n === 16 ? MEMORY : String(n)} ${"boat ".repeat(60)}`,
+        at: new Date(Date.UTC(2030, 0, 1, 0, n)).toISOString(),
+        sources: [],
+      })
+    if (saved?.ok !== true) throw new Error("not kept")
+    await plane.memories?.used("old-16", [saved.memory.id])
+    return saved.memory.id
+  }
+  const sent = () => requests.map(({ kind, onMac }) => [kind, onMac])
+
+  it("keeps every request of a turn on this Mac once an earlier turn said it", async () => {
+    const propose = JSON.stringify({ route: "propose" })
+    const none = JSON.stringify({ result: "intents", intents: [] })
+    await serve([SUMMARY, propose, none])
+    await longThread()
+    await post("/ask", { question: "Add a to-do to buy milk" })
+    expect(sent()).toEqual([
+      ["conversation.compact", true],
+      ["ask.route", true],
+      ["propose.intents", true],
+    ])
+  }, 30_000)
+
+  it("proposes on this Mac when the request itself says something to keep", async () => {
+    const none = JSON.stringify({ result: "intents", intents: [] })
+    await serve([JSON.stringify({ route: "propose" }), none])
+    await post("/ask", {
+      question: "Remember that I like tea. Add a to-do to buy milk",
+    })
+    expect(sent()).toEqual([
+      ["ask.route", true],
+      ["propose.intents", true],
+    ])
+  }, 30_000)
+
+  it("keeps /compact and the idle summary of such a thread on this Mac, and no other", async () => {
+    const tick = vi.spyOn(globalThis, "setInterval")
+    await serve([SUMMARY])
+    const sweep = tick.mock.calls
+      .filter(([, ms]) => ms === CONVERSATION_DIGEST_SWEEP_INTERVAL_MS)
+      .at(-1)?.[0]
+    if (typeof sweep !== "function") throw new Error("missing digest timer")
+    await longThread()
+    await post("/ask", { question: "/compact" })
+    expect(sent()).toEqual([["conversation.compact", true]])
+
+    await plane.conversation?.appendTurn("other", {
+      id: "other-0",
+      role: "user",
+      text: "Why is the sky blue?",
+      at: "2030-01-01T00:00:00.000Z",
+      sources: [],
+    })
+    plane.db.exec("UPDATE conversations SET last_activity_at = '2020-01-01'")
+    requests = []
+    sweep()
+    const summedUp = (id: string) =>
+      plane.conversation?.getConversationDigest(id)?.parentRawFingerprint ===
+      plane.conversation?.fingerprint(id)
+    await vi.waitFor(
+      () => expect(["ask", "other"].filter(summedUp)).toHaveLength(2),
+      10_000
+    )
+    const about = (words: string) =>
+      requests
+        .filter(({ messages }) => JSON.stringify(messages).includes(words))
+        .map(({ onMac }) => onMac)
+    expect(new Set(about("boat"))).toEqual(new Set([true]))
+    expect(about("sky")).toEqual([undefined])
+  }, 30_000)
+
+  it.each([
+    // Summed up again, from the turns that remain.
+    ["conversation.compact", [SUMMARY, SUMMARY]],
+    ["ask.route", [SUMMARY]],
+  ])(
+    "is in no prompt built after it was deleted during %s, nor is what said it",
+    async (during, summaries) => {
+      await serve([...summaries, CHAT, "Because of scattering."])
+      const id = await longThread()
+      onRequest = async ({ kind }) => {
+        if (kind !== during || plane.memories?.list().length === 0) return
+        expect((await memories(`/${id}`, "DELETE")).status).toBe(204)
+      }
+      await post("/ask", { question: "Why is the sky blue?" })
+      const at = requests.findIndex(({ kind }) => kind === during)
+      expect(prompts()[at]).toContain(during === "ask.route" ? "sky" : MEMORY)
+      const after = prompts().slice(at + 1)
+      expect(after.length).toBeGreaterThan(0)
+      for (const prompt of after) {
+        expect(prompt).not.toContain(MEMORY)
+        // Written before the deletion, from the turn that said it.
+        if (during === "ask.route") expect(prompt).not.toContain("spoke of")
+      }
+      // Nor does a later question read this answer.
+      const last = plane.conversation?.getTurns("ask").at(-1)
+      expect(last?.text).toBe("Because of scattering.")
+      expect(plane.conversation?.turnsForModel("ask")).not.toContainEqual(last)
+    },
+    30_000
+  )
 
   it("shapes a spoken answer, and is never saved by voice", async () => {
     const plan = JSON.stringify({ terms: ["invoice"], wants: "find" })

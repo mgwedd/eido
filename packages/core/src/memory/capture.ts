@@ -2,7 +2,15 @@ import type { AskRemembered } from "@eido/schemas"
 import { DEFAULT_CHARS_PER_TOKEN, estimateTokens } from "../inference/budget"
 import type { InferenceRequest } from "../inference/types"
 import { meaningfulWords } from "./told"
-import type { Memory, MemoryRefusal, MemoryStore, Remember } from "./types"
+import type { MemoryText } from "./text"
+import type {
+  Captured,
+  Memory,
+  MemoryRefusal,
+  MemorySaved,
+  MemoryStore,
+  Remember,
+} from "./types"
 
 // Saves what the owner says in the chat about how they like things (ADR 0026). The local model
 // only points at a piece of the message. Code decides which part of it the owner typed, checks
@@ -10,9 +18,7 @@ import type { Memory, MemoryRefusal, MemoryStore, Remember } from "./types"
 // words, never the model's. Nothing else is shown to the model: no earlier turn, no search result
 // and nothing a connector delivered, so none of it can become a memory.
 
-/** A message longer than this may hold something pasted, so only its first paragraph counts. */
-const LONG_MESSAGE = 600
-/** One paragraph longer than this is more likely pasted than typed. */
+/** More than this is more likely pasted than typed. */
 const MAX_OWN_WORDS = 1200
 /** A quotation of more words than this is somebody else's text; a shorter one may be a wording. */
 const SHORT_QUOTE_WORDS = 4
@@ -23,87 +29,197 @@ const LISTED_TOKENS = 1200
 
 // ---- What the owner typed themselves ----
 
-/** The header line of a mail, or what a mail program writes above one that it quotes. */
-const MAIL_LINE =
-  /^[ \t>*]*(?:(?:from|to|cc|bcc|subject|date|sent|reply-to)\**[ \t]*:|on\b.{0,200}\bwrote:|[-_ ]*(?:begin )?forwarded message|[-_ ]*original message)/imu
-/** The same inside a line: a paste into a one-line box loses its line breaks. */
-const MAIL_INLINE =
-  /\b(?:From|To|Cc|Subject|Sent|Date|Reply-To):\s|-{2,}\s*(?:Forwarded|Original) [Mm]essage|\bBegin forwarded message\b/u
-/** A line that greets somebody else by name opens a letter. */
-const LETTER_START =
-  /^[ \t]*(?:[Dd]ear|[Hh]i|[Hh]ello|[Hh]ey|[Gg]ood (?:morning|afternoon|evening))[ \t]+(?!(?:[Ee]ido|there|again)\b)(?:[\p{L}'’.-]+(?:[ \t]+[\p{L}'’.-]+){0,3}[ \t]*[,!:]|\p{Lu}[\p{L}'’.-]+(?:[ \t]+\p{Lu}[\p{L}'’.-]+){0,2})[ \t]*$/mu
-/** "This mail: …", "Cleo wrote: …": what follows is not the owner's. */
-const INTRODUCES_PASTE =
-  /\b(?:this|these|following|below|e-?mail|mail|message|text|letter|note|thread|page|article|says|said|saying|wrote|writes|written|reads|asks|asked|replied|answered|summari[sz]e|translate)[ \t]*:/giu
-const LINE_ENDS_IN_COLON = /:[ \t]*(?:\n|$)/gu
-const KEEP_VERB =
-  "(?:remember|keep in mind|bear in mind|don['’]t forget|do not forget|make a note|note|memori[sz]e)"
-/** The owner asks for what follows to be kept, so the colon introduces their own words. */
-const KEEPS_WHAT_FOLLOWS = new RegExp(
-  `\\b${KEEP_VERB}(?:[ \\t]+(?:this|these|the following))?[ \\t]*:$`,
-  "iu"
-)
-
-/** Where text that is not the owner's begins, or the length of the message. */
-function pasteStart(message: string): number {
-  const starts = [MAIL_LINE, MAIL_INLINE].map((mark) => message.search(mark))
-  const letter = LETTER_START.exec(message)
-  if (letter !== null) starts.push(letter.index)
-  for (const mark of [INTRODUCES_PASTE, LINE_ENDS_IN_COLON])
-    for (const found of message.matchAll(mark)) {
-      const colon = found.index + found[0].indexOf(":") + 1
-      if (
-        !KEEPS_WHAT_FOLLOWS.test(message.slice(Math.max(0, colon - 60), colon))
-      )
-        starts.push(colon)
-    }
-  return Math.min(message.length, ...starts.filter((at) => at >= 0))
-}
-
-const words = (text: string): number => text.match(/\p{L}+/gu)?.length ?? 0
-
-/** `text` without its long quotations. One that never closes runs to the end. */
-const withoutQuotes = (text: string): string =>
-  text.replace(
-    /"[^"]*(?:"|$)|“[^”]*(?:”|$)|«[^»]*(?:»|$)|„[^“”]*(?:[“”]|$)/gu,
-    (quote) => (words(quote) > SHORT_QUOTE_WORDS ? "\n" : quote)
-  )
-
-const withoutMaterial = (message: string): string =>
-  withoutQuotes(
-    message
-      .slice(0, pasteStart(message))
-      .replace(/(```|~~~)[\s\S]*?(?:\1|$)/gu, "\n")
-      .replace(/`[^`\n]*`/gu, "\n")
-      // A quoted line, and the lines under it that a mail program wrapped.
-      .replace(/^[ \t]*[>|][^\n]*(?:\n(?![ \t]*\n)[^\n]+)*/gmu, "\n")
-      .replace(/^(?: {4}|\t)[^\n]*/gmu, "\n")
-  )
-
-/**
- * What the owner typed themselves, as lines of plain text. Quoted lines, code, long quotations and
- * everything from a mail header or a letter's greeting on are left out. A message that holds such
- * marks, or is long, counts only up to its first blank line. In doubt it keeps less.
- */
-export function ownWords(message: string): string {
-  const whole = message.normalize("NFC").replace(/\r\n?/gu, "\n").trim()
-  const marked = withoutMaterial(whole) !== whole
-  const [first = ""] = whole.split(/\n[ \t]*\n/u, 1)
-  const text = (
-    marked || whole.length > LONG_MESSAGE ? withoutMaterial(first) : whole
-  )
-    .replace(/[^\S\n]+/gu, " ")
-    .replace(/ ?\n[ \n]*/gu, "\n")
-    .trim()
-  return text.length > MAX_OWN_WORDS ? "" : text
-}
-
-// ---- Whether a message is worth a model call ----
-
 interface Span {
   start: number
   end: number
 }
+
+const KEEP_VERB =
+  "(?:remember|keep in mind|bear in mind|don['’]t forget|do not forget|make a note|note|memori[sz]e)"
+/** Words before a statement that are not part of it. */
+const LEAD = `(?:(?:hey|hi|hello|ok|okay|please|eido|also|and|so|but|oh|btw|by the way|fyi|just|thanks|thank you|can you|could you|would you|will you|i want you to|i need you to|i['’]d like you to|you should)\\b[\\s,:.!–—-]*|(?:no|nope|yes|actually|well|right)[ ]*[,.!:–—-]+\\s*|(?:actually)\\s+)*`
+
+const SEGMENTER = new Intl.Segmenter("en", { granularity: "word" })
+/** The words of a text, also in a language that puts no spaces between them. */
+const words = (text: string): number =>
+  [...SEGMENTER.segment(text.replace(/[^\p{L}\p{M}]+/gu, " "))].filter(
+    ({ isWordLike }) => isWordLike === true
+  ).length
+
+/** Every quotation mark, what is used as one, and two signs typed for one. */
+const QUOTE_MARK =
+  /''|’’|‘‘|``|´´|,,|<<|>>|[\p{Quotation_Mark}`´ʹʺʻʼʽˮ′-‷❛-❠❮❯《》\u{1F676}-\u{1F678}]/gu
+const APOSTROPHE = /^['’‘ʼʹ′´＇]$/u
+/** What closes a quotation that these open. One that any other mark opens is never kept. */
+const CLOSES: Readonly<Record<string, string>> = {
+  '"': '"',
+  "“": "”",
+  "”": "”",
+  "„": "“”",
+  "«": "»",
+  "»": "«",
+  "'": "'",
+  "‘": "’",
+  "’": "’",
+  "‚": "‘’",
+  "‹": "›",
+  "「": "」",
+  "『": "』",
+  "`": "`",
+}
+
+const isLetter = (char: string | undefined): boolean =>
+  char !== undefined && /[\p{L}\p{N}]/u.test(char)
+
+/**
+ * The short quotations of `text`, with their marks, and the first mark of one that is no such: it
+ * is long, holds another or never closes.
+ */
+function quotationsOf(text: string): { short: Span[]; other?: Span } {
+  const marks = [...text.matchAll(QUOTE_MARK)]
+    .map(({ index, 0: mark }) => ({
+      mark,
+      start: index,
+      end: index + mark.length,
+    }))
+    .filter(
+      ({ mark, start, end }) =>
+        !(
+          APOSTROPHE.test(mark) &&
+          isLetter(text[start - 1]) &&
+          isLetter(text[end])
+        )
+    )
+  const short: Span[] = []
+  for (let at = 0; at < marks.length; at += 2) {
+    const open = marks[at]
+    const close = marks[at + 1]
+    if (open === undefined) break
+    const inside = text.slice(open.end, close?.start)
+    // A straight mark says not which end it is, but the spaces around it do.
+    if (
+      close === undefined ||
+      CLOSES[open.mark]?.includes(close.mark) !== true ||
+      (open.mark === close.mark && inside !== inside.trim()) ||
+      inside.includes("\n") ||
+      isLetter(text[open.start - 1]) ||
+      isLetter(text[close.end]) ||
+      words(inside) > SHORT_QUOTE_WORDS
+    )
+      return { short, other: open }
+    short.push({ start: open.start, end: close.end })
+  }
+  return { short }
+}
+
+/** The colon of any script, and what looks like one. */
+const COLON =
+  /[:\u02D0\u02F8\u0589\u05C3\u1365\u1366\u1804\u205A\u2236\uA789\uFE13\uFE30\uFE55\uFF1A]/gu
+/** ":)" ends what was said and introduces nothing. */
+const FACE = /^:['’-]?[()](?=\s|$)/u
+/** The owner asks for what follows to be kept. "Note:" alone heads anybody's text. */
+const KEEPS_WHAT_FOLLOWS = new RegExp(
+  `^${LEAD}(?!note$)${KEEP_VERB}(?:\\s+(?:this|that|these|the following))?$`,
+  "iu"
+)
+
+/** Where the first colon that may introduce somebody else's text ends what the owner typed. */
+function colonEnd(text: string): number {
+  for (const { index } of text.matchAll(COLON)) {
+    const before = text.slice(0, index)
+    if (/\p{Nd}$/u.test(before) && /^\p{Nd}/u.test(text.slice(index + 1)))
+      continue
+    const said = sentencesOf(before).at(-1)
+    if (
+      said !== undefined &&
+      KEEPS_WHAT_FOLLOWS.test(before.slice(said.start).trimEnd())
+    )
+      continue
+    return FACE.test(text.slice(index)) ? index : index + 1
+  }
+  return text.length
+}
+
+/** What nobody sees at the start of a line. */
+const INDENT = /^[\s\p{DI}\u2800]*/u
+/** ">", "|" and whatever looks like them, also behind a name's letters, and "--". Not an emoji. */
+const QUOTED_LINE =
+  /^(?:\p{L}{0,4}[>|＞﹥｜]|[ǀǁ∥‖]|--|(?![\p{Sc}+)\p{Emoji_Presentation}]|.\uFE0F)[\p{S}\p{Pe}\p{Pf}])/u
+/** What a mail program or a page puts between two texts. */
+const RULE = /([-_=*~#–—―─])\1{2,}/u
+/** A line that greets somebody else by name opens a letter. */
+const LETTER_START =
+  /^[ \t]*(?:[Dd]ear|[Hh]i|[Hh]ello|[Hh]ey|[Gg]ood (?:morning|afternoon|evening))[ \t]+(?!(?:[Ee]ido|there|again)\b)(?:[\p{L}'’.-]+(?:[ \t]+[\p{L}'’.-]+){0,3}[ \t]*[,!]|\p{Lu}[\p{L}'’.-]+(?:[ \t]+\p{Lu}[\p{L}'’.-]+){0,2})[ \t]*$/u
+
+/** In any language: a few words and a comma alone on a line, and not to eido. */
+const isSalutation = (line: string): boolean =>
+  /[,،、，]$/u.test(line) &&
+  words(line) <= 4 &&
+  !/\beido\b/iu.test(line) &&
+  !isCue(line)
+
+/** Where the first line stands that is empty, indented, quoted, or opens a letter. */
+function lineEnd(text: string): number {
+  let start = 0
+  for (const line of text.split("\n")) {
+    const lead = INDENT.exec(line)?.[0] ?? ""
+    const said = line.slice(lead.length)
+    if (
+      (lead !== "" && lead !== " ") ||
+      said === "" ||
+      QUOTED_LINE.test(said) ||
+      LETTER_START.test(line) ||
+      isSalutation(said.trimEnd())
+    )
+      return start
+    start += line.length + 1
+  }
+  return text.length
+}
+
+interface Typed {
+  /** One line for each line of the message. */
+  own: string
+  /** Whether the message says anything after them. */
+  more: boolean
+}
+
+/**
+ * What the owner typed themselves. It ends for good where somebody else's text may begin: at a
+ * quotation of more than a few words, at a colon, but for one after their own "remember this", and
+ * at a line that is empty, quoted or indented. The marks alone decide, in any language. The mark
+ * that ends it stays, so a statement that runs into it is seen to be unfinished.
+ */
+function typedPart(message: string): Typed {
+  const whole = message
+    .normalize("NFC")
+    .replace(/\r\n?|[\v\f\u0085\u2028\u2029]/gu, "\n")
+    .replace(/^\s*\n/u, "")
+    .trimEnd()
+  // One past the limit is enough to see that a text goes over it.
+  const head = whole.slice(0, MAX_OWN_WORDS + 1)
+  const rule = head.search(RULE)
+  const end = Math.min(
+    lineEnd(head),
+    rule === -1 ? head.length : rule,
+    quotationsOf(head).other?.end ?? head.length,
+    colonEnd(head)
+  )
+  if (end > MAX_OWN_WORDS) return { own: "", more: true }
+  return {
+    own: head
+      .slice(0, end)
+      .replace(/[^\S\n]+/gu, " ")
+      .replace(/ ?\n ?/gu, "\n")
+      .trim(),
+    more: /[\p{L}\p{N}]/u.test(whole.slice(end)),
+  }
+}
+
+/** The owner's own words of a message, and nothing that they may have pasted or quoted. */
+export const ownWords = (message: string): string => typedPart(message).own
+
+// ---- Whether a message is worth a model call ----
 
 const ABBREVIATION =
   /(?:^|[\s(])(?:[ap]\.m|e\.g|i\.e|etc|vs|approx|mr|mrs|ms|dr|st)$/iu
@@ -126,8 +242,6 @@ function sentencesOf(text: string): Span[] {
   return spans
 }
 
-/** Words before a statement that are not part of it. */
-const LEAD = `(?:(?:hey|hi|hello|ok|okay|please|eido|also|and|so|but|oh|btw|by the way|fyi|just|thanks|thank you|can you|could you|would you|will you|i want you to|i need you to|i['’]d like you to|you should)\\b[\\s,:.!–—-]*|(?:no|nope|yes|actually|well|right)[ ]*[,.!:–—-]+\\s*|(?:actually)\\s+)*`
 const POLITE = /\b(?:can|could|would|will) you\b/iu
 const KEEP = new RegExp(
   `^${LEAD}${KEEP_VERB}(?:\\s+(?:that|this|the following)\\b(?!\\s+(?:e-?mail|mail|message|text|invoice|file|document|meeting|call|time|day|one|person|guy|place)\\b)|\\s*[:,–—-]|(?=\\s+(?:i|i['’]m|i['’]ve|i['’]d|my|we|our|not|never|always|no)\\b))`,
@@ -182,9 +296,10 @@ const CUES: readonly RegExp[] = [
   String.raw`^(?:no|nope|actually|wrong|that['’]s wrong)[\s,.!–—-]+(?:i|i['’]m|my|it['’]s|it is|make it|call|use|not|we)\b`,
 ].map((cue) => new RegExp(cue, "iu"))
 
+const hasCue = (text: string): boolean => CUES.some((cue) => cue.test(text))
+
 const isCue = (sentence: string): boolean =>
-  !isQuestion(sentence) &&
-  (KEEP.test(sentence) || CUES.some((cue) => cue.test(sentence)))
+  !isQuestion(sentence) && (KEEP.test(sentence) || hasCue(sentence))
 
 /** Whether the owner's own words ask outright for something to be kept ("remember that …"). */
 export const asksToRemember = (message: string): boolean => {
@@ -221,44 +336,47 @@ const OWNER_REPORTS =
 const QUALIFIES =
   /^[\s,;–—-]*(?:but|unless|except|apart from|if|when|whenever|only|not|or|until|while|as long as|before|after)\b/iu
 
-/** Whether a quotation is open at the end of `before`. */
-const insideQuote = (before: string): boolean =>
-  (before.match(/"/gu)?.length ?? 0) % 2 === 1 ||
-  before.lastIndexOf("“") > before.lastIndexOf("”") ||
-  before.lastIndexOf("«") > before.lastIndexOf("»")
-
-const isLetter = (char: string | undefined): boolean =>
-  char !== undefined && /[\p{L}\p{N}]/u.test(char)
-
 /** The statement at `at` in the owner's words, or undefined when the piece is not a whole one. */
 function statementAt(own: string, at: Span): Span | undefined {
   if (isLetter(own[at.start - 1]) || isLetter(own[at.end])) return undefined
+  const { short } = quotationsOf(own)
+  if (short.some(({ start, end }) => start < at.start && at.start < end))
+    return undefined
+  // One that ends in a quotation has all of it.
+  const quote = short.find(({ start, end }) => start < at.end && at.end < end)
+  if (quote !== undefined && words(own.slice(at.end, quote.end)) > 0)
+    return undefined
+  const said = quote?.end ?? at.end
+
   const sentences = sentencesOf(own)
   const first = sentences.find(({ end }) => at.start < end)
-  const last = sentences.find(({ end }) => at.end <= end)
+  const last = sentences.find(({ end }) => said <= end)
   if (first === undefined || last === undefined) return undefined
   if (isQuestion(own.slice(first.start, first.end))) return undefined
-
   const lead = (from: number, to: number): number =>
     from + (LEAD_IN.exec(own.slice(from, to))?.[0].length ?? 0)
   const opens = Math.min(lead(first.start, first.end), first.end)
   const before = own.slice(opens, at.start)
-  if (insideQuote(own.slice(first.start, at.start))) return undefined
   if (REPORTED.test(before) && !OWNER_REPORTS.test(before)) return undefined
   let start = at.start
-  if (before.trim() !== "") {
+  if (words(before) > 0) {
     if (CONDITION.test(before)) start = opens
     // Cut in the middle, "I never approve this" could be kept as "approve this".
-    else if (!/(?:[,;:(–—]|\s(?:and|but|so|because|also))\s*$/iu.test(before))
+    else if (!/(?:[,;(–—]|\s(?:and|but|so|because|also))\s*$/iu.test(before))
       return undefined
+    // After another wish of the owner's a new one starts. Anything else may say whose words
+    // these are, in whatever language, so it stays with them.
+    else if (!hasCue(before)) start = opens
   }
   start = lead(start, last.end)
 
-  let end = at.end
-  const after = own.slice(at.end, last.end)
+  let end = said
+  const after = own.slice(said, last.end)
+  // "…, she wrote" says whose words they are.
+  if (/^\s*[,;–—-]/u.test(after) && REPORTED.test(after)) return undefined
   if (QUALIFIES.test(after)) end = last.end
   else if (
-    !/^(?:\s*$|\s*[,;:.!?)–—"”]|\s+(?:and|so|because|please|thanks|thank you)\b)/iu.test(
+    !/^(?:\s*$|\s*[,;.!?)–—]|\s+(?:and|so|because|please|thanks|thank you)\b)/iu.test(
       after
     )
   )
@@ -277,7 +395,7 @@ function findStatement(own: string, piece: string): Span | undefined {
   const text = folded(own)
   const wanted = folded(piece.normalize("NFC"))
     .replace(/\s+/gu, " ")
-    .replace(/^[\s"]+|[\s".,;:!]+$/gu, "")
+    .replace(/^[\s"•–—-]+|[\s".,;:!]+$/gu, "")
   if (wanted === "") return undefined
   for (
     let start = text.indexOf(wanted);
@@ -414,45 +532,42 @@ export interface RememberDeps {
   store: Pick<MemoryStore, "list" | "save" | "change">
   /** The id of the owner's stored chat turn, so that forgetting reaches it. */
   turn?: string
-  /** `memoryText` of `memory/text.ts`: the words as a memory, or why they cannot be one. */
-  memoryText: (
-    raw: string
-  ) => { ok: true; text: string } | { ok: false; reason: "secret" | "unusable" }
+  /**
+   * `memoryText` of `memory/text.ts`: the words as a memory, or why they cannot be one. A secret
+   * is named first, whatever else is wrong with them.
+   */
+  memoryText: (raw: string) => MemoryText
   /** The turn's stop signal: a stopped turn saves nothing. */
   signal?: AbortSignal
 }
 
-/** Shorter than any limit on a memory's length. */
-const PIECE = 200
+const isSecret = (
+  text: string,
+  memoryText: RememberDeps["memoryText"]
+): boolean => {
+  const checked = memoryText(text)
+  return !checked.ok && checked.reason === "secret"
+}
 
 /** `own` without the sentences that hold a secret, so that none is ever put in a prompt. */
 function withoutSecrets(
   own: string,
   memoryText: RememberDeps["memoryText"]
 ): { own: string; refused: boolean } {
-  // Words too long for a memory are refused for that first, so a long text is looked at in pieces
-  // that overlap.
-  const isSecret = (text: string): boolean => {
-    for (let at = 0; at === 0 || at < text.length; at += PIECE / 2) {
-      const checked = memoryText(text.slice(at, at + PIECE))
-      if (!checked.ok && checked.reason === "secret") return true
-    }
-    return false
-  }
+  const holds = (text: string): boolean => isSecret(text, memoryText)
   const sentences = sentencesOf(own).map(({ start, end }) =>
     own.slice(start, end).trim()
   )
   // A secret may be split over sentences: "my PIN: remember it. 4821".
-  const open = sentences.filter((sentence) => !isSecret(sentence))
+  const open = sentences.filter((sentence) => !holds(sentence))
   const left = open.join("\n")
-  const clean = left !== "" && isSecret(left) ? "" : left
+  const clean = left !== "" && holds(left) ? "" : left
   if (open.length === sentences.length && clean !== "")
     return { own, refused: false }
   return {
     own: clean,
     refused: sentences.some(
-      (sentence) =>
-        isKeepRequest(sentence) && (clean === "" || isSecret(sentence))
+      (sentence) => isKeepRequest(sentence) && (clean === "" || holds(sentence))
     ),
   }
 }
@@ -472,6 +587,26 @@ function besides(own: string, spans: readonly Span[]): string {
     .join("\n")
 }
 
+/** Something to do, said as "remember": the turn goes on with it. */
+const TO_DO = /\b(?:have to|has to|need to|needs to|got to|must|should)\b/iu
+
+/**
+ * What an outright request comes to in a message that nobody saw being typed: nothing is saved,
+ * and the owner hears why.
+ */
+export function askedUntyped(message: string): Captured | undefined {
+  const { own, more } = typedPart(message)
+  const asked = sentencesOf(own).filter(({ start, end }) =>
+    isKeepRequest(own.slice(start, end))
+  )
+  if (asked.length === 0) return undefined
+  return {
+    remembered: [],
+    refused: "untyped",
+    only: !more && besides(own, asked) === "" && !TO_DO.test(own),
+  }
+}
+
 /**
  * `Remember` for one turn. A message without a cue costs no model call. When the model is away or
  * its reply is unusable nothing is saved and the turn goes on; only an outright "remember that"
@@ -480,7 +615,7 @@ function besides(own: string, spans: readonly Span[]): string {
 export function createRemember(deps: RememberDeps): Remember {
   const { store, memoryText, signal } = deps
   return async (message, queue) => {
-    const typed = ownWords(message)
+    const { own: typed, more } = typedPart(message)
     if (!sentencesOf(typed).some((s) => isCue(typed.slice(s.start, s.end))))
       return undefined
     const { own, refused: secret } = withoutSecrets(typed, memoryText)
@@ -488,26 +623,23 @@ export function createRemember(deps: RememberDeps): Remember {
     const asked = sentences.filter((s) =>
       isKeepRequest(own.slice(s.start, s.end))
     )
-    // Something was pasted, quoted or held back, so there is more to the message than this.
-    const cutShort =
-      typed.replace(/\s+/gu, " ") !==
-      message.normalize("NFC").replace(/\s+/gu, " ").trim()
-
     if (!sentences.some((s) => isCue(own.slice(s.start, s.end))))
       return secret
         ? {
             remembered: [],
             refused: "secret",
-            only: !cutShort && besides(own, []) === "",
+            only: !more && besides(own, []) === "",
           }
         : undefined
 
-    const memories = listed(store.list(), own)
+    let memories: Memory[] = []
     let picked: Picked | undefined
     try {
-      const reply = await queue.run("foreground", (client) =>
-        client.complete(rememberRequest(own, memories))
-      )
+      const reply = await queue.run("foreground", (client) => {
+        // Now, and not before the wait: one may have been deleted meanwhile.
+        memories = listed(store.list(), own)
+        return client.complete(rememberRequest(own, memories))
+      })
       picked = parsePicked(reply.text)
     } catch {
       // The rest of the turn meets the same model and says what is wrong with it.
@@ -537,13 +669,20 @@ export function createRemember(deps: RememberDeps): Remember {
       const old =
         item.replaces === null ? undefined : memories[item.replaces - 1]
       const from = deps.turn === undefined ? {} : { turn: deps.turn }
-      const saved =
-        (old !== undefined &&
-        !changed.has(old.id) &&
-        sharesWord(old.text, words.text)
-          ? await store.change(old.id, words.text, from)
-          : undefined) ??
-        (await store.save(words.text, { origin: "chat", ...from }))
+      let saved: MemorySaved
+      try {
+        saved =
+          (old !== undefined &&
+          !changed.has(old.id) &&
+          sharesWord(old.text, words.text)
+            ? await store.change(old.id, words.text, from)
+            : undefined) ??
+          (await store.save(words.text, { origin: "chat", ...from }))
+      } catch {
+        // What was kept before it stands, and the owner has to hear of both.
+        refused ??= "unusable"
+        continue
+      }
       if (!saved.ok) {
         refused ??= saved.reason
         continue
@@ -570,7 +709,8 @@ export function createRemember(deps: RememberDeps): Remember {
           ({ start, end }) => sentence.start < end && start < sentence.end
         )
     )
-    if (missed.length > 0) refused ??= "unusable"
+    if (missed.length > 0)
+      refused ??= isSecret(message, memoryText) ? "secret" : "unusable"
     if (remembered.length === 0 && refused === undefined && !known)
       return undefined
     const rest = besides(own, [...kept, ...missed])
@@ -583,7 +723,7 @@ export function createRemember(deps: RememberDeps): Remember {
       remembered,
       ...(refused === undefined ? {} : { refused }),
       only:
-        !cutShort &&
+        !more &&
         (rest === ""
           ? picked === undefined || missed.length === 0 || !asksMore
           : !restAsks && !asksMore),

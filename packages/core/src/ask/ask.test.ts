@@ -275,7 +275,7 @@ describe("refusals", () => {
       "invoice?",
       deps(model.queue, {
         budgetTokens: 1000,
-        conversation: [
+        conversation: () => [
           {
             id: "prior",
             role: "user",
@@ -304,7 +304,7 @@ describe("refusals", () => {
     const result = await ask(
       "What about the invoice?",
       deps(model.queue, {
-        conversation: [
+        conversation: () => [
           {
             id: "prior",
             role: "user",
@@ -554,7 +554,7 @@ describe("focused and broad requests", () => {
       deps(model.queue, {
         budgetTokens,
         searchLimit: 40,
-        conversation: [
+        conversation: () => [
           {
             id: "prior",
             role: "user",

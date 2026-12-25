@@ -14,7 +14,13 @@ const REFUSED = {
   full: "My memories are full. You can delete some in Memories (/?open=memories).",
   unusable:
     "I haven’t saved that as a memory. You can add it in Memories (/?open=memories).",
+  untyped:
+    "I only remember what you type yourself. You can add it in Memories (/?open=memories).",
 } as const satisfies Record<NonNullable<Captured["refused"]>, string>
+
+/** For `unusable` beside what was kept. */
+const REST_REFUSED =
+  "I haven’t saved the rest. You can add it in Memories (/?open=memories)."
 
 const RULE_HINT =
   "A memory can’t change who sees or does what, but a rule can: Who gets what (/?open=access)."
@@ -54,7 +60,12 @@ function captureNote({ remembered, refused }: Captured): string {
         ? "I’ve changed what I remember."
         : "I’ll remember that."
     )
-  if (refused !== undefined) said.push(REFUSED[refused])
+  if (refused !== undefined)
+    said.push(
+      refused === "unusable" && remembered.length > 0
+        ? REST_REFUSED
+        : REFUSED[refused]
+    )
   if (said.length === 0) said.push("I already remember that.")
   if (remembered.some(({ suggestsRule }) => suggestsRule)) said.push(RULE_HINT)
   return said.join(" ")

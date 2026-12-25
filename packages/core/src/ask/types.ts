@@ -44,7 +44,10 @@ export type AskResult = CoreApiAskResponse
  * drops it for the assistant role and for anything run for a reader outside the Mac.
  */
 export interface AskMemory extends PromptMemories {
-  /** Saves what this message says (`createRemember`). Unset, nothing is ever saved. */
+  /**
+   * Saves what this message says (`createRemember`). Unset, nothing is ever saved: nobody saw the
+   * message being typed.
+   */
   remember?: Remember
   /**
    * Set by `voiceTurn` alone. The owner speaks: a read-only turn of theirs runs as the assistant
@@ -71,12 +74,14 @@ export type AskChatHandler = (
 
 /**
  * Proposes intents for the owner's request text (`createProposer`, with no picks), until `signal`
- * aborts. `memory` is what a draft may be shaped by (`ProposeDeps.memory`).
+ * aborts. `memory` is what a draft may be shaped by (`ProposeDeps.memory`), and `queue` the turn's
+ * own, which keeps the proposer's calls on this Mac when the turn must stay there.
  */
 export type AskProposer = (
   text: string,
-  signal?: AbortSignal,
-  memory?: PromptMemories
+  signal: AbortSignal | undefined,
+  memory: PromptMemories | undefined,
+  queue: InferenceQueue
 ) => Promise<ProposalOutcome>
 
 /** What the router sees of the conversation so far; both parts are optional context. */
@@ -107,9 +112,10 @@ export interface AskRoutingDeps {
   /**
    * The conversation so far, for the router only (#1293): recent raw turns and the stored digest.
    * It goes into the local `ask.route` call and nowhere else; the plan step never sees it, so
-   * when a signed assignment sends `ask.plan` to a bucket no prior turn leaves the Mac.
+   * when a signed assignment sends `ask.plan` to a bucket no prior turn leaves the Mac. Read when
+   * the prompt is built, since the owner may have a turn left out meanwhile.
    */
-  history?: RouteHistory
+  history?: () => RouteHistory
 }
 
 /** One open document as the model may read it for a reader outside the Mac (ADR 0023). */
@@ -157,8 +163,11 @@ export interface AskDeps {
    * raw passages. Unset, a broad question reads whole members as before.
    */
   digest?: Pick<DigestService, "getDigest">
-  /** Compacted turns from this Ask conversation, included to resolve follow-up questions. */
-  conversation?: readonly Turn[]
+  /**
+   * Compacted turns from this Ask conversation, included to resolve follow-up questions. Read when
+   * a prompt is built, since the owner may have a turn left out meanwhile.
+   */
+  conversation?: () => readonly Turn[]
   /** Maps a document source to its stable tag in this conversation. */
   allocateSourceTag?: (sourceRef: string) => Promise<string>
   /** Configured note root IDs that local notes search and coverage check (default `["notes"]`). */

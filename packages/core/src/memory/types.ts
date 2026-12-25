@@ -60,8 +60,11 @@ export interface KnownMemories {
 /** What saving from one message came to. */
 export interface Captured {
   remembered: AskRemembered[]
-  /** Words the owner asked eido to keep that it does not, and why. */
-  refused?: MemoryRefusal
+  /**
+   * Words the owner asked eido to keep that it does not, and why. `untyped`: nobody saw the
+   * question being typed.
+   */
+  refused?: MemoryRefusal | "untyped"
   /** The message asks for nothing else, so the turn ends with saying what was kept. */
   only: boolean
 }
