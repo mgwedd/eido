@@ -32,6 +32,7 @@ import { useNotPaid } from "@/hooks/use-looks-paid"
 import { useNow } from "@/hooks/use-now"
 import { useQueueChange } from "@/hooks/use-queue-change"
 import { useRead } from "@/hooks/use-read"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { loadConnectors } from "@/lib/connectors"
 import { notRunSummary } from "@/lib/exec-outcome"
@@ -60,8 +61,17 @@ import {
   weekdayOf,
 } from "@/lib/today-events"
 import { loadNeedsYou, type NeedsYou } from "@/lib/today-needs"
+import {
+  loadRoutineNeeds,
+  stoppedChip,
+  suggestedChip,
+  type RoutineNeeds,
+} from "@/lib/today-routines"
 
 export type NeedsYouState = { status: "loading" } | NeedsYou
+export type RoutineNeedsState =
+  | { status: "loading" | "error" | "offline" }
+  | ({ status: "ready" } & RoutineNeeds)
 
 /** The business the owner picked last, kept on this device. */
 function useEntityFilter(asked: string | undefined) {
@@ -110,12 +120,14 @@ function Chip({
 /** What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing. */
 export function DayChips({
   needs,
+  routines,
   due,
   connectors,
   now,
   day,
 }: {
   needs: NeedsYouState
+  routines: RoutineNeedsState
   due: DueSoonState
   connectors: ConnectorsState
   now: Date
@@ -132,8 +144,14 @@ export function DayChips({
       ? stoppedConnections(connectors.connectors, now)
       : []
   const [first] = stopped
+  const [routineStopped, suggested] =
+    routines.status === "ready"
+      ? [stoppedChip(routines.stopped), suggestedChip(routines.suggested)]
+      : []
   if (
     waiting + notRun.length === 0 &&
+    routineStopped === undefined &&
+    suggested === undefined &&
     bill === undefined &&
     first === undefined
   )
@@ -145,6 +163,11 @@ export function DayChips({
           {notRunSummary(notRun).title}
         </Chip>
       ) : null}
+      {routineStopped === undefined ? null : (
+        <Chip href={routineStopped.href} icon={<Dot mark="stopped" />}>
+          {routineStopped.text}
+        </Chip>
+      )}
       {first === undefined ? null : (
         <Chip
           href={stopped.length === 1 ? first.href : thingHref("connections")}
@@ -161,6 +184,11 @@ export function DayChips({
           you
         </Chip>
       ) : null}
+      {suggested === undefined ? null : (
+        <Chip href={suggested.href} icon={<Dot mark="waits" />}>
+          {suggested.text}
+        </Chip>
+      )}
       {bill === undefined ? null : (
         <Chip
           href={thingHref("bills", { obligation: String(bill.id) })}
@@ -173,16 +201,24 @@ export function DayChips({
   )
 }
 
-/** What waits for approval, oldest first, after the changes that did not go through. */
+/**
+ * What waits for approval, oldest first, after the changes and the routines that did not go through,
+ * then the routines an assistant suggested.
+ */
 export function NeedsYouSection({
   state,
+  routines,
   now,
   onRetry,
+  onRetryRoutines,
   todos = NO_TODOS,
 }: {
   state: NeedsYouState
+  /** Read apart, so that what waits for approval never waits for it. */
+  routines: RoutineNeedsState
   now: Date
   onRetry: () => void
+  onRetryRoutines: () => void
   /** What Things calls the to-dos proposals name by id. */
   todos?: ThingsTodos
 }) {
@@ -191,11 +227,19 @@ export function NeedsYouSection({
   const waiting = state.status === "ready" ? state.waiting : 0
   const hidden = waiting - shown.length
   const notRun = state.status === "ready" ? state.notRun : []
+  const { stopped, suggested } =
+    routines.status === "ready" ? routines : { stopped: [], suggested: [] }
   // All the changes that did not go through are one stop, so they count once.
-  const total = waiting + (notRun !== null && notRun.length > 0 ? 1 : 0)
+  const total =
+    waiting +
+    (notRun !== null && notRun.length > 0 ? 1 : 0) +
+    stopped.length +
+    suggested.length
+  const loading =
+    state.status === "loading" || (total === 0 && routines.status === "loading")
   return (
     <DaySection title="Needs you">
-      {state.status === "loading" ? (
+      {loading ? (
         <>
           <p role="status" className="sr-only">
             Loading what needs you…
@@ -206,12 +250,15 @@ export function NeedsYouSection({
       {state.status === "error" ? (
         <ReadProblem text="Couldn't load what needs you." onRetry={onRetry} />
       ) : null}
-      {state.status === "ready" && total === 0 && notRun !== null ? (
+      {state.status === "ready" &&
+      routines.status === "ready" &&
+      total === 0 &&
+      notRun !== null ? (
         <p role="status" className="text-sm text-muted-foreground">
           Nothing waiting for you.
         </p>
       ) : null}
-      {total > 0 ? (
+      {!loading && total > 0 ? (
         <>
           <p role="status" className="sr-only">
             {needsYouSummary(total)}
@@ -226,12 +273,32 @@ export function NeedsYouSection({
                 />
               </li>
             ) : null}
+            {stopped.map(({ name, detail, href }) => (
+              <li key={href}>
+                <OpenRow
+                  href={href}
+                  mark="stopped"
+                  title={name}
+                  detail={detail}
+                />
+              </li>
+            ))}
             {shown.map((intent) => (
               <li key={intent.id}>
                 <OpenRow
                   href={thingHref("waiting", { intent: intent.id })}
                   mark="waits"
                   {...pendingLabel(intent, now, todos)}
+                />
+              </li>
+            ))}
+            {suggested.map(({ name, detail, href }) => (
+              <li key={href}>
+                <OpenRow
+                  href={href}
+                  mark="waits"
+                  title={name}
+                  detail={detail}
                 />
               </li>
             ))}
@@ -250,6 +317,12 @@ export function NeedsYouSection({
         <ReadProblem
           text="Couldn't check whether your changes went through."
           onRetry={onRetry}
+        />
+      ) : null}
+      {routines.status === "error" || routines.status === "offline" ? (
+        <ReadProblem
+          text="Couldn't check your routines."
+          onRetry={onRetryRoutines}
         />
       ) : null}
     </DaySection>
@@ -273,6 +346,7 @@ export function TodayView({
 }) {
   const now = useNow()
   const needs = useRead(loadNeedsYou)
+  const routines = useRead(loadRoutineNeeds)
   const events = useRead(loadTodayEvents)
   const brief = useRead(loadLatestBrief)
   const due = useRead(loadDuePage)
@@ -281,6 +355,7 @@ export function TodayView({
   const intents = needs.state.status === "ready" ? needs.state.intents : NONE
   const todos = useThingsTodos(size === "full" ? intents : NONE)
   useQueueChange(needs.refresh)
+  useSettingsChanged(routines.refresh)
 
   // The day is the owner's, by their profile: abroad, this device can be a day ahead of it.
   const ownersDay = due.state.status === "ready" ? due.state.today : undefined
@@ -295,6 +370,7 @@ export function TodayView({
     const parts = [
       { read: events, name: "your events" },
       { read: needs, name: "what waits for you" },
+      { read: routines, name: "your routines" },
       { read: brief, name: "the morning brief" },
       { read: due, name: "what is due" },
       { read: connectors, name: "your connections" },
@@ -321,6 +397,7 @@ export function TodayView({
         )}
         <DayChips
           needs={needs.state}
+          routines={routines.state}
           due={due.state}
           connectors={connectors.state}
           now={now}
@@ -359,8 +436,10 @@ export function TodayView({
           />
           <NeedsYouSection
             state={needs.state}
+            routines={routines.state}
             now={now}
             onRetry={needs.retry}
+            onRetryRoutines={routines.retry}
             todos={todos}
           />
           <MorningBriefSection

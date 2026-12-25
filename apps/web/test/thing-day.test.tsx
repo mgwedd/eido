@@ -9,8 +9,10 @@ import {
 } from "../components/queue-count"
 import { ThingTitleProvider } from "../components/things/context"
 import DayCard from "../components/things/day"
+import { useSettingsChanged } from "../hooks/use-settings-changed"
 import { gmail, protonMailOpen } from "./fixtures/connectors"
 import { failedRow, unknownRow } from "./fixtures/exec-outcome"
+import { coreRoutines, gateRoutines, routine, run } from "./fixtures/routines"
 import { briefWith, pendingIntents } from "./fixtures/today"
 import { emptyEventsReply, eventsReply } from "./fixtures/today-events"
 import { buttonOf, linksOf, sectionOf } from "./sections"
@@ -61,6 +63,8 @@ const APPROVALS = "/api/gate/approvals"
 const EVENTS = "/api/core/today/events"
 const NOT_RUN = "/api/gate/executions/not-run"
 const CONNECTORS = "/api/gate/connector-settings"
+const ROUTINES = "/api/gate/routines"
+const RUNS = "/api/core/routines"
 const full = (): Answers => ({
   [APPROVALS]: { intents: [...pendingIntents] },
   [NOT_RUN]: { items: [] },
@@ -78,6 +82,8 @@ const full = (): Answers => ({
   },
   "/api/core/entities": { entities: [] },
   [CONNECTORS]: { connectors: [gmail] },
+  [ROUTINES]: gateRoutines({ suggested: [] }),
+  [RUNS]: coreRoutines([]),
   "/api/gate/audit": { entries: [] },
 })
 
@@ -139,6 +145,113 @@ test("what stopped comes first among the chips", async () => {
   ])
 })
 
+test("a routine that could not do a step and one that Claude suggests each lead to it", async () => {
+  const at = "2026-10-17T20:00:00.000Z"
+  const answers: Answers = {
+    ...full(),
+    [ROUTINES]: gateRoutines(),
+    [RUNS]: coreRoutines([run({ at })]),
+  }
+  serveAnswers(answers)
+  await show()
+  expect(chips().slice(0, 3)).toEqual([
+    [
+      "A step did not run: Friday round-up",
+      "/?open=routines&routine=friday-round-up",
+    ],
+    ["2 waiting for you", "/?open=waiting"],
+    [
+      "Claude suggests a routine: Reply to the surveyor",
+      "/?open=routines&suggested=suggestion-1",
+    ],
+  ])
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  await show({}, "full")
+  const needs = sectionOf(container, "Needs you")
+  expect(linksOf(needs).map(([, href]) => href)).toEqual([
+    "/?open=routines&routine=friday-round-up",
+    "/?open=waiting&intent=intent-old",
+    "/?open=waiting&intent=intent-new",
+    "/?open=routines&suggested=suggestion-1",
+  ])
+  expect(needs?.textContent).toContain("4 items need you")
+  expect(needs?.textContent).toContain(
+    "Friday round-upA step did not run. Your rules no longer allow it"
+  )
+  expect(needs?.textContent).toContain(
+    "Reply to the surveyorClaude suggests it. Nothing runs until you turn it on"
+  )
+})
+
+test("several routines that ask are one chip each way, which opens them all", async () => {
+  const other = { id: "second", name: "Second" }
+  const [suggested] = gateRoutines().suggested
+  if (suggested === undefined) throw new Error("no suggestion")
+  const since = "2026-10-01T00:00:00.000Z"
+  const history = [run({ at: "2026-10-17T20:00:00.000Z" })]
+  serveAnswers({
+    ...full(),
+    [ROUTINES]: gateRoutines({
+      routines: [
+        { routine: routine(), since },
+        { routine: routine(other), since },
+      ],
+      suggested: [suggested, { ...suggested, id: "suggestion-2" }],
+    }),
+    [RUNS]: {
+      ...coreRoutines(),
+      routines: [
+        ...coreRoutines(history).routines,
+        ...coreRoutines(history, other.id).routines,
+      ],
+    },
+  })
+  await show()
+  expect(chips().filter(([, href]) => href === "/?open=routines")).toEqual([
+    ["Steps did not run in 2 routines", "/?open=routines"],
+    ["Claude suggests 2 routines", "/?open=routines"],
+  ])
+})
+
+test("what waits stays when the routines cannot be read, and Retry reads only them", async () => {
+  const answers: Answers = { ...full(), [RUNS]: 503 }
+  const asked = serveAnswers(answers)
+  await show({}, "full")
+  const needs = () => sectionOf(container, "Needs you")
+  expect(needs()?.querySelectorAll("li")).toHaveLength(2)
+  expect(needs()?.querySelector("[role=alert]")?.textContent).toBe(
+    "Couldn't check your routines."
+  )
+  answers[RUNS] = coreRoutines([])
+  asked.length = 0
+  await settled(() => buttonOf(needs(), "Retry")?.click())
+  expect(needs()?.querySelector("[role=alert]")).toBeNull()
+  expect(asked.map(({ url }) => url).sort()).toEqual([RUNS, ROUTINES])
+})
+
+test("a change to the routines in another card is read here", async () => {
+  const answers: Answers = { ...full(), [ROUTINES]: gateRoutines() }
+  serveAnswers(answers)
+  let changed = () => undefined as void
+  function Other() {
+    changed = useSettingsChanged(() => undefined)
+    return null
+  }
+  await show({}, "card", (card) => (
+    <>
+      <Other />
+      {card}
+    </>
+  ))
+  const suggests = () => container.textContent?.includes("Claude suggests")
+  expect(suggests()).toBe(true)
+  answers[ROUTINES] = gateRoutines({ suggested: [] })
+  await settled(changed)
+  expect(suggests()).toBe(false)
+})
+
 test("a day that asks nothing is one line", async () => {
   serveAnswers({
     ...full(),
@@ -167,7 +280,7 @@ test("with nothing answering the card says it once, and Retry reads what failed"
   const alerts = () =>
     [...container.querySelectorAll("[role=alert]")].map((a) => a.textContent)
   expect(alerts()).toEqual([
-    "Couldn't load what waits for you, the morning brief, what is due, and your connections.",
+    "Couldn't load what waits for you, your routines, the morning brief, what is due, and your connections.",
   ])
   Object.assign(answers, full())
   asked.length = 0
