@@ -18,7 +18,12 @@ import { ID, NEW, OLD } from "./test-support.ts"
 
 const states = {
   gate: { path: resolve("/g/gate.db"), there: true, schema: "3", head: "9:x" },
-  core: { path: resolve("/c/core.db"), there: true, schema: "2.1" },
+  core: {
+    path: resolve("/c/core.db"),
+    there: true,
+    schema: "2.1",
+    hidden: "1:x",
+  },
   third: { path: resolve("/g/third.db"), there: false, schema: "0" },
 }
 const journal = (change: Partial<Journal> = {}): Journal => ({
@@ -114,6 +119,13 @@ describe("the journal", () => {
     [
       "a name that leads out of the directory of the copies",
       { ...journal(), copied: { ...states, "../x": states.core } },
+    ],
+    [
+      "a mark of what was hidden that is no text",
+      {
+        ...journal(),
+        copied: { ...states, core: { ...states.core, hidden: 1 } },
+      },
     ],
     [
       "a head that is no text",

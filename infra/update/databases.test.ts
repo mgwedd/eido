@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -134,6 +135,50 @@ describe.skipIf(process.platform === "win32")("a database in an update", () => {
       log(13 + index, "intent.transition", actor)
       expect(nothingDecided(path, `${String(12 + index)}:c:d`)).toBe(false)
     }
+  })
+
+  it("tells when the owner took something out of sight in core, with core's own tables", () => {
+    const source = (file: string) =>
+      readFileSync(
+        join(import.meta.dirname, "..", "..", "packages", "core", "src", file),
+        "utf8"
+      )
+    const found = (text: string, pattern: RegExp) =>
+      pattern.exec(text)?.[0] ?? `core has no ${String(pattern)}`
+    const table = (name: string) =>
+      found(
+        source("index/schema.ts"),
+        new RegExp(`CREATE TABLE ${name} \\([^;]*;`)
+      )
+    const upload = found(
+      source("uploads/uploads.ts"),
+      /(?<=UPLOAD_SOURCE = ")[a-z]+/
+    )
+    change(GATE)
+    expect(databaseState(path)).not.toHaveProperty("hidden")
+    change("PRAGMA foreign_keys = OFF;" + table("document_heads"))
+    change(table("collections") + table("collection_members"))
+    const seen = [databaseState(path).hidden]
+    const then = (sql: string) => {
+      change(`PRAGMA foreign_keys = OFF; ${sql}`)
+      seen.push(databaseState(path).hidden)
+    }
+    const hash = "a".repeat(64)
+    // Things the owner adds, and a file that a sync no longer finds: all of it is as before.
+    then(`INSERT INTO collections VALUES ('c', 'Papers', 't1', NULL);
+      INSERT INTO collection_members VALUES ('c', '${hash}', 't1', NULL);
+      INSERT INTO document_heads (source, source_ref, sha256, updated_at) VALUES
+        ('${upload}', 'u', '${hash}', 't1'), ('drive', 'd', NULL, 't1')`)
+    expect(new Set(seen)).toEqual(new Set([seen[0]]))
+    expect(seen[0]).toBeDefined()
+    then("UPDATE collection_members SET removed_at = 't2'")
+    then("UPDATE collections SET archived_at = 't2'")
+    then("UPDATE document_heads SET sha256 = NULL WHERE source_ref = 'u'")
+    then("UPDATE document_heads SET updated_at = 't3' WHERE source_ref = 'u'")
+    expect(new Set(seen).size).toBe(5)
+    // A version that keeps it in another way.
+    then("ALTER TABLE collections RENAME COLUMN archived_at TO closed_at")
+    expect(databaseState(path)).toMatchObject({ there: true, schema: "4" })
   })
 
   it("comes back as it was, whatever the new version did and left behind", () => {

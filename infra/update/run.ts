@@ -149,8 +149,17 @@ const POLL_MS = 500
 export type Outcome = UpdateLast["result"] | "waiting"
 
 /**
+ * Whether the owner took something out of sight since the trial. It would come back with the copy,
+ * without a word, and the gate's log does not know of it.
+ */
+const hidSomething = (tried: DatabaseStates, now: DatabaseStates): boolean =>
+  Object.entries(tried).some(
+    ([name, { hidden }]) => hidden !== undefined && hidden !== now[name]?.hidden
+  )
+
+/**
  * The part after `trying` that decides over the databases, on its own so it can be read alone.
- * `decided`: the owner or eido decided something since the trial, which only the gate's log tells.
+ * `decided`: the owner or eido decided something since the trial, which going back would forget.
  */
 function wayBackFromLive(
   copied: DatabaseStates,
@@ -442,18 +451,21 @@ export function createRun(mac: Mac) {
     let way: ReturnType<typeof wayBackFromLive> = "stay"
     try {
       await stopEverything(false)
-      if (copied !== undefined && tried !== undefined)
+      if (copied !== undefined && tried !== undefined) {
+        const now = statesOf(copied)
         way = wayBackFromLive(
           copied,
-          statesOf(copied),
-          !mac.nothingDecided(tried.gate.path, tried.gate.head)
+          now,
+          !mac.nothingDecided(tried.gate.path, tried.gate.head) ||
+            hidSomething(tried, now)
         )
+      }
     } catch (error) {
       mac.out(`update: ${messageOf(error)}`)
     }
     if (way !== "stay")
       return await goBack(journal, { why, restore: way === "restore" })
-    // Something was approved, sent or signed since, and only the new version can read it.
+    // Something was approved, sent, signed or hidden since, and only the new version can read it.
     try {
       await mac.startStack(journal.commit)
     } catch (error) {

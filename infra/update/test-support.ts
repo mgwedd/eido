@@ -35,8 +35,17 @@ export type Version = {
   /** The schema its code brings the databases to. */
   schema: number
   migrates?: "fails" | "hangs"
-  /** Its trial passes, and the live one does this. `records`: the owner approves something at once. */
-  live?: "records" | "silent" | "records then silent" | "unverified" | "crashes"
+  /**
+   * Its trial passes, and the live one does this. `records`: the owner approves something at once.
+   * `hides`: the owner takes something out of sight, which only core knows.
+   */
+  live?:
+    | "records"
+    | "silent"
+    | "records then silent"
+    | "hides then silent"
+    | "unverified"
+    | "crashes"
   /** It has a database that the version before does not know. */
   third?: true
   builds?: "fails" | "disk_full"
@@ -50,6 +59,8 @@ type Database = {
   rows: string[]
   /** The gate's audit log: "start" is a row every live start writes. */
   log: string[]
+  /** How many things the owner took out of sight in core. */
+  hidden: number
   /** Only half written: nothing may run on it. */
   torn: boolean
 }
@@ -96,6 +107,7 @@ export function createWorld(
     schema: 1,
     rows,
     log: [...rows],
+    hidden: 0,
     torn: false,
   })
   const disk = {
@@ -194,6 +206,7 @@ export function createWorld(
         schema: Math.max(version.schema, database?.schema ?? 0),
         rows: database?.rows ?? [],
         log: database?.log ?? [],
+        hidden: database?.hidden ?? 0,
         torn: version.migrates !== undefined,
       }
       if (version.migrates === "fails") return "database_failed"
@@ -209,6 +222,12 @@ export function createWorld(
       disk.databases["gate"]?.log.push(row)
       promised.push(row)
     }
+    if (
+      !trial &&
+      version.live === "hides then silent" &&
+      disk.databases["core"]
+    )
+      disk.databases["core"].hidden++
     return undefined
   }
 
@@ -385,6 +404,7 @@ export function createWorld(
         there: true,
         schema: String(database.schema),
         ...(name === "gate" ? { head: String(database.log.length) } : {}),
+        ...(name === "core" ? { hidden: String(database.hidden) } : {}),
       }
     },
     nothingDecided: (path, head) =>

@@ -325,6 +325,23 @@ describe("an update", () => {
     expect(world.disk.built).toEqual(new Set([OLD, NEW]))
   })
 
+  it("stays also when the owner took something out of sight in core, which would come back", async () => {
+    const { world, outcome } = await update({
+      versions: { [NEW]: { schema: 2, live: "hides then silent" } },
+    })
+    expect(outcome).toBe("stuck")
+    expect(world.disk.current).toBe(NEW)
+    expect(world.names.filter((name) => name.startsWith("restore"))).toEqual([])
+    expect(world.disk.databases["core"]?.hidden).toBeGreaterThan(0)
+    // With the schema as it was nothing has to be put back, so nothing comes back.
+    const same = await update({
+      versions: { [NEW]: { schema: 1, live: "hides then silent" } },
+    })
+    expect(same.outcome).toBe("went_back")
+    expect(same.world.disk.databases["core"]?.hidden).toBe(1)
+    expectWhole(same.world)
+  })
+
   it("removes the databases a trial made on a Mac that had none", async () => {
     const { world, outcome } = await update({
       databases: false,
