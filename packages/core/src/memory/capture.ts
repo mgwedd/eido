@@ -832,10 +832,7 @@ const RELATED =
 function withWho(rest: string, told: string): string {
   const at = rest.search(/\b(?:her|him)\b/iu)
   const before = rest.slice(0, at)
-  if (
-    at === -1 ||
-    /(?<=\s)\p{Lu}[\p{Ll}\p{M}]|\b(?:my|our)\b/u.test(before)
-  )
+  if (at === -1 || /(?<=\s)\p{Lu}[\p{Ll}\p{M}]|\b(?:my|our)\b/u.test(before))
     return rest
   const found = (pattern: RegExp) =>
     [...told.matchAll(pattern)].map(([who]) => who)
