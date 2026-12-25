@@ -1,4 +1,4 @@
-/* global RECEIPTS_URL, TRACE_HEADER, alertTarget, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, pageCacheKey, recordProbeReceipt, uploadProbeReceipts */
+/* global RECEIPTS_URL, TRACE_HEADER, alertTarget, classifyRequest, isAway, isCacheableResponse, newTraceId, notificationForPush, pageCacheKey, recordProbeReceipt, uploadProbeReceipts */
 /* Eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
@@ -125,17 +125,27 @@ function store(key, response) {
   })
 }
 
+function fromCache(key, fallbackUrl) {
+  return caches.match(key).then(function (cached) {
+    if (cached) return cached
+    return fallbackUrl ? caches.match(fallbackUrl) : undefined
+  })
+}
+
 function networkFirst(event, key, fallbackUrl) {
   return fetch(event.request)
     .then(function (response) {
+      // A page asked for while eido restarts or updates: the kept one says so and comes back.
+      if (fallbackUrl && isAway(response.status))
+        return fromCache(key, fallbackUrl).then(function (cached) {
+          return cached || response
+        })
       event.waitUntil(store(key, response))
       return response
     })
     .catch(function () {
-      return caches.match(key).then(function (cached) {
-        if (cached) return cached
-        if (fallbackUrl) return caches.match(fallbackUrl)
-        return Response.error()
+      return fromCache(key, fallbackUrl).then(function (cached) {
+        return cached || Response.error()
       })
     })
 }

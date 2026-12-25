@@ -351,6 +351,83 @@ describe("push notification routing", () => {
     expect(pageCacheKey(`${ORIGIN}/unlock`)).toBe(`${ORIGIN}/unlock`)
   })
 
+  describe("a page asked for", () => {
+    const workerSource = readFileSync(
+      path.join(__dirname, "..", "public", "sw.js"),
+      "utf8"
+    )
+
+    type WebResponse = Awaited<ReturnType<typeof fetch>>
+
+    /** Loads a page with this answer from the network, and this kept page. */
+    async function load(answer: WebResponse, kept?: WebResponse) {
+      const listeners = new Map<string, (event: unknown) => void>()
+      const stored: string[] = []
+      runInNewContext(`${source}\n${workerSource}`, {
+        self: {
+          location: { origin: ORIGIN },
+          addEventListener: (
+            name: string,
+            listener: (event: unknown) => void
+          ) => {
+            listeners.set(name, listener)
+          },
+        },
+        URL,
+        Response,
+        indexedDB: {
+          open: () => {
+            throw new Error("no receipts here")
+          },
+        },
+        fetch: () => Promise.resolve(answer),
+        caches: {
+          match: (key: string) =>
+            Promise.resolve(key === "/" ? kept : undefined),
+          open: () =>
+            Promise.resolve({ put: (key: string) => stored.push(key) }),
+        },
+        importScripts: () => undefined,
+      })
+      let replied: Promise<WebResponse> | undefined
+      const waits: Promise<unknown>[] = []
+      listeners.get("fetch")?.({
+        request: {
+          method: "GET",
+          url: `${ORIGIN}/?open=update`,
+          mode: "navigate",
+          headers: new Headers(),
+        },
+        respondWith: (reply: Promise<WebResponse>) => {
+          replied = reply
+        },
+        waitUntil: (wait: Promise<unknown>) => waits.push(wait),
+      })
+      const reply = await replied
+      await Promise.all(waits)
+      return { text: await reply?.text(), stored }
+    }
+
+    test.each([502, 503, 504])(
+      "while eido restarts, answered %s, is the kept one",
+      async (status) => {
+        const away = () => new Response("Bad Gateway", { status })
+        expect((await load(away(), new Response("the chat"))).text).toBe(
+          "the chat"
+        )
+        // Nothing is kept yet: the answer itself, not an error of the browser's.
+        expect((await load(away())).text).toBe("Bad Gateway")
+      }
+    )
+
+    test("and answered otherwise is that answer", async () => {
+      const missing = new Response("Not here", { status: 404 })
+      expect((await load(missing, new Response("the chat"))).text).toBe(
+        "Not here"
+      )
+    })
+  })
+
   describe("a tapped alert", () => {
     const workerSource = readFileSync(
       path.join(__dirname, "..", "public", "sw.js"),

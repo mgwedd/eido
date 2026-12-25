@@ -318,7 +318,7 @@ function Offer({
       {smaller === 0 ? null : (
         <div className="-my-2">
           <Fold
-            title={`${String(smaller)} smaller ${smaller === 1 ? "change" : "changes"}`}
+            title={`${String(smaller)} ${offer.news.length === 0 ? "small" : "smaller"} ${smaller === 1 ? "change" : "changes"}`}
           >
             <ul className="flex flex-col gap-1.5 pb-2 text-sm text-muted-foreground">
               {offer.details.map((line, index) => (
