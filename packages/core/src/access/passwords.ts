@@ -7,7 +7,7 @@ import type {
 } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { MAX_TEXT, partsOf, withoutSecrets } from "./text"
+import { HIDDEN, MAX_TEXT, partsOf, withoutSecrets } from "./text"
 
 // Notices when someone wrote a password down in a mail, a text or a note (ADR 0023), for one calm
 // reminder that a password manager is a safer place. Only which item it was and when are kept:
@@ -121,79 +121,82 @@ function foundRow(db: DatabaseSync, documentId: string): FoundRow | undefined {
     : undefined
 }
 
-/** What one item's text says about the passwords in it, or in the title it stands under. */
-type Told = { values: readonly string[]; hideTitle: boolean }
-
-/** "The password is in the subject": the text only says where it is. */
-const POINTS_AT_TITLE =
-  /\b(?:in|is|see|as|use) (?:the |this |my )?(?:(?:e-?)?mail )?(?:subject|title|(?:file ?)?name)\b(?! to\b)|\bsubject line\b|\babove\b/iu
-/** Anyone can send a mail or a text, so less of one is read here. A longer one goes without a title. */
+/** Anyone can send a mail or a text, so less of one is read for its name. */
 const MAX_SENT = 20_000
+const POINTED_AT =
+  "(?:subject|title|heading|header|file ?name|above|top|betreff|objet|asunto|oggetto)"
+const WORD_FOR_IT = "(?:pass|kennwort|contrase|\\bpin\\b|code|log-?in)"
+/** "The password is in the subject": the text only says where it is. */
+const POINTS_AT_TITLE = new RegExp(
+  `${WORD_FOR_IT}[^\\n]{0,60}\\b${POINTED_AT}\\b|\\b${POINTED_AT}\\b[^\\n]{0,60}${WORD_FOR_IT}`,
+  "iu"
+)
 
-const maxRead = (source: string): number =>
-  source === "files" || source === "things" ? MAX_TEXT : MAX_SENT
+/** Every password an item gives away, or undefined when its title may be one that is not told. */
+type Told = readonly string[] | undefined
 
 /** By version, whose text never changes. Reading one can take long, and lists ask again and again. */
-const remembered = new WeakMap<DatabaseSync, Map<string, Told>>()
+const remembered = new WeakMap<DatabaseSync, Map<string, { told: Told }>>()
 const MOST_REMEMBERED = 1000
 
-function toldBy(db: DatabaseSync, row: FoundRow): Told {
-  const all = remembered.get(db) ?? new Map<string, Told>()
+function toldBy(db: DatabaseSync, documentId: string, title: string): Told {
+  const all = remembered.get(db) ?? new Map<string, { told: Told }>()
   remembered.set(db, all)
-  const sha256 = String(row["sha256"])
-  const known = all.get(sha256)
-  if (known !== undefined) return known
-  const title = titleOf(row)
-  const body = String(row["body"])
-  const told: Told =
-    title.length + body.length > maxRead(String(row["source"]))
-      ? { values: [], hideTitle: true }
-      : {
-          values: secretsOf(partsOf({ title, text: body })),
-          hideTitle: POINTS_AT_TITLE.test(body),
-        }
+  const known = all.get(documentId)
+  if (known !== undefined) return known.told
+  const row = db
+    .prepare(
+      "SELECT d.source, t.body FROM documents d JOIN document_text t ON t.sha256 = d.sha256 WHERE d.sha256 = ?"
+    )
+    .get(documentId)
+  const body = String(row?.["body"] ?? "")
+  const own = row?.["source"] === "files" || row?.["source"] === "things"
+  const told =
+    body.length > (own ? MAX_TEXT : MAX_SENT) || POINTS_AT_TITLE.test(body)
+      ? undefined
+      : secretsOf(partsOf({ title, text: body }))
   // An empty text can still be filled in, once a file is read.
   if (body === "") return told
-  all.set(sha256, told)
+  all.set(documentId, { told })
   const oldest = all.keys().next().value
   if (all.size > MOST_REMEMBERED && oldest !== undefined) all.delete(oldest)
   return told
 }
 
-/** The item itself, and for a mail or an attachment the mail and all that is attached to it. */
-const TOGETHER = `WITH asked AS (
-    SELECT d.source, COALESCE(t.attachment_of, d.source_ref) AS mail
-    FROM documents d JOIN document_text t ON t.sha256 = d.sha256 WHERE d.sha256 = ?1),
-  parts AS (
-    SELECT ?1 AS sha256
-    UNION
-    SELECT d.sha256 FROM asked CROSS JOIN documents d ON d.source_ref = asked.mail
-      WHERE d.source = asked.source AND asked.source IN ('gmail', 'proton')
-    UNION
-    SELECT d.sha256 FROM asked CROSS JOIN document_text t ON t.attachment_of = asked.mail
-      CROSS JOIN documents d ON d.sha256 = t.sha256 WHERE d.source = asked.source)
-  SELECT d.sha256, d.source, t.title, t.body, EXISTS (
-      SELECT 1 FROM documents f JOIN password_finds p ON p.document_id = f.sha256
-      WHERE f.source_ref = d.source_ref AND f.source = d.source) AS found
-  FROM parts CROSS JOIN documents d ON d.sha256 = parts.sha256
-    CROSS JOIN document_text t ON t.sha256 = d.sha256`
+/** Whether a password was found in an item, or in what is attached to it, or what it is attached to. */
+const NEAR_A_FIND = `SELECT 1 FROM documents d LEFT JOIN document_text t ON t.sha256 = d.sha256
+  WHERE d.sha256 = ?1 AND (
+    EXISTS (SELECT 1 FROM documents f JOIN password_finds p ON p.document_id = f.sha256
+      WHERE f.source = d.source AND f.source_ref IN (d.source_ref, t.attachment_of))
+    OR EXISTS (SELECT 1 FROM document_text a JOIN documents f ON f.sha256 = a.sha256
+      JOIN password_finds p ON p.document_id = f.sha256
+      WHERE a.attachment_of = d.source_ref AND f.source = d.source))`
 
 /**
- * The name to list an item by: its title, without a password that it, its text, or the mail and the
- * attachments it belongs with give away. Null when what is left could still show one.
+ * A word that could be a password: letters with a digit or a sign among them, or a number that is no
+ * year. What says so can stand where nobody reads it for a name, such as in another version.
+ */
+const COULD_BE_ONE =
+  /(?<!\S)(?=\S{4,})(?!(?:19|20)\d{2}(?!\S)|\d{1,4}(?:[-/.]\d{1,4}){1,2}(?!\S))(?=\S*\d|\S*\p{L}[!@#$%^&*+=_~]\S*\p{L})\S+/gu
+
+/**
+ * The name to list an item by: its title. Where a password was found, that is without what its text
+ * gives away and without every word that could be one, or null when that is not enough.
  */
 export function documentName(
   db: DatabaseSync,
   documentId: string,
   title: string | null
 ): string | null {
-  if (title === null) return null
-  const parts = db.prepare(TOGETHER).all(documentId)
-  if (parts.every((part) => part["found"] === 0)) return title
-  const told = parts.map((part) => toldBy(db, part))
-  return told.some(({ hideTitle }) => hideTitle)
+  if (title === null || db.prepare(NEAR_A_FIND).get(documentId) === undefined)
+    return title
+  const short = title.slice(0, MAX_TITLE)
+  const given = toldBy(db, documentId, short)
+  return given === undefined
     ? null
-    : withoutSecrets(title, { given: told.flatMap(({ values }) => values) })
+    : withoutSecrets(short, { given }).replace(COULD_BE_ONE, (word) =>
+        word.includes(HIDDEN) ? word : HIDDEN
+      )
 }
 
 export interface PasswordMessage {

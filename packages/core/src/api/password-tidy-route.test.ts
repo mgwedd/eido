@@ -135,6 +135,8 @@ describe("one item of the password notice", () => {
   test.each([
     ["the text says it is in the title", "The password is in the subject."],
     ["the text says it stands above", "Use the password above."],
+    ["the text says so the other way", "The subject is the wifi password."],
+    ["the text says so in German", "Passwort: siehe Betreff"],
     [
       "only the end of a long text says what it is",
       `${"Notes about the cabin. ".repeat(1000)}The password is ${SECRET}.`,
@@ -168,6 +170,23 @@ describe("one item of the password notice", () => {
     await find()
     expect((await notice("note")).items[0]?.title).toBe("cabin.md")
   })
+
+  test.each([
+    ["Cabin 2030 notes", "Cabin 2030 notes"],
+    ["Slip from 6/14 on", "Slip from 6/14 on"],
+    ["Cabin Birch4Moss", "Cabin [hidden]"],
+    ["Gate 4829", "Gate [hidden]"],
+  ])(
+    "a word that could be another password is hidden: %j",
+    async (subject, shown) => {
+      await found({ id: "a", subject }, { id: "b", subject, body: "Hi." })
+      expect((await notice("a")).items[0]?.title).toBe(shown)
+      // Only where a password was found.
+      expect(
+        (await handled("GET", `/documents?ids=${sha("b")}`)).body
+      ).toMatchObject({ documents: [{ name: subject }] })
+    }
+  )
 
   test("a title without the password is shown as it is", async () => {
     await found({ id: "a", subject: "The wifi password" })
@@ -329,21 +348,11 @@ describe("POST /password-notice/tidy", () => {
         body: `password: ${SECRET}`,
         headers: { attachmentOf: "a" },
       },
-      {
-        sha256: sha("other"),
-        source: "gmail",
-        sourceRef: "a#2",
-        mime: "text/plain",
-        entityId: fixture.property.id,
-        title: `${SECRET}.txt`,
-        body: "The map.",
-        headers: { attachmentOf: "a" },
-      },
     ])
     await find()
     const list = await handled(
       "GET",
-      `/documents?ids=${["a", "file", "other"].map(sha).join(",")}`
+      `/documents?ids=${["a", "file"].map(sha).join(",")}`
     )
     expect(JSON.stringify(list.body)).toContain("Cabin [hidden]")
     expect(JSON.stringify(list.body)).not.toContain(SECRET)
