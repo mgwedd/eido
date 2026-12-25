@@ -36,6 +36,8 @@ export interface IndexedDocument {
     precedence?: string
     /** The author's address, when the receiving host vouched for it (`vouchedAuthor`). */
     vouchedAuthor?: string
+    /** SHA-256 of what the mail says and brings, to know it again when other headers are on it. */
+    contentHash?: string
   }
   /** Phishing signals computed when the message was parsed; absent or empty means none. */
   mailSignals?: MailSignal[]
@@ -83,13 +85,14 @@ function storeMailMetadata(db: DatabaseSync, doc: IndexedDocument): void {
   }
   if (doc.mailFacts !== undefined) {
     db.prepare(
-      "INSERT OR IGNORE INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence, vouched_author) VALUES (?, ?, ?, ?, ?)"
+      "INSERT OR IGNORE INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence, vouched_author, content_hash) VALUES (?, ?, ?, ?, ?, ?)"
     ).run(
       doc.sha256,
       doc.mailFacts.listUnsubscribe ? 1 : 0,
       doc.mailFacts.autoSubmitted ?? null,
       doc.mailFacts.precedence ?? null,
-      doc.mailFacts.vouchedAuthor ?? null
+      doc.mailFacts.vouchedAuthor ?? null,
+      doc.mailFacts.contentHash ?? null
     )
   }
   const insertSignal = db.prepare(

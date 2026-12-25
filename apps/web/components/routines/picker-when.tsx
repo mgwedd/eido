@@ -2,7 +2,7 @@
 
 import * as React from "react"
 
-import type { GateRoutineWhen } from "@eido/schemas"
+import { MOST_DAYS_BEFORE, type GateRoutineWhen } from "@eido/schemas"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import {
   DateField,
@@ -243,7 +243,7 @@ export function WhenPicker({
             }}
             value={when.daysBefore}
             min={0}
-            max={60}
+            max={MOST_DAYS_BEFORE}
             onChange={(daysBefore) => onChange({ ...when, daysBefore })}
           />
           <TimeField

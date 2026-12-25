@@ -147,6 +147,60 @@ test("two mails that share an id are both in the inbox, and one the owner sent i
   ])
 })
 
+test("each mailbox has the state of its own mail, also of mail that both have", async () => {
+  const OTHER = "second@example.invalid"
+  await profile.assignAccount({
+    connector: "proton",
+    accountRef: OTHER,
+    entityId: String(
+      db.prepare("SELECT id FROM entities LIMIT 1").get()?.["id"]
+    ),
+  })
+  const mail = (body: string, id: string[]) =>
+    raw(["From: ada@example.com", ...id, "", body])
+  const deliver = (to: string, seen: boolean) => {
+    source.addFolder("INBOX", "7", [
+      {
+        uid: 1,
+        raw: mail(`named, for ${to}`, ["Message-ID: <a@example.com>"]),
+      },
+      { uid: 2, raw: mail(`unnamed, for ${to}`, []) },
+      // One that calls itself what the mail before it is called here.
+      { uid: 3, raw: mail(`odd, for ${to}`, ["Message-ID: proton:INBOX:7:2"]) },
+    ])
+    source.flags = [
+      { messageId: "<a@example.com>", seen },
+      { messageId: "proton:INBOX:7:2", seen },
+    ]
+  }
+  deliver("one", true)
+  await sync()
+  db.exec("DELETE FROM cursors")
+  deliver("two", false)
+  await syncProton(db, source, { ...config, username: OTHER }, profile)
+  expect(
+    db
+      .prepare(
+        `SELECT t.body, s.unread FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+         JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
+         LEFT JOIN mail_inbox_state s ON s.source_ref = d.source_ref AND s.mailbox_id = m.mailbox_id
+         ORDER BY d.rowid`
+      )
+      .all()
+      .map(({ body, unread }) => [body, unread])
+  ).toEqual([
+    ["named, for one", 0],
+    ["unnamed, for one", 0],
+    ["odd, for one", 0],
+    ["named, for two", 1],
+    ["unnamed, for two", 1],
+    ["odd, for two", 1],
+  ])
+  expect(
+    db.prepare("SELECT count(*) AS n FROM mail_inbox_state").get()?.["n"]
+  ).toBe(6)
+})
+
 test("a state read that fails leaves the previous state, and the sync succeeds", async () => {
   source.addFolder("INBOX", "7", [{ uid: 1, raw: plainMessage("a") }])
   source.flags = [{ messageId: "<a@example.com>", seen: false }]
@@ -168,7 +222,7 @@ test("a cut list is read again over fewer days, and claims only those", async ()
     { messageId: "<b@example.com>", seen: true, received: "2026-10-14" },
     { messageId: "<c@example.com>", seen: true, received: "2026-10-08" },
   ]
-  const state = await readProtonInboxState(db, source, NOW)
+  const state = await readProtonInboxState(db, source, config.username, NOW)
   expect(state.since).toBe("2026-10-13")
   expect([...state.unread]).toEqual([
     ["<a@example.com>", true],
@@ -185,9 +239,9 @@ test("a cut list is read again over fewer days, and claims only those", async ()
 test("a list cut even for one day is not a state", async () => {
   source.flagLimit = 0
   source.flags = [{ messageId: "<a@example.com>", seen: false }]
-  await expect(readProtonInboxState(db, source, NOW)).rejects.toThrow(
-    "the inbox list is cut even for one day"
-  )
+  await expect(
+    readProtonInboxState(db, source, config.username, NOW)
+  ).rejects.toThrow("the inbox list is cut even for one day")
   expect(windows()).toHaveLength(5)
 })
 
@@ -196,6 +250,6 @@ test("two copies of one message are unread when either is", async () => {
     { messageId: "<a@example.com>", seen: false },
     { messageId: "<a@example.com>", seen: true },
   ]
-  const state = await readProtonInboxState(db, source, NOW)
+  const state = await readProtonInboxState(db, source, config.username, NOW)
   expect([...state.unread]).toEqual([["<a@example.com>", true]])
 })

@@ -1,6 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
-import { addDays, FIRST_ZONE, localInstant, parseSlot } from "@eido/schemas"
-import type { GateRoutineWhen } from "@eido/schemas"
+import {
+  addDays,
+  FIRST_ZONE,
+  localInstant,
+  MOST_DAYS_BEFORE,
+  parseSlot,
+} from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { COPY_MARK, RESTORED_ACTION, RESTORED_REASON } from "./control-db"
@@ -18,21 +23,17 @@ const MAIL_MS = 14 * 86_400_000
 
 /**
  * Whether a run of a routine may have been made after the backup that the database was put back
- * from, which nobody knows now: its date, or the one from which its bill counts, had come somewhere
- * on earth when it was put back. The slot of a mail has no date, so each counts for a while.
+ * from, which nobody knows now: its date, or the first on which its bill can start any routine, had
+ * come somewhere on earth when it was put back. The routine may have said another number of days
+ * then. The slot of a mail has no date, so each counts for a while.
  */
-export function mayHaveRun(
-  db: DatabaseSync,
-  when: GateRoutineWhen,
-  slot: string,
-  now: Date
-): boolean {
+export function mayHaveRun(db: DatabaseSync, slot: string, now: Date): boolean {
   const run = parseSlot(slot)
   const from =
     run.type === "time"
       ? run.date
-      : run.type === "bill" && when.type === "bill"
-        ? addDays(run.due, -when.daysBefore)
+      : run.type === "bill"
+        ? addDays(run.due, -MOST_DAYS_BEFORE)
         : undefined
   const since =
     from === undefined

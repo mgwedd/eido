@@ -2,13 +2,17 @@ import type { DatabaseSync } from "node:sqlite"
 import { GateUnavailableError } from "@eido/gate"
 import { beforeEach, describe, expect, test } from "vitest"
 import { vouchedReader } from "../../access/senders"
-import { getCursor, search } from "../../index/index"
+import { createUnitReader } from "../../access/units"
+import { getCursor, ingestBatch, search } from "../../index/index"
 import { openDataDb } from "../../ledger/db"
+import { mailThread } from "../../mail/view"
 import { createProfileStore } from "../../profile/store"
 import type { ProfileStore } from "../../profile/store"
 import type { Entity } from "../../profile/types"
 import type { IngestAccount } from "../ingest-entity"
 import { EntityRequiredError } from "../ingest-entity"
+import { isOutgoingMail } from "../mail/sent"
+import { connectorMessageId } from "../reply-target"
 import { resolveConfig } from "./config"
 import {
   AuthFailedError,
@@ -591,6 +595,237 @@ describe("deduplication", () => {
       expect(
         refs().map((ref) => files.all(ref).map(({ body }) => body))
       ).toEqual([["theirs"], ["hers"]])
+    })
+
+    /** A mail nobody vouches for, with HTML and a picture, as one way to write its files down has it. */
+    const full = ({
+      link = "https://example.com/pay",
+      picture = "AAEC",
+      encoded = (data: string) => data,
+      top = [] as string[],
+    } = {}) =>
+      raw([
+        ...top,
+        "From: ada@example.com",
+        `Message-ID: ${ID}`,
+        'Content-Type: multipart/mixed; boundary="m"',
+        "",
+        "--m",
+        'Content-Type: multipart/alternative; boundary="a"',
+        "",
+        "--a",
+        "Content-Type: text/plain",
+        "",
+        "Pay here",
+        "--a",
+        "Content-Type: text/html",
+        "",
+        `<a href="${link}">Pay here</a>`,
+        "--a--",
+        "--m",
+        'Content-Type: image/png; name="a.png"',
+        'Content-Disposition: attachment; filename="a.png"',
+        "Content-Transfer-Encoding: base64",
+        "",
+        encoded(picture),
+        "--m--",
+      ])
+
+    test.each([
+      ["a link in its HTML", { link: "https://example.org/pay" }, 2],
+      ["the bytes of a file", { picture: "AAED" }, 2],
+      [
+        "only its headers and how its files are written down",
+        {
+          top: ["X-Pm-Gluon-Id: 2"],
+          encoded: (data: string) => `${data.slice(0, 2)}\r\n${data.slice(2)}`,
+        },
+        1,
+      ],
+    ])(
+      "that nobody vouches for and that differs in %s",
+      async (_what, change, mails) => {
+        source.addFolder("INBOX", "1", [{ uid: 1, raw: full() }])
+        source.addFolder("Work", "1", [{ uid: 1, raw: full(change) }])
+        await read("INBOX", "Work")
+        expect(stored()).toHaveLength(mails)
+      }
+    )
+  })
+
+  describe("invariant: no two Proton documents have one reference", () => {
+    const VICTIM = "<victim@example.com>"
+    const withFile = (id: string | undefined, text: string) =>
+      raw([
+        "From: ada@example.com",
+        `To: ${ACCOUNT}`,
+        ...(id === undefined ? [] : [`Message-ID: ${id}`]),
+        'Content-Type: multipart/mixed; boundary="b"',
+        "",
+        "--b",
+        "Content-Type: text/plain",
+        "",
+        text,
+        "--b",
+        "Content-Type: text/plain",
+        'Content-Disposition: attachment; filename="a.txt"',
+        "",
+        `${text}, attached`,
+        "--b--",
+      ])
+    /** Every mail with its digest, what it is stored under and what its files are. */
+    const mails = () =>
+      db
+        .prepare(
+          `SELECT d.sha256, d.source_ref AS ref, t.body,
+             (SELECT group_concat(a.body) FROM document_text a
+              WHERE a.attachment_of = d.source_ref) AS files
+           FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+           WHERE t.attachment_of IS NULL ORDER BY d.rowid`
+        )
+        .all()
+        .map(({ sha256, ref, body, files }) => ({
+          sha256: String(sha256),
+          ref: String(ref),
+          body,
+          files,
+        }))
+    const unique = () =>
+      count("SELECT count(*) - count(DISTINCT source_ref) FROM documents")
+
+    test.each([
+      `${VICTIM}#0`,
+      `${VICTIM} #0`,
+      "victim@example.com",
+      "<vic tim@example.com>",
+      "<<victim>@example.com>",
+      "proton:INBOX:7:1",
+    ])("a mail that calls itself %s", async (id) => {
+      const [odd, victim, unnamed] = [
+        withFile(id, "odd"),
+        withFile(VICTIM, "victim"),
+        withFile(undefined, "unnamed"),
+      ]
+      source.addFolder("INBOX", "7", [
+        { uid: 1, raw: unnamed },
+        { uid: 2, raw: odd },
+        { uid: 3, raw: victim },
+      ])
+      await syncFolder(db, source, "INBOX", 1, account)
+      const before = mails()
+      expect(before).toMatchObject([
+        { ref: "proton:INBOX:7:1", files: "unnamed, attached" },
+        { body: "odd", files: "odd, attached" },
+        { ref: VICTIM, files: "victim, attached" },
+      ])
+      const sha = String(before[1]?.sha256)
+      expect(before[1]?.ref).toBe(`${id}:${sha}`)
+      expect(connectorMessageId(`${id}:${sha}`, sha)).toBe(id)
+      expect(unique()).toBe(0)
+      // The same from sync to sync.
+      source.renumber("INBOX", "8", 5)
+      await syncFolder(db, source, "INBOX", 50, account)
+      expect(mails()).toEqual(before)
+    })
+
+    test("a Message-ID that names what is stored already, by itself or with a file", async () => {
+      ingestBatch(db, {
+        connector: "test",
+        stream: "test",
+        documents: [
+          {
+            sha256: "a".repeat(64),
+            source: "proton",
+            sourceRef: `${VICTIM}#0`,
+            mime: "message/rfc822",
+            entityId: assigned.id,
+            body: "old",
+          },
+        ],
+        nextCursor: "1",
+      })
+      source.addFolder("INBOX", "7", [{ uid: 1, raw: withFile(VICTIM, "new") }])
+      await syncFolder(db, source, "INBOX", 50, account)
+      expect(mails()[1]?.ref).toMatch(/^<victim@example\.com>:[0-9a-f]{64}$/)
+      expect(unique()).toBe(0)
+    })
+
+    test.each([
+      ["with a Message-ID", VICTIM],
+      ["without one", undefined],
+    ])(
+      "a mail in two mailboxes, %s, is one of each, with its own file",
+      async (_what, id) => {
+        const OTHER = "second@example.com"
+        await profile.assignAccount({
+          connector: "proton",
+          accountRef: OTHER,
+          entityId: assigned.id,
+        })
+        source.addFolder("INBOX", "7", [{ uid: 1, raw: withFile(id, "one") }])
+        await syncFolder(db, source, "INBOX", 50, account)
+        db.exec("DELETE FROM cursors")
+        source.addFolder("INBOX", "7", [{ uid: 1, raw: withFile(id, "two") }])
+        await syncFolder(db, source, "INBOX", 50, {
+          accountRef: OTHER,
+          entities: profile,
+        })
+        const both = mails()
+        expect(both.map(({ files }) => files)).toEqual([
+          "one, attached",
+          "two, attached",
+        ])
+        expect(unique()).toBe(0)
+        const units = createUnitReader(
+          db,
+          () => new Set([OTHER]),
+          () => undefined
+        )
+        for (const { sha256, ref, body } of both) {
+          expect(units.ofDocument(sha256)?.id).toBe(sha256)
+          const file = String(
+            db
+              .prepare("SELECT sha256 FROM documents WHERE source_ref = ?")
+              .get(`${ref}#0`)?.["sha256"]
+          )
+          expect(units.ofDocument(file)?.within?.id).toBe(sha256)
+          expect(
+            mailThread(db, file, [])?.messages.find(
+              ({ documentId }) => documentId === sha256
+            )
+          ).toMatchObject({ text: body, attachments: [{ documentId: file }] })
+        }
+      }
+    )
+
+    test("a file the owner sent is told from one of a mail with the same Message-ID", async () => {
+      const mine = raw([
+        `From: ${ACCOUNT}`,
+        "To: ada@example.com",
+        ...new TextDecoder()
+          .decode(withFile(VICTIM, "mine"))
+          .split("\r\n")
+          .slice(2),
+      ])
+      source.addFolder("INBOX", "7", [
+        { uid: 1, raw: withFile(VICTIM, "hers") },
+      ])
+      source.addFolder("Sent", "7", [{ uid: 1, raw: mine }])
+      await syncFolder(db, source, "INBOX", 50, account)
+      await syncFolder(db, source, "Sent", 50, account)
+      const outgoing = db
+        .prepare(
+          "SELECT sha256, body FROM document_text WHERE attachment_of IS NOT NULL"
+        )
+        .all()
+        .map(({ sha256, body }) => [
+          body,
+          isOutgoingMail(db, String(sha256), [ACCOUNT]),
+        ])
+      expect(outgoing).toEqual([
+        ["hers, attached", false],
+        ["mine, attached", true],
+      ])
     })
   })
 

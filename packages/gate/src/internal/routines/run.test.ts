@@ -279,14 +279,15 @@ describe("a run that may have been made before a restore from a backup", () => {
     expect(await stateOf("monthly", MAR)).toBe("executed")
   })
 
-  it("waits when the day its bill counts from had come by then", async () => {
+  it("waits when its bill could start any routine by then, whatever this one says now", async () => {
     const when = { type: "bill", daysBefore: 3, time: "09:00" } as const
     await gate.save([routine([TODO], { when })])
     at("2027-02-01T14:00:00.000Z")
     restore()
-    at("2027-02-05T14:00:00.000Z")
-    expect(await stateOf("rent-note", "bill:1:2027-02-05")).toBe("pending")
-    expect(await stateOf("rent-note", "bill:2:2027-02-06")).toBe("executed")
+    // It was the 2nd already where a day begins first, and 60 days later is the 3rd of April.
+    at("2027-04-02T14:00:00.000Z")
+    expect(await stateOf("rent-note", "bill:1:2027-04-03")).toBe("pending")
+    expect(await stateOf("rent-note", "bill:2:2027-04-04")).toBe("executed")
   })
 
   it("waits for two weeks when a mail started it", async () => {

@@ -7,7 +7,14 @@ import type { GateRoutine } from "@eido/schemas"
 import { sha } from "../context/context.test-support"
 import { MIGRATIONS, openIndex } from "../index/schema"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
-import { billEvents, createMailReader, mailEvents, takeTurns } from "./events"
+import {
+  billEvents,
+  createMailReader,
+  mailEvents,
+  nextBill,
+  soonestBill,
+  takeTurns,
+} from "./events"
 import type { RoutineEvent } from "./events"
 import {
   DAILY,
@@ -76,18 +83,21 @@ describe("mail that arrives", () => {
     arrives({ id: "m1", threadId: "t1" })
     arrives({ id: "m2", threadId: "t1", from: `Rowan <${ROWAN}>` })
     arrives({ id: "m3", threadId: "t2", from: "office@mail.hill.example" })
+    arrives({ id: "m4", threadId: "t1", from: "office@mail.hill.example" })
     await tick()
     await tick()
     expect(slots()).toEqual([
       `mail:${sha("m1")}`,
       `mail:${sha("m2")}`,
       `mail:${sha("m3")}`,
+      `mail:${sha("m4")}`,
     ])
-    const [one, two, three] = gate.proposals.map(({ subject }) => subject)
+    const [one, two, three, four] = gate.proposals.map(({ subject }) => subject)
     expect(one).toMatch(/^thread:[0-9a-f]{64}$/)
     expect(two).toBe(one)
-    expect(three).not.toBe(one)
-    expect(gate.asked).toBe(3)
+    // Another thread, and somebody else in the first one.
+    expect(new Set([one, three, four]).size).toBe(3)
+    expect(gate.asked).toBe(4)
   })
 
   test("from anyone else, or while the routine is paused, starts none", async () => {
@@ -339,7 +349,7 @@ describe("whose turn it is", () => {
         at: new Date(NOON),
         ...(slot.startsWith("-") ? {} : { sender: slot.charAt(0) }),
       })),
-      today.map((sender) => (sender === "-" ? undefined : sender))
+      today.map((sender) => (sender === "-" ? {} : { sender }))
     ).map(({ slot }) => slot)
   const many = (sender: string, count: number) =>
     Array.from({ length: count }, (_, n) => `${sender}${String(n + 1)}`)
@@ -381,7 +391,7 @@ describe("whose turn it is", () => {
         at: new Date(NOON),
         ...(sender === undefined ? {} : { sender }),
       })),
-      today,
+      today.map((sender) => ({ sender })),
       room
     ).map(({ slot }) => senders[Number(slot)])
 
@@ -435,7 +445,11 @@ describe("whose turn it is", () => {
       event("file", {}),
     ]
     const taken = (room: number, today: string[] = []) =>
-      takeTurns(waiting, today, room).map(({ slot }) => slot)
+      takeTurns(
+        waiting,
+        today.map((sender) => ({ sender })),
+        room
+      ).map(({ slot }) => slot)
     expect(taken(1)).toEqual(["file"])
     // Somebody the owner wrote to goes first also after four runs that day.
     expect(taken(2, Array<string>(4).fill("x@hill.example"))).toEqual([
@@ -443,6 +457,25 @@ describe("whose turn it is", () => {
       "file",
     ])
     expect(taken(3)).toEqual(["stranger", "known", "file"])
+  })
+
+  test("five a day are for all strangers together, whatever others had", () => {
+    const from = (n: number, stranger = true) => ({
+      sender: `x@s${String(n)}.example`,
+      ...(stranger ? { stranger } : {}),
+    })
+    const waiting = Array.from({ length: 9 }, (_, n) => ({
+      slot: String(n),
+      at: new Date(NOON),
+      ...from(n, n < 8),
+    }))
+    const taken = (today: Parameters<typeof takeTurns>[1]) =>
+      takeTurns(waiting, today).map(({ slot }) => slot)
+    expect(taken([])).toEqual(["0", "1", "2", "3", "4", "8"])
+    expect(taken([from(20), from(21), from(22)])).toEqual(["0", "1", "8"])
+    expect(taken(Array.from({ length: 5 }, () => from(20, false)))).toEqual(
+      taken([])
+    )
   })
 
   test("within a company whoever had the fewest goes first", () => {
@@ -868,6 +901,7 @@ describe("invariant: old mail starts nothing", () => {
       auto_submitted: "no",
       precedence: "bulk",
       vouched_author: null,
+      content_hash: null,
     })
     const reader = createMailReader(after, () => new Set([OWNER]))
     expect(reader.since(0, new Date(SINCE))).toEqual([])
@@ -1058,11 +1092,11 @@ describe("a bill that comes due", () => {
     const water = await from("billing@water.example", "w")
     const mine = `bill:${String(await owe(db, entityId, file("scan", "upload"), "2027-01-11"))}:2027-01-11`
     await tick()
-    expect(slots()).toHaveLength(7)
+    expect(slots()).toHaveLength(6)
     expect(slots()).toEqual(expect.arrayContaining([water, mine]))
   })
 
-  test("a sender the owner has written to goes before those they have not", async () => {
+  test("a sender the owner has written to has room after five of those they have not", async () => {
     const at = "2027-01-10T16:00:00.000Z"
     for (let n = 0; n < 24; n += 1) {
       const id = `s${String(n)}`
@@ -1070,6 +1104,8 @@ describe("a bill that comes due", () => {
       receive(db, entityId, at, { id, from: sender, date: at })
       await owe(db, entityId, sha(id), "2027-01-11")
     }
+    await tick()
+    expect(slots()).toHaveLength(5)
     send(db, entityId, "2027-01-02T08:00:00.000Z", {
       id: "mine",
       to: ["office@water.example"],
@@ -1086,10 +1122,37 @@ describe("a bill that comes due", () => {
       ids.push(await owe(db, entityId, sha(id), "2027-01-11"))
     }
     await tick()
-    expect(slots()).toHaveLength(20)
-    expect(slots().slice(-2)).toEqual(
+    expect(slots().slice(5)).toEqual(
       ids.map((id) => `bill:${String(id)}:2027-01-11`)
     )
+  })
+
+  test("from somebody the owner has not written to uses up none of a number of runs", async () => {
+    const at = "2027-01-10T16:00:00.000Z"
+    receive(db, entityId, at, { id: "e", from: EVE, date: at })
+    const id = await owe(db, entityId, sha("e"), "2027-01-11")
+    await owe(db, entityId, sha("e"), "2027-01-20")
+    const counted = routine({
+      when: BILL,
+      steps: [TODO],
+      ends: { type: "runs", runs: 9 },
+    })
+    gate.routines = [inForce(counted)]
+    const next = () =>
+      nextBill(db, counted, "America/New_York", new Date(NOON))?.toISOString()
+    const first = () =>
+      soonestBill(db, counted, "America/New_York", new Date(NOON))
+    await tick()
+    expect([slots(), next(), first()]).toEqual([[], undefined, undefined])
+    expect(gate.alerts).toEqual([])
+    send(db, entityId, at, { id: "mine", to: [EVE], date: at })
+    await tick()
+    const slot = `bill:${String(id)}:2027-01-11`
+    expect([slots(), next(), first()]).toEqual([
+      [slot],
+      "2027-01-17T14:00:00.000Z",
+      slot,
+    ])
   })
 
   test("the owner's own is the one run that a routine has left", async () => {

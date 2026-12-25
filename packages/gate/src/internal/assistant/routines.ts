@@ -1,3 +1,4 @@
+import { MOST_DAYS_BEFORE } from "@eido/schemas"
 import type { AccessAct, Intent } from "@eido/schemas"
 import { decideStep } from "../decisions/places"
 import { stepRules } from "../decisions/step-rules"
@@ -134,7 +135,11 @@ export const ROUTINE_INPUT_SCHEMA = {
           "type",
           "bill",
           {
-            daysBefore: { type: "integer", minimum: 0, maximum: 60 },
+            daysBefore: {
+              type: "integer",
+              minimum: 0,
+              maximum: MOST_DAYS_BEFORE,
+            },
             time: TIME,
           },
           ["daysBefore", "time"]

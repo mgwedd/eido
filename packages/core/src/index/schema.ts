@@ -585,9 +585,11 @@ DELETE FROM cursors WHERE (connector = 'gmail' AND stream = 'SENT')
 `,
   // v29: the author of a mail, when the host that received it vouched for their domain. NULL when it
   // did not, and for mail stored before this: nothing is inferred for it, and a mail that is read
-  // again keeps the facts it has.
+  // again keeps the facts it has. `content_hash` is over what a Proton mail says and brings, whatever
+  // the hosts on its way wrote around that, to know the mail again.
   `
 ALTER TABLE mail_message_facts ADD COLUMN vouched_author TEXT CHECK (length(vouched_author) > 0);
+ALTER TABLE mail_message_facts ADD COLUMN content_hash TEXT CHECK (length(content_hash) = 64);
 `,
 ]
 

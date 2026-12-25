@@ -630,6 +630,43 @@ describe("reads against the fake Bridge", () => {
     expect(await bridge.locate("proton:INBOX:1700000001:5")).toBeUndefined()
   })
 
+  it("locates one message that is in several folders, and none when another has its id", async () => {
+    const { bridge, fake } = await start({
+      mailboxes: {
+        ...mailboxes(),
+        Archive: box(1700000004, [{ uid: 1, raw: first }]),
+      },
+    })
+    const id = "<first@example.invalid>"
+    expect(await bridge.locate(id)).toEqual({ folder: "INBOX", uid: 3 })
+    const other = rawMessage({ messageId: id, subject: "One", body: "other" })
+    fake.mailboxes
+      .get("Archive")
+      ?.messages.push({ uid: 2, raw: other, flags: [] })
+    await expect(bridge.locate(id)).rejects.toMatchObject({
+      code: "bridge_error",
+      message: "message id is ambiguous",
+    })
+  })
+
+  it("locates no message by a fallback id that another has as its Message-ID", async () => {
+    const id = "proton:INBOX:1700000001:3"
+    const { bridge } = await start({
+      mailboxes: {
+        ...mailboxes(),
+        Archive: box(1700000004, [
+          {
+            uid: 1,
+            raw: rawMessage({ messageId: id, subject: "One", body: "other" }),
+          },
+        ]),
+      },
+    })
+    await expect(bridge.locate(id)).rejects.toMatchObject({
+      code: "bridge_error",
+    })
+  })
+
   it("with a hash, finds only the message with exactly those bytes", async () => {
     const copy = rawMessage({
       messageId: "<first@example.invalid>",

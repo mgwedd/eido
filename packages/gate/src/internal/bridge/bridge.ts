@@ -119,7 +119,11 @@ export interface ProtonBridge {
    * when there is no such folder.
    */
   listFlags(folder: string, since: Date): Promise<FlagList | undefined>
-  /** Locates a message by its Message-ID, or by core's `proton:<folder>:<uidValidity>:<uid>` id. */
+  /**
+   * Locates a message by its Message-ID, or by core's `proton:<folder>:<uidValidity>:<uid>` id. In
+   * several folders it is one message when its bytes are the same; several messages with the id are
+   * refused.
+   */
   locate(messageId: string): Promise<MessageRef | undefined>
   /**
    * Fetches a message with this id. With `sha256` (hex of the raw bytes), only the message with
@@ -405,39 +409,17 @@ export function createProtonBridge({
     return uids.filter((uid) => found.has(uid))
   }
 
-  /** Every message with this id: the fallback id's one message, or each exact Message-ID match. */
+  /**
+   * Every message with this id: the one a fallback id names, and each exact Message-ID match, which
+   * can be written like a fallback id.
+   */
   async function candidates(
     client: ImapFlow,
     messageId: string,
     searchFolders?: readonly string[]
   ): Promise<MessageRef[]> {
-    const fallback = parseFallbackId(messageId)
-    if (fallback !== undefined) {
-      if (
-        searchFolders !== undefined &&
-        !searchFolders.includes(fallback.folder)
-      )
-        return []
-      if (!(await exists(client, fallback.folder))) return []
-      const status = await client.status(fallback.folder, { uidValidity: true })
-      if (
-        String(status === false ? "" : status.uidValidity) !==
-        fallback.uidValidity
-      ) {
-        return []
-      }
-      const lock = await client.getMailboxLock(fallback.folder, {
-        readOnly: true,
-      })
-      try {
-        const [uid] = await present(client, [fallback.uid])
-        return uid === undefined ? [] : [{ folder: fallback.folder, uid }]
-      } finally {
-        lock.release()
-      }
-    }
     const wanted = bare(messageId)
-    const refs: MessageRef[] = []
+    const refs = await namedByFallback(client, messageId, searchFolders)
     for (const folder of searchFolders ?? config.searchFolders) {
       if (!(await exists(client, folder))) continue
       const lock = await client.getMailboxLock(folder, { readOnly: true })
@@ -469,6 +451,32 @@ export function createProtonBridge({
     return refs
   }
 
+  /** The message a fallback id of core's names, while its folder still counts UIDs the same way. */
+  async function namedByFallback(
+    client: ImapFlow,
+    messageId: string,
+    searchFolders?: readonly string[]
+  ): Promise<MessageRef[]> {
+    const fallback = parseFallbackId(messageId)
+    if (
+      fallback === undefined ||
+      searchFolders?.includes(fallback.folder) === false ||
+      !(await exists(client, fallback.folder))
+    )
+      return []
+    const { folder, uidValidity } = fallback
+    const status = await client.status(folder, { uidValidity: true })
+    if (String(status === false ? "" : status.uidValidity) !== uidValidity)
+      return []
+    const lock = await client.getMailboxLock(folder, { readOnly: true })
+    try {
+      const [uid] = await present(client, [fallback.uid])
+      return uid === undefined ? [] : [{ folder, uid }]
+    } finally {
+      lock.release()
+    }
+  }
+
   async function sources(
     client: ImapFlow,
     folder: string,
@@ -482,32 +490,43 @@ export function createProtonBridge({
     )
   }
 
+  /** A located message with its bytes, unless it is gone by now. */
+  async function sourceAt(
+    client: ImapFlow,
+    { folder, uid }: MessageRef
+  ): Promise<{ message: FetchMessageObject; raw: Buffer } | undefined> {
+    const lock = await client.getMailboxLock(folder, { readOnly: true })
+    try {
+      const [message] = await sources(client, folder, [uid])
+      return message?.source === undefined || message.uid !== uid
+        ? undefined
+        : { message, raw: message.source }
+    } finally {
+      lock.release()
+    }
+  }
+
   async function findIn(
     client: ImapFlow,
     messageId: string,
     sha256?: string
   ): Promise<FoundMessage | undefined> {
     for (const ref of await candidates(client, messageId)) {
-      const lock = await client.getMailboxLock(ref.folder, { readOnly: true })
-      try {
-        const [message] = await sources(client, ref.folder, [ref.uid])
-        if (message?.source === undefined || message.uid !== ref.uid) continue
-        if (sha256 !== undefined && rawSha256(message.source) !== sha256)
-          continue
-        const envelope = message.envelope
-        return {
-          ...ref,
-          raw: message.source,
-          messageId: envelope?.messageId,
-          references: references(message.source),
-          subject: envelope?.subject,
-          from: envelope?.from ?? [],
-          replyTo: envelope?.replyTo ?? [],
-          to: envelope?.to ?? [],
-          cc: envelope?.cc ?? [],
-        }
-      } finally {
-        lock.release()
+      const found = await sourceAt(client, ref)
+      if (found === undefined) continue
+      const { raw } = found
+      if (sha256 !== undefined && rawSha256(raw) !== sha256) continue
+      const { envelope } = found.message
+      return {
+        ...ref,
+        raw,
+        messageId: envelope?.messageId,
+        references: references(raw),
+        subject: envelope?.subject,
+        from: envelope?.from ?? [],
+        replyTo: envelope?.replyTo ?? [],
+        to: envelope?.to ?? [],
+        cc: envelope?.cc ?? [],
       }
     }
     return undefined
@@ -718,7 +737,20 @@ export function createProtonBridge({
       ),
 
     locate: (messageId) =>
-      withImap(async (client) => (await candidates(client, messageId))[0]),
+      withImap(async (client) => {
+        const refs = await candidates(client, messageId)
+        const [first] = refs
+        if (refs.length < 2) return first
+        let digest: string | undefined
+        for (const ref of refs) {
+          const found = await sourceAt(client, ref)
+          if (found === undefined) continue
+          const own = rawSha256(found.raw)
+          if (own !== (digest ??= own))
+            throw new BridgeError("bridge_error", "message id is ambiguous")
+        }
+        return first
+      }),
 
     find: (messageId, sha256) =>
       withImap((client) => findIn(client, messageId, sha256)),

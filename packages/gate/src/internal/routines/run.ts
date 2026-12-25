@@ -250,7 +250,7 @@ function planOf(
  */
 async function inputOf(
   gate: RoutineRunState,
-  { id, when }: Pick<GateRoutine, "id" | "when">,
+  { id }: Pick<GateRoutine, "id">,
   step: ChangeStep,
   request: Omit<GateRoutineProposeRequest, "step">,
   now: Date
@@ -261,9 +261,7 @@ async function inputOf(
     ...(request.injection === undefined
       ? {}
       : { injection: request.injection }),
-    ...(mayHaveRun(gate.db, when, request.slot, now)
-      ? { waits: true as const }
-      : {}),
+    ...(mayHaveRun(gate.db, request.slot, now) ? { waits: true as const } : {}),
   }
   if (step.do === "write") {
     if (request.intent === undefined)

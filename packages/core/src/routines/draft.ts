@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
 import {
+  MOST_DAYS_BEFORE,
   isCalendarDate,
   isPersonalDomain,
   localParts,
@@ -89,7 +90,11 @@ const DRAFT_SCHEMA = {
           ),
           object({
             type: { const: "bill" },
-            daysBefore: { type: "integer", minimum: 0, maximum: 60 },
+            daysBefore: {
+              type: "integer",
+              minimum: 0,
+              maximum: MOST_DAYS_BEFORE,
+            },
             time: TIME,
           }),
         ],

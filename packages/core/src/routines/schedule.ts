@@ -14,9 +14,9 @@ import type {
 } from "@eido/schemas"
 import {
   billEvents,
+  bringerReader,
   createMailReader,
   mailEvents,
-  senderReader,
   takeTurns,
 } from "./events"
 import type { MailReader } from "./events"
@@ -147,7 +147,7 @@ async function startTimed(
 async function startEvents(
   db: DatabaseSync,
   reader: MailReader,
-  senderOf: (slot: string) => string | undefined,
+  broughtBy: ReturnType<typeof bringerReader>,
   entry: GateRoutineInForce,
   timezone: string,
   now: Date
@@ -176,7 +176,7 @@ async function startEvents(
   if (events.length === 0 && !moved) return undefined
   return inTransaction(db, () => {
     if (watch !== undefined) writeWatch(db, id, begins.toISOString(), watch)
-    const today = busySlots(db, id, dayBefore(now), now).map(senderOf)
+    const today = broughtBy(busySlots(db, id, dayBefore(now), now))
     const room = ends?.type === "runs" ? ends.runs - ran : undefined
     const taken = takeTurns(events, today, room)
     for (const { slot } of taken)
@@ -255,7 +255,7 @@ export function scheduleRoutines(
   const now = deps.now ?? ((): Date => new Date())
   const onError = deps.onError ?? ((): void => undefined)
   const reader = createMailReader(db, deps.own)
-  const senderOf = senderReader(db, deps.own)
+  const broughtBy = bringerReader(db, deps.own)
   const stopping = new AbortController()
   const ticks = new Set<Promise<void>>()
   let lastTick = now().getTime()
@@ -318,7 +318,14 @@ export function scheduleRoutines(
   ): Promise<void> => {
     if (!entry.routine.on || endedByMail(db, entry)) return
     await noteGoesOn(db, entry)
-    const tooMany = await startEvents(db, reader, senderOf, entry, timezone, at)
+    const tooMany = await startEvents(
+      db,
+      reader,
+      broughtBy,
+      entry,
+      timezone,
+      at
+    )
     if (tooMany !== undefined)
       await tellLimit(db, gate, entry, tooMany, at, onError)
     if (endedByMail(db, entry)) return
