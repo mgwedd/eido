@@ -11,7 +11,7 @@ import { INTERNAL_ERROR, TOOLS_LIST_CHANGED, type JsonRpcResponse } from "./mcp"
 // `parseAssistantSetting` allows.
 //
 // Each time it connects, after the gate starts or after the relay was out of reach, and whenever
-// the tools on offer change (the owner signed a new access table, ADR 0019), it tells the relay
+// the tools on offer change (the owner's access rules changed, ADR 0023), it tells the relay
 // its tool list may have changed (`notifications/tools/list_changed`), so a gateway in front of
 // several agents, and the clients behind it, list eido's tools again. A change is seen at the
 // next poll, so within POLL_WAIT_SECONDS.
@@ -119,6 +119,8 @@ export function startAssistantAgent(
         "content-type": "application/json",
       },
       body: JSON.stringify(replies),
+      // A redirect would carry the token and what the owner's rules gave out to another address.
+      redirect: "error",
       signal: withTimeout(abort.signal, DELIVER_TIMEOUT_MS),
     })
     if (!response.ok)
@@ -199,6 +201,7 @@ export function startAssistantAgent(
           `${base}/agent/poll?wait=${String(POLL_WAIT_SECONDS)}`,
           {
             headers: { authorization: `Bearer ${token}` },
+            redirect: "error",
             signal: withTimeout(abort.signal, POLL_TIMEOUT_MS),
           }
         )

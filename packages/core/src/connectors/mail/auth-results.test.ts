@@ -53,6 +53,21 @@ describe("trustedAuthResults", () => {
     ).toEqual({ dmarc: "pass" })
   })
 
+  test("reads one header for each method, each only for what none above it says", () => {
+    expect(
+      trustedAuthResults(
+        [
+          "mx.example.com; dkim=pass",
+          "mx.example.com; dmarc=fail",
+          "mx.example.com; dkim=fail; dmarc=pass",
+          "evil.example.invalid; spf=fail",
+          "mx.example.com; spf=fail",
+        ],
+        trusted
+      )
+    ).toEqual({ dkim: "pass", dmarc: "fail" })
+  })
+
   test("a topmost header from a host that is not trusted gives nothing, even if a lower one is trusted", () => {
     expect(
       trustedAuthResults(

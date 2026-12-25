@@ -78,6 +78,8 @@ import {
 } from "./internal/test-fixtures"
 import { reloadPolicy } from "./internal/runtime"
 import { validateGatePrepareApproval } from "@eido/schemas"
+import type { WorkAccess } from "./internal/assistant/work"
+import { createAssistantWorkClient } from "./internal/work-client"
 import { FileVault } from "./internal/vault/file-vault"
 import { InMemoryVault } from "./internal/vault/vault"
 import { vapidPublicKey } from "./internal/push-crypto"
@@ -725,6 +727,28 @@ describe("Web Push configuration", () => {
   })
 })
 
+describe.skipIf(process.platform === "win32")("the work channel", () => {
+  it("tells a core that just started the rules in force and the owner's private words", async () => {
+    const vaultPath = join(dir, "assistant-vault.json")
+    const c: GateConfig = {
+      ...config(),
+      vault: { kind: "file", path: vaultPath, devFlag: true },
+      assistant: { host: "127.0.0.1", port: 9, surfaces: ["status"] },
+    }
+    const gate = await runGate(c)
+    const told: WorkAccess[] = []
+    const client = createAssistantWorkClient({
+      socketPath: c.socketPath,
+      onAccess: (access) => told.push(access),
+    })
+    expect(await client.next()).toEqual([])
+    expect(told).toHaveLength(1)
+    expect(told[0]?.layers[0]?.dial).toBe(0)
+    expect(told[0]?.terms.map(({ subject }) => subject)).toContain("health")
+    await gate.close()
+  }, 60_000)
+})
+
 describe("assistant relay configuration (#1186)", () => {
   const BASE = {
     EIDO_GATE_DATA_DIR: "/d",
@@ -748,7 +772,7 @@ describe("assistant relay configuration (#1186)", () => {
     ).toThrow("The assistant relay needs EIDO_GATE_KEYCHAIN_PATH")
   })
 
-  it("leaves every surface to the signed access table by default and narrows to the ones named", () => {
+  it("leaves every surface to the access rules by default and narrows to the ones named", () => {
     expect(
       gateConfig({
         ...BASE,
@@ -768,6 +792,7 @@ describe("assistant relay configuration (#1186)", () => {
         "replies",
         "answers",
         "email",
+        "look",
       ],
     })
     expect(
@@ -895,6 +920,28 @@ describe("runGate", () => {
     expect(broken[0]).toContain('"brokenAtSeq":3')
     expect(logged).not.toContain("evil")
   })
+
+  it.skipIf(process.platform === "win32")(
+    "closes its data folder and database to other users at start, whatever they were before",
+    async () => {
+      const c = config()
+      mkdirSync(c.dataDir, { recursive: true })
+      const path = join(c.dataDir, CONTROL_DB_FILE)
+      openControlDb(path).close()
+      chmodSync(c.dataDir, 0o755)
+      chmodSync(path, 0o644)
+      const gate = await runGate(c)
+      const modes = Object.fromEntries(
+        readdirSync(c.dataDir)
+          .filter((name) => name.startsWith(CONTROL_DB_FILE))
+          .map((name) => [name, statSync(join(c.dataDir, name)).mode & 0o777])
+      )
+      expect(statSync(c.dataDir).mode & 0o777).toBe(0o700)
+      expect(modes).toMatchObject({ [CONTROL_DB_FILE]: 0o600 })
+      expect(new Set(Object.values(modes))).toEqual(new Set([0o600]))
+      await gate.close()
+    }
+  )
 
   // These rows start real gates: see the note on the ADR 0004 row above (#898).
   it("opens the control DB, serves both sockets, logs to its own file and stops cleanly", async () => {

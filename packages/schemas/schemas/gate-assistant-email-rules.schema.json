@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateAssistantEmailRules",
-  "description": "The owner's rules for which emails a remote assistant proposed may go without the passkey (ADR 0019, decision 9). They count only inside the signed access table, and only while propose_email's approval mode is `rules`. Every recipient, Cc and Bcc included, has to pass; one that does not makes the whole email wait. A personal address (Gmail, iCloud, Outlook and the like, by a list the gate keeps) always waits unless `allow` names that address.",
+  "description": "The old rules for which emails a remote assistant proposed could go without the passkey (ADR 0019, decision 9), read only to work out the first access rules (ADR 0023). They counted only inside the signed access table, and only while propose_email's approval mode is `rules`. Every recipient, Cc and Bcc included, has to pass; one that does not makes the whole email wait. A personal address (Gmail, iCloud, Outlook and the like, by a list the gate keeps) always waits unless `allow` names that address.",
   "type": "object",
   "properties": {
     "business": {

@@ -115,9 +115,12 @@ describe("classifyRequest", () => {
       "/api/nonce",
       "/api/approvals/123",
       "/api/intents/123/approve",
+      "/api/gate/intents/123/tap",
       "/api/sign",
       "/api/passkeys/options",
       "/api/webauthn/challenge",
+      "/api/gate/access",
+      "/api/core/password-notice",
     ]) {
       expect(classify(p), p).toBe("network-only")
     }
@@ -284,6 +287,35 @@ describe("push notification routing", () => {
       '{"v":1,"connector":"stopped","name":"gmail"}',
     ])
       expect(notificationForPush(payload), payload).toBeNull()
+  })
+
+  test("shows who made many changes, how many and where, and opens the run in Activity", () => {
+    const run = "3f2a9c1e-7b4d-4e8a-9f06-1c2d3e4f5a6b"
+    const alert = (over: object) =>
+      notificationForPush(
+        JSON.stringify({ v: 1, changes: 100, party: "claude", run, ...over })
+      )
+    expect(alert({ area: "todos" })).toEqual({
+      title: "Eido",
+      body: "Claude changed 100 to-dos in the last 10 minutes.",
+      url: `/activity?run=${run}`,
+      tag: "eido-changes",
+    })
+    expect(alert({ party: "eido" })?.body).toBe(
+      "Eido made 100 changes in the last 10 minutes."
+    )
+    for (const over of [
+      { v: 2 },
+      { changes: "100" },
+      { changes: 0 },
+      { party: "toString" },
+      { party: "Ana" },
+      { area: "__proto__" },
+      { run: "a/../queue" },
+      { run: undefined },
+      { titles: ["Pay Ana"] },
+    ])
+      expect(alert(over), JSON.stringify(over)).toBeNull()
   })
 
   test("notification clicks target the approval queue", () => {
@@ -712,6 +744,7 @@ describe("service worker probe handling (#40)", () => {
   ) {
     const badges: number[] = []
     const opened: string[] = []
+    const windows: object[] = []
     const workerSource = readFileSync(
       path.join(__dirname, "..", "public", "sw.js"),
       "utf8"
@@ -740,7 +773,7 @@ describe("service worker probe handling (#40)", () => {
         },
       },
       clients: {
-        matchAll: () => Promise.resolve([]),
+        matchAll: () => Promise.resolve(windows),
         claim: () => undefined,
         openWindow: (url: string) => {
           opened.push(url)
@@ -794,7 +827,7 @@ describe("service worker probe handling (#40)", () => {
       dispatch("notificationclick", {
         notification: { close: () => undefined, data: { url } },
       })
-    return { db, shown, posts, badges, opened, push, click }
+    return { db, shown, posts, badges, opened, windows, push, click }
   }
 
   test("shows the probe, logs its receipt and uploads it to the gate with the session cookie", async () => {
@@ -880,5 +913,35 @@ describe("service worker probe handling (#40)", () => {
     const w = boot(() => true)
     await w.click("/connectors")
     expect(w.opened).toEqual([`${ORIGIN}/connectors`])
+  })
+
+  test("clicking an alert about many changes opens their run, in Activity where that is open", async () => {
+    const w = boot(() => true)
+    await w.click("/activity?run=run-1")
+    expect(w.opened).toEqual([`${ORIGIN}/activity?run=run-1`])
+    // No other query is one an alert carries.
+    await w.click("/activity?run=run-1&next=/x")
+    expect(w.opened.at(-1)).toBe(`${ORIGIN}/queue`)
+
+    const did: string[] = []
+    const client = {
+      url: `${ORIGIN}/activity`,
+      navigate: (url: string) => {
+        did.push(url)
+        return Promise.resolve(null)
+      },
+      focus: () => {
+        did.push("focus")
+        return Promise.resolve()
+      },
+      postMessage: (message: unknown) => did.push(String(message)),
+    }
+    w.windows.push(client)
+    await w.click("/activity?run=run-1")
+    expect(did).toEqual([`${ORIGIN}/activity?run=run-1`, "focus"])
+    client.url = `${ORIGIN}/activity?run=run-1`
+    await w.click("/activity?run=run-1")
+    expect(did.slice(2)).toEqual([REFRESH_MESSAGE, "focus"])
+    expect(w.opened).toHaveLength(2)
   })
 })

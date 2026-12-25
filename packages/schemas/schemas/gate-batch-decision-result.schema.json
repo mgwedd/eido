@@ -1,29 +1,35 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateBatchDecisionResult",
-  "description": "Success response of POST /approvals/batch/decision: every item was approved, in one transaction. Failures use GateApiError, and then nothing was approved. Items run one after another, in the order signed, and the reply does not wait past a fixed time for them: an item still running or waiting its turn says running.",
+  "description": "Success response of POST /approvals/batch/decision and POST /intents/tap: every item was approved, in one transaction. Failures use GateApiError, and then nothing was approved. Items run one after another, in the order sent, and the reply does not wait past a fixed time for them: an item still running or waiting its turn says running.",
   "type": "object",
   "properties": {
-    "state": { "const": "approved" },
+    "state": {
+      "const": "approved"
+    },
     "nudge": {
       "type": "boolean",
-      "description": "Approval burst reminder; a batch counts as one approval."
+      "description": "Approval burst reminder; a batch counts as one approval, and a tap as none."
     },
     "items": {
       "type": "array",
-      "minItems": 2,
-      "maxItems": 10,
+      "minItems": 1,
+      "maxItems": 50,
       "items": {
         "title": "GateBatchDecisionOutcome",
         "description": "How one item's write stands.",
         "type": "object",
         "properties": {
-          "intentId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "intentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "execution": {
             "type": "string",
             "enum": ["executed", "refused", "failed", "unknown", "running"],
             "maxLength": 32,
-            "description": "Absent when the gate runs no writes. executed, refused, failed and unknown mean what they mean in GateDecisionResult.execution. running: not finished when the reply was sent; it goes on running, and one that does not complete is listed by GET /executions/not-run."
+            "description": "Absent when the gate runs no writes, or when there is nothing to run. executed, refused, failed and unknown mean what they mean in GateDecisionResult.execution. running: not finished when the reply was sent; it goes on running, and one that does not complete is listed by GET /executions/not-run."
           }
         },
         "required": ["intentId"],

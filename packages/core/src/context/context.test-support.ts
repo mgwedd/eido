@@ -54,6 +54,8 @@ export function mail(spec: MailSpec): IndexedDocument {
     ],
     mailboxId: spec.mailboxId ?? "owner@example.invalid",
     ...(spec.signals === undefined ? {} : { mailSignals: spec.signals }),
+    // Shown to be from its sender, as nearly all real mail is.
+    senderVouched: true,
   }
 }
 
@@ -177,9 +179,14 @@ export interface EventSpec {
   allDay?: boolean
   /** The calendar source. Default: Apple Calendar. */
   source?: string
+  /** Default: cal-1. */
+  calendar?: string
   /** Apple event flags as a sync stores them; omitted, they are NULL (unknown), as before v17. */
   hasAttendees?: boolean
   recurring?: boolean
+  /** Stored as a sync stores them; with neither, they are unknown, as before v16. */
+  location?: string
+  notes?: string
   /** Set to index the event as a past version with no current head. */
   retired?: boolean
 }
@@ -193,11 +200,14 @@ export function indexEvents(
 ): void {
   for (const spec of specs) {
     const source = spec.source ?? "apple-eventkit"
-    const digest = sha(`event:${source}:${spec.uid}:${spec.title}`)
-    const sourceRef = `${source}://calendar/cal-1/event/${encodeURIComponent(spec.uid)}`
+    const calendar = spec.calendar ?? "cal-1"
+    const digest = sha(
+      `event:${source}:${spec.uid}:${spec.title}${calendar === "cal-1" ? "" : `:${calendar}`}`
+    )
+    const sourceRef = `${source}://calendar/${calendar}/event/${encodeURIComponent(spec.uid)}`
     ingestBatch(db, {
       connector: source,
-      stream: "calendar:cal-1",
+      stream: `calendar:${calendar}`,
       documents: [
         {
           sha256: digest,
@@ -205,7 +215,9 @@ export function indexEvents(
           sourceRef,
           mime: "application/x-eido-calendar-event",
           title: spec.title,
-          body: spec.title,
+          body: [spec.title, spec.location, spec.notes]
+            .filter((part) => part !== undefined)
+            .join("\n\n"),
           occurredAt: spec.start,
           ...(entityId === undefined ? {} : { entityId }),
         },
@@ -216,17 +228,21 @@ export function indexEvents(
     db.prepare(
       `INSERT INTO calendar_event_facts
          (sha256, source, calendar_id, event_id, start_at, end_at, all_day,
-          has_attendees, recurring)
-       VALUES (?, ?, 'cal-1', ?, ?, ?, ?, ?, ?)`
+          has_attendees, recurring, details_known, location, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       digest,
       source,
+      calendar,
       spec.uid,
       spec.start,
       spec.end ?? spec.start,
       spec.allDay ? 1 : 0,
       spec.hasAttendees === undefined ? null : spec.hasAttendees ? 1 : 0,
-      spec.recurring === undefined ? null : spec.recurring ? 1 : 0
+      spec.recurring === undefined ? null : spec.recurring ? 1 : 0,
+      spec.location === undefined && spec.notes === undefined ? 0 : 1,
+      spec.location ?? null,
+      spec.notes ?? null
     )
   }
 }

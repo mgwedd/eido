@@ -1,4 +1,4 @@
-/* global ACTIVITY_URL, APPROVAL_QUEUE_URL, CONNECTORS_URL, RECEIPTS_URL, SIGN_IN_URL, TRACE_HEADER, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, recordProbeReceipt, uploadProbeReceipts */
+/* global ACTIVITY_RUN_URL, ACTIVITY_URL, APPROVAL_QUEUE_URL, CONNECTORS_URL, RECEIPTS_URL, SIGN_IN_URL, TRACE_HEADER, classifyRequest, isCacheableResponse, newTraceId, notificationForPush, recordProbeReceipt, uploadProbeReceipts */
 /* Eido service worker. Routing and push rules live in sw-routing.js. */
 importScripts("/sw-routing.js")
 
@@ -220,11 +220,13 @@ self.addEventListener("notificationclick", function (event) {
     data &&
     (data.url === SIGN_IN_URL ||
       data.url === ACTIVITY_URL ||
+      ACTIVITY_RUN_URL.test(data.url) ||
       data.url === CONNECTORS_URL)
   ) {
     path = data.url
   }
-  var target = new URL(path, self.location.origin).href
+  var page = new URL(path, self.location.origin)
+  var target = page.href
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
@@ -232,7 +234,15 @@ self.addEventListener("notificationclick", function (event) {
         for (var i = 0; i < clients.length; i++) {
           var client = clients[i]
           var url = new URL(client.url)
-          if (url.origin === self.location.origin && url.pathname === path) {
+          if (
+            url.origin === self.location.origin &&
+            url.pathname === page.pathname
+          ) {
+            // The page is open, perhaps on something else than the run the alert is about.
+            if (page.search !== "" && url.search !== page.search)
+              return client.navigate(target).then(function (moved) {
+                return (moved || client).focus()
+              })
             client.postMessage(REFRESH_MESSAGE)
             return client.focus()
           }

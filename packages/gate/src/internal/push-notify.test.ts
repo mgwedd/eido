@@ -24,7 +24,7 @@ import {
   recoveryPayload,
 } from "./push-notify"
 import { pushReliability, recordReceipts } from "./push-reliability"
-import { generateVapidPrivateKey } from "./push-crypto"
+import { encryptPush, generateVapidPrivateKey } from "./push-crypto"
 import {
   PushHostRefused,
   checkedSubscription,
@@ -150,8 +150,8 @@ function open(
     decipher.update(record.subarray(0, -16)),
     decipher.final(),
   ])
-  // The last byte of the single record is the 0x02 padding delimiter.
-  return padded.subarray(0, -1).toString("utf8")
+  // After the text stand the 0x02 delimiter and the zeros of the padding.
+  return padded.subarray(0, padded.lastIndexOf(2)).toString("utf8")
 }
 
 function subscribeWithKeys(s: ReturnType<typeof setup>, name: string) {
@@ -470,6 +470,19 @@ describe("count-only Web Push", () => {
       notifier.close()
       s.cleanup()
     }
+  })
+
+  it("sends every kind of alert at one length, so the push service cannot tell them apart", () => {
+    const { p256dh, auth } = keys()
+    const lengths = [
+      pushPayload(1),
+      pushPayload(1_000),
+      recoveryPayload(),
+      executionPayload("unknown"),
+      connectorStoppedPayload(),
+      probePayload("p".repeat(64), Date.now()),
+    ].map((text) => encryptPush(Buffer.from(text), p256dh, auth).length)
+    expect(new Set(lengths).size).toBe(1)
   })
 
   it("refuses a negative or non-integer count before it can reach the wire", () => {
@@ -1166,6 +1179,31 @@ describe("alerts that wait for a phone out of reach", () => {
       expect(
         auditRows(r.s.db).filter(
           (row) => row.action === "push.connector_sent.201"
+        )
+      ).toHaveLength(2)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("says who made many changes, where and how many, and never what they were", async () => {
+    const r = recorded(["one"])
+    try {
+      const run = "3f2a9c1e-7b4d-4e8a-9f06-1c2d3e4f5a6b"
+      await r.notifier.notifyManyChanges({
+        party: "claude",
+        area: "todos",
+        run,
+      })
+      await r.notifier.notifyManyChanges({ party: "eido", run })
+      expect(r.sends.map((send) => send.text)).toEqual([
+        `{"v":1,"changes":100,"party":"claude","area":"todos","run":"${run}"}`,
+        `{"v":1,"changes":100,"party":"eido","run":"${run}"}`,
+      ])
+      expect(
+        auditRows(r.s.db).filter(
+          (row) => row.action === "push.changes_sent.201"
         )
       ).toHaveLength(2)
     } finally {

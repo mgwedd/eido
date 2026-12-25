@@ -8,7 +8,6 @@ import {
   CircleSlash,
   FileText,
   History,
-  KeyRound,
   Pencil,
 } from "lucide-react"
 
@@ -47,7 +46,13 @@ import {
   TraceLine,
   TraceTitle,
 } from "@eido/ui/components/trace"
-import { ModelNote, PayloadFields } from "@/components/approval-parts"
+import {
+  ModelNote,
+  PayloadFields,
+  PayloadHash,
+} from "@/components/approval-parts"
+import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { UndoAfterTap } from "@/components/confirm/undo-after-tap"
 import { OutcomeLine, RunningLine } from "@/components/trace-lines"
 import { QueueCardSkeleton } from "@/components/skeletons"
 import { ExecOutcomeBanner } from "@/components/exec-outcome-banner"
@@ -63,9 +68,15 @@ import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
-import { BATCH_MIN } from "@/lib/approval/batch"
-import { shortHash } from "@/lib/approval/challenge"
-import { prepareApproval, signApproval } from "@/lib/approval/sign"
+import {
+  prepareApproval,
+  signApproval,
+  strengthOf,
+  strengthOnceEdited,
+  tapApproval,
+  tapEffect,
+} from "@/lib/approval/sign"
+import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { expiredUnlockUrl, loadCredentialStatus } from "@/lib/auth/unlock"
 import { enrolUrl } from "@/lib/enrol"
 import { queueBanner } from "@/lib/exec-outcome"
@@ -76,7 +87,7 @@ import {
   loadQueue,
   rejectIntent,
 } from "@/lib/queue/api"
-import { batchEligible } from "@/lib/queue/batch"
+import { canBatch as enoughToBatch } from "@/lib/queue/batch"
 import {
   REJECT_REASONS,
   buildCard,
@@ -112,7 +123,12 @@ function goToUnlock() {
 type ListState =
   | { status: "loading" }
   | { status: "unreachable" }
-  | { status: "ready"; intents: PendingIntent[] }
+  | {
+      status: "ready"
+      intents: PendingIntent[]
+      /** How many wait in all, when that is more than are listed. */
+      total?: number
+    }
 
 type CardState =
   | { status: "loading" }
@@ -192,7 +208,11 @@ function useQueue(held: boolean) {
       setState(
         keepShown<ListState>(
           result.ok
-            ? { status: "ready", intents: result.value }
+            ? {
+                status: "ready",
+                intents: result.value,
+                ...(result.total === undefined ? {} : { total: result.total }),
+              }
             : { status: "unreachable" }
         )
       )
@@ -216,7 +236,7 @@ function useQueue(held: boolean) {
       setState((current) =>
         current.status === "ready"
           ? {
-              status: "ready",
+              ...current,
               intents: current.intents.filter((intent) => intent.id !== id),
             }
           : current
@@ -242,7 +262,7 @@ function HistoryList({
         <OutcomeLine role="alert">
           Could not load history from the audit log.
         </OutcomeLine>
-        <Button variant="outline" size="sm" onClick={onRetry}>
+        <Button variant="outline" className="min-h-11" onClick={onRetry}>
           Retry
         </Button>
       </div>
@@ -324,6 +344,12 @@ const MAIN_ACTION = "min-h-11 max-md:min-h-[60px] max-md:min-w-32 max-md:flex-1"
 const ACTION_BAR =
   "flex-wrap gap-3 max-md:flex-row-reverse max-md:justify-center max-md:sticky max-md:bottom-[calc(53px+env(safe-area-inset-bottom))] max-md:z-10 max-md:rounded-2xl max-md:bg-card max-md:py-2 max-md:[&_[data-slot=kbd-group]]:hidden"
 
+/** Approves a prepared step the way its strength asks for. */
+const confirm = (prepared: GatePrepareApproval) =>
+  strengthOf(prepared) === "tap"
+    ? tapApproval(prepared)
+    : signApproval(prepared)
+
 /** One approval, as a confirmation: the payload as labelled fields, the model's note apart, then the actions. */
 function ApprovalCard({
   intent,
@@ -343,7 +369,11 @@ function ApprovalCard({
   passkeyEnrolled?: boolean
   onDecided: (
     message: string,
-    execution?: GateDecisionResult["execution"]
+    execution?: GateDecisionResult["execution"],
+    /** The intent a tap just ran, whose undo is worth offering here. */
+    tapped?: string,
+    /** The rule that decided it, when it was not the owner here. */
+    rule?: { href: string; label: string }
   ) => void
   /** The edit replaced this intent with a new pending one that was not approved. */
   onReplaced?: (newIntentId: string, message: string) => void
@@ -449,36 +479,46 @@ function ApprovalCard({
     return () => onHeld?.(false)
   }, [held, onHeld])
   const offline = useReachability() === "unreachable"
+  const strength = strengthOf(card.status === "ready" ? card.prepared : intent)
   const canApprove =
     card.status === "ready" &&
     view !== undefined &&
     !busy &&
     !offline &&
-    passkeyEnrolled
+    (strength === "tap" || passkeyEnrolled)
   const canReject = !busy && !offline
   const canConfirm =
     card.status === "ready" && confirmData !== undefined && !busy
 
   const approve = async () => {
     if (card.status !== "ready") return
+    const tapped = strength === "tap" ? intent.id : undefined
     setAction({ status: "signing" })
-    const result = await signApproval(card.prepared)
-    if (result.ok) return onDecided("Approved", result.value.execution)
+    const result = await confirm(card.prepared)
+    if (result.ok) return onDecided("Approved", result.value.execution, tapped)
     if (result.error.code === "unauthenticated") return goToUnlock()
     if (result.error.code === "already_decided")
       return onDecided("Already decided")
+    // The gate's one meaning of this here: the rules changed since it was asked, and it is over.
+    if (result.error.code === "forbidden")
+      return onDecided(CLOSED_TEXT, undefined, undefined, ruleOf(card.prepared))
     if (result.error.code === "payload_changed") {
       setAction({ status: "idle" })
       return setCard({ status: "mismatch" })
     }
     if (result.error.code === "cancelled")
       return setAction({ status: "cancelled" })
+    // What the gate wants for it now is in a fresh read of it.
+    if (result.error.code === "verification_failed" && strength === "tap")
+      setReloads((n) => n + 1)
     setAction({
       status: "error",
       message:
-        result.error.code === "verification_failed"
-          ? "Signature refused. The gate logged this. Nothing was sent."
-          : result.error.message,
+        result.error.code !== "verification_failed"
+          ? result.error.message
+          : strength === "tap"
+            ? "This one needs your passkey. Nothing was done yet."
+            : "Your passkey wasn’t accepted. Nothing was done.",
     })
   }
 
@@ -487,6 +527,8 @@ function ApprovalCard({
     view !== undefined &&
     !busy &&
     !offline &&
+    // Without a passkey, an edit that needs one would leave a change nobody here can approve.
+    (passkeyEnrolled || strengthOnceEdited(card.prepared) === "tap") &&
     editableFields(card.prepared.payload).length > 0
 
   const submitEdit = async (values: Record<string, string>) => {
@@ -508,16 +550,21 @@ function ApprovalCard({
       }
       return setEditError(editRefusal(result.error))
     }
-    const signed = await signApproval(result.value)
+    const signed = await confirm(result.value)
     if (!signed.ok && signed.error.code === "unauthenticated")
       return goToUnlock()
     setEditOpen(false)
-    if (signed.ok) return onDecided("Approved", signed.value.execution)
+    if (signed.ok)
+      return onDecided(
+        "Approved",
+        signed.value.execution,
+        strengthOf(result.value) === "tap" ? result.value.intentId : undefined
+      )
     // The gate has already replaced this intent with the edited one, so the queue reloads onto it.
     onReplaced?.(
       result.value.intentId,
       signed.error.code === "cancelled"
-        ? `Edit saved. ${copy.subject} did not complete, so the edited intent is waiting in the queue.`
+        ? `Edit saved. ${copy.subject} did not complete, so the edited change still waits.`
         : signed.error.message
     )
   }
@@ -738,7 +785,7 @@ function ApprovalCard({
         {card.status === "loading" ? (
           <>
             <p role="status" className="sr-only">
-              Loading the payload…
+              Loading the change…
             </p>
             <Skeleton className="h-20 w-full" />
           </>
@@ -746,8 +793,12 @@ function ApprovalCard({
         {card.status === "failed" ||
         (card.status === "ready" && !view && !confirmData) ? (
           <div className="flex flex-col items-start gap-2">
-            <OutcomeLine role="alert">Could not load the payload.</OutcomeLine>
-            <Button variant="outline" onClick={() => setReloads((n) => n + 1)}>
+            <OutcomeLine role="alert">Could not load this change.</OutcomeLine>
+            <Button
+              variant="outline"
+              className="min-h-11"
+              onClick={() => setReloads((n) => n + 1)}
+            >
               Retry
             </Button>
           </div>
@@ -755,10 +806,13 @@ function ApprovalCard({
         {card.status === "mismatch" ? (
           <div className="flex flex-col items-start gap-2">
             <OutcomeLine role="alert">
-              The payload hash does not match what the gate stored. Nothing was
-              signed or sent.
+              This does not match what Eido stored. Nothing was done.
             </OutcomeLine>
-            <Button variant="outline" onClick={() => setReloads((n) => n + 1)}>
+            <Button
+              variant="outline"
+              className="min-h-11"
+              onClick={() => setReloads((n) => n + 1)}
+            >
               Reload
             </Button>
           </div>
@@ -873,16 +927,14 @@ function ApprovalCard({
         <ItemFooter className="flex-wrap text-xs text-muted-foreground">
           <span>{waiting}</span>
           {card.status === "ready" ? (
-            <span>
-              Payload hash · <code>{shortHash(card.prepared.payloadHash)}</code>
-            </span>
+            <PayloadHash hash={card.prepared.payloadHash} />
           ) : null}
         </ItemFooter>
         <section aria-label="History">
           <Trace>
             <TraceCollapsible defaultOpen>
               <h3>
-                <TraceCollapsibleTrigger className="min-h-11 md:min-h-0">
+                <TraceCollapsibleTrigger className="min-h-11 md:pointer-fine:min-h-0">
                   <TraceLine>
                     <TraceIcon>
                       <History />
@@ -906,16 +958,27 @@ function ApprovalCard({
         </section>
         {action.status === "signing" ? (
           <RunningLine
-            label={isConfirm ? "Confirming…" : "Waiting for your passkey"}
+            label={
+              isConfirm
+                ? "Confirming…"
+                : strength === "tap"
+                  ? "Working…"
+                  : "Waiting for your passkey"
+            }
           />
         ) : null}
         {action.status === "cancelled" ? (
           <OutcomeLine role="status" icon={<CircleSlash />}>
-            Signing cancelled · nothing was sent
+            Cancelled. Nothing was done.
           </OutcomeLine>
         ) : null}
         {action.status === "error" ? (
           <OutcomeLine role="alert">{action.message}</OutcomeLine>
+        ) : null}
+        {!isConfirm && canApprove && strength === "tap" ? (
+          <p id={`effect-${intent.id}`} className="text-sm">
+            {tapEffect([intent.kind])}
+          </p>
         ) : null}
         <p className="text-center text-xs text-muted-foreground md:hidden">
           {isConfirm
@@ -952,21 +1015,22 @@ function ApprovalCard({
         ) : (
           <ItemActions className={ACTION_BAR}>
             {rejectFirst ? rejectButton : null}
-            {passkeyEnrolled ? (
-              <Button
+            {passkeyEnrolled || strength === "tap" ? (
+              <ConfirmButton
+                strength={strength}
+                action="Approve"
                 variant={rejectFirst ? "outline" : "default"}
                 size="lg"
                 className={rejectFirst ? "min-h-11" : MAIN_ACTION}
                 disabled={!canApprove}
+                aria-describedby={
+                  strength === "tap" ? `effect-${intent.id}` : undefined
+                }
                 aria-keyshortcuts="a"
-                onClick={() => void approve()}
+                onConfirm={approve}
               >
-                <KeyRound aria-hidden />
-                <span>
-                  Approve<span className="hidden md:inline"> with passkey</span>
-                </span>
                 <ShortcutKeys keys={["a"]} />
-              </Button>
+              </ConfirmButton>
             ) : (
               <Link
                 href={enrolUrl("/queue")}
@@ -1012,6 +1076,7 @@ function ApprovalCard({
           intentId={intent.id}
           kind={intent.kind}
           payload={card.prepared.payload}
+          strength={strengthOnceEdited(card.prepared)}
           busy={busy}
           refusal={editError}
           onSubmit={(values) => void submitEdit(values)}
@@ -1118,7 +1183,9 @@ function QueueView({ initialId }: { initialId?: string }) {
     text: string
     /** The proposal was decided. An edit whose signature did not complete is still waiting. */
     settled: boolean
+    link?: { href: string; label: string }
   } | null>(null)
+  const [undoable, setUndoable] = React.useState<string>()
   const [notRun, setNotRun] =
     React.useState<ReturnType<typeof queueBanner>>(null)
 
@@ -1192,9 +1259,12 @@ function QueueView({ initialId }: { initialId?: string }) {
   const decided = (
     { id, kind }: PendingIntent,
     text: string,
-    execution?: GateDecisionResult["execution"]
+    execution?: GateDecisionResult["execution"],
+    tapped?: string,
+    link?: { href: string; label: string }
   ) => {
     refocus.current = true
+    setUndoable(execution === "executed" ? tapped : undefined)
     // An approval whose write did not run says so instead of "Approved".
     const banner = queueBanner(execution, kind)
     setNotRun(banner)
@@ -1203,7 +1273,8 @@ function QueueView({ initialId }: { initialId?: string }) {
         ? null
         : {
             text: execution === "executed" ? "Approved and done" : text,
-            settled: true,
+            settled: link === undefined,
+            ...(link === undefined ? {} : { link }),
           }
     )
     remove(id)
@@ -1213,14 +1284,14 @@ function QueueView({ initialId }: { initialId?: string }) {
 
   const replaced = (id: string, text: string) => {
     pendingRefocusId.current = id
+    setUndoable(undefined)
     setNotRun(null)
     setMessage({ text, settled: false })
     setSelectedId(id)
     reload()
   }
 
-  const canBatch =
-    passkeyEnrolled !== false && batchEligible(intents).length >= BATCH_MIN
+  const canBatch = enoughToBatch(intents, passkeyEnrolled !== false)
 
   const closeBatch = () => {
     setBatching(false)
@@ -1245,7 +1316,7 @@ function QueueView({ initialId }: { initialId?: string }) {
             {canBatch ? (
               <Button
                 variant="outline"
-                className="min-h-11 md:min-h-8"
+                className="min-h-11 md:pointer-fine:min-h-8"
                 onClick={() => {
                   setMessage(null)
                   setNotRun(null)
@@ -1257,6 +1328,9 @@ function QueueView({ initialId }: { initialId?: string }) {
             ) : null}
             <p className="text-sm text-muted-foreground">
               {position} of {intents.length}
+              {state.status === "ready" && state.total !== undefined
+                ? ` newest, ${String(state.total)} in all`
+                : ""}
             </p>
           </div>
         ) : null}
@@ -1267,11 +1341,29 @@ function QueueView({ initialId }: { initialId?: string }) {
           icon={message.settled ? <CircleCheck /> : <CircleAlert />}
         >
           {message.text}
+          {message.link === undefined ? null : (
+            <>
+              {" "}
+              <Link
+                href={message.link.href}
+                className="inline-flex min-h-11 items-center underline underline-offset-4"
+              >
+                {message.link.label}
+              </Link>
+            </>
+          )}
         </OutcomeLine>
+      ) : null}
+      {message && undoable !== undefined ? (
+        <UndoAfterTap
+          key={undoable}
+          intentId={undoable}
+          onSignedOut={goToUnlock}
+        />
       ) : null}
       {gone && !batching ? (
         <OutcomeLine role="status" icon={<CircleAlert />}>
-          That request is no longer waiting. Showing the oldest one that is.
+          That change is no longer waiting. Showing the oldest one that is.
         </OutcomeLine>
       ) : null}
       {notRun ? (
@@ -1281,7 +1373,7 @@ function QueueView({ initialId }: { initialId?: string }) {
         <Alert role="status">
           <AlertDescription>
             <b>Offline.</b> Approvals need a connection.
-            {` Cards below were loaded at ${clockTime(now)} and cannot be signed until the Mac is reachable.`}
+            {` Cards below were loaded at ${clockTime(now)} and can’t be approved until the Mac is reachable.`}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -1298,7 +1390,7 @@ function QueueView({ initialId }: { initialId?: string }) {
           <p role="alert" className="text-sm">
             Couldn&apos;t load the queue.
           </p>
-          <Button variant="outline" onClick={reload}>
+          <Button variant="outline" className="min-h-11" onClick={reload}>
             Retry
           </Button>
         </div>
@@ -1313,7 +1405,10 @@ function QueueView({ initialId }: { initialId?: string }) {
           >
             Queue clear. Every decision is in Activity.
           </p>
-          <Link href="/" className="text-sm underline">
+          <Link
+            href="/"
+            className="inline-flex min-h-11 items-center text-sm underline"
+          >
             Back to Today
           </Link>
         </div>
@@ -1324,6 +1419,7 @@ function QueueView({ initialId }: { initialId?: string }) {
           now={now}
           todos={todos}
           offline={offline}
+          passkey={passkeyEnrolled !== false}
           onClose={closeBatch}
           onUnauthenticated={goToUnlock}
         />
@@ -1347,7 +1443,7 @@ function QueueView({ initialId }: { initialId?: string }) {
             now={now}
             todos={todos}
             passkeyEnrolled={passkeyEnrolled !== false}
-            onDecided={(text, execution) => decided(selected, text, execution)}
+            onDecided={(...how) => decided(selected, ...how)}
             onReplaced={replaced}
             onSkip={intents.length > 1 ? () => skip(selected.id) : undefined}
             onHeld={setDeciding}

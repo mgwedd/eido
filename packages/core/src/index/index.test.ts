@@ -125,6 +125,45 @@ describe("schema", () => {
     migrated.close()
   })
 
+  test("migration reads sent mail and all of Proton's through again, and nothing else", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "sent.db")
+    const before = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 27)) before.exec(migration)
+    before.exec("PRAGMA user_version = 27")
+    const put = before.prepare(
+      "INSERT INTO cursors (connector, stream, cursor, updated_at) VALUES (?, ?, '9', 'now')"
+    )
+    const kept = [
+      ["gmail", "INBOX"],
+      ["gmail", "sent-complete"],
+      ["proton", "INBOX"],
+      ["proton", "sent-from:owner@example.net"],
+    ]
+    for (const [connector = "", stream = ""] of [
+      ...kept,
+      ["gmail", "SENT"],
+      ["proton", "Sent"],
+    ])
+      put.run(connector, stream)
+    before.close()
+
+    const after = openIndex(path)
+    expect(
+      after
+        .prepare(
+          "SELECT connector, stream, cursor FROM cursors ORDER BY connector, stream"
+        )
+        .all()
+        .map((row) => [row["connector"], row["stream"], row["cursor"]])
+    ).toEqual([
+      ["gmail", "INBOX", "9"],
+      ["gmail", "sent-complete", "9"],
+      ["proton", "INBOX", "0"],
+      ["proton", "sent-from:owner@example.net", "9"],
+    ])
+    after.close()
+  })
+
   test("current Drive heads and tombstones survive restart", () => {
     const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "heads.db")
     const first = openIndex(path)
@@ -734,6 +773,28 @@ describe("ingestBatch and cursors", () => {
       uidvalidity: "1",
     })
     expect(getCursor(db, "p", "i")).toEqual({ cursor: "2", uidvalidity: "1" })
+  })
+
+  test("names without end are stored up to a length and a number", () => {
+    const many = Array.from({ length: 1200 }, () => ({
+      role: "to" as const,
+      name: "Bo",
+    }))
+    ingest([
+      doc("h", {
+        names: [{ role: "from", name: "ada ".repeat(5000) }, ...many],
+      }),
+    ])
+    expect(
+      db
+        .prepare(
+          "SELECT role, count(*) AS n, max(length(name)) AS longest FROM name_keys GROUP BY role ORDER BY role"
+        )
+        .all()
+    ).toEqual([
+      { role: "from", n: 100, longest: 400 },
+      { role: "to", n: 499, longest: 2 },
+    ])
   })
 
   test("stores headers, entity id, blob path and skips unusable names", () => {

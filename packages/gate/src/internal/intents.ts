@@ -2,13 +2,15 @@ import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import {
   appleEventDatesError,
+  KIND_ACCESS,
   validateGateIntentInjection,
   validateIntent,
 } from "@eido/schemas"
 import type {
+  AccessConfirm,
   ConfirmFieldIntent,
   FileDeleteIntent,
-  GateAssistantEmailRules,
+  GateAccessWaiting,
   GateAuditAction,
   GateIntentInjection,
   GateIntentStatus,
@@ -16,6 +18,8 @@ import type {
 } from "@eido/schemas"
 import {
   decidedBefore,
+  DRAFT_HOLD_WORDS,
+  givesSecret,
   HOLD_WORDS,
   NEW_DOMAIN_NOTE,
   domainsProblem,
@@ -23,6 +27,7 @@ import {
   recipientDomains,
   judgeEmail,
   withoutHold,
+  EMAILS_UNASKED_PER_DAY,
 } from "./assistant/email-rules"
 import type { EmailRule, EmailVerdict } from "./assistant/email-rules"
 import { append } from "./audit"
@@ -30,18 +35,28 @@ import { canonicalize, hashCanonicalString, payloadHash } from "./canonical"
 import { issueCurrentNonce } from "./nonces"
 import { batchEligible } from "./batch-kinds"
 import {
-  ASSISTANT_AUTO_KINDS,
-  assistantAutoHold,
+  confirmRow,
+  confirmStored,
+  decideStep,
+  EIDO,
+  REMOTE_ASSISTANT,
+  tappedAlone,
+  unaskedKind,
+} from "./decisions/places"
+import type { StepRules } from "./decisions/places"
+import { stepRules } from "./decisions/step-rules"
+import {
   escalateInjected,
   escalateProactive,
-  escalateRemote,
   intentTier,
   kindTier,
 } from "./policy"
 import { intentBindings } from "./connectors"
+import { requireControlState } from "./control-checkpoint"
 import type { Policy, Tier, TierDecision } from "./policy"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import { emailsLetGoSince, markEmailLetGo } from "./email-rule-mark"
+import { encodedField } from "./mail-read-back"
 import { isSettledReason } from "./settled-reasons"
 import { atomically } from "./transaction"
 
@@ -75,24 +90,18 @@ export type ProposeInput = {
    */
   messagesRefusal?: MessagesSendRefusalCode
   /**
-   * Proposed through the remote assistant connector (#1186, ADR 0018): raised from auto to
-   * approval, so it never runs without the owner's signed approval, unless `remoteApproval` is
-   * `policy`.
+   * Who proposes it: eido itself unless a connector outside the Mac does (ADR 0023). The owner's
+   * access rules say what each party may do, and only for a kind KIND_ACCESS lets it run unasked,
+   * and for an email within the email checks, does anything a connector proposes run without them.
    */
-  remote?: boolean
+  party?: string
+  /** Nothing here can run it now, so it waits whatever the rules say. */
+  waits?: true
   /**
-   * How a remote proposal is approved, from the owner-signed assistant access table (ADR 0019).
-   * `each` (the default) raises it to approval. `policy` leaves the kind's own tier, so only a
-   * reversible kind the owner's signed permissions set to auto runs without a passkey; every
-   * floor in `kindTier` and every other escalation still applies. `auto` also raises a kind in
-   * `ASSISTANT_AUTO_KINDS` from approval to auto, within the limits of `assistantAutoHold` and
-   * `AUTO_RUNS_PER_HOUR`; for any other kind it is read as `each`. `rules` lets an `email.send` go
-   * when `emailRules` allows it (ADR 0019, decision 9); for any other kind, or without the rules,
-   * it is read as `each`.
+   * It holds something its party is not shown, so it is never answered as the same as one that
+   * waits: that would tell them what it holds.
    */
-  remoteApproval?: "each" | "policy" | "auto" | "rules"
-  /** The owner-signed email rules, for `rules`. */
-  emailRules?: GateAssistantEmailRules
+  apart?: true
 }
 
 export type ProposeResult =
@@ -102,14 +111,14 @@ export type ProposeResult =
       tier: Tier
       state: IntentState
       payloadHash: string
-      /** A remote proposal identical to one already pending: nothing new was stored. */
+      /** Identical to one the same party already has waiting: nothing new was stored. */
       duplicate?: true
-      /** Why an `auto` mode proposal waits; absent for any other reason than these two. */
-      autoHeld?: "limit" | "owner_rule"
-      /** The signed rule that lets this email go without the passkey. */
+      /** Why this email goes without asking. */
       emailRule?: EmailRule
     }
   | { ok: false; code: "invalid_payload"; errors: string[] }
+  /** The rules let this party only look. Nothing was stored. */
+  | { ok: false; code: "closed"; errors: string[] }
   | {
       ok: false
       code: "forbidden" | "connector_disabled"
@@ -160,19 +169,24 @@ export type PendingIntentSummary = {
   messageSha256?: string
   /** Present when a batch approval would take it (batch-kinds.ts). */
   batchEligible?: true
+  /** How the owner approves it (`confirmStored`). */
+  confirm: AccessConfirm
+  /** A tap approves it only by itself (`tappedAlone`). */
+  alone?: true
 }
 
 /** What the approval card shows besides the payload: no payload, nonce or hash. */
 export type ApprovalCard = {
   kind: string
+  /** Who asked for it: eido, or a party of the access rules. */
+  party: string
   origin: IntentOrigin
   contextPackId: string | null
   documentIds: string[]
   editedFrom: string | null
   rationale: string | null
-  /** The gate wrote the rationale, as it does for everything a remote assistant proposes. */
-  gateRationale: boolean
   injection: GateIntentInjection | null
+  confirm: AccessConfirm
 }
 
 // Allowed edges and who may take each. rejected, executed and failed are terminal.
@@ -248,12 +262,13 @@ type StoredIntent = {
   documentIdsJson: string | null
   rationale: string | null
   injectionJson: string | null
+  party: string | null
 }
 
 function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
   const row = db
     .prepare(
-      "SELECT id, kind, payload_hash, tier, state, origin, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json FROM intents WHERE id = ?"
+      "SELECT id, kind, payload_hash, tier, state, origin, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party FROM intents WHERE id = ?"
     )
     .get(id)
   if (row === undefined) return undefined
@@ -269,6 +284,7 @@ function stored(db: DatabaseSync, id: string): StoredIntent | undefined {
     documentIdsJson: optionalText(row["document_ids_json"]),
     rationale: optionalText(row["rationale"]),
     injectionJson: optionalText(row["injection_reasons_json"]),
+    party: optionalText(row["party"]),
   }
 }
 
@@ -425,6 +441,23 @@ type Checked =
   | { ok: true; intent: Intent; canonical: string; hash: string }
   | { ok: false; errors: string[] }
 
+/** The field of an email that would reach a header with an encoded word in it (RFC 2047). */
+function encodedHeader(intent: Intent): string | undefined {
+  switch (intent.kind) {
+    case "email.send":
+    case "email.draft": {
+      const { to, cc, bcc, subject } = intent.args
+      return encodedField({ to, cc, bcc, subject })
+    }
+    case "email.reply":
+      return encodedField({ to: intent.args.to, cc: intent.args.cc })
+    case "email.forward":
+      return encodedField({ to: intent.args.to })
+    default:
+      return undefined
+  }
+}
+
 /** Schema-validates an intent and computes its canonical form and hash. */
 function check(value: unknown): Checked {
   const result = validateIntent(value)
@@ -438,6 +471,14 @@ function check(value: unknown): Checked {
     const error = appleEventDatesError(result.value.args)
     if (error !== undefined) return { ok: false, errors: [error] }
   }
+  const encoded = encodedHeader(result.value)
+  if (encoded !== undefined)
+    return {
+      ok: false,
+      errors: [
+        `$.args.${encoded}: holds an encoded word, which a mail app shows as something else`,
+      ],
+    }
   let canonical: string
   try {
     canonical = canonicalize(result.value)
@@ -476,13 +517,14 @@ type NewIntent = {
   rationale: string | null
   injectionJson: string | null
   editedFrom: string | null
+  party: string | null
 }
 
 function insert(db: DatabaseSync, intent: NewIntent): string {
   const id = randomUUID()
   db.prepare(
-    `INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, reason, created_at)
-     VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+    `INSERT INTO intents (id, kind, payload_json, payload_hash, tier, state, origin, edited_from, task_id, context_pack_id, document_ids_json, rationale, injection_reasons_json, party, reason, created_at)
+     VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
   ).run(
     id,
     intent.checked.intent.kind,
@@ -496,6 +538,7 @@ function insert(db: DatabaseSync, intent: NewIntent): string {
     intent.documentIdsJson,
     intent.rationale,
     intent.injectionJson,
+    intent.party,
     new Date().toISOString()
   )
   return id
@@ -524,40 +567,50 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // without scanning the log. The data plane cannot write it.
 const REMOTE_MARK = "intent.remote_proposed"
 
-/**
- * Whether the remote assistant proposed this intent, or the intent the owner edited it from.
- */
-export function isRemoteIntent(db: DatabaseSync, intentId: string): boolean {
+/** Who proposed an intent, or the one the owner edited it from; eido when no connector did. */
+export function partyOf(db: DatabaseSync, intentId: string): string {
   let id = intentId
+  let party: string | null = null
   for (;;) {
     const row = db
-      .prepare("SELECT edited_from FROM intents WHERE id = ?")
+      .prepare("SELECT edited_from, party FROM intents WHERE id = ?")
       .get(id)
-    if (row === undefined) return false
+    if (row === undefined) return EIDO
+    party ??= optionalText(row["party"])
     const from = optionalText(row["edited_from"])
     if (from === null) break
     id = from
   }
-  return (
+  const remote =
     db
       .prepare(
         `SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq + 1
          WHERE e.intent_id = ? AND e.from_state IS NULL AND a.action = ? AND a.target = ?`
       )
       .get(id, REMOTE_MARK, id) !== undefined
-  )
+  // Only the remote assistant proposed anything before the party was stored.
+  return remote ? (party ?? REMOTE_ASSISTANT) : EIDO
 }
 
 /**
- * The state of an intent the remote assistant proposed, with a reason code; no payload, no text.
- * An intent the owner edited is followed to its replacement. Undefined for an unknown intent
- * and for one that was not proposed remotely, so the two read the same.
+ * Why a step ended that the owner's rules stopped letting its proposer take. For the owner: a
+ * connector is not told (`remoteIntentStatus`).
+ */
+export const CLOSED_REASON = "closed"
+/** Why a step failed that the app it was for did not take. */
+export const FAILED_REASON = "upstream_error"
+
+/**
+ * The state of an intent this party proposed, with a reason code; no payload, no text. An intent
+ * the owner edited is followed to its replacement. Undefined for an unknown intent and for one
+ * someone else proposed, so the two read the same.
  */
 export function remoteIntentStatus(
   db: DatabaseSync,
-  intentId: string
+  intentId: string,
+  party: string
 ): { state: IntentState; reason?: string; edited?: true } | undefined {
-  if (!isRemoteIntent(db, intentId)) return undefined
+  if (party === EIDO || partyOf(db, intentId) !== party) return undefined
   let id = intentId
   let edited = false
   for (;;) {
@@ -576,8 +629,16 @@ export function remoteIntentStatus(
     )
     .get(id)
   const stated = optionalText(last?.["reason"])
-  // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds.
-  const reason = isSettledReason(stated) ? null : stated
+  // A proposal the gate let go gives no reason, so it does not say what Things or Reminders holds,
+  // or what the owner closed: it reads as one they turned down. One they had said yes to and closed
+  // before it ran reads as one that did not work.
+  const reason = isSettledReason(stated)
+    ? null
+    : stated === CLOSED_REASON
+      ? intent.state === "failed"
+        ? FAILED_REASON
+        : null
+      : stated
   return {
     state: intent.state,
     // Only a code leaves the gate: anything that is not one is dropped.
@@ -611,50 +672,55 @@ const isSameProposal = (intent: Intent) => {
   }
 }
 
-/** The oldest pending remote intent that is the same proposal. */
-function pendingRemoteDuplicate(
+/**
+ * Whether what the party first proposed, before any edit of the owner's, is this same proposal. An
+ * edit holds the owner's words, and nobody is told them, not even that a guess at them was right.
+ */
+function firstAlike(
   db: DatabaseSync,
-  intent: Intent
+  intentId: string,
+  same: (row: Record<string, unknown>) => boolean
+): boolean {
+  const first = db
+    .prepare(
+      `WITH RECURSIVE before (id, edited_from, payload_json) AS (
+         SELECT id, edited_from, payload_json FROM intents WHERE id = ?
+         UNION SELECT i.id, i.edited_from, i.payload_json
+           FROM intents i JOIN before b ON i.id = b.edited_from)
+       SELECT payload_json FROM before WHERE edited_from IS NULL`
+    )
+    .get(intentId)
+  return first !== undefined && same(first)
+}
+
+/** The oldest intent this party already has waiting that is the same proposal. */
+function pendingDuplicate(
+  db: DatabaseSync,
+  intent: Intent,
+  party: string
 ): StoredIntent | undefined {
   const rows = db
     .prepare(
       "SELECT id, payload_json FROM intents WHERE state = 'pending' AND kind = ? ORDER BY rowid ASC"
     )
     .all(intent.kind)
+  const same = isSameProposal(intent)
   const id = rows
-    .filter(isSameProposal(intent))
+    .filter(same)
     .map((row) => String(row["id"]))
-    .find((candidate) => isRemoteIntent(db, candidate))
+    .find(
+      (candidate) =>
+        partyOf(db, candidate) === party && firstAlike(db, candidate, same)
+    )
   return id === undefined ? undefined : stored(db, id)
 }
 
-/** The most `auto` mode proposals that run without the passkey in any rolling hour. */
-export const AUTO_RUNS_PER_HOUR = 20
-
-// Written once for each proposal `auto` mode runs. The cap is counted from these audit rows, so
-// a restart does not reset it.
+// Written once for each step a connector proposed that ran without asking, so Activity says so.
 const AUTO_MARK = "intent.remote_auto"
 
-function autoRunsInLastHour(db: DatabaseSync): number {
-  const row = db
-    .prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = ? AND ts > ?")
-    .get(AUTO_MARK, new Date(Date.now() - 3_600_000).toISOString())
-  return Number(row?.["n"])
-}
-
 /**
- * Why policy raised an intent's tier, for the escalation audit row. A proactive or injected
- * escalation keeps the reason it has always recorded; a remote one says so.
- */
-function escalationReason(mode: RemoteMode): "remote" | "proactive" {
-  return mode === "each" ? "remote" : "proactive"
-}
-
-type RemoteMode = "each" | "policy" | "auto" | "rules" | undefined
-
-/**
- * Whether the owner's rules let this email go: their permissions first, then the signed rules, then
- * the daily limit. Runs inside the transaction that stores the email.
+ * Whether the owner's rules and the email checks let this email go, then the daily limit. Runs
+ * inside the transaction that stores the email.
  */
 function emailVerdict(
   db: DatabaseSync,
@@ -662,37 +728,25 @@ function emailVerdict(
   input: ProposeInput,
   intent: Intent
 ): EmailVerdict | undefined {
-  if (intent.kind !== "email.send" || input.emailRules === undefined)
+  const party = input.party ?? EIDO
+  if (
+    intent.kind !== "email.send" ||
+    input.waits === true ||
+    input.origin !== "reactive" ||
+    unaskedKind(intent.kind, party) !== "rules"
+  )
     return undefined
-  if (policy.overlay?.tiers["email.send"] === "approval")
-    return { go: false, hold: "owner_permission" }
   if (intent.sensitivity !== undefined || input.injection !== undefined)
     return { go: false, hold: "sensitive_text" }
-  const verdict = judgeEmail(db, input.emailRules, intent, policy.sensitivity)
+  const access = { ...stepRules(db), party }
+  const verdict = judgeEmail(db, access, intent, policy.sensitivity)
   // What the owner turned down, or what already went, needs them again, however long ago it was.
   const decided = verdict.go ? decidedBefore(db, intent.args) : undefined
   if (decided !== undefined) return { go: false, hold: decided }
   const dayAgo = new Date(Date.now() - 86_400_000).toISOString()
-  return verdict.go && emailsLetGoSince(db, dayAgo) >= input.emailRules.perDay
+  return verdict.go && emailsLetGoSince(db, dayAgo) >= EMAILS_UNASKED_PER_DAY
     ? { go: false, hold: "daily_limit" }
     : verdict
-}
-
-/**
- * How a remote proposal of `kind` is approved; undefined for a local one. `each` unless the owner
- * signed otherwise, and `auto` only for a kind it may apply to.
- */
-function remoteMode(input: ProposeInput, kind: string): RemoteMode {
-  if (input.remote !== true) return undefined
-  if (input.remoteApproval === "policy") return "policy"
-  if (input.remoteApproval === "rules")
-    return kind === "email.send" && input.emailRules !== undefined
-      ? "rules"
-      : "each"
-  return input.remoteApproval === "auto" &&
-    [...ASSISTANT_AUTO_KINDS].some((allowed) => allowed === kind)
-    ? "auto"
-    : "each"
 }
 
 /**
@@ -734,7 +788,7 @@ function domainsAsCounted(
     checked.intent.recipientDomains === undefined
   )
     return checked
-  return input.remote === true &&
+  return (input.party ?? EIDO) !== EIDO &&
     payloadHash(checked.intent.recipientDomains) ===
       payloadHash(recipientDomains(db, checked.intent.args))
     ? checked
@@ -776,57 +830,41 @@ export function propose(
     })
     return { ok: false, code: "invalid_payload", errors: checked.errors }
   }
-  const mode = remoteMode(input, checked.intent.kind)
-  const { id, decision, waiting, autoHeld, emailRule } = atomically(db, () => {
-    const tiered = intentTier(db, policy, checked.intent, {
-      assistantAuto: mode === "auto",
-    })
+  const party = input.party ?? EIDO
+  const outside = party !== EIDO
+  const result = atomically(db, () => {
+    const tiered = intentTier(db, policy, checked.intent, party)
+    // Whoever may only look cannot fill the owner's list either: refused before anything is stored.
+    if (outside && tiered.tier === "forbidden" && tiered.reason === "closed")
+      return undefined
     const base: TierDecision =
       tiered.tier !== "forbidden" &&
       checked.intent.kind === "messages.send" &&
       input.messagesRefusal !== undefined
         ? { tier: "forbidden", reason: input.messagesRefusal }
         : tiered
-    const escalated = escalateRemote(
-      escalateInjected(
-        escalateProactive(base, input.origin),
-        input.injection !== undefined
-      ),
-      mode === "each"
+    const asked = escalateInjected(
+      escalateProactive(base, input.origin),
+      input.injection !== undefined || input.waits === true
     )
-    // Counted inside the transaction that stores the intent, so no two proposals share a slot.
-    const limited =
-      mode === "auto" && autoRunsInLastHour(db) >= AUTO_RUNS_PER_HOUR
-    // Only a proposal that would wait can be let go, never one that is forbidden or proactive.
+    // A draft goes to the mail provider as it is saved, so one with a password in it is read first.
+    const secretDraft =
+      asked.tier === "auto" &&
+      checked.intent.kind === "email.draft" &&
+      givesSecret(checked.intent.args)
+    const escalated: TierDecision = secretDraft ? { tier: "approval" } : asked
+    // Only a proposal that would wait can be let go, never one that is forbidden.
     const verdict =
-      mode === "rules" &&
-      input.origin === "reactive" &&
       escalated.tier === "approval"
         ? emailVerdict(db, policy, input, checked.intent)
         : undefined
     const decision: TierDecision =
-      verdict?.go === true
-        ? { tier: "auto" }
-        : limited && escalated.tier === "auto"
-          ? { tier: "approval" }
-          : escalated
-    // The reasons the answer may give. Core's sensitivity mark is never one of them, so the
-    // answer does not reveal it.
-    const hold =
-      mode === "auto" ? assistantAutoHold(policy, checked.intent) : undefined
-    const autoHeld =
-      mode !== "auto" || decision.tier !== "approval"
-        ? undefined
-        : hold === "owner_rule"
-          ? hold
-          : limited
-            ? ("limit" as const)
-            : undefined
+      verdict?.go === true ? { tier: "auto" } : escalated
     // The same change already waits for the owner: answer with it instead of queuing and
     // notifying again.
     const waiting =
-      input.remote === true && decision.tier !== "forbidden"
-        ? pendingRemoteDuplicate(db, checked.intent)
+      outside && decision.tier !== "forbidden" && input.apart !== true
+        ? pendingDuplicate(db, checked.intent, party)
         : undefined
     if (waiting !== undefined) {
       append(db, {
@@ -839,7 +877,6 @@ export function propose(
         id: waiting.id,
         decision,
         waiting: waiting.tier,
-        autoHeld,
         emailRule: undefined,
       }
     }
@@ -864,12 +901,14 @@ export function propose(
             ? NEW_DOMAIN_NOTE
             : undefined,
           verdict?.go === false ? HOLD_WORDS[verdict.hold] : undefined,
+          secretDraft ? DRAFT_HOLD_WORDS : undefined,
         ]
           .filter((part) => part !== undefined)
           .join(" ") || null,
       injectionJson:
         input.injection === undefined ? null : JSON.stringify(input.injection),
       editedFrom: null,
+      party: outside ? party : null,
     })
     record(db, {
       intentId: id,
@@ -888,7 +927,7 @@ export function propose(
         document_ids: documentIds,
       }),
     })
-    if (input.remote === true)
+    if (outside)
       append(db, {
         actor: "data-plane",
         action: REMOTE_MARK,
@@ -903,16 +942,13 @@ export function propose(
         detailHash: payloadHash({
           from: base.tier,
           to: decision.tier,
-          reason:
-            limited && escalated.tier === "auto"
-              ? "auto_limit"
-              : escalationReason(mode),
+          reason: "proactive",
           payload_hash: checked.hash,
           origin: input.origin,
         }),
       })
     }
-    if (mode === "auto" && decision.tier === "auto")
+    if (outside && escalated.tier === "auto")
       append(db, {
         actor: "policy",
         action: AUTO_MARK,
@@ -920,27 +956,21 @@ export function propose(
         detailHash: payloadHash({ payload_hash: checked.hash }),
       })
     if (verdict?.go === true) markEmailLetGo(db, id, checked.hash, verdict.rule)
-    if (mode === "policy")
-      // The owner signed `policy` for this tool: say so, so the audit shows why a remote
-      // proposal kept its own tier.
-      append(db, {
-        actor: "policy",
-        action: "intent.remote_policy_tier",
-        target: id,
-        detailHash: payloadHash({
-          tier: decision.tier,
-          payload_hash: checked.hash,
-        }),
-      })
     applyTier(db, id, decision)
     return {
       id,
       decision,
       waiting: undefined,
-      autoHeld,
       emailRule: verdict?.go === true ? verdict.rule : undefined,
     }
   })
+  if (result === undefined)
+    return {
+      ok: false,
+      code: "closed",
+      errors: ["the owner's rules do not let you do this"],
+    }
+  const { id, decision, waiting, emailRule } = result
   if (decision.tier === "forbidden") {
     return {
       ok: false,
@@ -962,19 +992,19 @@ export function propose(
         : "pending",
     payloadHash: checked.hash,
     ...(waiting === undefined ? {} : { duplicate: true as const }),
-    ...(autoHeld === undefined ? {} : { autoHeld }),
     ...(emailRule === undefined ? {} : { emailRule }),
   }
 }
 
 /**
- * The newest remote proposal that is the same as this one and was sent after `after`, or that was let go
- * at any time and has no known end. A remote client that lost an answer asks again; for an email
+ * The party's newest proposal that is the same as this one and was sent after `after`, or that was
+ * let go at any time and has no known end. A remote client that lost an answer asks again; for an email
  * that would send it twice.
  */
 export function recentRemoteTwin(
   db: DatabaseSync,
   intent: Intent,
+  party: string,
   after: string
 ): { id: string; state: IntentState } | undefined {
   const rows = db
@@ -986,12 +1016,79 @@ export function recentRemoteTwin(
        ORDER BY rowid DESC`
     )
     .all(intent.kind, after)
-  const row = rows
-    .filter(isSameProposal(intent))
-    .find((candidate) => isRemoteIntent(db, String(candidate["id"])))
+  const same = isSameProposal(intent)
+  const row = rows.filter(same).find((candidate) => {
+    const id = String(candidate["id"])
+    return partyOf(db, id) === party && firstAlike(db, id, same)
+  })
   return row === undefined
     ? undefined
     : { id: String(row["id"]), state: toState(row["state"]) }
+}
+
+/**
+ * Lets go of a waiting intent whose proposer the owner's rules now let only look, and says whether
+ * it did. Closing a line needs no passkey, so what it stops needs none either.
+ */
+export function expireClosed(
+  db: DatabaseSync,
+  intentId: string,
+  rules: () => StepRules = () => stepRules(db)
+): boolean {
+  return atomically(db, () => {
+    if (stored(db, intentId)?.state !== "pending") return false
+    // Rules that cannot be read now have not closed anything.
+    requireControlState(db)
+    const intent = storedPayload(db, intentId)
+    if (
+      intent === undefined ||
+      intent.kind === "confirm.field" ||
+      decideStep(rules(), partyOf(db, intentId), intent).act > 0
+    )
+      return false
+    return (
+      decidePending(db, intentId, "rejected", "system", {
+        reason: CLOSED_REASON,
+      }) !== undefined
+    )
+  })
+}
+
+/**
+ * How many steps wait for the owner's yes, by who asked and in which area: all that a closing can
+ * let go of, or, with the rules it would leave, only those they no longer let be asked for.
+ */
+export function waitingSteps(
+  db: DatabaseSync,
+  closed?: StepRules
+): GateAccessWaiting {
+  const found = new Map<string, GateAccessWaiting[number]>()
+  for (const row of db
+    .prepare("SELECT id FROM intents WHERE state = 'pending' ORDER BY id")
+    .all()) {
+    const id = String(row["id"])
+    const intent = storedPayload(db, id)
+    if (intent === undefined || intent.kind === "confirm.field") continue
+    const party = partyOf(db, id)
+    if (closed !== undefined && decideStep(closed, party, intent).act > 0)
+      continue
+    const { area } = KIND_ACCESS[intent.kind]
+    const key = `${party} ${area}`
+    const same = found.get(key)
+    if (same === undefined) found.set(key, { party, area, count: 1 })
+    else same.count++
+  }
+  return [...found.values()]
+}
+
+/** `expireClosed` for everything that waits: called whenever the owner's rules change. */
+export function expireAllClosed(db: DatabaseSync): number {
+  let read: StepRules | undefined
+  const rules = () => (read ??= stepRules(db))
+  return db
+    .prepare("SELECT id FROM intents WHERE state = 'pending'")
+    .all()
+    .filter((row) => expireClosed(db, String(row["id"]), rules)).length
 }
 
 /**
@@ -1091,16 +1188,17 @@ export function editIntent(
       ? domainsProblem(checked.intent, storedPayload(db, originalId))
       : undefined
   if (problem !== undefined) return refuse("invalid_payload", [problem])
-  // A pending remote proposal stays approval, whatever its kind's own tier says.
-  const decision = escalateRemote(
-    escalateInjected(
-      escalateProactive(
-        intentTier(db, policy, checked.intent),
-        original.origin
-      ),
-      original.injectionJson !== null
+  const party = partyOf(db, originalId)
+  // What a connector proposed and the owner is reading keeps waiting for them, whatever the rules
+  // would let run. So does a draft: it may wait for what it holds, which the edit can take out.
+  const decision = escalateInjected(
+    escalateProactive(
+      intentTier(db, policy, checked.intent, party),
+      original.origin
     ),
-    isRemoteIntent(db, originalId)
+    original.injectionJson !== null ||
+      party !== EIDO ||
+      original.kind === "email.draft"
   )
   if (decision.tier === "forbidden") {
     return refuse("forbidden", [decision.reason])
@@ -1116,11 +1214,12 @@ export function editIntent(
       contextPackId: original.contextPackId,
       documentIdsJson: original.documentIdsJson,
       rationale:
-        original.kind === "email.send"
+        original.kind === "email.send" || original.kind === "email.draft"
           ? withoutHold(original.rationale)
           : original.rationale,
       injectionJson: original.injectionJson,
       editedFrom: originalId,
+      party: original.party,
     })
     record(db, {
       intentId: id,
@@ -1238,13 +1337,59 @@ export function intentHistory(
     })
 }
 
-/** Intents waiting for an approval, oldest first; no payload. */
+/** The most waiting intents one list holds (its schema's `maxItems`). */
+export const PENDING_LISTED = 500
+
+/** How many intents wait for the owner. */
+export const pendingCount = (db: DatabaseSync): number =>
+  Number(
+    db
+      .prepare("SELECT count(*) AS n FROM intents WHERE state = 'pending'")
+      .get()?.["n"]
+  )
+
+/** What one party may be told of a step that waits: that it does, and since when. */
+export type StepTold = { count: boolean; when: boolean }
+
+/** What waits, counted by kind, and since when, as far as `told` allows for each step. */
+export function pendingByKind(
+  db: DatabaseSync,
+  told: (intent: Intent, party: string) => StepTold
+): { kind: string; count: number; oldestAt: string | null }[] {
+  const found = new Map<string, { count: number; oldestAt: string | null }>()
+  for (const row of db
+    .prepare(
+      "SELECT id, created_at FROM intents WHERE state = 'pending' ORDER BY created_at"
+    )
+    .all()) {
+    const id = String(row["id"])
+    const intent = storedPayload(db, id)
+    if (intent === undefined) continue
+    const { count, when } = told(intent, partyOf(db, id))
+    if (!count) continue
+    const same = found.get(intent.kind) ?? { count: 0, oldestAt: null }
+    found.set(intent.kind, {
+      count: same.count + 1,
+      oldestAt: same.oldestAt ?? (when ? String(row["created_at"]) : null),
+    })
+  }
+  // By name: the order they came in would say which kind has waited longest.
+  return [...found]
+    .map(([kind, waiting]) => ({ kind, ...waiting }))
+    .sort((a, b) => (a.kind < b.kind ? -1 : 1))
+}
+
+/**
+ * Intents waiting for an approval, oldest first; no payload. Only the newest when more wait than a
+ * list holds, so that however many an assistant proposes, the owner's Queue still loads.
+ */
 export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
   return db
     .prepare(
-      "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json FROM intents WHERE state = 'pending' ORDER BY created_at ASC, rowid ASC"
+      "SELECT id, kind, tier, origin, created_at, edited_from, rationale, injection_reasons_json, payload_json FROM intents WHERE state = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT ?"
     )
-    .all()
+    .all(PENDING_LISTED)
+    .reverse()
     .map((row) => {
       const editedFrom = optionalText(row["edited_from"])
       const rationale = optionalText(row["rationale"])
@@ -1319,6 +1464,8 @@ export function pendingIntents(db: DatabaseSync): PendingIntentSummary[] {
         state: "pending",
         origin: toOrigin(row["origin"]),
         createdAt: String(row["created_at"]),
+        confirm: confirmStored(confirmRow(row)),
+        ...(tappedAlone(confirmRow(row)) ? { alone: true as const } : {}),
       }
       return {
         ...summary,
@@ -1368,12 +1515,13 @@ export function approvalCard(
   if (row === undefined) return undefined
   return {
     kind: String(row["kind"]),
+    party: partyOf(db, intentId),
     origin: toOrigin(row["origin"]),
     contextPackId: optionalText(row["context_pack_id"]),
     documentIds: documentIds(optionalText(row["document_ids_json"])),
     editedFrom: optionalText(row["edited_from"]),
     rationale: optionalText(row["rationale"]),
-    gateRationale: isRemoteIntent(db, intentId),
     injection: injectionOf(optionalText(row["injection_reasons_json"])),
+    confirm: confirmStored(confirmRow(row)),
   }
 }

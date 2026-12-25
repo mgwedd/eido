@@ -43,6 +43,13 @@ function useHistory(intentId: string) {
   return { state, retry }
 }
 
+/** What a code in an intent's history means; any other reason is already words. */
+const REASONS: Readonly<Record<string, string>> = {
+  closed: "You closed this while it waited",
+  asks_now: "Your rule now asks you first",
+  needs_passkey: "It needs your passkey",
+}
+
 function HistoryRow({ entry }: { entry: HistoryEntry }) {
   return (
     <li className="flex min-h-11 border-b py-2">
@@ -61,7 +68,9 @@ function HistoryRow({ entry }: { entry: HistoryEntry }) {
             {formatTimestamp(entry.at)}
           </time>
           {entry.reason ? (
-            <span className="text-xs break-words">Reason: {entry.reason}</span>
+            <span className="text-xs break-words">
+              Reason: {REASONS[entry.reason] ?? entry.reason}
+            </span>
           ) : null}
         </span>
       </TraceLine>
@@ -119,7 +128,7 @@ function HistoryBody({
           ? "1 history entry"
           : `${state.entries.length} history entries`}
       </p>
-      <ol aria-label="Intent history, oldest first" className="flex flex-col">
+      <ol aria-label="History, oldest first" className="flex flex-col">
         {state.entries.map((entry, index) => (
           <HistoryRow key={`${entry.at}-${index}`} entry={entry} />
         ))}
@@ -140,7 +149,7 @@ function ActivityHistory({ intentId }: { intentId: string }) {
           <ArrowLeft aria-hidden className="size-4" />
           Back to Activity
         </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Intent history</h1>
+        <h1 className="text-xl font-semibold tracking-tight">History</h1>
         <p className="font-mono text-xs break-all text-muted-foreground">
           {intentId}
         </p>

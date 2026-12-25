@@ -29,7 +29,7 @@ describe("requestUndo", () => {
     const fetchMock = stub(() =>
       Promise.resolve(Response.json({ id: EXECUTED_ID, undone: true }))
     )
-    expect(await requestUndo(EXECUTED_ID)).toBe("confirmed")
+    expect(await requestUndo(EXECUTED_ID)).toEqual({ status: "confirmed" })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] ?? []
     expect(url).toBe(`/api/gate/executions/${EXECUTED_ID}/undo`)
@@ -67,11 +67,38 @@ describe("requestUndo", () => {
     ["a network failure", () => Promise.reject(new TypeError("network"))],
   ])("%s is unconfirmed", async (_, impl) => {
     stub(impl)
-    expect(await requestUndo(EXECUTED_ID)).toBe("unconfirmed")
+    expect(await requestUndo(EXECUTED_ID)).toEqual({ status: "unconfirmed" })
+  })
+
+  test("says what was left as it is, whether some of it was put back or none", async () => {
+    const notPutBack = [{ field: "title", before: "Buy soil" }]
+    stub(() =>
+      Promise.resolve(
+        Response.json({ id: EXECUTED_ID, undone: true, notPutBack })
+      )
+    )
+    expect(await requestUndo(EXECUTED_ID)).toEqual({
+      status: "confirmed",
+      notPutBack,
+    })
+    stub(() =>
+      Promise.resolve(
+        Response.json(
+          { code: "changed_since", message: "changed", notPutBack },
+          { status: 409 }
+        )
+      )
+    )
+    expect(await requestUndo(EXECUTED_ID)).toEqual({
+      status: "unconfirmed",
+      notPutBack,
+    })
   })
 
   test("a 401 is unauthenticated", async () => {
     stub(() => Promise.resolve(new Response(null, { status: 401 })))
-    expect(await requestUndo(EXECUTED_ID)).toBe("unauthenticated")
+    expect(await requestUndo(EXECUTED_ID)).toEqual({
+      status: "unauthenticated",
+    })
   })
 })

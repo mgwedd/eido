@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAccessSuggestionAnswer",
+  "description": "Body of POST /access/suggestions/decline on the phone listener: the owner does not want this suggestion, so it is not offered again.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": ["id"],
+  "additionalProperties": false
+}

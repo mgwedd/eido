@@ -68,6 +68,7 @@ function stubGate(waiting: unknown[]) {
           Response.json({
             intentId: url.split("/").at(-2),
             kind: "email.reply",
+            party: "eido",
             origin: "reactive",
             state: "pending",
             payload: PAYLOAD,
@@ -168,9 +169,7 @@ describe("Queue shortcuts", () => {
       intentId: "intent-a",
       payloadHash: HASH,
     })
-    expect(document.body.textContent).toContain(
-      "Signing cancelled · nothing was sent"
-    )
+    expect(document.body.textContent).toContain("Cancelled. Nothing was done.")
   })
 
   test("a does not sign while the payload has not loaded", async () => {

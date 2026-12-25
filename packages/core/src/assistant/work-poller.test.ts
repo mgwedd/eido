@@ -4,6 +4,7 @@ import type {
   AssistantWorkClient,
   AssistantWorkJob,
 } from "@eido/gate"
+import { CLOSED_RULES } from "@eido/schemas"
 import type { LogFields, LogLevel } from "@eido/schemas"
 import { afterEach, describe, expect, test } from "vitest"
 import { startAssistantWork } from "./work-poller"
@@ -17,7 +18,7 @@ const TRACKING: AssistantWorkAnswer = {
 
 const job = (id: string): AssistantWorkJob => ({
   id,
-  job: { kind: "reply_tracking" },
+  job: { kind: "reply_tracking", party: "claude", layers: [CLOSED_RULES] },
 })
 
 type Step = AssistantWorkJob[] | Error
@@ -195,13 +196,18 @@ describe("startAssistantWork", () => {
   test("answers a slow job beside the next poll's quick one, and stop waits for it", async () => {
     const ask: AssistantWorkJob = {
       id: "slow",
-      job: { kind: "ask", question: "Was the invoice paid?" },
+      job: {
+        kind: "ask",
+        question: "Was the invoice paid?",
+        party: "claude",
+        layers: [{ edition: 1, dial: 0, groups: [], lines: [] }],
+      },
     }
     const gate = fakeGate([[ask], [job("quick")]])
     let release: () => void = () => undefined
     const slow = new Promise<AssistantWorkAnswer>((resolve) => {
       release = () => {
-        resolve({ status: "answered", answer: "Yes." })
+        resolve({ status: "answered", answer: "Yes.", used: [] })
       }
     })
     poller = startAssistantWork({
@@ -218,7 +224,7 @@ describe("startAssistantWork", () => {
     await stopping
     expect(gate.answered).toEqual([
       ["quick", TRACKING],
-      ["slow", { status: "answered", answer: "Yes." }],
+      ["slow", { status: "answered", answer: "Yes.", used: [] }],
     ])
   })
 

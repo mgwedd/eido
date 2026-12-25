@@ -14,6 +14,12 @@
         "properties": {
           "id": { "type": "string", "minLength": 1, "maxLength": 64 },
           "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "party": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "Who asked for it: eido, or a party of the access rules."
+          },
           "connector": {
             "type": "string",
             "minLength": 1,
@@ -46,7 +52,7 @@
             "description": "When the latest execution attempt was recorded."
           }
         },
-        "required": ["id", "kind", "outcome", "code", "at"],
+        "required": ["id", "kind", "party", "outcome", "code", "at"],
         "additionalProperties": false
       }
     }

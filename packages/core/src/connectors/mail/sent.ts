@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 
-// What the sent streams (Gmail `SENT`, Proton `Sent`) tell the rest of core. Both facts are kept
-// as rows of the sync cursor table, beside the streams they come from: whether a connector's
-// first pass over sent mail has finished, and which addresses the owner sends from.
+// What the sent streams (Gmail `SENT`, Proton `Sent`) tell the rest of core. Two facts are kept as
+// rows of the sync cursor table, beside the streams they come from: whether a connector's first
+// pass over sent mail has finished, and which addresses the owner sends from. `mail_sent` names
+// the mails themselves, so that a mail with a forged From never counts as one the owner sent.
 
 export const GMAIL_SENT_LABEL = "SENT"
 export const PROTON_SENT_FOLDER = "Sent"
@@ -12,6 +13,8 @@ const MAIL_SOURCES = ["gmail", "proton"] as const
 const MAIL_SOURCE_LIST = MAIL_SOURCES.map((source) => `'${source}'`).join(", ")
 
 const COMPLETE_STREAM = "sent-complete"
+/** The same for a pass that also filled `mail_sent`, which older passes did not. */
+const NAMED_STREAM = "sent-named"
 const SENDER_PREFIX = "sent-from:"
 
 const put = (db: DatabaseSync, connector: string, stream: string): void => {
@@ -24,21 +27,42 @@ const put = (db: DatabaseSync, connector: string, stream: string): void => {
 /** Records that `connector` has read its sent mail through once. It stays recorded. */
 export function markSentComplete(db: DatabaseSync, connector: string): void {
   put(db, connector, COMPLETE_STREAM)
+  put(db, connector, NAMED_STREAM)
 }
+
+const unfinished = (db: DatabaseSync, stream: string): boolean =>
+  db
+    .prepare(
+      `SELECT 1 FROM cursors WHERE connector IN (${MAIL_SOURCE_LIST})
+       AND connector NOT IN (SELECT connector FROM cursors WHERE stream = ?) LIMIT 1`
+    )
+    .get(stream) !== undefined
 
 /**
  * Whether a mail connector that has synced anything has not finished its first pass over sent
  * mail. Mail in one account is often answered from another, so any one of them is enough.
  */
-export function sentPassPending(db: DatabaseSync): boolean {
-  return (
-    db
-      .prepare(
-        `SELECT 1 FROM cursors WHERE connector IN (${MAIL_SOURCE_LIST})
-         AND connector NOT IN (SELECT connector FROM cursors WHERE stream = ?) LIMIT 1`
-      )
-      .get(COMPLETE_STREAM) !== undefined
+export const sentPassPending = (db: DatabaseSync): boolean =>
+  unfinished(db, COMPLETE_STREAM)
+
+/** Whether `mail_sent` may still lack mail the owner sent, so not finding one there says nothing. */
+export const sentMailUnknown = (db: DatabaseSync): boolean =>
+  unfinished(db, NAMED_STREAM)
+
+/**
+ * Records messages read from a sent stream, by the digest of what was read. A digest with no
+ * document is left out: the stored copy of that Message-ID is another text, such as one that came
+ * back from a list, and it must not be taken for the owner's. Run it inside the transaction that
+ * stores the messages.
+ */
+export function recordSentMail(
+  db: DatabaseSync,
+  digests: Iterable<string>
+): void {
+  const add = db.prepare(
+    "INSERT OR IGNORE INTO mail_sent (sha256) SELECT sha256 FROM documents WHERE sha256 = ?"
   )
+  for (const digest of digests) add.run(digest)
 }
 
 /**

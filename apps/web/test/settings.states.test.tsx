@@ -8,7 +8,6 @@ import {
   backupFresh,
   backupNeverRun,
   chainOk,
-  permissions,
 } from "./fixtures/settings"
 import { NOW, recoveryFixtures } from "./fixtures/recovery"
 import { signedRoots } from "./fixtures/file-roots"
@@ -73,7 +72,6 @@ const loaded = (
   status: "loaded",
   recovery: { status: "ready", value: null },
   passkeys: { status: "ready", value: [activePasskey] },
-  permissions: { status: "ready", value: permissions },
   backup: { status: "ready", value: backupFresh },
   chain: { status: "ready", value: chainOk },
   fileRoots: { status: "ready", value: signedRoots },
@@ -231,8 +229,8 @@ describeStates("Settings", [
   },
   {
     state: "read failed",
-    render: body(loaded({ permissions: { status: "error" } })),
+    render: body(loaded({ backup: { status: "error" } })),
     role: "alert",
-    message: "Could not read permissions from the gate.",
+    message: "Could not read backup status from the gate.",
   },
 ])

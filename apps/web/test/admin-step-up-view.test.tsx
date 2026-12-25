@@ -187,7 +187,7 @@ describe("AdminProvider elevated", () => {
     await click("Confirm with passkey")
     expect(promptText()).toContain("Not confirmed")
     stubGate(null)
-    await click("Try again")
+    await click("Try again with passkey")
     expect(await pending).toEqual({ kind: "ok", status: 200, value: 3 })
   })
 
@@ -273,6 +273,43 @@ describe("AdminProvider signed", () => {
     await click("Sign with passkey")
     expect(await pending).toEqual({ kind: "expired" })
     expect(push).toHaveBeenCalledWith("/unlock?next=%2Fadmin%2Fmodel&expired=1")
+  })
+})
+
+describe("AdminProvider tapped", () => {
+  const ok = { kind: "ok", status: 200, value: "gone" } as const
+
+  it("says what goes before the tap, and asks for no passkey", async () => {
+    stubGate(null)
+    const get = stubPasskey(async () => new FakeCredential())
+    await mount()
+    const send = vi.fn(async (): Promise<GateOutcome<string>> => ok)
+    let pending: Promise<AdminResult<string>> | undefined
+    await act(async () => {
+      pending = admin().tapped(
+        { action: "Remove this key", fields: [["Vendor", "example"]] },
+        send
+      )
+    })
+    expect(promptText()).toContain("Remove this key?")
+    expect(promptText()).toContain("Vendorexample")
+    expect(send).not.toHaveBeenCalled()
+    await click("Remove this key")
+    expect(await pending).toEqual(ok)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it("keeps it when the owner closes the prompt", async () => {
+    stubGate(null)
+    await mount()
+    const send = vi.fn()
+    let pending: Promise<AdminResult<never>> | undefined
+    await act(async () => {
+      pending = admin().tapped({ action: "Remove this key", fields: [] }, send)
+    })
+    await click("Cancel")
+    expect(await pending).toEqual({ kind: "cancelled" })
+    expect(send).not.toHaveBeenCalled()
   })
 })
 

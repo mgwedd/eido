@@ -8,8 +8,8 @@ import {
   createThingsTransport,
   thingsAddUrl,
 } from "./things-writers"
-import { SCRIPTS_DIR, THINGS_WRITE_SCRIPTS } from "./runner"
-import { withoutReads } from "./fake-things.test-support"
+import { FIELD_SEPARATOR, THINGS_WRITE_SCRIPTS, SCRIPTS_DIR } from "./runner"
+import { ITEM_ID, withoutReads, withState } from "./fake-things.test-support"
 import { sample } from "../test-fixtures"
 import { THINGS_CONNECTOR } from "./things-routes"
 import type { ThingsScriptRunner } from "./runner"
@@ -19,10 +19,12 @@ import type { Intent } from "@eido/schemas"
 describe("the Things write script list", () => {
   test("is exactly the scripts the writers run, so no write's overflow is read as a clean failure", async () => {
     const ran = new Set<string>()
-    const transport = createThingsTransport((script) => {
+    const done = { status: "completed" } as const
+    const runner = withState((script) => {
       ran.add(script)
-      return Promise.resolve("Ab3dEf6HjKm9PqRs2TuVwX")
-    })
+      return Promise.resolve(ITEM_ID)
+    }, done)
+    const transport = createThingsTransport(runner)
     for (const writer of THINGS_WRITERS) {
       await transport({
         connector: THINGS_CONNECTOR,
@@ -43,14 +45,18 @@ describe("the Things write script list", () => {
       body: JSON.stringify({
         op: "things.restore",
         for: "things.complete_todo",
-        id: "Ab3dEf6HjKm9PqRs2TuVwX",
-        expected: "state",
+        id: ITEM_ID,
+        // Without the four cells that move with the clock.
+        expected: (await runner("read-item-state", [ITEM_ID]))
+          .trimEnd()
+          .split(FIELD_SEPARATOR)
+          .slice(4)
+          .join(FIELD_SEPARATOR),
         status: "open",
       }),
       idempotencyKey: "idem:undo",
       intentKind: "things.complete_todo",
     })
-    ran.delete("read-item-state")
     expect([...ran].sort()).toEqual([...THINGS_WRITE_SCRIPTS].sort())
   })
 })
@@ -58,9 +64,12 @@ describe("the Things write script list", () => {
 describe("the idempotency key of a Things write (#911)", () => {
   test("every writer hands its request's key to the runner with its script", async () => {
     const keys = new Map<string, string | undefined>()
-    const transport = createThingsTransport((script, _argv, options) => {
+    const read = withState(() => Promise.reject(new Error("no write")))
+    const transport = createThingsTransport((script, argv, options) => {
       keys.set(script, options?.idempotencyKey)
-      return Promise.resolve("Ab3dEf6HjKm9PqRs2TuVwX")
+      return script === "read-item-state"
+        ? read(script, argv)
+        : Promise.resolve(ITEM_ID)
     })
     for (const writer of THINGS_WRITERS) {
       await transport({
@@ -290,7 +299,7 @@ describe("Things executor writers and transport", () => {
       return Promise.resolve("Ab3dEf6HjKm9PqRs2TuVwX")
     }
 
-    const transport = createThingsTransport(withoutReads(fakeRunner))
+    const transport = createThingsTransport(withState(fakeRunner))
 
     // Complete
     await transport({
