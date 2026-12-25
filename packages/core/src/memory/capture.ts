@@ -779,6 +779,9 @@ const firstClause = (text: string): string => {
   const [end] = text.matchAll(CLAUSE_END)
   return end === undefined ? text : text.slice(0, end.index)
 }
+/** "Let Bo know", "and mention it", "saying so": what is to be told was said before. */
+const TELLS_WHAT_WAS_SAID =
+  /(?:\blet (?:\p{L}+ ){1,3}know|\btell (?:my |our |the )?\p{L}+|\bsaying so|\bmention (?:it|this|that))[\s.!?]*$/iu
 /**
  * "Add it to my calendar", "draft a mail to the hotel about it": a request that needs what was
  * said before it.
@@ -832,7 +835,12 @@ const RELATED =
 function withWho(rest: string, told: string): string {
   const at = rest.search(/\b(?:her|him)\b/iu)
   const before = rest.slice(0, at)
-  if (at === -1 || /(?<=\s)\p{Lu}[\p{Ll}\p{M}]|\b(?:my|our)\b/u.test(before))
+  if (
+    at === -1 ||
+    /(?<=\s)\p{Lu}[\p{Ll}\p{M}]|\b(?:my|our|his|her|their)\b/u.test(before) ||
+    // "Tom is my sister's husband": more than one can be meant.
+    /\p{L}['’]s\b/u.test(told)
+  )
     return rest
   const found = (pattern: RegExp) =>
     [...told.matchAll(pattern)].map(([who]) => who)
@@ -853,7 +861,7 @@ function restOf(
   secrets: readonly Span[],
   memoryText: RememberDeps["memoryText"],
   keeps = true
-): { asks: boolean; rest?: string } {
+): { asks: boolean } & Pick<Captured, "rest" | "withheld"> {
   const hasSecret = (text: string) => isSecret(text, memoryText)
   const sentences = sentencesOf(own)
   const told: Span[] = []
@@ -873,7 +881,7 @@ function restOf(
       goesOn = false
     } else if (
       secret ||
-      (keeps && isKeepRequest(text)) ||
+      (keeps && isKeepRequest(text) && !isForTheText(text, before, own)) ||
       (goesOn && !isRequest(text))
     ) {
       const part = toldPart(text, secret, hasSecret)
@@ -903,20 +911,50 @@ function restOf(
   const requests = sentencesOf(rest).map(({ start, end }) =>
     rest.slice(start, end)
   )
-  if (!requests.some(isRequest)) return { asks: false }
+  const asks = requests.some(isRequest)
+  const words = told.map(({ start, end }) => own.slice(start, end)).join(" ")
+  if (secrets.length > 0)
+    return /[\p{L}\p{N}]/u.test(rest)
+      ? { asks, rest: withWho(rest, words), withheld: true }
+      : { asks }
   if (
-    secrets.length === 0 &&
-    !/[\p{L}\p{N}]/u.test(tail) &&
-    POINTS_BACK.test(firstClause(requests[0] ?? ""))
+    !asks ||
+    (!/[\p{L}\p{N}]/u.test(tail) && needsWhatWasTold(requests, words))
   )
-    return { asks: true }
-  return {
-    asks: true,
-    rest: withWho(
-      rest,
-      told.map(({ start, end }) => own.slice(start, end)).join(" ")
-    ),
-  }
+    return { asks }
+  return { asks, rest: withWho(rest, words) }
+}
+
+const SAID_FOR_IT = new RegExp(
+  `^${LEAD}(?:keep in mind|bear in mind|make a note|note)\\b`,
+  "iu"
+)
+/**
+ * "Draft a reply to Cleo. Keep in mind that I already paid": said for the text that was just asked
+ * for, unlike "remember that …".
+ */
+function isForTheText(
+  text: string,
+  before: Span | undefined,
+  own: string
+): boolean {
+  if (before === undefined || !SAID_FOR_IT.test(text)) return false
+  const request = own.slice(before.start, before.end)
+  return wantsText(request) && isRequest(request)
+}
+
+/** Whether what is asked for cannot be done without the words that were told. */
+function needsWhatWasTold(requests: readonly string[], told: string): boolean {
+  if (POINTS_BACK.test(firstClause(requests[0] ?? ""))) return true
+  const said = new Set(told.toLowerCase().match(/\p{L}{4,}/gu))
+  return requests.some(
+    (request) =>
+      TELLS_WHAT_WAS_SAID.test(request) ||
+      // "Give him the new address", after "my new address is …".
+      [...request.matchAll(/\bthe (?:new )?(\p{L}{4,})/giu)].some(([, what]) =>
+        said.has((what ?? "").toLowerCase())
+      )
+  )
 }
 
 /** What the owner's words hold besides `spans`, without filler such as "please" or "also". */

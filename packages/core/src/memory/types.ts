@@ -72,6 +72,8 @@ export interface Captured {
    * that a text for somebody else is written from (rule 7).
    */
   rest?: string
+  /** `rest` leaves out a secret that is not kept, so nothing is to be written from the message. */
+  withheld?: true
 }
 
 /** Saves what the owner says about how they like things. Runs only on the owner's own chat turn. */

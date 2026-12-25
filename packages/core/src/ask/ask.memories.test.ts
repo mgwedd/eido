@@ -564,6 +564,27 @@ test("a text that a clause asks for beside what to remember is written with the 
   expect(prompt).not.toMatch(/twin|the train/u)
 })
 
+test("a change asked for beside a secret that was pasted is proposed without it", async () => {
+  const asked: string[] = []
+  const model = fakeModel({
+    "ask.route": { topic: "general", route: "propose" },
+  })
+  await turn("Remember that my door code is 4821. Add a to-do to call Bo", {
+    model,
+    extra: {
+      memory: { known: () => ({ memories: [] }), onUsed: () => undefined },
+      routing: {
+        propose: (text) => {
+          asked.push(text)
+          return Promise.resolve({ limited: true })
+        },
+      },
+    },
+  })
+  expect(asked).toEqual(["Add a to-do to call Bo"])
+  expect(model.requests.map(promptOf).join()).not.toContain("4821")
+})
+
 test("a change that rests on what was told is proposed from the whole message", async () => {
   const whole = "Remember that Dana's birthday is June 3. Add it to my calendar"
   const asked: string[] = []

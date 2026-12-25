@@ -250,6 +250,6 @@ describe("a memory that goes while a draft is written", () => {
       }
     )
     expect(gate.proposals.map(({ intent }) => intent)).toEqual([todo("One")])
-    expect(result).toMatchObject({ status: "proposed", limited: 1 })
+    expect(result).toMatchObject({ status: "rejected", limited: 1 })
   })
 })

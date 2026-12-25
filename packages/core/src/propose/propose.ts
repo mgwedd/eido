@@ -811,7 +811,9 @@ export async function proposeIntents(
               kept
                 .slice(index)
                 .filter((left) => !stored.has(JSON.stringify(left))).length,
-            status: "proposed",
+            // With what was stored, so the owner reads that the rest was not proposed.
+            status: "rejected",
+            reason: "memory_changed",
           }
         }
         noteUsed(deps.memory, memories)

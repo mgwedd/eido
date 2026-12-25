@@ -743,8 +743,8 @@ async function askTurn(question: string, given: AskDeps): Promise<AskResult> {
   if (captured.only) return captureAnswer(captured)
   try {
     // A text for somebody else is written without what the owner only told eido beside it, and
-    // nothing at all with a secret that is not kept.
-    const without = forText || captured.refused === "secret" ? rest : undefined
+    // what else the message asks for without a secret that is not kept.
+    const without = forText || captured.withheld === true ? rest : undefined
     const answered = await answerTurn(without ?? question, {
       ...deps,
       // The question says a memory, new or known, or what is not kept: no step goes to a vendor.

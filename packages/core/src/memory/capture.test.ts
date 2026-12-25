@@ -384,8 +384,12 @@ describe("what is left of a message for a text to somebody else", () => {
       "Write to my mom and tell her I miss her",
     ],
     [
-      "Remember that Tom's wife is Ana. Write her a birthday card",
-      "Write her (Ana) a birthday card",
+      "Remember that Tom is my sister's husband. Write her a birthday card",
+      "Write her a birthday card",
+    ],
+    [
+      "Remember that Bo is allergic to nuts. Text his mom and ask her",
+      "Text his mom and ask her",
     ],
     ["Remember that I moved to Berlin. Write her a card", "Write her a card"],
     [
@@ -448,6 +452,11 @@ describe("what is left of a message for a text to somebody else", () => {
     "Remember that my new address is 12 Elm Lane. Send it to Bo",
     "Remember that I am vegan. Draft a mail to the hotel about it",
     "Remember that Dana's birthday is June 3 and add it to my calendar",
+    "Remember my new address is 12 Elm Lane. Write to Bo and give him the new address",
+    "Remember that I am late on Friday. Let Bo know",
+    "Remember that I am late on Friday. Write to Bo and mention it",
+    `${DRAFT}. Keep in mind that I already paid in May`,
+    `${DRAFT}. Make a note that I agreed to 900 a month`,
     // Nothing else is asked.
     "Remember that I am a twin.",
     "Remember that I like tea, coffee and long walks. It is great!",
@@ -476,6 +485,22 @@ test.each([
     })
   }
 )
+
+test("a secret is left out of what an untyped message, or one that asks nothing, is answered from", () => {
+  const code = "Remember that my door code is 4821."
+  expect(
+    askedUntyped(`${code} Add a to-do to call Bo`, realMemoryText)
+  ).toMatchObject({ rest: "Add a to-do to call Bo", withheld: true })
+  expect(askedUntyped(`Lovely weather. ${code}`, realMemoryText)).toMatchObject(
+    {
+      rest: "Lovely weather",
+      withheld: true,
+    }
+  )
+  expect(
+    askedUntyped(`${code} Keep in mind that the pin is 4822`, realMemoryText)
+  ).not.toHaveProperty("rest")
+})
 
 test("a request that needs what was told is not lost with it", async () => {
   const captured = await say(
