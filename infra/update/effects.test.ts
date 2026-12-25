@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -43,7 +44,8 @@ const uid = process.getuid?.() ?? -1
 let dir: string
 let layout: AppLayout
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "eido-effects-"))
+  // A program names its directory without links, and the Mac's temporary one is behind one.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "eido-effects-")))
   layout = appLayout(join(dir, "stack"), join(dir, "logs"))
   makeApp(layout)
 })
