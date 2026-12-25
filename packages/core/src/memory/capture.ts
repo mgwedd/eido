@@ -68,8 +68,18 @@ const CLOSES: Readonly<Record<string, string>> = {
   "`": "`",
 }
 
+interface Mark extends Span {
+  mark: string
+}
+
 const isLetter = (char: string | undefined): boolean =>
   char !== undefined && /[\p{L}\p{N}]/u.test(char)
+
+/** "My parents' place": the mark ends a word in s, and no quotation that it could close is open. */
+const isPossessive = (text: string, { mark, start, end }: Mark): boolean =>
+  APOSTROPHE.test(mark) &&
+  /[sxz]/iu.test(text.charAt(start - 1)) &&
+  /^(?:$|[\s.,;!?)])/u.test(text.slice(end, end + 1))
 
 /**
  * The short quotations of `text`, with their marks, and the first mark of one that is no such: it
@@ -77,7 +87,7 @@ const isLetter = (char: string | undefined): boolean =>
  */
 function quotationsOf(text: string): { short: Span[]; other?: Span } {
   const marks = [...text.matchAll(QUOTE_MARK)]
-    .map(({ index, 0: mark }) => ({
+    .map(({ index, 0: mark }): Mark => ({
       mark,
       start: index,
       end: index + mark.length,
@@ -90,26 +100,35 @@ function quotationsOf(text: string): { short: Span[]; other?: Span } {
           isLetter(text[end])
         )
     )
+  // One that ends a word closes what an earlier one opened, so all since the first may be quoted.
+  const from = (mark: Mark): Span =>
+    isLetter(text[mark.start - 1]) ? (marks[0] ?? mark) : mark
   const short: Span[] = []
-  for (let at = 0; at < marks.length; at += 2) {
-    const open = marks[at]
-    const close = marks[at + 1]
-    if (open === undefined) break
-    const inside = text.slice(open.end, close?.start)
+  let open: Mark | undefined
+  for (const mark of marks) {
+    const closes =
+      open !== undefined && CLOSES[open.mark]?.includes(mark.mark) === true
+    if (!closes && isPossessive(text, mark)) continue
+    if (open === undefined) {
+      open = mark
+      continue
+    }
+    const close = mark
+    const inside = text.slice(open.end, close.start)
     // A straight mark says not which end it is, but the spaces around it do.
     if (
-      close === undefined ||
-      CLOSES[open.mark]?.includes(close.mark) !== true ||
+      !closes ||
       (open.mark === close.mark && inside !== inside.trim()) ||
       inside.includes("\n") ||
       isLetter(text[open.start - 1]) ||
       isLetter(text[close.end]) ||
       words(inside) > SHORT_QUOTE_WORDS
     )
-      return { short, other: open }
+      return { short, other: from(open) }
     short.push({ start: open.start, end: close.end })
+    open = undefined
   }
-  return { short }
+  return open === undefined ? { short } : { short, other: from(open) }
 }
 
 /** The colon of any script, and what looks like one. */
@@ -156,9 +175,41 @@ const isSalutation = (line: string): boolean =>
   /[,،、，]$/u.test(line) &&
   words(line) <= 4 &&
   !/\beido\b/iu.test(line) &&
-  !isCue(line)
+  !isWish(line)
 
-/** Where the first line stands that is empty, indented, quoted, or opens a letter. */
+/** "On Mon, Eve wrote": what follows on the next line is hers. */
+const REPORTS_NEXT =
+  /(?<!\bi )\b(?:wrote|writes|said|says|replied|answered|asked)[ \t]{0,8}[:,]?$/iu
+
+const CLOSING =
+  /^(?:(?:all the |all my |my |very )?best(?: regards| wishes)?|(?:kind|best|warm|kindest|warmest|many) (?:regards|wishes|thanks)|regards|sincerely(?: yours)?|yours(?: (?:truly|sincerely|faithfully))?|cheers|thanks(?: again| so much)?|thank you|love|take care|talk soon|see you(?: soon)?)$/iu
+/** The end of a mail: a few words, and a name after a comma or on a line of its own. */
+const SIGNED =
+  /(?:^|[\n.!?])[ \t]*([^\n.,!?]{2,40}?)[ \t]*(,|[.!]?(?=[ \t]*\n))\s*([\p{L}\p{M}'’.-]+(?:[ \t]+\p{Lu}[\p{L}\p{M}'’.-]*){0,3})\s*$/u
+const SENT_FROM =
+  /(?:^|\n)[ \t]*(?:sent (?:from|via|with)|get outlook for) [^\n]{0,60}$/iu
+
+/** Whether the text ends the way a mail does. The owner does not sign what they type to eido. */
+function endsLikeMail(message: string): boolean {
+  const end = message.slice(-200)
+  if (SENT_FROM.test(end)) return true
+  const [, closing = "", mark = "", name = ""] = SIGNED.exec(end) ?? []
+  if (name === "" || /^eido\b/iu.test(name)) return false
+  return (
+    CLOSING.test(closing.trim()) ||
+    // In any language.
+    (mark === "," &&
+      /^\p{Lu}/u.test(name) &&
+      /,\s*\n/u.test(end) &&
+      words(closing) <= 4 &&
+      !isWish(closing))
+  )
+}
+
+/**
+ * Where the first line stands that is empty, indented, quoted, or opens a letter, or where one ends
+ * that says whose words the next one holds.
+ */
 function lineEnd(text: string): number {
   let start = 0
   for (const line of text.split("\n")) {
@@ -172,6 +223,8 @@ function lineEnd(text: string): number {
       isSalutation(said.trimEnd())
     )
       return start
+    if (REPORTS_NEXT.test(said.trimEnd()) && !isWish(said))
+      return start + line.length
     start += line.length + 1
   }
   return text.length
@@ -182,6 +235,8 @@ interface Typed {
   own: string
   /** Whether the message says anything after them. */
   more: boolean
+  /** The message ends like a mail, so none of it may be the owner's. */
+  signed: boolean
 }
 
 /**
@@ -205,7 +260,8 @@ function typedPart(message: string): Typed {
     quotationsOf(head).other?.end ?? head.length,
     colonEnd(head)
   )
-  if (end > MAX_OWN_WORDS) return { own: "", more: true }
+  const signed = endsLikeMail(whole)
+  if (end > MAX_OWN_WORDS) return { own: "", more: true, signed }
   return {
     own: head
       .slice(0, end)
@@ -213,11 +269,15 @@ function typedPart(message: string): Typed {
       .replace(/ ?\n ?/gu, "\n")
       .trim(),
     more: /[\p{L}\p{N}]/u.test(whole.slice(end)),
+    signed,
   }
 }
 
 /** The owner's own words of a message, and nothing that they may have pasted or quoted. */
-export const ownWords = (message: string): string => typedPart(message).own
+export function ownWords(message: string): string {
+  const { own, signed } = typedPart(message)
+  return signed ? "" : own
+}
 
 // ---- Whether a message is worth a model call ----
 
@@ -244,7 +304,7 @@ function sentencesOf(text: string): Span[] {
 
 const POLITE = /\b(?:can|could|would|will) you\b/iu
 const KEEP = new RegExp(
-  `^${LEAD}${KEEP_VERB}(?:\\s+(?:that|this|the following)\\b(?!\\s+(?:e-?mail|mail|message|text|invoice|file|document|meeting|call|time|day|one|person|guy|place)\\b)|\\s*[:,–—-]|(?=\\s+(?:i|i['’]m|i['’]ve|i['’]d|my|we|our|not|never|always|no)\\b))`,
+  `^${LEAD}${KEEP_VERB}(?:\\s+(?:that|this|the following)\\b(?!\\s+(?:e-?mail|mail|message|text|invoice|file|document|meeting|call|time|day|one|person|guy|place)\\b)|\\s*[:,–—-]|(?=\\s+(?:i|i['’]m|i['’]ve|i['’]d|my|we|our|not|never|always|no|to\\s+(?:always|never))\\b))`,
   "iu"
 )
 const ASKS = new RegExp(
@@ -267,19 +327,20 @@ function isKeepRequest(sentence: string): boolean {
   )
 }
 
-const ADVERBS =
-  "(?:(?:really|also|usually|generally|normally|much|often|mostly|just|do|always|never)\\s+)*"
+const ADVERB =
+  "really|also|usually|generally|normally|typically|much|often|mostly|sometimes|rarely|still|only|just|do|always|never|no longer"
+const ADVERBS = `(?:(?:${ADVERB})\\s+)*`
 const STYLE =
   "(?:short(?:er)?|brief(?:er)?|concise|long(?:er)?|(?:in)?formal|casual|warm(?:er)?|polite|plain(?:er)?|simple|simpler|friendl(?:y|ier)|direct)"
 const WRITINGS =
   "(?:answers?|replies|e-?mails?|mails?|drafts?|messages?|summar(?:y|ies)|texts?|sentences|words)"
 
 /** How people say what they like. Each is a cue to ask the model, and saves nothing by itself. */
-const CUES: readonly RegExp[] = [
+const WISHES: readonly RegExp[] = [
   String.raw`\b(?:from now on|from here on|going forward|by default|as a rule|whenever|every time|each time)\b`,
   String.raw`^in (?:the )?future\b`,
   String.raw`^${LEAD}(?:always|never)\b`,
-  String.raw`\b(?:i|we|you|should|must)\s+(?:always|never)\s+(?!(?:got|get|received|heard|saw|seen|answered|replied|sent|paid|found|finished|did|had|been|knew)\b)`,
+  String.raw`\b(?:i|we|you|should|must|to)\s+(?:always|never)\s+(?!(?:got|get|received|heard|saw|seen|answered|replied|sent|paid|found|finished|did|had|been|knew)\b)`,
   String.raw`\bi\s+${ADVERBS}(?:prefer|like|love|hate|dislike|enjoy|avoid|tend to)\b(?!\s+(?:that|this|these|them|it(?!\s+when))\b)`,
   String.raw`\bi(?:['’]d|\s+would)\s+(?:much\s+)?(?:rather|prefer)\b`,
   String.raw`\bi\s+${ADVERBS}(?:don['’]t|do not|can['’]t|cannot|won['’]t)\s+(?:really\s+|ever\s+)?(?:like|want|eat|drink|use|take|stand|work|read|answer|care|enjoy|wear|fly|drive)\b`,
@@ -296,10 +357,47 @@ const CUES: readonly RegExp[] = [
   String.raw`^(?:no|nope|actually|wrong|that['’]s wrong)[\s,.!–—-]+(?:i|i['’]m|my|it['’]s|it is|make it|call|use|not|we)\b`,
 ].map((cue) => new RegExp(cue, "iu"))
 
-const hasCue = (text: string): boolean => CUES.some((cue) => cue.test(text))
+/** Where a statement of the owner's starts: "On Fridays I …", "…, and I …". */
+const STARTS = String.raw`(?:^${LEAD}(?:(?:on|in|at|after|before|during|for|when|if|since)\b[^.;!?]{1,60}?[\s,]+)?|[,;]\s*|\b(?:and|but|because)\s+)`
+/** After "I": what was done once, what is thought or asked, and helpers of another verb. */
+const NOT_LASTING = String.raw`${ADVERB}|not|don|am|was|were|had|did|got|get|went|saw|sent|told|said|wrote|made|took|gave|found|lost|left|bought|paid|came|forgot|met|heard|thought|knew|felt|can|cannot|could|would|will|shall|should|may|might|must|think|guess|know|hope|mean|see|wonder|believe|suppose|assume|understand|agree|doubt|remember|forget|wish|notice|appreciate|thank|(?!(?:need|feed|breed)\b)\w+ed|(?:want|need)\s+(?:the|this|that|these|those|it|you|him|her|them|help|some|someone|more|to\s+(?:know|see|find|check|read|look|go|buy|book|send|write|reply|ask|call|hear|get|move|change|add|cancel|schedule|plan|pay))|have\s+(?:to|got|been|had|done|seen|sent|not|no idea|any|some|the|this|that|questions|an?\s+(?:question|meeting|call|flight|problem|appointment|idea)|\w+ed)`
+
+/**
+ * What people say of themselves and theirs, and how they ask for a form. Such words fit a remark or
+ * a request as well, so the model has the say, and they count for nothing else here.
+ */
+const STATEMENTS: readonly RegExp[] = [
+  String.raw`${STARTS}(?:i|we)\s+${ADVERBS}(?!(?:${NOT_LASTING})\b)\p{L}`,
+  String.raw`\bi(?:['’]d|\s+would)\s+like\s+(?:my|all|every|your)\b`,
+  String.raw`^${LEAD}my\s+(?:[\p{L}'’-]+\s+){1,3}(?:has|have|lives?|works?|likes?|loves?|hates?|prefers?|goes|needs?|wants?|eats?|drinks?|speaks?|plays?|studies)\b`,
+  String.raw`^${LEAD}(?!(?:here|there|this|that|it|he|she|they)\b)[\p{L}'’-]+(?:\s+[\p{L}'’-]+)?\s+(?:is|are)\s+my\b`,
+  String.raw`^${LEAD}[\p{L}'’-]+\s+(?:likes|loves|hates|dislikes|prefers|avoids|(?:is|are)\s+(?:allergic|vegan|vegetarian))\b`,
+  String.raw`^${LEAD}prefer\b`,
+  String.raw`^${LEAD}keep\s+(?!(?:going|reading|looking|searching|trying|it up|me (?:posted|updated)|an eye|track|this|that)\b)\w`,
+  String.raw`^${LEAD}no\s+(?!(?:thanks|thank|problem|worries|idea|need|way|one|i|it|not|that|this|the|you|he|she|we|they|rush|doubt|luck|matter|longer)\b)\w`,
+  String.raw`^${LEAD}(?:less|fewer)\s+\w`,
+  String.raw`^${LEAD}(?:sign|start|begin|end|close|finish)\s+(?:(?:my|all|every|each)\s+){0,2}${WRITINGS}\b`,
+  String.raw`^${LEAD}write\s+(?:in(?!\s+(?:the|my|this|that)\b)|like|as|with|without)\b`,
+  String.raw`^${LEAD}put\s[^.;!?]{1,60}\s(?:first|last|at the (?:top|end|bottom))[.!]?$`,
+  String.raw`^${LEAD}(?:(?:my|all|every|each)\s+)?${WRITINGS}\s+(?:should|must)\b`,
+  String.raw`\b${STYLE}\s+versions?\b`,
+  String.raw`\b(?:in|use|as)\s+(?:[\w-]+\s+){0,2}(?:formats?|bullets?|bullet points|units|metric|celsius|fahrenheit|euros|dollars|pounds|kilomet(?:er|re)s|miles)\b`,
+  String.raw`\b(?:12|24)[ -]?hour\b|\b(?:metric|imperial)\s+units\b`,
+].map((cue) => new RegExp(cue, "iu"))
+const ONE_TIME =
+  /\b(?:today|tonight|tomorrow|yesterday|right now|just now|at the moment|asap|(?:this|next|last) (?:morning|afternoon|evening|night|week|weekend|month|time|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|by (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|noon|tonight|\d))\b/iu
+
+const hasWish = (text: string): boolean => WISHES.some((cue) => cue.test(text))
+
+const hasStatement = (text: string): boolean =>
+  !ONE_TIME.test(text) && STATEMENTS.some((cue) => cue.test(text))
+
+/** The owner says plainly that they like something, or that it is to be kept. */
+const isWish = (sentence: string): boolean =>
+  !isQuestion(sentence) && (KEEP.test(sentence) || hasWish(sentence))
 
 const isCue = (sentence: string): boolean =>
-  !isQuestion(sentence) && (KEEP.test(sentence) || hasCue(sentence))
+  isWish(sentence) || (!isQuestion(sentence) && hasStatement(sentence))
 
 /** Whether the owner's own words ask outright for something to be kept ("remember that …"). */
 export const asksToRemember = (message: string): boolean => {
@@ -322,7 +420,7 @@ function folded(text: string): string {
 }
 
 const LEAD_IN = new RegExp(
-  `^${LEAD}(?:${KEEP_VERB}(?:\\s+(?:that|this|the following)\\b)?[\\s,:–—-]*)?${LEAD}`,
+  `^${LEAD}(?:${KEEP_VERB}(?:\\s+(?:that|this|the following)\\b|\\s+to(?=\\s+(?:always|never)\\b|\\s*$))?[\\s,:–—-]*)?${LEAD}`,
   "iu"
 )
 /** A condition before a statement belongs to it: "when it is work, …". */
@@ -332,6 +430,9 @@ const REPORTED =
   /\b(?:says?|said|wrote|writes|told|tells|asked|asks|claims?|claimed|mentioned|thinks|thought|according to|suppose|assume|pretend|imagine)\b/iu
 const OWNER_REPORTS =
   /\bi\s+(?:have\s+|already\s+|just\s+)*(?:said|told|asked)\b/iu
+/** Where words may come from that the owner did not write: "I have this from Cleo, …". */
+const FROM_ELSEWHERE =
+  /\b(?:from|e-?mails?|mails?|messages?|letters?|notes?|texts?)\b/iu
 /** What follows changes what was said, so it is part of it. */
 const QUALIFIES =
   /^[\s,;–—-]*(?:but|unless|except|apart from|if|when|whenever|only|not|or|until|while|as long as|before|after)\b/iu
@@ -366,7 +467,11 @@ function statementAt(own: string, at: Span): Span | undefined {
       return undefined
     // After another wish of the owner's a new one starts. Anything else may say whose words
     // these are, in whatever language, so it stays with them.
-    else if (!hasCue(before)) start = opens
+    else if (
+      !hasWish(before) &&
+      (FROM_ELSEWHERE.test(before) || !hasStatement(before))
+    )
+      start = opens
   }
   start = lead(start, last.end)
 
@@ -376,7 +481,7 @@ function statementAt(own: string, at: Span): Span | undefined {
   if (/^\s*[,;–—-]/u.test(after) && REPORTED.test(after)) return undefined
   if (QUALIFIES.test(after)) end = last.end
   else if (
-    !/^(?:\s*$|\s*[,;.!?)–—]|\s+(?:and|so|because|please|thanks|thank you)\b)/iu.test(
+    !/^(?:[\s\p{Extended_Pictographic}\p{EMod}\uFE0F\u200D]*$|\s*[,;.!?)–—]|\s+(?:and|so|because|please|thanks|thank you)\b)/iu.test(
       after
     )
   )
@@ -549,26 +654,54 @@ const isSecret = (
   return !checked.ok && checked.reason === "secret"
 }
 
-/** `own` without the sentences that hold a secret, so that none is ever put in a prompt. */
+/** A sentence that says which secret the next one, or the one before, may be. */
+const NAMES_SECRET =
+  /\b(?:pass ?(?:words?|codes?|phrases?)|pwd|pins?|codes?|combination|log-?ins?)\b/iu
+/** "Actually it is hunter3": what may go on about the secret before it. */
+const GOES_ON =
+  /\b(?:it|this|that|instead|actually|meant?|changed|another|now)\b|\p{L}\d|\d{3}|\d(?![ap]\.?m\b)\p{L}/iu
+
+/**
+ * `own` without the sentences that hold a secret or a part of one, so that none is ever put in a
+ * prompt. Beside such a sentence only a plain wish of its own stays.
+ */
 function withoutSecrets(
   own: string,
   memoryText: RememberDeps["memoryText"]
-): { own: string; refused: boolean } {
-  const holds = (text: string): boolean => isSecret(text, memoryText)
-  const sentences = sentencesOf(own).map(({ start, end }) =>
-    own.slice(start, end).trim()
+): { own: string; refused: boolean; more: boolean } {
+  const sentences = sentencesOf(own).map(({ start, end }) => {
+    const text = own.slice(start, end).trim()
+    const secret = isSecret(text, memoryText)
+    return { text, secret, names: secret || NAMES_SECRET.test(text) }
+  })
+  const first = sentences.findIndex(({ secret }) => secret)
+  const named = sentences.findIndex(({ names }) => names)
+  const parts = sentences.filter(
+    ({ text, secret }, at) =>
+      !secret &&
+      ((first !== -1 && at > first && GOES_ON.test(text)) ||
+        (!isCue(text) &&
+          ((named !== -1 && at > named) || sentences[at + 1]?.names === true)))
   )
-  // A secret may be split over sentences: "my PIN: remember it. 4821".
-  const open = sentences.filter((sentence) => !holds(sentence))
-  const left = open.join("\n")
-  const clean = left !== "" && holds(left) ? "" : left
+  const open = sentences.filter(
+    (sentence) => !sentence.secret && !parts.includes(sentence)
+  )
+  // A secret may be split over what is left too: "my PIN: remember it. 4821".
+  const left = open.map(({ text }) => text).join("\n")
+  const clean = left !== "" && isSecret(left, memoryText) ? "" : left
   if (open.length === sentences.length && clean !== "")
-    return { own, refused: false }
+    return { own, refused: false, more: false }
   return {
     own: clean,
     refused: sentences.some(
-      (sentence) => isKeepRequest(sentence) && (clean === "" || holds(sentence))
+      ({ text, secret }) =>
+        (secret && isCue(text)) || (clean === "" && isKeepRequest(text))
     ),
+    // A request may have gone with them.
+    more:
+      (clean === "" && open.length > 0) ||
+      sentences.some(({ text, secret }) => secret && !isCue(text)) ||
+      parts.some(({ text }) => !isDone(besides(text, []))),
   }
 }
 
@@ -582,10 +715,23 @@ function besides(own: string, spans: readonly Span[]): string {
   }
   return [...parts, own.slice(at)]
     .flatMap((part) => part.split("\n"))
-    .map((part) => part.trim().replace(LEAD_IN, ""))
-    .filter((part) => words(part) > 0)
+    .map((part) =>
+      part
+        .replace(/^[^\p{L}\p{N}]+/u, "")
+        .replace(LEAD_IN, "")
+        .trim()
+    )
+    .filter((part) => /[\p{L}\p{N}]/u.test(part))
     .join("\n")
 }
+
+/** Said beside a wish, and asking for nothing. */
+const REMARK =
+  /^(?:(?:good|nice|great) to know|just so you know|for the record|that['’]s (?:all|it)|that is all|great|perfect|cool|cheers|bye|good (?:morning|evening|night))[\s.!,]*$/iu
+
+/** Whether nothing is left of the owner's words that wants an answer. */
+const isDone = (rest: string): boolean =>
+  rest === "" || rest.split("\n").every((line) => REMARK.test(line))
 
 /** Something to do, said as "remember": the turn goes on with it. */
 const TO_DO = /\b(?:have to|has to|need to|needs to|got to|must|should)\b/iu
@@ -603,7 +749,7 @@ export function askedUntyped(message: string): Captured | undefined {
   return {
     remembered: [],
     refused: "untyped",
-    only: !more && besides(own, asked) === "" && !TO_DO.test(own),
+    only: !more && isDone(besides(own, asked)) && !TO_DO.test(own),
   }
 }
 
@@ -615,10 +761,16 @@ export function askedUntyped(message: string): Captured | undefined {
 export function createRemember(deps: RememberDeps): Remember {
   const { store, memoryText, signal } = deps
   return async (message, queue) => {
-    const { own: typed, more } = typedPart(message)
+    const { own: typed, more: untyped, signed } = typedPart(message)
+    if (signed) return askedUntyped(message)
     if (!sentencesOf(typed).some((s) => isCue(typed.slice(s.start, s.end))))
       return undefined
-    const { own, refused: secret } = withoutSecrets(typed, memoryText)
+    const {
+      own,
+      refused: secret,
+      more: cut,
+    } = withoutSecrets(typed, memoryText)
+    const more = untyped || cut
     const sentences = sentencesOf(own)
     const asked = sentences.filter((s) =>
       isKeepRequest(own.slice(s.start, s.end))
@@ -628,7 +780,7 @@ export function createRemember(deps: RememberDeps): Remember {
         ? {
             remembered: [],
             refused: "secret",
-            only: !more && besides(own, []) === "",
+            only: !more && isDone(besides(own, [])),
           }
         : undefined
 
@@ -649,6 +801,8 @@ export function createRemember(deps: RememberDeps): Remember {
 
     const remembered: AskRemembered[] = []
     const kept: Span[] = []
+    /** Picked and not kept, which the owner is told. */
+    const turnedDown: Span[] = []
     const changed = new Set<string>()
     let refused: MemoryRefusal | undefined = secret ? "secret" : undefined
     let known = false
@@ -663,7 +817,10 @@ export function createRemember(deps: RememberDeps): Remember {
         own.slice(span.start, span.end).replace(/\s+/gu, " ")
       )
       if (!words.ok) {
-        if (words.reason === "secret") refused = "secret"
+        if (words.reason === "secret") {
+          refused = "secret"
+          turnedDown.push(span)
+        }
         continue
       }
       const old =
@@ -681,10 +838,12 @@ export function createRemember(deps: RememberDeps): Remember {
       } catch {
         // What was kept before it stands, and the owner has to hear of both.
         refused ??= "unusable"
+        turnedDown.push(span)
         continue
       }
       if (!saved.ok) {
         refused ??= saved.reason
+        turnedDown.push(span)
         continue
       }
       kept.push(span)
@@ -713,20 +872,20 @@ export function createRemember(deps: RememberDeps): Remember {
       refused ??= isSecret(message, memoryText) ? "secret" : "unusable"
     if (remembered.length === 0 && refused === undefined && !known)
       return undefined
-    const rest = besides(own, [...kept, ...missed])
-    const restAsks = sentencesOf(rest).some((s) =>
-      isQuestion(rest.slice(s.start, s.end))
-    )
     // Asked to keep something it did not: a to-do said as "remember", so the turn goes on with it.
-    const asksMore = picked?.asks ?? true
+    const toDo =
+      picked !== undefined &&
+      missed.length > 0 &&
+      (picked.asks ||
+        missed.some(({ start, end }) => TO_DO.test(own.slice(start, end))))
     return {
       remembered,
       ...(refused === undefined ? {} : { refused }),
+      // The code reads what is left: the model may overlook "add milk to my list".
       only:
         !more &&
-        (rest === ""
-          ? picked === undefined || missed.length === 0 || !asksMore
-          : !restAsks && !asksMore),
+        !toDo &&
+        isDone(besides(own, [...kept, ...turnedDown, ...missed])),
     }
   }
 }
